@@ -647,12 +647,13 @@ func webAppHandlerFS(assets fs.FS, base *url.URL) http.HandlerFunc {
 		// compile the same-origin Oscillux WebAssembly core (CORE-1309); it
 		// permits WebAssembly compilation only, never JavaScript eval.
 		// img-src adds data: for the stylesheet's inline SVG icons (the select
-		// chevron, CORE-2323); an image source cannot run script.
+		// chevron, CORE-2323) and blob: for zero-copy cached artwork object
+		// URLs; an image source cannot run script.
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; "+
 				"script-src 'self' 'wasm-unsafe-eval' "+castSenderScriptSources+"; "+
 				"style-src 'self' 'unsafe-inline'; "+
-				"img-src 'self' data:; "+
+				"img-src 'self' data: blob:; "+
 				"worker-src 'self' blob:; "+
 				"media-src 'self' blob:; "+
 				"object-src 'none'; "+

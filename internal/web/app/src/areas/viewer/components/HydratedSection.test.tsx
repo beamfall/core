@@ -6,7 +6,12 @@ import { ApiError, subscribeEvents } from "@/lib/api";
 import { fetchMultiItemContainers } from "@/lib/graphql";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import { clearViewerCache, readViewerCache, writeViewerCache } from "@/lib/viewerCache";
+import {
+  clearViewerCache,
+  readViewerCache,
+  VIEWER_CACHE_STALE_MS,
+  writeViewerCache,
+} from "@/lib/viewerCache";
 import {
   clearContinueWatchingRemoved,
   removeFromContinueWatching,
@@ -257,6 +262,45 @@ describe("HydratedSection identity-scoped cache", () => {
     expect(readViewerCache(identity, key)).toBeUndefined();
     expect(readViewerCache(identity, "entity:other")).toBeUndefined();
   });
+
+  it("skips redundant background re-fetch on immediate revisit when fresh, then revalidates once stale", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-15T00:00:00Z"));
+    identityMock.identity = identity;
+    vi.mocked(fetchSectionItems).mockResolvedValue([item]);
+
+    const first = renderSection();
+    await act(async () => {});
+    expect(fetchSectionItems).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    // Immediate back/forward revisit within VIEWER_CACHE_STALE_MS skips network revalidation.
+    const onHydrationStateChange = vi.fn();
+    const second = render(
+      <I18nProvider>
+        <MemoryRouter>
+          <HydratedSection
+            section={section}
+            libraryID="lib1"
+            entityID=""
+            onHydrationStateChange={onHydrationStateChange}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("link", { name: /^Visible item/ })).toBeVisible();
+    expect(fetchSectionItems).toHaveBeenCalledTimes(1);
+    expect(onHydrationStateChange).toHaveBeenLastCalledWith("visible");
+    second.unmount();
+
+    // Once stale, remounting revalidates in the background.
+    vi.advanceTimersByTime(VIEWER_CACHE_STALE_MS);
+    vi.mocked(fetchSectionItems).mockResolvedValue([fresh]);
+    renderSection();
+    await act(async () => {});
+    expect(fetchSectionItems).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("link", { name: /^Fresh item/ })).toBeVisible();
+  });
 });
 
 describe("HydratedSection Continue Watching removal (CORE-2017)", () => {
@@ -478,5 +522,105 @@ describe("HydratedSection Continue Watching removal (CORE-2017)", () => {
 
     await waitFor(() => expect(onConnectionLost).toHaveBeenCalledTimes(1));
     expect(onHydrationStateChange).toHaveBeenLastCalledWith("failed");
+  });
+});
+
+describe("HydratedSection viewport gating and priority hints", () => {
+  it("defers below-the-fold fetches until IntersectionObserver triggers with rootMargin 400px 0px", async () => {
+    vi.mocked(fetchSectionItems).mockResolvedValue([item]);
+    let observerCallback: IntersectionObserverCallback | undefined;
+    let observerOptions: IntersectionObserverInit | undefined;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+
+    class MockIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        observerCallback = cb;
+        observerOptions = options;
+      }
+      observe = observe;
+      disconnect = disconnect;
+      unobserve = vi.fn();
+      takeRecords = vi.fn(() => []);
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    }
+
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+    try {
+      render(
+        <I18nProvider>
+          <MemoryRouter>
+            <HydratedSection section={section} libraryID="lib1" entityID="" />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+
+      expect(observe).toHaveBeenCalledTimes(1);
+      expect(observerOptions).toEqual({ rootMargin: "400px 0px" });
+      expect(fetchSectionItems).not.toHaveBeenCalled();
+
+      act(() => {
+        observerCallback?.(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+      });
+
+      expect(await screen.findByRole("link", { name: /^Visible item/ })).toBeVisible();
+      expect(fetchSectionItems).toHaveBeenCalledTimes(1);
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("fetches eager sections immediately even before intersection and prioritizes the first 6 cards", async () => {
+    const items: SourceItem[] = Array.from({ length: 8 }, (_, idx) => ({
+      id: `m-${idx}`,
+      kind: "media",
+      title: `Item ${idx}`,
+      artwork: { poster: `/poster-${idx}.jpg` },
+    }));
+    vi.mocked(fetchSectionItems).mockResolvedValue(items);
+
+    class MockIntersectionObserver {
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+      takeRecords = vi.fn(() => []);
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    }
+
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+    try {
+      const { container } = render(
+        <I18nProvider>
+          <MemoryRouter>
+            <HydratedSection section={section} libraryID="lib1" entityID="" eager />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+
+      expect(await screen.findByRole("link", { name: /^Item 0/ })).toBeVisible();
+      expect(fetchSectionItems).toHaveBeenCalledTimes(1);
+      const imgs = Array.from(container.querySelectorAll(".bf-poster img"));
+      expect(imgs).toHaveLength(8);
+      for (let i = 0; i < 6; i += 1) {
+        expect(imgs[i]).toHaveAttribute("loading", "eager");
+        expect(imgs[i]).toHaveAttribute("fetchpriority", "high");
+        expect(imgs[i]).toHaveAttribute("decoding", "async");
+      }
+      for (let i = 6; i < 8; i += 1) {
+        expect(imgs[i]).toHaveAttribute("loading", "lazy");
+        expect(imgs[i]).not.toHaveAttribute("fetchpriority");
+        expect(imgs[i]).toHaveAttribute("decoding", "async");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

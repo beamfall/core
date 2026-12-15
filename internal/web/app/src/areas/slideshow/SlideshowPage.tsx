@@ -2,6 +2,9 @@ import { ChevronLeft, ChevronRight, Maximize, Pause, Play, Settings, X } from "l
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/select";
 import { localClockMS } from "@/lib/clockEstimate";
 import { displayString } from "@/lib/display";
 import type { LibrarySummary, SourceItem } from "@/lib/graphql/types";
@@ -1097,7 +1100,11 @@ function SetupSheet({
         <label className="bf-slideshow-label" htmlFor={`${id}-source`}>
           {t("slideshowSource")}
         </label>
-        <select id={`${id}-source`} value={choice} onChange={(e) => setChoice(e.target.value)}>
+        <NativeSelect
+          id={`${id}-source`}
+          value={choice}
+          onChange={(e) => setChoice(e.target.value)}
+        >
           {SLIDESHOW_SOURCE_KINDS.map((kind) => (
             <option key={kind} value={`kind:${kind}`}>
               {t(SOURCE_KIND_LABELS[kind])}
@@ -1112,13 +1119,13 @@ function SetupSheet({
               ))}
             </optgroup>
           ))}
-        </select>
+        </NativeSelect>
         {choice.startsWith("kind:") && (
           <>
             <label className="bf-slideshow-label" htmlFor={`${id}-library`}>
               {t("slideshowLibrary")}
             </label>
-            <select
+            <NativeSelect
               id={`${id}-library`}
               value={libraryID}
               onChange={(e) => setLibraryID(e.target.value)}
@@ -1129,7 +1136,7 @@ function SetupSheet({
                   {library.title}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </>
         )}
       </fieldset>
@@ -1150,10 +1157,9 @@ function SetupSheet({
       <fieldset>
         <legend>{t("slideshowDarkRoom")}</legend>
         <label className="bf-slideshow-option">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={prefs.darkRoom}
-            onChange={(e) => onPrefs({ darkRoom: e.target.checked })}
+            onCheckedChange={(checked) => onPrefs({ darkRoom: checked === true })}
           />
           {t("slideshowDarkRoomSchedule")}
         </label>
@@ -1166,7 +1172,7 @@ function SetupSheet({
           ).map(([key, label]) => (
             <label key={key} className="bf-slideshow-label">
               {t(label)}
-              <input
+              <Input
                 type="time"
                 value={prefs[key]}
                 disabled={!prefs.darkRoom}
@@ -1181,11 +1187,10 @@ function SetupSheet({
       <fieldset>
         <legend>{t("slideshowScreensaver")}</legend>
         <label className="bf-slideshow-option">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={idleOpens}
-            onChange={(e) => {
-              saveScreensaverEnabled(e.target.checked);
+            onCheckedChange={(checked) => {
+              saveScreensaverEnabled(checked === true);
               setIdleOpens(screensaverEnabled());
             }}
           />
@@ -1222,10 +1227,9 @@ function SetupSheet({
           ] as const
         ).map(([key, label]) => (
           <label key={key} className="bf-slideshow-option">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={prefs[key]}
-              onChange={(e) => onPrefs({ [key]: e.target.checked })}
+              onCheckedChange={(checked) => onPrefs({ [key]: checked === true })}
             />
             {t(label)}
           </label>

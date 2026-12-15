@@ -27,6 +27,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { timelineField } from "@/areas/viewer/lib/timeline";
+import { Input } from "@/components/ui/input";
 import { displayString } from "@/lib/display";
 import type { LibrarySummary, NavigationNode, PluginSurfaceDescriptor } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -1308,7 +1309,7 @@ function SidebarEditor({
             >
               <div className="bf-side-edit-row bf-side-edit-group-header">
                 {isRenaming ? (
-                  <input
+                  <Input
                     ref={renameInputRef}
                     type="text"
                     className="bf-side-rename-input"

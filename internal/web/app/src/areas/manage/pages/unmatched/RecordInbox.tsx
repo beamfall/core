@@ -156,8 +156,8 @@ export function RecordInbox({
           </ul>
         </div>
       ) : (
-        <div className="grid gap-3 lg:grid-cols-[minmax(220px,0.8fr)_minmax(320px,1.4fr)]">
-          <ul className="divide-y self-start rounded-md border border-border bg-card lg:max-h-[65vh] lg:overflow-y-auto">
+        <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(220px,0.8fr)_minmax(320px,1.4fr)]">
+          <ul className="min-w-0 divide-y self-start rounded-md border border-border bg-card lg:max-h-[65vh] lg:overflow-y-auto">
             {records.map((record) => (
               <li key={record.id}>
                 <button

@@ -181,6 +181,9 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-surface);
   background: var(--bg-surface);
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--elevation-1);
   overflow: hidden;
 }
 
@@ -197,6 +200,7 @@
   color: var(--text-primary);
   text-decoration: none;
   box-shadow: -1px -1px 0 var(--border-subtle);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 a.console-status-cell:hover {
@@ -243,6 +247,9 @@ a.console-status-cell:focus-visible {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-surface);
   background: var(--bg-surface);
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--elevation-1);
   overflow: hidden;
 }
 
@@ -261,6 +268,7 @@ a.console-status-cell:focus-visible {
   color: var(--text-primary);
   text-decoration: none;
   box-shadow: -1px -1px 0 var(--border-subtle);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 a.console-task:hover {
@@ -415,6 +423,10 @@ a.console-task:hover .console-task-icon {
 
 /* --- Section cards: dense, hairline-separated, restrained --- */
 
+.console-section {
+  min-width: 0;
+}
+
 .console-section + .console-section {
   margin-top: 40px;
 }
@@ -423,6 +435,9 @@ a.console-task:hover .console-task-icon {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-surface);
   background: var(--bg-surface);
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--elevation-1);
 }
 
 .console-card-pad {
@@ -435,6 +450,9 @@ a.console-task:hover .console-task-icon {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-surface);
   background: var(--bg-surface);
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--elevation-1);
   padding: 0;
   margin: 0;
   /* A fieldset defaults to min-content width, so a long path (the transcoder
@@ -519,6 +537,46 @@ a.console-task:hover .console-task-icon {
 
 /* --- Data tables: the Table primitive governs rows, header and hover --- */
 
+.console-table {
+  max-width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-surface);
+  background: var(--bg-surface);
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--elevation-1);
+  overflow: hidden;
+}
+
+.console-table [data-slot="table-container"] {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 1024px) {
+  .console-table thead th:first-child,
+  .console-table tbody td:first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    background: var(--bg-surface);
+    box-shadow: inset -1px 0 0 var(--border-subtle);
+  }
+
+  .console-table tbody tr:hover td:first-child {
+    background: color-mix(in oklab, var(--text-primary) 4%, var(--bg-surface));
+  }
+}
+
+@media (max-width: 639px) {
+  .console-table [data-slot="table-head"],
+  .console-table [data-slot="table-cell"] {
+    padding-inline: 10px;
+  }
+}
+
 /* The aggregate / total row reads heavier. */
 .console-table tbody tr.is-aggregate {
   font-weight: 600;
@@ -583,6 +641,9 @@ a.console-task:hover .console-task-icon {
   }
 
   .console-health-table tbody td:first-child {
+    position: static;
+    background: transparent;
+    box-shadow: none;
     font-weight: 650;
   }
 
@@ -1018,7 +1079,7 @@ a.console-step:hover {
 .console-chart-grid-wrap,
 .console-rank-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 16px;
 }
 .console-chart {

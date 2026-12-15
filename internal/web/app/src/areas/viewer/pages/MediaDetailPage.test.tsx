@@ -268,33 +268,45 @@ describe("MediaDetailPage", () => {
     expect(screen.getByRole("button", { name: "Refresh details" })).toBeEnabled();
   });
 
-  it("shows a busy skeleton, then the server header with labelled declared fields", async () => {
-    const request = pending<GenericMediaInfo | null>();
-    vi.mocked(fetchMedia).mockReturnValue(request.promise);
-    vi.mocked(fetchMediaDetailFields).mockResolvedValue([
-      { name: "studio", type: "text", value: "North", label: { en: "Studio" } },
-      { name: "rating", type: "text", value: "PG" },
-    ]);
-    renderAt(["/media/m1"]);
+  it("shows a busy skeleton after 120ms, then the server header with labelled declared fields", async () => {
+    vi.useFakeTimers();
+    try {
+      const request = pending<GenericMediaInfo | null>();
+      vi.mocked(fetchMedia).mockReturnValue(request.promise);
+      vi.mocked(fetchMediaDetailFields).mockResolvedValue([
+        { name: "studio", type: "text", value: "North", label: { en: "Studio" } },
+        { name: "rating", type: "text", value: "PG" },
+      ]);
+      renderAt(["/media/m1"]);
 
-    expect(screen.getByRole("status", { name: "Loading..." })).toHaveAttribute("aria-busy", "true");
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+      expect(screen.queryByRole("status", { name: "Loading..." })).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(120);
+      });
+      expect(screen.getByRole("status", { name: "Loading..." })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+      expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
 
-    await act(async () => request.resolve(media));
+      await act(async () => request.resolve(media));
 
-    expect(screen.getByRole("heading", { level: 1, name: "Server title" })).toBeInTheDocument();
-    expect(screen.getByText("2001")).toBeInTheDocument();
-    expect(screen.getByText("Server summary")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Details" })).toBeInTheDocument();
-    expect(screen.getByText("Studio")).toBeInTheDocument();
-    expect(screen.getByText("North")).toBeInTheDocument();
-    // An undeclared field (no plugin label) is bookkeeping: Manage shows it, the Viewer does not.
-    expect(screen.queryByText("rating")).toBeNull();
-    expect(screen.queryByText("PG")).toBeNull();
-    // A deep link knows no resume point: plain Play, no progress bar.
-    expect(screen.getByRole("button", { name: "Play Server title" })).toHaveTextContent("Play");
-    expect(screen.queryByRole("progressbar")).toBeNull();
-    expect(readViewerCache(identity, mediaDetailCacheKey("m1"))).toMatchObject({ media });
+      expect(screen.getByRole("heading", { level: 1, name: "Server title" })).toBeInTheDocument();
+      expect(screen.getByText("2001")).toBeInTheDocument();
+      expect(screen.getByText("Server summary")).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "Details" })).toBeInTheDocument();
+      expect(screen.getByText("Studio")).toBeInTheDocument();
+      expect(screen.getByText("North")).toBeInTheDocument();
+      // An undeclared field (no plugin label) is bookkeeping: Manage shows it, the Viewer does not.
+      expect(screen.queryByText("rating")).toBeNull();
+      expect(screen.queryByText("PG")).toBeNull();
+      // A deep link knows no resume point: plain Play, no progress bar.
+      expect(screen.getByRole("button", { name: "Play Server title" })).toHaveTextContent("Play");
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      expect(readViewerCache(identity, mediaDetailCacheKey("m1"))).toMatchObject({ media });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
@@ -553,10 +565,18 @@ describe("MediaDetailPage", () => {
   });
 
   it("ignores a card carried for another identity", () => {
-    vi.mocked(fetchMedia).mockReturnValue(new Promise(() => {}));
-    renderAt([{ pathname: "/media/m1", state: mediaLinkState(card, "someone-else") }]);
-    expect(screen.queryByText("Card title")).toBeNull();
-    expect(screen.getByRole("status", { name: "Loading..." })).toBeInTheDocument();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fetchMedia).mockReturnValue(new Promise(() => {}));
+      renderAt([{ pathname: "/media/m1", state: mediaLinkState(card, "someone-else") }]);
+      expect(screen.queryByText("Card title")).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(120);
+      });
+      expect(screen.getByRole("status", { name: "Loading..." })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("offers Resume with progress when the card carried a position", async () => {
@@ -843,23 +863,33 @@ describe("MediaDetailPage", () => {
   });
 
   it("reserves the stage's space while the item loads (CORE-2509)", async () => {
-    vi.mocked(fetchMedia).mockReturnValue(new Promise(() => {}));
-    renderAt(["/media/m1"]);
-    const skeleton = screen.getByRole("status", { name: "Loading..." });
-    const skeletonStage = skeleton.closest(".bf-detail-stage");
-    expect(skeletonStage).toHaveAttribute("data-backdrop", "");
-    // Back already sits inside the stage, where the loaded page keeps it (CORE-2930).
-    expect(skeletonStage?.querySelector(":scope > .bf-detail-back")).not.toBeNull();
-    expect(skeleton.querySelector(".bf-detail-meta")).not.toBeNull();
-    expect(skeleton.querySelector(".bf-detail-overview")).not.toBeNull();
-    cleanup();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fetchMedia).mockReturnValue(new Promise(() => {}));
+      renderAt(["/media/m1"]);
+      act(() => {
+        vi.advanceTimersByTime(120);
+      });
+      const skeleton = screen.getByRole("status", { name: "Loading..." });
+      const skeletonStage = skeleton.closest(".bf-detail-stage");
+      expect(skeletonStage).toHaveAttribute("data-backdrop", "");
+      // Back already sits inside the stage, where the loaded page keeps it (CORE-2930).
+      expect(skeletonStage?.querySelector(":scope > .bf-detail-back")).not.toBeNull();
+      expect(skeleton.querySelector(".bf-detail-meta")).not.toBeNull();
+      expect(skeleton.querySelector(".bf-detail-overview")).not.toBeNull();
+      cleanup();
 
-    // Painted from the opening card: the backdrop, facts and overview space stays reserved.
-    renderAt([{ pathname: "/media/m1", state: mediaLinkState(card, identity) }]);
-    const stage = screen.getByRole("heading", { level: 1, name: "Card title" }).closest("section");
-    expect(stage).toHaveAttribute("data-backdrop", "");
-    expect(stage?.querySelector(".bf-detail-meta")).not.toBeNull();
-    expect(stage?.querySelector(".bf-detail-overview")).not.toBeNull();
+      // Painted from the opening card: the backdrop, facts and overview space stays reserved.
+      renderAt([{ pathname: "/media/m1", state: mediaLinkState(card, identity) }]);
+      const stage = screen
+        .getByRole("heading", { level: 1, name: "Card title" })
+        .closest("section");
+      expect(stage).toHaveAttribute("data-backdrop", "");
+      expect(stage?.querySelector(".bf-detail-meta")).not.toBeNull();
+      expect(stage?.querySelector(".bf-detail-overview")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("takes the runtime from the probed media duration over a short reported one (CORE-2314)", async () => {

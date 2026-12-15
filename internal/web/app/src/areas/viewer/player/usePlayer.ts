@@ -79,6 +79,7 @@ import {
   trackPreferencePolicy,
 } from "./streamTracks";
 import { fadeBaseVolume } from "./trackFade";
+import { heardDuration, heardTime, isGaplessPlaying } from "./useGaplessAudio";
 import { getLeadPauseIntent, getWatchParty, partyNowMS } from "./watchPartyStore";
 import { expectedPositionMS } from "./watchPartySync";
 
@@ -454,14 +455,16 @@ function retireProgressQueue(queue: ProgressQueue): void {
 // running only while the video actually plays: not paused, seeking, ended or
 // waiting for data. A seek adds nothing, and the wall clock plays no part
 // (CORE-1703).
-function syncPlayedClock(queue: ProgressQueue, video: HTMLVideoElement): void {
+function syncPlayedClock(queue: ProgressQueue, video: HTMLVideoElement, mediaID?: string): void {
   const now = performance.now();
   if (queue.playingSince !== null) queue.playedMS += now - queue.playingSince;
+  const gaplessActive = Boolean(mediaID && isGaplessPlaying(video, mediaID));
   const playing =
-    !video.paused &&
-    !video.seeking &&
-    !video.ended &&
-    video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+    gaplessActive ||
+    (!video.paused &&
+      !video.seeking &&
+      !video.ended &&
+      video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA);
   queue.playingSince = playing ? now : null;
 }
 
@@ -830,17 +833,20 @@ export function usePlayer(
   const presentedPositionRef = useRef<number | null>(null);
   const notePresentedPosition = useCallback(
     (video: HTMLVideoElement) => {
-      if (
-        video === activeVideo() &&
-        !video.seeking &&
-        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
-      ) {
+      if (video !== activeVideo()) return;
+      if (mediaID && isGaplessPlaying(video, mediaID)) {
+        presentedPositionRef.current =
+          multipartRef.current?.position(heardTime(video, mediaID)) ??
+          heardTime(video, mediaID) * songScaleRef.current;
+        return;
+      }
+      if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         presentedPositionRef.current =
           multipartRef.current?.position(video.currentTime) ??
           video.currentTime * songScaleRef.current;
       }
     },
-    [activeVideo],
+    [activeVideo, mediaID],
   );
 
   const reportProgress = useCallback(
@@ -856,7 +862,15 @@ export function usePlayer(
         profile?: string | null;
       } = {},
     ) => {
-      if (!video || !mediaID || !video.duration) return;
+      if (!video || !mediaID) return;
+      const gaplessActive = isGaplessPlaying(video, mediaID);
+      const effectiveVideoDuration = gaplessActive
+        ? Math.max(
+            Number.isFinite(video.duration) ? video.duration : 0,
+            heardDuration(video, mediaID),
+          )
+        : video.duration;
+      if (!effectiveVideoDuration) return;
       const queue = progressQueueRef.current;
       if (!queue?.active || queue.retiring) return;
       const multipart = multipartRef.current;
@@ -875,16 +889,23 @@ export function usePlayer(
       if (queue.finalQueued && kind !== "end" && kind !== "unload") return;
 
       notePresentedPosition(video);
-      const position = endPosition ?? presentedPositionRef.current;
+      const position =
+        endPosition ??
+        (gaplessActive
+          ? heardTime(video, mediaID) * songScaleRef.current
+          : presentedPositionRef.current);
       if (position === null) return;
-      syncPlayedClock(queue, video);
+      syncPlayedClock(queue, video, mediaID);
       // Multipart reports use the Version's advertised whole-second duration.
       // When no duration is advertised, the GraphQL fallback still needs an Int.
       const advertisedDuration = stateRef.current.info?.timeline?.durationSeconds;
       const duration = multipart
         ? advertisedDuration || Math.floor(multipart.durationSeconds)
         : Math.floor(
-            playbackDurationSeconds(advertisedDuration, video.duration * songScaleRef.current),
+            playbackDurationSeconds(
+              advertisedDuration,
+              effectiveVideoDuration * songScaleRef.current,
+            ),
           );
       const progress: ReportPlaybackVars = {
         mediaID,
@@ -892,7 +913,7 @@ export function usePlayer(
         durationSeconds: duration,
         finished: kind === "end" || nearFinalPartEnd === true,
         eventTimeMS: nextPlaybackEventTimeMS(kind === "unload"),
-        paused: closing || video.paused,
+        paused: closing || (!gaplessActive && video.paused),
         playbackID: queue.playbackID,
         playedMS: Math.round(queue.playedMS),
       };
@@ -925,11 +946,12 @@ export function usePlayer(
   const startHeartbeat = useCallback(() => {
     if (progressTimerRef.current) return;
     progressTimerRef.current = window.setInterval(() => {
-      if (activeVideo()?.paused === false) {
+      const video = activeVideo();
+      if (video && (!video.paused || (mediaID && isGaplessPlaying(video, mediaID)))) {
         reportProgress("heartbeat");
       }
     }, REPORT_INTERVAL_MS);
-  }, [activeVideo, reportProgress]);
+  }, [activeVideo, mediaID, reportProgress]);
 
   const stopProgressReporting = useCallback(
     (kind: "progress" | "end", endPosition?: number) => {
@@ -2181,7 +2203,7 @@ export function usePlayer(
     // video is actually playing; a report brings it up to date as well.
     const syncPlayed = () => {
       const queue = progressQueueRef.current;
-      if (queue && video === activeVideo()) syncPlayedClock(queue, video);
+      if (queue && video === activeVideo()) syncPlayedClock(queue, video, mediaID);
     };
     const onSeeking = () => {
       if (video !== activeVideo()) return;

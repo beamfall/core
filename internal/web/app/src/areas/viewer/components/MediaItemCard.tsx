@@ -1,5 +1,5 @@
 import { Check, Play } from "lucide-react";
-import type { MouseEvent, PointerEvent } from "react";
+import type { CSSProperties, MouseEvent, PointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCardImageSizes } from "@/components/chrome/posterSize";
@@ -8,6 +8,7 @@ import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { useManifest } from "@/lib/sessionContext";
+import { supportsViewTransitions, withViewTransition } from "@/lib/viewTransitions";
 import { itemTargetFor } from "../actions";
 import { activateLink } from "../lib/activateLink";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
@@ -26,6 +27,7 @@ import type { LibraryViewMode } from "../lib/libraryBrowse";
 import { mediaPath } from "../lib/mediaAddress";
 import { mediaLinkState } from "../lib/mediaDetail";
 import { fetchPreviewInfo } from "../lib/playback";
+import { prefetchEntityDetail, prefetchMediaDetail } from "../lib/prefetch";
 import { type RenderFocusAnchor, rememberRenderFocus } from "../lib/renderFocus";
 import { isSpoilerCandidate, revealItem, useSpoilerGuard } from "../lib/spoilerGuard";
 import { formatDuration } from "../lib/trackList";
@@ -43,6 +45,7 @@ import { PosterGlyph } from "./PosterGlyph";
 import { SpoilerRevealButton } from "./SpoilerGuard";
 
 export const PREVIEW_DWELL_MS = 400;
+export const DETAIL_PREFETCH_DELAY_MS = 90;
 const POINTER_PREVIEW_QUERY = "(hover: hover) and (pointer: fine)";
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 // Shelf cards are 150px and grid cells (minmax(150px, 1fr)) reach ~300px, so a
@@ -77,6 +80,7 @@ export function MediaItemCard({
   intrinsicArtwork = false,
   quickPlay = true,
   continueWatching = false,
+  priority = false,
 }: {
   item: SourceItem;
   /** 1-based aria-posinset for grid a11y; omit outside a grid. */
@@ -114,6 +118,8 @@ export function MediaItemCard({
   quickPlay?: boolean;
   /** The card is on the Continue Watching row: its menu offers to leave it (CORE-2017). */
   continueWatching?: boolean;
+  /** Prioritize above-the-fold poster loading with `fetchPriority="high"` and `loading="eager"`. */
+  priority?: boolean;
 }) {
   const navigate = useNavigate();
   const cardImageSizes = useCardImageSizes();
@@ -180,7 +186,11 @@ export function MediaItemCard({
           : "");
   const frameClass = wide ? "bf-poster bf-poster-wide" : artFrameClass(item);
   const showArtwork = poster && failedPoster !== poster;
-  const isHomePoster = focusAnchor?.navigation === "home";
+  const dominantColor = spoilerHidden
+    ? item.container?.artwork?.dominantColor
+    : item.artwork?.dominantColor;
+  const posterTint = showArtwork && dominantColor ? dominantColor : undefined;
+  const viewTransition = supportsViewTransitions();
   const targetBucket =
     typeof window !== "undefined" && window.devicePixelRatio > 1 ? "w640" : "w320";
   const cacheableArtworkURL = poster ? artworkBucketURL(poster, targetBucket) : "";
@@ -204,7 +214,24 @@ export function MediaItemCard({
   }
   const cachedSrc = cachedSrcState.src;
   const setCachedSrc = (src: string | undefined) => setCachedSrcState({ key: cacheKey, src });
+  const activePosterSrc = cachedSrc ?? (showArtwork ? artworkBucketURL(poster, "w320") : "");
+  const [loadedPosterSrc, setLoadedPosterSrc] = useState("");
+  const isImageLoaded =
+    Boolean(cachedSrc) || (activePosterSrc !== "" && loadedPosterSrc === activePosterSrc);
+  const imgRef = useCallback(
+    (img: HTMLImageElement | null) => {
+      if (img && img.complete && img.naturalWidth > 0) {
+        img.setAttribute("data-loaded", "true");
+        if (activePosterSrc) {
+          setLoadedPosterSrc((prev) => (prev === activePosterSrc ? prev : activePosterSrc));
+        }
+      }
+    },
+    [activePosterSrc],
+  );
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const posterRef = useRef<HTMLDivElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewRequestRef = useRef(0);
 
@@ -215,11 +242,19 @@ export function MediaItemCard({
     }
   }, []);
 
+  const clearPrefetchTimer = useCallback(() => {
+    if (prefetchTimerRef.current !== null) {
+      clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+  }, []);
+
   const stopPreview = useCallback(() => {
+    clearPrefetchTimer();
     clearPreviewTimer();
     previewRequestRef.current += 1;
     setPreviewClip("");
-  }, [clearPreviewTimer]);
+  }, [clearPrefetchTimer, clearPreviewTimer]);
 
   useEffect(() => {
     if (!cacheKey || cachedSrc) {
@@ -302,10 +337,16 @@ export function MediaItemCard({
     return { ...navTitleState(identity, item.title), ...queueState() };
   }
 
+  const opensDetail = !isMedia || (!playOnActivate && !opensViewer);
+
   function play() {
-    navigate(opensViewer ? mediaPath("view", item.id) : mediaPath("watch", item.id), {
-      state: playState(),
-    });
+    withViewTransition(
+      () =>
+        navigate(opensViewer ? mediaPath("view", item.id) : mediaPath("watch", item.id), {
+          state: playState(),
+        }),
+      { direction: "forward" },
+    );
   }
 
   // The navigation state the card's link carries to the page it opens.
@@ -319,7 +360,16 @@ export function MediaItemCard({
   }
 
   function open() {
-    navigate(path, { state: linkState() });
+    withViewTransition(
+      () =>
+        navigate(path, {
+          state: linkState(),
+        }),
+      {
+        direction: "forward",
+        heroPoster: opensDetail ? posterRef.current : null,
+      },
+    );
   }
 
   function beginPreviewDwell() {
@@ -341,8 +391,22 @@ export function MediaItemCard({
     }, PREVIEW_DWELL_MS);
   }
 
+  function scheduleDetailPrefetch() {
+    clearPrefetchTimer();
+    if (!identity || !item.id) return;
+    prefetchTimerRef.current = setTimeout(() => {
+      prefetchTimerRef.current = null;
+      if (isMedia) {
+        prefetchMediaDetail(identity, item.id);
+      } else {
+        prefetchEntityDetail(identity, item.id);
+      }
+    }, DETAIL_PREFETCH_DELAY_MS);
+  }
+
   function handlePointerEnter(event: PointerEvent<HTMLAnchorElement>) {
     if (isMedia) preloadPlayer();
+    scheduleDetailPrefetch();
     clearPreviewTimer();
     if (previewClip || !canStartPreview(event)) {
       return;
@@ -358,6 +422,7 @@ export function MediaItemCard({
       rememberRenderFocus(focusAnchor);
     }
     if (isMedia) preloadPlayer();
+    scheduleDetailPrefetch();
     clearPreviewTimer();
     if (previewClip || !canStartPreview()) {
       return;
@@ -409,12 +474,19 @@ export function MediaItemCard({
       onDetails={
         isMedia
           ? () =>
-              navigate(mediaPath("media", item.id), {
-                state: {
-                  ...mediaLinkState(item, identity, focusAnchor?.section),
-                  ...queueState(),
+              withViewTransition(
+                () =>
+                  navigate(mediaPath("media", item.id), {
+                    state: {
+                      ...mediaLinkState(item, identity, focusAnchor?.section),
+                      ...queueState(),
+                    },
+                  }),
+                {
+                  direction: "forward",
+                  heroPoster: posterRef.current,
                 },
-              })
+              )
           : undefined
       }
       onReveal={spoilerHidden ? () => revealItem(item.id) : undefined}
@@ -430,7 +502,9 @@ export function MediaItemCard({
       <Link
         to={path}
         state={showPlayButton ? undefined : linkState()}
-        onClick={showPlayButton ? (event) => activateLink(event, open) : undefined}
+        onClick={
+          showPlayButton || viewTransition ? (event) => activateLink(event, open) : undefined
+        }
         aria-label={cardAccessibleName({ ...item, title: labelTitle }, state, rating)}
         onBlur={stopPreview}
         onPointerCancel={stopPreview}
@@ -450,20 +524,29 @@ export function MediaItemCard({
         )}
         {!isTable && (
           <div
+            ref={posterRef}
             className={
               intrinsicArtwork && showArtwork ? `${frameClass} bf-poster-intrinsic` : frameClass
             }
+            data-dominant-color={posterTint ? "" : undefined}
+            style={posterTint ? ({ "--bf-poster-tint": posterTint } as CSSProperties) : undefined}
             onClick={spoilerHidden ? revealFromArt : undefined}
           >
             {showArtwork ? (
               <img
+                ref={imgRef}
                 key={poster}
                 alt=""
-                loading={isHomePoster ? "eager" : "lazy"}
+                loading={priority ? "eager" : "lazy"}
+                fetchPriority={priority ? "high" : undefined}
                 decoding="async"
+                data-loaded={isImageLoaded ? "true" : "false"}
                 src={cachedSrc ?? artworkBucketURL(poster, "w320")}
                 srcSet={cachedSrc ? undefined : artworkSrcSet(poster, CARD_BUCKETS)}
                 sizes={cachedSrc ? undefined : cardImageSizes}
+                onLoad={() => {
+                  if (activePosterSrc) setLoadedPosterSrc(activePosterSrc);
+                }}
                 onError={() => {
                   if (cachedSrc) {
                     deleteCachedArtworkURL(cacheableArtworkURL);

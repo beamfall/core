@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type {
   HomeConfigInfo,
@@ -272,8 +273,9 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
             <div className="flex flex-wrap items-center gap-2.5">
               {config.hero.enabled && (
                 <>
-                  <select
+                  <NativeSelect
                     aria-label={t("homeHeroModeLabel")}
+                    size="sm"
                     value={config.hero.mode}
                     disabled={saving}
                     onChange={(e) => {
@@ -293,11 +295,11 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
                         },
                       });
                     }}
-                    className="h-8 rounded-lg border border-[var(--border-control)] bg-[var(--control-bg)] px-2.5 text-xs transition-colors hover:bg-[var(--control-bg-hover)] focus:border-primary focus:outline-none"
+                    className="rounded-lg px-2.5 text-xs"
                   >
                     <option value="auto">{t("homeHeroModeAuto")}</option>
                     <option value="shelf">{t("homeHeroModeShelf")}</option>
-                  </select>
+                  </NativeSelect>
                   {config.hero.mode === "shelf" && (
                     <Button
                       type="button"

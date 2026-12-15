@@ -12,8 +12,10 @@ import {
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -32,7 +34,6 @@ import type {
   JellyfinCompatUpdate,
 } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
-import { ConfirmButton } from "../ConfirmButton";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 import { SecretBanner } from "./ApiCredentials";
@@ -57,9 +58,6 @@ function cidrList(text: string): string[] {
 function errorReason(err: unknown): string {
   return err instanceof Error ? err.message : "";
 }
-
-const SELECT_CLASS =
-  "h-10 rounded-[var(--radius-control)] border border-input bg-transparent px-3 text-sm";
 
 // Integration keys (ADR-0171 §2.4, CORE-2725): durable, revocable credentials a
 // tool such as Seerr holds instead of a Profile PIN. Each is bound to an
@@ -143,9 +141,10 @@ function IntegrationKeys({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="jellyfin-compat-key-profile">{t("jellyfinCompatKeyProfile")}</Label>
-            <select
+            <NativeSelect
               id="jellyfin-compat-key-profile"
-              className={`${SELECT_CLASS} block`}
+              size="default"
+              className="block"
               value={selected}
               onChange={(e) => setProfileID(e.target.value)}
             >
@@ -154,7 +153,7 @@ function IntegrationKeys({
                   {p.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
           <Button type="submit" disabled={!name.trim() || creating}>
             <Plus className="console-nav-icon" aria-hidden />

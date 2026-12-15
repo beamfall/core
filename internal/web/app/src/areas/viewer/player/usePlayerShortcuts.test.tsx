@@ -371,6 +371,34 @@ describe("usePlayerShortcuts (CORE-1682)", () => {
     expect(press("ArrowUp").defaultPrevented).toBe(false);
   });
 
+  it("routes chapter jumps, frame steps, and digit percentage jumps through seekTo callback when provided", () => {
+    const seekTo = vi.fn();
+    const markers: PlaybackMarker[] = [
+      { startSeconds: 0, segmentKind: "chapter", title: "Opening" },
+      { startSeconds: 120, segmentKind: "chapter", title: "Middle" },
+    ];
+    const { video } = setup(
+      {
+        markers,
+        seekTo,
+        streamTime: () => 50,
+        streamDuration: () => 250,
+      },
+      { currentTime: 0, duration: 100, paused: true },
+    );
+
+    press("5");
+    expect(seekTo).toHaveBeenLastCalledWith(125);
+    expect(video.currentTime).toBe(0);
+
+    press("PageDown");
+    expect(seekTo).toHaveBeenLastCalledWith(120);
+
+    press(".");
+    expect(seekTo).toHaveBeenLastCalledWith(1 / 30);
+    expect(video.currentTime).toBe(0);
+  });
+
   it("keeps Space native on buttons, checkboxes, text inputs, textareas, selects, contenteditable, and open dialogs/menus", () => {
     const togglePlay = vi.fn();
     setup({ togglePlay });

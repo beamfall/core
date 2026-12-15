@@ -1,0 +1,133 @@
+import { Canvas, Meta } from "@storybook/addon-docs/blocks";
+import * as PlatformGalleryStories from "./storybook/PlatformGallery.stories";
+
+<Meta title="Overview / Design System" />
+
+# Beamfall Multi-Surface Design System Portal
+
+Beamfall ships one coherent design system across **Web**, **Apple (`BeamfallAppleLab`)**, and **Android (`beamfall-android-ui/lab`)**, anchored to **`beamfall-design-system` token release `1.6.0`**.
+
+---
+
+## 1. Four-Tier Web Component Architecture
+
+Dependencies in `internal/web/app/src/` flow strictly **downward**. Upward imports and cross-area imports are forbidden and enforced by Vitest ratchets.
+
+```text
+Tier 4 (Area Features: src/areas/)
+  └──▶ Tier 3 (Chrome & Shared Domain: src/components/chrome/, src/components/beamfall/)
+        └──▶ Tier 2 (Layouts & Feedback: src/components/layout/)
+              └──▶ Tier 1 (Atoms: src/components/ui/)
+```
+
+<div style={{ overflowX: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-surface)", background: "var(--bg-surface)", marginBlock: "1rem" }}>
+  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem", textAlign: "left" }}>
+    <thead>
+      <tr style={{ borderBottom: "1px solid var(--border-strong)", background: "var(--bg-raised)", color: "var(--text-primary)" }}>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Tier</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Directory</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Responsibility</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Key Exports</th>
+      </tr>
+    </thead>
+    <tbody style={{ color: "var(--text-secondary)" }}>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Tier 1 — Atoms</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>src/components/ui/</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Domain-agnostic Base UI &amp; Tailwind primitives; zero colour literals</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>Button</code>, <code>Input</code>, <code>NativeSelect</code>, <code>Checkbox</code>, <code>Switch</code>, <code>Tabs</code>, <code>Dialog</code>, <code>AlertDialog</code>, <code>Badge</code>, <code>Card</code>, <code>Skeleton</code>, <code>Segmented</code>, <code>ConfirmButton</code>, <code>Tooltip</code></td>
+      </tr>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Tier 2 — Layouts &amp; Feedback</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>src/components/layout/</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Mandatory page framing, feedback banners, and form scaffolding</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>PageContainer</code>, <code>PageHeader</code>, <code>StateView</code>, <code>InlineAlert</code>, <code>SettingRow</code>, <code>FormField</code>, <code>DetailHeroLayout</code></td>
+      </tr>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Tier 3 — Chrome &amp; Shared Domain</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>src/components/chrome/</code>, <code>src/components/beamfall/</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Persistent <code>AppShell</code>, navigation rails, unchromed gates, workbench &amp; media widgets</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>AppShell</code>, <code>LibrarySidebar</code>, <code>PhoneTabBar</code>, <code>PageShell</code>, <code>ManageSection</code>, <code>DataTable</code>, <code>ProfileAvatar</code></td>
+      </tr>
+      <tr>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Tier 4 — Area Features</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>src/areas/</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Route-owned feature surfaces (<code>viewer</code>, <code>manage</code>, <code>console</code>, <code>setup</code>, <code>slideshow</code>, <code>enroll</code>, <code>join</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}>Area routes and feature sections; no cross-area imports</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+### Automated Guardrails
+
+- **Architecture & bundle ratchets:** `npx vitest run src/components/layout/design-system-conformance.test.ts`
+- **Base UI / keyboard widget conformance:** `npx vitest run src/components/ui/widget-conformance.test.ts`
+- **Storybook `axe-core` WCAG 2.2 A+AA sweep:** `npx vitest run src/components/ui/storybook-a11y.test.tsx`
+- **Zero colour literals:** `node scripts/check-colour-literals.mjs`
+
+---
+
+## 2. Token Release `1.6.0` (`beamfall-design-system`)
+
+All colour, surface, elevation, and semantic state values originate from **`beamfall-design-system` token release `1.6.0`** (`tokens/releases/1.6.0/beamfall-tokens.css`). Never write hex, `rgb()`, `oklch()`, named CSS colours, or Tailwind palette utilities in `.tsx` or `.css`.
+
+- **Generated Web outputs (`npm run tokens:generate` / `npm run tokens:check`):**
+  - `src/styles/tokens.css` — canonical primitive & role tokens (`1.6.0`)
+  - `src/styles/tokens-preset.css` — default dark/light preset roles
+  - `src/lib/theme/theme.generated.ts` — TypeScript preset definitions for runtime theming (`src/lib/theme/runtime.ts`)
+  - `internal/theme/presets.gen.go` — Go server-side theme preset parity
+- **Toolbar axes in Storybook:**
+  - **Register (`data-register`):** `viewer`, `manage`, `console`, `cinema`
+  - **Theme (`data-theme`):** `dark`, `light` (`.bf-media`, `.bf-mini-player`, and `.theme-cinema` remain dark)
+  - **Direction (`dir`):** `ltr`, `rtl` (backed by logical CSS utilities and `DirectionProvider`)
+  - **Viewport:** `Phone (390×844)`, `Tablet (820×1180)`, `Desktop (1440×900)`, `10-Foot TV (1920×1080)`
+
+---
+
+## 3. Multi-Surface Parity Pairing
+
+Web Storybook pairs directly with the native component labs so every surface shares the same `1.6.0` token semantics, state vocabulary, and accessibility contracts (ADR-0100):
+
+<div style={{ overflowX: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-surface)", background: "var(--bg-surface)", marginBlock: "1rem" }}>
+  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem", textAlign: "left" }}>
+    <thead>
+      <tr style={{ borderBottom: "1px solid var(--border-strong)", background: "var(--bg-raised)", color: "var(--text-primary)" }}>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Surface Lab</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Repository / Target</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Form Factors</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Token Consumer</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Verification Harness</th>
+      </tr>
+    </thead>
+    <tbody style={{ color: "var(--text-secondary)" }}>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Web Storybook</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>beamfall/internal/web/app</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Phone (<code>390×844</code>), Tablet (<code>820×1180</code>), Desktop (<code>1440×900</code>), 10-Foot TV (<code>1920×1080</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>tokens.css</code> (<code>1.6.0</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}>Vitest + <code>axe-core</code> (<code>storybook-a11y.test.tsx</code>), Playwright E2E</td>
+      </tr>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}><code>BeamfallAppleLab</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>beamfall-apple</code> (<code>ui-catalog/</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}>iOS, iPadOS, macOS (<code>BeamfallManager</code>), tvOS (<code>BeamfallTV</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>BeamfallDesignSystem</code> (<code>1.6.0</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>UICatalogSnapshotTests</code>, <code>script/ui_catalog_a11y_gate.sh</code> (APPLE-7)</td>
+      </tr>
+      <tr>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}><code>beamfall-android-ui/lab</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>beamfall-android-ui</code> (<code>:ui</code> + <code>:lab</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}>Phone, Tablet, Google TV</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>BeamfallTokens.kt</code> (<code>1.6.0</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>:ui:assemble :lab:assembleDebug</code>, Roborazzi &amp; Compose UI tests</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+---
+
+## 4. Live Portal & Parity Gallery
+
+<Canvas of={PlatformGalleryStories.AllSurfaces} sourceState="none" />

@@ -1,6 +1,4 @@
 import {
-  AlertCircle,
-  CheckCircle2,
   Pause,
   Play,
   RefreshCw,
@@ -12,6 +10,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { AppShell } from "@/components/chrome/AppShell";
+import { InlineAlert, PageContainer, PageHeader, StateView } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { controlSession, fetchProfileSessions } from "@/lib/graphql";
@@ -60,49 +59,42 @@ export function RemotePage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="mydata mx-auto flex max-w-4xl flex-col gap-6">
-        <header className="mydata-hero flex flex-wrap items-end justify-between gap-4">
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <h1 className="bf-page-title">{t("remoteTitle")}</h1>
-            <p className="bf-lead max-w-2xl">{t("remoteLead")}</p>
-          </div>
-          <Button variant="outline" size="sm" onClick={refresh}>
-            <RefreshCw className="size-3.5" aria-hidden />
-            {t("remoteRefresh")}
-          </Button>
-        </header>
+      <PageContainer width="medium">
+        <PageHeader
+          title={t("remoteTitle")}
+          subtitle={t("remoteLead")}
+          actions={
+            <Button variant="outline" size="sm" onClick={refresh}>
+              <RefreshCw className="size-3.5" aria-hidden />
+              {t("remoteRefresh")}
+            </Button>
+          }
+        />
 
-        {notice && <RemoteNotice notice={notice} />}
+        {notice && (
+          <InlineAlert tone={notice.tone === "ok" ? "success" : "danger"}>
+            {notice.text}
+          </InlineAlert>
+        )}
 
-        <section className="mydata-panel" aria-label={t("remoteTitle")}>
+        <section
+          className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+          aria-label={t("remoteTitle")}
+        >
           {loadError ? (
-            <RemoteNotice notice={{ tone: "error", text: t("remoteLoadError") }} />
+            <InlineAlert tone="danger">{t("remoteLoadError")}</InlineAlert>
           ) : sessions === null ? null : sessions.length === 0 ? (
-            <p className="mydata-muted">{t("remoteEmpty")}</p>
+            <StateView kind="empty" className="py-6" description={t("remoteEmpty")} />
           ) : (
-            <ul className="mydata-list">
+            <ul className="m-0 list-none border-t border-[var(--border-subtle)] p-0">
               {sessions.map((session) => (
                 <RemoteDevice key={session.sessionID} session={session} send={send} />
               ))}
             </ul>
           )}
         </section>
-      </div>
+      </PageContainer>
     </AppShell>
-  );
-}
-
-function RemoteNotice({ notice }: { notice: Notice }) {
-  const Icon = notice.tone === "ok" ? CheckCircle2 : AlertCircle;
-  return (
-    <p
-      className="mydata-notice"
-      data-tone={notice.tone}
-      role={notice.tone === "error" ? "alert" : "status"}
-    >
-      <Icon className="size-4 shrink-0" aria-hidden />
-      <span>{notice.text}</span>
-    </p>
   );
 }
 

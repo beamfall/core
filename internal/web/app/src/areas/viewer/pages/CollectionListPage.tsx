@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
+import { InlineAlert, PageContainer, PageHeader, StateView } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -98,11 +99,8 @@ export function CollectionListPage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="mydata mx-auto flex max-w-4xl flex-col gap-6">
-        <header className="mydata-hero flex flex-col gap-1.5">
-          <h1 className="bf-page-title">{t("viewerCollectionsTitle")}</h1>
-          <p className="bf-lead max-w-2xl">{t("viewerCollectionsLead")}</p>
-        </header>
+      <PageContainer width="medium">
+        <PageHeader title={t("viewerCollectionsTitle")} subtitle={t("viewerCollectionsLead")} />
         {libraries.length > 0 && (
           <NewCollectionForm
             libraries={libraries}
@@ -113,34 +111,40 @@ export function CollectionListPage() {
           />
         )}
         {groups === null && !failed && (
-          <p className="mydata-muted" role="status">
+          <p className="m-0 text-sm text-[var(--text-muted)]" role="status">
             {t("loading")}
           </p>
         )}
         {failed && (
-          <div role="alert" className="bf-empty flex flex-col gap-3">
-            <p className="text-sm text-[var(--text-secondary)]">
-              {t("viewerCollectionsLoadFailed")}
-            </p>
-            <Button variant="outline" className="self-start" onClick={() => void load()}>
-              {t("jobRetryAction")}
-            </Button>
-          </div>
+          <StateView
+            kind="error"
+            title={t("viewerCollectionsLoadFailed")}
+            onRetry={() => void load()}
+            retryLabel={t("jobRetryAction")}
+          />
         )}
         {groups !== null && total === 0 && (
-          <p className="mydata-empty" role="status">
-            {t("viewerCollectionsEmpty")}
-          </p>
+          <StateView kind="empty" description={t("viewerCollectionsEmpty")} />
         )}
         {mine.length > 0 && (
-          <section className="mydata-panel" aria-label={t("viewerCollectionsMine")}>
-            <h2 className="mydata-panel-title">{t("viewerCollectionsMine")}</h2>
+          <section
+            className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+            aria-label={t("viewerCollectionsMine")}
+          >
+            <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
+              {t("viewerCollectionsMine")}
+            </h2>
             <CollectionCards collections={mine} posters={posters} />
           </section>
         )}
         {sharedWithMe.length > 0 && (
-          <section className="mydata-panel" aria-label={t("viewerCollectionsSharedWithMe")}>
-            <h2 className="mydata-panel-title">{t("viewerCollectionsSharedWithMe")}</h2>
+          <section
+            className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+            aria-label={t("viewerCollectionsSharedWithMe")}
+          >
+            <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
+              {t("viewerCollectionsSharedWithMe")}
+            </h2>
             <CollectionCards
               collections={sharedWithMe}
               posters={posters}
@@ -158,15 +162,19 @@ export function CollectionListPage() {
             return (
               <section
                 key={group.library.id}
-                className="mydata-panel"
+                className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
                 aria-label={heading || t("viewerCollectionsTitle")}
               >
-                {heading && <h2 className="mydata-panel-title">{heading}</h2>}
+                {heading && (
+                  <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
+                    {heading}
+                  </h2>
+                )}
                 <CollectionCards collections={group.collections} posters={posters} />
               </section>
             );
           })}
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }
@@ -302,8 +310,14 @@ function NewCollectionForm({
   }
 
   return (
-    <form className="mydata-panel" onSubmit={submit} aria-label={t("viewerCollectionsNew")}>
-      <h2 className="mydata-panel-title">{t("viewerCollectionsNew")}</h2>
+    <form
+      className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+      onSubmit={submit}
+      aria-label={t("viewerCollectionsNew")}
+    >
+      <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
+        {t("viewerCollectionsNew")}
+      </h2>
       <div className="flex flex-wrap items-end gap-3">
         <label htmlFor={nameID} className="flex min-w-48 flex-1 flex-col gap-1 text-sm">
           {t("viewerCollectionsName")}
@@ -319,7 +333,7 @@ function NewCollectionForm({
             {t("viewerCollectionsLibrary")}
             <NativeSelect
               id={libraryID}
-              className="h-10 rounded-md border border-input bg-[var(--control-bg)] px-3 text-sm"
+              size="default"
               value={target ?? ""}
               onValueChange={setLibrary}
             >
@@ -346,12 +360,10 @@ function NewCollectionForm({
           {t("viewerCollectionsShareHousehold")}
         </label>
       )}
-      {!(canShare && shared) && <p className="mydata-muted">{t("viewerCollectionsPrivateHint")}</p>}
-      {failed && (
-        <p role="alert" className="text-sm text-[var(--state-danger)]">
-          {t("viewerCollectionsCreateFailed")}
-        </p>
+      {!(canShare && shared) && (
+        <p className="m-0 text-sm text-[var(--text-muted)]">{t("viewerCollectionsPrivateHint")}</p>
       )}
+      {failed && <InlineAlert tone="danger">{t("viewerCollectionsCreateFailed")}</InlineAlert>}
     </form>
   );
 }

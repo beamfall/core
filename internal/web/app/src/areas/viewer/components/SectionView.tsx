@@ -1,9 +1,10 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
 import { isRankedShelf, rankShelfItems } from "../lib/containerPage";
 import { SECTION_GRID_CAP } from "../lib/sections";
@@ -40,6 +41,9 @@ export function SectionView({
   headingLevel = "h2",
   controls,
   gridStatus,
+  sectionRef,
+  priorityCount = 0,
+  busy = false,
 }: {
   section: Section;
   items: SourceItem[];
@@ -56,6 +60,11 @@ export function SectionView({
   headingLevel?: "h2" | "h3";
   controls?: ReactNode;
   gridStatus?: string;
+  sectionRef?: Ref<HTMLElement>;
+  /** Number of leading cards in this section to mark high-priority (`fetchPriority="high"` + `loading="eager"`). */
+  priorityCount?: number;
+  /** Keep previous items dimmed while a filter/sort/lens refetch is in flight. */
+  busy?: boolean;
 }) {
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
@@ -94,7 +103,7 @@ export function SectionView({
   const title = displayString(section.title, displayLocale);
 
   return (
-    <section className="bf-section flex flex-col gap-3">
+    <section ref={sectionRef} className="bf-section flex flex-col gap-3">
       <SectionHeading
         title={title}
         level={headingLevel}
@@ -106,7 +115,12 @@ export function SectionView({
       />
       {controls}
       <ShelfFrame enabled={section.kind === "shelf"} railRef={gridRef}>
-        <ul ref={gridRef} className={containerClass} aria-label={title}>
+        <ul
+          ref={gridRef}
+          className={cn(containerClass, busy && "opacity-60 transition-opacity")}
+          aria-busy={busy || undefined}
+          aria-label={title}
+        >
           {window && window.topPad > 0 && (
             <li
               aria-hidden
@@ -131,6 +145,7 @@ export function SectionView({
                 intrinsicArtwork={intrinsicArtwork}
                 quickPlay={containerClass !== "bf-stack"}
                 continueWatching={section.source?.kind === "continue-watching"}
+                priority={index < priorityCount}
                 focusAnchor={
                   navigationID
                     ? {

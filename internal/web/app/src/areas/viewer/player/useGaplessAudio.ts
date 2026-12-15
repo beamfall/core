@@ -305,12 +305,135 @@ export function heardTime(video: HTMLMediaElement, mediaID: string): number {
 }
 
 /**
+ * The duration of `mediaID`'s active decoded segment in stream seconds, or 0
+ * when no segment is active.
+ */
+export function heardDuration(video: HTMLMediaElement, mediaID: string): number {
+  const bridge = bridges.get(video);
+  const segment = bridge && segmentFor(bridge, mediaID);
+  if (!segment) return 0;
+  const track = bridge.tracks.get(mediaID);
+  return Math.max(
+    segment.offset + segment.duration,
+    track ? track.trim.offset + track.trim.duration : 0,
+  );
+}
+
+/**
  * The node carrying the decoded tracks' sound while `mediaID` is heard from one,
  * else null: the visualizer's analysis reads it there (CORE-2209).
  */
 export function decodedSound(video: HTMLMediaElement, mediaID: string): AudioNode | null {
   const bridge = bridges.get(video);
   return bridge && segmentFor(bridge, mediaID) ? bridge.output : null;
+}
+
+/**
+ * Whether `mediaID` is currently playing from a scheduled Web Audio segment
+ * on a running AudioContext.
+ */
+export function isGaplessPlaying(video: HTMLMediaElement, mediaID: string): boolean {
+  const bridge = bridges.get(video);
+  return Boolean(bridge && bridge.context.state === "running" && segmentFor(bridge, mediaID));
+}
+
+/**
+ * Whether `mediaID` has a decoded Web Audio track held on `video`'s bridge.
+ */
+export function hasDecodedTrack(video: HTMLMediaElement, mediaID: string): boolean {
+  return Boolean(bridges.get(video)?.tracks.has(mediaID));
+}
+
+/**
+ * Whether any decoded track is currently playing from a scheduled Web Audio
+ * segment on a running AudioContext.
+ */
+export function isAnyGaplessPlaying(video: HTMLMediaElement): boolean {
+  const bridge = bridges.get(video);
+  return Boolean(bridge && bridge.context.state === "running" && bridge.segments.length > 0);
+}
+
+/**
+ * The mediaID of the Web Audio segment currently sounding on `video`, or `""`
+ * when no gapless segment is playing.
+ */
+export function activeGaplessMediaID(video: HTMLMediaElement): string {
+  const bridge = bridges.get(video);
+  if (!bridge || bridge.context.state !== "running" || bridge.segments.length === 0) return "";
+  const latency = bridge.context.outputLatency;
+  const out = bridge.context.currentTime - (Number.isFinite(latency) ? latency : 0);
+  const active = bridge.segments.find(
+    (segment) => segment.start <= out && out < segment.start + segment.duration,
+  );
+  return active?.mediaID ?? bridge.segments[0]?.mediaID ?? "";
+}
+
+/**
+ * Stops active gapless audio for `mediaID` and clears any pending start,
+ * keeping decoded tracks when the element is held muted so play can resume them.
+ */
+export function pauseGapless(video: HTMLMediaElement, mediaID: string): void {
+  const bridge = bridges.get(video);
+  if (!bridge) return;
+  clearPending(bridge);
+  if (bridge.segments.length === 0) return;
+  if (muteHeld(video) && bridge.tracks.has(mediaID)) silence(bridge);
+  else handBack(video);
+}
+
+/**
+ * Seeks an already-decoded gapless track directly on the Web Audio clock and
+ * keeps the muted shadow element in step. Returns false (handing sound back
+ * to the element if a segment was playing) when gapless cannot handle the seek.
+ */
+export function seekGapless(
+  video: HTMLMediaElement,
+  mediaID: string,
+  targetSeconds: number,
+): boolean {
+  const bridge = bridges.get(video);
+  const track = bridge?.tracks.get(mediaID);
+  if (
+    !bridge ||
+    !track ||
+    bridge.context.state !== "running" ||
+    video.playbackRate !== 1 ||
+    audioDelayHolds(video)
+  ) {
+    if (bridge && bridge.segments.length > 0) handBack(video);
+    return false;
+  }
+  const end = track.trim.offset + track.trim.duration;
+  const from = Math.min(Math.max(targetSeconds, track.trim.offset), end);
+  clearPending(bridge);
+  silence(bridge);
+  holdMute(video);
+  if (end - from < JOIN_MARGIN_SECONDS) {
+    handBack(video);
+    return false;
+  }
+  schedule(
+    bridge,
+    mediaID,
+    track.buffer,
+    { offset: from, duration: end - from },
+    bridge.context.currentTime + START_LOOKAHEAD_SECONDS,
+    video,
+  );
+  const shadowTarget = Math.min(
+    from,
+    Number.isFinite(video.duration) && video.duration > 0
+      ? Math.max(0, video.duration - 0.05)
+      : from,
+  );
+  bridge.ownSeek = Math.abs(video.currentTime - shadowTarget) > 0.05 && video.readyState >= 1;
+  bridge.steppedAt = bridge.context.currentTime;
+  video.currentTime = shadowTarget;
+  if (video.paused && !video.ended) {
+    const started = video.play();
+    if (started && typeof started.catch === "function") void started.catch(() => {});
+  }
+  return true;
 }
 
 /** Stops the decoded audio and gives the element its sound back. */
@@ -383,7 +506,6 @@ function schedule(
     bridge.tracks.delete(mediaID);
     if (
       bridge.segments.length > 0 &&
-      !video.ended &&
       segment.duration > 0 &&
       bridge.context.currentTime >= segment.start + segment.duration - 0.5
     ) {
@@ -585,16 +707,9 @@ export function useGaplessAudio({
     // Stops the decoded audio for a pause or seek. Held muted over its decoded
     // track, the element starts it again when it plays on; otherwise it takes
     // the sound back.
-    const interrupt = (bridge: Bridge) => {
-      clearPending(bridge);
-      if (bridge.segments.length === 0) return;
-      if (muteHeld(video) && bridge.tracks.has(mediaIDRef.current)) silence(bridge);
-      else handBack(video);
-    };
     const onPause = () => {
-      const bridge = bridges.get(video);
       // The element also pauses when it reaches its end, which is the join.
-      if (bridge && !video.ended) interrupt(bridge);
+      if (!video.ended) pauseGapless(video, mediaIDRef.current);
     };
     const onSeeking = () => {
       const bridge = bridges.get(video);
@@ -606,7 +721,7 @@ export function useGaplessAudio({
       // starts again from where the listener seeks.
       const id = mediaIDRef.current;
       const resumes = muteHeld(video) && (bridge.tracks.has(id) || bridge.pending?.mediaID === id);
-      interrupt(bridge);
+      pauseGapless(video, id);
       if (resumes && !video.paused && !armed(bridge)) handBack(video);
     };
     const onRate = () => {
@@ -632,6 +747,25 @@ export function useGaplessAudio({
       // The element loads the next track while a decoded one plays: it must
       // not be heard.
       shadow(video);
+    };
+    const syncShadowLoad = () => {
+      const bridge = bridges.get(video);
+      if (!bridge || bridge.context.state !== "running") return;
+      const segment = segmentFor(bridge, mediaIDRef.current);
+      if (!segment) return;
+      shadow(video);
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        const heard = bridge.context.currentTime - segment.start + segment.offset;
+        const target = Math.min(Math.max(0, heard), Math.max(0, video.duration - 0.05));
+        if (Math.abs(video.currentTime - target) > SYNC_TOLERANCE_SECONDS) {
+          bridge.ownSeek = true;
+          bridge.steppedAt = bridge.context.currentTime;
+          video.currentTime = target;
+        }
+      }
+      if (video.paused && !video.ended) {
+        void video.play().catch(() => {});
+      }
     };
     const keepInStep = () => {
       const bridge = active();
@@ -705,6 +839,9 @@ export function useGaplessAudio({
     video.addEventListener("volumechange", onVolume);
     video.addEventListener("emptied", onLoad);
     video.addEventListener("loadstart", onLoad);
+    video.addEventListener("loadedmetadata", syncShadowLoad);
+    video.addEventListener("loadeddata", syncShadowLoad);
+    video.addEventListener("canplay", syncShadowLoad);
     video.addEventListener("playing", onPlaying);
     video.addEventListener("waiting", onStalled);
     video.addEventListener("stalled", onStalled);
@@ -722,6 +859,9 @@ export function useGaplessAudio({
       video.removeEventListener("volumechange", onVolume);
       video.removeEventListener("emptied", onLoad);
       video.removeEventListener("loadstart", onLoad);
+      video.removeEventListener("loadedmetadata", syncShadowLoad);
+      video.removeEventListener("loadeddata", syncShadowLoad);
+      video.removeEventListener("canplay", syncShadowLoad);
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("waiting", onStalled);
       video.removeEventListener("stalled", onStalled);

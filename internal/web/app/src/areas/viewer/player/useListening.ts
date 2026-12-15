@@ -116,7 +116,12 @@ export function useLongPauseSkip(
       clearTimeout(timer);
       const time = video.currentTime;
       const span = longPauseAt(spans, time);
-      if (span && span !== jumped && !video.seeking) {
+      const trailing =
+        span !== undefined &&
+        Number.isFinite(video.duration) &&
+        video.duration > 0 &&
+        span.end >= video.duration - 0.25;
+      if (span && span !== jumped && !video.seeking && !video.paused && !trailing) {
         jumped = span;
         jumpFrom = time;
         video.currentTime = span.end;

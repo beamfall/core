@@ -10,7 +10,9 @@ import {
 import {
   type ComponentType,
   type CSSProperties,
+  createContext,
   type ReactNode,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -201,6 +203,11 @@ function AreaSwitch({ areas, phone }: { areas: ShellArea[]; phone: boolean }) {
   );
 }
 
+// When an area layout route (such as ViewerShellLayout) already provides <AppShell>,
+// inner pages pass straight through so chrome never duplicates or remounts on
+// navigation while standalone page unit tests still render <AppShell> directly.
+export const ShellProvidedContext = createContext(false);
+
 // The shared app chrome (ADR-0007): a register-aware header + content slot in
 // the Cinema Dark / Workbench design language. Device Role and Reveal state are
 // visible chips, never a hidden mode. Areas render their content inside
@@ -214,6 +221,14 @@ export function AppShell({
   /** Optional area-specific header actions, rendered before the icons (the Viewer search). */
   actions?: ReactNode;
 }) {
+  const shellProvided = useContext(ShellProvidedContext);
+  if (shellProvided) {
+    return <>{children}</>;
+  }
+  return <AppShellFrame actions={actions}>{children}</AppShellFrame>;
+}
+
+function AppShellFrame({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
   const location = useLocation();
@@ -345,158 +360,160 @@ export function AppShell({
 
   if (beamfallHost) {
     return (
-      <>
+      <ShellProvidedContext.Provider value={true}>
         <SkipLink />
         <main id={MAIN_CONTENT_ID} tabIndex={-1} className="bf-main px-4 py-6">
           {children}
         </main>
-      </>
+      </ShellProvidedContext.Provider>
     );
   }
 
   return (
-    <div className={"bf-shell min-h-screen text-foreground" + (tabBar ? " has-tabbar" : "")}>
-      <SkipLink />
-      <header className={"bf-header" + (revealed ? " is-revealed" : "")}>
-        {hasSidebar && (
-          <ActionTooltip label={t("navLabel")} side="bottom">
-            <button
-              ref={menuButtonRef}
-              type="button"
-              className="bf-icon-button bf-menu-button"
-              aria-label={t("navLabel")}
-              aria-haspopup={phone ? "dialog" : undefined}
-              aria-controls={!phone || drawerOpen ? sidebarId : undefined}
-              aria-expanded={phone ? drawerOpen : !collapsed}
-              onClick={toggleSidebar}
-            >
-              <Menu aria-hidden className="size-5" />
-            </button>
-          </ActionTooltip>
-        )}
-        <Link to="/" className="bf-brand" aria-label={t("brand")}>
-          <span aria-hidden className="bf-mark" />
-          <span aria-hidden className="bf-wordmark" />
-        </Link>
-        <ServerBuildLabel hidden={phone} />
-        {areas.length > 1 && <AreaSwitch areas={areas} phone={phone} />}
-
-        <div className="bf-actions">
-          {actions}
-          {revealed && (
-            <Badge variant="outline" className="bf-chip-revealed">
-              {t("revealed")}
-            </Badge>
-          )}
-          {!phone && isManager && <ServerActivity />}
-          {register === "viewer" && session && !needsEnroll && (
-            <ActionTooltip label={t("notifications")} side="bottom">
-              <Link
-                to="/notifications"
-                className={
-                  "bf-icon-button" + (location.pathname === "/notifications" ? " is-active" : "")
-                }
-                aria-label={t("notificationsUnreadAria", { count: unreadLabel })}
+    <ShellProvidedContext.Provider value={true}>
+      <div className={"bf-shell min-h-screen text-foreground" + (tabBar ? " has-tabbar" : "")}>
+        <SkipLink />
+        <header className={"bf-header" + (revealed ? " is-revealed" : "")}>
+          {hasSidebar && (
+            <ActionTooltip label={t("navLabel")} side="bottom">
+              <button
+                ref={menuButtonRef}
+                type="button"
+                className="bf-icon-button bf-menu-button"
+                aria-label={t("navLabel")}
+                aria-haspopup={phone ? "dialog" : undefined}
+                aria-controls={!phone || drawerOpen ? sidebarId : undefined}
+                aria-expanded={phone ? drawerOpen : !collapsed}
+                onClick={toggleSidebar}
               >
-                <Bell aria-hidden className="size-[18px]" />
-                {unreadNotifications > 0 && (
-                  <span className="bf-notification-count" aria-hidden>
-                    {unreadLabel}
-                  </span>
-                )}
-              </Link>
+                <Menu aria-hidden className="size-5" />
+              </button>
             </ActionTooltip>
           )}
-          {session && <AccountMenu showActivity={phone} />}
-        </div>
-      </header>
+          <Link to="/" className="bf-brand" aria-label={t("brand")}>
+            <span aria-hidden className="bf-mark" />
+            <span aria-hidden className="bf-wordmark" />
+          </Link>
+          <ServerBuildLabel hidden={phone} />
+          {areas.length > 1 && <AreaSwitch areas={areas} phone={phone} />}
 
-      <div className={"bf-body" + (resizing ? " is-resizing" : "")}>
-        {hasSidebar &&
-          manifest &&
-          (phone ? (
-            <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
-              <DialogPrimitive.Portal>
-                <DialogPrimitive.Backdrop className="bf-sidebar-scrim" />
-                <DialogPrimitive.Popup
-                  aria-label={t("navLabel")}
-                  initialFocus={drawerInitialFocus}
-                  finalFocus={drawerOpenerRef}
-                  render={
-                    <LibrarySidebar
-                      id={sidebarId}
-                      navigation={manifest.navigation}
-                      libraries={manifest.libraries}
-                      activeNodeId={activeNodeId}
-                      collapsed={false}
-                      drawer
-                      onNavigate={() => setDrawerOpen(false)}
-                      prefs={sidebarPrefs}
-                      prefsReady={sidebarPrefsReady}
-                      onSavePrefs={sidebarEditable ? saveSidebarPrefs : undefined}
-                      showPersonal={sidebarEditable}
-                      pathname={location.pathname}
-                      workflowSurfaces={workflowSurfaces}
-                    />
+          <div className="bf-actions">
+            {actions}
+            {revealed && (
+              <Badge variant="outline" className="bf-chip-revealed">
+                {t("revealed")}
+              </Badge>
+            )}
+            {!phone && isManager && <ServerActivity />}
+            {register === "viewer" && session && !needsEnroll && (
+              <ActionTooltip label={t("notifications")} side="bottom">
+                <Link
+                  to="/notifications"
+                  className={
+                    "bf-icon-button" + (location.pathname === "/notifications" ? " is-active" : "")
                   }
-                />
-              </DialogPrimitive.Portal>
-            </DialogPrimitive.Root>
-          ) : (
-            <LibrarySidebar
-              id={sidebarId}
-              navigation={manifest.navigation}
-              libraries={manifest.libraries}
-              activeNodeId={activeNodeId}
-              collapsed={collapsed}
-              drawer={false}
-              onNavigate={() => setDrawerOpen(false)}
-              prefs={sidebarPrefs}
-              prefsReady={sidebarPrefsReady}
-              onSavePrefs={sidebarEditable ? saveSidebarPrefs : undefined}
-              showPersonal={sidebarEditable}
-              pathname={location.pathname}
-              workflowSurfaces={workflowSurfaces}
-              style={{ "--bf-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+                  aria-label={t("notificationsUnreadAria", { count: unreadLabel })}
+                >
+                  <Bell aria-hidden className="size-[18px]" />
+                  {unreadNotifications > 0 && (
+                    <span className="bf-notification-count" aria-hidden>
+                      {unreadLabel}
+                    </span>
+                  )}
+                </Link>
+              </ActionTooltip>
+            )}
+            {session && <AccountMenu showActivity={phone} />}
+          </div>
+        </header>
+
+        <div className={"bf-body" + (resizing ? " is-resizing" : "")}>
+          {hasSidebar &&
+            manifest &&
+            (phone ? (
+              <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+                <DialogPrimitive.Portal>
+                  <DialogPrimitive.Backdrop className="bf-sidebar-scrim" />
+                  <DialogPrimitive.Popup
+                    aria-label={t("navLabel")}
+                    initialFocus={drawerInitialFocus}
+                    finalFocus={drawerOpenerRef}
+                    render={
+                      <LibrarySidebar
+                        id={sidebarId}
+                        navigation={manifest.navigation}
+                        libraries={manifest.libraries}
+                        activeNodeId={activeNodeId}
+                        collapsed={false}
+                        drawer
+                        onNavigate={() => setDrawerOpen(false)}
+                        prefs={sidebarPrefs}
+                        prefsReady={sidebarPrefsReady}
+                        onSavePrefs={sidebarEditable ? saveSidebarPrefs : undefined}
+                        showPersonal={sidebarEditable}
+                        pathname={location.pathname}
+                        workflowSurfaces={workflowSurfaces}
+                      />
+                    }
+                  />
+                </DialogPrimitive.Portal>
+              </DialogPrimitive.Root>
+            ) : (
+              <LibrarySidebar
+                id={sidebarId}
+                navigation={manifest.navigation}
+                libraries={manifest.libraries}
+                activeNodeId={activeNodeId}
+                collapsed={collapsed}
+                drawer={false}
+                onNavigate={() => setDrawerOpen(false)}
+                prefs={sidebarPrefs}
+                prefsReady={sidebarPrefsReady}
+                onSavePrefs={sidebarEditable ? saveSidebarPrefs : undefined}
+                showPersonal={sidebarEditable}
+                pathname={location.pathname}
+                workflowSurfaces={workflowSurfaces}
+                style={{ "--bf-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+              />
+            ))}
+          {hasSidebar && manifest && !phone && !collapsed && (
+            <SidebarResizer
+              sidebarId={sidebarId}
+              width={sidebarWidth}
+              onChange={setSidebarWidth}
+              onCommit={writeSidebarWidth}
+              onResizingChange={setResizing}
             />
-          ))}
-        {hasSidebar && manifest && !phone && !collapsed && (
-          <SidebarResizer
+          )}
+          <div className="bf-content">
+            {needsEnroll ? (
+              <div role="status" className="bf-banner">
+                {t("enrollLead")}
+              </div>
+            ) : (
+              connectionState === "reconnecting" && (
+                <div role="status" aria-live="polite" className="bf-banner">
+                  {t("reconnecting")}
+                </div>
+              )
+            )}
+
+            <main id={MAIN_CONTENT_ID} tabIndex={-1} className="bf-main px-4 py-6">
+              {children}
+            </main>
+          </div>
+        </div>
+        {tabBar && (
+          <PhoneTabBar
+            pathname={location.pathname}
+            onHome={homeNodeId !== "" && activeNodeId === homeNodeId}
             sidebarId={sidebarId}
-            width={sidebarWidth}
-            onChange={setSidebarWidth}
-            onCommit={writeSidebarWidth}
-            onResizingChange={setResizing}
+            drawerGroup={drawerOpen ? drawerGroup : null}
+            showPersonal={sidebarEditable}
+            onOpenGroup={openDrawerAt}
           />
         )}
-        <div className="bf-content">
-          {needsEnroll ? (
-            <div role="status" className="bf-banner">
-              {t("enrollLead")}
-            </div>
-          ) : (
-            connectionState === "reconnecting" && (
-              <div role="status" aria-live="polite" className="bf-banner">
-                {t("reconnecting")}
-              </div>
-            )
-          )}
-
-          <main id={MAIN_CONTENT_ID} tabIndex={-1} className="bf-main px-4 py-6">
-            {children}
-          </main>
-        </div>
       </div>
-      {tabBar && (
-        <PhoneTabBar
-          pathname={location.pathname}
-          onHome={homeNodeId !== "" && activeNodeId === homeNodeId}
-          sidebarId={sidebarId}
-          drawerGroup={drawerOpen ? drawerGroup : null}
-          showPersonal={sidebarEditable}
-          onOpenGroup={openDrawerAt}
-        />
-      )}
-    </div>
+    </ShellProvidedContext.Provider>
   );
 }

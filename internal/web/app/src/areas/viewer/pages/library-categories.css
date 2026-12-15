@@ -91,6 +91,7 @@
   align-items: flex-end;
   aspect-ratio: 3 / 2;
   overflow: hidden;
+  contain: layout style paint;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   background: color-mix(in oklab, var(--library-accent, var(--accent)) 12%, var(--bg-surface));

@@ -1,7 +1,13 @@
-import "./Segmented.css";
+import "./segmented.css";
 
-// The one segmented control (shared by the Console and Manage): a toggle group of buttons with
-// aria-pressed, for a short set of mutually exclusive choices.
+export interface SegmentedOption<T extends string = string> {
+  value: T;
+  label: string;
+}
+
+/**
+ * Toggle group of mutually exclusive choices with `aria-pressed`.
+ */
 export function Segmented<T extends string>({
   label,
   value,
@@ -11,7 +17,7 @@ export function Segmented<T extends string>({
 }: {
   label: string;
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly SegmentedOption<T>[];
   onChange: (value: T) => void;
   disabled?: boolean;
 }) {

@@ -1,13 +1,26 @@
 import { fileURLToPath, URL } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { visualizer } from "rollup-plugin-visualizer";
+import { defineConfig, type PluginOption } from "vite";
 import { brandSplash } from "./brand-splash-plugin";
 import { packLocaleCatalogs } from "./locale-catalog-plugin";
 import { beamfallShellSW } from "./sw-plugin";
 
 // Keep the development proxy on the loopback address used by `make dev-run`.
 const coreDevURL = "http://127.0.0.1:8090";
+
+const analyzePlugins: PluginOption[] =
+  process.env.ANALYZE === "1"
+    ? [
+        visualizer({
+          filename: "bundle-stats.html",
+          gzipSize: true,
+          brotliSize: true,
+          template: "treemap",
+        }),
+      ]
+    : [];
 
 // The bundle is served by the Go server via go:embed. Post-cutover it is the
 // canonical app at /web/. Output lands in the ignored app-dist/production
@@ -20,6 +33,7 @@ export default defineConfig({
     brandSplash({ appDir: fileURLToPath(new URL(".", import.meta.url)) }),
     packLocaleCatalogs(),
     beamfallShellSW({ base: "/web/" }),
+    ...analyzePlugins,
   ],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },

@@ -717,30 +717,33 @@ export function MediaManagerPage() {
           style={{ paddingLeft: `${depth * 12 + 6}px` }}
         >
           {hasChildren ? (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               aria-label={isExpanded ? "Collapse folder" : "Expand folder"}
               onClick={() => toggleExpand(node.path)}
-              className="shrink-0 p-0.5 text-muted-foreground hover:text-foreground"
+              className="size-5 shrink-0 p-0.5 text-muted-foreground hover:text-foreground"
             >
               {isExpanded ? (
                 <ChevronDown className="h-3.5 w-3.5" />
               ) : (
                 <ChevronRight className="h-3.5 w-3.5" />
               )}
-            </button>
+            </Button>
           ) : (
             <span className="w-4 shrink-0" />
           )}
 
-          <button
+          <Button
             type="button"
+            variant="ghost"
             onClick={() => {
               setSelectedFolder(node.path);
               setUploadTargetFolder(node.path);
               setInspector({ kind: "folder", libraryID, folderPath: node.path });
             }}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            className="h-auto min-w-0 flex-1 justify-start gap-1.5 whitespace-normal px-0 py-0 text-left text-xs font-normal hover:bg-transparent"
           >
             {isSelected ? (
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
@@ -748,35 +751,39 @@ export function MediaManagerPage() {
               <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             )}
             <span className="break-words">{displayName}</span>
-          </button>
+          </Button>
 
           <span className="ml-auto flex shrink-0 items-center gap-1">
             {node.unmatchedCount > 0 && (
               <StatusBadge state="amber">{node.unmatchedCount}</StatusBadge>
             )}
             <span className="text-[11px] tabular-nums text-muted-foreground">{node.itemCount}</span>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               aria-label={`${t("mediaManagerRenameFolder")} ${node.name}`}
               onClick={() => {
                 setRenamingFolderPath(node.path);
                 setRenamingFolderValue(node.name);
               }}
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 text-muted-foreground hover:text-foreground"
+              className="size-5 p-0.5 text-muted-foreground opacity-0 hover:text-foreground focus:opacity-100 group-hover:opacity-100"
             >
               <Pencil className="h-3 w-3" />
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               aria-label={`${t("mediaManagerNewFolder")} ${node.name}`}
               onClick={() => {
                 setCreatingFolderUnder(node.path);
                 setNewFolderName("");
               }}
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 text-muted-foreground hover:text-foreground"
+              className="size-5 p-0.5 text-muted-foreground opacity-0 hover:text-foreground focus:opacity-100 group-hover:opacity-100"
             >
               <FolderPlus className="h-3 w-3" />
-            </button>
+            </Button>
           </span>
         </div>
 
@@ -1119,19 +1126,20 @@ export function MediaManagerPage() {
               </Button>
             </div>
 
-            <button
+            <Button
               type="button"
+              variant="ghost"
               onClick={() => {
                 setSelectedFolder("");
                 setInspector(null);
               }}
-              className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs ${
+              className={`h-auto w-full justify-between rounded px-2 py-1 text-left text-xs font-normal ${
                 selectedFolder === "" ? "bg-muted font-semibold" : "hover:bg-muted/60"
               }`}
             >
               <span>{tree?.name || t("libraryFoldersAll")}</span>
               <span className="tabular-nums text-muted-foreground">{tree?.itemCount ?? 0}</span>
-            </button>
+            </Button>
 
             {loadingTree ? (
               <EmptyLine message={t("loading")} />
@@ -1300,10 +1308,11 @@ export function MediaManagerPage() {
                         </div>
                       </div>
 
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
                         onClick={() => setInspector({ kind: "item", mediaID: item.id })}
-                        className="text-left"
+                        className="h-auto w-full flex-col items-stretch justify-start gap-0 whitespace-normal px-0 py-0 text-left font-normal hover:bg-transparent"
                       >
                         <div className="manage-art-tile mb-1.5 flex aspect-[2/3] items-center justify-center rounded bg-muted">
                           {isRelativePreviewURL(item.artworkURL) ? (
@@ -1323,7 +1332,7 @@ export function MediaManagerPage() {
                           {item.year > 0 ? `${item.year} · ` : ""}
                           {item.fileName || item.id}
                         </div>
-                      </button>
+                      </Button>
 
                       {renamingItemID === item.id ? (
                         <div className="flex items-center gap-1">
@@ -1422,14 +1431,15 @@ export function MediaManagerPage() {
                           )}
                         </TableCell>
                         <TableCell>
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
                             onClick={() => setInspector({ kind: "item", mediaID: item.id })}
-                            className="text-left font-medium hover:underline"
+                            className="h-auto justify-start whitespace-normal px-0 py-0 text-left font-medium hover:bg-transparent hover:underline"
                           >
                             {item.title}
                             {item.year > 0 ? ` (${item.year})` : ""}
-                          </button>
+                          </Button>
                           <div className="flex gap-1 pt-0.5">
                             {item.unmatched && (
                               <StatusBadge state="amber">
@@ -1858,14 +1868,16 @@ function MediaItemInspector({ mediaID, onChanged }: { mediaID: string; onChanged
             <span className="text-muted-foreground">{t("mediaManagerTagsEmpty")}</span>
           ) : (
             tags.map((tag) => (
-              <button
+              <Button
                 key={tag.id}
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => void onRemoveTag(tag.id)}
-                className="rounded border px-2 py-0.5 text-[11px] hover:bg-muted"
+                className="h-auto rounded px-2 py-0.5 text-[11px] font-normal hover:bg-muted"
               >
                 {tag.name} ×
-              </button>
+              </Button>
             ))
           )}
         </div>
@@ -1924,11 +1936,12 @@ function MediaItemInspector({ mediaID, onChanged }: { mediaID: string; onChanged
               {candidates.length > 0 && (
                 <div className="grid grid-cols-3 gap-1.5">
                   {candidates.slice(0, 6).map((c) => (
-                    <button
+                    <Button
                       key={c.id}
                       type="button"
+                      variant="outline"
                       onClick={() => void onPinCandidate(slot, lock, c.id)}
-                      className={`rounded border ${c.applied ? "border-primary" : ""}`}
+                      className={`h-auto p-0 ${c.applied ? "border-primary" : ""}`}
                     >
                       {isRelativePreviewURL(c.previewURL) ? (
                         <img
@@ -1939,7 +1952,7 @@ function MediaItemInspector({ mediaID, onChanged }: { mediaID: string; onChanged
                       ) : (
                         <span className="block p-1 text-[10px]">{c.scraperID || c.id}</span>
                       )}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}

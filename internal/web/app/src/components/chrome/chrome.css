@@ -32,6 +32,7 @@
    * so their contrast depended on whatever scrolled underneath (CORE-4511). */
   background: var(--bg-root);
   border-bottom: 1px solid var(--border-subtle);
+  view-transition-name: bf-topbar;
 }
 
 .bf-brand {
@@ -122,6 +123,10 @@
   background: var(--bg-root);
   scrollbar-width: thin;
   transition: width var(--duration-normal) var(--ease-standard);
+}
+
+.bf-sidebar:not(.is-drawer) {
+  view-transition-name: bf-sidebar;
 }
 
 .bf-sidebar.is-collapsed {
@@ -1421,6 +1426,7 @@
 /* Content fills the column beside the sidebar up to a wide cap, aligned to
  * the sidebar edge rather than floating in the middle of a large screen. */
 [data-register="viewer"] .bf-main {
+  width: 100%;
   max-width: 1760px;
   padding: 28px 32px 72px;
 }
@@ -1659,12 +1665,25 @@
   }
 }
 
+@media (min-width: 1600px) {
+  [data-register="viewer"] {
+    --bf-grid-min: 172px;
+    --bf-grid-wide-min: 248px;
+  }
+}
+
 /* Paged / virtualized grid. */
 [data-register="viewer"] .bf-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--bf-grid-min), 1fr));
   gap: 24px 18px;
   padding: 6px 4px;
+}
+
+@media (min-width: 1600px) {
+  [data-register="viewer"] .bf-grid {
+    gap: 28px 22px;
+  }
 }
 
 /* List & info Sections: dense vertical stacked rows (same card contract,
@@ -1696,6 +1715,7 @@
   text-align: start;
   text-decoration: none;
   cursor: pointer;
+  contain: layout style paint;
 }
 
 [data-register="viewer"] .bf-shelf .bf-card {
@@ -1713,8 +1733,9 @@
 /* Hover lifts the artwork's edge; keyboard focus rings the artwork itself. */
 [data-register="viewer"] .bf-card:hover .bf-poster {
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 14%, transparent),
-    0 10px 28px color-mix(in oklab, var(--bg-root) 60%, transparent);
+    inset 0 1px 0 var(--surface-highlight),
+    inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 16%, transparent),
+    var(--surface-shadow-hover);
 }
 
 [data-register="viewer"] .bf-card:focus-visible .bf-poster {
@@ -1737,6 +1758,10 @@
   background: color-mix(in oklab, var(--library-accent, var(--accent)) 8%, var(--bg-surface));
 }
 
+[data-register="viewer"] .bf-poster[data-dominant-color] {
+  background: color-mix(in oklab, var(--bf-poster-tint) 28%, var(--bg-root));
+}
+
 /* Listening artwork is square: audio cards and thumbnails frame it 1:1
  * wherever they render (cardArt.ts, CORE-2362). */
 [data-register="viewer"] .bf-poster.bf-poster-square {
@@ -1757,7 +1782,14 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform var(--duration-normal) var(--ease-standard);
+  opacity: 1;
+  transition:
+    opacity 140ms var(--ease-standard),
+    transform var(--duration-normal) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-poster img[data-loaded="false"] {
+  opacity: 0;
 }
 
 [data-register="viewer"] .bf-poster.bf-poster-intrinsic {
@@ -2423,9 +2455,10 @@
 }
 
 [data-register="viewer"] .bf-chip[aria-pressed="true"] {
-  border-color: color-mix(in oklab, var(--library-accent, var(--accent)) 70%, transparent);
-  background: color-mix(in oklab, var(--library-accent, var(--accent)) 18%, var(--bg-surface));
+  border-color: color-mix(in oklab, var(--library-accent, var(--accent)) 45%, transparent);
+  background: color-mix(in oklab, var(--library-accent, var(--accent)) 16%, var(--bg-raised));
   color: var(--text-primary);
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
 }
 
 /* Segmented view switcher (All items / Folders / Entity kinds). */
@@ -2438,6 +2471,7 @@
   border: 1px solid var(--border-control);
   border-radius: var(--radius-field);
   background: var(--bg-surface);
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
 }
 
 [data-register="viewer"] .bf-view-switch .bf-chip {
@@ -2458,9 +2492,13 @@
 }
 
 [data-register="viewer"] .bf-view-switch .bf-chip[aria-pressed="true"] {
-  border-color: color-mix(in oklab, var(--library-accent, var(--accent)) 55%, transparent);
-  background: color-mix(in oklab, var(--library-accent, var(--accent)) 18%, var(--bg-raised));
+  border-color: var(--border-subtle);
+  background: var(--bg-raised);
   color: var(--text-primary);
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--elevation-1);
 }
 
 @media (pointer: coarse) {
@@ -3287,6 +3325,14 @@
   }
   [data-register="viewer"] .bf-card:hover .bf-poster img {
     transform: none;
+  }
+  [data-register="viewer"] .bf-poster img {
+    opacity: 1;
+    transition: none;
+  }
+  [data-register="viewer"] .bf-poster img[data-loaded="false"] {
+    opacity: 1;
+    transition: none;
   }
   [data-register="viewer"] .bf-card-play,
   [data-register="viewer"] .bf-card-more,
@@ -5475,5 +5521,87 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   .bf-launch-card,
   .bf-launch-arrow {
     transition: none;
+  }
+}
+
+/* ============================================================ *
+ *  Route progress indicator + compositor scroll-driven header
+ * ============================================================ */
+
+.bf-route-progress {
+  position: fixed;
+  top: 0;
+  inset-inline: 0;
+  z-index: 60;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: color-mix(in oklab, var(--accent) 20%, transparent);
+}
+
+.bf-route-progress-bar {
+  height: 100%;
+  width: 40%;
+  background: var(--accent);
+  transform-origin: inline-start;
+}
+
+@keyframes bf-route-progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bf-route-progress-bar {
+    animation: bf-route-progress-indeterminate 1.1s var(--ease-standard) infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-route-progress-bar {
+    width: 100%;
+    opacity: 0.7;
+  }
+}
+
+/* Topbar elevation sheen on scroll: compositor-only opacity + transform on a
+ * pseudo-element so the header background stays opaque for contrast (CORE-4511). */
+.bf-header::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: 12px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--shadow-color) 28%, transparent),
+    transparent
+  );
+  opacity: 0;
+}
+
+@keyframes bf-header-elevation-scroll {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
+  @media (prefers-reduced-motion: no-preference) {
+    .bf-header::after {
+      animation: bf-header-elevation-scroll linear both;
+      animation-timeline: scroll(block root);
+      animation-range: 0px 64px;
+    }
   }
 }

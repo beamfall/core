@@ -4,6 +4,18 @@ import { act, fireEvent, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { idleChromeClass, useChromeAutoHide } from "./useChromeAutoHide";
+import { isAnyGaplessPlaying } from "./useGaplessAudio";
+
+vi.mock("./useGaplessAudio", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./useGaplessAudio")>();
+  return {
+    ...actual,
+    isAnyGaplessPlaying: vi.fn(actual.isAnyGaplessPlaying),
+  };
+});
+
+const actualGapless =
+  await vi.importActual<typeof import("./useGaplessAudio")>("./useGaplessAudio");
 
 function Harness() {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -26,6 +38,7 @@ function playingVideo(container: HTMLElement): HTMLVideoElement {
 describe("useChromeAutoHide (CORE-2322)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.mocked(isAnyGaplessPlaying).mockImplementation(actualGapless.isAnyGaplessPlaying);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -126,6 +139,34 @@ describe("useChromeAutoHide (CORE-2322)", () => {
     fireEvent.focusIn(getByRole("button", { name: "Back" }));
     expect(getByTestId("stage").dataset.hidden).toBe("false");
   });
+
+  it("hides chrome after 3s and ignores shadow pause events during gapless playback", () => {
+    let gaplessActive = true;
+    vi.mocked(isAnyGaplessPlaying).mockImplementation(() => gaplessActive);
+
+    const { container, getByTestId } = render(<Harness />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    // Shadow <video> is paused while Web Audio plays gaplessly.
+    expect(video.paused).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(3500);
+    });
+    expect(getByTestId("stage").dataset.hidden).toBe("true");
+
+    // Shadow <video> pause event does not wake chrome while gapless continues.
+    act(() => {
+      video.dispatchEvent(new Event("pause"));
+    });
+    expect(getByTestId("stage").dataset.hidden).toBe("true");
+
+    // When gapless ends, a real pause reveals chrome again.
+    gaplessActive = false;
+    act(() => {
+      video.dispatchEvent(new Event("pause"));
+    });
+    expect(getByTestId("stage").dataset.hidden).toBe("false");
+  });
 });
 
 // CORE-3351: the music stage dims instead of hiding when idle.
@@ -160,6 +201,7 @@ function AudioHarness({ ambient = false }: { ambient?: boolean }) {
 describe("music stage idle dim (CORE-3351)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.mocked(isAnyGaplessPlaying).mockImplementation(actualGapless.isAnyGaplessPlaying);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -239,6 +281,39 @@ describe("music stage idle dim (CORE-3351)", () => {
         ambient: false,
       }),
     ).toBe("");
+    expect(
+      idleChromeClass({
+        playing: true,
+        chromeHidden: true,
+        audioStage: true,
+        ambient: false,
+        alwaysVisible: true,
+      }),
+    ).toBe("");
+  });
+
+  it("suppresses idle auto-hide when alwaysVisible is true", () => {
+    function AlwaysVisibleHarness() {
+      const stageRef = useRef<HTMLDivElement>(null);
+      const videoRef = useRef<HTMLVideoElement>(null);
+      const { chromeHidden } = useChromeAutoHide({
+        stageRef,
+        videoRef,
+        menuOpen: false,
+        alwaysVisible: true,
+      });
+      return (
+        <div ref={stageRef} data-testid="stage" data-hidden={String(chromeHidden)}>
+          <video ref={videoRef} />
+        </div>
+      );
+    }
+    const { container, getByTestId } = render(<AlwaysVisibleHarness />);
+    startPlaying(container);
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(getByTestId("stage").dataset.hidden).toBe("false");
   });
 
   it("dims to translucent, stays up under the pointer, focus or an open menu, and skips the fade for reduced motion", () => {

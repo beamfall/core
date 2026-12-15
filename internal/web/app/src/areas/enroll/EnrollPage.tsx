@@ -68,7 +68,7 @@ export function EnrollPage() {
   const errorID = useId();
   const codeHintID = useId();
   const deviceNameHintID = useId();
-  const errorRef = useRef<HTMLParagraphElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState(readCodeFromHash);
   const [deviceName, setDeviceName] = useState("");
@@ -280,7 +280,7 @@ function AdminSignInForm({ deviceName }: { deviceName: string }) {
   const t = useT();
   const passwordID = useId();
   const errorID = useId();
-  const errorRef = useRef<HTMLParagraphElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");

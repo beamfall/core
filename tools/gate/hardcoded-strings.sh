@@ -27,7 +27,8 @@
 #     is a compile error already caught by `go build ./...` in the gate. The
 #     type system is a stronger guarantee than a grep, so no grep is added.
 #   * JSON config (PWA manifest name/short_name), CSS class names, route
-#     paths, and test files — never user-facing source literals.
+#     paths, test files, and Storybook catalog/story scaffolding — never
+#     production user-facing source literals.
 #
 # The check is pure grep over a fixed file set: deterministic and fast.
 set -euo pipefail
@@ -42,11 +43,14 @@ emit() {
 }
 
 # --- Canonical React app (internal/web/app/src) ---------------------------
-# Authored .tsx only: exclude vendored components/ui/ and *.test.tsx.
+# Authored production .tsx only: exclude vendored components/ui/, *.test.tsx,
+# and dev-only Storybook stories/scaffolding.
 while IFS= read -r file; do
   case "$file" in
     */components/ui/*) continue ;;
-    *.test.tsx) continue ;;
+    */components/storybook/*) continue ;;
+    */storybook/*) continue ;;
+    *.test.tsx|*.stories.tsx) continue ;;
   esac
 
   # (a) JSX text nodes: >Letters and spaces< between tags. The only such

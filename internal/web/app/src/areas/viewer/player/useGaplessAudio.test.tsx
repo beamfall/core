@@ -3,13 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaybackGapless, PlaybackNext, PlaybackStream } from "../lib/playback";
 import { listenerMuted, setListenerMuted } from "./listenerMute";
 import {
+  activeGaplessMediaID,
   declaredPadding,
   decodableStream,
   decodedSound,
+  hasDecodedTrack,
+  heardDuration,
   heardTime,
+  isAnyGaplessPlaying,
+  isGaplessPlaying,
   MAX_DECODED_SECONDS,
+  pauseGapless,
   START_LOOKAHEAD_SECONDS,
   START_WAIT_SECONDS,
+  seekGapless,
   skipJoin,
   trimWindow,
   useGaplessAudio,
@@ -701,6 +708,7 @@ describe("useGaplessAudio", () => {
     const element = playing();
     const hook = render(element);
     expect(heardTime(element, "m1")).toBe(element.currentTime);
+    expect(heardDuration(element, "m1")).toBe(0);
     await vi.waitFor(() => expect(sources).toHaveLength(1));
     const context = contexts[0];
     // The join at 5.8: m2 sounds from there while the element still loads it.
@@ -713,6 +721,7 @@ describe("useGaplessAudio", () => {
     context.currentTime = 6;
     expect(element.currentTime).toBe(0);
     expect(heardTime(element, "m2")).toBeCloseTo(0.2, 9);
+    expect(heardDuration(element, "m2")).toBeCloseTo(2, 9);
     // What the context has rendered reaches the speakers its output latency later.
     Object.assign(context, { outputLatency: 0.05 });
     expect(heardTime(element, "m2")).toBeCloseTo(0.15, 9);
@@ -854,7 +863,7 @@ describe("useGaplessAudio", () => {
     expect(element.currentTime).toBe(0);
   });
 
-  it("notifies onSegmentEnded when a segment ends with a chained successor and !video.ended", async () => {
+  it("notifies onSegmentEnded when a segment ends with a chained successor even if video.ended is true", async () => {
     const element = playing();
     let ended = false;
     Object.defineProperty(element, "ended", { configurable: true, get: () => ended });
@@ -874,7 +883,8 @@ describe("useGaplessAudio", () => {
     act(() => sources[1].onended?.());
     expect(onSegmentEnded).toHaveBeenCalledTimes(1);
 
-    // When video.ended is already true, ending a segment with a chained successor must not notify.
+    // When video.ended is already true (e.g. from the prior track or shadow drift),
+    // ending a segment with a chained successor must still notify.
     const element2 = playing();
     let ended2 = false;
     Object.defineProperty(element2, "ended", { configurable: true, get: () => ended2 });
@@ -886,7 +896,8 @@ describe("useGaplessAudio", () => {
     contexts[1].currentTime = 8;
     ended2 = true;
     act(() => sources[2].onended?.());
-    expect(onSegmentEnded2).not.toHaveBeenCalled();
+    expect(onSegmentEnded2).toHaveBeenCalledTimes(1);
+    expect(onSegmentEnded2).toHaveBeenCalledWith("m2");
   });
 
   it("ignores premature node.onended before segment.start + segment.duration - 0.5", async () => {
@@ -924,5 +935,215 @@ describe("useGaplessAudio", () => {
     render(tooLate);
     await settle();
     expect(sources).toHaveLength(0);
+  });
+
+  it("syncs and starts a newly loaded shadow video when Web Audio is already playing its segment", async () => {
+    const element = playing();
+    let paused = false;
+    Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+    const playSpy = vi.spyOn(element, "play").mockResolvedValue();
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      paused = true;
+      element.currentTime = 0;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    Object.defineProperty(element, "duration", { configurable: true, get: () => 2 });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    // Segment m2 started at 5.8; at context time 6.6, heard position is 0.8 s.
+    contexts[0].currentTime = 6.6;
+    playSpy.mockClear();
+
+    act(() => {
+      element.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(element.muted).toBe(true);
+    expect(element.currentTime).toBeCloseTo(0.8, 9);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // If still paused when canplay arrives at a later heard position, it syncs and calls play again.
+    contexts[0].currentTime = 7.2;
+    act(() => {
+      element.dispatchEvent(new Event("canplay"));
+    });
+    expect(element.currentTime).toBeCloseTo(1.4, 9);
+    expect(playSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports isGaplessPlaying only for an active segment on a running context and pauses via pauseGapless even when video.paused", async () => {
+    const element = playing();
+    let paused = false;
+    Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+
+    // Only m2 is scheduled ahead while element plays m1.
+    expect(isGaplessPlaying(element, "m1")).toBe(false);
+    expect(isGaplessPlaying(element, "m2")).toBe(true);
+
+    // Advance to m2 with a shadow <video> that is paused.
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      paused = true;
+      element.currentTime = 0;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    expect(isGaplessPlaying(element, "m2")).toBe(true);
+    expect(element.muted).toBe(true);
+
+    // Suspended context is not reported as playing.
+    contexts[0].state = "suspended";
+    expect(isGaplessPlaying(element, "m2")).toBe(false);
+    contexts[0].state = "running";
+    expect(isGaplessPlaying(element, "m2")).toBe(true);
+
+    // pauseGapless stops the active Web Audio segment even though video.paused is already true,
+    // keeping mute held over the decoded m2 track so play() can resume it.
+    pauseGapless(element, "m2");
+    expect(sources[0].stopped).toHaveBeenCalledTimes(1);
+    expect(isGaplessPlaying(element, "m2")).toBe(false);
+    expect(isAnyGaplessPlaying(element)).toBe(false);
+    expect(activeGaplessMediaID(element)).toBe("");
+    expect(listenerMuted(element)).toBe(false);
+    expect(element.muted).toBe(true);
+  });
+
+  it("reports isAnyGaplessPlaying and activeGaplessMediaID for the currently sounding segment", async () => {
+    const element = playing();
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+
+    expect(isAnyGaplessPlaying(element)).toBe(true);
+    expect(activeGaplessMediaID(element)).toBe("m2");
+
+    contexts[0].state = "suspended";
+    expect(isAnyGaplessPlaying(element)).toBe(false);
+    expect(activeGaplessMediaID(element)).toBe("");
+
+    contexts[0].state = "running";
+    expect(isAnyGaplessPlaying(element)).toBe(true);
+    expect(activeGaplessMediaID(element)).toBe("m2");
+
+    pauseGapless(element, "m2");
+    expect(isAnyGaplessPlaying(element)).toBe(false);
+    expect(activeGaplessMediaID(element)).toBe("");
+    hook.unmount();
+  });
+
+  it("seeks a decoded track directly via seekGapless, sets ownSeek, syncs video.currentTime, and updates heardTime", async () => {
+    probedSeconds = 10;
+    decodedSeconds = 10;
+    const element = playing();
+    let paused = false;
+    Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+    const playSpy = vi.spyOn(element, "play").mockResolvedValue(undefined);
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+
+    // Advance to m2 while shadow <video> starts paused at 0.
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      paused = true;
+      element.currentTime = 0;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    Object.defineProperty(element, "duration", { configurable: true, get: () => 10 });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    // Pretend the shadow element has started playing so onSeeking would cancel if ownSeek were false.
+    act(() => {
+      element.dispatchEvent(new Event("playing"));
+    });
+    playSpy.mockClear();
+
+    const context = contexts[0];
+    context.currentTime = 6.2;
+
+    let handled = false;
+    act(() => {
+      handled = seekGapless(element, "m2", 4.5);
+    });
+    expect(handled).toBe(true);
+    expect(sources[0].stopped).toHaveBeenCalledTimes(1);
+    expect(sources).toHaveLength(2);
+    expect(sources[1].start).toHaveBeenCalledWith(6.2 + START_LOOKAHEAD_SECONDS, 4.5, 5.5);
+    expect(sources[1].end).toHaveBeenCalledWith(6.2 + START_LOOKAHEAD_SECONDS + 5.5);
+    expect(element.currentTime).toBe(4.5);
+    expect(element.muted).toBe(true);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(heardTime(element, "m2")).toBe(4.5);
+    expect(heardDuration(element, "m2")).toBe(10);
+
+    // bridge.ownSeek prevents the browser's seeking event from cancelling the new segment.
+    act(() => {
+      element.dispatchEvent(new Event("seeking"));
+    });
+    expect(sources[1].stopped).not.toHaveBeenCalled();
+    expect(isGaplessPlaying(element, "m2")).toBe(true);
+
+    act(() => {
+      element.dispatchEvent(new Event("seeked"));
+    });
+    context.currentTime = 6.2 + START_LOOKAHEAD_SECONDS + 1.25;
+    expect(heardTime(element, "m2")).toBeCloseTo(5.75, 9);
+
+    // Seeking into the final JOIN_MARGIN_SECONDS hands sound back to the element and returns false.
+    act(() => {
+      handled = seekGapless(element, "m2", 9.98);
+    });
+    expect(handled).toBe(false);
+    expect(sources[1].stopped).toHaveBeenCalledTimes(1);
+    expect(element.muted).toBe(false);
+  });
+
+  it("reports hasDecodedTrack and clears ownSeek when shadow seek is a no-op or unready", async () => {
+    probedSeconds = 10;
+    decodedSeconds = 10;
+    let readyState = 4;
+    const element = playing();
+    Object.defineProperty(element, "readyState", { configurable: true, get: () => readyState });
+    let paused = false;
+    Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+    vi.spyOn(element, "play").mockResolvedValue(undefined);
+
+    expect(hasDecodedTrack(element, "m2")).toBe(false);
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    expect(hasDecodedTrack(element, "m2")).toBe(true);
+    expect(hasDecodedTrack(element, "missing")).toBe(false);
+
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      paused = true;
+      element.currentTime = 4.5;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    Object.defineProperty(element, "duration", { configurable: true, get: () => 10 });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    act(() => {
+      element.dispatchEvent(new Event("playing"));
+    });
+
+    // Seeking to within 0.05s of currentTime clears ownSeek so a real user seek afterwards is not ignored.
+    act(() => {
+      expect(seekGapless(element, "m2", 4.52)).toBe(true);
+    });
+    act(() => {
+      element.dispatchEvent(new Event("seeking"));
+    });
+    expect(sources[1].stopped).toHaveBeenCalledTimes(1);
+
+    // Seeking when readyState < 1 also clears ownSeek so it cannot stick true.
+    readyState = 0;
+    act(() => {
+      expect(seekGapless(element, "m2", 1.0)).toBe(true);
+    });
+    act(() => {
+      element.dispatchEvent(new Event("seeking"));
+    });
+    expect(sources[2].stopped).toHaveBeenCalledTimes(1);
   });
 });

@@ -134,7 +134,7 @@ describe("--border-control", () => {
     expect(read("components/chrome/chrome.css")).toMatch(
       /\.bf-chip \{[^}]*border: 1px solid var\(--border-control\)/,
     );
-    expect(read("areas/console/Segmented.css")).toMatch(
+    expect(read("components/ui/segmented.css")).toMatch(
       /\.segmented \{[^}]*border: 1px solid var\(--border-control\)/,
     );
   });

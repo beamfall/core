@@ -5,7 +5,10 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/vektah/gqlparser/v2/ast"
 )
 
 func fieldNames(query string) []string {
@@ -422,4 +425,79 @@ func TestSelectedOperationFieldsRejectsInvalidDocuments(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDocumentCacheReusesASTAndBoundsCapAndSize(t *testing.T) {
+	t.Parallel()
+	cache := newDocumentCache(2, 64)
+	parses := 0
+	countingParse := func(src *ast.Source) (*ast.QueryDocument, error) {
+		parses++
+		return parseQuery(src)
+	}
+
+	q1 := `query Q($id: String = "a") { serverInfo { name } }`
+	p1, err := cache.getOrParse(q1, countingParse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := cache.getOrParse(q1, countingParse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parses != 1 || p1.doc != p2.doc {
+		t.Fatalf("parses = %d, same doc = %v; want 1 parse and reused AST", parses, p1.doc == p2.doc)
+	}
+
+	// Evicts LRU (q1) when exceeding cap 2.
+	q2 := `query { a: serverInfo { name } }`
+	q3 := `query { b: serverInfo { name } }`
+	if _, err := cache.getOrParse(q2, countingParse); err != nil {
+		t.Fatal(err)
+	}
+	// Touch q1 so q2 becomes LRU, then insert q3.
+	if _, err := cache.getOrParse(q1, countingParse); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.getOrParse(q3, countingParse); err != nil {
+		t.Fatal(err)
+	}
+	if len(cache.entries) != 2 || cache.entries[q2] != nil {
+		t.Fatalf("entries = %d, q2 cached = %v; want cap 2 with q2 evicted", len(cache.entries), cache.entries[q2] != nil)
+	}
+
+	// Queries larger than maxSize bypass the cache.
+	oversize := "query { " + strings.Repeat("serverInfo ", 8) + "}"
+	if len(oversize) <= 64 {
+		t.Fatalf("oversize len = %d, want > 64", len(oversize))
+	}
+	before := parses
+	if _, err := cache.getOrParse(oversize, countingParse); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.getOrParse(oversize, countingParse); err != nil {
+		t.Fatal(err)
+	}
+	if parses != before+2 {
+		t.Fatalf("oversize parses = %d, want %d", parses, before+2)
+	}
+
+	// Concurrent PrepareOperation calls sharing the package cache with different variables.
+	var wg sync.WaitGroup
+	shared := `query($limit: Int = 5) { sourceItems(limit: $limit) { id } }`
+	for i := range 16 {
+		wg.Add(1)
+		go func(limit int) {
+			defer wg.Done()
+			op, err := PrepareOperation(shared, "", map[string]any{"limit": float64(limit)})
+			if err != nil {
+				t.Errorf("PrepareOperation: %v", err)
+				return
+			}
+			if got := op.Occurrences[0].Arguments["limit"]; got != float64(limit) {
+				t.Errorf("limit = %v, want %d", got, limit)
+			}
+		}(i + 1)
+	}
+	wg.Wait()
 }

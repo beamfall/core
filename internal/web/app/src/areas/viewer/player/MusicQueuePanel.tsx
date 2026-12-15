@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, ListMusic, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/ui/astryx-primitives";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import * as api from "@/lib/api";
 import { addCollectionMedia, createCollection } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
@@ -582,7 +583,7 @@ export function MusicQueuePanel({
                 )}
                 {!usingFallback && (
                   <div className="bf-music-queue-save">
-                    <input
+                    <Input
                       type="text"
                       className="bf-music-queue-input"
                       aria-label={t("musicQueuePlaylistName")}

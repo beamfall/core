@@ -56,6 +56,9 @@ Use normal repo-local CLI and shell tools.
 - Plugins are consumed as tagged module versions in `go.mod`; an uncommitted `go.work` is fine for
   local cross-repo work.
 - Update `internal/conformance` goldens only through their documented regeneration commands.
+- **Web UI (`internal/web/app/`):** Read [`internal/web/app/DESIGN-SYSTEM.md`](internal/web/app/DESIGN-SYSTEM.md)
+  and [`internal/web/app/AGENTS.md`](internal/web/app/AGENTS.md) before modifying web UI. Reuse
+  Tier 1–3 primitives and verify with the web conformance tests and colour-literal check.
 
 ## Corvint context
 

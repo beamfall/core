@@ -14,7 +14,13 @@ if (typeof document !== "undefined") {
   });
 }
 
-function TabsTab({ className, onFocus, ...props }: React.ComponentProps<typeof TabsPrimitive.Tab>) {
+function TabsTab({
+  className,
+  onFocus,
+  onBlur,
+  onPointerDown,
+  ...props
+}: React.ComponentProps<typeof TabsPrimitive.Tab>) {
   const mergedClassName =
     typeof className === "function"
       ? (state: TabsPrimitive.Tab.State) => cn(className(state))
@@ -25,9 +31,18 @@ function TabsTab({ className, onFocus, ...props }: React.ComponentProps<typeof T
       {...props}
       data-slot="tabs-tab"
       className={mergedClassName}
+      onPointerDown={(event) => {
+        focusModality = "pointer";
+        event.currentTarget.removeAttribute("data-focus-visible");
+        onPointerDown?.(event);
+      }}
       onFocus={(event) => {
         event.currentTarget.toggleAttribute("data-focus-visible", focusModality === "keyboard");
         onFocus?.(event);
+      }}
+      onBlur={(event) => {
+        event.currentTarget.removeAttribute("data-focus-visible");
+        onBlur?.(event);
       }}
     />
   );

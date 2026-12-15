@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
@@ -38,6 +38,8 @@ vi.mock("@/lib/register", () => ({
 
 vi.mock("@/lib/session", () => ({
   useSession: () => mocks.sessionState,
+  useViewerIdentity: () => mocks.sessionState.session?.profileID ?? null,
+  useHomeMediaView: () => "all",
 }));
 
 vi.mock("./pages/BrowsePage", async () => {
@@ -63,13 +65,15 @@ vi.mock("./pages/BrowsePage", async () => {
   };
 });
 
-vi.mock("./pages/EntityPage", () => ({ EntityPage: () => null }));
+vi.mock("./pages/EntityPage", () => ({ EntityPage: () => <p>entity view</p> }));
 vi.mock("./pages/SeeAllPage", () => ({ SeeAllPage: () => null }));
 vi.mock("./pages/SearchPage", () => ({ SearchPage: () => null }));
 vi.mock("./pages/MyDataPage", () => ({ MyDataPage: () => null }));
 vi.mock("./pages/NotificationsPage", () => ({ NotificationsPage: () => null }));
 vi.mock("./pages/ProfilePickerPage", () => ({ ProfilePickerPage: () => null }));
-vi.mock("./pages/ProfileSettingsPage", () => ({ ProfileSettingsPage: () => null }));
+vi.mock("./pages/ProfileSettingsPage", () => ({
+  ProfileSettingsPage: () => <p>settings view</p>,
+}));
 
 describe("ViewerArea Profile scope", () => {
   beforeEach(() => {
@@ -97,6 +101,7 @@ describe("ViewerArea Profile scope", () => {
       <MemoryRouter initialEntries={["/"]}>
         <ViewerArea />
       </MemoryRouter>,
+      { wrapper: I18nProvider },
     );
 
     const input = screen.getByLabelText("profile-bound-state");
@@ -294,5 +299,40 @@ describe("ViewerArea Profile scope", () => {
 
     expect(mocks.scopedFetches).toEqual(["p1", "p2"]);
     expect(mocks.routeMounts).toBe(2);
+  });
+
+  it("keeps AppShell mounted across shelled viewer routes and omits ViewerActions on settings", async () => {
+    function NavButton({ to, label }: { to: string; label: string }) {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate(to)}>
+          {label}
+        </button>
+      );
+    }
+
+    const user = userEvent.setup();
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <NavButton to="/entity/e1" label="go-entity" />
+          <NavButton to="/settings" label="go-settings" />
+          <ViewerArea />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const initialBanner = screen.getByRole("banner");
+    expect(screen.getByRole("search")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "go-entity" }));
+    expect(await screen.findByText("entity view")).toBeInTheDocument();
+    expect(screen.getByRole("banner")).toBe(initialBanner);
+    expect(screen.getByRole("search")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "go-settings" }));
+    expect(await screen.findByText("settings view")).toBeInTheDocument();
+    expect(screen.getByRole("banner")).toBe(initialBanner);
+    expect(screen.queryByRole("search")).toBeNull();
   });
 });

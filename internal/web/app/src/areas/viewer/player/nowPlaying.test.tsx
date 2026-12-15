@@ -11,7 +11,27 @@ import {
   useAmbientChoice,
   useAmbientIdle,
 } from "./useAmbient";
+import {
+  activeGaplessMediaID,
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+} from "./useGaplessAudio";
 import { usePlayingNext } from "./usePlayingNext";
+
+vi.mock("./useGaplessAudio", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./useGaplessAudio")>();
+  return {
+    ...actual,
+    activeGaplessMediaID: vi.fn(actual.activeGaplessMediaID),
+    heardDuration: vi.fn(actual.heardDuration),
+    heardTime: vi.fn(actual.heardTime),
+    isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
+  };
+});
+
+const actualGapless =
+  await vi.importActual<typeof import("./useGaplessAudio")>("./useGaplessAudio");
 
 // Now Playing neighbours, Playing next and Ambient mode (CORE-3216).
 
@@ -87,6 +107,44 @@ describe("usePlayingNext", () => {
     view.rerender({ key: "b", on: true });
     act(() => video.at(196));
     expect(view.result.current.visible).toBe(true);
+  });
+
+  it("tracks heardTime and heardDuration on a 500ms tick during gapless playback", () => {
+    vi.useFakeTimers();
+    let webAudioTime = 170;
+    let gaplessActive = true;
+    vi.mocked(activeGaplessMediaID).mockImplementation(() => (gaplessActive ? "m2" : ""));
+    vi.mocked(isGaplessPlaying).mockImplementation((_v, id) => gaplessActive && id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => webAudioTime);
+    vi.mocked(heardDuration).mockImplementation(() => 200);
+    try {
+      const { video, view } = playingNext();
+      video.duration = Number.NaN;
+      video.ended = true;
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(view.result.current.visible).toBe(false);
+
+      webAudioTime = 191;
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(view.result.current.visible).toBe(true);
+      expect(view.result.current.remaining).toBe(9);
+
+      gaplessActive = false;
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(view.result.current.visible).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(activeGaplessMediaID).mockImplementation(actualGapless.activeGaplessMediaID);
+      vi.mocked(isGaplessPlaying).mockImplementation(actualGapless.isGaplessPlaying);
+      vi.mocked(heardTime).mockImplementation(actualGapless.heardTime);
+      vi.mocked(heardDuration).mockImplementation(actualGapless.heardDuration);
+    }
   });
 });
 
@@ -297,6 +355,98 @@ describe("UpNextDrawer", () => {
     // Clicking a skipped track row still plays it on demand.
     fireEvent.click(screen.getByRole("button", { name: "Two" }));
     expect(onPick).toHaveBeenCalledWith(items[1]);
+  });
+
+  it("measures active pill and scroll position relative to the tracklist when row.offsetTop is 0 inside a positioned li", () => {
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo;
+    const clientHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const offsetTopDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetTop");
+    const offsetHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    const offsetParentDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetParent");
+    const getBcrSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("bf-queue-drawer-tracklist")) {
+          return new DOMRect(0, 50, 240, 80);
+        }
+        if (this.classList.contains("bf-queue-drawer-row")) {
+          const list = this.closest<HTMLElement>(".bf-queue-drawer-tracklist");
+          const scrollTop = list?.scrollTop ?? 0;
+          const numText = this.querySelector(".bf-queue-drawer-num")?.textContent ?? "1";
+          const idx = Number.parseInt(numText, 10) - 1;
+          return new DOMRect(0, 50 + idx * 40 - scrollTop, 240, 36);
+        }
+        return new DOMRect(0, 0, 0, 0);
+      });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => 80,
+    });
+    // Row buttons sit inside `position: relative` <li> items, so row.offsetTop is 0.
+    Object.defineProperty(HTMLElement.prototype, "offsetTop", {
+      configurable: true,
+      get: () => 0,
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get: () => 36,
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains("bf-queue-drawer-row")) {
+          return this.parentElement;
+        }
+        return null;
+      },
+    });
+    try {
+      const { container, rerender } = render(
+        <I18nProvider initialLocale="en">
+          <UpNextDrawer items={items} currentID="1" onPick={vi.fn()} onClose={vi.fn()} />
+        </I18nProvider>,
+      );
+
+      const pill = container.querySelector<HTMLElement>(".bf-queue-drawer-active-pill");
+      expect(pill).not.toBeNull();
+      expect(pill?.style.transform).toBe("translateY(0px)");
+      expect(pill?.style.height).toBe("36px");
+
+      rerender(
+        <I18nProvider initialLocale="en">
+          <UpNextDrawer items={items} currentID="4" onPick={vi.fn()} onClose={vi.fn()} />
+        </I18nProvider>,
+      );
+
+      const movedPill = container.querySelector<HTMLElement>(".bf-queue-drawer-active-pill");
+      expect(movedPill?.style.transform).toBe("translateY(120px)");
+      expect(movedPill?.style.height).toBe("36px");
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 76, behavior: "smooth" });
+    } finally {
+      getBcrSpy.mockRestore();
+      Reflect.deleteProperty(Element.prototype, "scrollTo");
+      if (clientHeightDesc) {
+        Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeightDesc);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+      }
+      if (offsetTopDesc) {
+        Object.defineProperty(HTMLElement.prototype, "offsetTop", offsetTopDesc);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "offsetTop");
+      }
+      if (offsetHeightDesc) {
+        Object.defineProperty(HTMLElement.prototype, "offsetHeight", offsetHeightDesc);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
+      }
+      if (offsetParentDesc) {
+        Object.defineProperty(HTMLElement.prototype, "offsetParent", offsetParentDesc);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "offsetParent");
+      }
+    }
   });
 });
 

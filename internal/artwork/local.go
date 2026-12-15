@@ -193,7 +193,7 @@ func (s *Service) revertManualArtworkLocked(ctx context.Context, id store.MediaI
 					return err
 				}
 			}
-			s.versions.forget(path)
+			s.forgetPath(path)
 		}
 		err := syncDir(filepath.Dir(dst))
 		if errors.Is(err, os.ErrNotExist) {
@@ -303,7 +303,7 @@ func (s *Service) clearImportedAudioThumbLocked(ctx context.Context, id store.Me
 		for bucket := range bucketWidths {
 			_ = os.Remove(filepath.Join(filepath.Dir(dst), SlotThumb+"."+bucket+filepath.Ext(dst)))
 		}
-		s.versions.forget(dst)
+		s.forgetPath(dst)
 		return nil
 	})
 }

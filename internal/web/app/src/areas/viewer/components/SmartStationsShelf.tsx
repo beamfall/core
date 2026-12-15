@@ -1,6 +1,8 @@
 import { Compass, Radio, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/select";
 import { useT } from "@/lib/i18n";
 import {
   deleteSavedStation,
@@ -126,7 +128,7 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
 
       {mixerOpen && (
         <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-border bg-card p-3">
-          <select
+          <NativeSelect
             aria-label={t("radioSmartStationsTitle")}
             className="h-9 rounded-[var(--radius-control)] border border-input bg-transparent px-2 text-sm"
             value={presetBase}
@@ -137,18 +139,18 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
                 {t(preset.titleKey)}
               </option>
             ))}
-          </select>
-          <input
+          </NativeSelect>
+          <Input
             type="text"
-            className="h-9 min-w-[14rem] rounded-[var(--radius-control)] border border-input bg-transparent px-3 text-sm"
+            className="h-9 w-auto min-w-[14rem] bg-transparent px-3 text-sm"
             aria-label={t("radioBlendSeeds")}
             placeholder={t("radioBlendPlaceholder")}
             value={blendInput}
             onChange={(event) => setBlendInput(event.target.value)}
           />
-          <input
+          <Input
             type="text"
-            className="h-9 min-w-[12rem] rounded-[var(--radius-control)] border border-input bg-transparent px-3 text-sm"
+            className="h-9 w-auto min-w-[12rem] bg-transparent px-3 text-sm"
             aria-label={t("radioAdventureTo")}
             placeholder={t("radioAdventurePlaceholder")}
             value={adventureDest}
@@ -168,19 +170,20 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {SMART_STATION_PRESETS.map((preset) => (
-          <button
+          <Button
             key={preset.id}
             type="button"
+            variant="outline"
             disabled={radio.pending}
             onClick={() => startPreset(preset.id)}
-            className="flex flex-col items-start gap-1 rounded-[var(--radius-card)] border border-border bg-card p-3 text-left transition-colors hover:bg-accent"
+            className="h-auto flex-col items-start justify-start gap-1 whitespace-normal rounded-[var(--radius-card)] bg-card p-3 text-left font-normal"
           >
             <span className="flex items-center gap-1.5 font-medium">
               <Radio aria-hidden size={14} />
               {t(preset.titleKey)}
             </span>
             <span className="text-xs text-[var(--text-muted)]">{t(preset.descriptionKey)}</span>
-          </button>
+          </Button>
         ))}
       </div>
 
@@ -205,14 +208,16 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
                   <Radio aria-hidden size={14} />
                   {station.name}
                 </Button>
-                <button
+                <Button
                   type="button"
+                  size="icon-sm"
+                  variant="ghost"
                   aria-label={t("radioDeleteSaved")}
-                  className="rounded-sm p-1 text-[var(--text-muted)] hover:text-[var(--state-danger)]"
+                  className="size-6 rounded-sm p-1 text-[var(--text-muted)] hover:text-[var(--state-danger)]"
                   onClick={() => void handleDeleteSaved(station.id)}
                 >
                   <Trash2 aria-hidden size={14} />
-                </button>
+                </Button>
               </div>
             ))}
           </div>

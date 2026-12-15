@@ -253,6 +253,7 @@ export function HomeRecentShelves({
   maxShelves,
   buildSeeAll,
   navigationID,
+  prioritizeFirst = false,
 }: {
   section: Section;
   libraries: readonly HomeLibrary[];
@@ -262,6 +263,7 @@ export function HomeRecentShelves({
   maxShelves: number;
   buildSeeAll?: (section: Section, homeShelfLibraryID?: string) => SeeAllTarget | undefined;
   navigationID?: string;
+  prioritizeFirst?: boolean;
 }) {
   const t = useT();
   const locale = useDisplayLocale();
@@ -291,6 +293,7 @@ export function HomeRecentShelves({
         seeAll={seeAll}
         navigationID={navigationID}
         intrinsicArtwork
+        priorityCount={prioritizeFirst ? 6 : 0}
       />
     );
   }
@@ -329,7 +332,7 @@ export function HomeRecentShelves({
           </Button>
         </div>
       )}
-      {pageLibraries.map((library) => {
+      {pageLibraries.map((library, libraryIndex) => {
         const items = shelves.get(library.id);
         if (!items) return null;
         const shelf = { ...section, id: `${section.id}:${library.id}`, title: library.title };
@@ -342,6 +345,7 @@ export function HomeRecentShelves({
             navigationID={navigationID}
             headingLevel="h3"
             intrinsicArtwork
+            priorityCount={prioritizeFirst && libraryIndex === 0 ? 6 : 0}
           />
         );
       })}

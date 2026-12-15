@@ -14,6 +14,14 @@ import { formatAriaTime, formatClockTime, playbackDurationSeconds } from "../lib
 import { useRemotePlayerTarget } from "../remote/remoteControl";
 import { NeighbourTip } from "./NeighbourTip";
 import type { PartPlayback } from "./partTimeline";
+import {
+  handBack,
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  seekGapless,
+} from "./useGaplessAudio";
 import { useWaveform, type WaveformInput } from "./useWaveform";
 import { markViewerIntent } from "./viewerIntent";
 import { WaveformBars } from "./WaveformBars";
@@ -85,22 +93,55 @@ export function MiniPlayer({
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    let lastSyncedPaused = true;
     const sync = () => {
-      setPaused(video.paused);
+      const gaplessActive = Boolean(mediaID && isGaplessPlaying(video, mediaID));
+      const nextPaused = gaplessActive ? false : video.paused;
+      lastSyncedPaused = nextPaused;
+      setPaused(nextPaused);
+      const baseDuration = playbackDurationSeconds(durationSeconds, video.duration * songScale);
       setTime({
-        current: multipart?.position() ?? video.currentTime * songScale,
+        current:
+          multipart?.position() ??
+          (gaplessActive
+            ? heardTime(video, mediaID) * songScale
+            : Number.isFinite(video.currentTime)
+              ? video.currentTime * songScale
+              : 0),
         duration:
           multipart?.durationSeconds ??
-          playbackDurationSeconds(durationSeconds, video.duration * songScale),
+          (gaplessActive
+            ? Math.max(baseDuration, heardDuration(video, mediaID) * songScale)
+            : baseDuration),
       });
     };
     sync();
-    const events = ["timeupdate", "durationchange", "loadedmetadata", "play", "pause", "emptied"];
+    const events = [
+      "timeupdate",
+      "durationchange",
+      "loadedmetadata",
+      "play",
+      "playing",
+      "pause",
+      "canplay",
+      "seeked",
+      "emptied",
+    ];
     for (const name of events) video.addEventListener(name, sync);
+    const interval = mediaID
+      ? window.setInterval(() => {
+          const gaplessActive = isGaplessPlaying(video, mediaID);
+          const expectedPaused = gaplessActive ? false : video.paused;
+          if (gaplessActive || lastSyncedPaused !== expectedPaused) {
+            sync();
+          }
+        }, 250)
+      : undefined;
     return () => {
+      if (interval !== undefined) window.clearInterval(interval);
       for (const name of events) video.removeEventListener(name, sync);
     };
-  }, [videoRef, songScale, durationSeconds, multipart]);
+  }, [videoRef, mediaID, songScale, durationSeconds, multipart]);
 
   // Commands from the Profile's other devices keep driving the docked player
   // (CORE-1678), as they drive the full player's transport.
@@ -118,6 +159,17 @@ export function MiniPlayer({
   function togglePlay() {
     const video = videoRef.current;
     if (!video) return;
+    if (mediaID && isGaplessPlaying(video, mediaID)) {
+      const heard = heardTime(video, mediaID);
+      pauseGapless(video, mediaID);
+      if (Number.isFinite(heard)) {
+        video.currentTime = heard;
+        if (!multipart) setTime((prev) => ({ ...prev, current: heard * songScale }));
+      }
+      video.pause();
+      setPaused(true);
+      return;
+    }
     if (video.paused) video.play()?.catch(() => {});
     else video.pause();
   }
@@ -129,7 +181,23 @@ export function MiniPlayer({
     // A Watch Party keeps this seek rather than correcting it back (CORE-1677).
     markViewerIntent();
     if (multipart) multipart.seek(clamped);
-    else video.currentTime = clamped / songScale;
+    else {
+      const gaplessActive = Boolean(mediaID && isGaplessPlaying(video, mediaID));
+      const targetStreamSeconds = clamped / songScale;
+      if (gaplessActive && seekGapless(video, mediaID, targetStreamSeconds)) {
+        // Gapless Web Audio segment and shadow <video> updated directly.
+      } else if (gaplessActive) {
+        pauseGapless(video, mediaID);
+        handBack(video);
+        video.currentTime = targetStreamSeconds;
+        if (video.paused) {
+          const started = video.play();
+          if (started && typeof started.catch === "function") void started.catch(() => {});
+        }
+      } else {
+        video.currentTime = targetStreamSeconds;
+      }
+    }
     setTime((prev) => ({ ...prev, current: clamped }));
   }
 

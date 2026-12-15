@@ -1,9 +1,10 @@
 import { Bell } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
+import { InlineAlert, PageContainer, PageHeader, StateView } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/select";
 import { fetchNotifications, markNotificationRead, respondExtension } from "@/lib/graphql";
 import { fetchNotification } from "@/lib/graphql/subscriptionNotifications";
 import type { ExtensionGrantOption, NotificationInfo } from "@/lib/graphql/types";
@@ -195,12 +196,14 @@ export function NotificationsPage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="mx-auto flex max-w-3xl flex-col gap-6">
-        <IconHeading icon={Bell} title={t("notificationsTitle")} lead={t("notificationsLead")} />
+      <PageContainer width="medium">
+        <PageHeader title={t("notificationsTitle")} subtitle={t("notificationsLead")} />
 
         <SubscriptionNotificationSettings />
         <NotificationPreferences />
-        {eventID && missingEvent === eventID && <p role="status">{t("notificationUnavailable")}</p>}
+        {eventID && missingEvent === eventID && (
+          <InlineAlert tone="info">{t("notificationUnavailable")}</InlineAlert>
+        )}
 
         <section aria-labelledby="notifications-inbox" className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
@@ -216,20 +219,15 @@ export function NotificationsPage() {
               {t("refresh")}
             </Button>
           </div>
-          {error && (
-            <p role="alert" className="text-sm text-[var(--state-danger)]">
-              {error}
-            </p>
-          )}
+          {error && <InlineAlert tone="danger">{error}</InlineAlert>}
           {loading ? (
             <p className="text-sm text-[var(--text-muted)]">{t("loading")}</p>
           ) : notifications.length === 0 ? (
-            <div role="status" className="flex flex-col items-center gap-3 py-16 text-center">
-              <Bell aria-hidden className="size-6 text-[var(--text-muted)]" />
-              <p className="m-0 text-[15px] text-[var(--text-secondary)]">
-                {t("notificationsEmpty")}
-              </p>
-            </div>
+            <StateView
+              kind="empty"
+              icon={<Bell aria-hidden className="size-6 text-[var(--text-muted)]" />}
+              description={t("notificationsEmpty")}
+            />
           ) : (
             <ul className="settings-group">
               {notifications.map((notification) => (
@@ -246,7 +244,7 @@ export function NotificationsPage() {
             </ul>
           )}
         </section>
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }
@@ -380,18 +378,18 @@ function NotificationRow({
         )}
         {extension && (
           <>
-            <select
+            <NativeSelect
+              size="sm"
               aria-label={t("extensionGrantLabel")}
-              className="h-8 rounded-md border border-[var(--border-control)] bg-transparent px-2 text-sm"
               value={grant}
               disabled={responding}
-              onChange={(e) => setGrant(e.target.value as ExtensionGrantOption)}
+              onValueChange={(value) => setGrant(value as ExtensionGrantOption)}
             >
               <option value="finish-item">{t("extensionGrantFinish")}</option>
               <option value="+15">{t("extensionGrant15")}</option>
               <option value="+30">{t("extensionGrant30")}</option>
               <option value="+60">{t("extensionGrant60")}</option>
-            </select>
+            </NativeSelect>
             <Button size="sm" disabled={responding} onClick={() => void respond(true)}>
               {responding ? t("extensionRespondSaving") : t("extensionRespondApprove")}
             </Button>

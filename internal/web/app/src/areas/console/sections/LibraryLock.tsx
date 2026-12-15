@@ -2,6 +2,7 @@ import { Lock, LockOpen } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { ErrorLine, StatusChip } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -14,7 +15,6 @@ import {
   unsealEncryptedLibrary,
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
-import { ConfirmButton } from "../ConfirmButton";
 
 type T = ReturnType<typeof useT>;
 

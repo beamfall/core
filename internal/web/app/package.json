@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:analyze": "ANALYZE=1 vite build",
     "build:pseudo-rtl": "vite build --mode pseudo-rtl --outDir ../app-dist/pseudo-rtl --emptyOutDir",
     "check": "biome check . && node scripts/check-colour-literals.mjs",
     "tokens:generate": "node scripts/generate-theme-tokens.mjs",
@@ -17,9 +18,16 @@
     "verify:build": "npm run check && npm run typecheck && npm run build",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:storybook": "vitest run src/components/ui/storybook-a11y.test.tsx",
     "strings:rerecord": "STRINGS_RERECORD=1 vitest run src/strings.test.ts -t \"rerecords the BASE\" && vitest run src/strings.test.ts",
     "e2e": "playwright test",
-    "e2e:rerecord-goldens": "../../../script/web-ui-e2e-rerecord-goldens.sh"
+    "e2e:rerecord-goldens": "../../../script/web-ui-e2e-rerecord-goldens.sh",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build -o storybook-static",
+    "arch:check": "depcruise src/components --config .dependency-cruiser.cjs",
+    "arch:graph": "depcruise src/components --include-only '^src/components' --output-type mermaid",
+    "arch:graph:html": "depcruise src/components --include-only '^src/components' --output-type err-html > arch-graph.html",
+    "arch:graphql": "node scripts/generate-graphql-map.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
@@ -42,6 +50,9 @@
   "devDependencies": {
     "@biomejs/biome": "2.2.4",
     "@playwright/test": "^1.49.1",
+    "@storybook/addon-a11y": "^11.0.5",
+    "@storybook/addon-docs": "^11.0.5",
+    "@storybook/react-vite": "^11.0.5",
     "@tailwindcss/vite": "^4.0.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.1.0",
@@ -51,7 +62,10 @@
     "@types/react-dom": "^19.0.2",
     "@vitejs/plugin-react": "^6.0.3",
     "axe-core": "^4.12.1",
+    "dependency-cruiser": "^18.9.1",
     "jsdom": "^25.0.1",
+    "rollup-plugin-visualizer": "^7.3.0",
+    "storybook": "^11.0.5",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.2",
     "vite": "^8.1.7",

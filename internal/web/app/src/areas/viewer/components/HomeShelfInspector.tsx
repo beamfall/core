@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type {
   HomeArtworkSlot,
@@ -43,8 +45,7 @@ const SORT_OPTIONS = [
   { value: "random", label: "Random" },
 ];
 
-const CONTROL_CLS =
-  "h-9 rounded-lg border border-[var(--border-control)] bg-[var(--control-bg)] px-3 text-sm transition-colors hover:bg-[var(--control-bg-hover)] focus:border-primary focus:outline-none";
+const CONTROL_CLS = "h-9 rounded-lg px-3 text-sm";
 
 function previewAspectClass(slot: HomeArtworkSlot): string {
   switch (slot) {
@@ -224,7 +225,7 @@ export function HomeShelfInspector({
               <span className="text-xs font-medium text-[var(--text-secondary)]">
                 {t("homeShelfTitle")}
               </span>
-              <input
+              <Input
                 type="text"
                 value={draft.title}
                 maxLength={120}
@@ -237,11 +238,11 @@ export function HomeShelfInspector({
               <span className="text-xs font-medium text-[var(--text-secondary)]">
                 {t("homeSourceType")}
               </span>
-              <select
+              <NativeSelect
                 aria-label={t("homeSourceType")}
+                size="default"
                 value={draft.source.type === "playlist" ? "collection" : draft.source.type}
                 onChange={(e) => switchSourceType(e.target.value as HomeShelfSourceType)}
-                className={CONTROL_CLS}
               >
                 <option value="builtin">Built-in feed</option>
                 <option value="rules">{t("homeSourceRules")}</option>
@@ -249,7 +250,7 @@ export function HomeShelfInspector({
                 <option value="saved-filter">{t("homeSourceSavedFilter")}</option>
                 <option value="library">{t("homeSourceLibrary")}</option>
                 <option value="entity">Tag / Category</option>
-              </select>
+              </NativeSelect>
             </label>
           </div>
 
@@ -298,7 +299,8 @@ export function HomeShelfInspector({
               <span className="text-xs font-medium text-[var(--text-secondary)]">
                 {t("homeSourceFeed")}
               </span>
-              <select
+              <NativeSelect
+                size="default"
                 value={draft.source.builtinKind ?? "recently-added"}
                 onChange={(e) =>
                   setDraft({
@@ -306,14 +308,13 @@ export function HomeShelfInspector({
                     source: { ...draft.source, builtinKind: e.target.value },
                   })
                 }
-                className={CONTROL_CLS}
               >
                 {BUILTIN_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           )}
 
@@ -322,7 +323,8 @@ export function HomeShelfInspector({
               <span className="text-xs font-medium text-[var(--text-secondary)]">
                 Collection / Playlist
               </span>
-              <select
+              <NativeSelect
+                size="default"
                 value={draft.source.collectionID ?? draft.source.playlistID ?? ""}
                 onChange={(e) =>
                   setDraft({
@@ -335,7 +337,6 @@ export function HomeShelfInspector({
                     },
                   })
                 }
-                className={CONTROL_CLS}
               >
                 {schema.pinnables.smartCollections.map((sc) => (
                   <option key={sc.id} value={sc.id}>
@@ -347,7 +348,7 @@ export function HomeShelfInspector({
                     {c.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           )}
 
@@ -356,7 +357,8 @@ export function HomeShelfInspector({
               <span className="text-xs font-medium text-[var(--text-secondary)]">
                 {t("homeSavedFilterLabel")}
               </span>
-              <select
+              <NativeSelect
+                size="default"
                 value={draft.source.savedFilterID ?? ""}
                 onChange={(e) =>
                   setDraft({
@@ -364,14 +366,13 @@ export function HomeShelfInspector({
                     source: { ...draft.source, savedFilterID: e.target.value },
                   })
                 }
-                className={CONTROL_CLS}
               >
                 {schema.pinnables.savedFilters.map((sf) => (
                   <option key={sf.id} value={sf.id}>
                     {sf.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           )}
 
@@ -381,7 +382,8 @@ export function HomeShelfInspector({
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
                   Category / Tag kind
                 </span>
-                <select
+                <NativeSelect
+                  size="default"
                   value={draft.source.entityKind ?? ""}
                   onChange={(e) =>
                     setDraft({
@@ -389,7 +391,6 @@ export function HomeShelfInspector({
                       source: { ...draft.source, entityKind: e.target.value },
                     })
                   }
-                  className={CONTROL_CLS}
                 >
                   {schema.fields
                     .filter((f) => f.valueType === "entity")
@@ -401,13 +402,13 @@ export function HomeShelfInspector({
                         </option>
                       );
                     })}
-                </select>
+                </NativeSelect>
               </label>
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
                   {t("homeShelfName")}
                 </span>
-                <input
+                <Input
                   type="text"
                   list="home-entity-suggestions"
                   value={draft.source.entityName ?? ""}
@@ -452,7 +453,8 @@ export function HomeShelfInspector({
                 <span className="font-medium text-[var(--text-secondary)]">
                   {t("homeShelfSortBy")}
                 </span>
-                <select
+                <NativeSelect
+                  size="default"
                   value={draft.source.sort?.by ?? "added"}
                   onChange={(e) =>
                     setDraft({
@@ -467,14 +469,13 @@ export function HomeShelfInspector({
                       },
                     })
                   }
-                  className={CONTROL_CLS}
                 >
                   {SORT_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </label>
 
               <label className="flex items-center gap-2.5 self-end pb-2 text-xs">
@@ -503,7 +504,8 @@ export function HomeShelfInspector({
                   <span className="font-medium text-[var(--text-secondary)]">
                     {t("homeRefreshCadence")}
                   </span>
-                  <select
+                  <NativeSelect
+                    size="default"
                     value={draft.source.sort?.randomSeedMode ?? "daily"}
                     onChange={(e) =>
                       setDraft({
@@ -518,12 +520,11 @@ export function HomeShelfInspector({
                         },
                       })
                     }
-                    className={CONTROL_CLS}
                   >
                     <option value="session">{t("homeRefreshSession")}</option>
                     <option value="hourly">{t("homeRefreshHourly")}</option>
                     <option value="daily">{t("homeRefreshDaily")}</option>
-                  </select>
+                  </NativeSelect>
                 </label>
               )}
             </div>
@@ -536,7 +537,8 @@ export function HomeShelfInspector({
                 <span className="font-medium text-[var(--text-secondary)]">
                   {t("homeShelfStyle")}
                 </span>
-                <select
+                <NativeSelect
+                  size="default"
                   value={draft.display.style}
                   onChange={(e) =>
                     setDraft({
@@ -544,19 +546,19 @@ export function HomeShelfInspector({
                       display: { ...draft.display, style: e.target.value as HomeShelfStyle },
                     })
                   }
-                  className={CONTROL_CLS}
                 >
                   <option value="shelf">{t("homeShelfStyleRail")}</option>
                   <option value="grid">{t("homeShelfStyleGrid")}</option>
                   <option value="list">{t("homeShelfStyleList")}</option>
-                </select>
+                </NativeSelect>
               </label>
 
               <label className="flex flex-col gap-1.5 text-xs">
                 <span className="font-medium text-[var(--text-secondary)]">
                   {t("homeShelfArtwork")}
                 </span>
-                <select
+                <NativeSelect
+                  size="default"
                   value={draft.display.artworkSlot}
                   onChange={(e) =>
                     setDraft({
@@ -567,13 +569,12 @@ export function HomeShelfInspector({
                       },
                     })
                   }
-                  className={CONTROL_CLS}
                 >
                   <option value="auto">{t("homeArtAuto")}</option>
                   <option value="poster">{t("homeArtPoster")}</option>
                   <option value="landscape">{t("homeArtLandscape")}</option>
                   <option value="square">{t("homeArtSquare")}</option>
-                </select>
+                </NativeSelect>
               </label>
             </div>
 

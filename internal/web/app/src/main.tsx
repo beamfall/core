@@ -11,7 +11,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { LanguagePrefsSync } from "@/lib/LanguagePrefsSync";
 import { registerServiceWorker } from "@/lib/pwa";
 import { RegisterProvider } from "@/lib/register";
-import { SessionProvider } from "@/lib/session";
+import { preloadSession, SessionProvider } from "@/lib/session";
 import { ThemePrefsSync } from "@/lib/theme/ThemePrefsSync";
 import { App, preloadInitialRoute } from "./App";
 
@@ -62,6 +62,7 @@ const renderOnce = () => {
 };
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 const pathname = window.location.pathname.slice(basename.length) || "/";
+void preloadSession();
 const firstScreen = Promise.race([
   preloadInitialRoute(pathname),
   new Promise((resolve) => setTimeout(resolve, INITIAL_ROUTE_WAIT_MS)),

@@ -1,11 +1,37 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { type Locale, STRINGS } from "@/strings";
 import type { PlaybackNext } from "../lib/playback";
+import {
+  activeGaplessMediaID,
+  handBack,
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  seekGapless,
+} from "./useGaplessAudio";
 import { useMediaSession } from "./useMediaSession";
 import { lastViewerIntent } from "./viewerIntent";
+
+vi.mock("./useGaplessAudio", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./useGaplessAudio")>();
+  return {
+    ...actual,
+    activeGaplessMediaID: vi.fn(actual.activeGaplessMediaID),
+    handBack: vi.fn(actual.handBack),
+    heardDuration: vi.fn(actual.heardDuration),
+    heardTime: vi.fn(actual.heardTime),
+    isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
+    pauseGapless: vi.fn(actual.pauseGapless),
+    seekGapless: vi.fn(actual.seekGapless),
+  };
+});
+
+const actualGapless =
+  await vi.importActual<typeof import("./useGaplessAudio")>("./useGaplessAudio");
 
 // feature:browser-media-session
 // Minimal stubs for the Media Session API surface jsdom lacks.
@@ -71,6 +97,14 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.mocked(activeGaplessMediaID).mockImplementation(actualGapless.activeGaplessMediaID);
+  vi.mocked(handBack).mockImplementation(actualGapless.handBack);
+  vi.mocked(heardDuration).mockImplementation(actualGapless.heardDuration);
+  vi.mocked(heardTime).mockImplementation(actualGapless.heardTime);
+  vi.mocked(isGaplessPlaying).mockImplementation(actualGapless.isGaplessPlaying);
+  vi.mocked(pauseGapless).mockImplementation(actualGapless.pauseGapless);
+  vi.mocked(seekGapless).mockImplementation(actualGapless.seekGapless);
 });
 
 type Props = Parameters<typeof useMediaSession>[0];
@@ -230,5 +264,80 @@ describe("useMediaSession", () => {
     expect(fakeSession.metadata).toBeNull();
     expect(handlers.get("play")).toBeNull();
     expect(fakeSession.playbackState).toBe("none");
+  });
+
+  it("mirrors gapless playing state, heardTime, and heardDuration on a paused shadow video and ticks every 1000ms", () => {
+    vi.useFakeTimers();
+    let webAudioTime = 24;
+    let gaplessActive = true;
+    vi.mocked(activeGaplessMediaID).mockImplementation(() => (gaplessActive ? "m2" : ""));
+    vi.mocked(isGaplessPlaying).mockImplementation((_v, id) => gaplessActive && id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => webAudioTime);
+    vi.mocked(heardDuration).mockImplementation(() => 210);
+
+    // Omit mediaID to verify fallback to activeGaplessMediaID(video).
+    const { video } = setup();
+    video.paused = true;
+    video.duration = Number.NaN;
+    video.currentTime = 0;
+
+    expect(fakeSession.playbackState).toBe("playing");
+    expect(fakeSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 210,
+      position: 24,
+      playbackRate: 1,
+    });
+
+    webAudioTime = 25;
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(fakeSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 210,
+      position: 25,
+      playbackRate: 1,
+    });
+
+    // Pause handler captures heardTime, calls pauseGapless, syncs currentTime, and pauses video.
+    vi.mocked(pauseGapless).mockImplementation(() => {
+      gaplessActive = false;
+    });
+    handlers.get("pause")?.();
+    expect(pauseGapless).toHaveBeenCalledWith(video, "m2");
+    expect(video.currentTime).toBe(25);
+    expect(video.pause).toHaveBeenCalled();
+    expect(fakeSession.playbackState).toBe("paused");
+  });
+
+  it("seeks gapless playback from heardTime via seekGapless and falls back to pauseGapless + video.play", () => {
+    vi.mocked(isGaplessPlaying).mockImplementation((_v, id) => id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => 40);
+    vi.mocked(heardDuration).mockImplementation(() => 180);
+    vi.mocked(seekGapless).mockImplementation(() => true);
+
+    const { video } = setup({ mediaID: "m2" });
+    video.paused = true;
+    video.currentTime = 0;
+    video.duration = 100;
+
+    handlers.get("seekforward")?.({ seekOffset: 15 });
+    expect(seekGapless).toHaveBeenCalledWith(video, "m2", 55);
+
+    handlers.get("seekbackward")?.({ seekOffset: 10 });
+    expect(seekGapless).toHaveBeenCalledWith(video, "m2", 30);
+
+    handlers.get("seekto")?.({ seekTime: 150 });
+    expect(seekGapless).toHaveBeenCalledWith(video, "m2", 150);
+
+    // Fallback when seekGapless returns false (e.g. near track end).
+    vi.mocked(seekGapless).mockImplementation(() => false);
+    vi.mocked(pauseGapless).mockClear();
+    vi.mocked(handBack).mockClear();
+    video.play.mockClear();
+    handlers.get("seekto")?.({ seekTime: 179.95 });
+    expect(pauseGapless).toHaveBeenCalledWith(video, "m2");
+    expect(handBack).toHaveBeenCalledWith(video);
+    expect(video.currentTime).toBe(179.95);
+    expect(video.play).toHaveBeenCalled();
   });
 });

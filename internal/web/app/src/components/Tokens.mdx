@@ -1,0 +1,384 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Overview / Design Tokens" />
+
+export const PRIMITIVE_TOKENS = [
+  { name: "--night-950", hex: "#070c10", note: "Cinema stage & root dark" },
+  { name: "--night-900", hex: "#0f171d", note: "Dark card surface" },
+  { name: "--night-800", hex: "#18232b", note: "Dark raised surface" },
+  { name: "--paper-50", hex: "#f3f7f9", note: "Workbench light root" },
+  { name: "--paper-100", hex: "#e7eff3", note: "Paper mid" },
+  { name: "--paper-200", hex: "#d6e3e9", note: "Paper hairline base" },
+  { name: "--beam-gold-300", hex: "#f0dcad", note: "Soft gold tint" },
+  { name: "--beam-gold-500", hex: "#e6be68", note: "Dark scheme accent" },
+  { name: "--beam-gold-600", hex: "#b1832c", note: "Light scheme accent" },
+  { name: "--beam-gold-700", hex: "#806118", note: "Accent on light (>=4.5:1)" },
+  { name: "--green-500", hex: "#52bc7f", note: "Direct play / healthy" },
+  { name: "--remote-blue-500", hex: "#6f8fc9", note: "Remote stream" },
+  { name: "--iris-500", hex: "#bd81c5", note: "Restricted / revealed" },
+  { name: "--orange-500", hex: "#f2943c", note: "Warning / transcode" },
+  { name: "--red-500", hex: "#d96e63", note: "Danger / failure" },
+];
+
+export const SEMANTIC_SURFACE_ROLES = [
+  { name: "--bg-root", role: "App canvas background" },
+  { name: "--bg-surface", role: "Cards & side panels" },
+  { name: "--bg-raised", role: "Popovers, tooltips, active tabs" },
+  { name: "--bg-overlay", role: "Translucent modal & drawer backdrop" },
+  { name: "--line", role: "Structural hairlines & dividers" },
+  { name: "--line-soft", role: "Subtle row & card separators" },
+  { name: "--border-control", role: "Control border (>=3:1 WCAG 1.4.11)" },
+  { name: "--border-strong", role: "Emphasized interactive boundaries" },
+];
+
+export const SEMANTIC_INK_STATE_ROLES = [
+  { name: "--text", role: "Primary ink" },
+  { name: "--text-secondary", role: "Secondary descriptive copy" },
+  { name: "--text-muted", role: "Muted captions & metadata" },
+  { name: "--accent", role: "Brand Beam Gold accent" },
+  { name: "--accent-fill", role: "Accent solid fill (>=3:1)" },
+  { name: "--accent-fg", role: "Accent foreground text (>=4.5:1)" },
+  { name: "--action-fill", role: "Primary high-contrast action fill" },
+  { name: "--focus-ring", role: "Keyboard focus outline ring" },
+  { name: "--state-direct", role: "Direct play / healthy status" },
+  { name: "--state-remote", role: "Remote session / relay status" },
+  { name: "--state-restricted", role: "Restricted / PIN-gated status" },
+  { name: "--state-warning", role: "Warning / transcode status" },
+  { name: "--state-danger", role: "Danger / destructive status" },
+];
+
+export const SPACING_TOKENS = [
+  { name: "--space-xxs", px: "4px", group: "Standard" },
+  { name: "--space-xs", px: "8px", group: "Standard" },
+  { name: "--space-sm", px: "12px", group: "Standard" },
+  { name: "--space-md", px: "16px", group: "Standard" },
+  { name: "--space-lg", px: "20px", group: "Standard" },
+  { name: "--space-xl", px: "24px", group: "Standard" },
+  { name: "--space-2xl", px: "32px", group: "Standard" },
+  { name: "--space-3xl", px: "48px", group: "Standard" },
+  { name: "--space-tv-1", px: "16px", group: "10-Foot TV" },
+  { name: "--space-tv-2", px: "24px", group: "10-Foot TV" },
+  { name: "--space-tv-3", px: "32px", group: "10-Foot TV" },
+  { name: "--space-tv-4", px: "48px", group: "10-Foot TV" },
+  { name: "--space-tv-5", px: "64px", group: "10-Foot TV" },
+];
+
+export const RADII_TOKENS = [
+  { name: "--radius-control", value: "6px", source: "tokens.css (1.6.0)" },
+  { name: "--radius-panel", value: "8px", source: "tokens.css (1.6.0)" },
+  { name: "--radius-field", value: "10px", source: "global.css (Web field)" },
+  { name: "--radius-card", value: "var(--radius-panel)", source: "theme.css" },
+  { name: "--radius-surface", value: "14px", source: "global.css (Web surface)" },
+  { name: "--radius-window", value: "14px", source: "tokens.css (1.6.0)" },
+];
+
+export const TYPE_TOKENS = [
+  { name: "--type-display", spec: "600 34px/40px", sample: "Orbital Horizon" },
+  { name: "--type-title", spec: "650 20px/26px", sample: "Collections & Libraries" },
+  { name: "--type-title2", spec: "650 16px/22px", sample: "Hardware Transcoding" },
+  { name: "--type-body", spec: "400 13px/18px", sample: "Local-first streaming across household devices." },
+  { name: "--type-label", spec: "600 12px/16px", sample: "DIRECT PLAY · 4K HDR" },
+  { name: "--type-numeric", spec: "500 11px/16px", sample: "01:42:18 · 42.4 Mbps" },
+];
+
+export const TV_TYPE_TOKENS = [
+  { name: "--type-tv-hero", spec: "650 56px/64px", sample: "Beamfall" },
+  { name: "--type-tv-display", spec: "650 40px/48px", sample: "Continue Watching" },
+  { name: "--type-tv-title", spec: "620 30px/38px", sample: "Featured Cinema" },
+  { name: "--type-tv-body", spec: "450 24px/32px", sample: "10-foot leanback reading scale" },
+  { name: "--type-tv-label", spec: "600 24px/30px", sample: "EPISODE 04" },
+];
+
+# Live Design Tokens (`1.6.0`)
+
+Every swatch, bar, radius box, and type specimen below binds directly to live CSS custom properties from `src/styles/tokens.css`, `src/styles/tokens-preset.css`, `src/styles/theme.css`, and `src/styles/global.css`. Toggle **Theme** (`Dark` / `Light`) and **Register** (`Viewer` / `Manage` / `Console` / `Cinema`) in the Storybook toolbar to inspect resolved values live.
+
+---
+
+## 1. Color Primitives (`tokens.css`)
+
+<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+  {PRIMITIVE_TOKENS.map((token) => (
+    <div
+      key={token.name}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "12px",
+        padding: "10px 12px",
+        borderRadius: "var(--radius-panel)",
+        border: "1px solid var(--border-subtle)",
+        background: "var(--bg-surface)",
+      }}
+    >
+      <div
+        aria-hidden="true"
+        style={{
+          width: "36px",
+          height: "36px",
+          flexShrink: 0,
+          borderRadius: "var(--radius-control)",
+          border: "1px solid var(--border-control)",
+          background: `var(${token.name})`,
+        }}
+      />
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "12px", fontWeight: 600 }}>
+          {token.name}
+        </div>
+        <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+          {token.hex} · {token.note}
+        </div>
+      </div>
+    </div>
+  ))}
+</div>
+
+---
+
+## 2. Semantic Roles (`theme.css` / `tokens-preset.css`)
+
+### Surfaces & Borders
+
+<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+  {SEMANTIC_SURFACE_ROLES.map((token) => (
+    <div
+      key={token.name}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "12px",
+        padding: "10px 12px",
+        borderRadius: "var(--radius-panel)",
+        border: "1px solid var(--border-subtle)",
+        background: "var(--bg-surface)",
+      }}
+    >
+      <div
+        aria-hidden="true"
+        style={{
+          width: "36px",
+          height: "36px",
+          flexShrink: 0,
+          borderRadius: "var(--radius-control)",
+          border: "1px solid var(--border-control)",
+          background: `var(${token.name})`,
+        }}
+      />
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "12px", fontWeight: 600 }}>
+          {token.name}
+        </div>
+        <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>{token.role}</div>
+      </div>
+    </div>
+  ))}
+</div>
+
+### Ink, Accent & State Vocabulary
+
+<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+  {SEMANTIC_INK_STATE_ROLES.map((token) => (
+    <div
+      key={token.name}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "12px",
+        padding: "10px 12px",
+        borderRadius: "var(--radius-panel)",
+        border: "1px solid var(--border-subtle)",
+        background: "var(--bg-surface)",
+      }}
+    >
+      <div
+        aria-hidden="true"
+        style={{
+          width: "36px",
+          height: "36px",
+          flexShrink: 0,
+          borderRadius: "var(--radius-control)",
+          border: "1px solid var(--border-control)",
+          background: `var(${token.name})`,
+        }}
+      />
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "12px", fontWeight: 600 }}>
+          {token.name}
+        </div>
+        <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>{token.role}</div>
+      </div>
+    </div>
+  ))}
+</div>
+
+### Elevation Scale
+
+<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+  {["--elevation-1", "--elevation-2", "--elevation-3", "--elevation-4"].map((name) => (
+    <div
+      key={name}
+      style={{
+        padding: "16px",
+        borderRadius: "var(--radius-panel)",
+        border: "1px solid var(--line-soft)",
+        background: "var(--bg-raised)",
+        boxShadow: `var(${name})`,
+      }}
+    >
+      <div style={{ fontFamily: "var(--font-mono)", fontSize: "12px", fontWeight: 600 }}>
+        {name}
+      </div>
+      <div style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
+        Live shadow token
+      </div>
+    </div>
+  ))}
+</div>
+
+---
+
+## 3. Spacing Scale (`tokens.css`)
+
+<div
+  style={{
+    display: "flex",
+    flexDirection: "column",
+    gap: "10px",
+    padding: "16px",
+    borderRadius: "var(--radius-surface)",
+    border: "1px solid var(--border-subtle)",
+    background: "var(--bg-surface)",
+  }}
+>
+  {SPACING_TOKENS.map((token) => (
+    <div
+      key={token.name}
+      style={{ display: "grid", gridTemplateColumns: "150px 70px 90px 1fr", alignItems: "center", gap: "12px" }}
+    >
+      <code style={{ fontFamily: "var(--font-mono)", fontSize: "12px" }}>{token.name}</code>
+      <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>{token.px}</span>
+      <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>{token.group}</span>
+      <div
+        aria-hidden="true"
+        style={{
+          width: `var(${token.name})`,
+          height: "12px",
+          borderRadius: "var(--radius-control)",
+          background: "var(--accent)",
+        }}
+      />
+    </div>
+  ))}
+</div>
+
+---
+
+## 4. Radii (`tokens.css` & `global.css`)
+
+<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+  {RADII_TOKENS.map((token) => (
+    <div
+      key={token.name}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "14px",
+        padding: "14px",
+        borderRadius: "var(--radius-panel)",
+        border: "1px solid var(--border-subtle)",
+        background: "var(--bg-surface)",
+      }}
+    >
+      <div
+        aria-hidden="true"
+        style={{
+          width: "52px",
+          height: "52px",
+          flexShrink: 0,
+          borderRadius: `var(${token.name})`,
+          border: "2px solid var(--accent)",
+          background: "var(--bg-raised)",
+        }}
+      />
+      <div>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "12px", fontWeight: 600 }}>
+          {token.name}
+        </div>
+        <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+          {token.value} · {token.source}
+        </div>
+      </div>
+    </div>
+  ))}
+</div>
+
+---
+
+## 5. Typography Scale (`tokens.css`)
+
+### Standard UI Scale
+
+<div
+  style={{
+    display: "flex",
+    flexDirection: "column",
+    gap: "16px",
+    padding: "16px",
+    borderRadius: "var(--radius-surface)",
+    border: "1px solid var(--border-subtle)",
+    background: "var(--bg-surface)",
+  }}
+>
+  {TYPE_TOKENS.map((token) => (
+    <div
+      key={token.name}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "4px",
+        borderBottom: "1px solid var(--line-soft)",
+        paddingBottom: "12px",
+      }}
+    >
+      <div style={{ display: "flex", gap: "12px", fontSize: "12px", color: "var(--text-muted)" }}>
+        <code style={{ fontFamily: "var(--font-mono)" }}>{token.name}</code>
+        <span>{token.spec}</span>
+      </div>
+      <div style={{ font: `var(${token.name})`, color: "var(--text)" }}>{token.sample}</div>
+    </div>
+  ))}
+</div>
+
+### 10-Foot TV Scale
+
+<div
+  style={{
+    display: "flex",
+    flexDirection: "column",
+    gap: "16px",
+    padding: "16px",
+    borderRadius: "var(--radius-surface)",
+    border: "1px solid var(--border-subtle)",
+    background: "var(--bg-surface)",
+  }}
+>
+  {TV_TYPE_TOKENS.map((token) => (
+    <div
+      key={token.name}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "4px",
+        borderBottom: "1px solid var(--line-soft)",
+        paddingBottom: "12px",
+      }}
+    >
+      <div style={{ display: "flex", gap: "12px", fontSize: "12px", color: "var(--text-muted)" }}>
+        <code style={{ fontFamily: "var(--font-mono)" }}>{token.name}</code>
+        <span>{token.spec}</span>
+      </div>
+      <div style={{ font: `var(${token.name})`, color: "var(--text)" }}>{token.sample}</div>
+    </div>
+  ))}
+</div>

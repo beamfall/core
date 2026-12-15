@@ -2,6 +2,7 @@ import { Pause, Play, Square, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
+import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { commandPlayerDisplay, fetchPlayerDisplays } from "@/lib/graphql";
 import type { PlayerDisplayInfo } from "@/lib/graphql/types";
@@ -108,21 +109,17 @@ export function PlayOnDisplayPage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="mydata mx-auto flex max-w-2xl flex-col gap-6">
-        <header className="mydata-hero flex flex-col gap-1.5">
-          <h1 className="bf-page-title">
-            {lookup.kind === "found" ? lookup.display.displayName : t("playerDisplayPageTitle")}
-          </h1>
-        </header>
-        <section className="mydata-panel bf-play-on-display">
+      <PageContainer width="narrow">
+        <PageHeader
+          title={lookup.kind === "found" ? lookup.display.displayName : t("playerDisplayPageTitle")}
+        />
+        <section className="bf-play-on-display rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5">
           {lookup.kind === "loading" ? (
-            <p className="mydata-muted" role="status">
+            <p className="m-0 text-sm text-[var(--text-muted)]" role="status">
               {t("playerDisplayLoading")}
             </p>
           ) : lookup.kind === "missing" ? (
-            <p className="mydata-muted" role="alert">
-              {t("playerDisplayNotAvailable")}
-            </p>
+            <InlineAlert tone="danger">{t("playerDisplayNotAvailable")}</InlineAlert>
           ) : (
             <DisplayCard display={lookup.display} send={send} />
           )}
@@ -132,7 +129,7 @@ export function PlayOnDisplayPage() {
             </p>
           )}
         </section>
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }
@@ -154,10 +151,12 @@ function DisplayCard({
     <>
       <p className="m-0">{displayPresenceText(display, t)}</p>
       {display.presence === "ready" && (
-        <p className="mydata-muted m-0">{t("playerDisplayIdle", { name: display.displayName })}</p>
+        <p className="m-0 text-sm text-[var(--text-muted)]">
+          {t("playerDisplayIdle", { name: display.displayName })}
+        </p>
       )}
       {item && item.durationSeconds > 0 && (
-        <p className="mydata-muted m-0">
+        <p className="m-0 text-sm text-[var(--text-muted)]">
           {t("playerDisplayPosition", {
             position: formatClockTime(item.positionSeconds),
             duration: formatClockTime(item.durationSeconds),

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { EmptyState, ErrorState, StatusChip } from "@/components/beamfall/workbench";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
@@ -101,11 +102,7 @@ function ReportCard({
           className="min-h-16"
         />
       </div>
-      {failed && (
-        <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-          {t("itemReportsActionFailed")}
-        </p>
-      )}
+      {failed && <InlineAlert tone="danger">{t("itemReportsActionFailed")}</InlineAlert>}
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"

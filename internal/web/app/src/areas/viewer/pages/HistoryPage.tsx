@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/chrome/AppShell";
+import { PageContainer, PageHeader } from "@/components/layout";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
@@ -61,8 +62,8 @@ export function HistoryPage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="flex flex-col gap-8">
-        <h1 className="bf-page-title">{t("historyTitle")}</h1>
+      <PageContainer width="full">
+        <PageHeader title={t("historyTitle")} />
         <div className="flex flex-col gap-3">
           <BrowseSearch
             value={query}
@@ -120,7 +121,7 @@ export function HistoryPage() {
           empty={empty}
           filters={filters}
         />
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }

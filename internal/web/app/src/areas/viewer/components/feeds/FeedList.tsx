@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/select";
 import {
   type FeedSubscription,
   refreshSubscription,
@@ -26,9 +27,6 @@ import {
   policyLabelKey,
 } from "../../lib/feeds";
 import { FeedHealth } from "./FeedHealth";
-
-const SELECT_CLASS =
-  "h-8 rounded-[var(--radius-control)] border border-input bg-transparent px-2 text-sm";
 
 // The followed feeds of a Library (CORE-2957): each row names the feed, its
 // entry and download counts, its download policy and its health, with a
@@ -161,9 +159,9 @@ function FeedRow({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canChangePolicy ? (
-            <select
+            <NativeSelect
               aria-label={t("feedsPolicyFor", { title })}
-              className={SELECT_CLASS}
+              size="sm"
               value={subscription.downloadPolicy}
               disabled={saving}
               onChange={(event) => choosePolicy(event.target.value)}
@@ -173,7 +171,7 @@ function FeedRow({
                   {t(policyLabelKey(policy), { count: latestN })}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           ) : (
             <span className="text-sm text-[var(--text-secondary)]">
               {t(policyLabelKey(subscription.downloadPolicy), { count: latestN })}

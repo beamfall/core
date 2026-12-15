@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import {
   fetchSubscriptionNotificationSettings,
   registerBrowserPush,
@@ -82,11 +84,10 @@ export function SubscriptionNotificationSettings() {
       }}
     >
       <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={settings.enabled}
           disabled={busy}
-          onChange={(event) => setSettings({ ...settings, enabled: event.target.checked })}
+          onCheckedChange={(checked) => setSettings({ ...settings, enabled: checked === true })}
         />
         {t("notificationProfileOptIn")}
       </label>
@@ -100,8 +101,9 @@ export function SubscriptionNotificationSettings() {
         <div className="flex flex-wrap gap-4">
           <label className="flex items-center gap-2 text-sm">
             {t("notificationQuietStart")}
-            <input
+            <Input
               type="time"
+              className="w-auto"
               value={settings.quietStart}
               onChange={(event) => setSettings({ ...settings, quietStart: event.target.value })}
               required={Boolean(settings.quietEnd)}
@@ -109,8 +111,9 @@ export function SubscriptionNotificationSettings() {
           </label>
           <label className="flex items-center gap-2 text-sm">
             {t("notificationQuietEnd")}
-            <input
+            <Input
               type="time"
+              className="w-auto"
               value={settings.quietEnd}
               onChange={(event) => setSettings({ ...settings, quietEnd: event.target.value })}
               required={Boolean(settings.quietStart)}

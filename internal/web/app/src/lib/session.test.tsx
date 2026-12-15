@@ -27,7 +27,7 @@ import {
 } from "@/lib/graphql";
 import type { NavigationManifest, ProfileSummary, SessionInfo } from "@/lib/graphql/types";
 import { requestManifestRefresh, requestSessionRefresh } from "./manifestRefresh";
-import { SessionProvider, useSession } from "./session";
+import { preloadSession, resetSessionPreloadForTest, SessionProvider, useSession } from "./session";
 
 const postUnmountWrites = vi.hoisted(() => ({ armed: false, values: [] as unknown[] }));
 
@@ -245,6 +245,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetSessionPreloadForTest();
   delete window.beamfallHost;
 });
 
@@ -1534,5 +1535,59 @@ describe("SessionProvider names its Profile on requests (CORE-2923)", () => {
     // A late refresh naming old profile p1 while p2 is live is also ignored.
     act(() => requestSessionRefresh({ epoch: p2Epoch, profileID: "p1" }));
     expect(fetchCurrentSession).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("preloadSession parallel bootstrap", () => {
+  it("deduplicates preloadSession calls and hands the in-flight bootstrap to SessionProvider on mount", async () => {
+    const sessionReq = deferred<SessionInfo>();
+    vi.mocked(fetchCurrentSession).mockReturnValueOnce(sessionReq.promise);
+
+    const p1 = preloadSession();
+    const p2 = preloadSession();
+    expect(p1).toBe(p2);
+
+    await waitFor(() => expect(fetchCurrentSession).toHaveBeenCalledTimes(1));
+    expect(performHandshake).toHaveBeenCalledTimes(1);
+
+    render(
+      <SessionProvider>
+        <Probe />
+      </SessionProvider>,
+    );
+
+    // Mounting SessionProvider consumes the preloaded request without starting a second one.
+    expect(performHandshake).toHaveBeenCalledTimes(1);
+    expect(fetchCurrentSession).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("loading")).toHaveTextContent("true");
+
+    await act(async () => {
+      sessionReq.resolve(p1Session);
+      await p1;
+    });
+
+    await waitFor(() => expect(screen.getByTestId("profile")).toHaveTextContent("p1"));
+    expect(screen.getByTestId("manifest")).toHaveTextContent("p1-revealed-epoch-home");
+    expect(screen.getByTestId("loading")).toHaveTextContent("false");
+    expect(fetchCurrentSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a preloaded bootstrap if SessionProvider unmounts before it settles", async () => {
+    const sessionReq = deferred<SessionInfo>();
+    vi.mocked(fetchCurrentSession).mockReturnValueOnce(sessionReq.promise);
+
+    void preloadSession();
+    await waitFor(() => expect(fetchCurrentSession).toHaveBeenCalledTimes(1));
+    const signal = vi.mocked(fetchCurrentSession).mock.calls[0]?.[0] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+
+    const { unmount } = render(
+      <SessionProvider>
+        <Probe />
+      </SessionProvider>,
+    );
+
+    unmount();
+    expect(signal.aborted).toBe(true);
   });
 });

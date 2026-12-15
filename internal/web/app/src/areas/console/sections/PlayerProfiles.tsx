@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { ProfileAvatar } from "@/components/beamfall/profile";
 import { EmptyState, ErrorState } from "@/components/beamfall/workbench";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Label } from "@/components/ui/label";
 import {
   disableProfile,
@@ -14,7 +16,6 @@ import {
 import type { LibraryInfo, ProfileAdminInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { getAdminEpochSignal } from "../adminEpoch";
-import { ConfirmButton } from "../ConfirmButton";
 import { type AsyncState, useAsync } from "../useAsync";
 import { LibraryGrantEditor } from "./ProfilesAccess";
 
@@ -171,9 +172,9 @@ function WalkUp({
         </ConfirmButton>
       )}
       {failed && (
-        <p role="alert" className="m-0 w-full text-sm text-[var(--state-danger)]">
+        <InlineAlert tone="danger" className="w-full">
           {t("consolePlayerWalkUpFailed")}
-        </p>
+        </InlineAlert>
       )}
     </div>
   );
@@ -275,9 +276,7 @@ function Controllers({
           </p>
         )}
         {status === "failed" && (
-          <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-            {t("consolePlayerControllersFailed")}
-          </p>
+          <InlineAlert tone="danger">{t("consolePlayerControllersFailed")}</InlineAlert>
         )}
       </div>
     </fieldset>

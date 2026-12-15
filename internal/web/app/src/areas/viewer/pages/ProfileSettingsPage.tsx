@@ -1,4 +1,3 @@
-import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { MetadataAttributionText } from "@/components/beamfall/MetadataAttributionText";
@@ -7,7 +6,7 @@ import {
   PROFILE_AVATAR_PREF_KEY,
   ProfilePhotoEditor,
 } from "@/components/beamfall/profile";
-import { CollapsibleCard, IconHeading } from "@/components/beamfall/workbench";
+import { CollapsibleCard } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import {
   type ExperienceMode,
@@ -19,6 +18,7 @@ import {
   syncLocalLaunchExperience,
   useExperienceLens,
 } from "@/components/chrome/experienceLens";
+import { InlineAlert, PageContainer, PageHeader, StateView } from "@/components/layout";
 import { buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -235,44 +235,37 @@ export function ProfileSettingsPage() {
   if (failed) {
     return (
       <AppShell>
-        <p className="bf-lead">{t("settingsUnavailable")}</p>
+        <PageContainer width="narrow">
+          <StateView kind="error" title={t("settingsUnavailable")} />
+        </PageContainer>
       </AppShell>
     );
   }
   if (!prefs) {
     return (
       <AppShell>
-        <p className="bf-lead">…</p>
+        <PageContainer width="narrow">
+          <p className="bf-lead">…</p>
+        </PageContainer>
       </AppShell>
     );
   }
 
   return (
     <AppShell>
-      <div className="mx-auto flex max-w-2xl flex-col gap-4">
-        <header className="flex flex-wrap items-start justify-between gap-x-6">
-          <IconHeading
-            icon={SlidersHorizontal}
-            title={t("settingsTitle")}
-            lead={t("settingsLead")}
-          />
-          {!managed && <AdvancedSettingsSwitch className="mb-5 sm:mt-2" />}
-        </header>
+      <PageContainer width="narrow">
+        <PageHeader
+          title={t("settingsTitle")}
+          subtitle={t("settingsLead")}
+          actions={!managed ? <AdvancedSettingsSwitch /> : undefined}
+        />
 
-        {saveError && (
-          <p className="text-sm text-[var(--state-danger)]" role="alert">
-            {t("settingsSaveFailed")}
-          </p>
-        )}
+        {saveError && <InlineAlert tone="danger">{t("settingsSaveFailed")}</InlineAlert>}
 
         {!managed && profile && (
           <section aria-label={t("avatarHeading")}>
             <CollapsibleCard title={t("avatarHeading")} lead={t("avatarLead")}>
-              {avatarError && (
-                <p className="m-0 text-sm text-[var(--state-danger)]" role="alert">
-                  {t("avatarSaveFailed")}
-                </p>
-              )}
+              {avatarError && <InlineAlert tone="danger">{t("avatarSaveFailed")}</InlineAlert>}
               <ProfilePhotoEditor
                 profile={profile}
                 onChanged={() => refreshProfiles().catch(() => undefined)}
@@ -768,7 +761,7 @@ export function ProfileSettingsPage() {
         )}
 
         {managed && <p className="text-sm text-[var(--text-muted)]">{t("settingsManagedNote")}</p>}
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }

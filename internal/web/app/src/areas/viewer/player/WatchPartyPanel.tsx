@@ -1,5 +1,6 @@
 import { Check, Copy, Minus, Plus, RotateCcw, Users } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useT } from "@/lib/i18n";
@@ -376,11 +377,7 @@ export function WatchPartyPanel({
               </div>
             </>
           )}
-          {error && (
-            <p className="m-0 text-[var(--state-danger)]" role="alert">
-              {error}
-            </p>
-          )}
+          {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         </section>
       )}
     </div>

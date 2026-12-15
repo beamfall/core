@@ -3,9 +3,11 @@
 package graphquery
 
 import (
+	"container/list"
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/parser"
@@ -73,23 +75,109 @@ type Operation struct {
 // document is rejected before parsing.
 var parseQuery = parser.ParseQuery
 
+const (
+	parseCacheCap       = 256
+	maxCachedQueryBytes = 64 << 10
+)
+
+type parsedDocument struct {
+	query      string
+	doc        *ast.QueryDocument
+	operations map[string]*ast.OperationDefinition
+	fragments  map[string]*ast.FragmentDefinition
+}
+
+type documentCache struct {
+	mu      sync.Mutex
+	cap     int
+	maxSize int
+	entries map[string]*list.Element
+	lru     list.List
+}
+
+var (
+	defaultParseQueryPtr = reflect.ValueOf(parser.ParseQuery).Pointer()
+	defaultDocumentCache = newDocumentCache(parseCacheCap, maxCachedQueryBytes)
+)
+
+func newDocumentCache(cap, maxSize int) *documentCache {
+	return &documentCache{cap: cap, maxSize: maxSize}
+}
+
+func parseDocumentUncached(query string, parse func(*ast.Source) (*ast.QueryDocument, error)) (parsedDocument, error) {
+	if err := checkNesting(query); err != nil {
+		return parsedDocument{}, err
+	}
+	doc, err := parse(&ast.Source{Input: query})
+	if err != nil {
+		return parsedDocument{}, fmt.Errorf("invalid GraphQL document")
+	}
+	operations, fragments, err := definitions(doc)
+	if err != nil {
+		return parsedDocument{}, err
+	}
+	return parsedDocument{
+		query:      query,
+		doc:        doc,
+		operations: operations,
+		fragments:  fragments,
+	}, nil
+}
+
+func (c *documentCache) getOrParse(query string, parse func(*ast.Source) (*ast.QueryDocument, error)) (parsedDocument, error) {
+	if len(query) > c.maxSize {
+		return parseDocumentUncached(query, parse)
+	}
+	c.mu.Lock()
+	if el, ok := c.entries[query]; ok {
+		c.lru.MoveToFront(el)
+		entry := *el.Value.(*parsedDocument)
+		c.mu.Unlock()
+		return entry, nil
+	}
+	c.mu.Unlock()
+
+	parsed, err := parseDocumentUncached(query, parse)
+	if err != nil {
+		return parsedDocument{}, err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[query]; ok {
+		c.lru.MoveToFront(el)
+		return *el.Value.(*parsedDocument), nil
+	}
+	if c.entries == nil {
+		c.entries = make(map[string]*list.Element)
+	}
+	entry := parsed
+	c.entries[query] = c.lru.PushFront(&entry)
+	if c.lru.Len() > c.cap {
+		oldest := c.lru.Back()
+		c.lru.Remove(oldest)
+		delete(c.entries, oldest.Value.(*parsedDocument).query)
+	}
+	return parsed, nil
+}
+
+func parseDocument(query string) (parsedDocument, error) {
+	if reflect.ValueOf(parseQuery).Pointer() != defaultParseQueryPtr {
+		return parseDocumentUncached(query, parseQuery)
+	}
+	return defaultDocumentCache.getOrParse(query, parseQuery)
+}
+
 // PrepareOperation parses, validates, expands, and evaluates one operation.
 // Schema-specific field membership/effect validation remains in package graph.
 // Nesting budgets are checked lexically first, so the parser never recurses
 // past them.
 func PrepareOperation(query, operationName string, variables map[string]any) (Operation, error) {
-	if err := checkNesting(query); err != nil {
-		return Operation{}, err
-	}
-	doc, err := parseQuery(&ast.Source{Input: query})
-	if err != nil {
-		return Operation{}, fmt.Errorf("invalid GraphQL document")
-	}
-	operations, fragments, err := definitions(doc)
+	parsed, err := parseDocument(query)
 	if err != nil {
 		return Operation{}, err
 	}
-	operation, err := selectOperation(doc, operations, operationName)
+	operation, err := selectOperation(parsed.doc, parsed.operations, operationName)
 	if err != nil {
 		return Operation{}, err
 	}
@@ -103,7 +191,7 @@ func PrepareOperation(query, operationName string, variables map[string]any) (Op
 	if err != nil {
 		return Operation{}, err
 	}
-	state := validationState{fragments: fragments, declaredVariables: declared, reachedFragments: map[string]bool{}}
+	state := validationState{fragments: parsed.fragments, declaredVariables: declared, reachedFragments: map[string]bool{}}
 	if err := state.validateSelections(operation.SelectionSet, 1, map[string]bool{}); err != nil {
 		return Operation{}, err
 	}
@@ -111,7 +199,7 @@ func PrepareOperation(query, operationName string, variables map[string]any) (Op
 	if operation.Operation == ast.Mutation {
 		root = "Mutation"
 	}
-	collector := occurrenceCollector{fragments: fragments, variables: base, rootType: root}
+	collector := occurrenceCollector{fragments: parsed.fragments, variables: base, rootType: root}
 	if err := collector.collect(operation.SelectionSet, true, map[string]bool{}); err != nil {
 		return Operation{}, err
 	}
@@ -498,23 +586,16 @@ func SelectedOperationFields(query, operationName string) (map[string]bool, erro
 
 // TopLevelFields preserves the small helper used by focused tests.
 func TopLevelFields(query string) map[string]bool {
-	if checkNesting(query) != nil {
-		return map[string]bool{}
-	}
-	doc, err := parseQuery(&ast.Source{Input: query})
+	parsed, err := parseDocument(query)
 	if err != nil {
 		return map[string]bool{}
 	}
-	operations, fragments, err := definitions(doc)
-	if err != nil {
-		return map[string]bool{}
-	}
-	operation, err := selectOperation(doc, operations, "")
+	operation, err := selectOperation(parsed.doc, parsed.operations, "")
 	if err != nil {
 		return map[string]bool{}
 	}
 	fields := map[string]bool{}
-	collectSyntacticFields(operation.SelectionSet, fragments, fields, map[string]bool{})
+	collectSyntacticFields(operation.SelectionSet, parsed.fragments, fields, map[string]bool{})
 	return fields
 }
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { withAdminEpoch } from "@/areas/console/adminEpoch";
 import { ErrorLine, ErrorState, ManageSection } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ApiError, getIdentityEpochSignal } from "@/lib/api";
 import {
   acknowledgeBackupKey,
@@ -208,10 +209,9 @@ export function BackupKeySection() {
                 </div>
                 <p className="text-sm text-muted-foreground">{t("backupKeyNotStored")}</p>
                 <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={saved}
-                    onChange={(e) => setSaved(e.target.checked)}
+                    onCheckedChange={(checked) => setSaved(checked === true)}
                   />
                   {t("backupKeySavedCheck")}
                 </label>

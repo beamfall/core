@@ -7,15 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchEntity, fetchItemState, setWatched } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
+import { clearViewerCache, readViewerCache } from "@/lib/viewerCache";
 import { STRINGS } from "@/strings";
 import * as artworkCache from "../lib/artworkCache";
 import { groupByContainer } from "../lib/containerGroups";
 import { readEntityPreview } from "../lib/entityPreview";
+import { fetchMedia, mediaDetailCacheKey } from "../lib/mediaDetail";
 import { fetchPreviewInfo } from "../lib/playback";
 import { resetSpoilerGuardForTest } from "../lib/spoilerGuard";
 import { readPlayerNavState } from "../lib/watchQueue";
 import { preloadPlayer } from "../player/preload";
-import { MediaItemCard, PREVIEW_DWELL_MS } from "./MediaItemCard";
+import { DETAIL_PREFETCH_DELAY_MS, MediaItemCard, PREVIEW_DWELL_MS } from "./MediaItemCard";
 
 vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
@@ -63,6 +65,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   installMatchMedia();
   vi.mocked(fetchPreviewInfo).mockReset();
+  vi.mocked(fetchMedia)
+    .mockReset()
+    .mockResolvedValue({ id: "media-alpha", title: "Alpha", favorited: false } as never);
   vi.mocked(fetchEntity).mockReset().mockResolvedValue(null);
   vi.mocked(fetchItemState).mockReset();
   vi.mocked(setWatched).mockReset();
@@ -86,6 +91,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearViewerCache();
   resetSpoilerGuardForTest();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -468,6 +474,71 @@ describe("MediaItemCard player prefetch", () => {
     fireEvent.focus(card);
 
     expect(preloadPlayer).not.toHaveBeenCalled();
+  });
+});
+
+describe("MediaItemCard detail intent prefetch", () => {
+  it("prefetches media detail after the 90ms hover/focus intent delay and seeds viewerCache", async () => {
+    renderCard({ libraryID: "lib-films" });
+    const card = screen.getByRole("link", { name: /^Alpha/ });
+
+    fireEvent.pointerEnter(card, { pointerType: "mouse" });
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS - 1);
+    expect(fetchMedia).not.toHaveBeenCalled();
+
+    await advancePreviewTimers(1);
+    expect(fetchMedia).toHaveBeenCalledTimes(1);
+    expect(fetchMedia).toHaveBeenCalledWith("media-alpha");
+    expect(readViewerCache("viewer-1", mediaDetailCacheKey("media-alpha"))).toMatchObject({
+      media: { id: "media-alpha", title: "Alpha" },
+      fields: [],
+    });
+
+    // Already fresh in viewerCache: subsequent focus does not re-fetch.
+    fireEvent.focus(card);
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS);
+    expect(fetchMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels media detail prefetch on pointer leave, blur, or unmount before 90ms", async () => {
+    const view = renderCard({ libraryID: "lib-films" });
+    const card = screen.getByRole("link", { name: /^Alpha/ });
+
+    fireEvent.pointerEnter(card, { pointerType: "mouse" });
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS - 10);
+    fireEvent.pointerLeave(card);
+    await advancePreviewTimers(50);
+    expect(fetchMedia).not.toHaveBeenCalled();
+
+    fireEvent.focus(card);
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS - 10);
+    fireEvent.blur(card);
+    await advancePreviewTimers(50);
+    expect(fetchMedia).not.toHaveBeenCalled();
+
+    fireEvent.focus(card);
+    view.unmount();
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS);
+    expect(fetchMedia).not.toHaveBeenCalled();
+  });
+
+  it("prefetches entity detail after the 90ms intent delay for entity cards", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({ id: "e1", kind: "Series", title: "Show" } as never);
+    renderCard({ id: "e1", kind: "series", title: "Show" });
+    const card = screen.getByRole("link", { name: /^Show/ });
+
+    fireEvent.focus(card);
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS - 1);
+    expect(fetchEntity).not.toHaveBeenCalled();
+
+    await advancePreviewTimers(1);
+    expect(fetchEntity).toHaveBeenCalledTimes(1);
+    expect(fetchEntity).toHaveBeenCalledWith("e1");
+    expect(readViewerCache("viewer-1", "entity:e1")).toEqual({
+      id: "e1",
+      kind: "Series",
+      title: "Show",
+    });
   });
 });
 
@@ -920,7 +991,7 @@ describe("MediaItemCard artwork cache", () => {
       .spyOn(artworkCache, "getCachedArtworkURL")
       .mockImplementation(() => cachedValue);
     const loadSpy = vi.spyOn(artworkCache, "loadArtworkBlobURL").mockImplementation(async () => {
-      cachedValue = "data:image/jpeg;base64,ZmFrZQ==";
+      cachedValue = "blob:https://beamfall.test/fake-poster";
       return cachedValue;
     });
     const deleteSpy = vi.spyOn(artworkCache, "deleteCachedArtworkURL").mockImplementation(() => {
@@ -937,7 +1008,7 @@ describe("MediaItemCard artwork cache", () => {
       );
 
       await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
-      // Re-render the same card: the network img src must NOT swap to data: mid-render.
+      // Re-render the same card: the network img src must NOT swap to blob: mid-render.
       rerender(
         <I18nProvider initialLocale="en">
           <MemoryRouter initialEntries={["/"]}>
@@ -949,7 +1020,7 @@ describe("MediaItemCard artwork cache", () => {
       expect(firstImg).toHaveAttribute("src", "/art/poster-alpha.jpg?bucket=w320");
       expect(getSpy).toHaveBeenCalledTimes(1);
 
-      // Next mount picks up the cached data: URL immediately.
+      // Next mount picks up the cached blob: URL immediately.
       cleanup();
       const { container: remounted } = render(
         <I18nProvider initialLocale="en">
@@ -959,9 +1030,9 @@ describe("MediaItemCard artwork cache", () => {
         </I18nProvider>,
       );
       const cachedImg = remounted.querySelector(".bf-poster img") as HTMLImageElement;
-      expect(cachedImg).toHaveAttribute("src", "data:image/jpeg;base64,ZmFrZQ==");
+      expect(cachedImg).toHaveAttribute("src", "blob:https://beamfall.test/fake-poster");
 
-      // If the cached data: URL errors, fall back to the network URL instead of hiding the poster.
+      // If the cached blob: URL errors, fall back to the network URL instead of hiding the poster.
       fireEvent.error(cachedImg);
       expect(deleteSpy).toHaveBeenCalledWith("/art/poster-alpha.jpg?bucket=w320");
       const fallbackImg = remounted.querySelector(".bf-poster img") as HTMLImageElement;
@@ -977,6 +1048,145 @@ describe("MediaItemCard artwork cache", () => {
       getSpy.mockRestore();
       loadSpy.mockRestore();
       deleteSpy.mockRestore();
+    }
+  });
+});
+
+describe("MediaItemCard image priority and view transitions", () => {
+  it("sets fetchPriority='high', loading='eager', and decoding='async' when priority is true, and lazy otherwise", () => {
+    const { container: priorityContainer } = render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <MediaItemCard item={baseItem()} priority />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    const priorityImg = priorityContainer.querySelector(".bf-poster img");
+    expect(priorityImg).toHaveAttribute("loading", "eager");
+    expect(priorityImg).toHaveAttribute("fetchpriority", "high");
+    expect(priorityImg).toHaveAttribute("decoding", "async");
+
+    cleanup();
+    const { container: lazyContainer } = render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <MediaItemCard item={baseItem()} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    const lazyImg = lazyContainer.querySelector(".bf-poster img");
+    expect(lazyImg).toHaveAttribute("loading", "lazy");
+    expect(lazyImg).not.toHaveAttribute("fetchpriority");
+    expect(lazyImg).toHaveAttribute("decoding", "async");
+  });
+
+  it("wraps card navigation in forward startViewTransition and morphs bf-hero-poster cleanly", async () => {
+    const original = document.startViewTransition;
+    let resolveFinished!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      resolveFinished = resolve;
+    });
+    let posterNameAtStart = "";
+    const startViewTransition = vi.fn(
+      (arg: (() => void) | { update: () => void; types?: string[] }) => {
+        const poster = document.querySelector<HTMLElement>(".bf-poster");
+        posterNameAtStart = poster?.style.viewTransitionName ?? "";
+        const cb = typeof arg === "function" ? arg : arg.update;
+        cb();
+        return { finished } as unknown as ViewTransition;
+      },
+    );
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      writable: true,
+      value: startViewTransition,
+    });
+    installMatchMedia({ reducedMotion: false });
+    try {
+      const { container } = render(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/"]}>
+            <MediaItemCard item={baseItem()} />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+      fireEvent.click(screen.getByRole("link", { name: /Alpha/ }));
+      expect(startViewTransition).toHaveBeenCalledTimes(1);
+      expect(startViewTransition).toHaveBeenCalledWith(
+        expect.objectContaining({ types: ["forward"] }),
+      );
+      expect(posterNameAtStart).toBe("bf-hero-poster");
+      expect(document.documentElement.dataset.bfHeroPoster).toBe("1");
+
+      await act(async () => {
+        resolveFinished();
+        await finished;
+      });
+      const poster = container.querySelector<HTMLElement>(".bf-poster");
+      expect(poster?.style.viewTransitionName).toBe("");
+      expect(document.documentElement.dataset.bfHeroPoster).toBeUndefined();
+    } finally {
+      delete document.documentElement.dataset.bfHeroPoster;
+      Object.defineProperty(document, "startViewTransition", {
+        configurable: true,
+        writable: true,
+        value: original,
+      });
+    }
+  });
+});
+
+describe("MediaItemCard dominantColor backing & fade-in", () => {
+  it("seeds poster frame with dominantColor tint when present", () => {
+    const { container } = renderCard({
+      artwork: { poster: "/art/poster-alpha.jpg", dominantColor: "#1a2b3c" },
+    });
+    const poster = container.querySelector<HTMLElement>(".bf-poster");
+    expect(poster).toHaveAttribute("data-dominant-color", "");
+    expect(poster?.style.getPropertyValue("--bf-poster-tint")).toBe("#1a2b3c");
+  });
+
+  it("omits dominantColor tint when absent or artwork is missing", () => {
+    const { container, unmount } = renderCard({
+      artwork: { poster: "/art/poster-alpha.jpg" },
+    });
+    expect(container.querySelector(".bf-poster")).not.toHaveAttribute("data-dominant-color");
+    unmount();
+
+    const noArt = renderCard({
+      artwork: { poster: "", dominantColor: "#1a2b3c" },
+    });
+    expect(noArt.container.querySelector(".bf-poster")).not.toHaveAttribute("data-dominant-color");
+  });
+
+  it("sets data-loaded on image load and immediately skips fade for cached images", () => {
+    const { container, unmount } = renderCard();
+    const img = container.querySelector("img");
+    expect(img).not.toBeNull();
+    expect(img).toHaveAttribute("data-loaded", "false");
+
+    fireEvent.load(img!);
+    expect(img).toHaveAttribute("data-loaded", "true");
+    unmount();
+
+    const completeDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "complete");
+    const widthDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "naturalWidth");
+    Object.defineProperty(HTMLImageElement.prototype, "complete", {
+      configurable: true,
+      get: () => true,
+    });
+    Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", {
+      configurable: true,
+      get: () => 320,
+    });
+    try {
+      const cached = renderCard();
+      expect(cached.container.querySelector("img")).toHaveAttribute("data-loaded", "true");
+    } finally {
+      if (completeDesc) Object.defineProperty(HTMLImageElement.prototype, "complete", completeDesc);
+      else delete (HTMLImageElement.prototype as { complete?: unknown }).complete;
+      if (widthDesc) Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", widthDesc);
+      else delete (HTMLImageElement.prototype as { naturalWidth?: unknown }).naturalWidth;
     }
   });
 });

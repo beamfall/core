@@ -302,3 +302,37 @@ func TestSweepRecordsDominantColorForExistingPoster(t *testing.T) {
 		t.Fatalf("recorded colour = %q, want #ff0000", data)
 	}
 }
+
+func TestDominantColorMemoryCacheAvoidsDiskReadsAndInvalidates(t *testing.T) {
+	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
+	poster := svc.PosterPath("media-alpha")
+	writeAged(t, poster, string(solidPNG(t, testRed)), time.Hour)
+
+	if got, ok := svc.DominantColor("media-alpha"); !ok || got != "#ff0000" {
+		t.Fatalf("DominantColor = %q, %v; want #ff0000", got, ok)
+	}
+	// Overwrite the sidecar .color file on disk; a cache hit returns the
+	// cached colour without calling os.ReadFile on the sidecar.
+	if err := os.WriteFile(dominantColorPath(poster), []byte("bogus #00ff00\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := svc.DominantColor("media-alpha"); !ok || got != "#ff0000" {
+		t.Fatalf("cached DominantColor = %q, %v; want #ff0000", got, ok)
+	}
+
+	// Replacing the poster invalidates both version and color caches.
+	if err := svc.ImportPoster(context.Background(), "media-alpha", solidPNG(t, testBlue)); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := svc.DominantColor("media-alpha"); !ok || got != "#0000ff" {
+		t.Fatalf("DominantColor after import = %q, %v; want #0000ff", got, ok)
+	}
+
+	// Purge clears the cached entry.
+	if err := svc.PurgeMediaArtwork("media-alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, hit := svc.colors.get(poster, ""); hit || len(svc.colors.entries) != 0 {
+		t.Fatalf("color cache not cleared after purge: %d entries", len(svc.colors.entries))
+	}
+}

@@ -181,3 +181,39 @@
   align-items: center;
   gap: 8px;
 }
+
+@media (max-width: 639px) {
+  [data-register="viewer"] .bf-track {
+    gap: 4px;
+  }
+
+  [data-register="viewer"] .bf-track-row {
+    grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 8px 4px 8px 6px;
+  }
+
+  [data-register="viewer"] .bf-track-title {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  [data-register="viewer"] .bf-track .bf-child-actions {
+    gap: 2px;
+    padding: 0 4px 0 0;
+  }
+
+  [data-register="viewer"] .bf-track .bf-child-actions .bf-card-more,
+  [data-register="viewer"] .bf-track .bf-row-play,
+  [data-register="viewer"] .bf-track .bf-track-skip {
+    width: 34px;
+    min-width: 34px;
+    height: 36px;
+    min-height: 36px;
+  }
+}

@@ -37,6 +37,12 @@ export interface PlayerShortcutHandlers {
   toggleFullscreen: () => void;
   toggleMute: () => void;
   seekBy: (seconds: number) => void;
+  /** Stream-second seek callback (routes through gapless seek when active); falls back to video.currentTime. */
+  seekTo?: (seconds: number) => void;
+  /** Current stream seconds (reads heardTime when gapless is active); falls back to video.currentTime. */
+  streamTime?: () => number;
+  /** Total stream seconds (reads server/heard duration when gapless is active); falls back to video.duration. */
+  streamDuration?: () => number;
   setVolume: (volume: number) => void;
   subtitleOptions: MenuOption[];
   audioOptions: MenuOption[];
@@ -186,6 +192,10 @@ function apply(
   const video = h.videoRef.current;
   const seekTo = (seconds: number | null) => {
     if (!video || seconds === null || !Number.isFinite(seconds)) return;
+    if (h.seekTo) {
+      h.seekTo(seconds);
+      return;
+    }
     const duration = Number.isFinite(video.duration) ? video.duration : Infinity;
     video.currentTime = Math.max(0, Math.min(duration, seconds));
   };
@@ -252,9 +262,10 @@ function apply(
       // Markers and the multipart position are song seconds; the <video> plays stream seconds.
       const scale =
         h.songScale && h.songScale > 0 && Number.isFinite(h.songScale) ? h.songScale : 1;
+      const currentStream = h.streamTime ? h.streamTime() : (video?.currentTime ?? 0);
       const target = chapterSeekTarget(
         h.markers,
-        h.multipart?.position() ?? (video?.currentTime ?? 0) * scale,
+        h.multipart?.position() ?? currentStream * scale,
         shortcut.action === "nextChapter" ? 1 : -1,
       );
       if (h.multipart && target !== null) return h.multipart.seek(target);
@@ -268,13 +279,15 @@ function apply(
       return h.onPreviousVisual?.();
     case "nextVisual":
       return h.onNextVisual?.();
-    case "seekPercent":
+    case "seekPercent": {
       if (h.multipart)
         return h.multipart.seek((h.multipart.durationSeconds * (shortcut.percent ?? 0)) / 100);
-      if (video && Number.isFinite(video.duration) && video.duration > 0) {
-        seekTo((video.duration * (shortcut.percent ?? 0)) / 100);
+      const dur = h.streamDuration ? h.streamDuration() : (video?.duration ?? 0);
+      if (video && Number.isFinite(dur) && dur > 0) {
+        seekTo((dur * (shortcut.percent ?? 0)) / 100);
       }
       return;
+    }
     case "help":
       return h.onHelp();
   }

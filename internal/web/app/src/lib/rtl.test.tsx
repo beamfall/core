@@ -129,7 +129,8 @@ describe("titles and metadata", () => {
       ["src/areas/viewer/components/MediaItemCard.tsx", /className="bf-card-sub" dir="auto"/],
       ["src/areas/viewer/components/Hero.tsx", /className="bf-hero-title" dir="auto"/],
       ["src/areas/viewer/components/Hero.tsx", /key=\{fact\} dir="auto"/],
-      ["src/areas/viewer/pages/MediaDetailPage.tsx", /className="bf-page-title" dir="auto"/],
+      ["src/areas/viewer/pages/MediaDetailPage.tsx", /<DetailHeroLayout\b/],
+      ["src/components/layout/DetailHeroLayout.tsx", /className="bf-page-title[^"]*" dir="auto"/],
       ["src/areas/viewer/player/PlayerTransport.tsx", /<h2 dir="auto">/],
       ["src/areas/viewer/player/PlayerTransport.tsx", /className="bf-scrub-row" dir="ltr"/],
     ];

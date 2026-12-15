@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { ApiError, getIdentityEpochSignal } from "@/lib/api";
 import {
@@ -976,11 +977,12 @@ export function AssignPanel({
                     {row.locked.length === 0 && <p>{t("assignNoLocks")}</p>}
                     {row.locked.map(({ field, value }) => (
                       <label key={field} className="flex items-start gap-2">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           className="mt-1"
                           checked={row.clearLocks.includes(field)}
-                          onChange={(event) => void toggleLock(row, field, event.target.checked)}
+                          onCheckedChange={(checked) =>
+                            void toggleLock(row, field, checked === true)
+                          }
                         />
                         <span className="min-w-0 break-words">
                           {field === "ordinal" && !row.ordinal
@@ -1012,12 +1014,11 @@ export function AssignPanel({
               </p>
             ) : (
               <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
+                <Checkbox
                   className="mt-1"
                   checked={confirmed}
                   disabled={disabled || results.length > 0}
-                  onChange={(event) => setConfirmed(event.target.checked)}
+                  onCheckedChange={(checked) => setConfirmed(checked === true)}
                 />
                 {t("assignConfirmShared")}
               </label>

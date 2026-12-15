@@ -5,6 +5,7 @@ import { ControlRow, ErrorState, Fieldset, PresetSelect } from "@/components/bea
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  NativeSelect,
   Select,
   SelectContent,
   SelectItem,
@@ -459,9 +460,6 @@ function ViewerAccessConfig() {
   );
 }
 
-const SELECT_CLASS =
-  "h-10 rounded-[var(--radius-control)] border border-input bg-transparent px-3 text-sm";
-
 // 0 is the server's "never expires" value for both lifetimes.
 const SESSION_DAY_CHOICES = [7, 30, 90, 365, 0];
 const ADMIN_MINUTE_CHOICES = [15, 60, 480, 1440, 10080, 0];
@@ -508,10 +506,10 @@ function SessionsConfig() {
         setting="console.config.sessionLifetime"
         help="sessionLifetimeHelp"
         control={
-          <select
+          <NativeSelect
             aria-label={t("sessionLifetimeLabel")}
-            className={SELECT_CLASS}
-            value={days}
+            size="default"
+            value={String(days)}
             disabled={!data}
             onChange={(event) => void save({ sessionLifetimeDays: Number(event.target.value) })}
           >
@@ -520,7 +518,7 @@ function SessionsConfig() {
                 {choice === 0 ? t("sessionNeverExpire") : t("sessionLengthDays", { count: choice })}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         }
       />
       <ControlRow
@@ -528,10 +526,10 @@ function SessionsConfig() {
         setting="console.config.adminSession"
         help="adminSessionLengthHelp"
         control={
-          <select
+          <NativeSelect
             aria-label={t("adminSessionLengthLabel")}
-            className={SELECT_CLASS}
-            value={minutes}
+            size="default"
+            value={String(minutes)}
             disabled={!data}
             onChange={(event) => void save({ adminSessionMinutes: Number(event.target.value) })}
           >
@@ -540,7 +538,7 @@ function SessionsConfig() {
                 {choice === 0 ? t("sessionNeverExpire") : minutesLabel(choice)}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         }
       />
       <p className="text-sm text-muted-foreground">{t("sessionNeverExpireWarning")}</p>
@@ -769,10 +767,10 @@ function SpeculativePrewarmConfig() {
         setting="console.playback.prewarmMode"
         help="prewarmDefaultModeHelp"
         control={
-          <select
+          <NativeSelect
             id="prewarm-default-mode"
             aria-label={t("prewarmDefaultModeLabel")}
-            className={SELECT_CLASS}
+            size="default"
             value={data?.mode ?? "transcode"}
             disabled={!data || saving}
             onChange={(event) => onGlobalModeChange(event.target.value as PrewarmMode)}
@@ -780,7 +778,7 @@ function SpeculativePrewarmConfig() {
             <option value="off">{t("prewarmModeOff")}</option>
             <option value="metadata">{t("prewarmModeMetadata")}</option>
             <option value="transcode">{t("prewarmModeTranscode")}</option>
-          </select>
+          </NativeSelect>
         }
       />
       {data?.envOverride ? (
@@ -801,10 +799,10 @@ function SpeculativePrewarmConfig() {
                 <label htmlFor={`prewarm-plugin-${plugin.id}`} className="text-sm">
                   {label}
                 </label>
-                <select
+                <NativeSelect
                   id={`prewarm-plugin-${plugin.id}`}
                   aria-label={label}
-                  className={SELECT_CLASS}
+                  size="default"
                   value={currentValue}
                   disabled={!data || saving}
                   onChange={(event) => onPluginModeChange(plugin.id, event.target.value)}
@@ -813,7 +811,7 @@ function SpeculativePrewarmConfig() {
                   <option value="off">{t("prewarmModeOff")}</option>
                   <option value="metadata">{t("prewarmModeMetadata")}</option>
                   <option value="transcode">{t("prewarmModeTranscode")}</option>
-                </select>
+                </NativeSelect>
               </div>
             );
           })}

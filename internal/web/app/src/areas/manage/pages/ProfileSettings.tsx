@@ -5,6 +5,7 @@ import { ErrorLine, ManageSection } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/select";
 import {
   fetchCurrentSession,
   fetchProfileEntryPins,
@@ -89,10 +90,11 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
           <>
             <div className="space-y-1">
               <Label htmlFor="entry-pin-profile">{t("profile")}</Label>
-              <select
+              <NativeSelect
                 id="entry-pin-profile"
                 data-setting="manage.profile.entryPin"
-                className="block h-9 max-w-full rounded-md border border-input bg-background px-2 text-sm"
+                size="default"
+                className="block max-w-full"
                 value={selected?.id ?? ""}
                 disabled={saving}
                 onChange={(event) => {
@@ -110,7 +112,7 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
                     {profile.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
             {selected && (
               <EntryPinForm

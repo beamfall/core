@@ -1,5 +1,11 @@
 import { type RefObject, useEffect, useState } from "react";
 import type { PartPlayback } from "./partTimeline";
+import {
+  activeGaplessMediaID,
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+} from "./useGaplessAudio";
 
 /** The audio Playing next card shows over an item's final seconds (CORE-3216). */
 export const PLAYING_NEXT_SECONDS = 12;
@@ -31,12 +37,22 @@ export function usePlayingNext({
       return;
     }
     const update = () => {
-      const duration = multipart?.durationSeconds ?? video.duration;
-      const left = duration - (multipart?.position() ?? video.currentTime);
+      const gaplessID = activeGaplessMediaID(video);
+      const gaplessActive = Boolean(gaplessID && isGaplessPlaying(video, gaplessID));
+      const rawDuration = gaplessActive
+        ? Math.max(
+            Number.isFinite(video.duration) ? video.duration : 0,
+            heardDuration(video, gaplessID),
+          )
+        : video.duration;
+      const duration = multipart?.durationSeconds ?? rawDuration;
+      const position =
+        multipart?.position() ?? (gaplessActive ? heardTime(video, gaplessID) : video.currentTime);
+      const left = duration - position;
       const inWindow =
         Number.isFinite(duration) &&
         duration > PLAYING_NEXT_SECONDS &&
-        !video.ended &&
+        (!video.ended || gaplessActive) &&
         left > 0 &&
         left <= PLAYING_NEXT_SECONDS;
       setRemaining(inWindow ? left : null);
@@ -44,7 +60,9 @@ export function usePlayingNext({
     update();
     const events = ["timeupdate", "seeked", "durationchange", "ended", "emptied"] as const;
     for (const name of events) video.addEventListener(name, update);
+    const timer = window.setInterval(update, 500);
     return () => {
+      window.clearInterval(timer);
       for (const name of events) video.removeEventListener(name, update);
     };
   }, [videoRef, enabled, itemKey, multipart]);

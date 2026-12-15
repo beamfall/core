@@ -11,6 +11,14 @@ describe("artworkBucketURL", () => {
   it("returns empty for missing artwork", () => {
     expect(artworkBucketURL("", "w320")).toBe("");
   });
+
+  it("preserves data: and blob: URLs verbatim without appending bucket queries", () => {
+    const svg = "data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C/svg%3E";
+    expect(artworkBucketURL(svg, "w640")).toBe(svg);
+    expect(artworkBucketURL("blob:https://beamfall.local/1234", "w320")).toBe(
+      "blob:https://beamfall.local/1234",
+    );
+  });
 });
 
 describe("artworkSrcSet", () => {
@@ -23,8 +31,12 @@ describe("artworkSrcSet", () => {
     );
   });
 
-  it("returns empty for missing artwork", () => {
+  it("returns empty for missing artwork or inline data/blob URLs", () => {
     expect(artworkSrcSet("", ["w320", "w640"])).toBe("");
+    expect(
+      artworkSrcSet("data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C/svg%3E", ["w320", "w640"]),
+    ).toBe("");
+    expect(artworkSrcSet("blob:https://beamfall.local/1234", ["w320", "w640"])).toBe("");
   });
 });
 

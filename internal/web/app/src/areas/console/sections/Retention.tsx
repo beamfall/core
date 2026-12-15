@@ -8,6 +8,7 @@ import {
   PresetSelect,
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -27,7 +28,6 @@ import {
 } from "@/lib/graphql";
 import type { RetentionRuleInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
-import { ConfirmButton } from "../ConfirmButton";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 

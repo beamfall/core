@@ -2,9 +2,9 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { PinSetupForm } from "@/components/beamfall/PinSetupForm";
 import { ErrorLine, ManageSection, StatusBadge } from "@/components/beamfall/workbench";
+import { FormField } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { setRevealPin } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
@@ -127,8 +127,7 @@ export function RestrictionsPage() {
           className="flex items-end gap-3"
           data-setting="manage.restrictions.pin"
         >
-          <div className="space-y-1">
-            <Label htmlFor="reveal-pin">{t("pin")}</Label>
+          <FormField label={t("pin")} htmlFor="reveal-pin">
             <Input
               id="reveal-pin"
               type="password"
@@ -137,7 +136,7 @@ export function RestrictionsPage() {
               onChange={(e) => setPin(e.target.value)}
               className="w-40"
             />
-          </div>
+          </FormField>
           <Button type="submit" disabled={busy}>
             {t("reveal")}
           </Button>

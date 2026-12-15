@@ -2,6 +2,7 @@ import { Pencil, Play, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -145,11 +146,7 @@ export function SmartPlaylistPage() {
               )}
             </div>
           </header>
-          {error && (
-            <p role="alert" className="text-sm text-[var(--state-danger)]">
-              {error}
-            </p>
-          )}
+          {error && <InlineAlert tone="danger">{error}</InlineAlert>}
           {items === null && <Skeleton aria-hidden className="bf-shimmer h-24 w-full" />}
           {items?.length === 0 && (
             <p className="text-sm text-muted-foreground">{t("smartPlaylistEmpty")}</p>

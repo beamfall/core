@@ -8,24 +8,27 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router";
+import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { profilePickedThisTab } from "@/components/beamfall/profile";
 import { ErrorState } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { ExperienceLensProvider } from "@/components/chrome/experienceLens";
 import { LaunchLensOverlay } from "@/components/chrome/LaunchLensOverlay";
+import { RouteProgressBar } from "@/components/chrome/RouteProgressBar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSetupRequired } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { lazyRoute } from "@/lib/lazyRoute";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
+import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import type { StringKey } from "@/strings";
 import { enrollPathFor } from "../enroll/returnTo";
 import { useScreensaver } from "../slideshow/useScreensaver";
 import { HiddenUndoNotice, useEngagementEvents } from "./actions";
 import { AccessEndedScreen } from "./components/AccessEndedScreen";
 import { SectionSkeleton } from "./components/HydratedSection";
+import { ViewerActions } from "./components/ViewerActions";
 import { useScrollRestoration } from "./lib/useScrollRestoration";
 import { LazyLivePlayerPage } from "./live/LazyLivePlayerPage";
 import { BrowsePage } from "./pages/BrowsePage";
@@ -453,6 +456,46 @@ export function ViewerArea() {
   return <ViewerRoutes key={session.profileID} profileID={session.profileID} />;
 }
 
+function ViewerRouteFallback() {
+  return (
+    <div aria-busy="true" className="flex min-h-screen items-center justify-center">
+      <Skeleton className="h-12 w-12 rounded-full" />
+    </div>
+  );
+}
+
+function BrowseFallback() {
+  const t = useT();
+  const showSkeleton = useDelayedLoading(true);
+  return (
+    <div aria-busy="true" className="flex flex-col gap-10">
+      <RouteProgressBar />
+      <span className="sr-only">{t("loading")}</span>
+      {showSkeleton && (
+        <>
+          <SectionSkeleton hero />
+          <SectionSkeleton hero={false} />
+        </>
+      )}
+    </div>
+  );
+}
+
+// Persistent viewer chrome across shelled routes so topbar, sidebar, search
+// input, and mini-player/actions stay mounted across navigations. Settings
+// routes omit ViewerActions without unmounting the shell itself.
+function ViewerShellLayout() {
+  const { pathname } = useLocation();
+  const showActions = pathname !== "/settings" && pathname !== "/settings/themes";
+  return (
+    <AppShell actions={showActions ? <ViewerActions /> : undefined}>
+      <Suspense fallback={<BrowseFallback />}>
+        <Outlet />
+      </Suspense>
+    </AppShell>
+  );
+}
+
 // The bound viewer: its routes, plus the one event subscription that keeps
 // engagement-derived views current with changes made on other clients and
 // carries remote commands from the Profile's other devices.
@@ -466,45 +509,50 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
   return (
     <PlayerHost key={profileID}>
       <ExperienceLensProvider>
-        <Suspense fallback={<div className="min-h-screen" />}>
+        <Suspense fallback={<ViewerRouteFallback />}>
           <Routes key={profileID}>
-            <Route path="/" element={<BrowsePage />} />
-            <Route path="/n/:nodeId" element={<BrowsePage />} />
-            <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
-            <Route
-              path="/n/:nodeId/collections"
-              element={<LibraryPivotPage pivot="collections" />}
-            />
-            <Route path="/n/:nodeId/categories" element={<LibraryPivotPage pivot="categories" />} />
-            <Route path="/n/:nodeId/feeds" element={<LibraryFeedsPage />} />
-            <Route path="/n/:nodeId/favorites" element={<LibraryPivotPage pivot="favorites" />} />
-            <Route path="/n/:nodeId/places" element={<LibraryPivotPage pivot="places" />} />
-            <Route path="/n/:nodeId/feeds/:subscriptionId" element={<FeedCataloguePage />} />
-            <Route path="/entity/:entityId" element={<EntityPage />} />
-            <Route path="/media/*" element={<MediaDetailPage />} />
-            <Route path="/credits/*" element={<CastCrewPage />} />
-            <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
-            <Route path="/collections" element={<CollectionListPage />} />
-            <Route path="/collections/:libraryId/:collectionId" element={<CollectionPage />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/plugin/:pluginID/:surfaceID" element={<PluginSurfacePage />} />
-            <Route path="/mydata" element={<MyDataPage />} />
-            <Route path="/favorites" element={<FavoritesPage />} />
-            <Route path="/history" element={<HistoryPage />} />
-            <Route path="/about" element={<HelpAboutPage />} />
-            <Route path="/playlists" element={<PlaylistsPage />} />
-            <Route path="/playlists/smart/:smartId" element={<SmartPlaylistPage />} />
-            <Route path="/playlists/:playlistId" element={<PlaylistPage />} />
-            <Route path="/notifications" element={<NotificationsPage />} />
-            <Route path="/remote" element={<RemotePage />} />
-            <Route path="/play-on" element={<PlayOnDisplayPage />} />
+            <Route element={<ViewerShellLayout />}>
+              <Route path="/" element={<BrowsePage />} />
+              <Route path="/n/:nodeId" element={<BrowsePage />} />
+              <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+              <Route
+                path="/n/:nodeId/collections"
+                element={<LibraryPivotPage pivot="collections" />}
+              />
+              <Route
+                path="/n/:nodeId/categories"
+                element={<LibraryPivotPage pivot="categories" />}
+              />
+              <Route path="/n/:nodeId/feeds" element={<LibraryFeedsPage />} />
+              <Route path="/n/:nodeId/favorites" element={<LibraryPivotPage pivot="favorites" />} />
+              <Route path="/n/:nodeId/places" element={<LibraryPivotPage pivot="places" />} />
+              <Route path="/n/:nodeId/feeds/:subscriptionId" element={<FeedCataloguePage />} />
+              <Route path="/entity/:entityId" element={<EntityPage />} />
+              <Route path="/media/*" element={<MediaDetailPage />} />
+              <Route path="/credits/*" element={<CastCrewPage />} />
+              <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
+              <Route path="/collections" element={<CollectionListPage />} />
+              <Route path="/collections/:libraryId/:collectionId" element={<CollectionPage />} />
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/plugin/:pluginID/:surfaceID" element={<PluginSurfacePage />} />
+              <Route path="/mydata" element={<MyDataPage />} />
+              <Route path="/favorites" element={<FavoritesPage />} />
+              <Route path="/history" element={<HistoryPage />} />
+              <Route path="/about" element={<HelpAboutPage />} />
+              <Route path="/playlists" element={<PlaylistsPage />} />
+              <Route path="/playlists/smart/:smartId" element={<SmartPlaylistPage />} />
+              <Route path="/playlists/:playlistId" element={<PlaylistPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/remote" element={<RemotePage />} />
+              <Route path="/play-on" element={<PlayOnDisplayPage />} />
+              <Route path="/settings" element={<ProfileSettingsPage />} />
+              <Route path="/settings/themes" element={<ThemeStudioPage />} />
+              <Route path="/party" element={<PartyHostPage />} />
+            </Route>
             <Route path="/profiles" element={<ProfilePickerPage />} />
-            <Route path="/settings" element={<ProfileSettingsPage />} />
-            <Route path="/settings/themes" element={<ThemeStudioPage />} />
             <Route path="/view/*" element={<ImageViewerPage />} />
             <Route path="/slideshow" element={<SlideshowPage />} />
             <Route path="/ambient-remote" element={<AmbientRemotePage />} />
-            <Route path="/party" element={<PartyHostPage />} />
             <Route path="/party/stage/:sessionID" element={<PartyStagePage />} />
             <Route
               path="/watch/*"

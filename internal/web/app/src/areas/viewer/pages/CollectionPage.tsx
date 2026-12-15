@@ -1,7 +1,6 @@
 import {
   ArrowDown,
   ArrowUp,
-  ChevronLeft,
   ImageIcon,
   Pencil,
   Play,
@@ -13,6 +12,7 @@ import {
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
+import { DetailHeroLayout, InlineAlert, PageContainer, StateView } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,6 +34,7 @@ import { CollectionShareSheet } from "../components/CollectionShareSheet";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
 import { ViewerActions } from "../components/ViewerActions";
+import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
 import { fetchCollection, fetchCollectionItems, memberOrder, moveEntry } from "../lib/collections";
 import { mediaPath } from "../lib/mediaAddress";
@@ -44,6 +45,7 @@ import {
   queueWindow,
   rememberFullCatalogQueue,
 } from "../lib/watchQueue";
+import "./media-detail.css";
 
 // One ordered Collection's own page (/collections/:libraryId/:collectionId,
 // CORE-1684): a playlist or a box set, its entries in curated order. Play all
@@ -195,32 +197,30 @@ export function CollectionPage() {
     navigate(mediaPath("watch", first.id), { state });
   }
 
-  const back = (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="-ml-2 self-start"
-      onClick={() => navigate("/collections")}
-    >
-      <ChevronLeft aria-hidden />
-      {t("viewerCollectionsTitle")}
-    </Button>
-  );
+  const backConfig = {
+    label: t("viewerCollectionsTitle"),
+    onClick: () => navigate("/collections"),
+  };
+
+  const coverItem = collection?.coverMediaID
+    ? (items.find((item) => item.id === collection.coverMediaID) ?? items[0])
+    : items[0];
+  const coverURL = coverItem
+    ? artworkSlotURL(coverItem, "poster") || artworkSlotURL(coverItem, "thumb")
+    : "";
 
   if (failed) {
     return (
       <AppShell actions={<ViewerActions />}>
-        <div className="flex flex-col gap-3">
-          {back}
-          <div role="alert" className="bf-empty flex flex-col gap-3">
-            <p className="text-sm text-[var(--text-secondary)]">
-              {t("viewerCollectionsLoadFailed")}
-            </p>
-            <Button variant="outline" className="self-start" onClick={() => void load()}>
-              {t("jobRetryAction")}
-            </Button>
-          </div>
-        </div>
+        <PageContainer width="full" className="gap-3">
+          <DetailHeroLayout as="header" back={backConfig} />
+          <StateView
+            kind="error"
+            description={t("viewerCollectionsLoadFailed")}
+            onRetry={() => void load()}
+            retryLabel={t("jobRetryAction")}
+          />
+        </PageContainer>
       </AppShell>
     );
   }
@@ -228,65 +228,83 @@ export function CollectionPage() {
   if (collection === null) {
     return (
       <AppShell actions={<ViewerActions />}>
-        <div className="flex flex-col gap-3">
-          {back}
-          <div className="bf-empty" role="status">
-            <p className="text-sm text-[var(--text-secondary)]">{t("viewerCollectionNotFound")}</p>
-          </div>
-        </div>
+        <PageContainer width="full" className="gap-3">
+          <DetailHeroLayout as="header" back={backConfig} />
+          <StateView kind="missing" description={t("viewerCollectionNotFound")} />
+        </PageContainer>
       </AppShell>
     );
   }
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-col items-start gap-1">
-          {back}
-          {collection === undefined ? (
-            <Skeleton aria-hidden className="bf-shimmer h-8 w-64" />
-          ) : (
-            <>
-              <h1 className="bf-page-title">{collection.name}</h1>
-              <p className="mydata-muted">
+      <PageContainer width="full" className="bf-detail">
+        <DetailHeroLayout
+          as="header"
+          back={backConfig}
+          artwork={
+            coverURL ? (
+              <div className="bf-poster bf-detail-poster">
+                <img
+                  alt=""
+                  decoding="async"
+                  data-loaded=""
+                  src={artworkBucketURL(coverURL, "w320")}
+                  srcSet={artworkSrcSet(coverURL, ["w320", "w640"])}
+                  sizes="(max-width: 640px) 120px, 240px"
+                />
+              </div>
+            ) : undefined
+          }
+          title={collection?.name}
+          titlePlaceholder={
+            collection === undefined ? (
+              <Skeleton aria-hidden className="bf-shimmer h-8 w-64" />
+            ) : null
+          }
+          meta={
+            collection ? (
+              <p className="m-0 text-sm text-[var(--text-secondary)]">
                 {t("viewerCollectionsItemCount", { count: items.length })}
                 {sharedWithMe && ownerName && (
                   <> · {t("viewerCollectionSharedBy", { name: ownerName })}</>
                 )}
               </p>
-            </>
-          )}
-        </div>
-        {collection && (
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={playAll} disabled={queue.length === 0}>
-              <Play aria-hidden />
-              {t("viewerCollectionPlayAll")}
-            </Button>
-            {collectionId && (
-              <SlideshowButton
-                source={{ kind: "collection", collectionID: collectionId }}
-                items={items}
-              />
-            )}
-            {canEdit && (
-              <Button
-                variant="outline"
-                aria-pressed={editing}
-                onClick={() => setEditing((value) => !value)}
-              >
-                <Pencil aria-hidden />
-                {editing ? t("viewerCollectionDone") : t("viewerCollectionEdit")}
-              </Button>
-            )}
-            {ownsPrivate && (
-              <Button variant="outline" onClick={() => setSharing(true)}>
-                <Users aria-hidden />
-                {t("viewerCollectionShare")}
-              </Button>
-            )}
-          </div>
-        )}
+            ) : undefined
+          }
+          actions={
+            collection ? (
+              <div className="bf-detail-actions">
+                <Button onClick={playAll} disabled={queue.length === 0}>
+                  <Play aria-hidden />
+                  {t("viewerCollectionPlayAll")}
+                </Button>
+                {collectionId && (
+                  <SlideshowButton
+                    source={{ kind: "collection", collectionID: collectionId }}
+                    items={items}
+                  />
+                )}
+                {canEdit && (
+                  <Button
+                    variant="outline"
+                    aria-pressed={editing}
+                    onClick={() => setEditing((value) => !value)}
+                  >
+                    <Pencil aria-hidden />
+                    {editing ? t("viewerCollectionDone") : t("viewerCollectionEdit")}
+                  </Button>
+                )}
+                {ownsPrivate && (
+                  <Button variant="outline" onClick={() => setSharing(true)}>
+                    <Users aria-hidden />
+                    {t("viewerCollectionShare")}
+                  </Button>
+                )}
+              </div>
+            ) : undefined
+          }
+        />
         {collection === undefined && (
           <div aria-busy="true" className="bf-grid">
             <span className="sr-only">{t("loading")}</span>
@@ -295,15 +313,9 @@ export function CollectionPage() {
             ))}
           </div>
         )}
-        {saveFailed && (
-          <p role="alert" className="text-sm text-[var(--state-danger)]">
-            {t("viewerCollectionSaveFailed")}
-          </p>
-        )}
+        {saveFailed && <InlineAlert tone="danger">{t("viewerCollectionSaveFailed")}</InlineAlert>}
         {collection && items.length === 0 && (
-          <p className="mydata-empty" role="status">
-            {t("viewerCollectionEntriesEmpty")}
-          </p>
+          <StateView kind="empty" description={t("viewerCollectionEntriesEmpty")} />
         )}
         {collection && editing && canEdit ? (
           <>
@@ -314,10 +326,15 @@ export function CollectionPage() {
               onRename={rename}
               onTrash={() => void trash()}
             />
-            <ol className="mydata-list" aria-label={collection.name}>
+            <ol
+              className="flex flex-col divide-y divide-[var(--border-subtle)] rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0 list-none"
+              aria-label={collection.name}
+            >
               {items.map((item, index) => (
-                <li key={item.id} className="mydata-row">
-                  <span className="mydata-muted w-6 text-right tabular-nums">{index + 1}</span>
+                <li key={item.id} className="flex items-center gap-2 px-3 py-2">
+                  <span className="w-6 text-right text-sm tabular-nums text-[var(--text-secondary)]">
+                    {index + 1}
+                  </span>
                   <span className="min-w-0 flex-1 truncate" title={item.title}>
                     {item.title}
                   </span>
@@ -394,7 +411,7 @@ export function CollectionPage() {
             </ul>
           )
         )}
-      </div>
+      </PageContainer>
       {sharing && collection && ownsPrivate && (
         <CollectionShareSheet
           collectionID={collection.id}
@@ -444,7 +461,7 @@ function CollectionSettings({
   }
 
   return (
-    <div className="mydata-panel flex flex-col gap-3">
+    <div className="flex flex-col gap-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
       <form
         className="flex flex-wrap items-end gap-3"
         onSubmit={submit}
@@ -536,8 +553,11 @@ function AddEntries({
   const offered = results?.filter((item) => !members.includes(item.id)) ?? null;
 
   return (
-    <section className="mydata-panel" aria-labelledby={`${searchID}-heading`}>
-      <h2 id={`${searchID}-heading`} className="mydata-panel-title">
+    <section
+      className="flex flex-col gap-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+      aria-labelledby={`${searchID}-heading`}
+    >
+      <h2 id={`${searchID}-heading`} className="m-0 text-base font-semibold">
         {t("viewerCollectionAddHeading")}
       </h2>
       <form className="flex gap-2" onSubmit={submit}>
@@ -555,14 +575,14 @@ function AddEntries({
         </Button>
       </form>
       {offered !== null && offered.length === 0 && (
-        <p className="mydata-empty" role="status">
+        <p className="m-0 text-sm text-[var(--text-secondary)]" role="status">
           {t("viewerCollectionAddNoResults")}
         </p>
       )}
       {offered !== null && offered.length > 0 && (
-        <ul className="mydata-list">
+        <ul className="flex flex-col divide-y divide-[var(--border-subtle)] rounded-[var(--radius-field)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-0 list-none">
           {offered.map((item) => (
-            <li key={item.id} className="mydata-row">
+            <li key={item.id} className="flex items-center gap-2 px-3 py-2">
               <span className="min-w-0 flex-1 truncate" title={item.title}>
                 {item.title}
               </span>
@@ -580,12 +600,7 @@ function AddEntries({
         </ul>
       )}
       {message && (
-        <p
-          role={message.failed ? "alert" : "status"}
-          className={message.failed ? "text-sm text-[var(--state-danger)]" : "mydata-muted"}
-        >
-          {message.text}
-        </p>
+        <InlineAlert tone={message.failed ? "danger" : "info"}>{message.text}</InlineAlert>
       )}
     </section>
   );

@@ -1196,3 +1196,71 @@ func TestIsEnrolledDeviceSession(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionAuthContextMatchesSeparateLookups(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	authCtx, err := st.SessionAuthContext(ctx, "session-manager")
+	if err != nil {
+		t.Fatalf("SessionAuthContext: %v", err)
+	}
+	wantSession, err := st.Session(ctx, "session-manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDevice, err := st.Device(ctx, wantSession.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProfile, err := st.Profile(ctx, wantSession.ProfileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !authCtx.HasDevice || !authCtx.HasProfile {
+		t.Fatalf("HasDevice=%v HasProfile=%v, want both true", authCtx.HasDevice, authCtx.HasProfile)
+	}
+	if authCtx.Session.ID != wantSession.ID || authCtx.Session.DeviceID != wantSession.DeviceID || authCtx.Session.ProfileID != wantSession.ProfileID {
+		t.Fatalf("session = %+v, want %+v", authCtx.Session, wantSession)
+	}
+	if authCtx.Device != wantDevice {
+		t.Fatalf("device = %+v, want %+v", authCtx.Device, wantDevice)
+	}
+	if authCtx.Profile.ID != wantProfile.ID || len(authCtx.Profile.Library) != len(wantProfile.Library) || len(authCtx.Profile.CertificationCeilings) != len(wantProfile.CertificationCeilings) {
+		t.Fatalf("profile = %+v, want %+v", authCtx.Profile, wantProfile)
+	}
+}
+
+func TestRemoteOriginAndResolvedScopeNote(t *testing.T) {
+	ctx := t.Context()
+	if RemoteOrigin(ctx) {
+		t.Fatal("RemoteOrigin(unmarked) = true, want false")
+	}
+	if !RemoteOrigin(WithRemoteOrigin(ctx)) {
+		t.Fatal("RemoteOrigin(WithRemoteOrigin) = false, want true")
+	}
+
+	if _, ok := ResolvedScopeFromContext(ctx); ok {
+		t.Fatal("ResolvedScopeFromContext(unmarked) = true, want false")
+	}
+	noted := WithResolvedScopeNote(ctx)
+	first := Scope{SessionID: "s1", ProfileID: "p1"}
+	second := Scope{SessionID: "s2", ProfileID: "p2"}
+	noteResolvedScope(noted, first)
+	noteResolvedScope(noted, second)
+	got, ok := ResolvedScopeFromContext(noted)
+	if !ok || got.SessionID != first.SessionID || got.ProfileID != first.ProfileID {
+		t.Fatalf("ResolvedScopeFromContext = (%+v, %v), want (%+v, true)", got, ok, first)
+	}
+}
+
+func TestScopeWithDeviceCredentialRejectsInvalidSecret(t *testing.T) {
+	service := NewService(storetest.Open(t))
+	ctx := WithRefusalNote(t.Context())
+	if _, err := service.ScopeWithDeviceCredential(ctx, "session-revealed", "device-tv", "wrong-secret"); err == nil {
+		t.Fatal("ScopeWithDeviceCredential accepted wrong device secret")
+	}
+	want := Refusal{Operation: "credential", Reason: RefusalDeviceSecretInvalid}
+	if refusal, _ := RefusalFromContext(ctx); refusal != want {
+		t.Fatalf("refusal = %+v, want %+v", refusal, want)
+	}
+}

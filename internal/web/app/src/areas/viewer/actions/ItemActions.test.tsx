@@ -231,4 +231,63 @@ describe("ItemActions favourite (CORE-3727)", () => {
     );
     expect(screen.queryByRole("button", { name: /favourites/ })).toBeNull();
   });
+
+  it("updates watched, rating, and favorite optimistically in 0ms and rolls back on rejection", async () => {
+    const { setWatched, setRating } = await import("@/lib/graphql");
+    let rejectWatched!: (err: Error) => void;
+    let rejectRating!: (err: Error) => void;
+    let rejectFavorite!: (err: Error) => void;
+    vi.mocked(setWatched).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectWatched = reject;
+        }),
+    );
+    vi.mocked(setRating).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRating = reject;
+        }),
+    );
+    vi.mocked(setMediaFavorite).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectFavorite = reject;
+        }),
+    );
+
+    render(
+      <I18nProvider>
+        <ItemActions target={{ mediaID: "m1" }} favorite favorited={false} />
+      </I18nProvider>,
+    );
+    const watchedBtn = await screen.findByRole("button", { name: "Mark watched" });
+    await waitFor(() => expect(watchedBtn).toBeEnabled());
+
+    // Watched: flips immediately while promise is still pending, then rolls back on reject.
+    fireEvent.click(watchedBtn);
+    expect(screen.getByRole("button", { name: "Mark unwatched", pressed: true })).toBeDisabled();
+    await act(async () => rejectWatched(new Error("fail")));
+    expect(
+      await screen.findByRole("button", { name: "Mark watched", pressed: false }),
+    ).toBeEnabled();
+
+    // Star rating: flips immediately while promise is pending, then rolls back on reject.
+    fireEvent.click(screen.getByRole("button", { name: "Rate 4 out of 5" }));
+    expect(screen.getByRole("button", { name: "Clear your rating", pressed: true })).toBeDisabled();
+    await act(async () => rejectRating(new Error("fail")));
+    expect(
+      await screen.findByRole("button", { name: "Rate 4 out of 5", pressed: false }),
+    ).toBeEnabled();
+
+    // Favorite: flips immediately while promise is pending, then rolls back on reject.
+    fireEvent.click(screen.getByRole("button", { name: "Add to favorites" }));
+    expect(
+      screen.getByRole("button", { name: "Remove from favorites", pressed: true }),
+    ).toBeDisabled();
+    await act(async () => rejectFavorite(new Error("fail")));
+    expect(
+      await screen.findByRole("button", { name: "Add to favorites", pressed: false }),
+    ).toBeEnabled();
+  });
 });

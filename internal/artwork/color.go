@@ -48,12 +48,18 @@ func (s *Service) EntityDominantColor(id store.EntityID) (string, bool) {
 func (s *Service) dominantColor(poster string) (string, bool) {
 	version, ok := s.versions.version(poster)
 	if !ok {
+		s.colors.forget(poster)
 		return "", false
+	}
+	if colour, hasColor, hit := s.colors.get(poster, version); hit {
+		return colour, hasColor
 	}
 	// #nosec G304 -- the record sits beside a poster under the server-owned artwork root.
 	if data, err := os.ReadFile(dominantColorPath(poster)); err == nil {
 		if recorded, colour, found := strings.Cut(strings.TrimSpace(string(data)), " "); found && recorded == version {
-			return colour, colour != noDominantColor
+			hasColor := colour != noDominantColor
+			s.colors.store(&colorEntry{poster: poster, version: version, colour: colour, hasColor: hasColor})
+			return colour, hasColor
 		}
 	}
 	// A current small bucket shows the same picture and decodes many times
@@ -70,6 +76,7 @@ func (s *Service) dominantColor(poster string) (string, bool) {
 	}
 	// A failed write costs only a repeated decode on the next read.
 	_ = writeAtomicFile(dominantColorPath(poster), []byte(version+" "+colour+"\n"))
+	s.colors.store(&colorEntry{poster: poster, version: version, colour: colour, hasColor: ok})
 	return colour, ok
 }
 

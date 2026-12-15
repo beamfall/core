@@ -112,3 +112,23 @@ describe("folder list wrapping for reduced motion and touch pointers", () => {
     );
   });
 });
+
+describe("poster dominantColor backing and 140ms fade-in", () => {
+  it("tints .bf-poster[data-dominant-color] with --bf-poster-tint", () => {
+    const rule = rules('[data-register="viewer"] .bf-poster[data-dominant-color]').join("\n");
+    expect(rule).toMatch(/var\(--bf-poster-tint\)/);
+  });
+
+  it("fades card poster images from opacity 0 to 1 over 140ms while keeping other posters visible", () => {
+    const base = rules('[data-register="viewer"] .bf-poster img').join("\n");
+    const unloaded = rules('[data-register="viewer"] .bf-poster img[data-loaded="false"]').join(
+      "\n",
+    );
+    expect(base).toMatch(/opacity:\s*1;/);
+    expect(base).toMatch(/opacity\s+140ms/);
+    expect(unloaded).toMatch(/opacity:\s*0;/);
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\[data-register="viewer"\]\s+\.bf-poster img\s*\{[^}]*opacity:\s*1;[^}]*transition:\s*none;/,
+    );
+  });
+});

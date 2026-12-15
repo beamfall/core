@@ -1,0 +1,230 @@
+import "@fontsource-variable/instrument-sans/wght.css";
+import "../src/styles/tokens.css";
+import "../src/styles/tokens-preset.css";
+import "../src/styles/theme.css";
+import "../src/styles/global.css";
+import "../src/components/chrome/chrome.css";
+import "../src/components/beamfall/workbench/workbench.css";
+import "../src/components/beamfall/profile/profile.css";
+import "../src/areas/viewer/pages/media-detail.css";
+import "../src/areas/viewer/pages/entity-detail.css";
+import "../src/areas/viewer/pages/collection-grid.css";
+import "../src/areas/viewer/player/player-deferred.css";
+import "../src/areas/viewer/player/mini-player.css";
+import "../src/areas/console/console.css";
+import "../src/areas/console/AdminSessionBadge.css";
+import "../src/areas/manage/manage.css";
+
+import type { Preview } from "@storybook/react-vite";
+import { type ReactNode, useEffect } from "react";
+import { MemoryRouter } from "react-router";
+import type { ViewportMap } from "storybook/viewport";
+import { DirectionProvider } from "@/components/ui/astryx-primitives";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { I18nProvider } from "@/lib/i18n";
+import type { StoryDataState, StoryMockHandler } from "@/storybook/mockApi";
+import { StoryDataDecorator, StorySessionProvider } from "@/storybook/StoryDataDecorator";
+
+type RegisterMode = "viewer" | "manage" | "console" | "cinema";
+type ThemeMode = "dark" | "light";
+type DirectionMode = "ltr" | "rtl";
+
+const SURFACE_VIEWPORTS = {
+  phone: {
+    name: "Phone (390×844)",
+    styles: { width: "390px", height: "844px" },
+    type: "mobile",
+  },
+  tablet: {
+    name: "Tablet (820×1180)",
+    styles: { width: "820px", height: "1180px" },
+    type: "tablet",
+  },
+  desktop: {
+    name: "Desktop (1440×900)",
+    styles: { width: "1440px", height: "900px" },
+    type: "desktop",
+  },
+  tv10ft: {
+    name: "10-Foot TV (1920×1080)",
+    styles: { width: "1920px", height: "1080px" },
+    type: "other",
+  },
+} satisfies ViewportMap;
+
+function StorybookShell({
+  register,
+  theme,
+  direction,
+  children,
+}: {
+  register: RegisterMode;
+  theme: ThemeMode;
+  direction: DirectionMode;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.register = register;
+    root.dataset.theme = theme;
+    root.dir = direction;
+  }, [register, theme, direction]);
+
+  return (
+    <I18nProvider initialLocale="en">
+      <DirectionProvider direction={direction}>
+        <TooltipProvider>
+          <MemoryRouter>
+            <div className="min-h-screen bg-[var(--bg-root)] p-6 text-[var(--text-primary)]">
+              {children}
+            </div>
+          </MemoryRouter>
+        </TooltipProvider>
+      </DirectionProvider>
+    </I18nProvider>
+  );
+}
+
+const preview: Preview = {
+  tags: ["autodocs"],
+  globalTypes: {
+    register: {
+      description: "Visual register (data-register)",
+      toolbar: {
+        title: "Register",
+        icon: "browser",
+        items: [
+          { value: "auto", title: "Story Default" },
+          { value: "viewer", title: "Viewer" },
+          { value: "manage", title: "Manage" },
+          { value: "console", title: "Console" },
+          { value: "cinema", title: "Cinema" },
+        ],
+        dynamicTitle: true,
+      },
+    },
+    theme: {
+      description: "Color scheme (data-theme)",
+      toolbar: {
+        title: "Theme",
+        icon: "mirror",
+        items: [
+          { value: "dark", title: "Dark" },
+          { value: "light", title: "Light" },
+        ],
+        dynamicTitle: true,
+      },
+    },
+    direction: {
+      description: "Writing direction (dir)",
+      toolbar: {
+        title: "Direction",
+        icon: "transfer",
+        items: [
+          { value: "ltr", title: "LTR" },
+          { value: "rtl", title: "RTL" },
+        ],
+        dynamicTitle: true,
+      },
+    },
+    dataState: {
+      description: "Mock API data state (StoryDataDecorator)",
+      toolbar: {
+        title: "Data State",
+        icon: "database",
+        items: [
+          { value: "populated", title: "Populated" },
+          { value: "loading", title: "Loading" },
+          { value: "empty", title: "Empty" },
+          { value: "error", title: "Error" },
+          { value: "degraded", title: "Degraded" },
+        ],
+        dynamicTitle: true,
+      },
+    },
+  },
+  initialGlobals: {
+    register: "auto",
+    theme: "dark",
+    direction: "ltr",
+  },
+  parameters: {
+    layout: "fullscreen",
+    controls: {
+      expanded: true,
+    },
+    options: {
+      storySort: {
+        method: "configure",
+        order: [
+          "Overview",
+          ["Design System", "Design Tokens"],
+          "Portal",
+          ["Platform Gallery"],
+          "Tier 1",
+          ["Primitives"],
+          "Tier 2",
+          ["Layout", "Page Matrix"],
+          "Tier 3",
+          ["Surface", "Workbench", "Chrome"],
+          "Domain",
+          ["Shared Components"],
+          "Tier 4",
+          ["Viewer Elements"],
+          "Viewer",
+          ["Browse & Discovery", "Player & Audio"],
+          "Plugins",
+          ["Plugin Surfaces"],
+          "Console",
+          ["Admin Views"],
+          "Manage",
+          ["Library Manager Views"],
+          "Interactive States",
+          ["Beamfall App"],
+          "*",
+        ],
+      },
+    },
+    viewport: {
+      options: SURFACE_VIEWPORTS,
+    },
+  },
+  decorators: [
+    (Story, context) => {
+      const globalRegister = context.globals.register as RegisterMode | "auto" | undefined;
+      const paramRegister = context.parameters.register as RegisterMode | undefined;
+      const register: RegisterMode =
+        globalRegister && globalRegister !== "auto" ? globalRegister : (paramRegister ?? "viewer");
+      const theme = (context.globals.theme as ThemeMode | undefined) ?? "dark";
+      const direction = (context.globals.direction as DirectionMode | undefined) ?? "ltr";
+      const mockEnabled = context.parameters.mockApi !== false;
+      const dataState =
+        (context.globals.dataState as StoryDataState | undefined) ??
+        (context.parameters.dataState as StoryDataState | undefined) ??
+        "populated";
+      const mockHandlers = context.parameters.mockHandlers as
+        | Record<string, StoryMockHandler>
+        | undefined;
+
+      const content = (
+        <StorybookShell register={register} theme={theme} direction={direction}>
+          <StorySessionProvider>
+            <Story />
+          </StorySessionProvider>
+        </StorybookShell>
+      );
+
+      if (!mockEnabled) {
+        return content;
+      }
+
+      return (
+        <StoryDataDecorator dataState={dataState} mockHandlers={mockHandlers}>
+          {content}
+        </StoryDataDecorator>
+      );
+    },
+  ],
+};
+
+export default preview;

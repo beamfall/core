@@ -19,6 +19,14 @@ import { HomeFocusEditor } from "./HomeFocusEditor";
 import { HomeFocusSwitcher } from "./HomeFocusSwitcher";
 import { HomeMediaViewControl } from "./HomeMediaViewControl";
 
+// jsdom has no ResizeObserver; the Radix Checkbox (via react-use-size) needs one.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
+
 vi.mock("@/lib/graphql/homeFocus", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql/homeFocus")>()),
   fetchHomeFocus: vi.fn(),

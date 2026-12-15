@@ -11,6 +11,7 @@ import {
   StatusBadge,
   TableSkeletonRows,
 } from "@/components/beamfall/workbench";
+import { InlineAlert } from "@/components/layout";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -346,9 +347,9 @@ export function RenamePage() {
           </p>
         )}
         {hasCollisions && (
-          <p role="alert" className="mb-2 text-xs text-[var(--state-danger)]">
+          <InlineAlert tone="danger" className="mb-2">
             {t("manageRenameCollisionNotice")}
-          </p>
+          </InlineAlert>
         )}
         {notice && (
           <p role="status" className="mb-2 text-sm text-muted-foreground">

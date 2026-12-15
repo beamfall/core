@@ -46,6 +46,7 @@ import (
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
 	"github.com/beamfall/core/internal/workflow/convert"
+	"github.com/vektah/gqlparser/v2/ast"
 )
 
 // ServerInfo describes the connected Beamfall server.
@@ -333,6 +334,13 @@ type ArtworkLocator interface {
 	EntityArtworkVersion(id store.EntityID, slot string) (string, bool)
 	DominantColor(id store.MediaID) (string, bool)
 	EntityDominantColor(id store.EntityID) (string, bool)
+}
+
+// ArtworkBatchLocator is an optional extension of ArtworkLocator that resolves
+// every present slot version for a Media item or Entity in one directory read.
+type ArtworkBatchLocator interface {
+	ArtworkVersions(id store.MediaID) map[string]string
+	EntityArtworkVersions(id store.EntityID) map[string]string
 }
 
 type ArtworkCandidateFetcher interface {
@@ -1644,9 +1652,7 @@ func (h *Handler) sourceItem(item store.SourceItem, revealed bool) SourceItem {
 	if item.Kind == "entity" {
 		resp.ArtworkSlots = h.entityArtworkSlots(store.EntityID(item.ID))
 	} else {
-		resp.ArtworkSlots = artworkSlots("/api/media/artwork/"+string(item.ID), func(slot string) (string, bool) {
-			return h.artwork.ArtworkVersion(item.ID, slot)
-		})
+		resp.ArtworkSlots = h.mediaArtworkSlots(item.ID)
 	}
 	// The poster URL is the poster slot's URL; reuse it rather than resolve
 	// the poster's version a second time.
@@ -1676,6 +1682,17 @@ func artworkSlots(base string, version func(slot string) (string, bool)) map[str
 			}
 			slots[slot] = base + "/" + slot + "?v=" + v
 		}
+	}
+	return slots
+}
+
+func formatArtworkSlots(base string, versions map[string]string) map[string]string {
+	if len(versions) == 0 {
+		return nil
+	}
+	slots := make(map[string]string, len(versions))
+	for slot, v := range versions {
+		slots[slot] = base + "/" + slot + "?v=" + v
 	}
 	return slots
 }
@@ -2149,6 +2166,54 @@ func (h *Handler) execute(ctx context.Context, scope auth.Scope, req request, pl
 		}
 		return finish(resp)
 	}
+	mergeResult := func(occurrence operationOccurrence, res occurrenceResult) (response, bool) {
+		if res.hasActor {
+			actors[occurrence.responseKey] = res.actor
+		}
+		for key, outcome := range res.privilegedOutcomes {
+			out.privilegedOutcomes[key] = outcome
+		}
+		if res.abortResp != nil {
+			return abort(*res.abortResp, occurrence.responseKey), true
+		}
+		for key, value := range res.data {
+			out.Data[key] = value
+		}
+		if res.queueAddReceipt != nil {
+			if out.Extensions == nil {
+				out.Extensions = &GraphQLResponseExtensions{}
+			}
+			out.Extensions.QueueAdds = append(out.Extensions.QueueAdds, *res.queueAddReceipt)
+		}
+		out.Errors = append(out.Errors, res.errs...)
+		return response{}, false
+	}
+	if plan.kind == ast.Query && len(plan.occurrences) > 1 {
+		results := make([]occurrenceResult, len(plan.occurrences))
+		workers := min(maxConcurrentQueryFields, len(plan.occurrences))
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					i := int(next.Add(1) - 1)
+					if i >= len(plan.occurrences) {
+						return
+					}
+					results[i] = h.executeOccurrence(ctx, scope, req, plan.occurrences[i])
+				}
+			}()
+		}
+		wg.Wait()
+		for i, occurrence := range plan.occurrences {
+			if resp, aborted := mergeResult(occurrence, results[i]); aborted {
+				return resp
+			}
+		}
+		return finish(out)
+	}
 	mutated := false
 	for _, occurrence := range plan.occurrences {
 		if mutated {
@@ -2160,41 +2225,58 @@ func (h *Handler) execute(ctx context.Context, scope auth.Scope, req request, pl
 				return abort(resp, occurrence.responseKey)
 			}
 		}
-		if adminFields[occurrence.canonical] {
-			actors[occurrence.responseKey] = privilegedAuditActor(scope)
+		if resp, aborted := mergeResult(occurrence, h.executeOccurrence(ctx, scope, req, occurrence)); aborted {
+			return resp
 		}
-		occurrenceRequest := req
-		occurrenceRequest.Variables = occurrence.input
-		dispatch := fieldDispatchContext{
-			handler:            h,
-			ctx:                ctx,
-			scope:              scope,
-			req:                occurrenceRequest,
-			fields:             map[string]bool{occurrence.canonical: true},
-			data:               map[string]any{},
-			privilegedOutcomes: out.privilegedOutcomes,
-			canonical:          occurrence.canonical,
-			responseKey:        occurrence.responseKey,
-		}
-		for _, order := range selectedFieldDispatchOrders(dispatch.fields) {
-			resp := fieldDispatchRuns[order](&dispatch)
-			if len(resp.Errors) > 0 {
-				return abort(resp, occurrence.responseKey)
-			}
-		}
-		for key, value := range dispatch.data {
-			out.Data[key] = value
-		}
-		if dispatch.queueAddReceipt != nil {
-			if out.Extensions == nil {
-				out.Extensions = &GraphQLResponseExtensions{}
-			}
-			out.Extensions.QueueAdds = append(out.Extensions.QueueAdds, *dispatch.queueAddReceipt)
-		}
-		out.Errors = append(out.Errors, dispatch.errs...)
 		mutated = mutated || mutationFields[occurrence.canonical]
 	}
 	return finish(out)
+}
+
+const maxConcurrentQueryFields = 4
+
+type occurrenceResult struct {
+	data               map[string]any
+	errs               []graphError
+	privilegedOutcomes map[string]observability.AuditOutcome
+	queueAddReceipt    *QueueAddReceipt
+	abortResp          *response
+	hasActor           bool
+	actor              observability.AuditActor
+}
+
+func (h *Handler) executeOccurrence(ctx context.Context, scope auth.Scope, req request, occurrence operationOccurrence) occurrenceResult {
+	var res occurrenceResult
+	if adminFields[occurrence.canonical] {
+		res.hasActor = true
+		res.actor = privilegedAuditActor(scope)
+	}
+	occurrenceRequest := req
+	occurrenceRequest.Variables = occurrence.input
+	dispatch := fieldDispatchContext{
+		handler:            h,
+		ctx:                ctx,
+		scope:              scope,
+		req:                occurrenceRequest,
+		fields:             map[string]bool{occurrence.canonical: true},
+		data:               map[string]any{},
+		privilegedOutcomes: map[string]observability.AuditOutcome{},
+		canonical:          occurrence.canonical,
+		responseKey:        occurrence.responseKey,
+	}
+	for _, order := range selectedFieldDispatchOrders(dispatch.fields) {
+		resp := fieldDispatchRuns[order](&dispatch)
+		if len(resp.Errors) > 0 {
+			res.abortResp = &resp
+			res.privilegedOutcomes = dispatch.privilegedOutcomes
+			return res
+		}
+	}
+	res.data = dispatch.data
+	res.errs = dispatch.errs
+	res.privilegedOutcomes = dispatch.privilegedOutcomes
+	res.queueAddReceipt = dispatch.queueAddReceipt
+	return res
 }
 
 // reauthorizeAfterMutation re-resolves a session scope after an earlier
@@ -6741,6 +6823,9 @@ func (h *Handler) mediaArtworkSlots(id store.MediaID) map[string]string {
 	if h.artwork == nil {
 		return nil
 	}
+	if batch, ok := h.artwork.(ArtworkBatchLocator); ok {
+		return formatArtworkSlots("/api/media/artwork/"+string(id), batch.ArtworkVersions(id))
+	}
 	return artworkSlots("/api/media/artwork/"+string(id), func(slot string) (string, bool) {
 		return h.artwork.ArtworkVersion(id, slot)
 	})
@@ -6825,6 +6910,9 @@ func nonEmptyAttributes(attributes map[string]string) map[string]string {
 func (h *Handler) entityArtworkSlots(id store.EntityID) map[string]string {
 	if h.artwork == nil {
 		return nil
+	}
+	if batch, ok := h.artwork.(ArtworkBatchLocator); ok {
+		return formatArtworkSlots("/api/entity/artwork/"+string(id), batch.EntityArtworkVersions(id))
 	}
 	return artworkSlots("/api/entity/artwork/"+string(id), func(slot string) (string, bool) {
 		return h.artwork.EntityArtworkVersion(id, slot)
