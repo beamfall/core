@@ -39,9 +39,23 @@ import { Input } from "./input";
 import { Label } from "./label";
 import { Segmented } from "./segmented";
 import { NativeSelect } from "./select";
+import { Separator } from "./separator";
 import { Skeleton } from "./skeleton";
 import { Switch } from "./switch";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "./table";
 import { Tabs } from "./tabs";
+import { Textarea } from "./textarea";
+import { ActionTooltip } from "./tooltip";
+import { Tree } from "./tree";
 
 const meta: Meta = {
   title: "Tier 1 / Primitives",
@@ -512,4 +526,206 @@ export const ConfirmButtons: Story = {
       </div>
     );
   },
+};
+
+export const Textareas: Story = {
+  render: () => {
+    const [notes, setNotes] = useState(
+      "Director's cut with lossless DTS-HD Master Audio and commentary track.",
+    );
+    return (
+      <div className="grid max-w-md gap-4">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="story-textarea-default">Collection description</Label>
+          <Textarea
+            id="story-textarea-default"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Describe this collection..."
+          />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="story-textarea-invalid">Invalid (aria-invalid)</Label>
+          <Textarea
+            id="story-textarea-invalid"
+            defaultValue="Unsupported token"
+            aria-invalid="true"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="story-textarea-disabled">Disabled</Label>
+          <Textarea
+            id="story-textarea-disabled"
+            defaultValue="Managed automatically by server plugin."
+            disabled
+          />
+        </div>
+      </div>
+    );
+  },
+};
+
+export const Labels: Story = {
+  render: () => (
+    <div className="grid max-w-sm gap-4">
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="story-label-field">Library title</Label>
+        <Input id="story-label-field" defaultValue="4K Cinema" />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="story-label-icon">
+          <Film className="size-3.5 text-[var(--text-muted)]" aria-hidden />
+          Media profile
+        </Label>
+        <Input id="story-label-icon" defaultValue="Living Room TV" />
+      </div>
+
+      <div className="group flex flex-col gap-1.5" data-disabled="true">
+        <Label htmlFor="story-label-disabled">Locked server field</Label>
+        <Input id="story-label-disabled" defaultValue="Read-only" disabled />
+      </div>
+    </div>
+  ),
+};
+
+export const Separators: Story = {
+  render: () => (
+    <div className="max-w-md space-y-4">
+      <div>
+        <h2 className="m-0 text-sm font-medium text-[var(--text-primary)]">
+          Beamfall Media Server
+        </h2>
+        <p className="mb-0 mt-1 text-dense text-[var(--text-muted)]">
+          Local-first streaming with hardware transcoding.
+        </p>
+      </div>
+      <Separator />
+      <div className="flex h-5 items-center gap-3 text-dense text-[var(--text-secondary)]">
+        <span>Viewer</span>
+        <Separator orientation="vertical" />
+        <span>Manage</span>
+        <Separator orientation="vertical" />
+        <span>Console</span>
+      </div>
+      <Separator decorative={false} />
+      <p className="m-0 text-xs text-[var(--text-muted)]">
+        Semantic separator above exposes role=&quot;separator&quot; to assistive tech.
+      </p>
+    </div>
+  ),
+};
+
+export const Tables: Story = {
+  render: () => (
+    <div className="max-w-2xl">
+      <Table aria-label="Library storage breakdown">
+        <TableCaption>Indexed media volumes on this server.</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Library</TableHead>
+            <TableHead>Mount Path</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead className="text-end">Items</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow>
+            <TableCell className="font-medium">Movies</TableCell>
+            <TableCell className="font-mono text-xs">/media/movies</TableCell>
+            <TableCell>
+              <Badge variant="secondary">Ready</Badge>
+            </TableCell>
+            <TableCell className="text-end">842</TableCell>
+          </TableRow>
+          <TableRow data-state="selected">
+            <TableCell className="font-medium">TV Shows</TableCell>
+            <TableCell className="font-mono text-xs">/media/shows</TableCell>
+            <TableCell>
+              <Badge variant="default">Scanning</Badge>
+            </TableCell>
+            <TableCell className="text-end">3,190</TableCell>
+          </TableRow>
+          <TableRow>
+            <TableCell className="font-medium">Music</TableCell>
+            <TableCell className="font-mono text-xs">/media/music</TableCell>
+            <TableCell>
+              <Badge variant="outline">Idle</Badge>
+            </TableCell>
+            <TableCell className="text-end">12,480</TableCell>
+          </TableRow>
+        </TableBody>
+        <TableFooter>
+          <TableRow>
+            <TableCell colSpan={3}>Total indexed items</TableCell>
+            <TableCell className="text-end">16,512</TableCell>
+          </TableRow>
+        </TableFooter>
+      </Table>
+    </div>
+  ),
+};
+
+export const Tooltips: Story = {
+  render: () => (
+    <div className="flex flex-wrap items-center gap-3 py-4">
+      <ActionTooltip label="Play item" side="top">
+        <Button size="icon" variant="outline" aria-label="Play item">
+          <Play />
+        </Button>
+      </ActionTooltip>
+      <ActionTooltip label="Add to collection" side="bottom">
+        <Button size="icon" variant="outline" aria-label="Add to collection">
+          <Plus />
+        </Button>
+      </ActionTooltip>
+      <ActionTooltip label="Server settings" side="right">
+        <Button size="icon" variant="outline" aria-label="Server settings">
+          <Settings />
+        </Button>
+      </ActionTooltip>
+      <ActionTooltip label="Remove item" side="left">
+        <Button size="icon" variant="danger" aria-label="Remove item">
+          <Trash2 />
+        </Button>
+      </ActionTooltip>
+    </div>
+  ),
+};
+
+export const Trees: Story = {
+  render: () => (
+    <div className="max-w-sm rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+      <Tree.Root aria-label="Media folders" className="flex flex-col gap-1 text-sm">
+        <Tree.Item
+          aria-level={1}
+          aria-expanded={true}
+          className="rounded-[var(--radius-control)] px-2 py-1.5 font-medium text-[var(--text-primary)] outline-none hover:bg-[var(--bg-raised)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        >
+          /media
+        </Tree.Item>
+        <Tree.Item
+          aria-level={2}
+          aria-expanded={true}
+          className="rounded-[var(--radius-control)] py-1.5 pe-2 ps-6 text-[var(--text-secondary)] outline-none hover:bg-[var(--bg-raised)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        >
+          movies
+        </Tree.Item>
+        <Tree.Item
+          aria-level={3}
+          className="rounded-[var(--radius-control)] py-1.5 pe-2 ps-10 text-[var(--text-muted)] outline-none hover:bg-[var(--bg-raised)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        >
+          4k-hdr
+        </Tree.Item>
+        <Tree.Item
+          aria-level={2}
+          className="rounded-[var(--radius-control)] py-1.5 pe-2 ps-6 text-[var(--text-secondary)] outline-none hover:bg-[var(--bg-raised)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        >
+          shows
+        </Tree.Item>
+      </Tree.Root>
+    </div>
+  ),
 };
