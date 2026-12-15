@@ -1015,27 +1015,32 @@ describe("EntityPage audio container order", () => {
     expect(playerState()).toEqual({ mediaId: "d1t1", queue: ["d1t1", "d1t2", "d2t1"] });
   });
 
-  it.each(["title", "More"])(
-    "opens the second disc track's detail through %s",
-    async (entry) => {
-      renderEntity();
-      const disc = within(await screen.findByRole("list", { name: "Disc 2" }));
+  it("plays the second disc track with the cross-disc queue when its row is clicked", async () => {
+    renderEntity();
+    const disc = within(await screen.findByRole("list", { name: "Disc 2" }));
+    const link = disc.getByRole("link", { name: /Second Disc Opener/ });
+    expect(link).toHaveAttribute("href", "/watch/d2t1");
+    fireEvent.click(within(link).getByText("Second Disc Opener"));
 
-      if (entry === "title") {
-        const link = disc.getByRole("link", { name: /Second Disc Opener/ });
-        expect(link).toHaveAttribute("href", "/media/d2t1");
-        fireEvent.click(within(link).getByText("Second Disc Opener"));
-      } else {
-        fireEvent.click(
-          await openMenuItem(
-            () =>
-              within(screen.getByRole("list", { name: "Disc 2" })).getByRole("button", {
-                name: "More actions for Second Disc Opener",
-              }),
-            "Details",
-          ),
-        );
-      }
+    expect(playerState()).toEqual({ mediaId: "d2t1", queue: ["d1t1", "d1t2", "d2t1"] });
+    expect(screen.queryByRole("status", { name: "detail" })).not.toBeInTheDocument();
+  });
+
+  it(
+    "opens the second disc track's detail through More",
+    async () => {
+      renderEntity();
+      await screen.findByRole("list", { name: "Disc 2" });
+
+      fireEvent.click(
+        await openMenuItem(
+          () =>
+            within(screen.getByRole("list", { name: "Disc 2" })).getByRole("button", {
+              name: "More actions for Second Disc Opener",
+            }),
+          "Details",
+        ),
+      );
 
       const output = screen.getByRole("status", { name: "detail" }).textContent!;
       expect(output.startsWith("d2t1 ")).toBe(true);
@@ -1047,7 +1052,7 @@ describe("EntityPage audio container order", () => {
     MENU_TEST_TIMEOUT,
   );
 
-  it("tabs from the track detail link to Play and More and plays with the cross-disc queue", async () => {
+  it("tabs from the track row link to Play and More and plays with the cross-disc queue", async () => {
     const user = userEvent.setup();
     renderEntity();
     const disc = within(await screen.findByRole("list", { name: "Disc 2" }));

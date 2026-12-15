@@ -74,9 +74,11 @@ export function ContainerTracks({
 }
 
 // A numbered list of audio Media rows (CORE-1635): number, title, the credited
-// people when they differ from the container's own, and runtime. The row links
-// to Media detail, and its Play button starts playback with the full queue.
-// The row for `currentID` is marked as the current page (CORE-3065).
+// people when they differ from the container's own, and runtime. Clicking an
+// unlocked row or its Play button starts playback in the player with the full
+// queue; locked rows link to Media detail, and item details stay reachable from
+// the row's overflow menu. The row for `currentID` is marked as the current
+// page (CORE-3065).
 export function TrackList({
   rows,
   queue,
@@ -108,6 +110,7 @@ export function TrackList({
         const rowQueue = queue ?? audioQueue([item]);
         const duration = formatDuration(row.durationSeconds);
         const path = mediaPath("media", item.id);
+        const watchPath = mediaPath("watch", item.id);
         const openDetails = () =>
           navigate(path, {
             state: {
@@ -117,7 +120,7 @@ export function TrackList({
             },
           });
         const play = () =>
-          navigate(mediaPath("watch", item.id), {
+          navigate(watchPath, {
             state: {
               ...playState(identity, rowQueue, item),
               ...(skipped ? { allowSkipped: true } : {}),
@@ -132,9 +135,11 @@ export function TrackList({
           >
             <Link
               className="bf-track-row"
-              to={path}
+              to={item.locked ? path : watchPath}
               aria-current={item.id === currentID ? "page" : undefined}
-              onClick={(event) => activateLink(event, openDetails)}
+              onClick={(event) => activateLink(event, item.locked ? openDetails : play)}
+              onPointerEnter={item.locked ? undefined : preloadPlayer}
+              onFocus={item.locked ? undefined : preloadPlayer}
             >
               <span className="bf-track-number">{row.number}</span>
               <span className="bf-track-copy">

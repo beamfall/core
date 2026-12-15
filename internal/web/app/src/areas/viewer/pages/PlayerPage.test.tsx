@@ -4368,7 +4368,7 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
 
     expect(screen.getByRole("link", { name: /Sampled track/ })).toHaveAttribute(
       "href",
-      `/media/sample1.${sampleHash}`,
+      `/watch/sample1.${sampleHash}`,
     );
     fireEvent.click(screen.getByRole("button", { name: "Play Sampled track" }));
     expect(pathname).toBe(`/watch/sample1.${sampleHash}`);
