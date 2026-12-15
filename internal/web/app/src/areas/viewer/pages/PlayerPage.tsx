@@ -3033,6 +3033,8 @@ function FeaturePlayer({
                 ambient,
                 alwaysVisible: look.chromeBehavior === "always-visible",
               }) +
+              (showAudioStage ? " is-audio" : "") +
+              (playlistDrawerOpen ? " has-upnext-docked" : "") +
               (ambient ? " is-ambient" : "") +
               (ambientIdle ? " is-ambient-idle" : "") +
               (chromeReserve !== null ? " is-karaoke" : "")
