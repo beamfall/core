@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Route, Routes } from "react-router";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import { createManageMockHandlers } from "@/storybook/mockManageOps";
+import { createManageMockHandlers, STORY_NAV_OVERRIDE } from "@/storybook/mockManageOps";
 import { ArtworkPage } from "./pages/ArtworkPage";
 import { CollectionsPage } from "./pages/CollectionsPage";
 import { CurationPage } from "./pages/CurationPage";
@@ -161,7 +161,9 @@ export const NavOverrideView: Story = {
     const canvas = within(canvasElement);
     await waitFor(() => {
       expect(canvas.getByText("Feature Cinema")).toBeInTheDocument();
-      expect(canvas.getByDisplayValue("#D4A338")).toBeInTheDocument();
+      expect(
+        canvas.getByDisplayValue(STORY_NAV_OVERRIDE.themeAccentColor ?? ""),
+      ).toBeInTheDocument();
     });
   },
 };
