@@ -11,7 +11,27 @@ import {
   useAmbientChoice,
   useAmbientIdle,
 } from "./useAmbient";
+import {
+  activeGaplessMediaID,
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+} from "./useGaplessAudio";
 import { usePlayingNext } from "./usePlayingNext";
+
+vi.mock("./useGaplessAudio", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./useGaplessAudio")>();
+  return {
+    ...actual,
+    activeGaplessMediaID: vi.fn(actual.activeGaplessMediaID),
+    heardDuration: vi.fn(actual.heardDuration),
+    heardTime: vi.fn(actual.heardTime),
+    isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
+  };
+});
+
+const actualGapless =
+  await vi.importActual<typeof import("./useGaplessAudio")>("./useGaplessAudio");
 
 // Now Playing neighbours, Playing next and Ambient mode (CORE-3216).
 
@@ -87,6 +107,44 @@ describe("usePlayingNext", () => {
     view.rerender({ key: "b", on: true });
     act(() => video.at(196));
     expect(view.result.current.visible).toBe(true);
+  });
+
+  it("tracks heardTime and heardDuration on a 500ms tick during gapless playback", () => {
+    vi.useFakeTimers();
+    let webAudioTime = 170;
+    let gaplessActive = true;
+    vi.mocked(activeGaplessMediaID).mockImplementation(() => (gaplessActive ? "m2" : ""));
+    vi.mocked(isGaplessPlaying).mockImplementation((_v, id) => gaplessActive && id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => webAudioTime);
+    vi.mocked(heardDuration).mockImplementation(() => 200);
+    try {
+      const { video, view } = playingNext();
+      video.duration = Number.NaN;
+      video.ended = true;
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(view.result.current.visible).toBe(false);
+
+      webAudioTime = 191;
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(view.result.current.visible).toBe(true);
+      expect(view.result.current.remaining).toBe(9);
+
+      gaplessActive = false;
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(view.result.current.visible).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(activeGaplessMediaID).mockImplementation(actualGapless.activeGaplessMediaID);
+      vi.mocked(isGaplessPlaying).mockImplementation(actualGapless.isGaplessPlaying);
+      vi.mocked(heardTime).mockImplementation(actualGapless.heardTime);
+      vi.mocked(heardDuration).mockImplementation(actualGapless.heardDuration);
+    }
   });
 });
 

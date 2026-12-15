@@ -2,6 +2,13 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { fetchMediaLyrics, type MediaLyrics } from "../lib/mediaDetail";
 import { usePrefersReducedMotion } from "./trackChangeMotion";
+import {
+  handBack,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  seekGapless,
+} from "./useGaplessAudio";
 
 /** After the listener scrolls the lyrics, the view stops following playback for this long. */
 const MANUAL_SCROLL_HOLD_MS = 3000;
@@ -40,7 +47,7 @@ export function LyricsPanel({
   const lyrics = loaded?.mediaID === mediaID ? loaded.lyrics : undefined;
   const synced = !!lyrics?.synced;
   const lines = lyrics?.lines ?? [];
-  const active = useActiveLine(synced ? lines : null, videoRef, songScale);
+  const active = useActiveLine(synced ? lines : null, videoRef, mediaID, songScale);
   const listRef = useFollowActiveLine(active);
 
   if (lyrics === undefined) return <div className="bf-lyrics" aria-busy="true" />;
@@ -74,8 +81,21 @@ export function LyricsPanel({
               className="bf-lyrics-line"
               onClick={() => {
                 const video = videoRef?.current;
-                if (video && line.startMs != null)
-                  video.currentTime = line.startMs / 1000 / songScale;
+                if (!video || line.startMs == null) return;
+                const target = line.startMs / 1000 / songScale;
+                if (mediaID && isGaplessPlaying(video, mediaID)) {
+                  if (seekGapless(video, mediaID, target)) return;
+                  pauseGapless(video, mediaID);
+                  handBack(video);
+                  video.currentTime = target;
+                  if (video.paused) {
+                    const started = video.play();
+                    if (started && typeof started.catch === "function")
+                      void started.catch(() => {});
+                  }
+                  return;
+                }
+                video.currentTime = target;
               }}
             >
               {line.text || " "}
@@ -94,6 +114,7 @@ export function LyricsPanel({
 function useActiveLine(
   lines: MediaLyrics["lines"] | null,
   videoRef: RefObject<HTMLVideoElement | null> | undefined,
+  mediaID: string,
   songScale: number,
 ): number {
   const [active, setActive] = useState(-1);
@@ -104,26 +125,33 @@ function useActiveLine(
       return;
     }
     let frame = 0;
-    const update = () => setActive(lineAt(lines, video.currentTime * songScale * 1000));
+    const isPlaying = () => !video.paused || (Boolean(mediaID) && isGaplessPlaying(video, mediaID));
+    const currentStreamTime = () =>
+      mediaID && isGaplessPlaying(video, mediaID) ? heardTime(video, mediaID) : video.currentTime;
+    const update = () => setActive(lineAt(lines, currentStreamTime() * songScale * 1000));
     const tick = () => {
       update();
-      frame = video.paused ? 0 : requestAnimationFrame(tick);
+      frame = isPlaying() ? requestAnimationFrame(tick) : 0;
     };
     const start = () => {
       if (!frame) frame = requestAnimationFrame(tick);
     };
     update();
-    if (!video.paused) start();
+    if (isPlaying()) start();
+    const wakeTimer = window.setInterval(() => {
+      if (!frame && isPlaying()) start();
+    }, 250);
     video.addEventListener("play", start);
     video.addEventListener("seeked", update);
     video.addEventListener("timeupdate", update);
     return () => {
+      window.clearInterval(wakeTimer);
       cancelAnimationFrame(frame);
       video.removeEventListener("play", start);
       video.removeEventListener("seeked", update);
       video.removeEventListener("timeupdate", update);
     };
-  }, [lines, videoRef, songScale]);
+  }, [lines, videoRef, mediaID, songScale]);
   return active;
 }
 

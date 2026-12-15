@@ -2302,6 +2302,7 @@ function FeaturePlayer({
   useMediaSession({
     videoRef,
     active: playing,
+    mediaID: mediaId || "",
     title: navTitle,
     artist: people,
     album: collection?.title,

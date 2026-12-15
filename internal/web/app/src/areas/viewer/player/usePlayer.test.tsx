@@ -13,7 +13,14 @@ import type { PlaybackMarker } from "@/lib/graphql/types";
 import { ApiError, fetchPlaybackInfo } from "../lib/playback";
 import type { StartTracks } from "../lib/watchQueue";
 import { deliverPlayerCommand, resetAppliedControlEvents } from "../remote/remoteControl";
+import { heardDuration, heardTime, isGaplessPlaying } from "./useGaplessAudio";
 import { DEFAULT_ADJUSTMENT, selectHlsLevel, selectHlsRendition, usePlayer } from "./usePlayer";
+
+vi.mock("./useGaplessAudio", () => ({
+  heardDuration: vi.fn(() => 0),
+  heardTime: vi.fn(() => 0),
+  isGaplessPlaying: vi.fn(() => false),
+}));
 
 vi.mock("@/lib/graphql", () => ({
   fetchClientPrefs: vi.fn().mockResolvedValue([]),
@@ -3652,5 +3659,72 @@ describe("usePlayer", () => {
       await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
       expect(fakeHlsInstances[1].config.startPosition).toBe(64);
     });
+  });
+
+  it("accumulates playedMS and reports heardTime with paused=false while gapless plays on a paused shadow video", async () => {
+    let perf = 1000;
+    const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => perf);
+    let readyState: number = HTMLMediaElement.HAVE_NOTHING;
+    const readySpy = vi
+      .spyOn(HTMLMediaElement.prototype, "readyState", "get")
+      .mockImplementation(() => readyState);
+    let gaplessActive = false;
+    let webAudioTime = 0;
+    vi.mocked(isGaplessPlaying).mockImplementation(
+      (_v, id) => gaplessActive && id === "media-alpha",
+    );
+    vi.mocked(heardTime).mockImplementation(() => webAudioTime);
+    vi.mocked(heardDuration).mockImplementation(() => 240);
+
+    try {
+      const progress = capturePendingProgress();
+      render(<Harness />);
+      await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+      const video = screen.getByTestId("player") as HTMLVideoElement;
+      Object.defineProperty(video, "duration", { configurable: true, value: 240 });
+      Object.defineProperty(video, "currentTime", { configurable: true, value: 0 });
+      Object.defineProperty(video, "paused", { configurable: true, value: false });
+      readyState = HTMLMediaElement.HAVE_ENOUGH_DATA;
+
+      fireEvent.play(video);
+      await waitFor(() => expect(progress.requests).toHaveLength(1));
+      progress.requests[0].resolve();
+
+      // Switch to shadow paused state while gapless Web Audio continues.
+      gaplessActive = true;
+      Object.defineProperty(video, "paused", { configurable: true, value: true });
+      readyState = HTMLMediaElement.HAVE_NOTHING;
+      perf += 5_000;
+      webAudioTime = 5;
+      fireEvent.pause(video);
+      await waitFor(() => expect(progress.requests).toHaveLength(2));
+      expect(isGaplessPlaying).toHaveBeenCalledWith(video, "media-alpha");
+      expect(progress.requests[1].variables).toMatchObject({
+        mediaID: "media-alpha",
+        positionSeconds: 5,
+        durationSeconds: 240,
+        paused: false,
+        playedMS: 5_000,
+      });
+      progress.requests[1].resolve();
+
+      // Subsequent timeupdate continues accumulating playedMS from heardTime.
+      perf += 4_000;
+      webAudioTime = 9;
+      fireEvent.seeked(video);
+      await waitFor(() => expect(progress.requests).toHaveLength(3));
+      expect(progress.requests[2].variables).toMatchObject({
+        positionSeconds: 9,
+        paused: false,
+        playedMS: 9_000,
+      });
+      progress.requests[2].resolve();
+    } finally {
+      perfSpy.mockRestore();
+      readySpy.mockRestore();
+      vi.mocked(isGaplessPlaying).mockImplementation(() => false);
+      vi.mocked(heardTime).mockImplementation(() => 0);
+      vi.mocked(heardDuration).mockImplementation(() => 0);
+    }
   });
 });

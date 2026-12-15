@@ -1,4 +1,5 @@
 import { type RefObject, useEffect } from "react";
+import { isAnyGaplessPlaying } from "./useGaplessAudio";
 
 /**
  * Holds a screen wake lock while the <video> is playing so the display does not
@@ -15,20 +16,25 @@ export function useWakeLock(videoRef: RefObject<HTMLVideoElement | null>, active
     let requesting = false;
     let disposed = false;
 
+    const isActivelyPlaying = () => (!video.paused && !video.ended) || isAnyGaplessPlaying(video);
+
     const release = () => {
       const held = sentinel;
       sentinel = null;
       void held?.release().catch(() => {});
     };
+    const onStop = () => {
+      if (!isActivelyPlaying()) release();
+    };
     const acquire = () => {
-      if (disposed || sentinel || requesting || video.paused || video.ended) return;
+      if (disposed || sentinel || requesting || !isActivelyPlaying()) return;
       if (document.visibilityState === "hidden") return;
       requesting = true;
       wakeLock
         .request("screen")
         .then((lock) => {
           requesting = false;
-          if (disposed || video.paused || video.ended) {
+          if (disposed || !isActivelyPlaying()) {
             void lock.release().catch(() => {});
             return;
           }
@@ -48,8 +54,8 @@ export function useWakeLock(videoRef: RefObject<HTMLVideoElement | null>, active
     const listeners: Array<[string, () => void]> = [
       ["play", acquire],
       ["playing", acquire],
-      ["pause", release],
-      ["ended", release],
+      ["pause", onStop],
+      ["ended", onStop],
     ];
     for (const [type, listener] of listeners) video.addEventListener(type, listener);
     document.addEventListener("visibilitychange", onVisibility);

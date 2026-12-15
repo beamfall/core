@@ -1,12 +1,33 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { fetchMediaLyrics, type MediaLyrics } from "../lib/mediaDetail";
 import { LyricsPanel, lineAt } from "./LyricsPanel";
+import {
+  handBack,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  seekGapless,
+} from "./useGaplessAudio";
 
 vi.mock("../lib/mediaDetail", () => ({ fetchMediaLyrics: vi.fn() }));
+vi.mock("./useGaplessAudio", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./useGaplessAudio")>();
+  return {
+    ...actual,
+    handBack: vi.fn(actual.handBack),
+    heardTime: vi.fn(actual.heardTime),
+    isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
+    pauseGapless: vi.fn(actual.pauseGapless),
+    seekGapless: vi.fn(actual.seekGapless),
+  };
+});
+
+const actualGapless =
+  await vi.importActual<typeof import("./useGaplessAudio")>("./useGaplessAudio");
 const fetchLyrics = vi.mocked(fetchMediaLyrics);
 
 const synced: MediaLyrics = {
@@ -43,6 +64,15 @@ async function renderPanel(lyrics: MediaLyrics | Error, video = pausedVideo(0), 
 describe("LyricsPanel", () => {
   beforeEach(() => {
     fetchLyrics.mockReset();
+    vi.mocked(handBack).mockImplementation(actualGapless.handBack);
+    vi.mocked(heardTime).mockImplementation(actualGapless.heardTime);
+    vi.mocked(isGaplessPlaying).mockImplementation(actualGapless.isGaplessPlaying);
+    vi.mocked(pauseGapless).mockImplementation(actualGapless.pauseGapless);
+    vi.mocked(seekGapless).mockImplementation(actualGapless.seekGapless);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("brightens the line playing now and dims the rest", async () => {
@@ -85,6 +115,43 @@ describe("LyricsPanel", () => {
   it("says No lyrics when the read fails", async () => {
     await renderPanel(new Error("network"));
     expect(screen.getByText("No lyrics")).toBeInTheDocument();
+  });
+
+  it("tracks heardTime via rAF (waking on the 250ms check) and seeks via seekGapless when gapless plays on a paused shadow video", async () => {
+    vi.useFakeTimers();
+    let gaplessActive = false;
+    let webAudioTime = 0;
+    vi.mocked(isGaplessPlaying).mockImplementation((_v, id) => gaplessActive && id === "media-1");
+    vi.mocked(heardTime).mockImplementation(() => webAudioTime);
+    vi.mocked(seekGapless).mockImplementation(() => true);
+
+    const video = pausedVideo(0);
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
+    await renderPanel(synced, video);
+    expect(screen.getByRole("button", { name: "First" })).toHaveAttribute("data-state", "upcoming");
+
+    // Start gapless playback while shadow <video> stays paused at 0; the 250ms wake timer kicks off rAF.
+    gaplessActive = true;
+    webAudioTime = 5;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(screen.getByRole("button", { name: "Second" })).toHaveAttribute("data-state", "current");
+
+    // Clicking a lyric line seeks directly via seekGapless.
+    fireEvent.click(screen.getByRole("button", { name: "Third" }));
+    expect(seekGapless).toHaveBeenCalledWith(video, "media-1", 8);
+
+    // Fallback when seekGapless returns false.
+    vi.mocked(seekGapless).mockImplementation(() => false);
+    vi.mocked(pauseGapless).mockClear();
+    vi.mocked(handBack).mockClear();
+    playSpy.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "First" }));
+    expect(pauseGapless).toHaveBeenCalledWith(video, "media-1");
+    expect(handBack).toHaveBeenCalledWith(video);
+    expect(video.currentTime).toBe(1);
+    expect(playSpy).toHaveBeenCalled();
   });
 });
 

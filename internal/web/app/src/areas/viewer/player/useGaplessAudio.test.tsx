@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaybackGapless, PlaybackNext, PlaybackStream } from "../lib/playback";
 import { listenerMuted, setListenerMuted } from "./listenerMute";
 import {
+  activeGaplessMediaID,
   declaredPadding,
   decodableStream,
   decodedSound,
   heardDuration,
   heardTime,
+  isAnyGaplessPlaying,
   isGaplessPlaying,
   MAX_DECODED_SECONDS,
   pauseGapless,
@@ -1003,8 +1005,32 @@ describe("useGaplessAudio", () => {
     pauseGapless(element, "m2");
     expect(sources[0].stopped).toHaveBeenCalledTimes(1);
     expect(isGaplessPlaying(element, "m2")).toBe(false);
+    expect(isAnyGaplessPlaying(element)).toBe(false);
+    expect(activeGaplessMediaID(element)).toBe("");
     expect(listenerMuted(element)).toBe(false);
     expect(element.muted).toBe(true);
+  });
+
+  it("reports isAnyGaplessPlaying and activeGaplessMediaID for the currently sounding segment", async () => {
+    const element = playing();
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+
+    expect(isAnyGaplessPlaying(element)).toBe(true);
+    expect(activeGaplessMediaID(element)).toBe("m2");
+
+    contexts[0].state = "suspended";
+    expect(isAnyGaplessPlaying(element)).toBe(false);
+    expect(activeGaplessMediaID(element)).toBe("");
+
+    contexts[0].state = "running";
+    expect(isAnyGaplessPlaying(element)).toBe(true);
+    expect(activeGaplessMediaID(element)).toBe("m2");
+
+    pauseGapless(element, "m2");
+    expect(isAnyGaplessPlaying(element)).toBe(false);
+    expect(activeGaplessMediaID(element)).toBe("");
+    hook.unmount();
   });
 
   it("seeks a decoded track directly via seekGapless, sets ownSeek, syncs video.currentTime, and updates heardTime", async () => {

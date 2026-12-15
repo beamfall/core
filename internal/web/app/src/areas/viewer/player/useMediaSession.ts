@@ -4,6 +4,15 @@ import type { PlaybackNext } from "../lib/playback";
 import { compiledPreset } from "../lib/playerSpec";
 import { resetStillWatching } from "../lib/stillWatching";
 import type { PartPlayback } from "./partTimeline";
+import {
+  activeGaplessMediaID,
+  handBack,
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  seekGapless,
+} from "./useGaplessAudio";
 import { markViewerIntent } from "./viewerIntent";
 
 // Browser Media Session API integration (ADR-0084 §43). The Media Session is a
@@ -28,6 +37,8 @@ export interface MediaSessionOptions {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** Whether the player is in the playing phase (gates installation). */
   active: boolean;
+  /** The current Media ID (for gapless Web Audio clock alignment). */
+  mediaID?: string;
   /** The current Media title (the only honest source; the wire omits it). */
   title: string;
   /** The pre-minted next item, when the server issued one (enables nexttrack). */
@@ -62,6 +73,7 @@ export interface MediaSessionOptions {
 export function useMediaSession({
   videoRef,
   active,
+  mediaID,
   title,
   next,
   onNext,
@@ -112,6 +124,63 @@ export function useMediaSession({
       }
     };
 
+    const activeGapless = () => {
+      const id = mediaID || activeGaplessMediaID(video);
+      return id && isGaplessPlaying(video, id) ? id : "";
+    };
+
+    const syncPlayback = () => {
+      const gaplessActive = Boolean(activeGapless());
+      ms.playbackState = gaplessActive ? "playing" : video.paused ? "paused" : "playing";
+    };
+    const syncPosition = () => {
+      if (typeof ms.setPositionState !== "function") return;
+      const gaplessID = activeGapless();
+      const rawDuration = gaplessID
+        ? Math.max(
+            Number.isFinite(video.duration) ? video.duration : 0,
+            heardDuration(video, gaplessID),
+          )
+        : video.duration;
+      const duration = multipart?.durationSeconds ?? rawDuration * scale;
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      const rawPosition = gaplessID
+        ? Math.min(heardTime(video, gaplessID), rawDuration)
+        : Math.min(video.currentTime, video.duration);
+      try {
+        // Song time: a stream second covers `scale` song seconds, so the
+        // song advances at the element's rate times the applied tempo.
+        ms.setPositionState({
+          duration,
+          position: multipart?.position() ?? Math.max(0, rawPosition) * scale,
+          playbackRate: (video.playbackRate || 1) * scale,
+        });
+      } catch {
+        /* invalid state mid-load — ignore, the next tick corrects it */
+      }
+    };
+
+    const seekStream = (targetStreamSeconds: number, gaplessID: string) => {
+      if (gaplessID && seekGapless(video, gaplessID, targetStreamSeconds)) {
+        syncPlayback();
+        syncPosition();
+        return;
+      }
+      if (gaplessID) {
+        pauseGapless(video, gaplessID);
+        handBack(video);
+      }
+      video.currentTime = targetStreamSeconds;
+      if (gaplessID) {
+        if (video.paused) {
+          const started = video.play();
+          if (started && typeof started.catch === "function") void started.catch(() => {});
+        }
+        syncPlayback();
+        syncPosition();
+      }
+    };
+
     // Each transport intent is marked as the viewer's own, so a Watch Party
     // sends it on like an in-page control. An OS transport control is viewer
     // input, so it also ends the autoplay run (CORE-1689); next and previous
@@ -124,6 +193,16 @@ export function useMediaSession({
     safeSet("pause", () => {
       markViewerIntent();
       resetStillWatching();
+      const gaplessID = activeGapless();
+      if (gaplessID) {
+        const heard = heardTime(video, gaplessID);
+        pauseGapless(video, gaplessID);
+        if (Number.isFinite(heard)) video.currentTime = heard;
+        video.pause();
+        syncPlayback();
+        syncPosition();
+        return;
+      }
       video.pause();
     });
     // OS offsets and seek times are song seconds; the <video> plays stream seconds.
@@ -134,22 +213,40 @@ export function useMediaSession({
       resetStillWatching();
       const step = details?.seekOffset ?? skipBack;
       if (multipart) multipart.seek(multipart.position() - step);
-      else video.currentTime = Math.max(0, video.currentTime - step / scale);
+      else {
+        const gaplessID = activeGapless();
+        const baseTime = gaplessID ? heardTime(video, gaplessID) : video.currentTime;
+        seekStream(Math.max(0, baseTime - step / scale), gaplessID);
+      }
     });
     safeSet("seekforward", (details) => {
       markViewerIntent();
       resetStillWatching();
       const step = details?.seekOffset ?? skipForward;
-      const end = Number.isFinite(video.duration) ? video.duration : Infinity;
       if (multipart) multipart.seek(multipart.position() + step);
-      else video.currentTime = Math.min(end, video.currentTime + step / scale);
+      else {
+        const gaplessID = activeGapless();
+        const baseTime = gaplessID ? heardTime(video, gaplessID) : video.currentTime;
+        const effectiveDuration = gaplessID
+          ? Math.max(
+              Number.isFinite(video.duration) ? video.duration : 0,
+              heardDuration(video, gaplessID),
+            ) || Infinity
+          : Number.isFinite(video.duration)
+            ? video.duration
+            : Infinity;
+        seekStream(Math.min(effectiveDuration, baseTime + step / scale), gaplessID);
+      }
     });
     safeSet("seekto", (details) => {
       markViewerIntent();
       resetStillWatching();
       if (details?.seekTime == null) return;
       if (multipart) multipart.seek(details.seekTime);
-      else video.currentTime = details.seekTime / scale;
+      else {
+        const gaplessID = activeGapless();
+        seekStream(details.seekTime / scale, gaplessID);
+      }
     });
     // nexttrack only when the server pre-minted a next item; the advance is
     // routed through the player's own handler (Stream-Token'd, queue-aware).
@@ -162,35 +259,25 @@ export function useMediaSession({
     }
     safeSet("previoustrack", onPreviousTrack ?? null);
 
-    const syncPlayback = () => {
-      ms.playbackState = video.paused ? "paused" : "playing";
-    };
-    const syncPosition = () => {
-      if (typeof ms.setPositionState !== "function") return;
-      const duration = multipart?.durationSeconds ?? video.duration * scale;
-      if (!Number.isFinite(duration) || duration <= 0) return;
-      try {
-        // Song time: a stream second covers `scale` song seconds, so the
-        // song advances at the element's rate times the applied tempo.
-        ms.setPositionState({
-          duration,
-          position: multipart?.position() ?? Math.min(video.currentTime, video.duration) * scale,
-          playbackRate: (video.playbackRate || 1) * scale,
-        });
-      } catch {
-        /* invalid state mid-load — ignore, the next tick corrects it */
-      }
-    };
-
     video.addEventListener("play", syncPlayback);
     video.addEventListener("pause", syncPlayback);
     video.addEventListener("timeupdate", syncPosition);
     video.addEventListener("loadedmetadata", syncPosition);
     video.addEventListener("durationchange", syncPosition);
+    let wasGapless = Boolean(activeGapless());
+    const syncTimer = window.setInterval(() => {
+      const nowGapless = Boolean(activeGapless());
+      if (nowGapless || wasGapless) {
+        syncPlayback();
+        syncPosition();
+      }
+      wasGapless = nowGapless;
+    }, 1000);
     syncPlayback();
     syncPosition();
 
     return () => {
+      window.clearInterval(syncTimer);
       video.removeEventListener("play", syncPlayback);
       video.removeEventListener("pause", syncPlayback);
       video.removeEventListener("timeupdate", syncPosition);
@@ -212,6 +299,7 @@ export function useMediaSession({
   }, [
     videoRef,
     active,
+    mediaID,
     next,
     onNext,
     onNextTrack,

@@ -338,6 +338,30 @@ export function isGaplessPlaying(video: HTMLMediaElement, mediaID: string): bool
 }
 
 /**
+ * Whether any decoded track is currently playing from a scheduled Web Audio
+ * segment on a running AudioContext.
+ */
+export function isAnyGaplessPlaying(video: HTMLMediaElement): boolean {
+  const bridge = bridges.get(video);
+  return Boolean(bridge && bridge.context.state === "running" && bridge.segments.length > 0);
+}
+
+/**
+ * The mediaID of the Web Audio segment currently sounding on `video`, or `""`
+ * when no gapless segment is playing.
+ */
+export function activeGaplessMediaID(video: HTMLMediaElement): string {
+  const bridge = bridges.get(video);
+  if (!bridge || bridge.context.state !== "running" || bridge.segments.length === 0) return "";
+  const latency = bridge.context.outputLatency;
+  const out = bridge.context.currentTime - (Number.isFinite(latency) ? latency : 0);
+  const active = bridge.segments.find(
+    (segment) => segment.start <= out && out < segment.start + segment.duration,
+  );
+  return active?.mediaID ?? bridge.segments[0]?.mediaID ?? "";
+}
+
+/**
  * Stops active gapless audio for `mediaID` and clears any pending start,
  * keeping decoded tracks when the element is held muted so play can resume them.
  */

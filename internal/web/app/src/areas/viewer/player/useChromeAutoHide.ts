@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isAnyGaplessPlaying } from "./useGaplessAudio";
 
 // The transport chrome auto-hide, ported from showChrome / hideChrome (app.js):
 // the controls fade out after a short idle while playback runs, and reveal on
@@ -42,9 +43,14 @@ export function useChromeAutoHide({
     clearTimer();
     const video = videoRef.current;
     // Only schedule a hide while actively playing; a paused player keeps chrome.
-    if (video && !video.paused) {
+    const playing = Boolean(video && (!video.paused || isAnyGaplessPlaying(video)));
+    if (playing) {
       timerRef.current = window.setTimeout(() => {
-        if (!menuOpenRef.current) {
+        const currentVideo = videoRef.current;
+        const stillPlaying = Boolean(
+          currentVideo && (!currentVideo.paused || isAnyGaplessPlaying(currentVideo)),
+        );
+        if (!menuOpenRef.current && stillPlaying) {
           setChromeHidden(true);
         }
       }, IDLE_MS);
@@ -78,6 +84,7 @@ export function useChromeAutoHide({
     reveal();
     const onActivity = () => reveal();
     const onPause = () => {
+      if (isAnyGaplessPlaying(video)) return;
       setChromeHidden(false);
       clearTimer();
     };
