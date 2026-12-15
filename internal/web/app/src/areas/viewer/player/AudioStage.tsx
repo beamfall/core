@@ -20,6 +20,7 @@ import {
   motionForChange,
   usePrefersReducedMotion,
   useTrackChangeMotion,
+  type WordStyle,
 } from "./trackChangeMotion";
 import { useAmbientMotion } from "./useAmbient";
 import { type Layer, useLayers } from "./useLayers";
@@ -55,6 +56,7 @@ export const AudioStage = memo(function AudioStage({
   mediaID = "",
   playlistPinned = false,
   look = PLAYER_LOOK_PRESETS.studio,
+  words,
   children,
 }: {
   title: string;
@@ -89,6 +91,8 @@ export const AudioStage = memo(function AudioStage({
   playlistPinned?: boolean;
   /** Per-library-type appearance configuration. */
   look?: PlayerLookConfig;
+  /** Override track-change word animation mode (use "none" for static stories). */
+  words?: WordStyle | "fade" | "none";
   /** Shown under the words: Up Next and the quality badge. */
   children?: ReactNode;
 }) {
@@ -103,7 +107,12 @@ export const AudioStage = memo(function AudioStage({
 
   const changeKey = trackKey || title;
   const reducedMotion = usePrefersReducedMotion();
-  const motion = motionForChange(changeKey, useTrackChangeMotion(), reducedMotion);
+  const baseMotion = motionForChange(changeKey, useTrackChangeMotion(), reducedMotion);
+  const wordsMode = words ?? baseMotion.words;
+  const staticRender = wordsMode === "none";
+  const motion: ChangeMotion = staticRender
+    ? { words: "fade", art: "fade" }
+    : { words: wordsMode, art: baseMotion.art };
   const cardRef = useRef<HTMLDivElement>(null);
   const artworkRef = useRef<HTMLDivElement>(null);
   useAmbientMotion(cardRef, ambient && ambientIdle, reducedMotion);
@@ -173,10 +182,11 @@ export const AudioStage = memo(function AudioStage({
         (ambient && ambientIdle ? " is-ambient-idle" : "")
       }
       data-playlist-pinned={playlistPinned ? "true" : undefined}
+      data-words={staticRender ? "none" : undefined}
       {...playerLookAttributes(look)}
     >
       <div aria-hidden="true" className="bf-audio-backdrop">
-        <ArtworkLayers url={art} leaveMs={BACKDROP_LEAVE_MS} />
+        <ArtworkLayers url={art} leaveMs={BACKDROP_LEAVE_MS} immediate={staticRender} />
       </div>
       {/* The pinned Oscillux visualizer (CORE-1309). Visual effects come only
           from Oscillux (ADR-0228); the slot stays empty where it cannot draw,
@@ -202,14 +212,20 @@ export const AudioStage = memo(function AudioStage({
             onPointerMove={handleArtworkPointerMove}
             onPointerLeave={handleArtworkPointerLeave}
           >
-            <ArtworkLayers url={art} leaveMs={ART_LEAVE_MS} onError={setFailedURL} placeholder />
+            <ArtworkLayers
+              url={art}
+              leaveMs={ART_LEAVE_MS}
+              onError={setFailedURL}
+              placeholder
+              immediate={staticRender}
+            />
             <span className="bf-audio-art-sheen" aria-hidden="true" />
           </div>
         )}
         <div className="bf-audio-info">
           {/* One polite region: each incoming item is announced once, as whole
             words; leaving words and per-letter pieces are hidden from it. */}
-          <div className="bf-audio-meta" data-words={motion.words} aria-live="polite">
+          <div className="bf-audio-meta" data-words={wordsMode} aria-live="polite">
             {look.showQueueProgress && (position || queueProgress) && (
               <div className="bf-audio-position-row flex items-center gap-2.5">
                 {position && (
@@ -280,7 +296,11 @@ export const AudioStage = memo(function AudioStage({
                       <Line
                         beat={3}
                         className="bf-audio-title"
-                        spoken={!leaving && splitsLetters(m.title, motion) ? m.title : undefined}
+                        spoken={
+                          !leaving && !staticRender && splitsLetters(m.title, motion)
+                            ? m.title
+                            : undefined
+                        }
                         // A held title never links to the next item, and an empty one is no link.
                         to={
                           linked && !leaving && m.mediaID && m.title
@@ -288,7 +308,11 @@ export const AudioStage = memo(function AudioStage({
                             : undefined
                         }
                       >
-                        {leaving ? m.title : <Letters text={m.title} motion={motion} />}
+                        {leaving || staticRender ? (
+                          m.title
+                        ) : (
+                          <Letters text={m.title} motion={motion} />
+                        )}
                       </Line>
                       {m.reason && (
                         <Line beat={3} className="bf-audio-reason">
@@ -686,11 +710,13 @@ function ArtworkLayers({
   leaveMs,
   onError,
   placeholder = false,
+  immediate = false,
 }: {
   url: string;
   leaveMs: number;
   onError?: (url: string) => void;
   placeholder?: boolean;
+  immediate?: boolean;
 }) {
   // Tracks of one album carry their own artwork URLs for the same picture; the
   // ?v= token is a content hash, so the same picture keeps its layer (and its
@@ -701,24 +727,25 @@ function ArtworkLayers({
   const src = first.key === key ? first.url : url;
   const [shown, setShown] = useState<ReadonlySet<number>>(() => new Set());
   // A further change cancels an unfinished one: only the latest outgoing picture stays.
-  const layers = useLayers(key, src, leaveMs, (id) => shown.has(id), 1);
+  const layers = useLayers(key, src, leaveMs, (id) => immediate || shown.has(id), 1);
   // A cached image can load before the hidden starting state is painted;
   // revealing it a frame later keeps the settle-in animation.
   const reveal = (id: number) =>
     requestAnimationFrame(() => requestAnimationFrame(() => setShown((s) => new Set(s).add(id))));
   // The swap waits for the decoded picture, so it never paints half-decoded.
   const loaded = (id: number, img: HTMLImageElement) => {
+    if (immediate) return;
     if (typeof img.decode !== "function") return reveal(id);
     img.decode().then(
       () => reveal(id),
       () => reveal(id),
     );
   };
-  const ready = layers.every((l) => l.leaving || shown.has(l.id));
+  const ready = immediate || layers.every((l) => l.leaving || shown.has(l.id));
   return layers.map(({ id, value, leaving }) => {
     // A layer that never loaded has nothing to show on its way out.
-    if (leaving && !shown.has(id)) return null;
-    let state = shown.has(id) ? "in" : "pending";
+    if (leaving && !immediate && !shown.has(id)) return null;
+    let state = immediate || shown.has(id) ? "in" : "pending";
     if (leaving) state = ready ? "out" : "under";
     if (!value) {
       return <PlaceholderLayer key={id} state={state} onMount={() => reveal(id)} />;

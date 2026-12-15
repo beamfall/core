@@ -1,7 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import beamfallLogo from "@/assets/beamfall-logo.png";
 import type { FieldFilters, Section, SourceItem } from "@/lib/graphql/types";
+import {
+  createBackdropSvgDataUri,
+  createPosterSvgDataUri,
+  createSquareArtSvgDataUri,
+} from "@/storybook/fixtures";
 import { WaveformBars } from "../player/WaveformBars";
 import { FilterBar } from "./FilterBar";
 import { MediaItemCard } from "./MediaItemCard";
@@ -24,7 +28,7 @@ const POSTER_ITEM: SourceItem = {
   durationSeconds: 7860,
   certification: "PG-13",
   audienceScore: 8.4,
-  artwork: { poster: beamfallLogo },
+  artwork: { poster: createPosterSvgDataUri("Orbital Horizon", "2026 · PG-13", "story-poster") },
 };
 
 const WIDE_ITEM: SourceItem = {
@@ -34,7 +38,7 @@ const WIDE_ITEM: SourceItem = {
   title: "Signal Relay",
   year: 2025,
   durationSeconds: 2940,
-  artworkSlots: { thumb: beamfallLogo },
+  artworkSlots: { thumb: createBackdropSvgDataUri("Signal Relay", "2025 · 49m", "story-wide") },
 };
 
 const SQUARE_ITEM: SourceItem = {
@@ -44,7 +48,9 @@ const SQUARE_ITEM: SourceItem = {
   title: "Midnight Telemetry",
   year: 2024,
   byline: ["Clara Vance"],
-  artwork: { poster: beamfallLogo },
+  artwork: {
+    poster: createSquareArtSvgDataUri("Midnight Telemetry", "Clara Vance · 2024", "story-square"),
+  },
 };
 
 const WATCHED_ITEM: SourceItem = {
@@ -55,7 +61,7 @@ const WATCHED_ITEM: SourceItem = {
   year: 2023,
   durationSeconds: 6120,
   engagement: { completed: true },
-  artwork: { poster: beamfallLogo },
+  artwork: { poster: createPosterSvgDataUri("Solaris Drift", "2023 · Watched", "story-watched") },
 };
 
 const PROGRESS_ITEM: SourceItem = {
@@ -66,7 +72,7 @@ const PROGRESS_ITEM: SourceItem = {
   year: 2026,
   durationSeconds: 5400,
   engagement: { positionSeconds: 2700, durationSeconds: 5400 },
-  artwork: { poster: beamfallLogo },
+  artwork: { poster: createPosterSvgDataUri("Deep Field Nine", "2026 · 50%", "story-progress") },
 };
 
 const LOCKED_ITEM: SourceItem = {
@@ -77,7 +83,7 @@ const LOCKED_ITEM: SourceItem = {
   year: 2025,
   certification: "R",
   locked: true,
-  artwork: { poster: beamfallLogo },
+  artwork: { poster: createPosterSvgDataUri("Restricted Archive", "2025 · R", "story-locked") },
 };
 
 const DOMINANT_COLOR_ITEM: SourceItem = {
@@ -88,7 +94,7 @@ const DOMINANT_COLOR_ITEM: SourceItem = {
   year: 2026,
   durationSeconds: 5100,
   artwork: {
-    poster: beamfallLogo,
+    poster: createPosterSvgDataUri("Amber Meridian", "2026 · 1h 25m", "story-dominant-color"),
     dominantColor: "var(--beam-gold-500)",
   },
 };

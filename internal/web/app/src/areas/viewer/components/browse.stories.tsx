@@ -1,11 +1,16 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import beamfallLogo from "@/assets/beamfall-logo.png";
 import { Badge } from "@/components/ui/badge";
 import type { MediaCredit, NavigationManifest, Section, SourceItem } from "@/lib/graphql/types";
 import { LIBRARY_ICON_NAMES } from "@/lib/libraryIcons";
 import type { SessionState } from "@/lib/session";
 import { SessionContext } from "@/lib/sessionContext";
+import {
+  createAvatarSvgDataUri,
+  createBackdropSvgDataUri,
+  createPosterSvgDataUri,
+  createSquareArtSvgDataUri,
+} from "@/storybook/fixtures";
 import type { LibraryItemsLetter, LibraryViewMode } from "../lib/libraryBrowse";
 import type { SpoilerState } from "../lib/spoilerGuard";
 import { audioQueue, type TrackRow } from "../lib/trackList";
@@ -38,6 +43,32 @@ const HERO_SECTION: Section = {
   source: { kind: "recent" },
 };
 
+const HERO_MOVIE_POSTER = createPosterSvgDataUri(
+  "The Meridian Protocol",
+  "2026 · PG-13",
+  "movie-meridian-protocol",
+);
+const HERO_MOVIE_BACKDROP = createBackdropSvgDataUri(
+  "The Meridian Protocol",
+  "Elena Rostova · 2026",
+  "movie-meridian-protocol",
+);
+const HERO_EPISODE_POSTER = createPosterSvgDataUri(
+  "Northern Array",
+  "Series · 2025",
+  "show-northern-array",
+);
+const HERO_EPISODE_BACKDROP = createBackdropSvgDataUri(
+  "Station Four",
+  "Northern Array · S02E04",
+  "ep-signal-04",
+);
+const EPISODE_STILL_ART = createBackdropSvgDataUri(
+  "Station Four",
+  "Season 2 · Episode 4",
+  "ep-signal-04-still",
+);
+
 const HERO_MOVIE: SourceItem = {
   id: "movie-meridian-protocol",
   kind: "media",
@@ -50,8 +81,8 @@ const HERO_MOVIE: SourceItem = {
   summary:
     "When an orbital relay falls silent above the Arctic Circle, a deep-space cartographer races a solar storm to recover the last analog flight log.",
   byline: ["Elena Rostova"],
-  artwork: { poster: beamfallLogo, dominantColor: "var(--beam-gold-500)" },
-  artworkSlots: { backdrop: beamfallLogo, poster: beamfallLogo },
+  artwork: { poster: HERO_MOVIE_POSTER, dominantColor: "var(--beam-gold-500)" },
+  artworkSlots: { backdrop: HERO_MOVIE_BACKDROP, poster: HERO_MOVIE_POSTER },
 };
 
 const HERO_EPISODE: SourceItem = {
@@ -69,10 +100,10 @@ const HERO_EPISODE: SourceItem = {
   container: {
     id: "show-northern-array",
     title: "Northern Array",
-    artwork: { poster: beamfallLogo },
+    artwork: { poster: HERO_EPISODE_POSTER },
   },
-  artwork: { poster: beamfallLogo },
-  artworkSlots: { backdrop: beamfallLogo, poster: beamfallLogo },
+  artwork: { poster: EPISODE_STILL_ART },
+  artworkSlots: { backdrop: HERO_EPISODE_BACKDROP, poster: EPISODE_STILL_ART },
 };
 
 export const HeroBanner: Story = {
@@ -111,7 +142,7 @@ const CATALOG_ITEMS: SourceItem[] = [
     certification: "PG-13",
     audienceScore: 8.5,
     engagement: { positionSeconds: 2900, durationSeconds: 7260 },
-    artwork: { poster: beamfallLogo },
+    artwork: { poster: createPosterSvgDataUri("Solstice Drift", "2026 · PG-13", "cat-1") },
   },
   {
     id: "cat-2",
@@ -122,7 +153,7 @@ const CATALOG_ITEMS: SourceItem[] = [
     certification: "TV-14",
     audienceScore: 9.0,
     engagement: { totalCount: 24, remainingCount: 6 },
-    artwork: { poster: beamfallLogo },
+    artwork: { poster: createPosterSvgDataUri("Northern Array", "Series · TV-14", "cat-2") },
   },
   {
     id: "cat-3",
@@ -131,7 +162,14 @@ const CATALOG_ITEMS: SourceItem[] = [
     title: "Tape Loops for Late Trains",
     year: 2025,
     byline: ["Clara Vance"],
-    artwork: { poster: beamfallLogo, dominantColor: "var(--beam-gold-500)" },
+    artwork: {
+      poster: createSquareArtSvgDataUri(
+        "Tape Loops for Late Trains",
+        "Clara Vance · 2025",
+        "cat-3",
+      ),
+      dominantColor: "var(--beam-gold-500)",
+    },
   },
   {
     id: "cat-4",
@@ -142,7 +180,7 @@ const CATALOG_ITEMS: SourceItem[] = [
     durationSeconds: 6180,
     certification: "R",
     engagement: { completed: true },
-    artwork: { poster: beamfallLogo },
+    artwork: { poster: createPosterSvgDataUri("Glass Harbour", "2023 · R", "cat-4") },
   },
   {
     id: "cat-5",
@@ -185,7 +223,7 @@ const CAST_AND_CREW: MediaCredit[] = [
     archetype: "person",
     relation: "actor",
     attributes: { character: "Cmdr. Tessa Vance", billing: "1" },
-    artworkSlots: { poster: beamfallLogo },
+    artworkSlots: { poster: createAvatarSvgDataUri("Nadia Morales", "person-1") },
   },
   {
     entityID: "person-2",
@@ -194,7 +232,7 @@ const CAST_AND_CREW: MediaCredit[] = [
     archetype: "person",
     relation: "actor",
     attributes: { character: "Dr. Aris Thorne", billing: "2" },
-    artworkSlots: { poster: beamfallLogo },
+    artworkSlots: { poster: createAvatarSvgDataUri("Julian Kestrel", "person-2") },
   },
   {
     entityID: "person-3",
@@ -219,7 +257,7 @@ const CAST_AND_CREW: MediaCredit[] = [
     archetype: "person",
     relation: "director",
     attributes: { department: "Directing", job: "Director" },
-    artworkSlots: { poster: beamfallLogo },
+    artworkSlots: { poster: createAvatarSvgDataUri("Elena Rostova", "person-5") },
   },
   {
     entityID: "person-6",
@@ -247,7 +285,13 @@ export const CastAndCrewRow: Story = {
 const ALBUM_CONTAINER = {
   id: "album-late-trains",
   title: "Tape Loops for Late Trains",
-  artwork: { poster: beamfallLogo },
+  artwork: {
+    poster: createSquareArtSvgDataUri(
+      "Tape Loops for Late Trains",
+      "Clara Vance · 24-bit FLAC",
+      "album-late-trains",
+    ),
+  },
 };
 
 const TRACK_ITEMS: SourceItem[] = [
@@ -461,7 +505,7 @@ export const PosterGlyphGallery: Story = {
           key={sample.label}
           className="flex flex-col items-center gap-2 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
         >
-          <div className="bf-card-media flex aspect-[2/3] w-24 items-center justify-center rounded-[var(--radius-card)] bg-[var(--bg-elevated)]">
+          <div className="bf-poster relative flex aspect-[2/3] w-24 items-center justify-center rounded-[var(--radius-card)] bg-[var(--bg-raised)]">
             <PosterGlyph mediaClass={sample.mediaClass} clip={sample.clip} icon={sample.icon} />
           </div>
           <span className="text-center text-dense text-[var(--text-secondary)]">
@@ -494,8 +538,8 @@ export const NotAvailableAndSpoilerGuard: Story = {
             SpoilerGuard Still, Item Reveal &amp; Container Toggle
           </h2>
           <div className="flex flex-wrap items-center gap-6 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-            <div className="relative aspect-video w-56 overflow-hidden rounded-[var(--radius-card)] bg-[var(--bg-elevated)]">
-              <SpoilerStill itemID="ep-signal-04" art={beamfallLogo} />
+            <div className="relative aspect-video w-56 overflow-hidden rounded-[var(--radius-card)] bg-[var(--bg-raised)]">
+              <SpoilerStill itemID="ep-signal-04" art={EPISODE_STILL_ART} />
             </div>
 
             <div className="flex flex-col gap-3">

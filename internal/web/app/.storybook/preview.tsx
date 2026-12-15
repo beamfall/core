@@ -3,14 +3,28 @@ import "../src/styles/tokens.css";
 import "../src/styles/tokens-preset.css";
 import "../src/styles/theme.css";
 import "../src/styles/global.css";
+import "../src/styles/brand-splash.css";
+import "../src/components/ui/segmented.css";
 import "../src/components/chrome/chrome.css";
+import "../src/components/chrome/skip-link.css";
 import "../src/components/beamfall/workbench/workbench.css";
 import "../src/components/beamfall/profile/profile.css";
+import "../src/areas/viewer/components/listening.css";
+import "../src/areas/viewer/components/library-places.css";
+import "../src/areas/viewer/components/karaoke-library.css";
+import "../src/areas/viewer/components/ThemePreview.css";
 import "../src/areas/viewer/pages/media-detail.css";
 import "../src/areas/viewer/pages/entity-detail.css";
 import "../src/areas/viewer/pages/collection-grid.css";
+import "../src/areas/viewer/pages/library-categories.css";
+import "../src/areas/viewer/pages/image-viewer.css";
+import "../src/areas/viewer/actions/hidden.css";
+import "../src/areas/viewer/live/live-tv.css";
+import "../src/areas/viewer/party/party.css";
 import "../src/areas/viewer/player/player-deferred.css";
 import "../src/areas/viewer/player/mini-player.css";
+import "../src/areas/viewer/player/cast/cast.css";
+import "../src/areas/viewer/remote/remote.css";
 import "../src/areas/console/console.css";
 import "../src/areas/console/AdminSessionBadge.css";
 import "../src/areas/manage/manage.css";
@@ -52,6 +66,17 @@ const SURFACE_VIEWPORTS = {
   },
 } satisfies ViewportMap;
 
+function resolveDocumentRegister(register: RegisterMode): "viewer" | "manage" {
+  switch (register) {
+    case "cinema":
+      return "viewer";
+    case "console":
+      return "manage";
+    default:
+      return register;
+  }
+}
+
 function StorybookShell({
   register,
   theme,
@@ -65,7 +90,7 @@ function StorybookShell({
 }) {
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.register = register;
+    root.dataset.register = resolveDocumentRegister(register);
     root.dataset.theme = theme;
     root.dir = direction;
   }, [register, theme, direction]);
