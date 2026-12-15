@@ -1,3 +1,4 @@
+import { cva } from "class-variance-authority";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import * as React from "react";
 
@@ -48,16 +49,34 @@ function Select({ children, items, onValueChange, ...props }: SelectProps) {
   );
 }
 
+const nativeSelectVariants = cva(
+  "border-input focus-visible:border-ring aria-invalid:border-destructive rounded-md border bg-[var(--control-bg)] text-sm transition-[color,border-color] hover:border-[var(--border-control-hover)] disabled:cursor-not-allowed disabled:opacity-50",
+  {
+    variants: {
+      size: {
+        default: "h-10 px-3",
+        sm: "h-8 px-2",
+      },
+    },
+    defaultVariants: {
+      size: "default",
+    },
+  },
+);
+
 function NativeSelect({
   children,
+  className,
+  size,
   onChange,
   onClick,
   onValueChange,
   value,
   ...props
-}: Omit<React.ComponentProps<"select">, "onChange" | "value"> & {
+}: Omit<React.ComponentProps<"select">, "onChange" | "size" | "value"> & {
   onChange?: React.ChangeEventHandler<HTMLSelectElement>;
   onValueChange?: (value: string) => void;
+  size?: "sm" | "default";
   value: string;
 }) {
   return (
@@ -67,6 +86,7 @@ function NativeSelect({
         render={
           <select
             {...props}
+            className={size ? cn(nativeSelectVariants({ size }), className) : className}
             value={value}
             onClick={(event) => {
               onClick?.(event);
