@@ -1353,19 +1353,16 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
       duration: { configurable: true, value: 300 },
     });
 
-    const backWrap = screen
-      .getByRole("button", { name: "Back 10s" })
-      .closest(".bf-skip-wrap") as HTMLElement;
-    const backPill = backWrap.querySelector(".bf-skip-pill") as HTMLElement;
-    expect(backPill).not.toBeVisible();
+    expect(screen.queryByRole("menu", { name: "Skip back interval" })).toBeNull();
 
     await user.hover(screen.getByRole("button", { name: "Back 10s" }));
+    const backPill = await screen.findByRole("menu", { name: "Skip back interval" });
     expect(backPill).toBeVisible();
     for (const seconds of ["10", "15", "30", "45", "60"]) {
-      expect(within(backPill).getByRole("button", { name: `${seconds}s` })).toBeVisible();
+      expect(within(backPill).getByRole("menuitemradio", { name: `${seconds}s` })).toBeVisible();
     }
 
-    await user.click(within(backPill).getByRole("button", { name: "30s" }));
+    await user.click(within(backPill).getByRole("menuitemradio", { name: "30s" }));
     const backButton = screen.getByRole("button", { name: "Back 30s" });
     expect(backButton.querySelector(".bf-seek-amount")).toHaveTextContent("30");
 
@@ -1380,12 +1377,9 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
 
     // Hovering Skip Forward and picking 45s updates live skip & double-tap gesture.
     await user.hover(screen.getByRole("button", { name: "Forward 10s" }));
-    const forwardWrap = screen
-      .getByRole("button", { name: "Forward 10s" })
-      .closest(".bf-skip-wrap") as HTMLElement;
-    const forwardPill = forwardWrap.querySelector(".bf-skip-pill") as HTMLElement;
+    const forwardPill = await screen.findByRole("menu", { name: "Skip forward interval" });
     expect(forwardPill).toBeVisible();
-    await user.click(within(forwardPill).getByRole("button", { name: "45s" }));
+    await user.click(within(forwardPill).getByRole("menuitemradio", { name: "45s" }));
     expect(
       screen.getByRole("button", { name: "Forward 45s" }).querySelector(".bf-seek-amount"),
     ).toHaveTextContent("45");
@@ -1434,14 +1428,16 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
 
     // ArrowUp enters the interval pill and Enter applies the choice and returns focus.
     await user.keyboard("{ArrowUp}");
-    const forwardPill = forward
-      .closest(".bf-skip-wrap")
-      ?.querySelector(".bf-skip-pill") as HTMLElement;
-    expect(within(forwardPill).getByRole("button", { name: "10s" })).toHaveFocus();
+    const forwardPill = await screen.findByRole("menu", { name: "Skip forward interval" });
+    await waitFor(() => {
+      expect(within(forwardPill).getByRole("menuitemradio", { name: "10s" })).toHaveFocus();
+    });
     await user.keyboard("{ArrowUp}");
-    expect(within(forwardPill).getByRole("button", { name: "15s" })).toHaveFocus();
+    expect(within(forwardPill).getByRole("menuitemradio", { name: "15s" })).toHaveFocus();
     await user.keyboard("{Enter}");
-    expect(screen.getByRole("button", { name: "Forward 15s" })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Forward 15s" })).toHaveFocus();
+    });
   });
 
   it("wires Previous and Next transport buttons to chapter navigation for standalone movies with chapters", () => {

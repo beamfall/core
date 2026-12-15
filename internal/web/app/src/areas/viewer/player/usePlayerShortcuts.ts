@@ -51,13 +51,13 @@ export interface PlayerShortcutHandlers {
 }
 
 const INTERACTIVE =
-  'button, a, input, select, textarea, menu, dialog, [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="slider"], [contenteditable]:not([contenteditable="false"])';
+  'button, a, input, select, textarea, menu, dialog, [role="menu"]:not([data-hover-only]), [role="listbox"], [role="dialog"], [role="alertdialog"], [role="slider"], [contenteditable]:not([contenteditable="false"])';
 
 const NON_SLIDER_INTERACTIVE =
-  'button, a, select, textarea, menu, dialog, [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="button"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [contenteditable]:not([contenteditable="false"])';
+  'button, a, select, textarea, menu, dialog, [role="menu"]:not([data-hover-only]), [role="listbox"], [role="dialog"], [role="alertdialog"], [role="button"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [contenteditable]:not([contenteditable="false"])';
 
 const OPEN_PLAYER_OVERLAY =
-  'dialog[open]:not([hidden]), [role="dialog"]:not([hidden]):not([aria-hidden="true"]), [role="alertdialog"][aria-modal="true"]:not([hidden]):not([aria-hidden="true"]), [role="menu"]:not([hidden]):not([aria-hidden="true"]), [role="listbox"]:not([hidden]):not([aria-hidden="true"])';
+  'dialog[open]:not([hidden]), [role="dialog"]:not([hidden]):not([aria-hidden="true"]), [role="alertdialog"][aria-modal="true"]:not([hidden]):not([aria-hidden="true"]), [role="menu"]:not([hidden]):not([aria-hidden="true"]):not([data-hover-only]), [role="listbox"]:not([hidden]):not([aria-hidden="true"])';
 
 /** True when a player dialog, modal, or menu is open in the document. */
 export function hasOpenPlayerOverlay(): boolean {

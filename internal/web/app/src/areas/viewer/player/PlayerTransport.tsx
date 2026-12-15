@@ -42,7 +42,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { DirectionProvider, Slider } from "@/components/ui/astryx-primitives";
+import { DirectionProvider, Menu, Slider } from "@/components/ui/astryx-primitives";
 import { NativeSelect } from "@/components/ui/select";
 import { getExpectedProfile } from "@/lib/api";
 import type { MetadataAttribution } from "@/lib/graphql";
@@ -414,25 +414,13 @@ export function PlayerTransport({
     : localSkipForward
       ? Number(localSkipForward)
       : skipForward;
-  const [openSkipMenu, setOpenSkipMenu] = useState<SkipDirection | null>(null);
+  const [openSkipMenu, setOpenSkipMenu] = useState<{
+    direction: SkipDirection;
+    hoverOnly: boolean;
+  } | null>(null);
   const skipTouchRef = useRef(false);
-  const skipBackButtonRef = useRef<HTMLButtonElement | null>(null);
-  const skipForwardButtonRef = useRef<HTMLButtonElement | null>(null);
-  const skipBackPillRef = useRef<HTMLDivElement | null>(null);
-  const skipForwardPillRef = useRef<HTMLDivElement | null>(null);
-  const pendingSkipPillFocusRef = useRef<SkipDirection | null>(null);
-  useEffect(() => {
-    const dir = pendingSkipPillFocusRef.current;
-    if (!dir || openSkipMenu !== dir) return;
-    pendingSkipPillFocusRef.current = null;
-    const pill = dir === "back" ? skipBackPillRef.current : skipForwardPillRef.current;
-    const target =
-      pill?.querySelector<HTMLButtonElement>(".bf-skip-pill-option.is-active") ??
-      pill?.querySelector<HTMLButtonElement>(".bf-skip-pill-option");
-    target?.focus();
-  }, [openSkipMenu]);
   const selectSkipInterval = useCallback(
-    (direction: SkipDirection, interval: SkipInterval, returnFocus = false) => {
+    (direction: SkipDirection, interval: SkipInterval) => {
       saveStoredSkipInterval(effectiveProfileID, direction, interval);
       if (direction === "back") {
         if (onSkipBackChange) onSkipBackChange(interval);
@@ -442,10 +430,6 @@ export function PlayerTransport({
         else setLocalSkipForward(interval);
       }
       setOpenSkipMenu(null);
-      if (returnFocus) {
-        const buttonRef = direction === "back" ? skipBackButtonRef : skipForwardButtonRef;
-        buttonRef.current?.focus();
-      }
     },
     [effectiveProfileID, onSkipBackChange, onSkipForwardChange],
   );
@@ -453,126 +437,100 @@ export function PlayerTransport({
     const isBack = direction === "back";
     const seconds = isBack ? activeSkipBack : activeSkipForward;
     const label = isBack ? skipBackLabel : skipForwardLabel;
-    const buttonRef = isBack ? skipBackButtonRef : skipForwardButtonRef;
-    const pillRef = isBack ? skipBackPillRef : skipForwardPillRef;
     const Icon = isBack ? RotateCcw : RotateCw;
-    const isOpen = openSkipMenu === direction;
+    const isOpen = openSkipMenu?.direction === direction;
+    const isHoverOnly = isOpen && openSkipMenu.hoverOnly;
     return (
       <div
         className="bf-skip-wrap"
         onPointerDown={(e) => {
           skipTouchRef.current = e.pointerType === "touch";
         }}
-        onMouseEnter={() => {
-          if (skipTouchRef.current) return;
-          setOpenSkipMenu(direction);
-        }}
-        onMouseLeave={() => setOpenSkipMenu((prev) => (prev === direction ? null : prev))}
-        onFocus={() => {
-          if (!skipTouchRef.current) setOpenSkipMenu(direction);
-        }}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget)) {
-            skipTouchRef.current = false;
-            setOpenSkipMenu((prev) => (prev === direction ? null : prev));
-          }
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && isOpen) {
-            e.preventDefault();
-            e.stopPropagation();
-            setOpenSkipMenu(null);
-            buttonRef.current?.focus();
-            return;
-          }
-          const options = Array.from(
-            pillRef.current?.querySelectorAll<HTMLButtonElement>(".bf-skip-pill-option") ?? [],
-          );
-          if (options.length === 0) return;
-          const activeEl = document.activeElement;
-          const currentIndex = options.indexOf(activeEl as HTMLButtonElement);
-          if (e.key === "ArrowUp") {
-            e.preventDefault();
-            e.stopPropagation();
-            if (currentIndex === -1) {
-              const activeOptionIndex = Math.max(
-                0,
-                options.findIndex((opt) => opt.classList.contains("is-active")),
-              );
-              if (isOpen) {
-                options[activeOptionIndex]?.focus();
-              } else {
-                pendingSkipPillFocusRef.current = direction;
-                setOpenSkipMenu(direction);
-              }
-            } else {
-              options[Math.min(options.length - 1, currentIndex + 1)]?.focus();
-            }
-          } else if (e.key === "ArrowDown" && currentIndex >= 0) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (currentIndex === 0) {
-              buttonRef.current?.focus();
-            } else {
-              options[currentIndex - 1]?.focus();
-            }
-          } else if (e.key === "Home" && currentIndex >= 0) {
-            e.preventDefault();
-            e.stopPropagation();
-            options[0]?.focus();
-          } else if (e.key === "End" && currentIndex >= 0) {
-            e.preventDefault();
-            e.stopPropagation();
-            options[options.length - 1]?.focus();
-          }
+        onPointerMove={(e) => {
+          if (e.pointerType !== "touch") skipTouchRef.current = false;
         }}
       >
-        <button
-          ref={buttonRef}
-          type="button"
-          onClick={() => seekBy(isBack ? -seconds : seconds)}
-          onMouseEnter={() => {
-            if (!skipTouchRef.current) setOpenSkipMenu(direction);
-          }}
-          aria-label={label}
-          className="bf-control is-icon is-seek"
-        >
-          <Icon aria-hidden="true" />
-          <span aria-hidden="true" className="bf-seek-amount">
-            {seconds}
-          </span>
-          <span className="sr-only">{label}</span>
-        </button>
-        <div
-          ref={pillRef}
-          role="group"
-          aria-label={t(isBack ? "skipBackIntervalSelect" : "skipForwardIntervalSelect")}
-          hidden={!isOpen}
-          className={`bf-skip-pill${isOpen ? " is-open" : ""}`}
-        >
-          {SKIP_INTERVALS.map((interval) => {
-            const active = seconds === Number(interval);
-            return (
-              <button
-                key={interval}
-                type="button"
-                tabIndex={-1}
-                aria-pressed={active}
-                aria-label={t("secondsShort", { seconds: interval })}
-                onClick={() =>
-                  selectSkipInterval(
-                    direction,
-                    interval,
-                    Boolean(pillRef.current?.contains(document.activeElement)),
-                  )
-                }
-                className={`bf-skip-pill-option${active ? " is-active" : ""}`}
-              >
-                {interval}
-              </button>
+        <Menu.Root
+          modal={false}
+          open={isOpen}
+          onOpenChange={(nextOpen, eventDetails) => {
+            if (eventDetails.reason === "trigger-press") {
+              eventDetails.cancel();
+              return;
+            }
+            if (nextOpen && skipTouchRef.current) {
+              eventDetails.cancel();
+              return;
+            }
+            setOpenSkipMenu((prev) =>
+              nextOpen
+                ? { direction, hoverOnly: eventDetails.reason === "trigger-hover" }
+                : prev?.direction === direction
+                  ? null
+                  : prev,
             );
-          })}
-        </div>
+          }}
+        >
+          <Menu.Trigger
+            openOnHover
+            delay={100}
+            closeDelay={80}
+            onClick={() => seekBy(isBack ? -seconds : seconds)}
+            aria-label={label}
+            className="bf-control is-icon is-seek"
+          >
+            <Icon aria-hidden="true" />
+            <span aria-hidden="true" className="bf-seek-amount">
+              {seconds}
+            </span>
+            <span className="sr-only">{label}</span>
+          </Menu.Trigger>
+          <Menu.Portal container={layerRef}>
+            <Menu.Positioner
+              side="top"
+              align="center"
+              sideOffset={8}
+              className="bf-menu-positioner bf-skip-positioner"
+            >
+              <Menu.Popup
+                className="bf-skip-pill"
+                aria-label={t(isBack ? "skipBackIntervalSelect" : "skipForwardIntervalSelect")}
+                aria-labelledby={undefined}
+                data-hover-only={isHoverOnly ? "" : undefined}
+              >
+                <Menu.RadioGroup
+                  className="bf-skip-pill-group"
+                  value={String(seconds)}
+                  onFocus={() =>
+                    setOpenSkipMenu((prev) =>
+                      prev?.direction === direction && prev.hoverOnly
+                        ? { direction, hoverOnly: false }
+                        : prev,
+                    )
+                  }
+                  onValueChange={(next: string) => {
+                    selectSkipInterval(direction, next as SkipInterval);
+                  }}
+                >
+                  {[...SKIP_INTERVALS].reverse().map((interval) => {
+                    const active = seconds === Number(interval);
+                    return (
+                      <Menu.RadioItem
+                        key={interval}
+                        value={interval}
+                        closeOnClick
+                        aria-label={t("secondsShort", { seconds: interval })}
+                        className={`bf-skip-pill-option${active ? " is-active" : ""}`}
+                      >
+                        {interval}
+                      </Menu.RadioItem>
+                    );
+                  })}
+                </Menu.RadioGroup>
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
       </div>
     );
   };
