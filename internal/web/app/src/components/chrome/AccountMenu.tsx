@@ -1,4 +1,5 @@
 import {
+  BookmarkPlus,
   CalendarDays,
   Cast,
   CircleHelp,
@@ -18,6 +19,7 @@ import { SignOutButton } from "@/areas/enroll";
 import { ProfileAvatar } from "@/components/beamfall/profile";
 import { ServerActivity } from "@/components/beamfall/ServerActivity";
 import { useT } from "@/lib/i18n";
+import { useLibraryRequestsStatus } from "@/lib/libraryRequests";
 import { useSession } from "@/lib/session";
 
 // The avatar button and its account menu (CORE-1131): the profile, My Data,
@@ -29,6 +31,7 @@ export function AccountMenu({ showActivity = false }: { showActivity?: boolean }
   const t = useT();
   const location = useLocation();
   const { profiles, session, isManager } = useSession();
+  const requestsStatus = useLibraryRequestsStatus();
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const signOutHintId = useId();
@@ -126,6 +129,12 @@ export function AccountMenu({ showActivity = false }: { showActivity?: boolean }
               <CalendarDays aria-hidden />
               {t("calendarTitle")}
             </Link>
+            {requestsStatus.enabled && (
+              <Link to="/requests" className="bf-account-item" aria-current={current("/requests")}>
+                <BookmarkPlus aria-hidden />
+                {t("requestsTitle")}
+              </Link>
+            )}
             <Link to="/remote" className="bf-account-item" aria-current={current("/remote")}>
               <Cast aria-hidden />
               {t("remoteTitle")}

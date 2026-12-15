@@ -36,6 +36,12 @@ var adminAuditedRoutes = map[string]bool{
 	// Console pre-warm policy.
 	"GET /api/console/prewarm-config": true,
 	"PUT /api/console/prewarm-config": true,
+	// Console library requests & request bridge.
+	"GET /api/console/request-bridge":                true,
+	"PUT /api/console/request-bridge":                true,
+	"POST /api/console/request-bridge/test":          true,
+	"POST /api/console/request-bridge/sync":          true,
+	"POST /api/console/library-requests/{id}/status": true,
 	// Manager data exports and library writes.
 	"GET " + subscriptionExportPath:       true,
 	"POST " + artworkUploadPattern:        true,

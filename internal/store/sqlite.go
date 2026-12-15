@@ -348,6 +348,9 @@ func (s *Store) migrateAndSeed(ctx context.Context, opts Options, logger *slog.L
 	if catalogApplied+eventsApplied > 0 {
 		logger.InfoContext(ctx, "applied migrations", "catalog", catalogApplied, "events", eventsApplied)
 	}
+	if err := s.ensureLibraryRequestSchema(ctx); err != nil {
+		return err
+	}
 	if profile := opts.resolvedSeedProfile(); profile != "" {
 		if err := s.seedData(ctx, profile); err != nil {
 			return err

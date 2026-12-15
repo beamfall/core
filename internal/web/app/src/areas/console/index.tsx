@@ -1,5 +1,6 @@
 import {
   Activity,
+  BookmarkPlus,
   Boxes,
   Cable,
   Clock,
@@ -69,6 +70,7 @@ import { Health } from "./sections/Health";
 import { ItemReports } from "./sections/ItemReports";
 import { JellyfinCompat } from "./sections/JellyfinCompat";
 import { Libraries } from "./sections/Libraries";
+import { LibraryRequests } from "./sections/LibraryRequests";
 import { UpdateAwareness } from "./sections/Operations";
 import { OperationsControls } from "./sections/OperationsControls";
 import { PlaybackStalls } from "./sections/PlaybackStalls";
@@ -451,6 +453,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         icon: Cable,
         element: <JellyfinCompat />,
         placement: "Access/Jellyfin Compatibility",
+      },
+      {
+        path: "requests",
+        label: "navLibraryRequests",
+        icon: BookmarkPlus,
+        element: <LibraryRequests />,
+        placement: "Access/Library Requests",
       },
     ],
   },

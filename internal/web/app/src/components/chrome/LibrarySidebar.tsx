@@ -1,4 +1,5 @@
 import {
+  BookmarkPlus,
   CalendarDays,
   ChevronDown,
   ChevronRight,
@@ -34,6 +35,7 @@ import type { LibrarySummary, NavigationNode, PluginSurfaceDescriptor } from "@/
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { libraryIcon } from "@/lib/libraryIcons";
 import { pivotOfPath, rememberedLibraryPath } from "@/lib/libraryPivot";
+import { useLibraryRequestsStatus } from "@/lib/libraryRequests";
 import { nodePath } from "@/lib/nodePath";
 import type { StringKey } from "@/strings";
 import {
@@ -144,6 +146,7 @@ export function LibrarySidebar({
   const displayLocale = useDisplayLocale();
   const { mode: lensMode, activeLens, setMode: setLensMode, matchesLibrary } = useExperienceLens();
   const modeLabel = useExperienceModeLabel();
+  const requestsStatus = useLibraryRequestsStatus();
   const accents = new Map(libraries.map((library) => [library.id, library.accent]));
   const icons = new Map(libraries.map((library) => [library.id, libraryIcon(library.icon)]));
   const rendered = navigation.filter((node) => node.view === "layout");
@@ -546,8 +549,35 @@ export function LibrarySidebar({
                   },
                   false,
                 )
-              : personal.pinned.length > 0 && (
-                  <ul className="bf-side-list">{personal.pinned.map(personalItem)}</ul>
+              : (personal.pinned.length > 0 || requestsStatus.enabled) && (
+                  <ul className="bf-side-list">
+                    {personal.pinned.map(personalItem)}
+                    {requestsStatus.enabled && (
+                      <li key="requests">
+                        <Link
+                          to="/requests"
+                          aria-current={
+                            pathname === "/requests" || pathname.startsWith("/requests/")
+                              ? "page"
+                              : undefined
+                          }
+                          className={
+                            "bf-side-link" +
+                            (pathname === "/requests" || pathname.startsWith("/requests/")
+                              ? " is-active"
+                              : "")
+                          }
+                          title={collapsed && !drawer ? t("requestsTitle") : undefined}
+                          onClick={onNavigate}
+                        >
+                          <span aria-hidden className="bf-side-glyph">
+                            <BookmarkPlus className="size-[18px]" />
+                          </span>
+                          <span className="bf-side-label">{t("requestsTitle")}</span>
+                        </Link>
+                      </li>
+                    )}
+                  </ul>
                 )}
             {saveError("personal")}
           </div>

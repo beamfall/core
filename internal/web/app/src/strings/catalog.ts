@@ -59,6 +59,7 @@ import { recoveryStateStrings } from "./recovery-states";
 import { remoteAccessStrings } from "./remote-access";
 import { remoteAccessMappingStrings } from "./remote-access-mapping";
 import { remoteControlStrings } from "./remote-control";
+import { requestsStrings } from "./requests";
 import { restrictionsSetupStrings } from "./restrictions-setup";
 import { serverBuildStrings } from "./server-build";
 import { serverLogStrings } from "./server-logs";
@@ -186,6 +187,7 @@ export const en = {
   ...themeStudioKnobStrings.en,
   ...partyStrings.en,
   ...radioStrings.en,
+  ...requestsStrings.en,
 } as const;
 
 export const fr = {
@@ -282,6 +284,7 @@ export const fr = {
   ...themeStudioKnobStrings.fr,
   ...partyStrings.fr,
   ...radioStrings.fr,
+  ...requestsStrings.fr,
 } as const;
 
 export const de = {
@@ -378,6 +381,7 @@ export const de = {
   ...themeStudioKnobStrings.de,
   ...partyStrings.de,
   ...radioStrings.de,
+  ...requestsStrings.de,
 } as const;
 
 export const es = {
@@ -474,6 +478,7 @@ export const es = {
   ...themeStudioKnobStrings.es,
   ...partyStrings.es,
   ...radioStrings.es,
+  ...requestsStrings.es,
 } as const;
 
 export const pt = {
@@ -570,4 +575,5 @@ export const pt = {
   ...themeStudioKnobStrings.pt,
   ...partyStrings.pt,
   ...radioStrings.pt,
+  ...requestsStrings.pt,
 } as const;

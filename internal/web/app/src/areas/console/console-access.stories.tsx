@@ -17,6 +17,7 @@ import { ApiCredentials } from "./sections/ApiCredentials";
 import { DevicePlayerBinding, devicePlayerBoundText } from "./sections/DevicePlayerBinding";
 import { DeviceUploadGrants } from "./sections/DeviceUploadGrants";
 import { JellyfinCompat } from "./sections/JellyfinCompat";
+import { LibraryRequests } from "./sections/LibraryRequests";
 import { ProfilesAccess } from "./sections/ProfilesAccess";
 import { useBitratePresets } from "./sections/RemoteAccessBitrate";
 import { SignInSecurity } from "./sections/SignInSecurity";
@@ -31,7 +32,59 @@ const meta: Meta = {
   tags: ["autodocs"],
   parameters: {
     register: "console",
-    mockHandlers: CONSOLE_OPS_MOCK_HANDLERS,
+    mockHandlers: {
+      ...CONSOLE_OPS_MOCK_HANDLERS,
+      "/api/console/request-bridge": ({ method }: { method: string }) => {
+        if (method === "GET") {
+          return {
+            config: {
+              enabled: true,
+              mode: "seerr",
+              seerrURL: "https://seerr.example.com",
+              hasAPIKey: true,
+              maskedAPIKey: "••••4821",
+              autoApprove: false,
+            },
+            requests: [
+              {
+                id: "libreq-1",
+                profileID: "profile-alex",
+                profileName: "Alex",
+                mediaType: "movie",
+                externalID: "603",
+                title: "The Matrix",
+                year: 1999,
+                posterURL: "",
+                overview: "",
+                seasons: [],
+                status: "pending",
+                inLibrary: false,
+                createdAt: "2026-12-15T10:00:00Z",
+                updatedAt: "2026-12-15T10:00:00Z",
+              },
+              {
+                id: "libreq-2",
+                profileID: "profile-sam",
+                profileName: "Sam",
+                mediaType: "tv",
+                externalID: "95396",
+                title: "Severance",
+                year: 2022,
+                posterURL: "",
+                overview: "",
+                seasons: [1, 2],
+                status: "available",
+                inLibrary: true,
+                localEntityID: "show-severance",
+                createdAt: "2026-12-14T16:30:00Z",
+                updatedAt: "2026-12-15T08:00:00Z",
+              },
+            ],
+          };
+        }
+        return undefined;
+      },
+    },
   },
 };
 
@@ -112,6 +165,14 @@ export const JellyfinCompatibility: Story = {
   render: () => (
     <ConsoleStoryFrame>
       <JellyfinCompat />
+    </ConsoleStoryFrame>
+  ),
+};
+
+export const LibraryRequestsAdministration: Story = {
+  render: () => (
+    <ConsoleStoryFrame>
+      <LibraryRequests />
     </ConsoleStoryFrame>
   ),
 };

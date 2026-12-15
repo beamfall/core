@@ -1,8 +1,10 @@
+import { consoleRequestBridgeStrings } from "./console-request-bridge";
 import { jellyfinCompatStrings } from "./jellyfin-compat";
 
 export const consoleAccessStrings = {
   en: {
     ...jellyfinCompatStrings.en,
+    ...consoleRequestBridgeStrings.en,
     consoleHeading: "Console",
     consoleOverviewHeading: "Overview",
     consoleOverviewLead: "Server status, attention queue, and first-run progress.",
@@ -56,6 +58,7 @@ export const consoleAccessStrings = {
   },
   fr: {
     ...jellyfinCompatStrings.fr,
+    ...consoleRequestBridgeStrings.fr,
     consoleHeading: "Console",
     consoleOverviewHeading: "Vue d’ensemble",
     consoleOverviewLead:
@@ -111,6 +114,7 @@ export const consoleAccessStrings = {
   },
   de: {
     ...jellyfinCompatStrings.de,
+    ...consoleRequestBridgeStrings.de,
     consoleHeading: "Konsole",
     consoleOverviewHeading: "Übersicht",
     consoleOverviewLead: "Serverstatus, Aufgabenliste und Fortschritt der Ersteinrichtung.",
@@ -164,6 +168,7 @@ export const consoleAccessStrings = {
   },
   es: {
     ...jellyfinCompatStrings.es,
+    ...consoleRequestBridgeStrings.es,
     consoleHeading: "Consola",
     consoleOverviewHeading: "Resumen",
     consoleOverviewLead:
@@ -218,6 +223,7 @@ export const consoleAccessStrings = {
   },
   pt: {
     ...jellyfinCompatStrings.pt,
+    ...consoleRequestBridgeStrings.pt,
     consoleHeading: "Console",
     consoleOverviewHeading: "Visão geral",
     consoleOverviewLead:

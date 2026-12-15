@@ -115,6 +115,9 @@ vi.mock("./sections/Retention", () => ({
 vi.mock("./sections/JellyfinCompat", () => ({
   JellyfinCompat: () => <div>jellyfin-compat-panel</div>,
 }));
+vi.mock("./sections/LibraryRequests", () => ({
+  LibraryRequests: () => <div>library-requests-panel</div>,
+}));
 vi.mock("../manage/pages/BackupExportPage", () => ({
   BackupExportPage: () => <div>backup-export-panel</div>,
 }));
@@ -240,6 +243,17 @@ describe("ConsoleArea App Store host firewall", () => {
     renderConsole("/console/jellyfin-compat");
     expect(await screen.findByText("jellyfin-compat-panel")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Jellyfin compatibility" })).toBeInTheDocument();
+  });
+
+  it("hides Library Requests bridge settings from App Store hosts (ADR-0256)", async () => {
+    setHost("ipad-manager-app-store");
+
+    const { container } = renderConsole("/console/requests");
+
+    await screen.findByRole("heading", { name: "Common tasks" });
+    expect(screen.queryByText("library-requests-panel")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Library Requests" })).toBeNull();
+    expect(container.textContent).not.toMatch(/Seerr|Overseerr|Jellyseerr/i);
   });
 
   it("does not render the capabilities route for iPad App Store hosts", async () => {

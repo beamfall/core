@@ -288,6 +288,31 @@ export const SETTINGS_INDEX: SettingsPage[] = [
   },
   {
     area: "console",
+    path: "requests",
+    page: "navLibraryRequests",
+    settings: [
+      {
+        id: "console.requests.mode",
+        label: "requestBridgeModeLabel",
+      },
+      {
+        id: "console.requests.seerrUrl",
+        label: "requestBridgeSeerrURLLabel",
+        help: "requestBridgeSeerrURLHelp",
+      },
+      {
+        id: "console.requests.apiKey",
+        label: "requestBridgeAPIKeyLabel",
+      },
+      {
+        id: "console.requests.autoApprove",
+        label: "requestBridgeAutoApproveLabel",
+        help: "requestBridgeAutoApproveHelp",
+      },
+    ],
+  },
+  {
+    area: "console",
     path: "retention",
     page: "navLeavingSoonRules",
     settings: [
@@ -579,6 +604,8 @@ export const APP_STORE_FIREWALL_PATHS = new Set([
   // Registries, sideloads and third-party installs (CORE-3966); the build
   // admits only the official allowlist.
   "plugin-store",
+  // Seerr / request-bridge configuration stays strictly outside App Store binaries (ADR-0256).
+  "requests",
 ]);
 
 export type SearchablePage = {
@@ -614,6 +641,7 @@ export const MENU_PAGES: SearchablePage[] = [
       ["api", "navApiKeys"],
       ["webhooks", "webhooksHeading"],
       ["jellyfin-compat", "navJellyfinCompat"],
+      ["requests", "navLibraryRequests"],
       ["backups", "backupHeading"],
       ["retention", "navLeavingSoonRules"],
       ["identification", "navOptionalFeatures"],

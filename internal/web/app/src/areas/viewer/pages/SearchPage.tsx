@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import {
@@ -37,6 +37,7 @@ import type {
   SemanticCapabilityInfo,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useI18n } from "@/lib/i18n";
+import { useLibraryRequestsStatus } from "@/lib/libraryRequests";
 import type { StringKey } from "@/strings";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { PluginSurfaceRenderer } from "../components/PluginSurfaceRenderer";
@@ -88,6 +89,7 @@ export function SearchPage() {
   const [searchSurfaces, setSearchSurfaces] = useState<PluginSurfaceDescriptor[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const live = useLiveSearch(query, mode, libraryIDFilter);
+  const requestsStatus = useLibraryRequestsStatus();
   useSearchShortcut(inputRef);
 
   // Probe availability once. Either probe failing simply leaves that mode out of
@@ -242,9 +244,23 @@ export function SearchPage() {
             title={t("searchNoResultsFor", { query: live.resultTerm })}
             lead={t("searchNoResultsLead")}
             action={
-              <Button type="button" variant="outline" onClick={clear}>
-                {t("searchClear")}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="outline" onClick={clear}>
+                  {t("searchClear")}
+                </Button>
+                {requestsStatus.enabled && (
+                  <Link
+                    to={
+                      requestsStatus.searchSupported && live.resultTerm.trim()
+                        ? `/requests?q=${encodeURIComponent(live.resultTerm.trim())}`
+                        : "/requests"
+                    }
+                    className="text-sm font-medium text-[var(--text-primary)] underline underline-offset-2"
+                  >
+                    {t("requestsSearchFallbackPrompt")}
+                  </Link>
+                )}
+              </div>
             }
           />
         )}
@@ -333,6 +349,20 @@ export function SearchPage() {
               showWorkflowLink
             />
           ))}
+        {requestsStatus.enabled && live.term.trim().length >= 2 && !noResults && answered && (
+          <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-4 py-3 text-sm">
+            <Link
+              to={
+                requestsStatus.searchSupported
+                  ? `/requests?q=${encodeURIComponent(live.term.trim())}`
+                  : "/requests"
+              }
+              className="font-medium text-[var(--text-primary)] underline underline-offset-2"
+            >
+              {t("requestsSearchFallbackPrompt")}
+            </Link>
+          </div>
+        )}
       </PageContainer>
     </AppShell>
   );
