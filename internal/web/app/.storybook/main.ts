@@ -44,6 +44,8 @@ const config: StorybookConfig = {
         ["Viewer Elements"],
         "Viewer",
         ["Browse & Discovery", "Player & Audio"],
+        "Features",
+        ["Karaoke", "Watch Party & Party Stage", "Live TV", "Remote, Cast & Slideshow"],
         "Plugins",
         ["Plugin Surfaces"],
         "Console",

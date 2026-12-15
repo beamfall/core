@@ -1,4 +1,6 @@
+import type { LiveSchedule, LiveSource, ScheduleSlot } from "@/lib/graphql/live";
 import type { FixMatchCurrentInfo, FixMatchSourceInfo } from "@/lib/graphql/manage";
+import type { PartySession, PartyStage } from "@/lib/graphql/party";
 import type {
   BackupHistoryEntry,
   BackupKeyStatusInfo,
@@ -19,7 +21,9 @@ import type {
   MediaFileDetail,
   MySessionInfo,
   NavigationManifest,
+  PlaybackAdjustmentRanges,
   PlaybackMarker,
+  PlayerDisplayInfo,
   PluginActivationInfo,
   PluginCatalogResultInfo,
   PluginDiagnosticsInfo,
@@ -1945,3 +1949,821 @@ export const STORY_CLIENT_PREFS: ClientPref[] = [
   { key: "hide_watched", value: "off" },
   { key: "recommend.opt-in", value: "on" },
 ];
+
+// ---------------------------------------------------------------------------
+// Wave 10: Inline SVG Photo Artwork & Feature Fixtures
+// (Karaoke, Watch Party & Party Stage, Live TV, Remote/Cast & Slideshow)
+// ---------------------------------------------------------------------------
+
+/** Crisp landscape or portrait photographic study SVG data URI for Slideshow & Ambient Remote. */
+export function createPhotoSvgDataUri(
+  title: string,
+  location: string,
+  orientation: "landscape" | "portrait",
+  seed = title,
+): string {
+  const h = hashSeed(`photo:${orientation}:${seed}`);
+  const p = ART_PALETTES[h % ART_PALETTES.length];
+  const width = orientation === "landscape" ? 1280 : 853;
+  const height = orientation === "landscape" ? 853 : 1280;
+  const horizonY = orientation === "landscape" ? 520 + (h % 60) : 760 + (h % 80);
+  const sunX = orientation === "landscape" ? 260 + (h % 720) : 220 + (h % 410);
+  const sunY = orientation === "landscape" ? 190 + ((h >> 3) % 120) : 260 + ((h >> 3) % 160);
+  const ridgeMid = Math.round(width * 0.45);
+  const ridgePeak = horizonY - (orientation === "landscape" ? 140 : 190);
+  const ridgeRight = horizonY - (orientation === "landscape" ? 70 : 110);
+
+  return encodeSvgDataUri(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+      `<defs>` +
+      `<linearGradient id="sky" x1="0" y1="0" x2="0.2" y2="1">` +
+      `<stop offset="0%" stop-color="${p.bgStart}"/>` +
+      `<stop offset="65%" stop-color="${p.bgEnd}"/>` +
+      `<stop offset="100%" stop-color="${p.accentSoft}" stop-opacity="0.45"/>` +
+      `</linearGradient>` +
+      `<radialGradient id="glow" cx="50%" cy="50%" r="50%">` +
+      `<stop offset="0%" stop-color="${p.accent}" stop-opacity="0.72"/>` +
+      `<stop offset="100%" stop-color="${p.accent}" stop-opacity="0"/>` +
+      `</radialGradient>` +
+      `</defs>` +
+      `<rect width="${width}" height="${height}" fill="url(#sky)"/>` +
+      `<circle cx="${sunX}" cy="${sunY}" r="${orientation === "landscape" ? 210 : 180}" fill="url(#glow)"/>` +
+      `<circle cx="${sunX}" cy="${sunY}" r="${orientation === "landscape" ? 42 : 36}" fill="${p.ink}" fill-opacity="0.88"/>` +
+      `<path d="M0 ${horizonY + 24} L${Math.round(width * 0.24)} ${horizonY - 82} L${ridgeMid} ${ridgePeak} L${Math.round(width * 0.72)} ${ridgeRight} L${width} ${horizonY - 40} L${width} ${height} L0 ${height} Z" fill="${p.bgStart}" fill-opacity="0.78"/>` +
+      `<path d="M0 ${horizonY + 60} Q${Math.round(width * 0.35)} ${horizonY + 12} ${Math.round(width * 0.68)} ${horizonY + 54} T${width} ${horizonY + 30} L${width} ${height} L0 ${height} Z" fill="${p.bgEnd}" fill-opacity="0.86"/>` +
+      `<line x1="0" y1="${horizonY + 86}" x2="${width}" y2="${horizonY + 86}" stroke="${p.accent}" stroke-opacity="0.22" stroke-width="2"/>` +
+      `<text x="48" y="${height - 88}" font-family="system-ui, -apple-system, sans-serif" font-size="${orientation === "landscape" ? 34 : 30}" font-weight="600" fill="${p.ink}">${escapeXml(title)}</text>` +
+      `<text x="48" y="${height - 48}" font-family="system-ui, -apple-system, sans-serif" font-size="18" font-weight="500" letter-spacing="0.8" fill="${p.mutedInk}">${escapeXml(location.toUpperCase())}</text>` +
+      `</svg>`,
+  );
+}
+
+export const STORY_KARAOKE_RANGES: PlaybackAdjustmentRanges = {
+  pitchShiftSemitonesMin: -6,
+  pitchShiftSemitonesMax: 6,
+  tempoMin: 0.75,
+  tempoMax: 1.25,
+};
+
+function makeKaraokeSong(input: {
+  id: string;
+  title: string;
+  artist: string;
+  durationSeconds: number;
+  formatTag: string;
+  locked?: boolean;
+}): SourceItem {
+  const artwork = createSquareArtSvgDataUri(
+    input.title,
+    `${input.artist} · ${input.formatTag}`,
+    input.id,
+  );
+  return {
+    id: input.id,
+    kind: "media",
+    mediaClass: "audio",
+    libraryID: "lib-karaoke",
+    title: input.title,
+    subtitle: { en: input.artist },
+    durationSeconds: input.durationSeconds,
+    locked: input.locked,
+    artwork: { poster: artwork, dominantColor: "var(--accent-primary)" },
+    artworkSlots: { poster: artwork },
+  };
+}
+
+export const STORY_KARAOKE_SONGS: SourceItem[] = [
+  makeKaraokeSong({
+    id: "kar-amber-wave",
+    title: "Amber Wave",
+    artist: "Clara Vance",
+    durationSeconds: 214,
+    formatTag: "CD+G",
+  }),
+  makeKaraokeSong({
+    id: "kar-bergen-ferry",
+    title: "Bergen Night Ferry",
+    artist: "Clara Vance",
+    durationSeconds: 238,
+    formatTag: "LRC · Guide",
+  }),
+  makeKaraokeSong({
+    id: "kar-channel-fourteen",
+    title: "Channel Fourteen",
+    artist: "Harbour Collective",
+    durationSeconds: 196,
+    formatTag: "Duet · UltraStar",
+  }),
+  makeKaraokeSong({
+    id: "kar-dockside-choir",
+    title: "Dockside Choir",
+    artist: "Harbour Collective",
+    durationSeconds: 245,
+    formatTag: "Duet · Video",
+  }),
+  makeKaraokeSong({
+    id: "kar-fjord-echo",
+    title: "Fjord Echo",
+    artist: "Maren Lind",
+    durationSeconds: 202,
+    formatTag: "CD+G · Guide",
+  }),
+  makeKaraokeSong({
+    id: "kar-midnight-relay",
+    title: "Midnight Relay",
+    artist: "Nordic Signal",
+    durationSeconds: 229,
+    formatTag: "LRC",
+  }),
+  makeKaraokeSong({
+    id: "kar-sodium-lamps",
+    title: "Sodium Lamps",
+    artist: "Nordic Signal",
+    durationSeconds: 251,
+    formatTag: "UltraStar · Duet",
+  }),
+  makeKaraokeSong({
+    id: "kar-winter-frequency",
+    title: "Winter Frequency",
+    artist: "Soren Halvorsen",
+    durationSeconds: 218,
+    formatTag: "Video",
+  }),
+];
+
+export const STORY_KARAOKE_FACETS: { field: string; values: string[]; counts: number[] }[] = [
+  { field: "singers", values: ["duet"], counts: [3] },
+  { field: "vocals", values: ["guide"], counts: [2] },
+  { field: "class", values: ["cdg", "lrc", "video", "ultrastar"], counts: [2, 2, 2, 2] },
+];
+
+export function buildStoryPartySession(nowMs = Date.now()): PartySession {
+  const startedAt = new Date(nowMs - 42 * 60_000).toISOString();
+  const expiresAt = new Date(nowMs + 5 * 3600_000).toISOString();
+  const currentArtwork = createBackdropSvgDataUri(
+    "Sodium Lamps",
+    "Nordic Signal · Sung by Russell",
+    "kar-sodium-lamps",
+  );
+  const currentEntry = {
+    id: "pe-current",
+    mediaID: "kar-sodium-lamps",
+    title: "Sodium Lamps",
+    subtitle: "Nordic Signal",
+    durationSeconds: 251,
+    artworkURL: currentArtwork,
+    participantID: "pp-russell",
+    participantName: "Russell",
+    state: "current" as const,
+    pinned: false,
+    position: 0,
+    etaSeconds: 0,
+    pitchSemitones: 1,
+    addedAt: new Date(nowMs - 8 * 60_000).toISOString(),
+    lastPlayedAt: "",
+  };
+
+  return {
+    id: "party-1",
+    joinCode: "K7M4P2",
+    joinPath: "/web/join/K7M4P2",
+    fairness: "round-robin",
+    autoAdd: false,
+    joinOpen: true,
+    libraryIDs: ["lib-karaoke"],
+    startedAt,
+    expiresAt,
+    changeoverSeconds: 8,
+    current: currentEntry,
+    playback: {
+      entryID: "pe-current",
+      state: "playing",
+      positionMS: 74_000,
+      anchorAtMS: nowMs,
+      tempo: 1,
+      pitchSemitones: 1,
+    },
+    entries: [
+      {
+        id: "pe-next-1",
+        mediaID: "kar-amber-wave",
+        title: "Amber Wave",
+        subtitle: "Clara Vance",
+        durationSeconds: 214,
+        artworkURL: createSquareArtSvgDataUri("Amber Wave", "Clara Vance", "kar-amber-wave"),
+        participantID: "pp-elena",
+        participantName: "Elena",
+        state: "waiting",
+        pinned: true,
+        position: 1,
+        etaSeconds: 180,
+        pitchSemitones: -1,
+        addedAt: new Date(nowMs - 6 * 60_000).toISOString(),
+        lastPlayedAt: "",
+      },
+      {
+        id: "pe-next-2",
+        mediaID: "kar-channel-fourteen",
+        title: "Channel Fourteen",
+        subtitle: "Harbour Collective",
+        durationSeconds: 196,
+        artworkURL: createSquareArtSvgDataUri(
+          "Channel Fourteen",
+          "Harbour Collective",
+          "kar-channel-fourteen",
+        ),
+        participantID: "pp-marcus",
+        participantName: "Marcus",
+        state: "waiting",
+        pinned: false,
+        position: 2,
+        etaSeconds: 394,
+        pitchSemitones: 0,
+        addedAt: new Date(nowMs - 4 * 60_000).toISOString(),
+        lastPlayedAt: "",
+      },
+      {
+        id: "pe-next-3",
+        mediaID: "kar-fjord-echo",
+        title: "Fjord Echo",
+        subtitle: "Maren Lind",
+        durationSeconds: 202,
+        artworkURL: createSquareArtSvgDataUri("Fjord Echo", "Maren Lind", "kar-fjord-echo"),
+        participantID: "pp-maya",
+        participantName: "Maya",
+        state: "waiting",
+        pinned: false,
+        position: 3,
+        etaSeconds: 590,
+        pitchSemitones: 2,
+        addedAt: new Date(nowMs - 2 * 60_000).toISOString(),
+        lastPlayedAt: "",
+      },
+    ],
+    requests: [
+      {
+        id: "pe-req-1",
+        mediaID: "kar-bergen-ferry",
+        title: "Bergen Night Ferry",
+        subtitle: "Clara Vance",
+        durationSeconds: 238,
+        artworkURL: createSquareArtSvgDataUri(
+          "Bergen Night Ferry",
+          "Clara Vance",
+          "kar-bergen-ferry",
+        ),
+        participantID: "pp-maya",
+        participantName: "Maya (Guest)",
+        state: "pending",
+        pinned: false,
+        position: 0,
+        etaSeconds: 0,
+        pitchSemitones: 0,
+        addedAt: new Date(nowMs - 45_000).toISOString(),
+        lastPlayedAt: "",
+      },
+    ],
+    recent: [],
+    removed: [],
+    participants: [
+      {
+        id: "pp-russell",
+        name: "Russell",
+        guest: false,
+        waiting: 0,
+        lastTurnAt: new Date(nowMs - 3 * 60_000).toISOString(),
+      },
+      {
+        id: "pp-elena",
+        name: "Elena",
+        guest: false,
+        waiting: 1,
+        lastTurnAt: new Date(nowMs - 10 * 60_000).toISOString(),
+      },
+      {
+        id: "pp-marcus",
+        name: "Marcus",
+        guest: true,
+        waiting: 1,
+        lastTurnAt: new Date(nowMs - 14 * 60_000).toISOString(),
+      },
+      {
+        id: "pp-maya",
+        name: "Maya",
+        guest: true,
+        waiting: 1,
+        lastTurnAt: new Date(nowMs - 18 * 60_000).toISOString(),
+      },
+    ],
+    screens: [
+      {
+        id: "scr-popout",
+        name: "Stage Display (Living Room TV)",
+        kind: "popout",
+        carrier: "local",
+        lead: true,
+        ticker: true,
+        qrCorner: "bottom-right",
+        muted: false,
+        offsetMS: 4,
+        rttMS: 3,
+        reportedAt: new Date(nowMs - 4_000).toISOString(),
+      },
+      {
+        id: "scr-tablet",
+        name: "Kitchen iPad Stage",
+        kind: "joined",
+        carrier: "local",
+        lead: false,
+        ticker: true,
+        qrCorner: "off",
+        muted: true,
+        offsetMS: 18,
+        rttMS: 9,
+        reportedAt: new Date(nowMs - 3_000).toISOString(),
+      },
+    ],
+    skipped: [],
+    availableDisplays: [
+      {
+        handle: "disp-living-room",
+        displayName: "Living Room OLED",
+        presence: "ready",
+        joined: false,
+        coversLibraries: true,
+        missingLibraryIDs: [],
+      },
+      {
+        handle: "disp-projector",
+        displayName: "Bedroom Projector",
+        presence: "offline",
+        joined: false,
+        coversLibraries: true,
+        missingLibraryIDs: [],
+      },
+    ],
+  };
+}
+
+export function buildStoryPartyStage(
+  nowMs = Date.now(),
+  session?: PartySession | null,
+): PartyStage {
+  const s = session ?? buildStoryPartySession(nowMs);
+  return {
+    sessionID: s.id,
+    serverNowMS: nowMs,
+    current: s.current,
+    playback: s.playback,
+    upNext: s.entries.slice(0, 3),
+    ticker: true,
+    qrCorner: "bottom-right",
+    muted: false,
+    lead: true,
+    joinCode: s.joinCode,
+    joinPath: s.joinPath,
+  };
+}
+
+export function buildStoryLiveSources(nowMs = Date.now()): LiveSource[] {
+  const hourFloor = Math.floor(nowMs / 3_600_000) * 3_600_000;
+  const iso = (offsetMin: number) => new Date(hourFloor + offsetMin * 60_000).toISOString();
+
+  return [
+    {
+      id: "live-ch-10",
+      libraryID: "lib-live",
+      number: "10.1",
+      title: "Nordic Cinema HD",
+      artworkURL: createSquareArtSvgDataUri("Nordic Cinema", "10.1 HD", "live-ch-10"),
+      now: {
+        liveSourceID: "live-ch-10",
+        start: iso(-15),
+        end: iso(75),
+        title: "The Meridian Protocol",
+        subtitle: "Director's Commentary Broadcast",
+        summary: "Widescreen archival presentation with live score notes.",
+        rating: "PG-13",
+        artworkURL: createBackdropSvgDataUri(
+          "The Meridian Protocol",
+          "10.1 · Live Cinema",
+          "live-ch-10-now",
+        ),
+      },
+      next: {
+        liveSourceID: "live-ch-10",
+        start: iso(75),
+        end: iso(165),
+        title: "Harbor of Glass",
+        subtitle: "Restored 4K Master",
+        rating: "R",
+      },
+    },
+    {
+      id: "live-ch-12",
+      libraryID: "lib-live",
+      number: "12.1",
+      title: "Meridian News 24",
+      artworkURL: createSquareArtSvgDataUri("Meridian News", "12.1 LIVE", "live-ch-12"),
+      now: {
+        liveSourceID: "live-ch-12",
+        start: iso(0),
+        end: iso(60),
+        title: "North Sea Weather & Maritime Bulletin",
+        subtitle: "Hourly Desk",
+        summary: "Shipping lane updates, coastal telemetry, and harbour dispatches.",
+        rating: "TV-G",
+        artworkURL: createBackdropSvgDataUri(
+          "Meridian News 24",
+          "12.1 · Live Desk",
+          "live-ch-12-now",
+        ),
+      },
+      next: {
+        liveSourceID: "live-ch-12",
+        start: iso(60),
+        end: iso(120),
+        title: "European Rail Infrastructure Report",
+        rating: "TV-G",
+      },
+    },
+    {
+      id: "live-ch-14",
+      libraryID: "lib-live",
+      number: "14.2",
+      title: "Coastal Jazz & Arts",
+      now: {
+        liveSourceID: "live-ch-14",
+        start: iso(-30),
+        end: iso(90),
+        title: "Bergen Acoustic Sessions",
+        subtitle: "Clara Vance Ensemble",
+        summary: "Live studio performance recorded at Grieghallen.",
+        rating: "TV-PG",
+        artworkURL: createBackdropSvgDataUri(
+          "Bergen Acoustic Sessions",
+          "14.2 · Live Music",
+          "live-ch-14-now",
+        ),
+      },
+      next: {
+        liveSourceID: "live-ch-14",
+        start: iso(90),
+        end: iso(150),
+        title: "Tape Loops & Modular Architectures",
+        rating: "TV-G",
+      },
+    },
+    {
+      id: "live-ch-18",
+      libraryID: "lib-live",
+      number: "18.1",
+      title: "Archive Documentary",
+      artworkURL: createSquareArtSvgDataUri("Archive Doc", "18.1", "live-ch-18"),
+      now: null,
+      next: {
+        liveSourceID: "live-ch-18",
+        start: iso(60),
+        end: iso(150),
+        title: "Lighthouses of the High Arctic",
+        rating: "TV-G",
+      },
+    },
+    {
+      id: "live-ch-21",
+      libraryID: "lib-live",
+      number: "21.0",
+      title: "Late Night Vault",
+      locked: true,
+      now: {
+        liveSourceID: "live-ch-21",
+        start: iso(0),
+        end: iso(90),
+        withheld: true,
+        rating: "TV-MA",
+      },
+      next: {
+        liveSourceID: "live-ch-21",
+        start: iso(90),
+        end: iso(180),
+        withheld: true,
+        rating: "TV-MA",
+      },
+    },
+  ];
+}
+
+export function buildStoryLiveSchedule(
+  _libraryID: string,
+  fromMs: number,
+  toMs: number,
+): LiveSchedule {
+  const halfHour = 30 * 60_000;
+  const base = Math.floor(fromMs / halfHour) * halfHour;
+  const iso = (offsetMin: number) => new Date(base + offsetMin * 60_000).toISOString();
+  const slots: ScheduleSlot[] = [
+    // Channel 10.1
+    {
+      liveSourceID: "live-ch-10",
+      start: iso(-30),
+      end: iso(15),
+      title: "Short Films of the North",
+      subtitle: "Archival Anthology",
+      rating: "PG",
+    },
+    {
+      liveSourceID: "live-ch-10",
+      start: iso(15),
+      end: iso(105),
+      title: "The Meridian Protocol",
+      subtitle: "Director's Commentary Broadcast",
+      summary: "Widescreen archival presentation with live score notes.",
+      rating: "PG-13",
+      artworkURL: createBackdropSvgDataUri(
+        "The Meridian Protocol",
+        "10.1 · Live Cinema",
+        "live-ch-10-now",
+      ),
+    },
+    {
+      liveSourceID: "live-ch-10",
+      start: iso(105),
+      end: iso(210),
+      title: "Harbor of Glass",
+      subtitle: "Restored 4K Master",
+      summary: "Nocturnal Baltic thriller restored from 35mm camera negative.",
+      rating: "R",
+      artworkURL: createBackdropSvgDataUri(
+        "Harbor of Glass",
+        "10.1 · Coming Next",
+        "live-ch-10-next",
+      ),
+    },
+    // Channel 12.1
+    {
+      liveSourceID: "live-ch-12",
+      start: iso(-30),
+      end: iso(30),
+      title: "Morning Maritime Wire",
+      rating: "TV-G",
+    },
+    {
+      liveSourceID: "live-ch-12",
+      start: iso(30),
+      end: iso(90),
+      title: "North Sea Weather & Maritime Bulletin",
+      subtitle: "Hourly Desk",
+      summary: "Shipping lane updates, coastal telemetry, and harbour dispatches.",
+      rating: "TV-G",
+      artworkURL: createBackdropSvgDataUri(
+        "Meridian News 24",
+        "12.1 · Live Desk",
+        "live-ch-12-now",
+      ),
+    },
+    {
+      liveSourceID: "live-ch-12",
+      start: iso(90),
+      end: iso(150),
+      title: "European Rail Infrastructure Report",
+      rating: "TV-G",
+    },
+    {
+      liveSourceID: "live-ch-12",
+      start: iso(150),
+      end: iso(240),
+      title: "Evening World Ledger",
+      rating: "TV-G",
+    },
+    // Channel 14.2
+    {
+      liveSourceID: "live-ch-14",
+      start: iso(0),
+      end: iso(120),
+      title: "Bergen Acoustic Sessions",
+      subtitle: "Clara Vance Ensemble",
+      summary: "Live studio performance recorded at Grieghallen.",
+      rating: "TV-PG",
+      artworkURL: createBackdropSvgDataUri(
+        "Bergen Acoustic Sessions",
+        "14.2 · Live Music",
+        "live-ch-14-now",
+      ),
+    },
+    {
+      liveSourceID: "live-ch-14",
+      start: iso(120),
+      end: iso(210),
+      title: "Tape Loops & Modular Architectures",
+      rating: "TV-G",
+    },
+    // Channel 18.1
+    {
+      liveSourceID: "live-ch-18",
+      start: iso(90),
+      end: iso(180),
+      title: "Lighthouses of the High Arctic",
+      subtitle: "Episode 3 · Barents Watch",
+      summary: "Photographic survey of winter keepers and coastal beacons.",
+      rating: "TV-G",
+    },
+    // Channel 21.0 (Withheld / locked)
+    {
+      liveSourceID: "live-ch-21",
+      start: iso(0),
+      end: iso(120),
+      withheld: true,
+      rating: "TV-MA",
+    },
+    {
+      liveSourceID: "live-ch-21",
+      start: iso(120),
+      end: iso(240),
+      withheld: true,
+      rating: "TV-MA",
+    },
+  ];
+
+  return {
+    from: new Date(fromMs).toISOString(),
+    to: new Date(toMs).toISOString(),
+    truncated: false,
+    slots,
+  };
+}
+
+export const STORY_PLAYER_DISPLAYS: PlayerDisplayInfo[] = [
+  {
+    handle: "disp-living-room",
+    sessionID: "disp-sess-living-room",
+    playerProfileID: "prof-russell",
+    displayName: "Living Room OLED",
+    presence: "ready",
+    lastSeenAt: "2026-12-15T04:19:30Z",
+    inParty: false,
+  },
+  {
+    handle: "disp-studio",
+    sessionID: "disp-sess-studio",
+    playerProfileID: "prof-russell",
+    displayName: "Studio Reference Monitor",
+    presence: "playing",
+    lastSeenAt: "2026-12-15T04:19:55Z",
+    inParty: false,
+    currentItem: {
+      mediaID: "film-meridian",
+      title: "The Meridian Protocol",
+      libraryID: "lib-films",
+      privateItem: false,
+      positionSeconds: 1840,
+      durationSeconds: 8340,
+    },
+  },
+  {
+    handle: "disp-bedroom",
+    sessionID: "",
+    playerProfileID: "prof-russell",
+    displayName: "Bedroom Projector",
+    presence: "offline",
+    lastSeenAt: "2026-12-14T22:10:00Z",
+    inParty: false,
+  },
+];
+
+export const STORY_SLIDESHOW_PHOTOS: SourceItem[] = [
+  {
+    id: "photo-lofoten-dawn",
+    kind: "media",
+    mediaClass: "image",
+    libraryID: "lib-photos",
+    title: "Lofoten Harbour at Dawn",
+    subtitle: { en: "Reine, Lofoten Islands" },
+    year: 2026,
+    artworkSlots: {
+      poster: createPhotoSvgDataUri(
+        "Lofoten Harbour at Dawn",
+        "Reine, Lofoten Islands",
+        "landscape",
+        "photo-lofoten-dawn",
+      ),
+    },
+  },
+  {
+    id: "photo-bergen-rain",
+    kind: "media",
+    mediaClass: "image",
+    libraryID: "lib-photos",
+    title: "Bergen Rain Reflections",
+    subtitle: { en: "Bryggen, Bergen" },
+    year: 2026,
+    artworkSlots: {
+      poster: createPhotoSvgDataUri(
+        "Bergen Rain Reflections",
+        "Bryggen, Bergen",
+        "portrait",
+        "photo-bergen-rain",
+      ),
+    },
+  },
+  {
+    id: "photo-timber-pier",
+    kind: "media",
+    mediaClass: "image",
+    libraryID: "lib-photos",
+    title: "Timber Pier Study",
+    subtitle: { en: "Svolvær Harbour" },
+    year: 2026,
+    artworkSlots: {
+      poster: createPhotoSvgDataUri(
+        "Timber Pier Study",
+        "Svolvær Harbour",
+        "portrait",
+        "photo-timber-pier",
+      ),
+    },
+  },
+  {
+    id: "photo-arctic-ridge",
+    kind: "media",
+    mediaClass: "image",
+    libraryID: "lib-photos",
+    title: "Arctic Observatory Ridge",
+    subtitle: { en: "Tromsø Plateau" },
+    year: 2025,
+    artworkSlots: {
+      poster: createPhotoSvgDataUri(
+        "Arctic Observatory Ridge",
+        "Tromsø Plateau",
+        "landscape",
+        "photo-arctic-ridge",
+      ),
+    },
+  },
+  {
+    id: "photo-sodium-lamp",
+    kind: "media",
+    mediaClass: "image",
+    libraryID: "lib-photos",
+    title: "Sodium Streetlamp in Fog",
+    subtitle: { en: "Trondheim Quay" },
+    year: 2025,
+    artworkSlots: {
+      poster: createPhotoSvgDataUri(
+        "Sodium Streetlamp in Fog",
+        "Trondheim Quay",
+        "portrait",
+        "photo-sodium-lamp",
+      ),
+    },
+  },
+  {
+    id: "photo-fjord-crossing",
+    kind: "media",
+    mediaClass: "image",
+    libraryID: "lib-photos",
+    title: "Fjord Ferry Crossing",
+    subtitle: { en: "Hardangerfjord" },
+    year: 2025,
+    artworkSlots: {
+      poster: createPhotoSvgDataUri(
+        "Fjord Ferry Crossing",
+        "Hardangerfjord",
+        "landscape",
+        "photo-fjord-crossing",
+      ),
+    },
+  },
+];
+
+export const STORY_PHOTO_MEDIA_DETAILS: Record<string, GenericMediaInfo> = Object.fromEntries(
+  STORY_SLIDESHOW_PHOTOS.map((photo) => [
+    photo.id,
+    {
+      id: photo.id,
+      title: photo.title,
+      summary: typeof photo.subtitle === "string" ? photo.subtitle : (photo.subtitle?.en ?? ""),
+      year: photo.year,
+      mediaClass: "image",
+      libraryID: "lib-photos",
+      favorited: photo.id === "photo-lofoten-dawn",
+      artworkSlots: photo.artworkSlots,
+    },
+  ]),
+);
+
+export const STORY_PHOTO_MEDIA_FIELDS: Record<string, EntityFieldInfo[]> = {
+  "photo-lofoten-dawn": [
+    { name: "takenAt", type: "date", value: "2026-11-14", label: "Captured" },
+    { name: "camera", type: "text", value: "Leica Q3 · 28mm f/2.8", label: "Camera" },
+  ],
+  "photo-bergen-rain": [
+    { name: "takenAt", type: "date", value: "2026-10-22", label: "Captured" },
+    { name: "camera", type: "text", value: "Fujifilm X-Pro3 · 35mm f/2", label: "Camera" },
+  ],
+  "photo-timber-pier": [{ name: "takenAt", type: "date", value: "2026-10-19", label: "Captured" }],
+  "photo-arctic-ridge": [{ name: "takenAt", type: "date", value: "2025-12-03", label: "Captured" }],
+  "photo-sodium-lamp": [{ name: "takenAt", type: "date", value: "2025-11-08", label: "Captured" }],
+  "photo-fjord-crossing": [
+    { name: "takenAt", type: "date", value: "2025-09-27", label: "Captured" },
+  ],
+};

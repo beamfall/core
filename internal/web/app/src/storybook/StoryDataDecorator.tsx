@@ -64,6 +64,128 @@ function ensureJsdomGlobals(): void {
       },
     });
   }
+  if (typeof globalThis.EventSource === "undefined") {
+    globalThis.EventSource = class StoryEventSource extends EventTarget {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSED = 2;
+      readonly CONNECTING = 0;
+      readonly OPEN = 1;
+      readonly CLOSED = 2;
+      readonly url: string;
+      readonly withCredentials = false;
+      readyState = 1;
+      onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
+      onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
+      onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
+      constructor(url: string | URL) {
+        super();
+        this.url = String(url);
+      }
+      close() {
+        this.readyState = 2;
+      }
+    } as unknown as typeof EventSource;
+  }
+  if (typeof globalThis.WebSocket === "undefined") {
+    globalThis.WebSocket = class StoryWebSocket extends EventTarget {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSING = 2;
+      static readonly CLOSED = 3;
+      readonly CONNECTING = 0;
+      readonly OPEN = 1;
+      readonly CLOSING = 2;
+      readonly CLOSED = 3;
+      readonly url: string;
+      readonly protocol = "";
+      readonly extensions = "";
+      readonly bufferedAmount = 0;
+      binaryType: BinaryType = "blob";
+      readyState = 1;
+      onopen: ((this: WebSocket, ev: Event) => unknown) | null = null;
+      onmessage: ((this: WebSocket, ev: MessageEvent) => unknown) | null = null;
+      onerror: ((this: WebSocket, ev: Event) => unknown) | null = null;
+      onclose: ((this: WebSocket, ev: CloseEvent) => unknown) | null = null;
+      constructor(url: string | URL) {
+        super();
+        this.url = String(url);
+      }
+      send() {}
+      close() {
+        this.readyState = 3;
+      }
+    } as unknown as typeof WebSocket;
+  }
+  if (typeof Element !== "undefined" && typeof Element.prototype.requestFullscreen !== "function") {
+    Element.prototype.requestFullscreen = () => Promise.resolve();
+  }
+  if (typeof document !== "undefined" && typeof document.exitFullscreen !== "function") {
+    document.exitFullscreen = () => Promise.resolve();
+  }
+  if (typeof navigator !== "undefined" && !navigator.mediaDevices) {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        enumerateDevices: async () => [],
+        getUserMedia: async () => {
+          throw new DOMException("No media devices in Storybook stub", "NotFoundError");
+        },
+        addEventListener() {},
+        removeEventListener() {},
+        dispatchEvent() {
+          return false;
+        },
+      },
+    });
+  }
+  const isJsdom = typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent);
+  if (isJsdom && typeof HTMLMediaElement !== "undefined") {
+    if (!("__storyStubbed" in HTMLMediaElement.prototype.play)) {
+      const stubPlay = () => Promise.resolve();
+      Object.defineProperty(stubPlay, "__storyStubbed", { value: true });
+      HTMLMediaElement.prototype.play = stubPlay;
+      HTMLMediaElement.prototype.pause = () => {};
+    }
+  }
+  if (isJsdom && typeof globalThis.Image !== "undefined") {
+    const NativeImage = globalThis.Image;
+    if (!("__storySvgDecodeStub" in NativeImage)) {
+      class StoryJsdomImage {
+        decoding = "";
+        naturalWidth = 0;
+        naturalHeight = 0;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        private _src = "";
+        get src() {
+          return this._src;
+        }
+        set src(url: string) {
+          this._src = url;
+          if (url.startsWith("data:image/svg+xml")) {
+            let decoded = url;
+            try {
+              decoded = decodeURIComponent(url);
+            } catch {
+              // ignore malformed encoding
+            }
+            const widthMatch = /\bwidth="(\d+)"/.exec(decoded);
+            const heightMatch = /\bheight="(\d+)"/.exec(decoded);
+            this.naturalWidth = widthMatch ? Number(widthMatch[1]) : 1280;
+            this.naturalHeight = heightMatch ? Number(heightMatch[1]) : 720;
+            queueMicrotask(() => this.onload?.());
+          } else if (url) {
+            this.naturalWidth = 1280;
+            this.naturalHeight = 720;
+            queueMicrotask(() => this.onload?.());
+          }
+        }
+      }
+      Object.defineProperty(StoryJsdomImage, "__storySvgDecodeStub", { value: true });
+      globalThis.Image = StoryJsdomImage as unknown as typeof Image;
+    }
+  }
 }
 
 let baselineOriginalFetch: typeof fetch | undefined;
