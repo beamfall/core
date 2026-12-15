@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { useServerBuild } from "@/lib/serverBuild";
 import { expectNoAxeViolations } from "@/test/axe";
 import { AppShell } from "./AppShell";
+import { ROUTE_PROGRESS_DELAY_MS, RouteProgressBar } from "./RouteProgressBar";
 import { resetSidebarPrefsCache } from "./sidebarPrefs";
 
 vi.mock("@/lib/graphql", () => ({
@@ -691,6 +692,50 @@ describe("AppShell area switch", () => {
       expect(screen.getByTestId("path")).toHaveTextContent("/console");
       const consoleToggle = within(areaNav()).getByRole("button", { name: "Console" });
       expect(consoleToggle).toHaveAttribute("aria-expanded", "false");
+    });
+  });
+
+  it("passes nested AppShell children through without duplicating chrome when ShellProvidedContext is active", () => {
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <AppShell>
+            <AppShell actions={<span>Duplicate action</span>}>
+              <div>Inner page content</div>
+            </AppShell>
+          </AppShell>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    expect(screen.getAllByRole("banner")).toHaveLength(1);
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getByText("Inner page content")).toBeInTheDocument();
+    expect(screen.queryByText("Duplicate action")).toBeNull();
+  });
+
+  describe("RouteProgressBar", () => {
+    it("appears only after ROUTE_PROGRESS_DELAY_MS (150ms) while active", () => {
+      vi.useFakeTimers();
+      try {
+        const view = render(<RouteProgressBar />);
+        expect(screen.queryByTestId("route-progress-bar")).toBeNull();
+
+        act(() => {
+          vi.advanceTimersByTime(ROUTE_PROGRESS_DELAY_MS - 1);
+        });
+        expect(screen.queryByTestId("route-progress-bar")).toBeNull();
+
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(screen.getByTestId("route-progress-bar")).toBeInTheDocument();
+
+        view.rerender(<RouteProgressBar active={false} />);
+        expect(screen.queryByTestId("route-progress-bar")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

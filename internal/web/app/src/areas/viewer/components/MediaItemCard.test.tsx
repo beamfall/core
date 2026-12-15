@@ -1080,12 +1080,22 @@ describe("MediaItemCard image priority and view transitions", () => {
     expect(lazyImg).toHaveAttribute("decoding", "async");
   });
 
-  it("wraps card navigation in startViewTransition when supported and motion is allowed", () => {
+  it("wraps card navigation in forward startViewTransition and morphs bf-hero-poster cleanly", async () => {
     const original = document.startViewTransition;
-    const startViewTransition = vi.fn((cb: () => void) => {
-      cb();
-      return {} as ViewTransition;
+    let resolveFinished!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      resolveFinished = resolve;
     });
+    let posterNameAtStart = "";
+    const startViewTransition = vi.fn(
+      (arg: (() => void) | { update: () => void; types?: string[] }) => {
+        const poster = document.querySelector<HTMLElement>(".bf-poster");
+        posterNameAtStart = poster?.style.viewTransitionName ?? "";
+        const cb = typeof arg === "function" ? arg : arg.update;
+        cb();
+        return { finished } as unknown as ViewTransition;
+      },
+    );
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
       writable: true,
@@ -1093,7 +1103,7 @@ describe("MediaItemCard image priority and view transitions", () => {
     });
     installMatchMedia({ reducedMotion: false });
     try {
-      render(
+      const { container } = render(
         <I18nProvider initialLocale="en">
           <MemoryRouter initialEntries={["/"]}>
             <MediaItemCard item={baseItem()} />
@@ -1102,7 +1112,21 @@ describe("MediaItemCard image priority and view transitions", () => {
       );
       fireEvent.click(screen.getByRole("link", { name: /Alpha/ }));
       expect(startViewTransition).toHaveBeenCalledTimes(1);
+      expect(startViewTransition).toHaveBeenCalledWith(
+        expect.objectContaining({ types: ["forward"] }),
+      );
+      expect(posterNameAtStart).toBe("bf-hero-poster");
+      expect(document.documentElement.dataset.bfHeroPoster).toBe("1");
+
+      await act(async () => {
+        resolveFinished();
+        await finished;
+      });
+      const poster = container.querySelector<HTMLElement>(".bf-poster");
+      expect(poster?.style.viewTransitionName).toBe("");
+      expect(document.documentElement.dataset.bfHeroPoster).toBeUndefined();
     } finally {
+      delete document.documentElement.dataset.bfHeroPoster;
       Object.defineProperty(document, "startViewTransition", {
         configurable: true,
         writable: true,
