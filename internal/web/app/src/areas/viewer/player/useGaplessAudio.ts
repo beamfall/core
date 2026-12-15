@@ -311,7 +311,12 @@ export function heardTime(video: HTMLMediaElement, mediaID: string): number {
 export function heardDuration(video: HTMLMediaElement, mediaID: string): number {
   const bridge = bridges.get(video);
   const segment = bridge && segmentFor(bridge, mediaID);
-  return segment ? segment.offset + segment.duration : 0;
+  if (!segment) return 0;
+  const track = bridge.tracks.get(mediaID);
+  return Math.max(
+    segment.offset + segment.duration,
+    track ? track.trim.offset + track.trim.duration : 0,
+  );
 }
 
 /**
@@ -343,6 +348,61 @@ export function pauseGapless(video: HTMLMediaElement, mediaID: string): void {
   if (bridge.segments.length === 0) return;
   if (muteHeld(video) && bridge.tracks.has(mediaID)) silence(bridge);
   else handBack(video);
+}
+
+/**
+ * Seeks an already-decoded gapless track directly on the Web Audio clock and
+ * keeps the muted shadow element in step. Returns false (handing sound back
+ * to the element if a segment was playing) when gapless cannot handle the seek.
+ */
+export function seekGapless(
+  video: HTMLMediaElement,
+  mediaID: string,
+  targetSeconds: number,
+): boolean {
+  const bridge = bridges.get(video);
+  const track = bridge?.tracks.get(mediaID);
+  if (
+    !bridge ||
+    !track ||
+    bridge.context.state !== "running" ||
+    video.playbackRate !== 1 ||
+    audioDelayHolds(video)
+  ) {
+    if (bridge && bridge.segments.length > 0) handBack(video);
+    return false;
+  }
+  const end = track.trim.offset + track.trim.duration;
+  const from = Math.min(Math.max(targetSeconds, track.trim.offset), end);
+  clearPending(bridge);
+  silence(bridge);
+  holdMute(video);
+  if (end - from < JOIN_MARGIN_SECONDS) {
+    handBack(video);
+    return false;
+  }
+  schedule(
+    bridge,
+    mediaID,
+    track.buffer,
+    { offset: from, duration: end - from },
+    bridge.context.currentTime + START_LOOKAHEAD_SECONDS,
+    video,
+  );
+  bridge.ownSeek = true;
+  bridge.steppedAt = bridge.context.currentTime;
+  const shadowTarget = Math.min(
+    from,
+    Number.isFinite(video.duration) && video.duration > 0
+      ? Math.max(0, video.duration - 0.05)
+      : from,
+  );
+  video.currentTime = shadowTarget;
+  if (video.paused && !video.ended) {
+    const started = video.play();
+    if (started && typeof started.catch === "function") void started.catch(() => {});
+  }
+  return true;
 }
 
 /** Stops the decoded audio and gives the element its sound back. */

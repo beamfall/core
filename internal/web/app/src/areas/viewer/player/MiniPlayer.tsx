@@ -14,7 +14,14 @@ import { formatAriaTime, formatClockTime, playbackDurationSeconds } from "../lib
 import { useRemotePlayerTarget } from "../remote/remoteControl";
 import { NeighbourTip } from "./NeighbourTip";
 import type { PartPlayback } from "./partTimeline";
-import { heardDuration, heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
+import {
+  handBack,
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  seekGapless,
+} from "./useGaplessAudio";
 import { useWaveform, type WaveformInput } from "./useWaveform";
 import { markViewerIntent } from "./viewerIntent";
 import { WaveformBars } from "./WaveformBars";
@@ -103,8 +110,8 @@ export function MiniPlayer({
               : 0),
         duration:
           multipart?.durationSeconds ??
-          (gaplessActive && baseDuration === 0
-            ? heardDuration(video, mediaID) * songScale
+          (gaplessActive
+            ? Math.max(baseDuration, heardDuration(video, mediaID) * songScale)
             : baseDuration),
       });
     };
@@ -177,11 +184,16 @@ export function MiniPlayer({
     else {
       const gaplessActive = Boolean(mediaID && isGaplessPlaying(video, mediaID));
       const targetStreamSeconds = clamped / songScale;
-      if (gaplessActive && video.paused) {
+      if (gaplessActive && seekGapless(video, mediaID, targetStreamSeconds)) {
+        // Gapless Web Audio segment and shadow <video> updated directly.
+      } else if (gaplessActive) {
         pauseGapless(video, mediaID);
+        handBack(video);
         video.currentTime = targetStreamSeconds;
-        const started = video.play();
-        if (started && typeof started.catch === "function") void started.catch(() => {});
+        if (video.paused) {
+          const started = video.play();
+          if (started && typeof started.catch === "function") void started.catch(() => {});
+        }
       } else {
         video.currentTime = targetStreamSeconds;
       }

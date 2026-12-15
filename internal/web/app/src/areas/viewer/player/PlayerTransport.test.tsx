@@ -12,7 +12,13 @@ import {
   savePlaybackInfoOverlayEnabled,
 } from "./playbackInfoOverlay";
 import { getTrackChangeMotion, resetTrackChangeMotionForTest } from "./trackChangeMotion";
-import { heardDuration, heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
+import {
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  seekGapless,
+} from "./useGaplessAudio";
 import type { PlayerState } from "./usePlayer";
 import { resetWaveformCache } from "./useWaveform";
 import { lastViewerIntent } from "./viewerIntent";
@@ -26,6 +32,7 @@ vi.mock("./useGaplessAudio", async (importOriginal) => {
     heardTime: vi.fn(actual.heardTime),
     isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
     pauseGapless: vi.fn(actual.pauseGapless),
+    seekGapless: vi.fn(actual.seekGapless),
   };
 });
 
@@ -1680,6 +1687,7 @@ describe("PlayerTransport gapless Web Audio playback", () => {
     vi.mocked(heardTime).mockImplementation(actualGapless.heardTime);
     vi.mocked(isGaplessPlaying).mockImplementation(actualGapless.isGaplessPlaying);
     vi.mocked(pauseGapless).mockImplementation(actualGapless.pauseGapless);
+    vi.mocked(seekGapless).mockImplementation(actualGapless.seekGapless);
   });
 
   it("shows playing and advances currentTime from heardTime while the shadow <video> is paused at 0:00", () => {
@@ -1800,5 +1808,83 @@ describe("PlayerTransport gapless Web Audio playback", () => {
     expect(stage.querySelector('.bf-scrub-row input[type="range"]')).toHaveAttribute("max", "150");
     expect(stage.querySelector(".bf-time.is-start")).toHaveTextContent("0:30");
     expect(stage.querySelector(".bf-time.is-end")).toHaveTextContent("-2:00");
+  });
+
+  it("seeks the waveform during gapless playback via seekGapless to the exact position", async () => {
+    resetWaveformCache();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ version: 1, points: [0.2, 0.7, 0.4, 0.9] }), { status: 200 }),
+    );
+    vi.mocked(isGaplessPlaying).mockImplementation((_video, id) => id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => 20);
+    vi.mocked(heardDuration).mockImplementation(() => 200);
+    vi.mocked(seekGapless).mockImplementation(() => true);
+
+    const { video } = renderHarnessVideo({
+      currentTime: 0,
+      duration: 200,
+      mediaID: "m2",
+      playerState: {
+        ...state,
+        mediaID: "m2",
+        info: {
+          ...audioInfo,
+          timeline: { durationSeconds: 200 },
+          assets: { waveform: "/w/m2" },
+        },
+      },
+      extra: { audioStage: true },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("scrubber-waveform")).not.toHaveClass("is-placeholder"),
+    );
+
+    const scrubber = screen.getByRole("slider", { name: "Playback position" });
+    const control = scrubber.closest(".bf-slider-control") as HTMLElement;
+    mockStageRect(control);
+    vi.mocked(pauseGapless).mockClear();
+    vi.mocked(seekGapless).mockClear();
+
+    fireMouse(control, "pointerdown", 40);
+    fireMouse(document, "pointerup", 40);
+
+    expect(seekGapless).toHaveBeenCalledWith(video, "m2", 80);
+    expect(pauseGapless).not.toHaveBeenCalled();
+    expect(video.currentTime).toBe(0);
+    expect(scrubber).toHaveAttribute("aria-valuenow", "80");
+  });
+
+  it("expands duration to heardDuration when heardDuration exceeds serverDuration during gapless playback", () => {
+    vi.mocked(isGaplessPlaying).mockImplementation((_video, id) => id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => 185);
+    vi.mocked(heardDuration).mockImplementation(() => 200);
+
+    const { stage, video } = renderHarnessVideo({
+      currentTime: 0,
+      duration: 180,
+      mediaID: "m2",
+      playerState: {
+        ...state,
+        mediaID: "m2",
+        info: {
+          ...audioInfo,
+          timeline: { durationSeconds: 180 },
+        },
+      },
+      extra: { audioStage: true },
+    });
+
+    fireEvent(video, new Event("playing"));
+
+    const scrubber = screen.getByRole("slider", { name: "Playback position" });
+    expect(scrubber).toHaveAttribute("aria-valuenow", "185");
+    expect(scrubber).toHaveAttribute(
+      "aria-valuetext",
+      "3 minutes 5 seconds of 3 minutes 20 seconds",
+    );
+    expect(stage.querySelector('.bf-scrub-row input[type="range"]')).toHaveAttribute("max", "200");
+    expect(stage.querySelector(".bf-time.is-start")).toHaveTextContent("3:05");
+    expect(stage.querySelector(".bf-time.is-end")).toHaveTextContent("-0:15");
   });
 });

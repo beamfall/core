@@ -13,6 +13,7 @@ import {
   pauseGapless,
   START_LOOKAHEAD_SECONDS,
   START_WAIT_SECONDS,
+  seekGapless,
   skipJoin,
   trimWindow,
   useGaplessAudio,
@@ -1004,5 +1005,70 @@ describe("useGaplessAudio", () => {
     expect(isGaplessPlaying(element, "m2")).toBe(false);
     expect(listenerMuted(element)).toBe(false);
     expect(element.muted).toBe(true);
+  });
+
+  it("seeks a decoded track directly via seekGapless, sets ownSeek, syncs video.currentTime, and updates heardTime", async () => {
+    probedSeconds = 10;
+    decodedSeconds = 10;
+    const element = playing();
+    let paused = false;
+    Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+    const playSpy = vi.spyOn(element, "play").mockResolvedValue(undefined);
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+
+    // Advance to m2 while shadow <video> starts paused at 0.
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      paused = true;
+      element.currentTime = 0;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    Object.defineProperty(element, "duration", { configurable: true, get: () => 10 });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    // Pretend the shadow element has started playing so onSeeking would cancel if ownSeek were false.
+    act(() => {
+      element.dispatchEvent(new Event("playing"));
+    });
+    playSpy.mockClear();
+
+    const context = contexts[0];
+    context.currentTime = 6.2;
+
+    let handled = false;
+    act(() => {
+      handled = seekGapless(element, "m2", 4.5);
+    });
+    expect(handled).toBe(true);
+    expect(sources[0].stopped).toHaveBeenCalledTimes(1);
+    expect(sources).toHaveLength(2);
+    expect(sources[1].start).toHaveBeenCalledWith(6.2 + START_LOOKAHEAD_SECONDS, 4.5, 5.5);
+    expect(sources[1].end).toHaveBeenCalledWith(6.2 + START_LOOKAHEAD_SECONDS + 5.5);
+    expect(element.currentTime).toBe(4.5);
+    expect(element.muted).toBe(true);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(heardTime(element, "m2")).toBe(4.5);
+    expect(heardDuration(element, "m2")).toBe(10);
+
+    // bridge.ownSeek prevents the browser's seeking event from cancelling the new segment.
+    act(() => {
+      element.dispatchEvent(new Event("seeking"));
+    });
+    expect(sources[1].stopped).not.toHaveBeenCalled();
+    expect(isGaplessPlaying(element, "m2")).toBe(true);
+
+    act(() => {
+      element.dispatchEvent(new Event("seeked"));
+    });
+    context.currentTime = 6.2 + START_LOOKAHEAD_SECONDS + 1.25;
+    expect(heardTime(element, "m2")).toBeCloseTo(5.75, 9);
+
+    // Seeking into the final JOIN_MARGIN_SECONDS hands sound back to the element and returns false.
+    act(() => {
+      handled = seekGapless(element, "m2", 9.98);
+    });
+    expect(handled).toBe(false);
+    expect(sources[1].stopped).toHaveBeenCalledTimes(1);
+    expect(element.muted).toBe(false);
   });
 });

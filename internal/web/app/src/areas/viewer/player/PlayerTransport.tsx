@@ -110,7 +110,14 @@ import { TrackMotionSettings } from "./TrackMotionSettings";
 import { type MenuRow, TransportMenu } from "./TransportMenu";
 import { fadeBaseVolume } from "./trackFade";
 import { useAudioDelay } from "./useAudioDelay";
-import { heardDuration, heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
+import {
+  handBack,
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  seekGapless,
+} from "./useGaplessAudio";
 import { useLiveTracks } from "./useLiveTracks";
 import type { PlayerState, SwitchResult } from "./usePlayer";
 import { toggleVideoPlayback, usePlayerShortcuts } from "./usePlayerShortcuts";
@@ -772,8 +779,8 @@ export function PlayerTransport({
       const baseDuration = playbackDurationSeconds(serverDuration, video.duration * songScale);
       setDuration(
         multipart?.durationSeconds ??
-          (gaplessActive && baseDuration === 0
-            ? heardDuration(video, activeMediaId) * songScale
+          (gaplessActive
+            ? Math.max(baseDuration, heardDuration(video, activeMediaId) * songScale)
             : baseDuration),
       );
       setPaused(nextPaused);
@@ -850,14 +857,22 @@ export function PlayerTransport({
 
   const seekStream = useCallback(
     (video: HTMLVideoElement, targetStreamSeconds: number, gaplessActive: boolean) => {
-      if (gaplessActive && video.paused) {
-        pauseGapless(video, activeMediaId);
-        video.currentTime = targetStreamSeconds;
-        const started = video.play();
-        if (started && typeof started.catch === "function") void started.catch(() => {});
+      if (
+        gaplessActive &&
+        activeMediaId &&
+        seekGapless(video, activeMediaId, targetStreamSeconds)
+      ) {
         return;
       }
+      if (gaplessActive) {
+        pauseGapless(video, activeMediaId);
+        handBack(video);
+      }
       video.currentTime = targetStreamSeconds;
+      if (gaplessActive && video.paused) {
+        const started = video.play();
+        if (started && typeof started.catch === "function") void started.catch(() => {});
+      }
     },
     [activeMediaId],
   );
@@ -869,8 +884,11 @@ export function PlayerTransport({
       if (multipart) return multipart.seek(multipart.position() + seconds);
       const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
       const baseTime = gaplessActive ? heardTime(video, activeMediaId) : video.currentTime;
-      const dur =
-        playbackDurationSeconds(serverDuration, video.duration * songScale) / songScale || Infinity;
+      const baseDuration = playbackDurationSeconds(serverDuration, video.duration * songScale);
+      const effectiveDuration = gaplessActive
+        ? Math.max(baseDuration, heardDuration(video, activeMediaId) * songScale)
+        : baseDuration;
+      const dur = effectiveDuration / songScale || Infinity;
       const target = Math.max(0, Math.min(dur, baseTime + seconds / songScale));
       seekStream(video, target, gaplessActive);
     },

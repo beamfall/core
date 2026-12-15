@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { MiniPlayer } from "./MiniPlayer";
-import { heardDuration, heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
+import {
+  heardDuration,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  seekGapless,
+} from "./useGaplessAudio";
 import { loadWaveform, resetWaveformCache, type WaveformInput } from "./useWaveform";
 import * as viewerIntent from "./viewerIntent";
 
@@ -19,6 +25,7 @@ vi.mock("./useGaplessAudio", async (importOriginal) => {
     heardTime: vi.fn(actual.heardTime),
     isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
     pauseGapless: vi.fn(actual.pauseGapless),
+    seekGapless: vi.fn(actual.seekGapless),
   };
 });
 
@@ -32,6 +39,7 @@ afterEach(() => {
   vi.mocked(heardTime).mockImplementation(actualGapless.heardTime);
   vi.mocked(isGaplessPlaying).mockImplementation(actualGapless.isGaplessPlaying);
   vi.mocked(pauseGapless).mockImplementation(actualGapless.pauseGapless);
+  vi.mocked(seekGapless).mockImplementation(actualGapless.seekGapless);
   vi.restoreAllMocks();
 });
 
@@ -316,5 +324,26 @@ describe("MiniPlayer gapless Web Audio playback", () => {
       "aria-valuemax",
       "150",
     );
+  });
+
+  it("seeks via seekGapless and expands duration to heardDuration during gapless playback", () => {
+    vi.mocked(isGaplessPlaying).mockImplementation((_video, id) => id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => 185);
+    vi.mocked(heardDuration).mockImplementation(() => 200);
+    vi.mocked(seekGapless).mockImplementation(() => true);
+
+    const videoRef = createRef<HTMLVideoElement>();
+    const { container } = render(<Mini mediaID="m2" durationSeconds={180} videoRef={videoRef} />);
+    const video = videoRef.current as HTMLVideoElement;
+
+    expect(container.querySelector(".bf-mini-time")).toHaveTextContent("3:05 / 3:20");
+    const slider = screen.getByRole("slider", { name: "Playback position" });
+    expect(slider).toHaveAttribute("aria-valuemax", "200");
+    vi.mocked(pauseGapless).mockClear();
+    vi.mocked(seekGapless).mockClear();
+
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(seekGapless).toHaveBeenCalledWith(video, "m2", 190);
+    expect(pauseGapless).not.toHaveBeenCalled();
   });
 });
