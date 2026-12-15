@@ -1,8 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import beamfallLogo from "@/assets/beamfall-logo.png";
 import { Label } from "@/components/ui/label";
-import { STORY_LIBRARIES, STORY_MEDIA_DETAILS, STORY_PROFILES } from "@/storybook/fixtures";
+import {
+  createAvatarSvgDataUri,
+  STORY_LIBRARIES,
+  STORY_MEDIA_DETAILS,
+  STORY_PROFILES,
+} from "@/storybook/fixtures";
 import { CinemaBackdrop } from "./CinemaBackdrop";
 import { CredentialHelpLink } from "./CredentialHelpLink";
 import { EntityMultiPicker, EntityPicker } from "./EntityPicker";
@@ -53,7 +57,11 @@ export const ProfileAvatars: Story = {
           ))}
           <div className="flex flex-col items-center gap-2">
             <ProfileAvatar
-              profile={{ id: "profile-photo", name: "Maya Lin", pictureURL: beamfallLogo }}
+              profile={{
+                id: "profile-photo",
+                name: "Maya Lin",
+                pictureURL: createAvatarSvgDataUri("Maya Lin", "profile-photo"),
+              }}
               choice={{ picture: "star", tone: 3 }}
               size="xl"
             />

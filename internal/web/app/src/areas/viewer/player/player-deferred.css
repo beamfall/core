@@ -185,7 +185,12 @@
   background: color-mix(in oklab, var(--on-scrim) 7%, var(--scrim));
 }
 
-/* Drill-in dialogs (subtitle styling, playback details) cover the sheet. */
+/* Drill-in dialogs (subtitle styling, playback details) anchor to their row
+ * when rendered standalone and cover the sheet when inside .bf-settings. */
+.bf-menu-anchor {
+  position: relative;
+}
+
 .bf-settings .bf-menu-anchor {
   position: static;
 }
@@ -1727,6 +1732,14 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   animation: bf-audio-fade-out 280ms var(--ease-standard) both;
 }
 
+/* none: static initial render without mount transitions (Storybook previews). */
+.bf-audio-meta[data-words="none"] :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+  :is(.bf-audio-line, .bf-audio-char),
+.bf-audio-stage[data-words="none"] .bf-audio-art-layer {
+  animation: none;
+  transition: none;
+}
+
 @keyframes bf-audio-line-in {
   from {
     opacity: 0;
@@ -2521,7 +2534,9 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   margin-left: -8px;
 }
 
+.bf-visual-toggle,
 .bf-transport .bf-visual-toggle {
+  gap: 6px;
   min-width: 0;
   padding: 0 12px;
 }

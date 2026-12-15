@@ -1,6 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import beamfallLogo from "@/assets/beamfall-logo.png";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type {
@@ -10,6 +9,7 @@ import type {
   PluginSurfaceItem,
   PluginSurfaceQueryResponse,
 } from "@/lib/graphql/types";
+import { createPosterSvgDataUri } from "@/storybook/fixtures";
 import { FeedHealth } from "./feeds/FeedHealth";
 import { FeedList } from "./feeds/FeedList";
 import { FeedRouteSelect } from "./feeds/FeedRouteSelect";
@@ -103,7 +103,7 @@ const INITIAL_ITEMS: PluginSurfaceItem[] = [
     subtitle: "Howard Hawks · 92 min",
     description:
       "Restored 35mm transfer with verified English closed captions and multi-track audio.",
-    imageURL: beamfallLogo,
+    imageURL: createPosterSvgDataUri("His Girl Friday", "1940 · 92 min", "arc-1"),
     badgeLabel: "Available",
     badgeTone: "success",
     mediaID: "media-archive-1",
@@ -126,7 +126,7 @@ const INITIAL_ITEMS: PluginSurfaceItem[] = [
     title: "Voyage to the Moon (1902)",
     subtitle: "Georges Melies · 14 min",
     description: "Hand-tinted restoration from the archival print with orchestral accompaniment.",
-    imageURL: beamfallLogo,
+    imageURL: createPosterSvgDataUri("Voyage to the Moon", "1902 · 14 min", "arc-2"),
     badgeLabel: "Queued",
     badgeTone: "accent",
     meta: [
@@ -148,7 +148,7 @@ const INITIAL_ITEMS: PluginSurfaceItem[] = [
     title: "The General (1926)",
     subtitle: "Buster Keaton · 78 min",
     description: "Silent era comedy feature with dual score tracks and intertitle subtitles.",
-    imageURL: beamfallLogo,
+    imageURL: createPosterSvgDataUri("The General", "1926 · 78 min", "arc-3"),
     badgeLabel: "Checksum mismatch",
     badgeTone: "warning",
     meta: [

@@ -22,6 +22,7 @@ function flattenPlugins(plugins: unknown[]): unknown[] {
 const config: StorybookConfig = {
   framework: "@storybook/react-vite",
   addons: ["@storybook/addon-docs", "@storybook/addon-a11y"],
+  staticDirs: ["../public", { from: "../public", to: "/web" }],
   stories: ["../src/components/**/*.mdx", "../src/**/*.stories.@(ts|tsx)"],
   storySorts: [
     {

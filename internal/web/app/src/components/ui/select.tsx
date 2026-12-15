@@ -50,12 +50,12 @@ function Select({ children, items, onValueChange, ...props }: SelectProps) {
 }
 
 const nativeSelectVariants = cva(
-  "border-input focus-visible:border-ring aria-invalid:border-destructive rounded-md border bg-[var(--control-bg)] text-sm transition-[color,border-color] hover:border-[var(--border-control-hover)] disabled:cursor-not-allowed disabled:opacity-50",
+  "peer border-input focus-visible:border-ring aria-invalid:border-destructive w-full appearance-none rounded-md border bg-[var(--control-bg)] py-0 text-sm leading-normal transition-[color,border-color] hover:border-[var(--border-control-hover)] disabled:cursor-not-allowed disabled:opacity-50",
   {
     variants: {
       size: {
-        default: "h-10 px-3",
-        sm: "h-8 px-2",
+        default: "h-10 ps-3 pe-8",
+        sm: "h-8 ps-2.5 pe-7",
       },
     },
     defaultVariants: {
@@ -79,7 +79,7 @@ function NativeSelect({
   size?: "sm" | "default";
   value: string;
 }) {
-  return (
+  const selectNode = (
     <SelectPrimitive.Root<string> open={false} value={value}>
       <SelectPrimitive.Trigger
         nativeButton={false}
@@ -104,6 +104,24 @@ function NativeSelect({
         }
       />
     </SelectPrimitive.Root>
+  );
+
+  if (!size) {
+    return selectNode;
+  }
+
+  const isFullWidth = typeof className === "string" && /\bw-full\b/.test(className);
+  return (
+    <span className={cn("relative inline-flex max-w-full items-center", isFullWidth && "w-full")}>
+      {selectNode}
+      <ChevronDownIcon
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute size-4 text-[var(--text-muted)] opacity-70 peer-disabled:opacity-40",
+          size === "sm" ? "end-2" : "end-2.5",
+        )}
+      />
+    </span>
   );
 }
 

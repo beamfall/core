@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useRef, useState } from "react";
-import beamfallLogo from "@/assets/beamfall-logo.png";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { MediaCredit } from "@/lib/graphql/types";
+import { createBackdropSvgDataUri, createSquareArtSvgDataUri } from "@/storybook/fixtures";
 import { SUBTITLE_APPEARANCE_DEFAULTS, type SubtitleAppearance } from "../lib/subtitleAppearance";
 import type { ChapterEntry } from "../lib/transport";
 import type { PlayQueueItem } from "../lib/watchQueue";
@@ -78,6 +78,27 @@ const AUDIO_CREDITS: MediaCredit[] = [
   },
 ];
 
+const AUDIO_ART_TRAINS = createSquareArtSvgDataUri(
+  "Tape Loops for Late Trains",
+  "Clara Vance · 24-bit / 96 kHz",
+  "player-audio-trains",
+);
+const AUDIO_ART_NOCTURNES = createSquareArtSvgDataUri(
+  "Nocturnes in Brass & Static",
+  "Clara Vance · Vinyl Master",
+  "player-audio-nocturnes",
+);
+const AUDIO_ART_OVERPASS = createSquareArtSvgDataUri(
+  "Rain on the Overpass",
+  "Clara Vance · Up Next",
+  "player-audio-overpass",
+);
+const AUDIO_ART_MERIDIAN = createSquareArtSvgDataUri(
+  "The Winter Meridian",
+  "Northern Archive · Book 3",
+  "player-audio-meridian",
+);
+
 export const AudioStageStudio: Story = {
   render: () => {
     const [index, setIndex] = useState(3);
@@ -85,10 +106,10 @@ export const AudioStageStudio: Story = {
     const upNext = QUEUE_11.slice(index + 1).map((item) => ({ id: item.id, title: item.title }));
 
     return (
-      <div className="relative min-h-[540px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
+      <div className="relative min-h-[720px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
         <AudioStage
           title={current.title}
-          artworkURL={beamfallLogo}
+          artworkURL={AUDIO_ART_TRAINS}
           credits={AUDIO_CREDITS}
           mediaID={current.id}
           trackKey={current.id}
@@ -101,6 +122,7 @@ export const AudioStageStudio: Story = {
             if (nextIdx >= 0) setIndex(nextIdx);
           }}
           look={PLAYER_LOOK_PRESETS.studio}
+          words="none"
         >
           <NowPlayingDetails
             quality={{
@@ -141,10 +163,10 @@ export const AudioStageCenteredVinyl: Story = {
     }));
 
     return (
-      <div className="relative min-h-[600px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
+      <div className="relative min-h-[960px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
         <AudioStage
           title={current.title}
-          artworkURL={beamfallLogo}
+          artworkURL={AUDIO_ART_NOCTURNES}
           credits={AUDIO_CREDITS}
           mediaID={current.id}
           trackKey={current.id}
@@ -153,6 +175,7 @@ export const AudioStageCenteredVinyl: Story = {
           queueTotal={QUEUE_46.length}
           queueItems={QUEUE_46}
           look={CENTERED_VINYL_LOOK}
+          words="none"
         >
           <NowPlayingDetails
             quality={{
@@ -187,11 +210,12 @@ export const PlaylistDrawer: Story = {
         <div className="relative min-h-[620px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
           <AudioStage
             title={QUEUE_11.find((item) => item.id === currentID)?.title ?? QUEUE_11[0].title}
-            artworkURL={beamfallLogo}
+            artworkURL={AUDIO_ART_TRAINS}
             credits={AUDIO_CREDITS}
             mediaID={currentID}
             playlistPinned={pinned}
             look={PLAYER_LOOK_PRESETS.studio}
+            words="none"
           />
           <UpNextDrawer
             items={QUEUE_11}
@@ -229,7 +253,7 @@ export const PlayingNextOverlay: Story = {
           <PlayingNextCard
             title="Rain on the Overpass"
             artist="Clara Vance"
-            artworkURL={beamfallLogo}
+            artworkURL={AUDIO_ART_OVERPASS}
             remaining={7}
             onPlay={() => setStatus("Playing next track")}
             onDismiss={() => setStatus("Dismissed PlayingNextCard")}
@@ -250,7 +274,7 @@ export const PlayingNextOverlay: Story = {
                 kind: "media",
                 mediaClass: "audio",
                 title: "The Winter Meridian",
-                artwork: { poster: beamfallLogo },
+                artwork: { poster: AUDIO_ART_MERIDIAN },
               },
               sequence: "3",
             }}
@@ -301,10 +325,10 @@ export const PlayerCustomizer: Story = {
             Preset: {look.preset} · Layout: {look.layout}
           </Badge>
         </div>
-        <div className="relative min-h-[680px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
+        <div className="relative min-h-[820px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
           <AudioStage
             title="Signal Box 14"
-            artworkURL={beamfallLogo}
+            artworkURL={AUDIO_ART_TRAINS}
             credits={AUDIO_CREDITS}
             mediaID="q-trk-3"
             queuePosition="3 of 11"
@@ -313,6 +337,7 @@ export const PlayerCustomizer: Story = {
             queueItems={QUEUE_11}
             playlistPinned={open}
             look={look}
+            words="none"
           >
             <NowPlayingDetails
               quality={{
@@ -356,7 +381,7 @@ export const SubtitleStyling: Story = {
     }, []);
 
     return (
-      <div className="relative flex min-h-[640px] items-end justify-end rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-6">
+      <div className="relative flex min-h-[720px] items-end justify-end rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-6 pb-4">
         <div className="w-72">
           <SubtitleStylePanel
             open={open}
@@ -385,8 +410,18 @@ export const SubtitleStyling: Story = {
 };
 
 const CHAPTERS: ChapterEntry[] = [
-  { startSeconds: 0, title: "Prologue: Cold Orbit", thumbnailURL: beamfallLogo, current: false },
-  { startSeconds: 312, title: "Station Four", thumbnailURL: beamfallLogo, current: true },
+  {
+    startSeconds: 0,
+    title: "Prologue: Cold Orbit",
+    thumbnailURL: createBackdropSvgDataUri("Prologue: Cold Orbit", "00:00", "chapter-prologue"),
+    current: false,
+  },
+  {
+    startSeconds: 312,
+    title: "Station Four",
+    thumbnailURL: createBackdropSvgDataUri("Station Four", "05:12", "chapter-station-four"),
+    current: true,
+  },
   { startSeconds: 945, title: "Solar Storm", thumbnailURL: null, current: false },
   { startSeconds: 1680, title: "Analog Recovery", thumbnailURL: null, current: false },
 ];
@@ -441,7 +476,7 @@ export const ChapterAndSyncControls: Story = {
 
         <div
           ref={stageRef}
-          className="relative min-h-[460px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-4"
+          className="relative min-h-[640px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-4"
         >
           <span className="text-dense text-[var(--text-muted)]">
             Stage overlay portal target (chapters menu &amp; shortcut sheet)
