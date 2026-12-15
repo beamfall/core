@@ -5291,20 +5291,29 @@ func (s *Store) smartCollectionSourceItemsLocked(ctx context.Context, filter Lib
 	}
 	filter.AllowedIDs = []LibraryID{collection.LibraryID}
 	filter.AllLibraries = false
+	var items []SourceItem
 	if isSmartRuleSourceExpr(collection.SourceExpr) {
-		return s.smartRuleItemsLocked(ctx, filter, collection.LibraryID, query.ProfileID, collection.ID, collection.SourceExpr, collection.SortExpr, limit, offset)
+		items, err = s.smartRuleItemsLocked(ctx, filter, collection.LibraryID, query.ProfileID, collection.ID, collection.SourceExpr, collection.SortExpr, limit, offset)
+	} else {
+		source, decErr := decodeSmartCollectionSourceExpr(collection.SourceExpr)
+		if decErr != nil {
+			return nil, decErr
+		}
+		if source.LibraryID != "" && source.LibraryID != collection.LibraryID {
+			return nil, ValidationError("smart collection source libraryID must match collection library")
+		}
+		source.LibraryID = collection.LibraryID
+		source.ProfileID = query.ProfileID
+		source.EntityBrowseRules = query.EntityBrowseRules
+		items, err = s.sourceItemsForKind(ctx, filter, source, limit, offset)
 	}
-	source, err := decodeSmartCollectionSourceExpr(collection.SourceExpr)
-	if err != nil {
+	if err != nil || len(items) == 0 {
+		return items, err
+	}
+	if err := s.stampLeavingSoonSubtitlesLocked(ctx, filter, collection.ID, items); err != nil {
 		return nil, err
 	}
-	if source.LibraryID != "" && source.LibraryID != collection.LibraryID {
-		return nil, ValidationError("smart collection source libraryID must match collection library")
-	}
-	source.LibraryID = collection.LibraryID
-	source.ProfileID = query.ProfileID
-	source.EntityBrowseRules = query.EntityBrowseRules
-	return s.sourceItemsForKind(ctx, filter, source, limit, offset)
+	return items, nil
 }
 
 // libraryVisible is the single Library-visibility chokepoint. Two independent

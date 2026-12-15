@@ -376,6 +376,202 @@ func TestRetentionKeepDoesNotBlockManagerTrash(t *testing.T) {
 	}
 }
 
+func TestLeavingSoonDeadlinesAndSubtitles(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	now := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)
+
+	// No rules configured -> disabled, nil deadlines.
+	enabled, deadlines, err := st.LeavingSoonDeadlines(ctx, LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil {
+		t.Fatalf("LeavingSoonDeadlines (empty): %v", err)
+	}
+	if enabled || deadlines != nil {
+		t.Fatalf("empty LeavingSoonDeadlines = (%v, %v), want (false, nil)", enabled, deadlines)
+	}
+
+	library := createRetentionLibrary(t, st, "Leaving Soon Library")
+	hiddenLib, err := st.CreateLibrary(ctx, "Restricted Retention", true, "", "profile-default")
+	if err != nil {
+		t.Fatalf("CreateLibrary restricted: %v", err)
+	}
+	allFilter := LibraryFilter{AllLibraries: true, Revealed: true}
+	unrevealedFilter := LibraryFilter{AllowedIDs: []LibraryID{library.ID, hiddenLib.ID}, Revealed: false}
+
+	active := importRetentionMedia(t, st, library.ID, "ls-active", "Active Candidate")
+	held := importRetentionMedia(t, st, library.ID, "ls-held", "Held Candidate")
+	kept := importRetentionMedia(t, st, library.ID, "ls-kept", "Kept Candidate")
+	trashed := importRetentionMedia(t, st, library.ID, "ls-trashed", "Trashed Candidate")
+	restricted := importRetentionMedia(t, st, hiddenLib.ID, "ls-restricted", "Restricted Candidate")
+
+	// Two rules on the same library with different grace periods -> earliest wins.
+	ruleLong, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Name:                "Leaving soon (10d)",
+		SourceExpr:          `{"kind":"all-items"}`,
+		TargetLibraryID:     library.ID,
+		GraceDays:           10,
+		RevealedAtAuthoring: true,
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateRetentionRule long: %v", err)
+	}
+	ruleShort, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Name:                "Leaving soon (5d)",
+		SourceExpr:          `{"kind":"all-items"}`,
+		TargetLibraryID:     library.ID,
+		GraceDays:           5,
+		RevealedAtAuthoring: true,
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateRetentionRule short: %v", err)
+	}
+	ruleRestricted, err := st.CreateRetentionRule(ctx, RetentionRule{
+		Name:                "Leaving soon (restricted)",
+		SourceExpr:          `{"kind":"all-items"}`,
+		TargetLibraryID:     hiddenLib.ID,
+		GraceDays:           3,
+		RevealedAtAuthoring: true,
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateRetentionRule restricted: %v", err)
+	}
+
+	// Initial sweep records candidates at `now`.
+	if trashedCount, skipped, err := st.ApplyRetentionRules(ctx, now); err != nil || skipped || trashedCount != 0 {
+		t.Fatalf("initial ApplyRetentionRules trashed=%d skipped=%v err=%v", trashedCount, skipped, err)
+	}
+	if err := st.SetRetentionCandidateHold(ctx, ruleLong.ID, held.ID, true, allFilter, now); err != nil {
+		t.Fatalf("SetRetentionCandidateHold long: %v", err)
+	}
+	if err := st.SetRetentionCandidateHold(ctx, ruleShort.ID, held.ID, true, allFilter, now); err != nil {
+		t.Fatalf("SetRetentionCandidateHold short: %v", err)
+	}
+	if err := st.SetMediaKeep(ctx, "profile-default", kept.ID, true, allFilter); err != nil {
+		t.Fatalf("SetMediaKeep: %v", err)
+	}
+	if err := st.TrashMedia(ctx, trashed.ID, allFilter); err != nil {
+		t.Fatalf("TrashMedia: %v", err)
+	}
+
+	// Revealed filter sees active + restricted, excludes held, kept, trashed.
+	enabled, deadlines, err = st.LeavingSoonDeadlines(ctx, allFilter)
+	if err != nil {
+		t.Fatalf("LeavingSoonDeadlines (revealed): %v", err)
+	}
+	if !enabled {
+		t.Fatal("LeavingSoonDeadlines enabled = false, want true")
+	}
+	wantActiveDeadline := now.Add(5 * 24 * time.Hour)
+	if got, ok := deadlines[active.ID]; !ok || !got.Equal(wantActiveDeadline) {
+		t.Fatalf("deadlines[active] = (%v, %v), want (%v, true)", got, ok, wantActiveDeadline)
+	}
+	if _, ok := deadlines[held.ID]; ok {
+		t.Fatalf("held media should not have a deadline: %v", deadlines[held.ID])
+	}
+	if _, ok := deadlines[kept.ID]; ok {
+		t.Fatalf("kept media should not have a deadline: %v", deadlines[kept.ID])
+	}
+	if _, ok := deadlines[trashed.ID]; ok {
+		t.Fatalf("trashed media should not have a deadline: %v", deadlines[trashed.ID])
+	}
+	if got, ok := deadlines[restricted.ID]; !ok || !got.Equal(now.Add(3*24*time.Hour)) {
+		t.Fatalf("deadlines[restricted] = (%v, %v), want %v", got, ok, now.Add(3*24*time.Hour))
+	}
+
+	// Unrevealed filter excludes restricted library's candidate.
+	enabled, unrevealedDeadlines, err := st.LeavingSoonDeadlines(ctx, unrevealedFilter)
+	if err != nil {
+		t.Fatalf("LeavingSoonDeadlines (unrevealed): %v", err)
+	}
+	if !enabled {
+		t.Fatal("unrevealed LeavingSoonDeadlines enabled = false, want true")
+	}
+	if _, ok := unrevealedDeadlines[restricted.ID]; ok {
+		t.Fatal("unrevealed filter leaked restricted library deadline")
+	}
+	if _, ok := unrevealedDeadlines[active.ID]; !ok {
+		t.Fatal("unrevealed filter missing visible active deadline")
+	}
+
+	// Smart collection SourceItems stamps "Watch by <date>" subtitle on active unheld/unkept items.
+	items, err := st.SourceItems(ctx, allFilter, SourceQuery{
+		Kind:  "smart-collection",
+		Value: string(ruleShort.SmartCollectionID),
+		Limit: 20,
+	})
+	if err != nil {
+		t.Fatalf("SourceItems smart-collection: %v", err)
+	}
+	wantSubtitle := "Watch by " + wantActiveDeadline.Format("Jan 2, 2006")
+	subtitlesByID := make(map[MediaID]string, len(items))
+	for _, it := range items {
+		subtitlesByID[it.ID] = it.Subtitle["en"]
+	}
+	if subtitlesByID[active.ID] != wantSubtitle {
+		t.Fatalf("smart-collection active subtitle = %q, want %q", subtitlesByID[active.ID], wantSubtitle)
+	}
+	if subtitlesByID[held.ID] != "" {
+		t.Fatalf("smart-collection held subtitle = %q, want empty", subtitlesByID[held.ID])
+	}
+	if subtitlesByID[kept.ID] != "" {
+		t.Fatalf("smart-collection kept subtitle = %q, want empty", subtitlesByID[kept.ID])
+	}
+
+	// Disabling all rules disables LeavingSoonDeadlines and omits smart-collection subtitles.
+	for _, rule := range []RetentionRule{ruleLong, ruleShort, ruleRestricted} {
+		disabled := false
+		if _, err := st.UpdateRetentionRule(ctx, rule.ID, RetentionRulePatch{Enabled: &disabled}, now); err != nil {
+			t.Fatalf("disable rule %s: %v", rule.ID, err)
+		}
+	}
+	enabled, deadlines, err = st.LeavingSoonDeadlines(ctx, allFilter)
+	if err != nil {
+		t.Fatalf("LeavingSoonDeadlines (all disabled): %v", err)
+	}
+	if enabled || deadlines != nil {
+		t.Fatalf("disabled LeavingSoonDeadlines = (%v, %v), want (false, nil)", enabled, deadlines)
+	}
+	items, err = st.SourceItems(ctx, allFilter, SourceQuery{
+		Kind:  "smart-collection",
+		Value: string(ruleShort.SmartCollectionID),
+		Limit: 20,
+	})
+	if err != nil {
+		t.Fatalf("SourceItems disabled smart-collection: %v", err)
+	}
+	for _, it := range items {
+		if it.Subtitle["en"] != "" {
+			t.Fatalf("disabled smart-collection item %s kept subtitle %q", it.ID, it.Subtitle["en"])
+		}
+	}
+}
+
+func TestLeavingSoonDeadlinesTrashDisabled(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, TrashDisabled: true})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)
+	library := createRetentionLibrary(t, st, "Trash Disabled Retention")
+	if _, err := st.CreateRetentionRule(ctx, RetentionRule{
+		SourceExpr:          `{"kind":"all-items"}`,
+		TargetLibraryID:     library.ID,
+		GraceDays:           5,
+		RevealedAtAuthoring: true,
+	}, now); err != nil {
+		t.Fatalf("CreateRetentionRule: %v", err)
+	}
+	enabled, deadlines, err := st.LeavingSoonDeadlines(ctx, LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil {
+		t.Fatalf("LeavingSoonDeadlines: %v", err)
+	}
+	if enabled || deadlines != nil {
+		t.Fatalf("TrashDisabled LeavingSoonDeadlines = (%v, %v), want (false, nil)", enabled, deadlines)
+	}
+}
+
 func createRetentionLibrary(t *testing.T, st *Store, title string) Library {
 	t.Helper()
 	library, err := st.CreateLibrary(context.Background(), title, false, "", "profile-default")

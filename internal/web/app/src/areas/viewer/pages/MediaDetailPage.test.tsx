@@ -2119,4 +2119,29 @@ describe("MediaDetailPage", () => {
     expect(playDocked).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("path")).toHaveTextContent("/watch/m2");
   });
+
+  it("renders a quiet-tonal Watch by callout in the hero metadata area when a retention deadline is active", async () => {
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          enabled: true,
+          deadlines: { m1: tomorrow },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.mocked(fetchMedia).mockResolvedValue({ ...media, id: "m1" });
+
+    const first = renderAt(["/media/m1"]);
+    const callout = await screen.findByTestId("watch-by-callout");
+    expect(callout).toHaveTextContent("Watch by tomorrow");
+    first.unmount();
+
+    vi.mocked(fetchMedia).mockResolvedValue({ ...media, id: "m2" });
+    renderAt(["/media/m2"]);
+    await screen.findByRole("heading", { name: "Server title" });
+    expect(screen.queryByTestId("watch-by-callout")).toBeNull();
+    fetchSpy.mockRestore();
+  });
 });

@@ -144,12 +144,35 @@ func (s *Store) RetentionRules(ctx context.Context) ([]RetentionRule, error) {
 	return s.retentionRules(ctx)
 }
 
+func (s *Store) serverConfigValueLocked(ctx context.Context, key string) (string, error) {
+	var raw string
+	err := s.catalogR.QueryRowContext(ctx, `SELECT value FROM server_config WHERE key = ?`, key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
+func (s *Store) retentionRulesLocked(ctx context.Context) ([]RetentionRule, error) {
+	raw, err := s.serverConfigValueLocked(ctx, retentionRulesConfigKey)
+	if err != nil {
+		return nil, err
+	}
+	return decodeRetentionRules(raw)
+}
+
 func (s *Store) retentionRules(ctx context.Context) ([]RetentionRule, error) {
 	values, err := s.serverConfigValues(ctx)
 	if err != nil {
 		return nil, err
 	}
-	raw := values[retentionRulesConfigKey]
+	return decodeRetentionRules(values[retentionRulesConfigKey])
+}
+
+func decodeRetentionRules(raw string) ([]RetentionRule, error) {
 	if strings.TrimSpace(raw) == "" {
 		return []RetentionRule{}, nil
 	}
@@ -582,12 +605,148 @@ func stringFromRaw(value any) string {
 	return ""
 }
 
+func (s *Store) retentionCandidatesLocked(ctx context.Context, ruleID string) (map[MediaID]retentionCandidate, error) {
+	raw, err := s.serverConfigValueLocked(ctx, retentionCandidateKey(ruleID))
+	if err != nil {
+		return nil, err
+	}
+	return decodeRetentionCandidates(raw)
+}
+
 func (s *Store) retentionCandidates(ctx context.Context, ruleID string) (map[MediaID]retentionCandidate, error) {
 	values, err := s.serverConfigValues(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return decodeRetentionCandidates(values[retentionCandidateKey(ruleID)])
+}
+
+// LeavingSoonDeadlines reports whether autonomous retention is active (Trash is
+// enabled and at least one RetentionRule is enabled) and maps every visible,
+// non-trashed, unheld, unkept candidate MediaID to its earliest retention
+// deadline across all enabled rules visible under filter.
+func (s *Store) LeavingSoonDeadlines(ctx context.Context, filter LibraryFilter) (bool, map[MediaID]time.Time, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, nil, err
+	}
+	return s.leavingSoonDeadlinesLocked(ctx, filter)
+}
+
+func (s *Store) leavingSoonDeadlinesLocked(ctx context.Context, filter LibraryFilter) (bool, map[MediaID]time.Time, error) {
+	if s.trashDisabled {
+		return false, nil, nil
+	}
+	rules, err := s.retentionRulesLocked(ctx)
+	if err != nil {
+		return false, nil, err
+	}
+	hasEnabled := false
+	for _, rule := range rules {
+		if rule.Enabled {
+			hasEnabled = true
+			break
+		}
+	}
+	if !hasEnabled {
+		return false, nil, nil
+	}
+	libraries, err := loadLibraries(ctx, s.catalogR)
+	if err != nil {
+		return false, nil, err
+	}
+	libraryByID := make(map[LibraryID]Library, len(libraries))
+	for _, lib := range libraries {
+		libraryByID[lib.ID] = lib
+	}
+	deadlines := make(map[MediaID]time.Time)
+	for _, rule := range rules {
+		if !rule.Enabled {
+			continue
+		}
+		lib, ok := libraryByID[rule.TargetLibraryID]
+		if !ok || !libraryVisible(lib, filter) {
+			continue
+		}
+		candidates, err := s.retentionCandidatesLocked(ctx, rule.ID)
+		if err != nil {
+			return false, nil, err
+		}
+		if len(candidates) == 0 {
+			continue
+		}
+		candidateIDs := make([]MediaID, 0, len(candidates))
+		for id, c := range candidates {
+			if c.FirstMatchedAt.IsZero() || !c.HeldAt.IsZero() {
+				continue
+			}
+			candidateIDs = append(candidateIDs, id)
+		}
+		if len(candidateIDs) == 0 {
+			continue
+		}
+		ruleFilter := filter
+		ruleFilter.AllowedIDs = []LibraryID{rule.TargetLibraryID}
+		ruleFilter.AllLibraries = false
+		visible, err := s.visibleMediaIDsSQL(ctx, candidateIDs, ruleFilter)
+		if err != nil {
+			return false, nil, err
+		}
+		grace := time.Duration(rule.GraceDays) * 24 * time.Hour
+		for _, id := range candidateIDs {
+			if libID, ok := visible[id]; !ok || libID != rule.TargetLibraryID {
+				continue
+			}
+			kept, err := s.mediaFavoritedByAny(ctx, id)
+			if err != nil {
+				return false, nil, err
+			}
+			if kept {
+				continue
+			}
+			deadline := candidates[id].FirstMatchedAt.UTC().Add(grace)
+			if prev, exists := deadlines[id]; !exists || deadline.Before(prev) {
+				deadlines[id] = deadline
+			}
+		}
+	}
+	return true, deadlines, nil
+}
+
+func (s *Store) stampLeavingSoonSubtitlesLocked(ctx context.Context, filter LibraryFilter, collectionID SmartCollectionID, items []SourceItem) error {
+	if s.trashDisabled || len(items) == 0 {
+		return nil
+	}
+	rules, err := s.retentionRulesLocked(ctx)
+	if err != nil {
+		return err
+	}
+	backsRetention := false
+	for _, rule := range rules {
+		if rule.Enabled && rule.SmartCollectionID == collectionID {
+			backsRetention = true
+			break
+		}
+	}
+	if !backsRetention {
+		return nil
+	}
+	enabled, deadlines, err := s.leavingSoonDeadlinesLocked(ctx, filter)
+	if err != nil || !enabled || len(deadlines) == 0 {
+		return err
+	}
+	for i := range items {
+		if len(items[i].Subtitle) > 0 {
+			continue
+		}
+		if deadline, ok := deadlines[items[i].ID]; ok {
+			items[i].Subtitle = map[string]string{
+				"en": "Watch by " + deadline.Format("Jan 2, 2006"),
+			}
+		}
+	}
+	return nil
 }
 
 func decodeRetentionCandidates(raw string) (map[MediaID]retentionCandidate, error) {

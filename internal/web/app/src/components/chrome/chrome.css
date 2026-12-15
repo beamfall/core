@@ -2048,6 +2048,30 @@
   padding: 0;
 }
 
+[data-register="viewer"] .bf-card-watch-by {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in oklab, var(--state-warning) 35%, var(--border-hairline));
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--state-warning) 10%, transparent);
+  color: var(--state-warning);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-register="viewer"] .bf-card-watch-by > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 [data-register="viewer"] .bf-card-play {
   position: absolute;
   inset: 0;

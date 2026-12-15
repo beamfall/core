@@ -2035,6 +2035,9 @@ function resolveRestEndpoint(
   if (path === "/api/playback-prewarm") {
     return jsonResponse({ ok: true });
   }
+  if (path === "/api/leaving-soon/deadlines") {
+    return jsonResponse({ enabled: false, deadlines: {} });
+  }
   if (path.startsWith("/api/")) {
     return jsonResponse({ ok: true });
   }

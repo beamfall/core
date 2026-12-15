@@ -1,9 +1,10 @@
-import { Check, Play } from "lucide-react";
+import { Check, Clock, Play } from "lucide-react";
 import type { CSSProperties, MouseEvent, PointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCardImageSizes } from "@/components/chrome/posterSize";
 import { ActionTooltip } from "@/components/ui/tooltip";
+import { displayString } from "@/lib/display";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
@@ -23,6 +24,7 @@ import { cardPreviewAllowed } from "../lib/cardPreview";
 import { cardAccessibleName, cardRating, cardState } from "../lib/cardState";
 import { cardHeading, cardSubline, showsAudioEntityDetails } from "../lib/cardTitles";
 import { entityLinkState } from "../lib/entityPreview";
+import { formatWatchBy, useLeavingSoonDeadlines } from "../lib/leavingSoon";
 import type { LibraryViewMode } from "../lib/libraryBrowse";
 import { mediaPath } from "../lib/mediaAddress";
 import { mediaLinkState } from "../lib/mediaDetail";
@@ -134,8 +136,14 @@ export function MediaItemCard({
   const hasPlayButton = showPlayButton && isMedia && !item.locked;
   const state = cardState(item, t);
   const rating = isMedia ? cardRating(item, displayLocale, t) : undefined;
+  const deadlines = useLeavingSoonDeadlines();
+  const watchByDeadline = isMedia ? deadlines.get(item.id) : undefined;
+  const watchByLabel = watchByDeadline ? formatWatchBy(watchByDeadline, displayLocale, t) : "";
   const isTable = display === "table";
-  const { heading, lead } = cardHeading(item, nameContainer, displayLocale);
+  const rawSubtitle = displayString(item.subtitle, displayLocale);
+  const cardCopyItem =
+    watchByLabel && rawSubtitle.startsWith("Watch by ") ? { ...item, subtitle: undefined } : item;
+  const { heading, lead } = cardHeading(cardCopyItem, nameContainer, displayLocale);
   // An unplayed child draws its container's poster, or the glyph, instead of
   // its own art, drops its summary and never plays a hover preview (spoiler
   // guard, CORE-3057).
@@ -143,7 +151,7 @@ export function MediaItemCard({
   const spoilerState = spoiler.state(item, item.container?.id);
   const spoilerHidden = spoilerState === "hidden";
   const subline = cardSubline(
-    spoilerHidden ? { ...item, summary: undefined } : item,
+    spoilerHidden ? { ...cardCopyItem, summary: undefined } : cardCopyItem,
     showYear || isTable,
     displayLocale,
     lead,
@@ -505,7 +513,7 @@ export function MediaItemCard({
         onClick={
           showPlayButton || viewTransition ? (event) => activateLink(event, open) : undefined
         }
-        aria-label={cardAccessibleName({ ...item, title: labelTitle }, state, rating)}
+        aria-label={cardAccessibleName({ ...item, title: labelTitle }, state, rating, watchByLabel)}
         onBlur={stopPreview}
         onPointerCancel={stopPreview}
         onPointerEnter={handlePointerEnter}
@@ -614,6 +622,12 @@ export function MediaItemCard({
             <span aria-hidden="true" className="bf-card-rating">
               {rating.text && <span className="bf-card-cert">{rating.text}</span>}
               {rating.score && <span>{`\u2605 ${rating.score}`}</span>}
+            </span>
+          )}
+          {watchByLabel && (
+            <span aria-hidden="true" className="bf-card-watch-by" data-testid="watch-by-badge">
+              <Clock size={11} aria-hidden="true" />
+              <span>{watchByLabel}</span>
             </span>
           )}
         </div>

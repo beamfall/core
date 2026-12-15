@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ChevronRight,
+  Clock,
   ImageUp,
   Pencil,
   Play,
@@ -72,6 +73,7 @@ import {
   useContainerContext,
 } from "../lib/containerContext";
 import { entryAvailabilityKey } from "../lib/feeds";
+import { formatWatchBy, useLeavingSoonDeadlines } from "../lib/leavingSoon";
 import { mediaPath } from "../lib/mediaAddress";
 import {
   fetchMedia,
@@ -153,6 +155,7 @@ export function MediaDetailPage() {
   const identity = useViewerIdentity();
   const t = useT();
   const locale = useDisplayLocale();
+  const deadlines = useLeavingSoonDeadlines();
   const cacheKey = mediaDetailCacheKey(mediaId);
   const [detail, setDetail] = useState<MediaDetail | null>(
     () => readViewerCache<MediaDetail>(identity, cacheKey) ?? null,
@@ -654,6 +657,8 @@ export function MediaDetailPage() {
   const siblingsPending = siblingRows.wanted && siblingRows.rows === null;
 
   const meta = metaItems.length > 0 || streamBadges.length > 0;
+  const watchByDeadline = media?.id ? deadlines.get(media.id) : undefined;
+  const watchByLabel = watchByDeadline ? formatWatchBy(watchByDeadline, locale, t) : "";
 
   return (
     <AppShell actions={<ViewerActions />}>
@@ -758,6 +763,12 @@ export function MediaDetailPage() {
                     </li>
                   ))}
                 </ul>
+              )}
+              {watchByLabel && (
+                <p className="bf-detail-watch-by" data-testid="watch-by-callout">
+                  <Clock size={14} aria-hidden="true" />
+                  <span>{watchByLabel}</span>
+                </p>
               )}
               {categories.length > 0 && (
                 <p className="bf-detail-categories">

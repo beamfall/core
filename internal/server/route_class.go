@@ -117,6 +117,7 @@ var exactRouteClasses = map[string]AccessClass{
 	"POST /api/console/request-bridge/test":          AccessPrivateUI,
 	"POST /api/console/request-bridge/sync":          AccessPrivateUI,
 	"POST /api/console/library-requests/{id}/status": AccessPrivateUI,
+	"GET /api/leaving-soon/deadlines":                AccessPrivateUI,
 	"POST /api/preview-info":                         AccessPrivateUI,
 	"POST /api/player-spec/resolve":                  AccessPrivateUI,
 	"POST /api/beam/offers":                          AccessPrivateUI,

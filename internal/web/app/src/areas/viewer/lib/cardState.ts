@@ -55,8 +55,9 @@ export function cardAccessibleName(
   item: SourceItem,
   state: CardState,
   rating?: CardRating,
+  watchByLabel?: string,
 ): string {
-  return [item.title, rating?.label, state.label].filter(Boolean).join(", ");
+  return [item.title, rating?.label, state.label, watchByLabel].filter(Boolean).join(", ");
 }
 
 /** What a card says about its content rating and audience score (CORE-2400). */

@@ -100,6 +100,7 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPost, Pattern: "/api/console/request-bridge/test", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/console/request-bridge/sync", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/console/library-requests/{id}/status", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodGet, Pattern: "/api/leaving-soon/deadlines", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/preview-info", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/player-spec/resolve", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/beam/offers", RevealClass: reveal.ContentJSON},

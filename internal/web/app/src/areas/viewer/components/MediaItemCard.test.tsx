@@ -1190,3 +1190,36 @@ describe("MediaItemCard dominantColor backing & fade-in", () => {
     }
   });
 });
+
+describe("MediaItemCard Watch by badge", () => {
+  it("renders a quiet-tonal Watch by badge only for media with an active deadline and avoids duplicate synthetic subtitle", async () => {
+    vi.useRealTimers();
+    const future = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          enabled: true,
+          deadlines: { "media-alpha": future },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { unmount } = renderCard({
+      id: "media-alpha",
+      title: "Alpha",
+      subtitle: { en: "Watch by Dec 22, 2026" },
+    });
+
+    const badge = await screen.findByTestId("watch-by-badge");
+    expect(badge).toHaveTextContent(/^Watch by /);
+    expect(screen.queryByText("Watch by Dec 22, 2026")).toBeNull();
+    unmount();
+
+    renderCard({
+      id: "media-beta",
+      title: "Beta",
+    });
+    expect(screen.queryByTestId("watch-by-badge")).toBeNull();
+  });
+});

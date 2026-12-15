@@ -88,6 +88,9 @@ export const mediaDetailStrings = {
     entityBrowseInspectorLabel: "Item details",
     entityBrowseOpenFullPage: "Open full page",
     entityBrowseEmpty: "No items match your filters.",
+    mediaDetailWatchToday: "Watch today",
+    mediaDetailWatchByTomorrow: "Watch by tomorrow",
+    mediaDetailWatchByDate: "Watch by {date}",
   },
   fr: {
     entityChildSearch: "Rechercher dans {title}",
@@ -166,6 +169,9 @@ export const mediaDetailStrings = {
     entityBrowseInspectorLabel: "Détails de l’élément",
     entityBrowseOpenFullPage: "Ouvrir la fiche complète",
     entityBrowseEmpty: "Aucun élément ne correspond à vos filtres.",
+    mediaDetailWatchToday: "À voir aujourd’hui",
+    mediaDetailWatchByTomorrow: "À voir d’ici demain",
+    mediaDetailWatchByDate: "À voir d’ici le {date}",
   },
   de: {
     entityChildSearch: "In {title} suchen",
@@ -245,6 +251,9 @@ export const mediaDetailStrings = {
     entityBrowseInspectorLabel: "Elementdetails",
     entityBrowseOpenFullPage: "Vollständige Seite öffnen",
     entityBrowseEmpty: "Keine Einträge entsprechen deinen Filtern.",
+    mediaDetailWatchToday: "Heute ansehen",
+    mediaDetailWatchByTomorrow: "Bis morgen ansehen",
+    mediaDetailWatchByDate: "Bis {date} ansehen",
   },
   es: {
     entityChildSearch: "Buscar en {title}",
@@ -322,6 +331,9 @@ export const mediaDetailStrings = {
     entityBrowseInspectorLabel: "Detalles del elemento",
     entityBrowseOpenFullPage: "Abrir página completa",
     entityBrowseEmpty: "Ningún elemento coincide con tus filtros.",
+    mediaDetailWatchToday: "Ver hoy",
+    mediaDetailWatchByTomorrow: "Ver antes de mañana",
+    mediaDetailWatchByDate: "Ver antes del {date}",
   },
   pt: {
     entityChildSearch: "Pesquisar em {title}",
@@ -399,5 +411,8 @@ export const mediaDetailStrings = {
     entityBrowseInspectorLabel: "Detalhes do item",
     entityBrowseOpenFullPage: "Abrir página completa",
     entityBrowseEmpty: "Nenhum item corresponde aos seus filtros.",
+    mediaDetailWatchToday: "Assistir hoje",
+    mediaDetailWatchByTomorrow: "Assistir até amanhã",
+    mediaDetailWatchByDate: "Assistir até {date}",
   },
 };

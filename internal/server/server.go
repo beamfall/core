@@ -149,6 +149,7 @@ type Server struct {
 	prewarmConfigs     prewarmConfigStore
 	prewarmEnvMode     string
 	libraryRequests    libraryRequestStore
+	leavingSoon        leavingSoonStore
 	requestBridge      *requestbridge.SeerrClient
 	// eventStreams counts open /api/events and /v1/events streams for the
 	// per-principal cap and the open-streams gauge.
@@ -401,6 +402,9 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	if libReq, ok := jobStats.(libraryRequestStore); ok {
 		s.libraryRequests = libReq
 	}
+	if leavingSoon, ok := jobStats.(leavingSoonStore); ok {
+		s.leavingSoon = leavingSoon
+	}
 	s.requestBridge = requestbridge.NewSeerrClient()
 	s.handle(http.MethodGet, "/health", "", s.health)
 	s.handle(http.MethodGet, "/metrics", reveal.Aggregate, s.metrics)
@@ -424,6 +428,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodPost, "/api/playback-prewarm", reveal.ContentJSON, s.playbackPrewarm)
 	s.registerPrewarmConfigRoutes()
 	s.registerLibraryRequestRoutes()
+	s.registerLeavingSoonRoutes()
 	s.handle(http.MethodPost, "/api/preview-info", reveal.ContentJSON, s.previewInfo)
 	s.handle(http.MethodPost, "/api/player-spec/resolve", reveal.ContentJSON, s.resolvePlayerSpec)
 	s.handle(http.MethodPost, "/api/beam/offers", reveal.ContentJSON, s.createBeamOffer)
