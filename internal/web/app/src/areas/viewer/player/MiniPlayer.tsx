@@ -1,4 +1,13 @@
-import { type LucideIcon, Maximize2, Pause, Play, SkipForward, X } from "lucide-react";
+import {
+  type LucideIcon,
+  Maximize2,
+  Pause,
+  Play,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
 import {
   Fragment,
   type KeyboardEvent,
@@ -12,8 +21,11 @@ import type { MediaCredit } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { formatAriaTime, formatClockTime, playbackDurationSeconds } from "../lib/transport";
 import { useRemotePlayerTarget } from "../remote/remoteControl";
+import { listenerMuted, setListenerMuted } from "./listenerMute";
 import { NeighbourTip } from "./NeighbourTip";
 import type { PartPlayback } from "./partTimeline";
+import { savePlayerVolume } from "./playerVolume";
+import { fadeBaseVolume } from "./trackFade";
 import {
   handBack,
   heardDuration,
@@ -85,6 +97,7 @@ export function MiniPlayer({
 }) {
   const t = useT();
   const [paused, setPaused] = useState(true);
+  const [muted, setMuted] = useState(false);
   const [time, setTime] = useState({ current: 0, duration: 0 });
   const [failedArtwork, setFailedArtwork] = useState("");
   // Song seconds a drag on the seek strip is previewing; it seeks on release.
@@ -99,6 +112,7 @@ export function MiniPlayer({
       const nextPaused = gaplessActive ? false : video.paused;
       lastSyncedPaused = nextPaused;
       setPaused(nextPaused);
+      setMuted(listenerMuted(video));
       const baseDuration = playbackDurationSeconds(durationSeconds, video.duration * songScale);
       setTime({
         current:
@@ -126,6 +140,7 @@ export function MiniPlayer({
       "canplay",
       "seeked",
       "emptied",
+      "volumechange",
     ];
     for (const name of events) video.addEventListener(name, sync);
     const interval = mediaID
@@ -172,6 +187,15 @@ export function MiniPlayer({
     }
     if (video.paused) video.play()?.catch(() => {});
     else video.pause();
+  }
+
+  function toggleMute() {
+    const video = videoRef.current;
+    if (!video) return;
+    setListenerMuted(video, !listenerMuted(video));
+    const nextMuted = listenerMuted(video);
+    setMuted(nextMuted);
+    savePlayerVolume({ muted: nextMuted, volume: fadeBaseVolume(video) });
   }
 
   function seekTo(songSeconds: number) {
@@ -328,6 +352,16 @@ export function MiniPlayer({
           </button>
           {onNext && nextTitle && <NeighbourTip eyebrow={t("nextInQueue")} title={nextTitle} />}
         </span>
+        <button
+          type="button"
+          className="bf-mini-button bf-mini-mute"
+          aria-label={muted ? t("unmute") : t("mute")}
+          title={muted ? t("unmute") : t("mute")}
+          aria-pressed={muted}
+          onClick={toggleMute}
+        >
+          {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+        </button>
         <button
           type="button"
           className="bf-mini-button bf-mini-open"

@@ -6,7 +6,9 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
+import { holdMute, listenerMuted, releaseMute, setListenerMuted } from "./listenerMute";
 import { MiniPlayer } from "./MiniPlayer";
+import * as playerVolume from "./playerVolume";
 import {
   heardDuration,
   heardTime,
@@ -373,5 +375,104 @@ describe("MiniPlayer maximize control", () => {
     expect(openBtn).toHaveClass("bf-mini-open");
     fireEvent.click(openBtn);
     expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MiniPlayer mute control", () => {
+  it("renders Mute button, toggles listenerMuted, updates aria-label and aria-pressed, and persists via savePlayerVolume", () => {
+    const saveSpy = vi.spyOn(playerVolume, "savePlayerVolume");
+    const videoRef = createRef<HTMLVideoElement>();
+    render(<Mini mediaID="m1" videoRef={videoRef} />);
+    const video = videoRef.current as HTMLVideoElement;
+    video.volume = 0.65;
+
+    const muteBtn = screen.getByRole("button", { name: "Mute" });
+    expect(muteBtn).toHaveClass("bf-mini-mute");
+    expect(muteBtn).toHaveAttribute("title", "Mute");
+    expect(muteBtn).toHaveAttribute("aria-pressed", "false");
+    expect(listenerMuted(video)).toBe(false);
+
+    fireEvent.click(muteBtn);
+
+    expect(listenerMuted(video)).toBe(true);
+    const unmuteBtn = screen.getByRole("button", { name: "Unmute" });
+    expect(unmuteBtn).toHaveAttribute("title", "Unmute");
+    expect(unmuteBtn).toHaveAttribute("aria-pressed", "true");
+    expect(saveSpy).toHaveBeenLastCalledWith({ muted: true, volume: 0.65 });
+
+    fireEvent.click(unmuteBtn);
+
+    expect(listenerMuted(video)).toBe(false);
+    expect(screen.getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "false");
+    expect(saveSpy).toHaveBeenLastCalledWith({ muted: false, volume: 0.65 });
+  });
+
+  it("toggles listenerMuted while shadow <video> mute is held for gapless playback", () => {
+    const saveSpy = vi.spyOn(playerVolume, "savePlayerVolume");
+    const videoRef = createRef<HTMLVideoElement>();
+    render(<Mini mediaID="m1" videoRef={videoRef} />);
+    const video = videoRef.current as HTMLVideoElement;
+    video.volume = 0.8;
+    holdMute(video);
+    try {
+      expect(video.muted).toBe(true);
+      expect(listenerMuted(video)).toBe(false);
+
+      fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+      expect(listenerMuted(video)).toBe(true);
+      expect(screen.getByRole("button", { name: "Unmute" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(saveSpy).toHaveBeenLastCalledWith({ muted: true, volume: 0.8 });
+
+      fireEvent.click(screen.getByRole("button", { name: "Unmute" }));
+      expect(listenerMuted(video)).toBe(false);
+      expect(screen.getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "false");
+      expect(saveSpy).toHaveBeenLastCalledWith({ muted: false, volume: 0.8 });
+    } finally {
+      releaseMute(video);
+    }
+  });
+
+  it("syncs mute state on mount and when an external volumechange event fires", () => {
+    const videoRef = createRef<HTMLVideoElement>();
+    const view = render(
+      <I18nProvider initialLocale="en">
+        <video ref={videoRef} muted />
+      </I18nProvider>,
+    );
+    const video = videoRef.current as HTMLVideoElement;
+    expect(video.muted).toBe(true);
+
+    view.rerender(
+      <I18nProvider initialLocale="en">
+        <video ref={videoRef} muted />
+        <MiniPlayer
+          videoRef={videoRef}
+          title="Long Weekend"
+          credits={[]}
+          artworkURL=""
+          mediaID="m1"
+          songScale={1}
+          onOpen={() => {}}
+          onStop={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "Unmute" })).toHaveAttribute("aria-pressed", "true");
+
+    act(() => {
+      setListenerMuted(video, false);
+      fireEvent(video, new Event("volumechange"));
+    });
+    expect(screen.getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "false");
+
+    act(() => {
+      setListenerMuted(video, true);
+      fireEvent(video, new Event("volumechange"));
+    });
+    expect(screen.getByRole("button", { name: "Unmute" })).toHaveAttribute("aria-pressed", "true");
   });
 });
