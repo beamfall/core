@@ -1,46 +1,38 @@
 import { onViewerCacheClear } from "@/lib/viewerCache";
 
-/** Upper bound on cached poster data: URLs; least-recently-used entries are evicted first. */
+/** Upper bound on cached poster blob: URLs; least-recently-used entries are evicted first. */
 export const ARTWORK_CACHE_MAX_ENTRIES = 200;
-/** Approximate byte budget (total data: URL string length) across cached entries. */
+/** Total decoded blob byte budget across cached entries. */
 export const ARTWORK_CACHE_MAX_BYTES = 16 * 1024 * 1024;
-/** Individual responses larger than this skip the in-memory data: URL cache. */
+/** Individual responses larger than this skip the in-memory blob: URL cache. */
 export const ARTWORK_CACHE_MAX_ITEM_BYTES = 512 * 1024;
 
-const entries = new Map<string, string>();
+interface ArtworkCacheEntry {
+  url: string;
+  bytes: number;
+}
+
+const entries = new Map<string, ArtworkCacheEntry>();
 const inflight = new Map<string, Promise<string | null>>();
 let totalBytes = 0;
 
-function canReadAsDataURL(): boolean {
-  return typeof FileReader === "function";
+function canCreateObjectURL(): boolean {
+  return (
+    typeof URL === "function" &&
+    typeof URL.createObjectURL === "function" &&
+    typeof URL.revokeObjectURL === "function"
+  );
 }
 
-async function blobToDataURL(blob: Blob): Promise<string | null> {
-  if (!canReadAsDataURL()) return null;
-  // Node's Response.blob() in jsdom tests returns a Node Blob, which jsdom's
-  // FileReader rejects unless wrapped in the runtime's own Blob constructor.
-  const target =
-    typeof Blob === "function" && !(blob instanceof Blob)
-      ? new Blob([await (blob as Blob).arrayBuffer()], { type: (blob as Blob).type })
-      : blob;
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      resolve(
-        typeof reader.result === "string" && reader.result.startsWith("data:")
-          ? reader.result
-          : null,
-      );
-    };
-    reader.onerror = () => resolve(null);
-    reader.onabort = () => resolve(null);
-    reader.readAsDataURL(target);
-  });
+function revokeObjectURL(objectURL: string): void {
+  if (typeof URL === "function" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(objectURL);
+  }
 }
 
 /** True only in a real browser runtime (skipped in jsdom/SSR unless explicitly tested). */
 export function shouldPrefetchArtwork(): boolean {
-  if (typeof window === "undefined" || !canReadAsDataURL() || typeof fetch !== "function") {
+  if (typeof window === "undefined" || !canCreateObjectURL() || typeof fetch !== "function") {
     return false;
   }
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -48,6 +40,9 @@ export function shouldPrefetchArtwork(): boolean {
 }
 
 export function clearArtworkCache(): void {
+  for (const entry of entries.values()) {
+    revokeObjectURL(entry.url);
+  }
   entries.clear();
   inflight.clear();
   totalBytes = 0;
@@ -56,7 +51,7 @@ export function clearArtworkCache(): void {
 onViewerCacheClear(clearArtworkCache);
 
 /**
- * Returns the cached `data:` URL for `url` if present, refreshing its LRU
+ * Returns the cached `blob:` URL for `url` if present, refreshing its LRU
  * position; otherwise returns `undefined`.
  */
 export function getCachedArtworkURL(url: string): string | undefined {
@@ -65,42 +60,47 @@ export function getCachedArtworkURL(url: string): string | undefined {
   if (!cached) return undefined;
   entries.delete(url);
   entries.set(url, cached);
-  return cached;
+  return cached.url;
 }
 
-/** Removes one cached entry (e.g. if an `<img onError>` fires). */
+/** Removes one cached entry and revokes its object URL (e.g. if an `<img onError>` fires). */
 export function deleteCachedArtworkURL(url: string): void {
   if (!url) return;
   const existing = entries.get(url);
   if (existing !== undefined) {
     entries.delete(url);
-    totalBytes = Math.max(0, totalBytes - existing.length);
+    totalBytes = Math.max(0, totalBytes - existing.bytes);
+    revokeObjectURL(existing.url);
   }
 }
 
-function putArtworkURL(url: string, dataURL: string): void {
+function putArtworkURL(url: string, objectURL: string, bytes: number): void {
   const existing = entries.get(url);
   if (existing !== undefined) {
     entries.delete(url);
-    totalBytes = Math.max(0, totalBytes - existing.length);
+    totalBytes = Math.max(0, totalBytes - existing.bytes);
+    if (existing.url !== objectURL) {
+      revokeObjectURL(existing.url);
+    }
   }
-  entries.set(url, dataURL);
-  totalBytes += dataURL.length;
+  entries.set(url, { url: objectURL, bytes });
+  totalBytes += bytes;
   while (entries.size > ARTWORK_CACHE_MAX_ENTRIES || totalBytes > ARTWORK_CACHE_MAX_BYTES) {
-    const oldest = entries.entries().next().value as [string, string] | undefined;
+    const oldest = entries.entries().next().value as [string, ArtworkCacheEntry] | undefined;
     if (!oldest) break;
     entries.delete(oldest[0]);
-    totalBytes = Math.max(0, totalBytes - oldest[1].length);
+    totalBytes = Math.max(0, totalBytes - oldest[1].bytes);
+    revokeObjectURL(oldest[1].url);
   }
 }
 
 /**
- * Fetches `url` with session credentials and caches a `data:` URL when the
- * response is 200 OK, not marked `no-store`, and within the item byte limit.
- * Deduplicates concurrent fetches.
+ * Fetches `url` with session credentials and caches a zero-copy `blob:` URL
+ * when the response is 200 OK, not marked `no-store`, and within the item byte
+ * limit. Deduplicates concurrent fetches.
  */
 export function loadArtworkBlobURL(url: string): Promise<string | null> {
-  if (!url || !canReadAsDataURL() || typeof fetch !== "function") {
+  if (!url || !canCreateObjectURL() || typeof fetch !== "function") {
     return Promise.resolve(null);
   }
   const cached = getCachedArtworkURL(url);
@@ -115,12 +115,25 @@ export function loadArtworkBlobURL(url: string): Promise<string | null> {
       const cacheControl = res.headers?.get("cache-control") ?? "";
       if (/\bno-store\b/i.test(cacheControl)) return null;
       const blob = await res.blob();
-      if (blob.size > ARTWORK_CACHE_MAX_ITEM_BYTES) return null;
-      const dataURL = await blobToDataURL(blob);
-      // If cache was cleared while fetching or reading (e.g. profile switch), do not re-populate.
-      if (!dataURL || inflight.get(url) !== task) return null;
-      putArtworkURL(url, dataURL);
-      return dataURL;
+      if (blob.size <= 0 || blob.size > ARTWORK_CACHE_MAX_ITEM_BYTES) return null;
+      // If cache was cleared while fetching, do not allocate or re-populate.
+      if (inflight.get(url) !== task) return null;
+      let objectURL = "";
+      try {
+        objectURL = URL.createObjectURL(blob);
+      } catch {
+        return null;
+      }
+      if (!objectURL || !objectURL.startsWith("blob:")) {
+        if (objectURL) revokeObjectURL(objectURL);
+        return null;
+      }
+      if (inflight.get(url) !== task) {
+        revokeObjectURL(objectURL);
+        return null;
+      }
+      putArtworkURL(url, objectURL, blob.size);
+      return objectURL;
     })
     .catch(() => null)
     .finally(() => {
@@ -133,12 +146,12 @@ export function loadArtworkBlobURL(url: string): Promise<string | null> {
   return task;
 }
 
-/** Test-only view of the retained `data:` entry count. */
+/** Test-only view of the retained `blob:` entry count. */
 export function artworkCacheSize(): number {
   return entries.size;
 }
 
-/** Test-only view of the retained `data:` URL character length budget. */
+/** Test-only view of the retained blob byte budget. */
 export function artworkCacheBytes(): number {
   return totalBytes;
 }

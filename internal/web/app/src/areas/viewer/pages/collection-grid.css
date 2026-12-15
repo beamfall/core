@@ -17,6 +17,7 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  contain: layout style paint;
 }
 
 [data-register="viewer"] .bf-collection-link {

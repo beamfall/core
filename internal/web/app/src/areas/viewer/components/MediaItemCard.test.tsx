@@ -991,7 +991,7 @@ describe("MediaItemCard artwork cache", () => {
       .spyOn(artworkCache, "getCachedArtworkURL")
       .mockImplementation(() => cachedValue);
     const loadSpy = vi.spyOn(artworkCache, "loadArtworkBlobURL").mockImplementation(async () => {
-      cachedValue = "data:image/jpeg;base64,ZmFrZQ==";
+      cachedValue = "blob:https://beamfall.test/fake-poster";
       return cachedValue;
     });
     const deleteSpy = vi.spyOn(artworkCache, "deleteCachedArtworkURL").mockImplementation(() => {
@@ -1008,7 +1008,7 @@ describe("MediaItemCard artwork cache", () => {
       );
 
       await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
-      // Re-render the same card: the network img src must NOT swap to data: mid-render.
+      // Re-render the same card: the network img src must NOT swap to blob: mid-render.
       rerender(
         <I18nProvider initialLocale="en">
           <MemoryRouter initialEntries={["/"]}>
@@ -1020,7 +1020,7 @@ describe("MediaItemCard artwork cache", () => {
       expect(firstImg).toHaveAttribute("src", "/art/poster-alpha.jpg?bucket=w320");
       expect(getSpy).toHaveBeenCalledTimes(1);
 
-      // Next mount picks up the cached data: URL immediately.
+      // Next mount picks up the cached blob: URL immediately.
       cleanup();
       const { container: remounted } = render(
         <I18nProvider initialLocale="en">
@@ -1030,9 +1030,9 @@ describe("MediaItemCard artwork cache", () => {
         </I18nProvider>,
       );
       const cachedImg = remounted.querySelector(".bf-poster img") as HTMLImageElement;
-      expect(cachedImg).toHaveAttribute("src", "data:image/jpeg;base64,ZmFrZQ==");
+      expect(cachedImg).toHaveAttribute("src", "blob:https://beamfall.test/fake-poster");
 
-      // If the cached data: URL errors, fall back to the network URL instead of hiding the poster.
+      // If the cached blob: URL errors, fall back to the network URL instead of hiding the poster.
       fireEvent.error(cachedImg);
       expect(deleteSpy).toHaveBeenCalledWith("/art/poster-alpha.jpg?bucket=w320");
       const fallbackImg = remounted.querySelector(".bf-poster img") as HTMLImageElement;

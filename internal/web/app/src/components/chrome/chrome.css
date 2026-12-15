@@ -1696,6 +1696,7 @@
   text-align: start;
   text-decoration: none;
   cursor: pointer;
+  contain: layout style paint;
 }
 
 [data-register="viewer"] .bf-shelf .bf-card {

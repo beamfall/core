@@ -1,3 +1,5 @@
+import { onViewerCacheClear } from "@/lib/viewerCache";
+
 // PWA service-worker registration (ADR-0007 §1: installable PWA = manifest +
 // a shell-only service worker). The worker (`sw.js`) is emitted at build time
 // by the `beamfall-sw` Vite plugin (see vite.config.ts); it precaches the built
@@ -38,6 +40,9 @@ export function registerServiceWorker(): void {
   const base = import.meta.env.BASE_URL;
   const swUrl = `${base}sw.js`;
   reloadOnceOnControllerChange(navigator.serviceWorker, () => window.location.reload());
+  onViewerCacheClear(() => {
+    navigator.serviceWorker.controller?.postMessage({ type: "clear-artwork-cache" });
+  });
   window.addEventListener("load", () => {
     navigator.serviceWorker.register(swUrl, { scope: base }).catch(() => {
       // No worker in dev (or registration blocked) — the app works uncached.
