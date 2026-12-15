@@ -55,6 +55,7 @@
 }
 
 .bf-build-label {
+  flex: 0 2 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--text-muted);
@@ -881,10 +882,30 @@
 /* Right side: search plus the icon cluster, pushed to the end of the row. */
 .bf-actions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: 6px;
   margin-inline-start: auto;
+}
+
+.bf-search {
+  flex: none;
+}
+
+@media (min-width: 640px) {
+  .bf-search {
+    flex: 0 1 280px;
+    width: 280px;
+    min-width: 0;
+  }
+}
+
+@media (min-width: 1536px) {
+  .bf-search:has(input:focus) {
+    flex-basis: 320px;
+    width: 320px;
+  }
 }
 
 /* Round icon buttons: Activity, Console, notifications, avatar. */
@@ -1114,6 +1135,21 @@
   }
 }
 
+/* Below 1200px: drop the build label before it truncates or crowds the nav. */
+@media (max-width: 1200px) {
+  .bf-build-label {
+    display: none;
+  }
+}
+
+/* Tablet / small desktop: tighten header rhythm and area-switch padding. */
+@media (max-width: 1120px) {
+  .bf-header {
+    gap: 12px;
+    padding-inline: 16px;
+  }
+}
+
 /* Mid widths: the labelled buttons go icon-only before anything wraps. */
 @media (max-width: 1100px) {
   .bf-icon-label {
@@ -1129,6 +1165,25 @@
   }
 }
 
+/* Medium-narrow viewports: keep the logo mark only and compact the search field
+ * so Viewer | Manage | Console, Search and action icons have room. */
+@media (max-width: 960px) {
+  .bf-header {
+    gap: 10px;
+    padding-inline: 12px;
+  }
+  .bf-wordmark {
+    display: none;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 960px) {
+  .bf-search {
+    flex: 0 1 200px;
+    width: 200px;
+  }
+}
+
 /* Phone: menu, brand and icons on one row; the libraries live in the drawer
  * and the search field becomes an icon. */
 @media (max-width: 760px) {
@@ -1136,9 +1191,6 @@
     gap: 8px;
     min-height: 56px;
     padding: 8px 12px;
-  }
-  .bf-wordmark {
-    width: 88px;
   }
   .bf-actions {
     gap: 0;
@@ -1162,10 +1214,20 @@
   }
 }
 
-/* Narrow phones: the logo mark alone, so brand and icons share one row. */
+@media (min-width: 640px) and (max-width: 760px) {
+  .bf-actions {
+    gap: 4px;
+  }
+}
+
+/* Narrow phones: tighten header padding so the compact action cluster fits. */
 @media (max-width: 440px) {
-  .bf-wordmark {
-    display: none;
+  .bf-header {
+    padding-inline: 10px;
+  }
+  .bf-chip-revealed {
+    padding-inline: 6px;
+    font-size: 11px;
   }
 }
 
@@ -1175,9 +1237,9 @@
  * and below so the bar keeps its height. */
 .bf-area-switch {
   display: flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  flex-shrink: 0;
   align-items: center;
-  min-width: 0;
   margin-block: -2px;
 }
 
@@ -1274,10 +1336,25 @@
   transform: rotate(180deg);
 }
 
+/* Tablet / medium-narrow: compact area link padding cleanly before phone switch. */
+@media (max-width: 1120px) {
+  .bf-area-link {
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 960px) {
+  .bf-area-link {
+    padding: 0 8px;
+  }
+}
+
 /* Phone: the areas drop down as one full-width list under the header, like
  * the account panel, each row a 44px target. */
 @media (max-width: 760px) {
   .bf-area-switch {
+    flex: 0 1 auto;
+    min-width: 0;
     margin-block: 0;
   }
   .bf-area-list {
@@ -1299,6 +1376,7 @@
     box-shadow: 0 18px 44px color-mix(in oklab, var(--shadow-color) 45%, transparent);
   }
   .bf-area-link {
+    padding: 0 12px;
     font-size: 15px;
   }
 }
@@ -1358,6 +1436,8 @@
 }
 
 .bf-chip-revealed {
+  flex: none;
+  white-space: nowrap;
   border-color: color-mix(in oklab, var(--state-restricted) 55%, transparent);
   background: color-mix(in oklab, var(--state-restricted) 22%, transparent);
   color: var(--text-primary);

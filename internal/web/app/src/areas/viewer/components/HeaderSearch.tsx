@@ -154,7 +154,7 @@ export function HeaderSearch() {
     // the header row so the query has room.
     <div
       role="search"
-      className="relative max-sm:has-[input:focus]:fixed max-sm:has-[input:focus]:inset-x-3 max-sm:has-[input:focus]:top-2 max-sm:has-[input:focus]:z-50"
+      className="bf-search relative max-sm:has-[input:focus]:fixed max-sm:has-[input:focus]:inset-x-3 max-sm:has-[input:focus]:top-2 max-sm:has-[input:focus]:z-50"
       ref={setAnchor}
     >
       <Autocomplete.Root
@@ -188,7 +188,7 @@ export function HeaderSearch() {
           spellCheck={false}
           placeholder={t("searchPlaceholder")}
           onKeyDown={onKeyDown}
-          className="h-10 w-10 rounded-md border border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_4.5%,transparent)] px-0 text-sm text-transparent transition-[width,background-color,border-color] placeholder:text-transparent hover:border-[color-mix(in_srgb,var(--text-primary)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6.5%,transparent)] contrast-more:border-[var(--border-control)] max-sm:focus:w-full max-sm:focus:pr-2 max-sm:focus:pl-9 focus:text-[var(--text-primary)] focus:placeholder:text-[var(--text-muted)] sm:w-56 sm:pr-2 sm:pl-9 sm:text-[var(--text-primary)] sm:placeholder:text-[var(--text-muted)] 2xl:w-64 2xl:pr-7 2xl:focus:w-80 max-sm:[&:not(:focus)]:[&::-webkit-search-cancel-button]:hidden"
+          className="h-10 w-10 rounded-md border border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_4.5%,transparent)] px-0 text-sm text-transparent transition-[width,background-color,border-color] placeholder:text-transparent hover:border-[color-mix(in_srgb,var(--text-primary)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6.5%,transparent)] contrast-more:border-[var(--border-control)] max-sm:focus:w-full max-sm:focus:pr-2 max-sm:focus:pl-9 focus:text-[var(--text-primary)] focus:placeholder:text-[var(--text-muted)] sm:w-full sm:min-w-0 sm:pr-2 sm:pl-9 sm:text-[var(--text-primary)] sm:placeholder:text-[var(--text-muted)] 2xl:pr-7 max-sm:[&:not(:focus)]:[&::-webkit-search-cancel-button]:hidden"
         />
         {!query && (
           <kbd
