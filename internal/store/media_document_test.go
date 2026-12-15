@@ -417,13 +417,20 @@ func TestMediaDocumentPutAndRead(t *testing.T) {
 	if err := st.PutMediaDocument(ctx, MediaDocument{MediaID: "media-alpha", Kind: MediaDocumentChapters, SourceURL: "https://cdn.example/c.json", FetchedAt: now}); err != nil {
 		t.Fatalf("PutMediaDocument empty body: %v", err)
 	}
+	if err := st.PutMediaDocument(ctx, MediaDocument{MediaID: "media-alpha", Kind: MediaDocumentLyrics, SourceURL: "lrclib", MediaType: "text/lrc", Body: []byte("[00:01.00]Hello"), FetchedAt: now}); err != nil {
+		t.Fatalf("PutMediaDocument lyrics: %v", err)
+	}
+	lyricsDoc, ok, err := st.MediaDocumentFor(ctx, "media-alpha", MediaDocumentLyrics, revealed)
+	if err != nil || !ok || lyricsDoc.SourceURL != "lrclib" || lyricsDoc.MediaType != "text/lrc" || string(lyricsDoc.Body) != "[00:01.00]Hello" {
+		t.Fatalf("lyrics read = %+v, %v, %v", lyricsDoc, ok, err)
+	}
 	sources, err := st.MediaDocumentSources(ctx, "media-alpha")
-	if err != nil || len(sources) != 2 || sources[MediaDocumentChapters] != "https://cdn.example/c.json" {
+	if err != nil || len(sources) != 3 || sources[MediaDocumentChapters] != "https://cdn.example/c.json" || sources[MediaDocumentLyrics] != "lrclib" {
 		t.Fatalf("sources = %v, %v", sources, err)
 	}
 	for _, bad := range []MediaDocument{
 		{Kind: MediaDocumentChapters, SourceURL: "u"},
-		{MediaID: "media-alpha", Kind: "lyrics", SourceURL: "u"},
+		{MediaID: "media-alpha", Kind: "subtitles", SourceURL: "u"},
 		{MediaID: "media-alpha", Kind: MediaDocumentChapters, SourceURL: " "},
 		{MediaID: "media-alpha", Kind: MediaDocumentChapters, SourceURL: "u", Body: make([]byte, MaxMediaDocumentBytes+1)},
 	} {

@@ -15,6 +15,7 @@ import (
 const (
 	MediaDocumentChapters   = "chapters"
 	MediaDocumentTranscript = "transcript"
+	MediaDocumentLyrics     = "lyrics"
 )
 
 // Detected Marker methods for chapters that do not come from the file
@@ -38,7 +39,7 @@ type MediaDocument struct {
 }
 
 func validMediaDocumentKind(kind string) bool {
-	return kind == MediaDocumentChapters || kind == MediaDocumentTranscript
+	return kind == MediaDocumentChapters || kind == MediaDocumentTranscript || kind == MediaDocumentLyrics
 }
 
 // PutMediaDocument stores doc, replacing any document of its kind for its

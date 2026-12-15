@@ -109,6 +109,25 @@ func Parse(text string) Document {
 	return plainDocument(plain)
 }
 
+// ParseLRC parses LRC-formatted lyrics, returning a synced Document when
+// timestamps are present or a plain Document otherwise.
+func ParseLRC(text string) Document {
+	return Parse(text)
+}
+
+// ParsePlain reads plain lyric text without interpreting LRC timestamps or tags,
+// trimming outer blank lines and bounding the result to MaxLines.
+func ParsePlain(text string) Document {
+	text = strings.ToValidUTF8(strings.TrimPrefix(text, "\uFEFF"), string(utf8.RuneError))
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	raw := strings.Split(text, "\n")
+	lines := make([]string, len(raw))
+	for i, line := range raw {
+		lines[i] = spaceTrail.ReplaceAllString(line, "")
+	}
+	return plainDocument(lines)
+}
+
 func plainDocument(lines []string) Document {
 	first, last := 0, len(lines)
 	for first < last && strings.TrimSpace(lines[first]) == "" {

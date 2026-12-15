@@ -107,6 +107,41 @@ describe("LyricsPanel", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("shows a loading skeleton while lyrics are being fetched", async () => {
+    let resolveLyrics!: (v: MediaLyrics) => void;
+    fetchLyrics.mockReturnValue(
+      new Promise<MediaLyrics>((resolve) => {
+        resolveLyrics = resolve;
+      }),
+    );
+    const { container } = render(
+      <I18nProvider>
+        <LyricsPanel mediaID="media-loading" />
+      </I18nProvider>,
+    );
+    const loading = container.querySelector(".bf-lyrics.is-loading");
+    expect(loading).toHaveAttribute("aria-busy", "true");
+    expect(container.querySelectorAll(".bf-lyrics-skeleton-line").length).toBeGreaterThan(0);
+
+    await act(async () => {
+      resolveLyrics(synced);
+    });
+    expect(container.querySelector(".bf-lyrics.is-loading")).toBeNull();
+    expect(screen.getByRole("button", { name: "First" })).toBeInTheDocument();
+  });
+
+  it("says No lyrics with an icon when there are none", async () => {
+    fetchLyrics.mockResolvedValueOnce({ synced: false, source: "", lines: [] });
+    const { container } = render(
+      <I18nProvider>
+        <LyricsPanel mediaID="media-empty" />
+      </I18nProvider>,
+    );
+    await act(async () => {});
+    expect(screen.getByText("No lyrics")).toBeInTheDocument();
+    expect(container.querySelector(".bf-lyrics.is-empty .bf-lyrics-empty-icon")).toBeTruthy();
+  });
+
   it("says No lyrics when there are none", async () => {
     await renderPanel({ synced: false, source: "", lines: [] });
     expect(screen.getByText("No lyrics")).toBeInTheDocument();

@@ -874,6 +874,7 @@ type Handler struct {
 	nowFunc         func() time.Time
 	afterFunc       func(time.Duration, func()) func() bool
 	lyricsProviders []lyrics.Provider
+	lyricsFetcher   lyrics.OnlineFetcher
 }
 
 // OfflinePackService is the consumer-side seam for the Offline Pack substrate
@@ -6748,6 +6749,9 @@ func (h *Handler) mediaArtworkSlots(id store.MediaID) map[string]string {
 // or a relation that fails to resolve, yields no credits rather than an error:
 // credits decorate the read, they never gate it.
 func (h *Handler) mediaCredits(ctx context.Context, scope auth.Scope, mediaID store.MediaID) []MediaCreditInfo {
+	if h.plugins == nil {
+		return nil
+	}
 	libraryID, err := h.store.MediaLibrary(ctx, mediaID)
 	if err != nil {
 		return nil
@@ -7306,6 +7310,9 @@ func (h *Handler) mediaFieldSpecs(ctx context.Context, mediaID store.MediaID) ma
 // declaredMediaFields returns the owning bundle's MediaFields in declaration
 // order. Nil when the item is plugin-less or the bundle is not loaded.
 func (h *Handler) declaredMediaFields(ctx context.Context, mediaID store.MediaID) []plugin.FieldSpec {
+	if h.plugins == nil {
+		return nil
+	}
 	libraryID, err := h.store.MediaLibrary(ctx, mediaID)
 	if err != nil {
 		return nil

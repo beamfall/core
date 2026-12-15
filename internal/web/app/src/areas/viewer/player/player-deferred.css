@@ -1167,6 +1167,7 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
   --bf-idle-card: 0.82;
   --bf-idle-timeline: 0.48;
   --bf-idle-secondary: 0;
+  --bf-idle-secondary-height: 0px;
   --bf-idle-backdrop: none;
   --bf-idle-fade: 800ms;
 }
@@ -1182,6 +1183,7 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
     --bf-idle-card: initial;
     --bf-idle-timeline: initial;
     --bf-idle-secondary: initial;
+    --bf-idle-secondary-height: initial;
     --bf-idle-backdrop: initial;
     --bf-idle-fade: initial;
   }
@@ -1304,6 +1306,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   .bf-player-stage.is-chrome-dim .bf-audio-others,
   .bf-player-stage.is-chrome-dim .bf-audio-details,
   .bf-player-stage.is-chrome-dim .bf-audio-details > *,
+  .bf-player-stage.is-chrome-dim .bf-audio-card.has-lyrics .bf-audio-slot,
   .bf-player-stage.is-chrome-dim .bf-audio-stage:has(.bf-audio-visualizer-canvas) .bf-audio-info,
   .bf-audio-artwork,
   .bf-audio-info,
@@ -2590,37 +2593,115 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   color: inherit;
 }
 
-/* The lyrics view (CORE-1638): the artwork and its words keep the left column, the lyrics fill
-   the right. The words take no width of their own, so the artwork sets the column. */
+/* The lyrics view (CORE-1638): the artwork and track info share a bounded left
+   column while the lyrics fill the right. */
 .bf-audio-card.has-lyrics {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: clamp(220px, 26vw, 320px) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  align-content: safe center;
+  align-items: start;
   column-gap: clamp(24px, 5vw, 72px);
-  row-gap: 16px;
+  row-gap: 14px;
   max-width: 1280px;
 }
 
-/* Sized by width: a grid column cannot size itself from a percentage height. The cap leaves the
-   words room under the artwork inside the stage's padding. */
 .bf-audio-card.has-lyrics .bf-audio-artwork {
   grid-column: 1;
   grid-row: 1;
-  align-self: end;
-  width: min(400px, 30vw, max(160px, calc(100dvh - 72px - clamp(176px, 26vh, 240px) - 140px)));
+  align-self: start;
+  justify-self: start;
+  width: 100%;
+  max-width: min(300px, 36dvh);
+  aspect-ratio: 1;
   height: auto;
 }
 
-.bf-audio-card.has-lyrics .bf-audio-meta {
+.bf-audio-stage[data-look-align="center"] .bf-audio-card.has-lyrics .bf-audio-artwork {
+  justify-self: center;
+}
+
+.bf-audio-stage[data-look-align="right"] .bf-audio-card.has-lyrics .bf-audio-artwork {
+  justify-self: end;
+}
+
+.bf-audio-card.has-lyrics .bf-audio-info {
   grid-column: 1;
   grid-row: 2;
   align-self: start;
-  contain: inline-size;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.bf-audio-card.has-lyrics:not(:has(.bf-audio-artwork)) .bf-audio-info {
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+.bf-audio-card.has-lyrics .bf-audio-meta {
+  contain: none;
+  width: 100%;
 }
 
 .bf-audio-card.has-lyrics .bf-audio-title {
   font-size: clamp(20px, 2.2vw, 28px);
+}
+
+.bf-audio-card.has-lyrics .bf-audio-people {
+  font-size: clamp(15px, 1.5vw, 19px);
+}
+
+.bf-audio-card.has-lyrics .bf-audio-collections,
+.bf-audio-card.has-lyrics .bf-audio-others,
+.bf-audio-card.has-lyrics .bf-audio-reason {
+  font-size: clamp(13px, 1.25vw, 15px);
+}
+
+.bf-player-stage.is-chrome-dim .bf-audio-card.has-lyrics .bf-audio-artwork,
+.bf-player-stage.is-chrome-dim .bf-audio-card.has-lyrics .bf-audio-info {
+  opacity: max(var(--bf-idle-card, 1), 0.92);
+}
+
+.bf-player-stage.is-chrome-dim .bf-audio-card.has-lyrics .bf-audio-position-row {
+  max-height: var(--bf-idle-secondary-height, 40vh);
+  overflow: hidden;
+  margin-bottom: calc((var(--bf-idle-secondary, 1) - 1) * 6px);
+  transition:
+    opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    max-height var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    margin-bottom var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
+}
+
+.bf-player-stage.is-chrome-dim
+  .bf-audio-card.has-lyrics
+  .bf-audio-slot:has(.bf-audio-collections, .bf-audio-others) {
+  max-height: var(--bf-idle-secondary-height, 40vh);
+  overflow: hidden;
+  opacity: var(--bf-idle-secondary, 1);
+  margin-top: calc((var(--bf-idle-secondary, 1) - 1) * 6px);
+  transition:
+    opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    max-height var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    margin-top var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
+}
+
+.bf-player-stage.is-chrome-dim
+  .bf-audio-card.has-lyrics
+  .bf-audio-slot:first-child:has(.bf-audio-collections, .bf-audio-others) {
+  margin-top: 0;
+  margin-bottom: calc((var(--bf-idle-secondary, 1) - 1) * 6px);
+}
+
+.bf-player-stage.is-chrome-dim .bf-audio-card.has-lyrics .bf-audio-details {
+  max-height: var(--bf-idle-secondary-height, 40vh);
+  overflow: hidden;
+  margin-top: calc((var(--bf-idle-secondary, 1) - 1) * 12px);
+  transition:
+    opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    max-height var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    margin-top var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
 }
 
 .bf-audio-lyrics {
@@ -2633,6 +2714,10 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   min-height: 0;
   overflow: hidden;
   pointer-events: auto;
+}
+
+.bf-audio-card.has-lyrics:not(:has(.bf-audio-artwork)) .bf-audio-lyrics {
+  min-height: min(360px, 100%);
 }
 
 .bf-lyrics {
@@ -2705,11 +2790,82 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   border-radius: 4px;
 }
 
+.bf-lyrics-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px 16px;
+  color: color-mix(in oklab, var(--on-scrim) 54%, var(--on-scrim-muted));
+}
+
+.bf-lyrics-empty-icon {
+  width: 28px;
+  height: 28px;
+  opacity: 0.56;
+}
+
 .bf-lyrics-none {
   margin: 0;
-  color: var(--on-scrim-muted);
+  color: inherit;
   font-size: 15px;
+  font-weight: 500;
   text-align: center;
+  text-shadow: none;
+}
+
+.bf-lyrics-skeleton {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  width: 100%;
+  max-width: 440px;
+  padding: 24px 0;
+}
+
+.bf-lyrics-skeleton-line {
+  display: block;
+  height: 20px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--on-scrim) 14%, transparent);
+  animation: bf-lyrics-skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+.bf-lyrics-skeleton-line:nth-child(1) {
+  width: 68%;
+}
+
+.bf-lyrics-skeleton-line:nth-child(2) {
+  width: 86%;
+  animation-delay: 120ms;
+}
+
+.bf-lyrics-skeleton-line:nth-child(3) {
+  width: 54%;
+  animation-delay: 240ms;
+}
+
+.bf-lyrics-skeleton-line:nth-child(4) {
+  width: 78%;
+  animation-delay: 360ms;
+}
+
+.bf-lyrics-skeleton-line:nth-child(5) {
+  width: 42%;
+  animation-delay: 480ms;
+}
+
+@keyframes bf-lyrics-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 0.72;
+  }
 }
 
 .bf-transport .bf-lyrics-toggle[aria-pressed="true"] svg {
@@ -2719,6 +2875,10 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 @media (prefers-reduced-motion: reduce) {
   .is-synced .bf-lyrics-line {
     transition: none;
+  }
+
+  .bf-lyrics-skeleton-line {
+    animation: none;
   }
 }
 
@@ -2758,8 +2918,12 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
     display: none;
   }
 
-  .bf-audio-card.has-lyrics .bf-audio-meta {
+  .bf-audio-card.has-lyrics .bf-audio-info {
+    grid-column: 1;
     grid-row: 1;
+  }
+
+  .bf-audio-card.has-lyrics .bf-audio-meta {
     contain: none;
   }
 
@@ -3380,16 +3544,17 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
     height: 100%;
   }
 
+  .bf-player-stage.is-audio.has-upnext-docked > .bf-audio-stage .bf-audio-card.has-lyrics {
+    grid-template-columns: clamp(190px, 22vw, 280px) minmax(0, 1fr);
+    column-gap: clamp(20px, 3vw, 48px);
+  }
+
   .bf-player-stage.is-audio.has-upnext-docked
     > .bf-audio-stage
     .bf-audio-card.has-lyrics
     .bf-audio-artwork {
-    width: min(
-      300px,
-      22vw,
-      44vh,
-      max(160px, calc(100dvh - 72px - clamp(176px, 26vh, 240px) - 140px))
-    );
+    width: 100%;
+    max-width: min(300px, 36dvh);
     height: auto;
   }
 

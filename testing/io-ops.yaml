@@ -101,6 +101,10 @@ ops:
     desc: GET OIDC discovery and JWKS documents and POST the token exchange to the configured identity provider
     pkg: internal/oidc
     kind: egress
+  - id: egress-lyrics-lrclib
+    desc: GET synced or plain track lyrics from the LRCLIB API (/api/get, /api/search)
+    pkg: internal/lyrics
+    kind: egress
 
   # ── filesystem ──────────────────────────────────────────────────────────────
   - id: fs-scan-walk

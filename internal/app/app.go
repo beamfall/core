@@ -48,6 +48,7 @@ import (
 	"github.com/beamfall/core/internal/liveguide"
 	"github.com/beamfall/core/internal/livetune"
 	"github.com/beamfall/core/internal/logtail"
+	"github.com/beamfall/core/internal/lyrics"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/mediahttp"
 	"github.com/beamfall/core/internal/migrate"
@@ -1746,6 +1747,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if lp := activeLyricsProviders(executablePlugins, hooks.LyricsProviders); len(lp) > 0 {
 		graphHandler.SetLyricsProviders(lp...)
 	}
+	graphHandler.SetLyricsFetcher(lyrics.NewLRCLIBClient())
 	// The visible live Library projection and the live-read-v1 advertisement
 	// exist only when a live-source provider is composed; the tuner and its
 	// route are always built, so the provider is the deciding piece

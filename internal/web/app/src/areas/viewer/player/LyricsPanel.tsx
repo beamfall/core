@@ -1,3 +1,4 @@
+import { MicVocal } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { fetchMediaLyrics, type MediaLyrics } from "../lib/mediaDetail";
@@ -50,11 +51,26 @@ export function LyricsPanel({
   const active = useActiveLine(synced ? lines : null, videoRef, mediaID, songScale);
   const listRef = useFollowActiveLine(active);
 
-  if (lyrics === undefined) return <div className="bf-lyrics" aria-busy="true" />;
+  if (lyrics === undefined) {
+    return (
+      <div className="bf-lyrics is-loading" aria-busy="true" aria-label={t("lyrics")}>
+        <div className="bf-lyrics-skeleton" aria-hidden="true">
+          <span className="bf-lyrics-skeleton-line" />
+          <span className="bf-lyrics-skeleton-line" />
+          <span className="bf-lyrics-skeleton-line" />
+          <span className="bf-lyrics-skeleton-line" />
+          <span className="bf-lyrics-skeleton-line" />
+        </div>
+      </div>
+    );
+  }
   if (!lines.some((line) => line.text.trim())) {
     return (
       <div className="bf-lyrics is-empty">
-        <p className="bf-lyrics-none">{t("lyricsNone")}</p>
+        <div className="bf-lyrics-empty">
+          <MicVocal aria-hidden="true" strokeWidth={1.5} className="bf-lyrics-empty-icon" />
+          <p className="bf-lyrics-none">{t("lyricsNone")}</p>
+        </div>
       </div>
     );
   }

@@ -185,3 +185,115 @@ func TestMediaLyricsUsesRegisteredLyricsProviders(t *testing.T) {
 		t.Fatalf("video mediaLyrics = %+v, errors=%v", resp.Data.MediaLyrics, resp.Errors)
 	}
 }
+
+type stubOnlineLyricsFetcher struct {
+	calls   int
+	queries []lyrics.LookupQuery
+	rawBody string
+	mime    string
+	doc     lyrics.Document
+	ok      bool
+}
+
+func (f *stubOnlineLyricsFetcher) Lookup(_ context.Context, q lyrics.LookupQuery) (string, string, lyrics.Document, bool) {
+	f.calls++
+	f.queries = append(f.queries, q)
+	return f.rawBody, f.mime, f.doc, f.ok
+}
+
+func TestMediaLyricsOnlineLookupCachesInSQLite(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	handler := newTestHandlerWithStore(st)
+	dir := t.TempDir()
+
+	audio, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID:           "library-local",
+		Path:                filepath.Join(dir, "say-something.flac"),
+		Title:               "Say Something",
+		Class:               store.MediaClassAudio,
+		Container:           "flac",
+		Codec:               "flac",
+		DurationSecondsHint: 229,
+		ContentFingerprint:  "fp-say-something",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMediaFields(ctx, audio.ID, []store.MediaField{
+		{Name: "artist", Type: store.EntityFieldText, Text: "A Great Big World"},
+		{Name: "album", Type: store.EntityFieldText, Text: "Is There Anybody Out There?"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rawLRC := "[00:12.50]Say something\n[00:18.00]I'm giving up on you\n"
+	fetcher := &stubOnlineLyricsFetcher{
+		rawBody: rawLRC,
+		mime:    "text/lrc",
+		doc:     lyrics.ParseLRC(rawLRC),
+		ok:      true,
+	}
+	handler.SetLyricsFetcher(fetcher)
+
+	// First query calls online fetcher and populates SQLite.
+	resp := queryMediaLyrics(t, handler, string(audio.ID))
+	got := resp.Data.MediaLyrics
+	if len(resp.Errors) != 0 || !got.Synced || got.Source != "lrclib" || len(got.Lines) != 2 ||
+		got.Lines[0].StartMs == nil || *got.Lines[0].StartMs != 12500 || got.Lines[0].Text != "Say something" {
+		t.Fatalf("first online mediaLyrics = %+v, errors=%v", got, resp.Errors)
+	}
+	if fetcher.calls != 1 {
+		t.Fatalf("fetcher calls = %d, want 1", fetcher.calls)
+	}
+	if q := fetcher.queries[0]; q.TrackName != "Say Something" || q.ArtistName != "A Great Big World" ||
+		q.AlbumName != "Is There Anybody Out There?" || q.DurationSeconds != 229 {
+		t.Fatalf("lookup query = %+v", q)
+	}
+
+	cached, ok, err := st.MediaDocumentFor(ctx, audio.ID, store.MediaDocumentLyrics, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil || !ok || cached.SourceURL != "lrclib" || cached.MediaType != "text/lrc" || string(cached.Body) != rawLRC {
+		t.Fatalf("cached doc = %+v, ok=%v, err=%v", cached, ok, err)
+	}
+
+	// Second query must read from SQLite without invoking the online fetcher again.
+	resp = queryMediaLyrics(t, handler, string(audio.ID))
+	got = resp.Data.MediaLyrics
+	if len(resp.Errors) != 0 || !got.Synced || got.Source != "lrclib" || len(got.Lines) != 2 {
+		t.Fatalf("cached mediaLyrics = %+v, errors=%v", got, resp.Errors)
+	}
+	if fetcher.calls != 1 {
+		t.Fatalf("fetcher calls after cache hit = %d, want 1", fetcher.calls)
+	}
+}
+
+func TestMediaLyricsOnlineLookupSkipsRestrictedLibraries(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	handler := newTestHandlerWithStore(st)
+	if err := st.UpdateLibraryRestricted(ctx, "library-local", true); err != nil {
+		t.Fatal(err)
+	}
+
+	audio := importLyricsMedia(t, st, filepath.Join(t.TempDir(), "private.flac"), store.MediaClassAudio)
+	fetcher := &stubOnlineLyricsFetcher{
+		rawBody: "[00:01.00]Secret",
+		mime:    "text/lrc",
+		doc:     lyrics.ParseLRC("[00:01.00]Secret"),
+		ok:      true,
+	}
+	handler.SetLyricsFetcher(fetcher)
+
+	body := graphPost(t, handler, authorizeRevealed,
+		`{"query":"query($mediaID:String!){ mediaLyrics(mediaID:$mediaID){ synced source lines { startMs text } } }","variables":{"mediaID":"`+string(audio.ID)+`"}}`)
+	var resp mediaLyricsResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("decode: %v (%s)", err, body)
+	}
+	if len(resp.Errors) != 0 || resp.Data.MediaLyrics.Source != "" || len(resp.Data.MediaLyrics.Lines) != 0 {
+		t.Fatalf("restricted mediaLyrics = %+v, errors=%v", resp.Data.MediaLyrics, resp.Errors)
+	}
+	if fetcher.calls != 0 {
+		t.Fatalf("fetcher calls on restricted library = %d, want 0", fetcher.calls)
+	}
+}
