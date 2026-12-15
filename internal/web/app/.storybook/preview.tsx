@@ -168,7 +168,7 @@ const preview: Preview = {
           "Tier 3",
           ["Surface", "Workbench", "Chrome"],
           "Domain",
-          ["Shared Components"],
+          ["Shared Components", "Assign & Metadata"],
           "Tier 4",
           ["Viewer Elements"],
           "Viewer",

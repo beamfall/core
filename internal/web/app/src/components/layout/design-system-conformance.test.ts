@@ -345,6 +345,20 @@ function parseNamedSpecifiers(clause: string): string[] {
     .filter(Boolean);
 }
 
+const BARREL_REEXPORTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "components/beamfall/profile": {
+    AvatarChooser: "components/beamfall/profile/AvatarChooser.tsx",
+    ProfileAvatar: "components/beamfall/profile/ProfileAvatar.tsx",
+    ProfilePhotoEditor: "components/beamfall/profile/ProfilePhotoEditor.tsx",
+  },
+  "components/beamfall/workbench": {
+    HelpTip: "components/beamfall/workbench/HelpTip.tsx",
+    PathPickerField: "components/beamfall/workbench/PathPickerField.tsx",
+    PresetSelect: "components/beamfall/workbench/PresetSelect.tsx",
+    TimeOfDaySelect: "components/beamfall/workbench/PresetSelect.tsx",
+  },
+};
+
 function resolveImportedComponentFiles(
   sourcePath: string,
   source: string,
@@ -376,11 +390,30 @@ function resolveImportedComponentFiles(
       continue;
     }
 
-    if (
-      targetRelNoExt.startsWith("components/ui/") ||
-      targetRelNoExt.startsWith("components/layout/")
-    ) {
-      imported.add(`${targetRelNoExt}.tsx`);
+    const normalizedBarrel = targetRelNoExt.replace(/\/index$/, "");
+    const barrelMap = BARREL_REEXPORTS[normalizedBarrel];
+    if (barrelMap) {
+      let importedDirectFromIndex = false;
+      for (const name of parseNamedSpecifiers(clause)) {
+        const mapped = barrelMap[name];
+        if (mapped) imported.add(mapped);
+        else importedDirectFromIndex = true;
+      }
+      if (
+        importedDirectFromIndex &&
+        existsSync(resolve(sourceRoot, `${normalizedBarrel}/index.tsx`))
+      ) {
+        imported.add(`${normalizedBarrel}/index.tsx`);
+      }
+      continue;
+    }
+
+    if (/^components\/(?:ui|layout|chrome|beamfall|assign)\//.test(targetRelNoExt)) {
+      if (existsSync(resolve(sourceRoot, `${targetRelNoExt}.tsx`))) {
+        imported.add(`${targetRelNoExt}.tsx`);
+      } else if (existsSync(resolve(sourceRoot, `${targetRelNoExt}/index.tsx`))) {
+        imported.add(`${targetRelNoExt}/index.tsx`);
+      }
     }
   }
   return imported;
@@ -675,8 +708,8 @@ describe("design system conformance", () => {
       assertShrinkOnlyRatchet(actual, LEGACY_RAW_INPUTS);
     });
 
-    it("9. enforces 1:1 Storybook story and production consumer coverage for ui/ and layout/ components", () => {
-      const designSystemComponents = files
+    it("9. enforces 100% Storybook story coverage across src/components/ and 1:1 consumer coverage for ui/ and layout/", () => {
+      const tier12Components = files
         .filter(
           (f) =>
             /^(?:components\/ui|components\/layout)\/[^/]+\.tsx$/.test(f.path) &&
@@ -686,8 +719,17 @@ describe("design system conformance", () => {
         .map((f) => f.path)
         .sort();
 
+      const allComponentFiles = files
+        .filter(
+          (f) =>
+            /^components\/(?:ui|layout|chrome|beamfall|assign)\/.*\.tsx$/.test(f.path) &&
+            !f.path.endsWith(".stories.tsx"),
+        )
+        .map((f) => f.path)
+        .sort();
+
       const layoutSymbolToFile = new Map<string, string>();
-      for (const path of designSystemComponents) {
+      for (const path of tier12Components) {
         if (path.startsWith("components/layout/")) {
           const symbol = path.slice("components/layout/".length, -".tsx".length);
           layoutSymbolToFile.set(symbol, path);
@@ -719,8 +761,8 @@ describe("design system conformance", () => {
         }
       }
 
-      const missingStories = designSystemComponents.filter((c) => !storyImports.has(c));
-      const missingConsumers = designSystemComponents.filter((c) => !prodImports.has(c));
+      const missingStories = allComponentFiles.filter((c) => !storyImports.has(c));
+      const missingConsumers = tier12Components.filter((c) => !prodImports.has(c));
       expect({ missingStories, missingConsumers }).toEqual({
         missingStories: [],
         missingConsumers: [],

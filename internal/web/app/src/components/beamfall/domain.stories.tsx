@@ -1,10 +1,24 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import beamfallLogo from "@/assets/beamfall-logo.png";
+import { Label } from "@/components/ui/label";
+import { STORY_LIBRARIES, STORY_MEDIA_DETAILS, STORY_PROFILES } from "@/storybook/fixtures";
 import { CinemaBackdrop } from "./CinemaBackdrop";
+import { CredentialHelpLink } from "./CredentialHelpLink";
+import { EntityMultiPicker, EntityPicker } from "./EntityPicker";
+import { DeleteLibraryButton } from "./LibraryDelete";
+import { LibraryIconPicker } from "./LibraryIconPicker";
+import { RescanAllButton, RescanButton, RescanStatus } from "./LibraryRescan";
+import { MediaMetadataEditor } from "./MediaMetadataEditor";
 import { MetadataAttributionText } from "./MetadataAttributionText";
+import { PinSetupForm } from "./PinSetupForm";
+import { AvatarChooser } from "./profile/AvatarChooser";
 import { AVATAR_PICTURES, AVATAR_TONES, avatarToken } from "./profile/avatar";
 import { type AvatarSize, ProfileAvatar } from "./profile/ProfileAvatar";
+import { ProfilePhotoEditor } from "./profile/ProfilePhotoEditor";
 import { QrCode } from "./QrCode";
+import { ServerActivity } from "./ServerActivity";
+import { PathPickerField } from "./workbench/PathPickerField";
 
 const meta: Meta = {
   title: "Domain/Shared Components",
@@ -176,4 +190,214 @@ export const MetadataAttribution: Story = {
       </div>
     </div>
   ),
+};
+
+export const CredentialHelpLinks: Story = {
+  render: () => (
+    <div className="max-w-md space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+      <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
+        Provider Credential Help &amp; Sign-up Links
+      </h2>
+      <CredentialHelpLink
+        providerKey={{
+          authRef: "tmdb-key",
+          label: "TMDB",
+          hosts: ["api.themoviedb.org"],
+          required: true,
+          status: "missing",
+          pluginIDs: ["tmdb-metadata"],
+          credentialHelp: {
+            label: { en: "TMDB API Read Access Token" },
+            helpLabel: { en: "How to get a TMDB API key" },
+            helpURL: "https://developer.themoviedb.org/docs/getting-started",
+            signupURL: "https://www.themoviedb.org/signup",
+          },
+        }}
+      />
+    </div>
+  ),
+};
+
+export const EntityPickers: Story = {
+  render: () => {
+    const [singleId, setSingleId] = useState("film-meridian");
+    const [multiIds, setMultiIds] = useState<string[]>(["film-meridian", "track-trains-1"]);
+    return (
+      <div className="grid max-w-3xl gap-6">
+        <section className="space-y-2 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <Label htmlFor="story-entity-picker-single">Single Media Picker</Label>
+          <EntityPicker
+            id="story-entity-picker-single"
+            kind="media"
+            value={singleId}
+            onChange={(id) => setSingleId(id)}
+          />
+        </section>
+
+        <section className="space-y-2 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <Label htmlFor="story-entity-picker-multi">Multi Media Picker</Label>
+          <EntityMultiPicker
+            id="story-entity-picker-multi"
+            kind="any"
+            value={multiIds}
+            onChange={setMultiIds}
+          />
+        </section>
+      </div>
+    );
+  },
+};
+
+export const LibraryControlsAndActivity: Story = {
+  parameters: {
+    register: "console",
+  },
+  render: () => {
+    const [deleted, setDeleted] = useState(false);
+    const [iconChanges, setIconChanges] = useState(0);
+    const library = STORY_LIBRARIES[0];
+
+    return (
+      <div className="mx-auto max-w-3xl space-y-6">
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
+                {library.title}
+              </h2>
+              <p className="m-0 text-xs text-[var(--text-muted)]">
+                Rescan triggers, live status, icon picker, and soft-delete confirmation
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ServerActivity />
+              <RescanAllButton libraries={STORY_LIBRARIES} />
+              <RescanButton libraryID={library.id} roots={library.roots ?? []} />
+              {!deleted && (
+                <DeleteLibraryButton
+                  library={{ id: library.id, title: library.title }}
+                  onDeleted={() => setDeleted(true)}
+                />
+              )}
+            </div>
+          </div>
+
+          {deleted && (
+            <p className="m-0 text-sm text-[var(--text-secondary)]" role="status">
+              Library moved to Recently deleted.
+            </p>
+          )}
+
+          <RescanStatus libraryID={library.id} hasRoots={(library.roots ?? []).length > 0} />
+
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            <LibraryIconPicker
+              library={{
+                id: library.id,
+                title: library.title,
+                icon: library.icon ?? "film",
+                defaultIcon: library.defaultIcon ?? "film",
+              }}
+              onChanged={() => setIconChanges((n) => n + 1)}
+            />
+            {iconChanges > 0 && (
+              <p className="mb-0 mt-2 text-xs text-[var(--text-muted)]" role="status">
+                Icon preference saved ({iconChanges}).
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  },
+};
+
+export const MetadataEditors: Story = {
+  parameters: {
+    register: "manage",
+  },
+  render: () => (
+    <section className="mx-auto max-w-3xl space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+      <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
+        Media Metadata &amp; Artwork Locks
+      </h2>
+      <MediaMetadataEditor
+        mediaID="film-meridian"
+        currentArtwork={STORY_MEDIA_DETAILS["film-meridian"].artworkSlots}
+      />
+    </section>
+  ),
+};
+
+export const PathPickers: Story = {
+  parameters: {
+    register: "console",
+  },
+  render: () => {
+    const [path, setPath] = useState("/media/cinema");
+    return (
+      <div className="max-w-xl rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <PathPickerField
+          id="story-path-picker"
+          label="Library root folder"
+          role="libraryRoot"
+          value={path}
+          onChange={setPath}
+        />
+      </div>
+    );
+  },
+};
+
+export const ProfileAndPinControls: Story = {
+  render: () => {
+    const baseProfile = STORY_PROFILES[0];
+    const [avatar, setAvatar] = useState(baseProfile.avatar);
+    const [pictureURL, setPictureURL] = useState(baseProfile.pictureURL);
+    const [pinSaved, setPinSaved] = useState(false);
+
+    return (
+      <div className="mx-auto max-w-3xl space-y-6">
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
+            Profile Avatar Chooser
+          </h2>
+          <AvatarChooser
+            profile={{ ...baseProfile, avatar, pictureURL }}
+            onSave={async (token) => {
+              setAvatar(token);
+            }}
+          />
+        </section>
+
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
+            Profile Photo Editor
+          </h2>
+          <ProfilePhotoEditor
+            profile={{ ...baseProfile, avatar, pictureURL }}
+            onChanged={async (nextUrl) => {
+              setPictureURL(nextUrl);
+            }}
+          />
+        </section>
+
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
+            Parental &amp; Profile PIN Setup Form
+          </h2>
+          <PinSetupForm
+            submitLabel="Save PIN"
+            onSave={async () => {}}
+            onSaved={() => setPinSaved(true)}
+          />
+          {pinSaved && (
+            <p className="m-0 text-xs text-[var(--text-muted)]" role="status">
+              PIN saved.
+            </p>
+          )}
+        </section>
+      </div>
+    );
+  },
 };
