@@ -26,6 +26,7 @@ import type { LibraryViewMode } from "../lib/libraryBrowse";
 import { mediaPath } from "../lib/mediaAddress";
 import { mediaLinkState } from "../lib/mediaDetail";
 import { fetchPreviewInfo } from "../lib/playback";
+import { prefetchEntityDetail, prefetchMediaDetail } from "../lib/prefetch";
 import { type RenderFocusAnchor, rememberRenderFocus } from "../lib/renderFocus";
 import { isSpoilerCandidate, revealItem, useSpoilerGuard } from "../lib/spoilerGuard";
 import { formatDuration } from "../lib/trackList";
@@ -43,6 +44,7 @@ import { PosterGlyph } from "./PosterGlyph";
 import { SpoilerRevealButton } from "./SpoilerGuard";
 
 export const PREVIEW_DWELL_MS = 400;
+export const DETAIL_PREFETCH_DELAY_MS = 90;
 const POINTER_PREVIEW_QUERY = "(hover: hover) and (pointer: fine)";
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 // Shelf cards are 150px and grid cells (minmax(150px, 1fr)) reach ~300px, so a
@@ -205,6 +207,7 @@ export function MediaItemCard({
   const cachedSrc = cachedSrcState.src;
   const setCachedSrc = (src: string | undefined) => setCachedSrcState({ key: cacheKey, src });
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewRequestRef = useRef(0);
 
@@ -215,11 +218,19 @@ export function MediaItemCard({
     }
   }, []);
 
+  const clearPrefetchTimer = useCallback(() => {
+    if (prefetchTimerRef.current !== null) {
+      clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+  }, []);
+
   const stopPreview = useCallback(() => {
+    clearPrefetchTimer();
     clearPreviewTimer();
     previewRequestRef.current += 1;
     setPreviewClip("");
-  }, [clearPreviewTimer]);
+  }, [clearPrefetchTimer, clearPreviewTimer]);
 
   useEffect(() => {
     if (!cacheKey || cachedSrc) {
@@ -341,8 +352,22 @@ export function MediaItemCard({
     }, PREVIEW_DWELL_MS);
   }
 
+  function scheduleDetailPrefetch() {
+    clearPrefetchTimer();
+    if (!identity || !item.id) return;
+    prefetchTimerRef.current = setTimeout(() => {
+      prefetchTimerRef.current = null;
+      if (isMedia) {
+        prefetchMediaDetail(identity, item.id);
+      } else {
+        prefetchEntityDetail(identity, item.id);
+      }
+    }, DETAIL_PREFETCH_DELAY_MS);
+  }
+
   function handlePointerEnter(event: PointerEvent<HTMLAnchorElement>) {
     if (isMedia) preloadPlayer();
+    scheduleDetailPrefetch();
     clearPreviewTimer();
     if (previewClip || !canStartPreview(event)) {
       return;
@@ -358,6 +383,7 @@ export function MediaItemCard({
       rememberRenderFocus(focusAnchor);
     }
     if (isMedia) preloadPlayer();
+    scheduleDetailPrefetch();
     clearPreviewTimer();
     if (previewClip || !canStartPreview()) {
       return;

@@ -6,7 +6,12 @@ import { ApiError, subscribeEvents } from "@/lib/api";
 import { fetchMultiItemContainers } from "@/lib/graphql";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import { clearViewerCache, readViewerCache, writeViewerCache } from "@/lib/viewerCache";
+import {
+  clearViewerCache,
+  readViewerCache,
+  VIEWER_CACHE_STALE_MS,
+  writeViewerCache,
+} from "@/lib/viewerCache";
 import {
   clearContinueWatchingRemoved,
   removeFromContinueWatching,
@@ -256,6 +261,45 @@ describe("HydratedSection identity-scoped cache", () => {
     await waitFor(() => expect(container).toBeEmptyDOMElement());
     expect(readViewerCache(identity, key)).toBeUndefined();
     expect(readViewerCache(identity, "entity:other")).toBeUndefined();
+  });
+
+  it("skips redundant background re-fetch on immediate revisit when fresh, then revalidates once stale", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-15T00:00:00Z"));
+    identityMock.identity = identity;
+    vi.mocked(fetchSectionItems).mockResolvedValue([item]);
+
+    const first = renderSection();
+    await act(async () => {});
+    expect(fetchSectionItems).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    // Immediate back/forward revisit within VIEWER_CACHE_STALE_MS skips network revalidation.
+    const onHydrationStateChange = vi.fn();
+    const second = render(
+      <I18nProvider>
+        <MemoryRouter>
+          <HydratedSection
+            section={section}
+            libraryID="lib1"
+            entityID=""
+            onHydrationStateChange={onHydrationStateChange}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("link", { name: /^Visible item/ })).toBeVisible();
+    expect(fetchSectionItems).toHaveBeenCalledTimes(1);
+    expect(onHydrationStateChange).toHaveBeenLastCalledWith("visible");
+    second.unmount();
+
+    // Once stale, remounting revalidates in the background.
+    vi.advanceTimersByTime(VIEWER_CACHE_STALE_MS);
+    vi.mocked(fetchSectionItems).mockResolvedValue([fresh]);
+    renderSection();
+    await act(async () => {});
+    expect(fetchSectionItems).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("link", { name: /^Fresh item/ })).toBeVisible();
   });
 });
 

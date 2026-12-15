@@ -7,6 +7,7 @@ import { useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import {
   clearViewerCache,
+  isViewerCacheFresh,
   readViewerCache,
   viewerCacheEntries,
   writeViewerCache,
@@ -63,14 +64,17 @@ export function sectionCacheKey(
   return SECTION_CACHE_PREFIX + JSON.stringify(parts);
 }
 
-// The write sequence each fetched item list was read at (CORE-2017), keyed by
-// the list itself, so the viewer cache restores a list and its read sequence
-// together. A list with no entry (seeded elsewhere) counts as read before any
-// removal.
-const itemsReadSeq = new WeakMap<readonly SourceItem[], number>();
+// The write sequence, engagement epoch, and lens each fetched item list was
+// read under (CORE-2017), keyed by the list itself, so the viewer cache
+// restores a list and its read metadata together. A list with no entry
+// (seeded elsewhere) counts as read before any removal and always revalidates.
+const itemsCacheMeta = new WeakMap<
+  readonly SourceItem[],
+  { readSeq: number; engagementEpoch: number; lensID: string }
+>();
 
 function readSeqOf(items: readonly SourceItem[] | null): number {
-  return (items && itemsReadSeq.get(items)) ?? -1;
+  return (items && itemsCacheMeta.get(items)?.readSeq) ?? -1;
 }
 
 /** An item already hydrated into some section for this identity, if any. */
@@ -167,6 +171,18 @@ export function HydratedSection({
       setResult({ cacheKey, identity, items, failed });
     setItems(cached ?? null);
     const readSeq = continueWatchingReadSeq();
+    const cachedMeta = cached ? itemsCacheMeta.get(cached) : undefined;
+    if (
+      cached?.length &&
+      isViewerCacheFresh(identity, cacheKey) &&
+      cachedMeta &&
+      cachedMeta.readSeq === readSeq &&
+      cachedMeta.engagementEpoch === engagementEpoch &&
+      cachedMeta.lensID === activeLens.id
+    ) {
+      onHydrationStateChange?.("visible");
+      return;
+    }
     // A cached empty Section stays hidden but reports "loading" until the
     // server confirms it: it may have filled since (a Profile started something
     // that Continue Watching now holds), and the Layout must not act on a stale
@@ -208,7 +224,7 @@ export function HydratedSection({
             ? raw.filter((item) => itemMatchesLens(item, activeLens))
             : raw;
         window.clearTimeout(timeout);
-        itemsReadSeq.set(next, readSeq);
+        itemsCacheMeta.set(next, { readSeq, engagementEpoch, lensID: activeLens.id });
         writeViewerCache(identity, cacheKey, next);
         setItems(next);
         onHydrationStateChange?.(grid || next.length ? "visible" : "empty");

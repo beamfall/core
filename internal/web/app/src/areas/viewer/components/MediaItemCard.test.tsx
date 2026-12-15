@@ -7,15 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchEntity, fetchItemState, setWatched } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
+import { clearViewerCache, readViewerCache } from "@/lib/viewerCache";
 import { STRINGS } from "@/strings";
 import * as artworkCache from "../lib/artworkCache";
 import { groupByContainer } from "../lib/containerGroups";
 import { readEntityPreview } from "../lib/entityPreview";
+import { fetchMedia, mediaDetailCacheKey } from "../lib/mediaDetail";
 import { fetchPreviewInfo } from "../lib/playback";
 import { resetSpoilerGuardForTest } from "../lib/spoilerGuard";
 import { readPlayerNavState } from "../lib/watchQueue";
 import { preloadPlayer } from "../player/preload";
-import { MediaItemCard, PREVIEW_DWELL_MS } from "./MediaItemCard";
+import { DETAIL_PREFETCH_DELAY_MS, MediaItemCard, PREVIEW_DWELL_MS } from "./MediaItemCard";
 
 vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
@@ -63,6 +65,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   installMatchMedia();
   vi.mocked(fetchPreviewInfo).mockReset();
+  vi.mocked(fetchMedia)
+    .mockReset()
+    .mockResolvedValue({ id: "media-alpha", title: "Alpha", favorited: false } as never);
   vi.mocked(fetchEntity).mockReset().mockResolvedValue(null);
   vi.mocked(fetchItemState).mockReset();
   vi.mocked(setWatched).mockReset();
@@ -86,6 +91,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearViewerCache();
   resetSpoilerGuardForTest();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -468,6 +474,71 @@ describe("MediaItemCard player prefetch", () => {
     fireEvent.focus(card);
 
     expect(preloadPlayer).not.toHaveBeenCalled();
+  });
+});
+
+describe("MediaItemCard detail intent prefetch", () => {
+  it("prefetches media detail after the 90ms hover/focus intent delay and seeds viewerCache", async () => {
+    renderCard({ libraryID: "lib-films" });
+    const card = screen.getByRole("link", { name: /^Alpha/ });
+
+    fireEvent.pointerEnter(card, { pointerType: "mouse" });
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS - 1);
+    expect(fetchMedia).not.toHaveBeenCalled();
+
+    await advancePreviewTimers(1);
+    expect(fetchMedia).toHaveBeenCalledTimes(1);
+    expect(fetchMedia).toHaveBeenCalledWith("media-alpha");
+    expect(readViewerCache("viewer-1", mediaDetailCacheKey("media-alpha"))).toMatchObject({
+      media: { id: "media-alpha", title: "Alpha" },
+      fields: [],
+    });
+
+    // Already fresh in viewerCache: subsequent focus does not re-fetch.
+    fireEvent.focus(card);
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS);
+    expect(fetchMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels media detail prefetch on pointer leave, blur, or unmount before 90ms", async () => {
+    const view = renderCard({ libraryID: "lib-films" });
+    const card = screen.getByRole("link", { name: /^Alpha/ });
+
+    fireEvent.pointerEnter(card, { pointerType: "mouse" });
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS - 10);
+    fireEvent.pointerLeave(card);
+    await advancePreviewTimers(50);
+    expect(fetchMedia).not.toHaveBeenCalled();
+
+    fireEvent.focus(card);
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS - 10);
+    fireEvent.blur(card);
+    await advancePreviewTimers(50);
+    expect(fetchMedia).not.toHaveBeenCalled();
+
+    fireEvent.focus(card);
+    view.unmount();
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS);
+    expect(fetchMedia).not.toHaveBeenCalled();
+  });
+
+  it("prefetches entity detail after the 90ms intent delay for entity cards", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({ id: "e1", kind: "Series", title: "Show" } as never);
+    renderCard({ id: "e1", kind: "series", title: "Show" });
+    const card = screen.getByRole("link", { name: /^Show/ });
+
+    fireEvent.focus(card);
+    await advancePreviewTimers(DETAIL_PREFETCH_DELAY_MS - 1);
+    expect(fetchEntity).not.toHaveBeenCalled();
+
+    await advancePreviewTimers(1);
+    expect(fetchEntity).toHaveBeenCalledTimes(1);
+    expect(fetchEntity).toHaveBeenCalledWith("e1");
+    expect(readViewerCache("viewer-1", "entity:e1")).toEqual({
+      id: "e1",
+      kind: "Series",
+      title: "Show",
+    });
   });
 });
 

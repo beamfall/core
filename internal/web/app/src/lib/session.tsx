@@ -100,6 +100,143 @@ async function handshakeRenewingOnce(
 import { SessionContext } from "@/lib/sessionContext";
 import { clearViewerCache, viewerIdentityKey } from "@/lib/viewerCache";
 
+type BootstrapOutcome =
+  | {
+      kind: "ok";
+      session: SessionInfo;
+      manifest: PromiseSettledResult<NavigationManifest>;
+      profiles: PromiseSettledResult<ProfileSummary[]>;
+    }
+  | {
+      kind: "blocked";
+      messageClass: string;
+    }
+  | {
+      kind: "auth-rejected";
+      ended: boolean;
+    }
+  | {
+      kind: "error";
+      message: string;
+    };
+
+async function fetchSessionBootstrap(signal: AbortSignal): Promise<BootstrapOutcome> {
+  const current = () => !signal.aborted;
+  // The reads of a new epoch name no Profile until the session is read, so a
+  // reload after another tab's switch is never refused. A mutation that opens
+  // the epoch (Reveal, relock, a Profile switch) runs before this and still
+  // names the Profile this tab shows, so a stale tab's PIN or switch is
+  // refused instead of acting on the Profile the session moved to.
+  setExpectedProfile();
+  setExpectedIdentity();
+  let sessionRead = false;
+  try {
+    const { compatibility, renewed } = await handshakeRenewingOnce(signal);
+    if (!current()) return { kind: "error", message: "aborted" };
+    if (isBlocked()) {
+      return { kind: "blocked", messageClass: compatibility.messageClass };
+    }
+    const readSession = renewed ? fetchCurrentSession : fetchSessionRenewingOnce;
+    sessionRead = true;
+    let s: SessionInfo;
+    try {
+      s = await readSession(signal);
+    } catch (err) {
+      if (!isCompatibilityRefusal(err)) throw err;
+      await rebindCompatibility();
+      if (!current()) return { kind: "error", message: "aborted" };
+      s = await readSession(signal);
+    }
+    if (!current()) return { kind: "error", message: "aborted" };
+    // From here on every request names this Profile, and the server refuses
+    // one after another tab switched the shared session (CORE-2923).
+    setExpectedProfile(s.profileID);
+    setExpectedIdentity({
+      profileID: s.profileID,
+      revealed: s.revealed,
+      deviceRole: s.deviceRole,
+      profile: s.profile,
+    });
+    // Manifest + profiles are best-effort; a failure here is not fatal to
+    // having a session unless either response says this identity is no
+    // longer authorized. Hold every scoped value locally until both settle
+    // so a late 401/403 cannot expose a partially refreshed identity.
+    const [m, p] = await Promise.allSettled([fetchManifest(signal), fetchProfiles(signal)]);
+    if (!current()) return { kind: "error", message: "aborted" };
+    if (
+      (m.status === "rejected" && isAuthRejection(m.reason)) ||
+      (p.status === "rejected" && isAuthRejection(p.reason))
+    ) {
+      const ended =
+        (m.status === "rejected" && isAccessScheduleEnded(m.reason)) ||
+        (p.status === "rejected" && isAccessScheduleEnded(p.reason));
+      setExpectedProfile();
+      setExpectedIdentity();
+      return { kind: "auth-rejected", ended };
+    }
+    return { kind: "ok", session: s, manifest: m, profiles: p };
+  } catch (err) {
+    if (!current()) return { kind: "error", message: "aborted" };
+    if (isCompatibilityRefusal(err)) {
+      const messageClass = Reflect.get(err.payload as object, "messageClass");
+      return {
+        kind: "error",
+        message: typeof messageClass === "string" ? messageClass : "compat-client-too-old",
+      };
+    }
+    if (isAuthRejection(err)) {
+      // The session read already carries the reason; only a refused
+      // handshake needs the probe.
+      const ended =
+        isAccessScheduleEnded(err) || (!sessionRead && (await accessScheduleEndedProbe(signal)));
+      if (!current()) return { kind: "error", message: "aborted" };
+      return { kind: "auth-rejected", ended };
+    }
+    return {
+      kind: "error",
+      message: err instanceof Error ? err.message : "Failed to load session",
+    };
+  }
+}
+
+interface PreloadedSession {
+  controller: AbortController;
+  outcome: Promise<BootstrapOutcome>;
+  done: Promise<void>;
+}
+
+let preloadedSession: PreloadedSession | null = null;
+
+/**
+ * Starts the initial compatibility handshake + session + manifest/profiles
+ * bootstrap in parallel with chunk loading, before React renders. Deduplicated
+ * to a single in-flight probe and consumed once by SessionProvider on mount.
+ */
+export function preloadSession(): Promise<void> {
+  if (preloadedSession && !preloadedSession.controller.signal.aborted) {
+    return preloadedSession.done;
+  }
+  advanceCompatibilityEpoch();
+  const controller = new AbortController();
+  setIdentityEpochSignal(controller.signal);
+  clearViewerCache();
+  const outcome = fetchSessionBootstrap(controller.signal).catch(
+    (err: unknown): BootstrapOutcome => ({
+      kind: "error",
+      message: err instanceof Error ? err.message : "Failed to load session",
+    }),
+  );
+  const done = outcome.then(() => undefined);
+  preloadedSession = { controller, outcome, done };
+  return done;
+}
+
+/** Test-only reset for any unconsumed preloaded session bootstrap. */
+export function resetSessionPreloadForTest(): void {
+  preloadedSession?.controller.abort();
+  preloadedSession = null;
+}
+
 // The app-wide session spine every area consumes. Bootstraps the bound
 // device session, the Navigation Manifest, and the Profile picker, and owns
 // the Reveal contract (ADR-0004). The browser cannot read its own Device Role
@@ -165,6 +302,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const sessionRefreshSeq = useRef(0);
 
   const beginEpoch = useCallback(() => {
+    if (preloadedSession) {
+      preloadedSession.controller.abort();
+      preloadedSession = null;
+    }
     controllerRef.current?.abort();
     advanceCompatibilityEpoch();
     const controller = new AbortController();
@@ -181,100 +322,40 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return controller.signal;
   }, []);
 
-  const loadEpoch = useCallback(async (signal: AbortSignal) => {
-    const current = () => !signal.aborted;
-    // The reads of a new epoch name no Profile until the session is read, so a
-    // reload after another tab's switch is never refused. A mutation that opens
-    // the epoch (Reveal, relock, a Profile switch) runs before this and still
-    // names the Profile this tab shows, so a stale tab's PIN or switch is
-    // refused instead of acting on the Profile the session moved to.
-    setExpectedProfile();
-    setExpectedIdentity();
-    let sessionRead = false;
-    try {
-      const { compatibility, renewed } = await handshakeRenewingOnce(signal);
-      if (!current()) return;
-      if (isBlocked()) {
-        clearViewerCache();
-        setSession(null);
-        setManifest(null);
-        setProfiles([]);
-        throw new Error(compatibility.messageClass);
-      }
-      const readSession = renewed ? fetchCurrentSession : fetchSessionRenewingOnce;
-      sessionRead = true;
-      let s: SessionInfo;
-      try {
-        s = await readSession(signal);
-      } catch (err) {
-        if (!isCompatibilityRefusal(err)) throw err;
-        await rebindCompatibility();
-        if (!current()) return;
-        s = await readSession(signal);
-      }
-      if (!current()) return;
-      // From here on every request names this Profile, and the server refuses
-      // one after another tab switched the shared session (CORE-2923).
-      setExpectedProfile(s.profileID);
-      setExpectedIdentity({
-        profileID: s.profileID,
-        revealed: s.revealed,
-        deviceRole: s.deviceRole,
-        profile: s.profile,
-      });
-      // Manifest + profiles are best-effort; a failure here is not fatal to
-      // having a session unless either response says this identity is no
-      // longer authorized. Hold every scoped value locally until both settle
-      // so a late 401/403 cannot expose a partially refreshed identity.
-      const [m, p] = await Promise.allSettled([fetchManifest(signal), fetchProfiles(signal)]);
-      if (!current()) return;
-      if (
-        (m.status === "rejected" && isAuthRejection(m.reason)) ||
-        (p.status === "rejected" && isAuthRejection(p.reason))
-      ) {
-        const ended =
-          (m.status === "rejected" && isAccessScheduleEnded(m.reason)) ||
-          (p.status === "rejected" && isAccessScheduleEnded(p.reason));
-        setExpectedProfile();
-        setExpectedIdentity();
-        clearViewerCache();
-        setSession(null);
-        setManifest(null);
-        setProfiles([]);
-        setNeedsEnroll(!ended);
-        setAccessEnded(ended);
-        setError(null);
-        return;
-      }
-      setSession(s);
+  const applyBootstrap = useCallback((signal: AbortSignal, outcome: BootstrapOutcome) => {
+    if (signal.aborted) return;
+    if (outcome.kind === "ok") {
+      setSession(outcome.session);
       setNeedsEnroll(false);
-      if (m.status === "fulfilled") setManifest(m.value);
-      if (p.status === "fulfilled") setProfiles(p.value);
-    } catch (err) {
-      if (!current()) return;
-      if (isCompatibilityRefusal(err)) {
-        const messageClass = Reflect.get(err.payload as object, "messageClass");
-        setError(typeof messageClass === "string" ? messageClass : "compat-client-too-old");
-      } else if (isAuthRejection(err)) {
-        // The session read already carries the reason; only a refused
-        // handshake needs the probe.
-        const ended =
-          isAccessScheduleEnded(err) || (!sessionRead && (await accessScheduleEndedProbe(signal)));
-        if (!current()) return;
-        clearViewerCache();
-        setNeedsEnroll(!ended);
-        setAccessEnded(ended);
-        setSession(null);
-        setManifest(null);
-        setProfiles([]);
-        setError(null);
-      } else {
-        setError(err instanceof Error ? err.message : "Failed to load session");
-      }
-    } finally {
-      if (current()) setLoading(false);
+      if (outcome.manifest.status === "fulfilled") setManifest(outcome.manifest.value);
+      if (outcome.profiles.status === "fulfilled") setProfiles(outcome.profiles.value);
+    } else if (outcome.kind === "blocked") {
+      clearViewerCache();
+      setSession(null);
+      setManifest(null);
+      setProfiles([]);
+      setError(outcome.messageClass);
+    } else if (outcome.kind === "auth-rejected") {
+      clearViewerCache();
+      setNeedsEnroll(!outcome.ended);
+      setAccessEnded(outcome.ended);
+      setSession(null);
+      setManifest(null);
+      setProfiles([]);
+      setError(null);
+    } else {
+      setError(outcome.message);
     }
+    setLoading(false);
   }, []);
+
+  const loadEpoch = useCallback(
+    async (signal: AbortSignal) => {
+      const outcome = await fetchSessionBootstrap(signal);
+      applyBootstrap(signal, outcome);
+    },
+    [applyBootstrap],
+  );
 
   const load = useCallback(async () => loadEpoch(beginEpoch()), [beginEpoch, loadEpoch]);
 
@@ -335,7 +416,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setAccessEndedHandler(() => {
       void load();
     });
-    void load();
+    const preloaded = preloadedSession;
+    if (preloaded && !preloaded.controller.signal.aborted) {
+      preloadedSession = null;
+      controllerRef.current = preloaded.controller;
+      setIdentityEpochSignal(preloaded.controller.signal);
+      void preloaded.outcome.then((outcome) => {
+        applyBootstrap(preloaded.controller.signal, outcome);
+      });
+    } else {
+      void load();
+    }
     return () => {
       controllerRef.current?.abort();
       clearViewerCache();
@@ -347,7 +438,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setProfileMismatchHandler();
       setAccessEndedHandler();
     };
-  }, [load]);
+  }, [applyBootstrap, load]);
 
   // A manifest re-read inside the current identity epoch (see
   // lib/manifestRefresh): no scoped state is cleared, a failure keeps the
