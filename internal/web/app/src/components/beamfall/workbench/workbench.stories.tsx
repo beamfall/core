@@ -195,11 +195,11 @@ export const EmptyAndErrorStates: Story = {
     const [attempts, setAttempts] = useState(0);
     return (
       <div className="grid max-w-2xl gap-6">
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <EmptyState message="manageNoLibraries" />
         </div>
 
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <ErrorState
             message="backupKeyUnavailable"
             detail="updateBackupRequired"
@@ -219,13 +219,13 @@ export const EmptyAndErrorStates: Story = {
 
 export const InlineFeedbackLines: Story = {
   render: () => (
-    <div className="max-w-xl space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+    <div className="max-w-xl space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
       <div>
         <Label htmlFor="story-inline-error">Library mount path</Label>
         <Input id="story-inline-error" defaultValue="/invalid/path" aria-invalid />
         <ErrorLine message="Directory does not exist on the host filesystem." />
       </div>
-      <div className="border-t border-[var(--border-subtle)] pt-3">
+      <div className="border-t border-[var(--border-hairline)] pt-3">
         <EmptyLine message="No custom metadata rules configured for this library." />
       </div>
     </div>

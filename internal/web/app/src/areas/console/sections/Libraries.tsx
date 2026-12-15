@@ -438,7 +438,7 @@ function LibraryCard({
         : t("autoScanOff");
   return (
     <article aria-labelledby={`library-${library.id}`} className={CARD}>
-      <header className="flex flex-wrap items-start gap-3 border-b border-[var(--border-subtle)] p-4">
+      <header className="flex flex-wrap items-start gap-3 border-b border-[var(--border-hairline)] p-4">
         <HeaderIcon aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-[1_1_12rem] space-y-1">
           <h3 id={`library-${library.id}`} className="m-0 text-base font-semibold leading-tight">
@@ -524,7 +524,7 @@ function LibraryCard({
                     {roots.map((root) => (
                       <li
                         key={root}
-                        className="flex min-w-0 items-center gap-3 border-b border-[var(--border-subtle)] py-2 last:border-b-0"
+                        className="flex min-w-0 items-center gap-3 border-b border-[var(--border-hairline)] py-2 last:border-b-0"
                       >
                         <Folder aria-hidden className="size-4 shrink-0 text-primary" />
                         <span className="min-w-0 flex-1" title={root}>
@@ -602,7 +602,7 @@ function LibraryCard({
               >
                 {t("libraryOptions")}
               </h4>
-              <div className="divide-y divide-[var(--border-subtle)]">
+              <div className="divide-y divide-[var(--border-hairline)]">
                 <SettingRow
                   label={t("previewClips")}
                   help={t("previewClipsHelp")}
@@ -689,7 +689,7 @@ function LibraryCard({
           </Advanced>
           <LibraryLock libraryID={library.id} />
         </div>
-        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-4 py-3">
+        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-hairline)] px-4 py-3">
           <RefreshMetadataButton libraryID={library.id} />
           <DeleteLibraryButton library={library} onDeleted={onDeleted} />
         </footer>

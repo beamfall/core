@@ -121,7 +121,7 @@ export const LivePartsGallery: Story = {
             {[sources[0], sources[2], fallbackTitleOnlySource].map((source) => (
               <div
                 key={source.id}
-                className="flex items-center gap-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
+                className="flex items-center gap-3 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2"
               >
                 <LiveSourceMark source={source} />
                 <div className="text-sm">
@@ -143,7 +143,7 @@ export const LivePartsGallery: Story = {
             {sampleSlots.map(({ label, slot }) => (
               <div
                 key={label}
-                className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-sm"
+                className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-sm"
               >
                 <div className="text-xs text-[var(--text-muted)]">{label}</div>
                 <div className="mt-1 font-medium">{slotTitle(slot, "Not available")}</div>

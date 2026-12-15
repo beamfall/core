@@ -92,7 +92,7 @@
   aspect-ratio: 3 / 2;
   overflow: hidden;
   contain: layout style paint;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: color-mix(in oklab, var(--library-accent, var(--accent)) 12%, var(--bg-surface));
   color: var(--on-scrim);
@@ -258,7 +258,7 @@
 [data-register="viewer"] .bf-category-letter {
   margin: 0;
   padding-bottom: 4px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-hairline);
   color: var(--text-secondary);
   font-size: 15px;
   line-height: 20px;

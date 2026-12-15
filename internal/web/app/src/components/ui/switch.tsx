@@ -8,7 +8,7 @@ function Switch({ className, ...props }: React.ComponentProps<typeof SwitchPrimi
     <SwitchPrimitive.Root
       data-slot="switch"
       className={cn(
-        "peer data-[state=checked]:bg-primary data-[state=unchecked]:bg-[var(--border-control)] inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        "peer data-[state=checked]:bg-primary data-[state=unchecked]:bg-[color-mix(in_srgb,var(--text-primary)_14%,transparent)] data-[state=unchecked]:border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] contrast-more:data-[state=unchecked]:bg-[var(--border-control)] contrast-more:border-[var(--border-control)] inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...props}

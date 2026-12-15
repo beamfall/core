@@ -132,7 +132,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
       aria-label={t("homeAddShelf")}
       className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-xs"
     >
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col gap-5 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl">
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col gap-5 overflow-y-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-2xl">
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-semibold tracking-tight">{t("homeAddShelf")}</h3>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>

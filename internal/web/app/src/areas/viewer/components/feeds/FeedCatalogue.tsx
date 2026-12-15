@@ -186,7 +186,7 @@ export function FeedCatalogue({
                 key={entry.mediaID}
                 data-entry={entry.mediaID}
                 data-played={entry.played ? "true" : undefined}
-                className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--border-subtle)] py-2"
+                className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--border-hairline)] py-2"
               >
                 <ActionTooltip label={t("feedsPlayEntry", { title: item.title })}>
                   <button

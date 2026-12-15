@@ -117,7 +117,7 @@ export function MediaPartsEditor({ mediaID, onChanged }: MediaPartsEditorProps) 
           {t("assignPartsList")}
         </h4>
         <p className="text-sm text-[var(--text-secondary)]">{t("assignPartsHint")}</p>
-        <ol className="divide-y divide-[var(--border-subtle)] rounded-[var(--radius-card)] border border-[var(--border-subtle)]">
+        <ol className="divide-y divide-[var(--border-hairline)] rounded-[var(--radius-card)] border border-[var(--border-hairline)]">
           {order.map((part, index) => (
             <li
               key={part.id}

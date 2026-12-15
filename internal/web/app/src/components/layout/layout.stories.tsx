@@ -42,7 +42,7 @@ export const PageContainerWidths: Story = {
         <PageContainer
           key={width}
           width={width}
-          className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+          className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
         >
           <div className="flex items-center justify-between text-sm">
             <span className="font-medium text-[var(--text-primary)]">{label}</span>
@@ -116,7 +116,7 @@ export const StateViewKinds: StoryObj<StateViewKindsArgs> = {
     return (
       <PageContainer width="medium">
         <div className="grid gap-4 md:grid-cols-3">
-          <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+          <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             <StateView
               kind="empty"
               title={args.emptyTitle}
@@ -128,7 +128,7 @@ export const StateViewKinds: StoryObj<StateViewKindsArgs> = {
               }
             />
           </div>
-          <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+          <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             <StateView
               kind="error"
               title={args.errorTitle}
@@ -141,7 +141,7 @@ export const StateViewKinds: StoryObj<StateViewKindsArgs> = {
               retryLabel={args.retryLabel}
             />
           </div>
-          <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+          <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             <StateView
               kind="missing"
               title={args.missingTitle}
@@ -317,7 +317,7 @@ export const DetailHero: Story = {
           <img
             src={createPosterSvgDataUri("Orbital Horizon", "2026 · 2h 14m", "orbital-horizon")}
             alt="Orbital Horizon poster"
-            className="bf-detail-poster aspect-[2/3] w-44 rounded-[var(--radius-card)] border border-[var(--border-subtle)] object-cover shadow-[var(--elevation-2)]"
+            className="bf-detail-poster aspect-[2/3] w-44 rounded-[var(--radius-card)] border border-[var(--border-hairline)] object-cover shadow-[var(--elevation-2)]"
           />
         }
         meta={

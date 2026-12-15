@@ -103,7 +103,7 @@ function StateBanner({ area, label }: { area: string; label: string }) {
             : "green";
 
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5">
       <div className="flex items-center gap-2">
         <Badge variant="outline">{area}</Badge>
         <h1 className="text-base font-semibold text-[var(--text-primary)]">{label}</h1>
@@ -123,7 +123,7 @@ function StoryErrorPanel({
   onRetry: () => void;
 }) {
   return (
-    <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+    <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
       <InlineAlert tone="danger">
         <p className="font-semibold">{title}</p>
         <p className="text-xs opacity-90">{description}</p>
@@ -137,7 +137,7 @@ function StoryErrorPanel({
 
 function StoryEmptyPanel({ title, description }: { title: string; description: string }) {
   return (
-    <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center">
+    <div className="rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center">
       <p className="text-sm font-medium text-[var(--text-primary)]">{title}</p>
       <p className="mt-1 text-xs text-[var(--text-secondary)]">{description}</p>
     </div>
@@ -208,7 +208,7 @@ function ViewerMasterDetailInteractive() {
           {["sk-1", "sk-2", "sk-3", "sk-4", "sk-5", "sk-6"].map((key) => (
             <div
               key={key}
-              className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+              className="space-y-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3"
             >
               <Skeleton className="h-44 w-full" />
               <Skeleton className="h-4 w-3/4" />
@@ -331,7 +331,7 @@ function ViewerMediaDetailInteractive() {
       >
         <Tabs.List
           aria-label="Detail view"
-          className="inline-flex flex-wrap gap-1 rounded-[var(--radius-field)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
+          className="inline-flex flex-wrap gap-1 rounded-[var(--radius-field)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
         >
           {(
             [
@@ -360,7 +360,7 @@ function ViewerMediaDetailInteractive() {
 
       {loading ? (
         <div
-          className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
+          className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
           aria-busy="true"
         >
           <Skeleton className="h-7 w-1/3" />
@@ -379,13 +379,13 @@ function ViewerMediaDetailInteractive() {
           description="No media metadata was returned for this entry."
         />
       ) : viewMode === "film" && media ? (
-        <section className="space-y-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-6 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <div className="flex flex-col gap-5 md:flex-row">
             {media.artworkSlots?.poster && (
               <img
                 src={media.artworkSlots.poster}
                 alt={media.title}
-                className="h-60 w-40 shrink-0 rounded-lg border border-[var(--border-subtle)] object-cover"
+                className="h-60 w-40 shrink-0 rounded-lg border border-[var(--border-hairline)] object-cover"
               />
             )}
             <div className="min-w-0 flex-1 space-y-3">
@@ -405,7 +405,7 @@ function ViewerMediaDetailInteractive() {
                   {fields.map((field) => (
                     <div
                       key={field.name}
-                      className="rounded-md border border-[var(--border-subtle)] px-3 py-2"
+                      className="rounded-md border border-[var(--border-hairline)] px-3 py-2"
                     >
                       <dt className="text-xs text-[var(--text-muted)]">
                         {typeof field.label === "string" ? field.label : field.name}
@@ -424,7 +424,7 @@ function ViewerMediaDetailInteractive() {
           )}
         </section>
       ) : viewMode === "series" ? (
-        <section className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <h2 className="text-lg font-semibold text-[var(--text-primary)]">
             {showEntity?.title ?? "Northern Array"}
           </h2>
@@ -438,7 +438,7 @@ function ViewerMediaDetailInteractive() {
               {episodes.map((ep) => (
                 <li
                   key={ep.id}
-                  className="flex flex-col gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-root)] p-3 sm:flex-row sm:items-center"
+                  className="flex flex-col gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-root)] p-3 sm:flex-row sm:items-center"
                 >
                   {ep.artwork?.poster && (
                     <img
@@ -467,7 +467,7 @@ function ViewerMediaDetailInteractive() {
           )}
         </section>
       ) : (
-        <section className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           {trackRows.length === 0 ? (
             <StoryEmptyPanel title="No tracks found" description="Album track listing is empty." />
           ) : (
@@ -569,7 +569,7 @@ function ViewerPlayerUpNextInteractive() {
       <StateBanner area="Viewer" label="Audio Stage, Waveform & UpNext Queue" />
       {loading ? (
         <div
-          className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6"
+          className="space-y-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6"
           aria-busy="true"
         >
           <div className="flex items-center gap-4">
@@ -598,7 +598,7 @@ function ViewerPlayerUpNextInteractive() {
             drawerOpen ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]" : "grid gap-4 grid-cols-1"
           }
         >
-          <div className="bf-media bf-player-preview-stage overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--scrim)] text-[var(--on-scrim)] shadow-[var(--elevation-2)]">
+          <div className="bf-media bf-player-preview-stage overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--scrim)] text-[var(--on-scrim)] shadow-[var(--elevation-2)]">
             {dataState === "degraded" && (
               <div className="relative z-10 px-4 pt-4">
                 <InlineAlert tone="warning">
@@ -675,7 +675,7 @@ function ViewerPlayerUpNextInteractive() {
                 onSeeAll={() => setDrawerOpen(true)}
               />
             </AudioStage>
-            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--scrim-raised)] px-4 py-3">
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--scrim-raised)] px-4 py-3">
               <div className="flex items-center gap-1">
                 <Button
                   type="button"
@@ -743,7 +743,7 @@ function ViewerPlayerUpNextInteractive() {
             </div>
           </div>
           {drawerOpen && (
-            <div className="bf-media bf-player-preview-drawer overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--scrim-raised)] shadow-[var(--elevation-2)]">
+            <div className="bf-media bf-player-preview-drawer overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--scrim-raised)] shadow-[var(--elevation-2)]">
               <UpNextDrawer
                 items={queueItems}
                 currentID={currentTrack.id}
@@ -986,7 +986,7 @@ function PluginsSurfaceInteractive() {
       )}
       {loading ? (
         <div
-          className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+          className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
           aria-busy="true"
         >
           <Skeleton className="h-6 w-1/3" />

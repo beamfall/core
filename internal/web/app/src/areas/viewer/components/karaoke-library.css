@@ -116,7 +116,7 @@
   right: 12px;
   min-width: 22px;
   padding: 1px 6px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-control);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.8rem;
@@ -163,7 +163,7 @@
 }
 
 .bf-songbook-sort[aria-pressed="true"] {
-  border-color: var(--border-control);
+  border-color: var(--border-hairline);
   background: var(--bg-raised);
   color: var(--text-primary);
 }
@@ -184,8 +184,9 @@
   gap: 8px;
   min-height: 32px;
   padding: 4px 12px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: 999px;
+  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
   color: var(--text-secondary);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
@@ -251,7 +252,7 @@
   top: 56px;
   z-index: 1;
   padding: 16px 0 4px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-hairline);
   background: var(--bg-root);
   font-size: 1.5rem;
   font-weight: 600;
@@ -347,9 +348,9 @@
   gap: 8px;
   min-height: 36px;
   padding: 6px 14px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: 999px;
-  background: var(--bg-raised);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-primary);
   transition: border-color var(--duration-fast) var(--ease-standard);
 }
@@ -377,4 +378,12 @@
 .bf-singer-new input {
   flex: 1 1 180px;
   min-width: 0;
+}
+
+@media (prefers-contrast: more) {
+  .bf-songbook-sort[aria-pressed="true"],
+  .bf-songbook-filter,
+  .bf-singer-chip {
+    border-color: var(--border-control);
+  }
 }

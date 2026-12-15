@@ -342,7 +342,7 @@ export function Plugins({
       {uninstallNotice && (
         <div
           role="status"
-          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-sm"
+          className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-sm"
         >
           {t("pluginUninstalledPurged", {
             pluginID: uninstallNotice.pluginID,
@@ -411,7 +411,7 @@ export function Plugins({
 }
 
 const CARD =
-  "rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]";
+  "rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]";
 
 function PluginCard({
   plugin,
@@ -507,14 +507,14 @@ function PluginCard({
       </div>
 
       {keys.length > 0 && (
-        <div className="border-t border-[var(--border-subtle)] px-4 pt-3">
+        <div className="border-t border-[var(--border-hairline)] px-4 pt-3">
           <h3 className="m-0 text-sm font-semibold">{t("pluginKeysHeading")}</h3>
           {missingKey && (
             <p className="m-0 mt-1 text-dense leading-snug text-muted-foreground">
               {t("pluginKeysLead")}
             </p>
           )}
-          <div className="divide-y divide-[var(--border-subtle)]">
+          <div className="divide-y divide-[var(--border-hairline)]">
             {keys.map((key) => (
               <ProviderKeyRow key={key.authRef} providerKey={key} onCredential={onCredential} />
             ))}
@@ -527,7 +527,7 @@ function PluginCard({
       <div
         id={detailsID}
         hidden={!expanded}
-        className="space-y-4 border-t border-[var(--border-subtle)] px-4 py-4"
+        className="space-y-4 border-t border-[var(--border-hairline)] px-4 py-4"
       >
         {plugin.controlPolicy && (
           <p className="m-0 text-[12px] text-muted-foreground">
@@ -1071,7 +1071,7 @@ function PluginConfigEditor({
             </div>
           ))}
           {advancedFields.length > 0 && (
-            <details className="rounded-lg border border-[var(--border-subtle)] px-3 py-2">
+            <details className="rounded-lg border border-[var(--border-hairline)] px-3 py-2">
               <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
                 {t("pluginConfigAdvancedGroup")}
               </summary>
@@ -1493,7 +1493,7 @@ function ActionRow({
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-2.5">
+    <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] p-2.5">
       <div className="console-control-row">
         <div className="min-w-0">
           <div className="console-control-label">{label}</div>
@@ -1542,7 +1542,7 @@ function ActionRow({
         </div>
       </div>
       {inputFields.length > 0 && (
-        <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2">
+        <div className="space-y-2 border-t border-[var(--border-hairline)] pt-2">
           {inputFields.map((field) => (
             <ConfigField
               key={field.name}
@@ -1854,7 +1854,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                   )}
                 </div>
 
-                <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3">
                   <div className="console-control-label">{t("pluginWorkerOutboundHeading")}</div>
                   {outboundOrigins.length === 0 ? (
                     <p className="console-control-help">{t("pluginWorkerOutboundEmpty")}</p>
@@ -1862,7 +1862,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                     outboundOrigins.map((entry) => (
                       <div
                         key={entry.origin}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-2.5 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] px-2.5 py-2 text-xs"
                       >
                         <span className="break-all font-mono">{entry.origin}</span>
                         <Switch
@@ -1878,7 +1878,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                   )}
                 </div>
 
-                <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3">
                   <div className="console-control-label">
                     {t("pluginWorkerLocalOutboundHeading")}
                   </div>
@@ -1907,7 +1907,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                     localOutboundOrigins.map((origin) => (
                       <div
                         key={origin}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-2.5 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] px-2.5 py-2 text-xs"
                       >
                         <span className="break-all font-mono">{origin}</span>
                         <Button
@@ -1927,7 +1927,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
             )}
 
             {!loading && !loadFailed && worker && (
-              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+              <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3">
                 <div className="console-control-label">{t("pluginWorkerUpdateHeading")}</div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="space-y-1 text-xs">
@@ -2117,7 +2117,7 @@ function WorkerGrantRow({
   const [boundProfileID, setBoundProfileID] = useState(grant.boundProfileID ?? "");
 
   return (
-    <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-2.5">
+    <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] p-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium">{grant.kind}</span>
@@ -2549,7 +2549,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
           {hotReloadNotice && (
             <div
               role="status"
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
             >
               <p className="m-0 font-medium">{t("pluginCatalogHotReloadApplied")}</p>
               {(
@@ -2573,7 +2573,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
           {catalog?.stale && (
             <div
               role="status"
-              className="rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs text-muted-foreground"
+              className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs text-muted-foreground"
             >
               {t("pluginCatalogStale")}
             </div>
@@ -2626,7 +2626,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
               {registries.map((reg) => (
                 <div
                   key={reg.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs"
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2 font-medium">
@@ -2660,7 +2660,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
             </div>
           )}
 
-          <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3">
+          <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] p-3">
             <div className="console-control-label">{t("pluginStoreAddSourceHeading")}</div>
             <div className="flex gap-2">
               <Input
@@ -2763,11 +2763,11 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
               </p>
             )
           ) : (
-            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+            <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3">
               {entries.map((entry) => (
                 <div
                   key={`${entry.registryID}:${entry.pluginID}:${entry.version}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -2854,7 +2854,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
             </div>
           )}
 
-          <details className="border-t border-[var(--border-subtle)] pt-3">
+          <details className="border-t border-[var(--border-hairline)] pt-3">
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
               {t("pluginStoreDeveloperHeading")}
             </summary>
@@ -3029,7 +3029,7 @@ function PluginDiagnosticsPanel() {
                 return (
                   <div
                     key={diag.pluginID}
-                    className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] p-3 text-xs"
+                    className="space-y-2.5 rounded-lg border border-[var(--border-hairline)] p-3 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
@@ -3099,7 +3099,7 @@ function PluginDiagnosticsPanel() {
 
                     {diag.lastError && <InlineAlert tone="danger">{diag.lastError}</InlineAlert>}
 
-                    <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+                    <div className="space-y-1.5 border-t border-[var(--border-hairline)] pt-2">
                       <div className="font-medium text-muted-foreground">
                         {t("pluginDiagnosticsRecentLogs")}
                       </div>

@@ -80,7 +80,7 @@ function ReportCard({
       </p>
       <p className="m-0 text-sm">{report.comment || t("itemReportsNoComment")}</p>
       {report.comments.length > 0 && (
-        <ol className="m-0 list-none space-y-2 border-l border-[var(--border-subtle)] p-0 pl-3">
+        <ol className="m-0 list-none space-y-2 border-l border-[var(--border-hairline)] p-0 pl-3">
           {report.comments.map((c) => (
             <li key={c.id} className="text-sm">
               <span className="text-muted-foreground">

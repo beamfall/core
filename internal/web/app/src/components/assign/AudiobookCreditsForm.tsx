@@ -103,7 +103,7 @@ export function AudiobookCreditsForm({
               {(credit.roles.length ? credit.roles : [""]).map((r) => (
                 <span
                   key={r || "none"}
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] py-0.5 pr-1 pl-3 text-sm text-[var(--text-secondary)]"
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] py-0.5 pr-1 pl-3 text-sm text-[var(--text-secondary)]"
                 >
                   {roleLabel(r)}
                   <Button

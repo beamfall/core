@@ -43,7 +43,7 @@ export const AssignPanelsAndDialogs: Story = {
     const [lastOutcome, setLastOutcome] = useState<string>("No assignment applied yet.");
     return (
       <div className="mx-auto max-w-4xl space-y-6">
-        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
@@ -125,7 +125,7 @@ export const AssignHierarchyAndPairing: Story = {
 
     return (
       <div className="mx-auto max-w-4xl space-y-6">
-        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
             Hierarchy Columns, Pairing &amp; Ordinals
           </h2>
@@ -133,7 +133,7 @@ export const AssignHierarchyAndPairing: Story = {
             Child Column States
           </h3>
           <div className="grid gap-4 md:grid-cols-3">
-            <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3">
+            <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] p-3">
               <AssignChildColumn
                 label="Seasons (Populated)"
                 column={seasonColumn}
@@ -143,7 +143,7 @@ export const AssignHierarchyAndPairing: Story = {
                 onRetry={() => {}}
               />
             </div>
-            <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3">
+            <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] p-3">
               <AssignChildColumn
                 label="Episodes (Empty)"
                 column={{ rows: [] }}
@@ -151,7 +151,7 @@ export const AssignHierarchyAndPairing: Story = {
                 onRetry={() => {}}
               />
             </div>
-            <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3">
+            <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] p-3">
               <AssignChildColumn
                 label="Episodes (Failed)"
                 column={{ failed: true }}
@@ -162,7 +162,7 @@ export const AssignHierarchyAndPairing: Story = {
           </div>
         </section>
 
-        <section className="grid gap-6 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 md:grid-cols-2">
+        <section className="grid gap-6 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 md:grid-cols-2">
           <div className="space-y-3">
             <h3 className="m-0 text-sm font-semibold text-[var(--text-primary)]">
               Manual Ordinal Entry &amp; Index Input
@@ -231,7 +231,7 @@ export const AssignFromLibraryAndNotice: Story = {
     return (
       <AssignInterruptionNotice>
         <div className="mx-auto max-w-3xl space-y-6">
-          <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
                 From Library Track Filing
@@ -261,7 +261,7 @@ export const AssignFromLibraryAndNotice: Story = {
             />
           </section>
 
-          <section className="space-y-2 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <section className="space-y-2 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
             <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
               Interruption Notice Provider
             </h2>
@@ -307,7 +307,7 @@ export const AudiobookFormsAndPickers: Story = {
 
     return (
       <div className="mx-auto max-w-4xl space-y-6">
-        <section className="space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
               Kind Entity Picker
@@ -328,7 +328,7 @@ export const AudiobookFormsAndPickers: Story = {
           </div>
         </section>
 
-        <section className="grid gap-6 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 md:grid-cols-2">
+        <section className="grid gap-6 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 md:grid-cols-2">
           <div className="space-y-3">
             <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
               Audiobook Series Form
@@ -423,7 +423,7 @@ export const AudiobookToolsAndMediaParts: Story = {
         <AudiobookTools mediaID="book-lighthouse" />
       </section>
 
-      <section className="space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+      <section className="space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
         <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
           Multi-Part File Order &amp; Split / Combine Editor
         </h2>

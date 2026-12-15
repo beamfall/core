@@ -7,13 +7,19 @@
 [data-register="viewer"] .bf-hidden-notice-undo {
   flex: none;
   padding: 4px 10px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: 999px;
-  background: transparent;
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-primary);
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
+}
+
+@media (prefers-contrast: more) {
+  [data-register="viewer"] .bf-hidden-notice-undo {
+    border-color: var(--border-control);
+  }
 }
 
 [data-register="viewer"] .bf-hidden-notice-undo:hover {

@@ -86,7 +86,7 @@ export const ProfileAvatars: Story = {
             return (
               <div
                 key={TONE_NAMES[index]}
-                className="flex flex-col items-center gap-2 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+                className="flex flex-col items-center gap-2 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3"
               >
                 <ProfileAvatar
                   profile={{
@@ -110,7 +110,7 @@ export const CinemaBackdrops: Story = {
   render: () => (
     <div
       data-register="cinema"
-      className="relative isolate overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-10"
+      className="relative isolate overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-10"
     >
       <CinemaBackdrop />
       <div className="mx-auto flex max-w-xl flex-col items-center gap-3 text-center">
@@ -131,7 +131,7 @@ export const CinemaBackdrops: Story = {
 export const QrCodes: Story = {
   render: () => (
     <div className="flex flex-wrap gap-6">
-      <div className="flex items-center gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+      <div className="flex items-center gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <QrCode
           value="https://beamfall.example/pair?code=BF72-K904"
           label="Device activation QR code for BF72-K904"
@@ -147,7 +147,7 @@ export const QrCodes: Story = {
         </div>
       </div>
 
-      <div className="flex items-center gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+      <div className="flex items-center gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <QrCode
           value="https://beamfall.example/remote/studio-a"
           label="Remote control session QR code"
@@ -168,7 +168,7 @@ export const QrCodes: Story = {
 
 export const MetadataAttribution: Story = {
   render: () => (
-    <div className="flex max-w-xl flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+    <div className="flex max-w-xl flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
       <div className="space-y-1">
         <span className="block text-dense text-[var(--text-muted)]">
           Verified HTTPS Provider Link
@@ -202,7 +202,7 @@ export const MetadataAttribution: Story = {
 
 export const CredentialHelpLinks: Story = {
   render: () => (
-    <div className="max-w-md space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+    <div className="max-w-md space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
       <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
         Provider Credential Help &amp; Sign-up Links
       </h2>
@@ -232,7 +232,7 @@ export const EntityPickers: Story = {
     const [multiIds, setMultiIds] = useState<string[]>(["film-meridian", "track-trains-1"]);
     return (
       <div className="grid max-w-3xl gap-6">
-        <section className="space-y-2 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-2 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <Label htmlFor="story-entity-picker-single">Single Media Picker</Label>
           <EntityPicker
             id="story-entity-picker-single"
@@ -242,7 +242,7 @@ export const EntityPickers: Story = {
           />
         </section>
 
-        <section className="space-y-2 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-2 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <Label htmlFor="story-entity-picker-multi">Multi Media Picker</Label>
           <EntityMultiPicker
             id="story-entity-picker-multi"
@@ -267,7 +267,7 @@ export const LibraryControlsAndActivity: Story = {
 
     return (
       <div className="mx-auto max-w-3xl space-y-6">
-        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
@@ -298,7 +298,7 @@ export const LibraryControlsAndActivity: Story = {
 
           <RescanStatus libraryID={library.id} hasRoots={(library.roots ?? []).length > 0} />
 
-          <div className="border-t border-[var(--border-subtle)] pt-4">
+          <div className="border-t border-[var(--border-hairline)] pt-4">
             <LibraryIconPicker
               library={{
                 id: library.id,
@@ -325,7 +325,7 @@ export const MetadataEditors: Story = {
     register: "manage",
   },
   render: () => (
-    <section className="mx-auto max-w-3xl space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+    <section className="mx-auto max-w-3xl space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
       <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
         Media Metadata &amp; Artwork Locks
       </h2>
@@ -344,7 +344,7 @@ export const PathPickers: Story = {
   render: () => {
     const [path, setPath] = useState("/media/cinema");
     return (
-      <div className="max-w-xl rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+      <div className="max-w-xl rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
         <PathPickerField
           id="story-path-picker"
           label="Library root folder"
@@ -366,7 +366,7 @@ export const ProfileAndPinControls: Story = {
 
     return (
       <div className="mx-auto max-w-3xl space-y-6">
-        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
             Profile Avatar Chooser
           </h2>
@@ -378,7 +378,7 @@ export const ProfileAndPinControls: Story = {
           />
         </section>
 
-        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
             Profile Photo Editor
           </h2>
@@ -390,7 +390,7 @@ export const ProfileAndPinControls: Story = {
           />
         </section>
 
-        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <section className="space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
             Parental &amp; Profile PIN Setup Form
           </h2>

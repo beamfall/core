@@ -327,7 +327,7 @@ export function CollectionPage() {
               onTrash={() => void trash()}
             />
             <ol
-              className="flex flex-col divide-y divide-[var(--border-subtle)] rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0 list-none"
+              className="flex flex-col divide-y divide-[var(--border-hairline)] rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0 list-none"
               aria-label={collection.name}
             >
               {items.map((item, index) => (
@@ -461,7 +461,7 @@ function CollectionSettings({
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+    <div className="flex flex-col gap-3 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
       <form
         className="flex flex-wrap items-end gap-3"
         onSubmit={submit}
@@ -554,7 +554,7 @@ function AddEntries({
 
   return (
     <section
-      className="flex flex-col gap-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+      className="flex flex-col gap-3 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
       aria-labelledby={`${searchID}-heading`}
     >
       <h2 id={`${searchID}-heading`} className="m-0 text-base font-semibold">
@@ -580,7 +580,7 @@ function AddEntries({
         </p>
       )}
       {offered !== null && offered.length > 0 && (
-        <ul className="flex flex-col divide-y divide-[var(--border-subtle)] rounded-[var(--radius-field)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-0 list-none">
+        <ul className="flex flex-col divide-y divide-[var(--border-hairline)] rounded-[var(--radius-field)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-0 list-none">
           {offered.map((item) => (
             <li key={item.id} className="flex items-center gap-2 px-3 py-2">
               <span className="min-w-0 flex-1 truncate" title={item.title}>

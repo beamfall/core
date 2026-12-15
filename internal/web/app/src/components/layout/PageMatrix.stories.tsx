@@ -85,7 +85,7 @@ function PopulatedPage({ width, title }: { width: PageContainerWidth; title: str
       />
       <DetailHeroLayout
         artwork={
-          <div className="bf-detail-poster flex aspect-[2/3] w-44 items-end rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+          <div className="bf-detail-poster flex aspect-[2/3] w-44 items-end rounded-[var(--radius-card)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
             <span className="text-xs font-medium text-[var(--text-muted)]">2:3 Poster</span>
           </div>
         }
@@ -138,7 +138,7 @@ function EmptyPage({ width }: { width: PageContainerWidth }) {
         title="Collections"
         subtitle="Curated groups shared across profiles on this server."
       />
-      <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <StateView
           kind="empty"
           title="No collections yet"
@@ -164,7 +164,7 @@ function ErrorPage({ width, retryLabel }: { width: PageContainerWidth; retryLabe
         title="Media Details"
         subtitle="Server response failed while loading this resource."
       />
-      <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <StateView
           kind="error"
           title="Could not load item"
@@ -201,28 +201,28 @@ export const Matrix: StoryObj<MatrixPageArgs> = {
     <div className="flex flex-col gap-10">
       <section aria-label="Loading page state" className="space-y-2">
         <Badge variant="outline">State 1 / Loading</Badge>
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] p-4">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] p-4">
           <LoadingPage width={args.width} />
         </div>
       </section>
 
       <section aria-label="Populated page state" className="space-y-2">
         <Badge variant="secondary">State 2 / Populated</Badge>
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] p-4">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] p-4">
           <PopulatedPage width={args.width} title={args.title} />
         </div>
       </section>
 
       <section aria-label="Empty page state" className="space-y-2">
         <Badge variant="outline">State 3 / Empty</Badge>
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] p-4">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] p-4">
           <EmptyPage width={args.width} />
         </div>
       </section>
 
       <section aria-label="Error page state" className="space-y-2">
         <Badge variant="destructive">State 4 / Error</Badge>
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] p-4">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] p-4">
           <ErrorPage width={args.width} retryLabel={args.retryLabel} />
         </div>
       </section>

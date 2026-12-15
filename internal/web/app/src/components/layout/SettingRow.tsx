@@ -26,7 +26,7 @@ export function SettingRow({
     <div
       data-slot="setting-row"
       className={cn(
-        "flex flex-col gap-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[18px] py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4",
+        "flex flex-col gap-3 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-[18px] py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4",
         className,
       )}
       {...props}

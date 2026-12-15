@@ -561,7 +561,7 @@ function TargetPicker({
           </div>
           {results?.length === 0 && <EmptyLine message={t("mediaUploadNoResults")} />}
           {results && results.length > 0 && (
-            <div className="max-h-48 overflow-y-auto rounded-md border border-[var(--border-subtle)] p-1">
+            <div className="max-h-48 overflow-y-auto rounded-md border border-[var(--border-hairline)] p-1">
               {results.map((result) => (
                 <Button
                   key={result.entityID}

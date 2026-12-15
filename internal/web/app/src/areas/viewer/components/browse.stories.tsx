@@ -433,7 +433,7 @@ export const LibraryToolbarAndControls: Story = {
             <h2 className="m-0 text-sm font-medium text-[var(--text-muted)]">
               Library Pivots (Movies, Photos Timeline, Karaoke)
             </h2>
-            <div className="space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <div className="space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
               <LibraryPivots nodeID="node-movies" libraryID="lib-movies" />
               <LibraryPivots nodeID="node-photos" libraryID="lib-photos" />
               <LibraryPivots nodeID="node-karaoke" libraryID="lib-karaoke" />
@@ -462,7 +462,7 @@ export const LibraryToolbarAndControls: Story = {
                 Active: {currentLetter} ({lastJump})
               </Badge>
             </div>
-            <div className="relative flex min-h-[460px] items-center justify-between rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
+            <div className="relative flex min-h-[460px] items-center justify-between rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
               <p className="m-0 max-w-md text-sm text-[var(--text-secondary)]">
                 Select, scrub, or use arrow keys on the A–Z jump rail to seek directly to a title
                 bucket.
@@ -503,7 +503,7 @@ export const PosterGlyphGallery: Story = {
       {MEDIA_CLASS_SAMPLES.map((sample) => (
         <div
           key={sample.label}
-          className="flex flex-col items-center gap-2 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+          className="flex flex-col items-center gap-2 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3"
         >
           <div className="bf-poster relative flex aspect-[2/3] w-24 items-center justify-center rounded-[var(--radius-card)] bg-[var(--bg-raised)]">
             <PosterGlyph mediaClass={sample.mediaClass} clip={sample.clip} icon={sample.icon} />
@@ -528,7 +528,7 @@ export const NotAvailableAndSpoilerGuard: Story = {
           <h2 className="m-0 text-sm font-medium text-[var(--text-muted)]">
             NotAvailable (Leak-safe Restricted / Missing State)
           </h2>
-          <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+          <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
             <NotAvailable />
           </div>
         </section>
@@ -537,7 +537,7 @@ export const NotAvailableAndSpoilerGuard: Story = {
           <h2 className="m-0 text-sm font-medium text-[var(--text-muted)]">
             SpoilerGuard Still, Item Reveal &amp; Container Toggle
           </h2>
-          <div className="flex flex-wrap items-center gap-6 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div className="flex flex-wrap items-center gap-6 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
             <div className="relative aspect-video w-56 overflow-hidden rounded-[var(--radius-card)] bg-[var(--bg-raised)]">
               <SpoilerStill itemID="ep-signal-04" art={EPISODE_STILL_ART} />
             </div>

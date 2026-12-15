@@ -763,7 +763,7 @@ function TypeIcon({ icon: Icon, active }: { icon: LucideIcon; active?: boolean }
         "flex size-10 shrink-0 items-center justify-center rounded-lg border transition-colors",
         active
           ? "border-primary/40 bg-primary/15 text-primary"
-          : "border-[var(--border-subtle)] bg-[var(--bg-raised)] text-muted-foreground",
+          : "border-[var(--border-hairline)] bg-[var(--bg-raised)] text-muted-foreground",
       )}
     >
       <Icon aria-hidden className="size-5" />
@@ -794,7 +794,7 @@ function TypeCard({
     <label
       onDoubleClick={onConfirm}
       className={cn(
-        "group relative flex cursor-pointer items-start gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 transition-colors hover:border-foreground/20 hover:bg-[var(--bg-raised)]",
+        "group relative flex cursor-pointer items-start gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 transition-colors hover:border-foreground/20 hover:bg-[var(--bg-raised)]",
         "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
         checked &&
           "border-primary/70 bg-primary/[0.07] hover:border-primary/70 hover:bg-primary/10",
@@ -851,7 +851,7 @@ function ChosenType({
 }) {
   const t = useT();
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-raised)] p-3">
+    <div className="flex items-center gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] p-3">
       <TypeIcon icon={choice.icon} active />
       <div className="min-w-0 flex-1">
         <p className="m-0 break-words text-sm font-medium">{choice.label}</p>

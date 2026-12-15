@@ -23,12 +23,12 @@ const buttonVariants = cva(
         default: "bg-primary-action text-primary-action-foreground hover:bg-primary-action/90",
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         outline:
-          "border border-[color-mix(in_srgb,var(--border-subtle)_55%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_3.5%,transparent)] text-foreground hover:border-[color-mix(in_srgb,var(--border-subtle)_80%,transparent)] hover:bg-[color-mix(in_srgb,var(--text-primary)_7.5%,transparent)]",
+          "border border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_3.5%,transparent)] text-foreground hover:border-[color-mix(in_srgb,var(--text-primary)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--text-primary)_7.5%,transparent)] contrast-more:border-[var(--border-control)]",
         // A destructive trigger that does not shout: repeated per-row actions
         // (Revoke, Remove) read as text in the danger hue. The confirm step
         // that actually destroys keeps the filled `destructive` variant.
         danger:
-          "border border-input bg-transparent text-destructive hover:border-destructive/50 hover:bg-destructive/10",
+          "border border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)] text-destructive hover:border-destructive/50 hover:bg-destructive/10 contrast-more:border-[var(--border-control)]",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "hover:bg-accent hover:text-accent-foreground",
         link: "text-[var(--accent-fg)] underline-offset-4 hover:underline",

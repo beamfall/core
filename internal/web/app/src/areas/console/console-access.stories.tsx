@@ -63,7 +63,7 @@ function DevicePlayerBindingStory() {
 
   return (
     <Section heading="consoleDevicePlayerHeading" lead="consoleDevicePlayerBindLead">
-      <div className="console-card console-card-pad divide-y divide-[var(--border-subtle)]">
+      <div className="console-card console-card-pad divide-y divide-[var(--border-hairline)]">
         {devices.map((device) => {
           const boundText = devicePlayerBoundText(device, STORY_PLAYER_PROFILE_CHOICES, t);
           return (

@@ -86,7 +86,7 @@ export function KindEntityPicker({
   if (value) {
     const name = choiceTitle(value);
     return (
-      <div className="flex max-w-md items-center gap-2 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--bg-raised)] py-1 pr-1 pl-3">
+      <div className="flex max-w-md items-center gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--bg-raised)] py-1 pr-1 pl-3">
         <span
           className="min-w-0 flex-1 truncate text-sm font-semibold"
           data-testid={`${id}-choice`}
@@ -141,12 +141,12 @@ export function KindEntityPicker({
           placeholder={t("assignBookPickerPlaceholder")}
           autoComplete="off"
           spellCheck={false}
-          className="border-input flex h-10 w-full min-w-0 rounded-md border bg-[var(--control-bg)] px-3 py-1 text-base placeholder:text-muted-foreground hover:border-[var(--border-strong)] focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+          className="flex h-10 w-full min-w-0 rounded-md border border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_4.5%,transparent)] px-3 py-1 text-base placeholder:text-muted-foreground hover:border-[color-mix(in_srgb,var(--text-primary)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6.5%,transparent)] focus-visible:border-ring focus-visible:bg-[color-mix(in_srgb,var(--text-primary)_6.5%,transparent)] contrast-more:border-[var(--border-control)] disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
         />
       </div>
       <Combobox.Portal>
         <Combobox.Positioner anchor={anchorRef} align="start" sideOffset={4} className="z-50">
-          <Combobox.Popup className="w-[min(24rem,calc(100vw-2rem))] min-w-(--anchor-width) rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl outline-none">
+          <Combobox.Popup className="w-[min(24rem,calc(100vw-2rem))] min-w-(--anchor-width) rounded-[var(--radius-card)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xl outline-none">
             <Combobox.Status className="px-3 pt-2 text-xs text-[var(--text-secondary)] empty:hidden">
               {status}
             </Combobox.Status>

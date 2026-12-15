@@ -468,7 +468,7 @@ export function PortMapping({
 
   return (
     <div
-      className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+      className="space-y-3 border-t border-[var(--border-hairline)] pt-4"
       data-testid="port-mapping"
     >
       <div className="flex items-center justify-between gap-3">
@@ -620,7 +620,7 @@ export function RemoteBitrateLimit() {
 
   return (
     <div
-      className="flex flex-wrap items-end gap-2 border-t border-[var(--border-subtle)] pt-4"
+      className="flex flex-wrap items-end gap-2 border-t border-[var(--border-hairline)] pt-4"
       data-setting="console.remote.bitrateLimit"
     >
       <div className="space-y-1">

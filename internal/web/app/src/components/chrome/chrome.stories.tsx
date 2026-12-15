@@ -48,7 +48,7 @@ export const ErrorBoundaryFallback: Story = {
             Wraps an area panel with AreaErrorBoundary resetKey recovery.
           </span>
         </div>
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
           <AreaErrorBoundary resetKey={healthy ? "ok" : "fault"}>
             {healthy ? (
               <p className="m-0 text-sm text-[var(--text-secondary)]">
@@ -151,7 +151,7 @@ export const ModeLensPills: Story = {
         <div className="flex flex-col items-start gap-6">
           <div className="space-y-2">
             <h2 className="m-0 text-sm font-medium text-[var(--text-muted)]">Sidebar (expanded)</h2>
-            <div className="w-60 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <div className="w-60 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
               <ModeLensPill variant="sidebar" />
             </div>
           </div>
@@ -160,7 +160,7 @@ export const ModeLensPills: Story = {
             <h2 className="m-0 text-sm font-medium text-[var(--text-muted)]">
               Sidebar (collapsed rail)
             </h2>
-            <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2">
+            <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2">
               <ModeLensPill variant="sidebar" collapsed />
             </div>
           </div>
@@ -185,7 +185,7 @@ export const SkipLinks: Story = {
       <main
         id={MAIN_CONTENT_ID}
         tabIndex={-1}
-        className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-sm text-[var(--text-secondary)]"
+        className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-sm text-[var(--text-secondary)]"
       >
         Main content region (#{MAIN_CONTENT_ID}) receives focus when SkipLink is activated.
       </main>
@@ -225,7 +225,7 @@ export const ShellErrorBoundaries: Story = {
             Top-level ShellErrorBoundary protecting the application chrome.
           </span>
         </div>
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
           <ShellErrorBoundary key={fault ? "fault" : "ok"}>
             {fault ? (
               <AlwaysThrows />
@@ -243,7 +243,7 @@ export const ShellErrorBoundaries: Story = {
 
 export const AccountMenus: Story = {
   render: () => (
-    <div className="flex items-center justify-between rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+    <div className="flex items-center justify-between rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
       <span className="text-sm text-[var(--text-secondary)]">
         Click the profile avatar to open AccountMenu (with ServerActivity link on phones).
       </span>
@@ -270,7 +270,7 @@ export const LibrarySidebarsAndResizers: Story = {
                 Sidebar width: {width}px {resizing ? "(dragging)" : ""}
               </span>
             </div>
-            <div className="relative flex min-h-[420px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <div className="relative flex min-h-[420px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
               <LibrarySidebar
                 id="story-library-sidebar"
                 navigation={STORY_MANIFEST.navigation}
@@ -323,7 +323,7 @@ export const LaunchLensOverlays: Story = {
   render: () => (
     <SessionContext.Provider value={LENS_SESSION}>
       <ExperienceLensProvider initialPlugins={LENS_PLUGINS}>
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <LaunchLensTrigger />
           <LaunchLensOverlay />
         </div>
@@ -338,7 +338,7 @@ export const SectionMenusAndSettingsIntro: Story = {
   },
   render: () => (
     <div className="grid max-w-4xl gap-6 md:grid-cols-[260px_minmax(0,1fr)]">
-      <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+      <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <SectionMenu label="Console sections" current="Health">
           <SettingsMenuIntro area="console" />
           <ul className="mt-3 list-none space-y-1 p-0 text-sm">
@@ -368,14 +368,14 @@ export const SectionMenusAndSettingsIntro: Story = {
         </SectionMenu>
       </div>
 
-      <div className="space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+      <div className="space-y-3 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
         <RevealSetting />
         <h2 className="m-0 text-base font-semibold text-[var(--text-primary)]">
           RevealSetting Anchor Target
         </h2>
         <div
           data-setting="backgroundWorkers"
-          className="rounded-lg border border-[var(--border-subtle)] p-3 text-sm text-[var(--text-secondary)]"
+          className="rounded-lg border border-[var(--border-hairline)] p-3 text-sm text-[var(--text-secondary)]"
         >
           Searching in SettingsMenuIntro navigates with revealState and scrolls/focuses matching
           controls via RevealSetting.
@@ -389,7 +389,7 @@ export const AppShellFrameStory: Story = {
   render: () => (
     <RegisterProvider>
       <ExperienceLensProvider initialPlugins={LENS_PLUGINS}>
-        <div className="overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)]">
+        <div className="overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)]">
           <AppShell>
             <div className="mx-auto max-w-3xl space-y-2 p-4">
               <h1 className="m-0 text-xl font-semibold text-[var(--text-primary)]">

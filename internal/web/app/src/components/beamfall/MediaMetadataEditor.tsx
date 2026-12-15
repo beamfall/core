@@ -516,7 +516,7 @@ export function MediaMetadataEditor({
       </section>
 
       <section
-        className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+        className="space-y-3 border-t border-[var(--border-hairline)] pt-4"
         aria-labelledby="item-metadata-fields"
       >
         <h3 id="item-metadata-fields" className="font-medium">
@@ -554,7 +554,7 @@ export function MediaMetadataEditor({
       </section>
 
       <section
-        className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+        className="space-y-3 border-t border-[var(--border-hairline)] pt-4"
         aria-labelledby="item-metadata-artwork"
       >
         <h3 id="item-metadata-artwork" ref={artworkHeading} tabIndex={-1} className="font-medium">
@@ -647,7 +647,7 @@ export function MediaMetadataEditor({
       </section>
 
       <section
-        className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+        className="space-y-3 border-t border-[var(--border-hairline)] pt-4"
         aria-labelledby="item-metadata-refresh"
       >
         <h3 id="item-metadata-refresh" className="font-medium">

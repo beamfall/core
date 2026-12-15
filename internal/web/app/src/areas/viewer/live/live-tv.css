@@ -20,9 +20,9 @@
   align-self: flex-start;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: 999px;
-  background: var(--bg-surface);
+  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
 }
 
 .bf-live-view {
@@ -184,7 +184,7 @@ a.bf-live-row:hover {
 
 .bf-live-guide-scroll {
   overflow-x: auto;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
 }
 
@@ -214,7 +214,7 @@ a.bf-live-row:hover {
 
 .bf-live-guide-head {
   height: 32px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .bf-live-guide-corner,
@@ -223,7 +223,7 @@ a.bf-live-row:hover {
   left: 0;
   z-index: 1;
   background: var(--bg-root);
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--border-hairline);
 }
 
 .bf-live-guide-ticks,
@@ -292,7 +292,7 @@ a.bf-live-row:hover {
   padding: 0 10px;
   border-radius: 6px;
   background: var(--bg-surface);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
   text-align: left;
   overflow: hidden;
   transition: background var(--duration-fast) var(--ease-standard);
@@ -304,7 +304,7 @@ a.bf-live-row:hover {
 
 .bf-live-slot.is-airing {
   background: var(--bg-raised);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+  box-shadow: inset 0 0 0 1px var(--border-hairline-hover);
 }
 
 .bf-live-slot.is-past {
@@ -344,7 +344,7 @@ a.bf-live-row:hover {
   display: flex;
   gap: 20px;
   padding: 16px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--bg-surface);
 }
@@ -508,5 +508,11 @@ a.bf-live-row:hover {
   .bf-live-player-top,
   .bf-live-player-controls {
     transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .bf-live-slot.is-airing {
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
 }

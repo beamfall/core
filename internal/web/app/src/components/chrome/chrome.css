@@ -31,7 +31,7 @@
   /* Opaque: a translucent header let the hero title show through the Viewer/Console tabs,
    * so their contrast depended on whatever scrolled underneath (CORE-4511). */
   background: var(--bg-root);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-hairline);
   view-transition-name: bf-topbar;
 }
 
@@ -119,7 +119,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 16px 10px 24px;
-  border-inline-end: 1px solid var(--border-subtle);
+  border-inline-end: 1px solid var(--border-hairline);
   background: var(--bg-root);
   scrollbar-width: thin;
   transition: width var(--duration-normal) var(--ease-standard);
@@ -165,7 +165,7 @@
 
 .bf-sidebar-resizer:hover::after,
 .bf-body.is-resizing .bf-sidebar-resizer::after {
-  background: var(--border-strong);
+  background: var(--border-hairline-hover);
 }
 
 .bf-sidebar-resizer:focus-visible::after {
@@ -430,7 +430,7 @@
   margin-inline: 14px 0;
   padding-block: 0;
   padding-inline: 6px 0;
-  border-inline-start: 1px solid var(--border-subtle);
+  border-inline-start: 1px solid var(--border-hairline);
   list-style: none;
 }
 
@@ -446,7 +446,7 @@
   height: 1px;
   margin: 0;
   border: 0;
-  background: var(--border-subtle);
+  background: var(--border-hairline);
 }
 
 .bf-sidebar.is-collapsed .bf-side-divider-item {
@@ -469,7 +469,7 @@
   display: grid;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: 10px;
   background: color-mix(in oklab, var(--bg-surface) 45%, var(--bg-raised));
 }
@@ -520,7 +520,7 @@
   height: 1px;
   margin: 0;
   border: 0;
-  background: var(--border-strong);
+  background: var(--border-hairline);
 }
 
 .bf-side-rename-input {
@@ -528,9 +528,9 @@
   min-width: 0;
   height: 32px;
   padding: 2px 8px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: 8px;
-  background: var(--bg-root);
+  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
   color: var(--text-primary);
   font: inherit;
   font-size: 13px;
@@ -590,7 +590,7 @@
   gap: 5px;
   min-height: 32px;
   padding: 4px 8px;
-  border: 1px dashed var(--border-control);
+  border: 1px dashed var(--border-control-quiet);
   border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
@@ -607,7 +607,7 @@
 
 .bf-side-add-button:hover {
   color: var(--text-primary);
-  border-color: var(--border-strong);
+  border-color: var(--border-control-quiet-hover);
   background: color-mix(in oklab, var(--bg-surface) 50%, var(--bg-raised));
 }
 
@@ -687,7 +687,7 @@
 .bf-tooltip {
   max-inline-size: 260px;
   padding: 5px 9px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-field);
   background: var(--bg-raised);
   color: var(--text-primary);
@@ -725,7 +725,7 @@
 .bf-sidebar.is-collapsed .bf-side-heading-row + .bf-side-list {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .bf-sidebar-scrim {
@@ -748,7 +748,7 @@
   width: min(300px, 84vw);
   height: auto;
   padding-top: 20px;
-  border-inline-end-color: var(--border-strong);
+  border-inline-end-color: var(--border-hairline);
   background: var(--bg-surface);
   box-shadow: 20px 0 60px -20px color-mix(in oklab, var(--shadow-color) 70%, transparent);
   outline: 2px solid transparent;
@@ -1001,7 +1001,7 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   padding: 8px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: 14px;
   /* Opaque raised surface: page text bled through the translucent menu (CORE-4511). */
   background: var(--bg-raised);
@@ -1037,7 +1037,7 @@
   height: 1px;
   margin: 6px 4px;
   border: 0;
-  background: var(--border-subtle);
+  background: var(--border-hairline);
 }
 
 .bf-account-item {
@@ -1293,7 +1293,7 @@
     max-height: calc(100dvh - 68px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-hairline);
     border-radius: 14px;
     background: var(--bg-surface);
     box-shadow: 0 18px 44px color-mix(in oklab, var(--shadow-color) 45%, transparent);
@@ -1401,7 +1401,7 @@
 [data-register="manage"] .bf-header {
   position: relative;
   background: var(--bg-surface);
-  border-bottom-color: var(--border-strong);
+  border-bottom-color: var(--border-hairline);
   box-shadow: inset 0 1px 0 color-mix(in oklab, var(--accent) 22%, transparent);
 }
 
@@ -1560,7 +1560,7 @@
   width: 36px;
   height: 36px;
   border-radius: 999px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   background: var(--bg-raised);
   color: var(--text-primary);
   cursor: pointer;
@@ -1888,8 +1888,9 @@
 
 [data-register="viewer"] .bf-card-cert {
   padding: 0 4px;
-  border: 1px solid var(--text-muted);
+  border: 1px solid var(--border-hairline-hover);
   border-radius: 3px;
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -1956,7 +1957,7 @@
   /* A quiet glass pill (CORE-2835): the count is status, not a call to act. */
   background: color-mix(in oklab, var(--bg-root) 82%, transparent);
   color: var(--text-primary);
-  border: 1px solid color-mix(in oklab, var(--text-primary) 28%, transparent);
+  border: 1px solid color-mix(in oklab, var(--text-primary) 14%, transparent);
   font-size: 12px;
   line-height: 1;
   font-weight: 600;
@@ -2000,7 +2001,7 @@
   width: 28px;
   height: 28px;
   padding: 0;
-  border: 1px solid color-mix(in oklab, var(--text-primary) 28%, transparent);
+  border: 1px solid color-mix(in oklab, var(--text-primary) 14%, transparent);
   border-radius: 999px;
   background: color-mix(in oklab, var(--bg-root) 82%, transparent);
   color: var(--text-primary);
@@ -2077,7 +2078,7 @@
   gap: 2px;
   min-width: 176px;
   padding: 6px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--bg-raised);
   color: var(--text);
@@ -2255,7 +2256,7 @@
   padding-bottom: 4px;
   background: transparent;
   border-radius: 0;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 [data-register="viewer"] .bf-table-rows .bf-card-copy {
@@ -2587,7 +2588,7 @@
 }
 
 [data-register="viewer"] .bf-browse-search input {
-  border-color: color-mix(in srgb, var(--border-subtle) 50%, transparent);
+  border-color: var(--border-control-quiet);
   border-radius: var(--radius-field);
   background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
   transition:
@@ -2597,7 +2598,7 @@
 }
 
 [data-register="viewer"] .bf-browse-search input:hover {
-  border-color: color-mix(in srgb, var(--border-subtle) 80%, transparent);
+  border-color: var(--border-control-quiet-hover);
   background: color-mix(in srgb, var(--text-primary) 6.5%, transparent);
 }
 
@@ -2705,7 +2706,7 @@
   max-height: var(--available-height, 70vh);
   overflow-y: auto;
   padding: 16px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--bg-raised);
   color: var(--text);
@@ -2724,7 +2725,7 @@
   display: flex;
   justify-content: flex-end;
   padding-top: 4px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .bf-filter-sheet {
@@ -2756,7 +2757,7 @@
 .bf-menu-separator {
   height: 1px;
   margin: 4px 0;
-  background: var(--border-subtle);
+  background: var(--border-hairline);
 }
 
 .bf-menu-check {
@@ -2776,7 +2777,7 @@
   display: flex;
   gap: 4px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-hairline);
   scrollbar-width: none;
 }
 
@@ -2827,7 +2828,7 @@
   gap: 2px;
   min-height: 72px;
   padding: 12px 14px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   background: color-mix(in oklab, var(--library-accent, var(--accent)) 10%, var(--bg-surface));
   color: var(--text-primary);
@@ -2881,7 +2882,7 @@
   flex: none;
   inline-size: 1px;
   block-size: 18px;
-  background: var(--border-subtle);
+  background: var(--border-hairline);
 }
 
 [data-register="viewer"] .bf-crumbs {
@@ -2937,14 +2938,14 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   background: var(--bg-surface);
   overflow: hidden;
 }
 
 [data-register="viewer"] .bf-folder-list > li + li {
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 [data-register="viewer"] .bf-folder {
@@ -3092,7 +3093,7 @@
   width: 34px;
   height: calc(100dvh - 84px);
   max-height: 560px;
-  border-inline-start: 1px solid var(--border-subtle);
+  border-inline-start: 1px solid var(--border-hairline);
   background: var(--bg-raised);
   touch-action: none;
   user-select: none;
@@ -3183,9 +3184,9 @@
   min-width: 36px;
   height: 36px;
   padding: 0 6px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: var(--radius-control);
-  background: var(--bg-raised);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 600;
@@ -3209,9 +3210,9 @@
 [data-register="viewer"] .bf-letter-sheet button {
   width: 36px;
   height: 36px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: var(--radius-control);
-  background: var(--bg-raised);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-primary);
   font: inherit;
   font-size: 14px;
@@ -3235,7 +3236,7 @@
   width: 48px;
   height: calc(100dvh - 84px);
   max-height: 560px;
-  border-inline-start: 1px solid var(--border-subtle);
+  border-inline-start: 1px solid var(--border-hairline);
   background: var(--bg-raised);
   cursor: pointer;
   touch-action: none;
@@ -3320,9 +3321,9 @@
   width: 100%;
   min-height: 44px;
   padding: 4px 8px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: var(--radius-control);
-  background: var(--bg-raised);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-primary);
   font: inherit;
   font-size: 14px;
@@ -4547,11 +4548,11 @@
  * ============================================================ */
 
 [data-register="manage"] {
-  --glass-border: color-mix(in oklab, var(--text-primary) 10%, transparent);
-  --glass-border-strong: color-mix(in oklab, var(--text-primary) 16%, transparent);
+  --glass-border: var(--border-hairline);
+  --glass-border-strong: var(--border-hairline-hover);
   --glass-fill: color-mix(in oklab, var(--text-primary) 3%, transparent);
   --glass-fill-raised: color-mix(in oklab, var(--text-primary) 5%, transparent);
-  --glass-divider: color-mix(in oklab, var(--text-primary) 7%, transparent);
+  --glass-divider: var(--border-hairline);
   --glass-highlight: none;
   --glass-radius: var(--radius-surface);
 }
@@ -4650,7 +4651,7 @@
   flex-direction: column;
   gap: 16px;
   padding: 20px 22px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-surface);
   background: var(--bg-surface);
 }
@@ -4701,7 +4702,7 @@
   flex-direction: column;
   gap: 10px;
   padding-top: 16px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .mydata-subheading {
@@ -4760,7 +4761,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .mydata-row {
@@ -4769,7 +4770,7 @@
   gap: 12px;
   min-height: 52px;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .mydata-row[data-current] {
@@ -4868,9 +4869,9 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   gap: 8px;
   min-height: 40px;
   padding: 0 14px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: var(--radius-control);
-  background: transparent;
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 600;
@@ -4997,7 +4998,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 /* Viewer settings: one bordered group per section, rows divided by hairlines,
  * rather than a separate box around every control. */
 .settings-group {
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-surface);
   background: var(--bg-surface);
   overflow: hidden;
@@ -5008,7 +5009,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 }
 
 .settings-group > .settings-row + .settings-row {
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 /* Settings rows set straight into a CollapsibleCard (CORE-1121): the card is
@@ -5019,7 +5020,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 
 .collapsible-card-body > .settings-row + .settings-row {
   padding-top: 12px;
-  border-top: 1px solid var(--glass-divider, var(--border-subtle));
+  border-top: 1px solid var(--glass-divider, var(--border-hairline));
 }
 
 /* Section menu (SectionMenu.tsx): an area's rail behind one button on phones,
@@ -5032,9 +5033,9 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   justify-content: space-between;
   gap: 8px;
   padding: 0 14px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: var(--radius-field);
-  background: var(--control-bg);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-primary);
   font: inherit;
   font-size: 14px;
@@ -5071,7 +5072,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 .section-menu[data-open] .section-menu-body {
   margin-top: 8px;
   padding: 8px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-surface);
   background: var(--bg-surface);
 }
@@ -5165,7 +5166,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   margin: 6px 0 0;
   padding: 4px;
   list-style: none;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-control);
   background: var(--bg-surface);
 }
@@ -5200,7 +5201,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 
 .settings-search-result-area {
   padding: 0 5px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-control);
   font-size: 11px;
   line-height: 16px;
@@ -5219,7 +5220,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--bg-raised);
   color: var(--text);
@@ -5362,7 +5363,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   max-height: calc(100dvh - 48px);
   overflow-y: auto;
   padding: 24px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -5402,14 +5403,14 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   flex-direction: column;
   gap: 14px;
   padding: 14px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--bg-raised);
   transition: border-color var(--duration-fast) var(--ease-standard);
 }
 
 .bf-launch-card:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-hairline-hover);
 }
 
 .bf-launch-card-trigger {
@@ -5505,7 +5506,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   overflow: hidden;
   aspect-ratio: 16 / 10;
   border-radius: var(--radius-field);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   background: var(--bg-surface);
 }
 
@@ -5550,7 +5551,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   justify-content: center;
   min-height: 54px;
   padding: 8px 12px;
-  border: 1px dashed var(--border-control);
+  border: 1px dashed var(--border-control-quiet);
   border-radius: var(--radius-field);
   background: transparent;
   color: var(--text-muted);
@@ -5559,7 +5560,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 }
 
 .bf-launch-empty-btn:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-control-quiet-hover);
   color: var(--text-primary);
 }
 
@@ -5650,5 +5651,23 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
       animation-timeline: scroll(block root);
       animation-range: 0px 64px;
     }
+  }
+}
+
+@media (prefers-contrast: more) {
+  .bf-side-rename-input,
+  .bf-side-add-button,
+  [data-register="viewer"] .bf-shelf-arrow,
+  [data-register="viewer"] .bf-letter-rail-trigger,
+  [data-register="viewer"] .bf-letter-sheet button,
+  [data-register="viewer"] .bf-date-sheet button,
+  .bf-item-action,
+  .section-menu-toggle,
+  .bf-launch-empty-btn {
+    border-color: var(--border-control);
+  }
+
+  .bf-launch-popup {
+    border-color: var(--border-strong);
   }
 }

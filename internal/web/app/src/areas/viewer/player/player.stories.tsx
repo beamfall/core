@@ -106,7 +106,7 @@ export const AudioStageStudio: Story = {
     const upNext = QUEUE_11.slice(index + 1).map((item) => ({ id: item.id, title: item.title }));
 
     return (
-      <div className="relative min-h-[720px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
+      <div className="relative min-h-[720px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)]">
         <AudioStage
           title={current.title}
           artworkURL={AUDIO_ART_TRAINS}
@@ -163,7 +163,7 @@ export const AudioStageCenteredVinyl: Story = {
     }));
 
     return (
-      <div className="relative min-h-[960px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
+      <div className="relative min-h-[960px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)]">
         <AudioStage
           title={current.title}
           artworkURL={AUDIO_ART_NOCTURNES}
@@ -207,7 +207,7 @@ export const PlaylistDrawer: Story = {
             Mode: {pinned ? "Pinned" : "Floating"} · Skipped: {skippedIDs.size}
           </Badge>
         </div>
-        <div className="relative min-h-[620px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
+        <div className="relative min-h-[620px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)]">
           <AudioStage
             title={QUEUE_11.find((item) => item.id === currentID)?.title ?? QUEUE_11[0].title}
             artworkURL={AUDIO_ART_TRAINS}
@@ -246,7 +246,7 @@ export const PlayingNextOverlay: Story = {
 
     return (
       <div className="grid gap-6 lg:grid-cols-2">
-        <div className="relative min-h-[320px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-4 lg:col-span-2">
+        <div className="relative min-h-[320px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-4 lg:col-span-2">
           <span className="text-dense text-[var(--text-muted)]">
             PlayingNextCard (countdown ring) · {status}
           </span>
@@ -260,7 +260,7 @@ export const PlayingNextOverlay: Story = {
           />
         </div>
 
-        <div className="relative min-h-[220px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-4">
+        <div className="relative min-h-[220px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-4">
           <span className="text-dense text-[var(--text-muted)]">NextInSequenceCard</span>
           <NextInSequenceCard
             next={{
@@ -283,7 +283,7 @@ export const PlayingNextOverlay: Story = {
           />
         </div>
 
-        <div className="relative min-h-[220px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-4">
+        <div className="relative min-h-[220px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-4">
           <span className="text-dense text-[var(--text-muted)]">SkippedOverlay (auto-skip)</span>
           <SkippedOverlay
             segment={{
@@ -325,7 +325,7 @@ export const PlayerCustomizer: Story = {
             Preset: {look.preset} · Layout: {look.layout}
           </Badge>
         </div>
-        <div className="relative min-h-[820px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
+        <div className="relative min-h-[820px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)]">
           <AudioStage
             title="Signal Box 14"
             artworkURL={AUDIO_ART_TRAINS}
@@ -381,7 +381,7 @@ export const SubtitleStyling: Story = {
     }, []);
 
     return (
-      <div className="relative flex min-h-[720px] items-end justify-end rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-6 pb-4">
+      <div className="relative flex min-h-[720px] items-end justify-end rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-6 pb-4">
         <div className="w-72">
           <SubtitleStylePanel
             open={open}
@@ -440,7 +440,7 @@ export const ChapterAndSyncControls: Story = {
 
     return (
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
           <div className="flex items-center gap-3">
             <ChapterList
               chapters={CHAPTERS}
@@ -476,7 +476,7 @@ export const ChapterAndSyncControls: Story = {
 
         <div
           ref={stageRef}
-          className="relative min-h-[640px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-4"
+          className="relative min-h-[640px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-4"
         >
           <span className="text-dense text-[var(--text-muted)]">
             Stage overlay portal target (chapters menu &amp; shortcut sheet)

@@ -430,7 +430,7 @@ function LibraryRow({
           {rootsList.map((root) => (
             <li
               key={root}
-              className="flex min-w-0 items-center gap-2 rounded-md border border-[var(--border-subtle)] px-2 py-1"
+              className="flex min-w-0 items-center gap-2 rounded-md border border-[var(--border-hairline)] px-2 py-1"
             >
               <span className="min-w-0 flex-1 break-all font-mono text-xs">{root}</span>
               <Button
@@ -481,7 +481,7 @@ function LibraryRow({
     </div>
   );
   return (
-    <article className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+    <article className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
       <header className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-[1_1_12rem]">
           <h3 className="break-words text-[15px] font-semibold">{library.title}</h3>
@@ -508,11 +508,13 @@ function LibraryRow({
 
       {/* The Library's folders lead the card: they are what a Library is set
           up with, and an empty one has nothing else to show (CORE-2077). */}
-      <section className="mt-4 border-t border-[var(--border-subtle)] pt-3">{rootsEditor}</section>
+      <section className="mt-4 border-t border-[var(--border-hairline)] pt-3">
+        {rootsEditor}
+      </section>
       {savedRoots.length > 0 && (
         // Creating, renaming, moving and deleting change files on disk, not
         // the Library's setup, so they sit closed under their own name.
-        <details className="group mt-4 border-t border-[var(--border-subtle)]">
+        <details className="group mt-4 border-t border-[var(--border-hairline)]">
           <summary className="cursor-pointer py-2.5 text-dense font-semibold">
             {t("libraryFileTools")}
           </summary>
@@ -654,7 +656,7 @@ function LibraryRow({
                   </Button>
                 }
               />
-              <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
+              <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-hairline)] pt-3">
                 <Button
                   type="button"
                   variant="outline"
@@ -694,7 +696,7 @@ function LibraryRow({
         </details>
       )}
       <ErrorLine message={cardError} />
-      <footer className="mt-4 flex justify-end border-t border-[var(--border-subtle)] pt-3">
+      <footer className="mt-4 flex justify-end border-t border-[var(--border-hairline)] pt-3">
         <DeleteLibraryButton library={library} onDeleted={onDeleted} />
       </footer>
     </article>

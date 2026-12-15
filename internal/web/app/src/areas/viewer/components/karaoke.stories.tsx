@@ -45,7 +45,7 @@ export const KaraokeControlsBar: Story = {
 
     return (
       <div className="mx-auto flex max-w-4xl flex-col gap-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim p-5 text-on-scrim">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim p-5 text-on-scrim">
           <div className="flex items-center gap-4">
             <img
               src={KARAOKE_STAGE_ART}
@@ -82,7 +82,7 @@ export const KaraokeControlsBar: Story = {
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
           <label className="flex items-center gap-2.5 text-sm font-medium">
             <Switch checked={vocalReduction} onCheckedChange={setVocalReduction} />
             Vocal reduction (instrumental lead)
@@ -96,7 +96,7 @@ export const KaraokeControlsBar: Story = {
           </label>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim p-4 text-on-scrim">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim p-4 text-on-scrim">
           <span className="text-sm font-medium">
             Unapplied stream fallback (client keeps requested target visible)
           </span>

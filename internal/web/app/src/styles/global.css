@@ -29,7 +29,7 @@
   --color-destructive-foreground: var(--danger-ink);
   --color-scrim: var(--scrim);
   --color-on-scrim: var(--on-scrim);
-  --color-border: var(--border-subtle);
+  --color-border: var(--border-hairline);
   --color-input: var(--border-control);
   --color-ring: var(--focus-ring);
 
