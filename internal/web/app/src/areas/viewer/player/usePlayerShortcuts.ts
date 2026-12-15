@@ -50,6 +50,8 @@ export interface PlayerShortcutHandlers {
   selectAudio: (id: string) => void;
   onPreviousInQueue?: () => void;
   onNextInQueue?: () => void;
+  /** Skip the currently active intro/credits/recap/ad segment when one is visible. */
+  onSkipSegment?: () => void;
   /** The audio visualizer's previous and next visual (CORE-2814); unset where none draws. */
   onPreviousVisual?: () => void;
   onNextVisual?: () => void;
@@ -248,6 +250,10 @@ function apply(
       return;
     }
     case "nextSubtitle": {
+      if (h.onSkipSegment) {
+        h.onSkipSegment();
+        return;
+      }
       const id = nextTrackId(h.subtitleOptions);
       if (id !== null) h.selectSubtitle(id);
       return;

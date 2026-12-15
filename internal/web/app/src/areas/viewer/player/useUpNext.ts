@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { PlaybackMarker } from "@/lib/graphql/types";
 import type { PlaybackNext } from "../lib/playback";
 import { shouldShowUpNext } from "../lib/transport";
 
@@ -16,6 +17,7 @@ export function useUpNext({
   videoRef,
   attached = true,
   next,
+  markers,
   onAdvance,
   onAutoAdvance,
 }: {
@@ -26,6 +28,8 @@ export function useUpNext({
    */
   attached?: boolean;
   next: PlaybackNext | null | undefined;
+  /** Optional playback markers so terminal credits trigger Up Next immediately. */
+  markers?: PlaybackMarker[];
   /** Advance to the issued next Media (navigation). */
   onAdvance: (next: PlaybackNext) => void;
   /** Told first when the countdown itself (not Play now) starts the next Media. */
@@ -44,6 +48,8 @@ export function useUpNext({
   const timerRef = useRef<number | null>(null);
   const nextRef = useRef(next);
   nextRef.current = next;
+  const markersRef = useRef(markers);
+  markersRef.current = markers;
   const onAdvanceRef = useRef(onAdvance);
   onAdvanceRef.current = onAdvance;
   const onAutoAdvanceRef = useRef(onAutoAdvance);
@@ -96,6 +102,7 @@ export function useUpNext({
         duration: video.duration,
         currentTime: video.currentTime,
         ended,
+        markers: markersRef.current,
       });
 
     const cancel = () => {

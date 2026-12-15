@@ -47,6 +47,7 @@ import { NativeSelect } from "@/components/ui/select";
 import { getExpectedProfile } from "@/lib/api";
 import type { MetadataAttribution } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import type { StringKey } from "@/strings";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { songSecondsPerStreamSecond } from "../lib/playback";
 import { compiledPreset, type PlayerSpecRender, playerSpecFor } from "../lib/playerSpec";
@@ -169,6 +170,24 @@ const SUBTITLE_SEARCH_ROW = "subtitle-search-online";
 // The transport's skip pair before a spec arrives: the video preset's.
 const VIDEO_SKIP = compiledPreset("video").skip;
 
+const SKIP_SEGMENT_LABEL_KEYS: Record<string, StringKey> = {
+  intro: "skipIntro",
+  credits: "skipCredits",
+  recap: "skipRecap",
+  ad: "skipAd",
+  commercial: "skipCommercial",
+  intermission: "skipIntermission",
+};
+
+function skipSegmentLabel(
+  skip: { segmentKind: string; title: string },
+  t: (key: StringKey) => string,
+): string {
+  const key = SKIP_SEGMENT_LABEL_KEYS[skip.segmentKind];
+  if (key) return t(key);
+  return `${t("skipSegmentPrefix")}${skip.title || t("segment")}`;
+}
+
 export function PlayerTransport({
   videoRef,
   hlsRef,
@@ -193,6 +212,7 @@ export function PlayerTransport({
   onShare,
   onPreviousInQueue,
   onNextInQueue,
+  onSkipToNext,
   previousTitle,
   nextTitle,
   upNextOpen,
@@ -274,6 +294,8 @@ export function PlayerTransport({
   onPreviousInQueue?: () => void;
   /** Play the queue's next item; the control is hidden when absent. */
   onNextInQueue?: () => void;
+  /** Advance directly to the next episode when skipping terminal credits. */
+  onSkipToNext?: () => void;
   /** The previous item's title: names the Previous control and shows on hover or focus. */
   previousTitle?: string;
   /** The next item's title: names the Next control and shows on hover or focus. */
@@ -1166,6 +1188,39 @@ export function PlayerTransport({
     [videoRef, multipart, songScale, activeMediaId, getStreamDuration, seekStream],
   );
 
+  const markerModel = buildMarkerStripModel(state.markers, {
+    durationSeconds: duration,
+    currentTimeSeconds: current,
+  });
+
+  function seekTo(seconds: number | null) {
+    const video = videoRef.current;
+    if (!video || seconds === null) return;
+    if (multipart) {
+      multipart.seek(seconds);
+      return;
+    }
+    const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
+    const target = Math.max(0, Math.min(duration || Infinity, seconds)) / songScale;
+    seekStream(video, target, gaplessActive);
+  }
+
+  function handleSkipSegment() {
+    const activeSkip = markerModel.skip;
+    if (!activeSkip) return;
+    const isTerminalCredits =
+      activeSkip.segmentKind === "credits" &&
+      duration > 0 &&
+      duration - activeSkip.endSeconds <= 10;
+    if (isTerminalCredits && onSkipToNext) {
+      onSkipToNext();
+      return;
+    }
+    if (videoRef.current) {
+      seekTo(activeSkip.endSeconds);
+    }
+  }
+
   const visualControls = audioStage && canVisualize();
   usePlayerShortcuts({
     videoRef,
@@ -1192,6 +1247,7 @@ export function PlayerTransport({
     selectAudio: tracks.selectAudio,
     onPreviousInQueue,
     onNextInQueue,
+    onSkipSegment: markerModel.skip ? handleSkipSegment : undefined,
     ...(visualControls && {
       onPreviousVisual: () => stepVisual(-1),
       onNextVisual: () => stepVisual(1),
@@ -1323,10 +1379,6 @@ export function PlayerTransport({
 
   const scrub = scrubberPosition(scrubValue ?? current, duration);
   const position = scrub.seconds;
-  const markerModel = buildMarkerStripModel(state.markers, {
-    durationSeconds: duration,
-    currentTimeSeconds: current,
-  });
   const previousChapter = chapterSeekTarget(state.markers, current, -1);
   const nextChapter = chapterSeekTarget(state.markers, current, 1);
   const chapters = buildChapterList(state.markers, {
@@ -1339,18 +1391,6 @@ export function PlayerTransport({
     !audioStage && !onPreviousInQueue && !onNextInQueue && chapters.length > 0;
   const skipBackLabel = t("seekBackSeconds", { seconds: activeSkipBack });
   const skipForwardLabel = t("seekForwardSeconds", { seconds: activeSkipForward });
-
-  function seekTo(seconds: number | null) {
-    const video = videoRef.current;
-    if (!video || seconds === null) return;
-    if (multipart) {
-      multipart.seek(seconds);
-      return;
-    }
-    const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
-    const target = Math.max(0, Math.min(duration || Infinity, seconds)) / songScale;
-    seekStream(video, target, gaplessActive);
-  }
 
   const volumeLevel = muted ? 0 : volume;
   const VolumeIcon = volumeLevel === 0 ? VolumeX : volumeLevel < 0.5 ? Volume1 : Volume2;
@@ -1377,7 +1417,10 @@ export function PlayerTransport({
   const showWaveform = allowWaveform && (!!waveform.points || waveform.pending);
 
   return (
-    <div className="bf-transport" {...playerLookAttributes(activeLook)}>
+    <div
+      className={markerModel.skip ? "bf-transport has-skip-segment" : "bf-transport"}
+      {...playerLookAttributes(activeLook)}
+    >
       <div aria-hidden="true" className="bf-transport-scrim" />
       {gestureFeedback && (
         <div
@@ -1396,18 +1439,11 @@ export function PlayerTransport({
       )}
 
       {markerModel.skip && (
-        <button
-          type="button"
-          onClick={() => {
-            const video = videoRef.current;
-            if (video && markerModel.skip) {
-              seekTo(markerModel.skip.endSeconds);
-            }
-          }}
-          className="bf-control is-skip-segment"
-        >
-          {t("skipSegmentPrefix")}
-          {markerModel.skip.title || t("segment")}
+        <button type="button" onClick={handleSkipSegment} className="bf-control is-skip-segment">
+          <span>{skipSegmentLabel(markerModel.skip, t)}</span>
+          <kbd className="bf-skip-segment-kbd" aria-hidden="true">
+            S
+          </kbd>
           <ChevronRight aria-hidden="true" />
         </button>
       )}

@@ -87,6 +87,33 @@ describe("useUpNext", () => {
     }
   });
 
+  it("keeps the floating Skip button visible and clickable while chrome auto-hide is active", () => {
+    const css = readFileSync(join(__dirname, "player-deferred.css"), "utf8");
+    const autoHideRules = css.match(/[^{}]*\.is-chrome-hidden[^{}]*\{[^}]*\}/g) ?? [];
+    const style = document.createElement("style");
+    style.textContent = autoHideRules.join("\n");
+    document.head.append(style);
+    try {
+      render(
+        <div className="bf-player-stage is-chrome-hidden">
+          <div className="bf-transport has-skip-segment" data-testid="transport">
+            <button type="button" className="bf-control is-skip-segment">
+              Skip Intro
+            </button>
+            <div className="bf-transport-bottom" data-testid="bottom" />
+          </div>
+        </div>,
+      );
+      const skipButton = screen.getByRole("button", { name: "Skip Intro" });
+      const bottom = screen.getByTestId("bottom");
+      expect(getComputedStyle(bottom).opacity).toBe("0");
+      expect(getComputedStyle(skipButton).opacity).toBe("1");
+      expect(getComputedStyle(skipButton).pointerEvents).toBe("auto");
+    } finally {
+      style.remove();
+    }
+  });
+
   it("cancels the countdown when playback seeks back out of the end window", () => {
     const { video, view, onAdvance } = setup();
     tick(video, 90);
@@ -127,5 +154,42 @@ describe("useUpNext", () => {
     expect(vi.getTimerCount()).toBe(0);
     act(() => vi.advanceTimersByTime(20_000));
     expect(onAdvance).not.toHaveBeenCalled();
+  });
+
+  it("triggers immediately on terminal credits and defers when a post-credits scene exists", () => {
+    const video = new FakeVideo();
+    video.duration = 1300;
+    const ref = createRef<HTMLVideoElement>();
+    (ref as { current: unknown }).current = video;
+    const onAdvance = vi.fn();
+
+    const terminalView = renderHook(() =>
+      useUpNext({
+        videoRef: ref,
+        next,
+        markers: [
+          { title: "Credits", segmentKind: "credits", startSeconds: 1200, endSeconds: 1295 },
+        ],
+        onAdvance,
+      }),
+    );
+    tick(video, 1205);
+    expect(terminalView.result.current.visible).toBe(true);
+    terminalView.unmount();
+
+    const postCreditsView = renderHook(() =>
+      useUpNext({
+        videoRef: ref,
+        next,
+        markers: [
+          { title: "Credits", segmentKind: "credits", startSeconds: 1100, endSeconds: 1220 },
+        ],
+        onAdvance,
+      }),
+    );
+    tick(video, 1150);
+    expect(postCreditsView.result.current.visible).toBe(false);
+    tick(video, 1286);
+    expect(postCreditsView.result.current.visible).toBe(true);
   });
 });

@@ -210,14 +210,14 @@ func constFrames(hash uint32, seconds float64) []uint32 {
 // match into runs shorter than the overlap, but the pair never diverges, so it
 // is the same file and yields no intro.
 func TestSpectralIdenticalBrokenBySilenceYieldNoIntro(t *testing.T) {
-	frames := join(noise(1, 40), constFrames(ffmpeg.SpectralSilentFrame, 2), noise(2, 138))
+	frames := join(noise(1, 40), constFrames(ffmpeg.SpectralSilentFrame, 2), noise(2, float64(fingerprintHeadWindows-42)))
 	limits := runLimits{maxWindows: maxIntroWindows, durationSeconds: 1800}
 	if run := spectralSharedRun(frames, jitter(3, frames), limits); run.windows != 0 {
 		t.Fatalf("identical pair matched %+v", run)
 	}
 	markers := detectSpectral(t, 0,
-		spectralSibling{"Silence 1", 1800, join(frames, noise(4, 1620))},
-		spectralSibling{"Silence 2", 1800, join(jitter(5, frames), noise(6, 1620))},
+		spectralSibling{"Silence 1", 1800, join(frames, noise(4, float64(1800-fingerprintHeadWindows)))},
+		spectralSibling{"Silence 2", 1800, join(jitter(5, frames), noise(6, float64(1800-fingerprintHeadWindows)))},
 	)
 	wantNoSegment(t, markers, "intro")
 }
@@ -732,4 +732,13 @@ func TestSpectralPredecessorPreservedAcrossSlice(t *testing.T) {
 	if !spectrallyConfirmed(self, origin, reverseMatch{selfStart: 1, selfEnd: 5, originStart: 10}) {
 		t.Fatal("lost predecessor rejected valid held-chord clip")
 	}
+}
+
+func TestSpectralDeepColdOpenIntro(t *testing.T) {
+	theme := noise(401, 40)
+	markers := detectSpectral(t, 0,
+		spectralSibling{"Deep Cold Open A", 1800, join(noise(402, 330), theme, noise(403, 1430))},
+		spectralSibling{"Deep Cold Open B", 1800, join(noise(404, 120), jitter(405, theme), noise(406, 1640))},
+	)
+	wantSegment(t, markers, "intro", 330, 370)
 }

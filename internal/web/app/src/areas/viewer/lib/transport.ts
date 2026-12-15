@@ -487,8 +487,9 @@ export function shouldShowUpNext(args: {
   duration: number;
   currentTime: number;
   ended?: boolean;
+  markers?: PlaybackMarker[];
 }): boolean {
-  const { next, duration, currentTime, ended = false } = args;
+  const { next, duration, currentTime, ended = false, markers } = args;
   if (!next) {
     return false;
   }
@@ -499,7 +500,25 @@ export function shouldShowUpNext(args: {
   if (durationSeconds <= 0) {
     return false;
   }
-  return durationSeconds - finiteNumber(currentTime) <= 15;
+  const position = finiteNumber(currentTime);
+  if (durationSeconds - position <= 15) {
+    return true;
+  }
+  if (markers?.length) {
+    for (const marker of markers) {
+      if (marker.segmentKind !== "credits") continue;
+      const startSeconds = finiteNumber(marker.startSeconds);
+      const endSeconds =
+        marker.endSeconds === undefined || marker.endSeconds === null
+          ? 0
+          : finiteNumber(marker.endSeconds);
+      if (endSeconds <= startSeconds) continue;
+      if (position >= startSeconds && position < endSeconds && durationSeconds - endSeconds <= 15) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**

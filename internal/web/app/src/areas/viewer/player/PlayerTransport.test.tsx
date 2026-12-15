@@ -2016,3 +2016,64 @@ describe("PlayerTransport gapless Web Audio playback", () => {
     expect(video.currentTime).toBe(0);
   });
 });
+
+describe("PlayerTransport segment skip labels, S shortcut, and credits -> next intelligence", () => {
+  it("renders localized labels for all canonical segment kinds with S hint", () => {
+    const cases: Array<[string, string]> = [
+      ["intro", "Skip Intro"],
+      ["credits", "Skip Credits"],
+      ["recap", "Skip Recap"],
+      ["ad", "Skip Ad"],
+      ["commercial", "Skip Commercial"],
+      ["intermission", "Skip Intermission"],
+    ];
+    for (const [segmentKind, expectedLabel] of cases) {
+      const { unmount } = renderHarnessVideo({
+        currentTime: 25,
+        duration: 300,
+        playerState: {
+          ...state,
+          markers: [{ title: segmentKind, segmentKind, startSeconds: 10, endSeconds: 50 }],
+        },
+      });
+      const button = screen.getByRole("button", { name: expectedLabel });
+      expect(button).toBeInTheDocument();
+      expect(button.querySelector("kbd")).toHaveTextContent("S");
+      unmount();
+    }
+  });
+
+  it("advances directly to next episode when skipping terminal credits (click and S) and seeks on post-credits scene", () => {
+    const onSkipToNext = vi.fn();
+    const terminal = renderHarnessVideo({
+      currentTime: 250,
+      duration: 300,
+      playerState: {
+        ...state,
+        markers: [{ title: "Credits", segmentKind: "credits", startSeconds: 240, endSeconds: 295 }],
+      },
+      extra: { onSkipToNext },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Skip Credits" }));
+    expect(onSkipToNext).toHaveBeenCalledTimes(1);
+
+    dispatchKey("s");
+    expect(onSkipToNext).toHaveBeenCalledTimes(2);
+    expect(terminal.video.currentTime).toBe(250);
+    terminal.unmount();
+
+    const onSkipToNextPost = vi.fn();
+    const postCredits = renderHarnessVideo({
+      currentTime: 250,
+      duration: 300,
+      playerState: {
+        ...state,
+        markers: [{ title: "Credits", segmentKind: "credits", startSeconds: 240, endSeconds: 270 }],
+      },
+      extra: { onSkipToNext: onSkipToNextPost },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Skip Credits" }));
+    expect(onSkipToNextPost).not.toHaveBeenCalled();
+    expect(postCredits.video.currentTime).toBe(270);
+  });
+});

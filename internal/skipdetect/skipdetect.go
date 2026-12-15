@@ -40,6 +40,7 @@ import (
 	"math/bits"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -76,11 +77,11 @@ const (
 // length and the minimum shared run that counts as a segment.
 const (
 	// fingerprintHeadWindows is how many leading analysis windows (seconds) the
-	// intro search compares across siblings.
-	fingerprintHeadWindows = 180
+	// intro search compares across siblings (clamped per file to half runtime).
+	fingerprintHeadWindows = 600
 	// fingerprintTailWindows is how many trailing windows the credits search
-	// compares (credits + theme typically run longer than an intro).
-	fingerprintTailWindows = 240
+	// compares (clamped per file to half runtime).
+	fingerprintTailWindows = 300
 	// minSharedWindows is the shortest shared run (seconds) that counts as a
 	// real segment — a couple of incidentally-similar seconds is not an intro.
 	minSharedWindows = 15
@@ -208,12 +209,113 @@ type Service struct {
 	detector       Detector
 	extraDetectors []SegmentDetector
 	now            func() time.Time
+	spectralCache  *spectralFingerprintCache
 }
 
 // NewService builds the detector. now defaults to time.Now (UTC applied at
 // write); a test injects a fixed clock.
 func NewService(st *store.Store, detector Detector) *Service {
-	return &Service{store: st, detector: detector, now: func() time.Time { return time.Now().UTC() }}
+	return &Service{
+		store:         st,
+		detector:      detector,
+		now:           func() time.Time { return time.Now().UTC() },
+		spectralCache: newSpectralFingerprintCache(spectralCacheCapacity),
+	}
+}
+
+const spectralCacheCapacity = 256
+
+type spectralCacheKey struct {
+	path            string
+	region          string
+	seconds         int
+	durationSeconds int
+}
+
+type spectralFingerprintCache struct {
+	mu       sync.Mutex
+	capacity int
+	entries  map[spectralCacheKey][]uint32
+	order    []spectralCacheKey
+}
+
+func newSpectralFingerprintCache(capacity int) *spectralFingerprintCache {
+	return &spectralFingerprintCache{
+		capacity: capacity,
+		entries:  make(map[spectralCacheKey][]uint32, capacity),
+		order:    make([]spectralCacheKey, 0, capacity),
+	}
+}
+
+func (c *spectralFingerprintCache) get(key spectralCacheKey) ([]uint32, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	frames, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	out := make([]uint32, len(frames))
+	copy(out, frames)
+	return out, true
+}
+
+func (c *spectralFingerprintCache) set(key spectralCacheKey, frames []uint32) {
+	if c == nil || c.capacity <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	stored := make([]uint32, len(frames))
+	copy(stored, frames)
+	if _, exists := c.entries[key]; exists {
+		c.entries[key] = stored
+		return
+	}
+	if len(c.entries) >= c.capacity && len(c.order) > 0 {
+		evict := c.order[0]
+		copy(c.order, c.order[1:])
+		c.order = c.order[:len(c.order)-1]
+		delete(c.entries, evict)
+	}
+	c.entries[key] = stored
+	c.order = append(c.order, key)
+}
+
+func (s *Service) spectralHead(ctx context.Context, spectral spectralFingerprinter, src string, seconds, durationSeconds int) ([]uint32, error) {
+	key := spectralCacheKey{path: src, region: "head", seconds: seconds, durationSeconds: durationSeconds}
+	if s != nil && s.spectralCache != nil {
+		if cached, ok := s.spectralCache.get(key); ok {
+			return cached, nil
+		}
+	}
+	frames, err := spectral.SpectralFingerprint(ctx, src, seconds)
+	if err != nil {
+		return nil, err
+	}
+	if s != nil && s.spectralCache != nil {
+		s.spectralCache.set(key, frames)
+	}
+	return frames, nil
+}
+
+func (s *Service) spectralTail(ctx context.Context, spectral spectralFingerprinter, src string, seconds, durationSeconds int) ([]uint32, error) {
+	key := spectralCacheKey{path: src, region: "tail", seconds: seconds, durationSeconds: durationSeconds}
+	if s != nil && s.spectralCache != nil {
+		if cached, ok := s.spectralCache.get(key); ok {
+			return cached, nil
+		}
+	}
+	frames, err := spectral.SpectralFingerprintTail(ctx, src, seconds, durationSeconds)
+	if err != nil {
+		return nil, err
+	}
+	if s != nil && s.spectralCache != nil {
+		s.spectralCache.set(key, frames)
+	}
+	return frames, nil
 }
 
 // AddSegmentDetectors registers pluggable segment detectors for subsequent runs.
@@ -405,11 +507,11 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 		credits: runLimits{durationSeconds: media.DurationSeconds, offsetSeconds: creditsOffset(media.DurationSeconds), closing: true},
 	}
 	bestIntro, bestCredits, err := bestSiblingRuns(ctx, s.store, media, path, siblings, limits, siblingSignatures[uint32]{
-		head: func(src string) ([]uint32, error) {
-			return spectral.SpectralFingerprint(ctx, src, fingerprintHeadWindows)
+		head: func(src string, durationSeconds int) ([]uint32, error) {
+			return s.spectralHead(ctx, spectral, src, headWindows(durationSeconds), durationSeconds)
 		},
 		tail: func(src string, durationSeconds int) ([]uint32, error) {
-			return spectral.SpectralFingerprintTail(ctx, src, fingerprintTailWindows, durationSeconds)
+			return s.spectralTail(ctx, spectral, src, tailWindows(durationSeconds), durationSeconds)
 		},
 		leading:  spectralSharedRun,
 		trailing: spectralSharedRun,
@@ -467,7 +569,7 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 // siblingSignatures reads one signature type for the sibling intro and credits
 // search (the spectral sub-fingerprints in production).
 type siblingSignatures[T any] struct {
-	head              func(src string) ([]T, error)
+	head              func(src string, durationSeconds int) ([]T, error)
 	tail              func(src string, durationSeconds int) ([]T, error)
 	leading, trailing func(self, sibling []T, limits runLimits) sharedRun
 }
@@ -481,7 +583,7 @@ type siblingRunLimits struct {
 // with any sibling. A sibling whose file or signature cannot be read is
 // skipped; this Media's own signature failing fails the analysis.
 func bestSiblingRuns[T any](ctx context.Context, st *store.Store, media store.Media, path string, siblings []store.MediaID, limits siblingRunLimits, sigs siblingSignatures[T]) (intro, credits sharedRun, err error) {
-	headSelf, err := sigs.head(path)
+	headSelf, err := sigs.head(path, media.DurationSeconds)
 	if err != nil {
 		return intro, credits, err
 	}
@@ -494,15 +596,19 @@ func bestSiblingRuns[T any](ctx context.Context, st *store.Store, media store.Me
 		if err != nil || siblingFile.Path == "" {
 			continue
 		}
-		headSib, err := sigs.head(siblingFile.Path)
+		sibling, sibErr := st.Media(ctx, siblingID, serverFilter)
+		sibDur := 0
+		if sibErr == nil && sibling.DurationSeconds > 0 {
+			sibDur = sibling.DurationSeconds
+		}
+		headSib, err := sigs.head(siblingFile.Path, sibDur)
 		if err != nil {
 			continue
 		}
 		if run := sigs.leading(headSelf, headSib, limits.intro); run.plausible(limits.intro) && run.beats(intro) {
 			intro = run
 		}
-		sibling, err := st.Media(ctx, siblingID, serverFilter)
-		if err != nil || sibling.DurationSeconds <= 0 {
+		if sibErr != nil || sibling.DurationSeconds <= 0 {
 			continue
 		}
 		tailSib, err := sigs.tail(siblingFile.Path, sibling.DurationSeconds)
@@ -922,12 +1028,26 @@ func hasNonReverseRecap(markers []store.Marker) bool {
 	return false
 }
 
+func headWindows(durationSeconds int) int {
+	if durationSeconds > 0 {
+		return max(1, min(fingerprintHeadWindows, durationSeconds/2))
+	}
+	return fingerprintHeadWindows
+}
+
+func tailWindows(durationSeconds int) int {
+	if durationSeconds > 0 {
+		return max(1, min(fingerprintTailWindows, durationSeconds/2))
+	}
+	return fingerprintTailWindows
+}
+
 // creditsOffset is where the analysed tail window 0 sits on the real timeline:
-// the credits search compares the last fingerprintTailWindows seconds, so a run
-// found at tail-window i maps to (duration - tailWindows + i) seconds. When the
-// file is shorter than the tail window, the tail starts at 0.
+// the credits search compares the last tailWindows(durationSeconds) seconds, so
+// a run found at tail-window i maps to (duration - tailWindows + i) seconds.
+// When the file is shorter than the tail window, the tail starts at 0.
 func creditsOffset(durationSeconds int) float64 {
-	offset := float64(durationSeconds) - fingerprintTailWindows*ffmpeg.FingerprintWindowSeconds
+	offset := float64(durationSeconds) - float64(tailWindows(durationSeconds))*ffmpeg.FingerprintWindowSeconds
 	if offset < 0 {
 		return 0
 	}
@@ -1296,11 +1416,24 @@ func kindFromChapterTitle(title string) string {
 		return ""
 	}
 	switch {
-	case strings.Contains(t, "recap"), strings.Contains(t, "previously on"):
+	case strings.Contains(t, "recap"),
+		strings.Contains(t, "previously"),
+		strings.Contains(t, "last time"):
 		return "recap"
-	case strings.Contains(t, "intro"), strings.Contains(t, "opening"), strings.Contains(t, "theme"):
+	case strings.Contains(t, "intro"),
+		strings.Contains(t, "opening"),
+		strings.Contains(t, "theme"),
+		strings.Contains(t, "main title"),
+		strings.Contains(t, "title sequence"),
+		t == "op", t == "op1", t == "op2":
 		return "intro"
-	case strings.Contains(t, "credits"), strings.Contains(t, "ending"):
+	case strings.Contains(t, "credits"),
+		strings.Contains(t, "ending"),
+		strings.Contains(t, "outro"),
+		strings.Contains(t, "closing"),
+		strings.Contains(t, "end title"),
+		strings.Contains(t, "end sequence"),
+		t == "ed", t == "ed1", t == "ed2":
 		return "credits"
 	default:
 		return ""

@@ -4464,26 +4464,68 @@
   stroke-width: 1.5;
 }
 
-/* Skip intro / credits floats above the controls as a glass pill. */
+/* Skip intro / credits floats above the controls as a quiet-tonal glass pill. */
 .bf-transport .bf-control.is-skip-segment {
   align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin: 0 round(clamp(16px, 3vw, 40px), 1px) 10px;
   padding: 0 14px 0 18px;
+  color: var(--on-scrim);
+  transition:
+    transform var(--motion-normal) var(--ease-standard),
+    opacity var(--motion-normal) var(--ease-standard),
+    color 140ms var(--ease-standard);
 }
 
 .bf-transport .bf-control.is-skip-segment::before {
-  background: color-mix(in oklab, var(--scrim) 72%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
-  backdrop-filter: blur(16px) saturate(140%);
+  background: color-mix(in oklab, var(--bg-surface) 78%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
   box-shadow:
-    inset 0 1px 0 color-mix(in oklab, var(--on-scrim) 16%, transparent),
-    inset 0 0 0 1px color-mix(in oklab, var(--on-scrim) 18%, transparent);
+    inset 0 1px 0 var(--border-hairline-hover),
+    inset 0 0 0 1px var(--border-hairline),
+    0 8px 24px color-mix(in oklab, var(--shadow-color) 42%, transparent);
   scale: 1;
+}
+
+.bf-transport .bf-control.is-skip-segment:hover:not(:disabled)::before,
+.bf-transport .bf-control.is-skip-segment:focus-visible::before {
+  background: color-mix(in oklab, var(--bg-surface) 92%, var(--on-scrim) 8%);
+  box-shadow:
+    inset 0 1px 0 var(--border-control-quiet-hover),
+    inset 0 0 0 1px var(--border-hairline-hover),
+    0 10px 28px color-mix(in oklab, var(--shadow-color) 52%, transparent);
+  scale: 1;
+}
+
+.bf-transport .bf-control.is-skip-segment .bf-skip-segment-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline-hover);
+  background: color-mix(in oklab, var(--on-scrim) 10%, transparent);
+  color: color-mix(in oklab, var(--on-scrim) 80%, transparent);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .bf-transport .bf-control.is-skip-segment svg {
   width: 18px;
   height: 18px;
+}
+
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .bf-transport .bf-control.is-skip-segment .bf-skip-segment-kbd {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

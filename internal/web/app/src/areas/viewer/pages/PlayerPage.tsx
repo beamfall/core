@@ -2226,6 +2226,7 @@ function FeaturePlayer({
       stillWatching.prompting
         ? null
         : issuedNext,
+    markers: state.markers,
     onAdvance: advanceToNext,
     onAutoAdvance: (next) => noteAutoAdvance(next.mediaID),
   });
@@ -3236,6 +3237,7 @@ function FeaturePlayer({
                 onShare={shareAt}
                 onPreviousInQueue={playPrevious}
                 onNextInQueue={playNext}
+                onSkipToNext={sleepEndsItem ? undefined : playNext}
                 previousTitle={previousTitle}
                 nextTitle={nextTitle}
                 upNextOpen={upNextOpen || playlistPinned}

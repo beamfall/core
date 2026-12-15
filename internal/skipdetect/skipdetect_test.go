@@ -662,9 +662,10 @@ func TestFingerprintNearDuplicateSiblingDoesNotHideRealCredits(t *testing.T) {
 	}
 }
 
-// TestFingerprintRunLengthBoundaries pins the caps at their edges: a run of
-// exactly half the runtime or exactly maxIntroWindows is kept, one window more
-// is dropped.
+// TestFingerprintRunLengthBoundaries pins the caps at their edges: a run up to
+// maxIntroWindows is kept while one window more is dropped, a short file's
+// half-runtime scan requires an observed boundary inside the clamped window,
+// and plausible() accepts exactly half runtime when compared exceeds it.
 func TestFingerprintRunLengthBoundaries(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -673,10 +674,10 @@ func TestFingerprintRunLengthBoundaries(t *testing.T) {
 		shared   int
 		want     bool
 	}{
-		{"intro at half runtime", 100, "intro", 50, true},
-		{"intro over half runtime", 100, "intro", 51, false},
-		{"credits at half runtime", 100, "credits", 50, true},
-		{"credits over half runtime", 100, "credits", 51, false},
+		{"intro within clamped half runtime", 100, "intro", 49, true},
+		{"intro filling clamped half runtime without boundary", 100, "intro", 50, false},
+		{"credits within clamped half runtime", 100, "credits", 49, true},
+		{"credits filling clamped half runtime without boundary", 100, "credits", 50, false},
 		{"intro at max", 1800, "intro", maxIntroWindows, true},
 		{"intro over max", 1800, "intro", maxIntroWindows + 1, false},
 	}
@@ -687,12 +688,9 @@ func TestFingerprintRunLengthBoundaries(t *testing.T) {
 			b, pathB := seedVideo(t, st, "library-local", fmt.Sprintf("edge-b-%d", i), tc.duration)
 			enable(t, st, "library-local")
 			linkOrderedContainer(t, st, "library-local", store.EntityID(fmt.Sprintf("container-edge-%d", i)), a.ID, b.ID)
-			region := fingerprintHeadWindows
+			region := headWindows(tc.duration)
 			if tc.kind == "credits" {
-				region = fingerprintTailWindows
-			}
-			if tc.duration < region {
-				region = tc.duration
+				region = tailWindows(tc.duration)
 			}
 			rest := region - tc.shared
 			var sigA, sigB []float64
@@ -721,6 +719,20 @@ func TestFingerprintRunLengthBoundaries(t *testing.T) {
 				t.Fatalf("%s written = %v, want %v for a %d-window run on %d s", tc.kind, got, tc.want, tc.shared, tc.duration)
 			}
 		})
+	}
+	introLimits := runLimits{maxWindows: maxIntroWindows, durationSeconds: 100}
+	if !(sharedRun{startWindow: 0, windows: 50, compared: 100}).plausible(introLimits) {
+		t.Fatal("plausible rejected 50-window intro on 100s runtime")
+	}
+	if (sharedRun{startWindow: 0, windows: 51, compared: 100}).plausible(introLimits) {
+		t.Fatal("plausible accepted 51-window intro on 100s runtime")
+	}
+	creditsLimits := runLimits{durationSeconds: 100, offsetSeconds: 0, closing: true}
+	if !(sharedRun{startWindow: 50, windows: 50, compared: 100}).plausible(creditsLimits) {
+		t.Fatal("plausible rejected 50-window credits on 100s runtime")
+	}
+	if (sharedRun{startWindow: 49, windows: 51, compared: 100}).plausible(creditsLimits) {
+		t.Fatal("plausible accepted 51-window credits on 100s runtime")
 	}
 }
 
@@ -1165,5 +1177,159 @@ func TestCustomSegmentDetectorProposalsAndGates(t *testing.T) {
 	intro, ok := segmentOfKind(markers, "intro")
 	if !ok || intro.Method != "plugin-intro-tagger" || intro.StartSeconds != 12 || intro.EndSeconds == nil || *intro.EndSeconds != 42 {
 		t.Fatalf("custom marker = %+v (ok=%v)", intro, ok)
+	}
+}
+
+func TestKindFromChapterTitleExpanded(t *testing.T) {
+	cases := []struct {
+		title string
+		want  string
+	}{
+		{"Recap", "recap"},
+		{"Previously On", "recap"},
+		{"Previously", "recap"},
+		{"Last Time", "recap"},
+		{"Main Title", "intro"},
+		{"Title Sequence", "intro"},
+		{"Opening Title", "intro"},
+		{"Theme Song", "intro"},
+		{"OP", "intro"},
+		{" op1 ", "intro"},
+		{"OP2", "intro"},
+		{"Opening Credits", "intro"},
+		{"End Credits", "credits"},
+		{"Outro", "credits"},
+		{"Closing", "credits"},
+		{"End Title", "credits"},
+		{"End Sequence", "credits"},
+		{"ED", "credits"},
+		{"ed1", "credits"},
+		{"ED2", "credits"},
+		{"Chapter 1", ""},
+		{"Prologue", ""},
+		{"Episode 5", ""},
+	}
+	for _, tc := range cases {
+		if got := kindFromChapterTitle(tc.title); got != tc.want {
+			t.Errorf("kindFromChapterTitle(%q) = %q, want %q", tc.title, got, tc.want)
+		}
+	}
+}
+
+type spectralCallSpy struct {
+	*fakeDetector
+	headCalls int
+	tailCalls int
+}
+
+func (s *spectralCallSpy) SpectralFingerprint(ctx context.Context, path string, seconds int) ([]uint32, error) {
+	if seconds == fingerprintHeadWindows {
+		s.headCalls++
+	}
+	return s.fakeDetector.SpectralFingerprint(ctx, path, seconds)
+}
+
+func (s *spectralCallSpy) SpectralFingerprintTail(ctx context.Context, path string, seconds, durationSeconds int) ([]uint32, error) {
+	s.tailCalls++
+	return s.fakeDetector.SpectralFingerprintTail(ctx, path, seconds, durationSeconds)
+}
+
+func TestSpectralFingerprintCacheHitsAcrossSiblings(t *testing.T) {
+	st := storetest.Open(t)
+	ep1, p1 := seedVideo(t, st, "library-local", "cache-ep1", 1800)
+	ep2, p2 := seedVideo(t, st, "library-local", "cache-ep2", 1800)
+	ep3, p3 := seedVideo(t, st, "library-local", "cache-ep3", 1800)
+	enable(t, st, "library-local")
+	linkOrderedContainer(t, st, "library-local", "container-cache", ep1.ID, ep2.ID, ep3.ID)
+
+	sharedIntro := repeat(0.5, 40)
+	sharedCredits := repeat(0.7, 35)
+	det := &spectralCallSpy{
+		fakeDetector: &fakeDetector{
+			chaptersByPath: map[string][]ffmpeg.Chapter{},
+			fingerprintByPath: map[string][]float64{
+				p1: append(sharedIntro, repeat(0.1, 140)...),
+				p2: append(sharedIntro, repeat(0.2, 140)...),
+				p3: append(sharedIntro, repeat(0.3, 140)...),
+			},
+			tailByPath: map[string][]float64{
+				p1: append(repeat(0.1, fingerprintTailWindows-len(sharedCredits)), sharedCredits...),
+				p2: append(repeat(0.2, fingerprintTailWindows-len(sharedCredits)), sharedCredits...),
+				p3: append(repeat(0.3, fingerprintTailWindows-len(sharedCredits)), sharedCredits...),
+			},
+		},
+	}
+
+	svc := NewService(st, det)
+	svc.now = fixedClock()
+	if err := svc.DetectForMedia(context.Background(), ep1.ID); err != nil {
+		t.Fatalf("DetectForMedia ep1: %v", err)
+	}
+	if det.headCalls != 3 || det.tailCalls != 3 {
+		t.Fatalf("after ep1: head=%d tail=%d, want 3 and 3", det.headCalls, det.tailCalls)
+	}
+
+	// Detecting ep2 and ep3 reuses cached head/tail signatures without re-invoking FFmpeg.
+	if err := svc.DetectForMedia(context.Background(), ep2.ID); err != nil {
+		t.Fatalf("DetectForMedia ep2: %v", err)
+	}
+	if err := svc.DetectForMedia(context.Background(), ep3.ID); err != nil {
+		t.Fatalf("DetectForMedia ep3: %v", err)
+	}
+	if det.headCalls != 3 || det.tailCalls != 3 {
+		t.Fatalf("after ep2+ep3: head=%d tail=%d, want cached 3 and 3", det.headCalls, det.tailCalls)
+	}
+	for _, id := range []store.MediaID{ep1.ID, ep2.ID, ep3.ID} {
+		intro, ok := segmentOfKind(markersOf(t, st, id), "intro")
+		if !ok || intro.StartSeconds != 0 || intro.EndSeconds == nil || *intro.EndSeconds != 40 {
+			t.Fatalf("%s intro = %+v (ok=%v), want [0,40]", id, intro, ok)
+		}
+	}
+
+	// Direct &Service{} construction remains nil-safe.
+	nilCacheSvc := &Service{store: st, detector: det, now: fixedClock()}
+	if err := nilCacheSvc.DetectForMedia(context.Background(), ep1.ID); err != nil {
+		t.Fatalf("nil-cache DetectForMedia: %v", err)
+	}
+}
+
+func TestShortEpisodeClampedTailOffset(t *testing.T) {
+	if got := headWindows(400); got != 200 {
+		t.Fatalf("headWindows(400) = %d, want 200", got)
+	}
+	if got := tailWindows(400); got != 200 {
+		t.Fatalf("tailWindows(400) = %d, want 200", got)
+	}
+	if got := creditsOffset(400); got != 200 {
+		t.Fatalf("creditsOffset(400) = %v, want 200", got)
+	}
+
+	st := storetest.Open(t)
+	a, pathA := seedVideo(t, st, "library-local", "short-credits-a", 400)
+	b, pathB := seedVideo(t, st, "library-local", "short-credits-b", 400)
+	enable(t, st, "library-local")
+	linkOrderedContainer(t, st, "library-local", "container-short-credits", a.ID, b.ID)
+
+	sharedCredits := repeat(0.65, 30)
+	tailLen := tailWindows(400)
+	det := &fakeDetector{
+		chaptersByPath: map[string][]ffmpeg.Chapter{},
+		fingerprintByPath: map[string][]float64{
+			pathA: repeat(0.1, 200),
+			pathB: repeat(0.9, 200),
+		},
+		tailByPath: map[string][]float64{
+			pathA: append(repeat(0.1, tailLen-len(sharedCredits)), sharedCredits...),
+			pathB: append(repeat(0.9, tailLen-len(sharedCredits)), sharedCredits...),
+		},
+	}
+	svc := NewService(st, det)
+	svc.now = fixedClock()
+	if err := svc.DetectForMedia(context.Background(), a.ID); err != nil {
+		t.Fatalf("DetectForMedia: %v", err)
+	}
+	credits, ok := segmentOfKind(markersOf(t, st, a.ID), "credits")
+	if !ok || credits.StartSeconds != 370 || credits.EndSeconds == nil || *credits.EndSeconds != 400 {
+		t.Fatalf("credits = %+v (ok=%v), want [370,400]", credits, ok)
 	}
 }

@@ -443,4 +443,33 @@ describe("usePlayerShortcuts (CORE-1682)", () => {
 
     expect(togglePlay).not.toHaveBeenCalled();
   });
+
+  it("triggers onSkipSegment on S when active, never inside text inputs, and falls back to subtitles when unset", () => {
+    const onSkipSegment = vi.fn();
+    const selectSubtitle = vi.fn();
+    const { rerender } = setup({
+      onSkipSegment,
+      subtitleOptions: [option("off", false), option("0", true)],
+      selectSubtitle,
+    });
+
+    expect(press("s").defaultPrevented).toBe(true);
+    expect(onSkipSegment).toHaveBeenCalledOnce();
+    expect(selectSubtitle).not.toHaveBeenCalled();
+
+    screen.getByRole("textbox", { name: "Search" }).focus();
+    expect(press("s").defaultPrevented).toBe(false);
+    expect(onSkipSegment).toHaveBeenCalledOnce();
+
+    screen.getByRole("textbox", { name: "Search" }).blur();
+    screen.getByTestId("stage").focus();
+    rerender(
+      <Probe
+        subtitleOptions={[option("off", false), option("0", true)]}
+        selectSubtitle={selectSubtitle}
+      />,
+    );
+    expect(press("s").defaultPrevented).toBe(true);
+    expect(selectSubtitle).toHaveBeenLastCalledWith("off");
+  });
 });

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -285,7 +286,35 @@ export const PlayingNextOverlay: Story = {
         </div>
 
         <div className="relative min-h-[220px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-4">
-          <span className="text-dense text-[var(--text-muted)]">SkippedOverlay (auto-skip)</span>
+          <span className="text-dense text-[var(--text-muted)]">
+            Floating Skip Prompts &amp; SkippedOverlay · {status}
+          </span>
+          <div className="bf-transport has-skip-segment relative mt-4 min-h-[140px] rounded-[var(--radius-card)] bg-[var(--scrim)] p-4">
+            <div className="flex flex-col items-end gap-2">
+              <button
+                type="button"
+                className="bf-control is-skip-segment"
+                onClick={() => setStatus("Skipped Intro")}
+              >
+                <span>Skip Intro</span>
+                <kbd className="bf-skip-segment-kbd" aria-hidden="true">
+                  S
+                </kbd>
+                <ChevronRight aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="bf-control is-skip-segment"
+                onClick={() => setStatus("Skipped Credits")}
+              >
+                <span>Skip Credits</span>
+                <kbd className="bf-skip-segment-kbd" aria-hidden="true">
+                  S
+                </kbd>
+                <ChevronRight aria-hidden="true" />
+              </button>
+            </div>
+          </div>
           <SkippedOverlay
             segment={{
               segmentKind: "intro",

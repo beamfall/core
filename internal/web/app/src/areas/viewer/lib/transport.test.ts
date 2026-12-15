@@ -15,6 +15,7 @@ import {
   renditionKey,
   resolveTrickplaySheetURL,
   scrubberPosition,
+  shouldShowUpNext,
 } from "./transport";
 
 describe("chapterSeekTarget", () => {
@@ -488,5 +489,31 @@ describe("scrubberPosition (CORE-4510)", () => {
     expect(scrubberPosition(12, 0)).toMatchObject({ seconds: 0, percent: 0, elapsedLabel: "0:00" });
     expect(scrubberPosition(Number.NaN, 60).percent).toBe(0);
     expect(scrubberPosition(-5, 60).seconds).toBe(0);
+  });
+});
+
+describe("shouldShowUpNext credits & post-credits intelligence", () => {
+  const next = { mediaID: "ep-2", title: "Episode 2", streams: [] };
+
+  it("triggers immediately when entering terminal credits within 15s of duration", () => {
+    const markers = [
+      { title: "Credits", segmentKind: "credits", startSeconds: 1200, endSeconds: 1295 },
+    ];
+    expect(shouldShowUpNext({ next, duration: 1300, currentTime: 1199, markers })).toBe(false);
+    expect(shouldShowUpNext({ next, duration: 1300, currentTime: 1200, markers })).toBe(true);
+    expect(shouldShowUpNext({ next, duration: 1300, currentTime: 1250, markers })).toBe(true);
+  });
+
+  it("defers Up Next during mid-credits when a post-credits scene exists (>15s left after credits)", () => {
+    const markers = [
+      { title: "Credits", segmentKind: "credits", startSeconds: 1100, endSeconds: 1220 },
+    ];
+    expect(shouldShowUpNext({ next, duration: 1300, currentTime: 1150, markers })).toBe(false);
+    expect(shouldShowUpNext({ next, duration: 1300, currentTime: 1285, markers })).toBe(true);
+  });
+
+  it("behaves identically without markers", () => {
+    expect(shouldShowUpNext({ next, duration: 1300, currentTime: 1200 })).toBe(false);
+    expect(shouldShowUpNext({ next, duration: 1300, currentTime: 1285 })).toBe(true);
   });
 });

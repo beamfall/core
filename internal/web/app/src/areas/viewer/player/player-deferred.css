@@ -1086,9 +1086,34 @@
   }
 }
 
-.bf-player-stage.is-chrome-hidden .bf-transport {
+@media not all and (pointer: fine) {
+  .bf-player-stage.is-chrome-hidden .bf-transport .bf-control.is-skip-segment,
+  .bf-player-stage.is-chrome-hidden .bf-transport .bf-control.is-skip-segment *,
+  .bf-transport.is-idle .bf-control.is-skip-segment,
+  .bf-transport.is-idle .bf-control.is-skip-segment * {
+    pointer-events: auto;
+  }
+}
+
+.bf-player-stage.is-chrome-hidden .bf-transport:not(.has-skip-segment),
+.bf-player-stage.is-chrome-hidden .bf-transport.has-skip-segment > :not(.is-skip-segment),
+.bf-transport.is-idle > :not(.is-skip-segment) {
   opacity: 0;
   transition: opacity var(--motion-slow) var(--ease-standard);
+}
+
+.bf-player-stage.is-chrome-hidden .bf-transport .bf-control.is-skip-segment,
+.bf-transport.is-idle .bf-control.is-skip-segment {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(84px);
+}
+
+@media (max-width: 640px) {
+  .bf-player-stage.is-chrome-hidden .bf-transport .bf-control.is-skip-segment,
+  .bf-transport.is-idle .bf-control.is-skip-segment {
+    transform: translateY(64px);
+  }
 }
 
 .bf-player-stage.is-chrome-hidden {
@@ -1106,7 +1131,10 @@
 /* Reduce-motion (and prefers-reduced-motion) drops the fade — chrome appears and
  * disappears instantly rather than animating (design system motion rule). */
 @media (prefers-reduced-motion: reduce) {
-  .bf-player-stage.is-chrome-hidden .bf-transport,
+  .bf-player-stage.is-chrome-hidden .bf-transport:not(.has-skip-segment),
+  .bf-player-stage.is-chrome-hidden .bf-transport.has-skip-segment > :not(.is-skip-segment),
+  .bf-transport.is-idle > :not(.is-skip-segment),
+  .bf-transport .bf-control.is-skip-segment,
   .bf-player-stage.is-chrome-hidden .bf-up-next,
   .bf-transport,
   .bf-transport .bf-scrub-row,
