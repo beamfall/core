@@ -1,6 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Play, Shuffle } from "lucide-react";
 import { useState } from "react";
+import { DetailHeroLayout } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type { MediaCredit, NavigationManifest, Section, SourceItem } from "@/lib/graphql/types";
 import { LIBRARY_ICON_NAMES } from "@/lib/libraryIcons";
 import type { SessionState } from "@/lib/session";
@@ -13,7 +17,7 @@ import {
 } from "@/storybook/fixtures";
 import type { LibraryItemsLetter, LibraryViewMode } from "../lib/libraryBrowse";
 import type { SpoilerState } from "../lib/spoilerGuard";
-import { audioQueue, type TrackRow } from "../lib/trackList";
+import type { TrackRow } from "../lib/trackList";
 import { CastRow } from "./CastRow";
 import { Hero } from "./Hero";
 import { LibraryDisplayToggle } from "./LibraryDisplayToggle";
@@ -24,7 +28,7 @@ import { PosterGlyph } from "./PosterGlyph";
 import { PosterSizeControl } from "./PosterSizeControl";
 import { SectionView } from "./SectionView";
 import { SpoilerContainerToggle, SpoilerRevealButton, SpoilerStill } from "./SpoilerGuard";
-import { TrackList } from "./TrackList";
+import { ContainerTracks } from "./TrackList";
 
 const meta: Meta = {
   title: "Viewer/Browse & Discovery",
@@ -358,17 +362,77 @@ const TRACK_ROWS: TrackRow[] = TRACK_ITEMS.map((item, idx) => ({
 }));
 
 export const AlbumTrackList: Story = {
-  render: () => (
-    <div className="max-w-3xl space-y-3">
-      <h2 className="bf-section-title">Tape Loops for Late Trains</h2>
-      <TrackList
-        rows={TRACK_ROWS}
-        queue={audioQueue(TRACK_ITEMS)}
-        label="Tape Loops for Late Trains tracklist"
-        currentID="trk-2"
-      />
-    </div>
-  ),
+  render: () => {
+    const [query, setQuery] = useState("");
+    const normalized = query.trim().toLowerCase();
+    const visibleRows = normalized
+      ? TRACK_ROWS.filter(
+          (row) =>
+            row.item.title.toLowerCase().includes(normalized) ||
+            (row.artist?.toLowerCase().includes(normalized) ?? false),
+        )
+      : TRACK_ROWS;
+    return (
+      <div className="bf-detail bf-entity-detail max-w-4xl space-y-6">
+        <DetailHeroLayout
+          as="header"
+          data-album-hero="true"
+          artwork={
+            <div className="bf-entity-poster">
+              <img
+                className="bf-detail-poster bf-entity-photo bf-entity-photo-square"
+                src={createSquareArtSvgDataUri(
+                  "Tape Loops for Late Trains",
+                  "Clara Vance · 2024",
+                  "story-album-hero",
+                )}
+                alt=""
+              />
+            </div>
+          }
+          title="Tape Loops for Late Trains"
+          subtitle={<p className="bf-entity-people">Clara Vance</p>}
+          meta={
+            <ul className="bf-detail-meta bf-album-meta" aria-label="About this item">
+              <li className="bf-entity-kind">Album</li>
+              <li>2024</li>
+              <li>5 tracks</li>
+              <li>18 min</li>
+            </ul>
+          }
+          actions={
+            <div className="bf-detail-controls">
+              <div className="bf-detail-actions">
+                <Button size="lg" className="bf-detail-play">
+                  <Play aria-hidden="true" />
+                  Play
+                </Button>
+                <Button variant="ghost" size="lg" className="bf-detail-secondary">
+                  <Shuffle aria-hidden="true" />
+                  Shuffle
+                </Button>
+              </div>
+            </div>
+          }
+        />
+        <ContainerTracks
+          tracks={visibleRows}
+          currentID="trk-2"
+          headerAction={
+            <div className="bf-entity-child-search">
+              <Input
+                type="search"
+                aria-label="Search Tape Loops for Late Trains"
+                placeholder="Search Tape Loops for Late Trains"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+          }
+        />
+      </div>
+    );
+  },
 };
 
 const MOCK_LETTERS: LibraryItemsLetter[] = [

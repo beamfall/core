@@ -101,17 +101,25 @@ import {
 } from "../lib/listeningLayout";
 import { mediaPath } from "../lib/mediaAddress";
 import { seeAllTargetFor } from "../lib/seeall";
-import { audioQueue, containerTrackRows, isAudioListing, playState } from "../lib/trackList";
-import { fieldDisplayValue, formatScore } from "../lib/viewerFields";
+import {
+  audioQueue,
+  containerTrackRows,
+  formatDuration,
+  isAudioListing,
+  playState,
+} from "../lib/trackList";
+import { fieldDisplayValue, formatScore, runtimeParts } from "../lib/viewerFields";
 import {
   listsPlaysAlone,
   navTitleState,
+  newStartID,
   type PlayerNavState,
   playQueueOf,
   queueWindow,
   rememberFullCatalogQueue,
 } from "../lib/watchQueue";
 import { nextUnskippedIndex, useAlwaysSkipTracks } from "../player/alwaysSkip";
+import { usePlayerHost } from "../player/PlayerHost";
 import { preloadPlayer } from "../player/preload";
 import "./media-detail.css";
 import "./entity-detail.css";
@@ -160,6 +168,7 @@ export function EntityPage() {
   const displayLocale = useDisplayLocale();
   const t = useT();
   const navigate = useNavigate();
+  const host = usePlayerHost();
   const [entity, setEntity] = useState<EntityInfo | null>(
     () => readViewerCache<EntityInfo>(identity, entityCacheKey(entityId)) ?? null,
   );
@@ -243,15 +252,14 @@ export function EntityPage() {
   // Media whose plugin declares it plays alone is started on its own too (CORE-3147).
   const relationOrdered =
     probe.sequenced || probe.roles !== null || listsPlaysAlone(fallback ?? NO_ITEMS);
-  const trackOrder = useMemo(
+  const albumTracks = useMemo(
     () =>
       relationOrdered
         ? null
-        : (containerTrackRows(entity, listedItems ?? NO_ITEMS, listing.rows)?.map(
-            (track) => track.item,
-          ) ?? null),
+        : (containerTrackRows(entity, listedItems ?? NO_ITEMS, listing.rows) ?? null),
     [entity, listedItems, listing.rows, relationOrdered],
   );
+  const trackOrder = useMemo(() => albumTracks?.map((track) => track.item) ?? null, [albumTracks]);
   // Until an audio container's order is known, offer no Play action that could
   // start the wrong track.
   const orderPending =
@@ -313,6 +321,34 @@ export function EntityPage() {
     count: unwatched,
   });
   const isPersonHeader = entity?.archetype === "person";
+  const isAlbumHero = Boolean(
+    entity?.archetype === "container" && isAudio && !entity?.subscriptionID && !relationOrdered,
+  );
+  const albumDateField = isAlbumHero ? facts.date?.name : undefined;
+  const visibleFields = albumDateField
+    ? fields.filter((field) => field.name !== albumDateField)
+    : fields;
+  const albumYear =
+    facts.year ??
+    (facts.date ? Number(facts.date.value.trim().slice(0, 4)) || undefined : undefined);
+  const albumTrackCount = albumTracks?.length ?? 0;
+  const albumDurationSeconds =
+    albumTracks?.reduce(
+      (sum, track) =>
+        sum + (track.durationSeconds && track.durationSeconds > 0 ? track.durationSeconds : 0),
+      0,
+    ) ?? 0;
+  const albumDurationText =
+    albumDurationSeconds >= 60
+      ? (() => {
+          const { hours, minutes } = runtimeParts(albumDurationSeconds);
+          return hours > 0
+            ? t("mediaDetailRuntimeHours", { hours, minutes })
+            : t("mediaDetailRuntimeMinutes", { minutes });
+        })()
+      : albumDurationSeconds > 0
+        ? formatDuration(albumDurationSeconds)
+        : "";
   const compactHeader =
     !!entity &&
     !isPersonHeader &&
@@ -321,6 +357,36 @@ export function EntityPage() {
       (!summary &&
         (/^(genre|studio|tag|collection)$/i.test(entity.kind) ||
           (!!entity.archetype && fields.length === 0))));
+  const albumMetaItems = isAlbumHero
+    ? [
+        ...(kindLabel ? [{ key: "kind", text: kindLabel, className: "bf-entity-kind" }] : []),
+        ...(albumYear ? [{ key: "year", text: String(albumYear) }] : []),
+        ...(albumTrackCount > 0
+          ? [{ key: "tracks", text: t("playlistTrackCount", { count: albumTrackCount }) }]
+          : []),
+        ...(albumDurationText ? [{ key: "duration", text: albumDurationText }] : []),
+        ...(facts.rating
+          ? [{ key: "rating", text: facts.rating, variant: "rating" as const }]
+          : []),
+        ...(facts.score
+          ? [
+              {
+                key: "score",
+                text: `\u2605 ${formatScore(facts.score.value, displayLocale)}`,
+                variant: "score" as const,
+                spoken: t("mediaDetailScoreLabel", {
+                  label: displayString(facts.score.label, displayLocale) || t("mediaDetailScore"),
+                  score: formatScore(facts.score.value, displayLocale),
+                  votes: facts.score.votes,
+                }),
+              },
+            ]
+          : []),
+      ].filter((item) => item.text !== "")
+    : [];
+  const albumCategories = isAlbumHero
+    ? facts.categories.filter((group) => group.shown.length > 0)
+    : [];
   const factItems = [
     ...(compactHeader || isPersonHeader
       ? []
@@ -476,7 +542,17 @@ export function EntityPage() {
         id: feedLatestEntry.mediaID,
         title: feedLatestEntry.title || t("feedsUntitled"),
       };
-      navigate(mediaPath("watch", target.id), { state: playState(identity, queue, target) });
+      const state = playState(identity, queue, target);
+      if (host?.playDocked) {
+        host.playDocked({
+          mediaId: target.id,
+          state: { ...state, startID: newStartID() },
+          search: "",
+          titleSelectionEpoch: Date.now(),
+        });
+        return;
+      }
+      navigate(mediaPath("watch", target.id), { state });
       return;
     }
     playNext();
@@ -671,6 +747,19 @@ export function EntityPage() {
       if (!relationOrdered) state.explicitQueue = true;
       if (catalogKey) state.catalogKey = catalogKey;
     }
+    if ((isAudio || nextUp.item.mediaClass === "audio") && host?.playDocked) {
+      host.playDocked({
+        mediaId: target.id,
+        state: {
+          ...state,
+          startID: newStartID(),
+          ...(skippedIDs.has(target.id) ? { allowSkipped: true } : {}),
+        },
+        search: "",
+        titleSelectionEpoch: Date.now(),
+      });
+      return;
+    }
     navigate(mediaPath("watch", target.id), { state });
   }
 
@@ -680,9 +769,20 @@ export function EntityPage() {
     const order = shuffled(listeningTracks);
     const firstIdx = nextUnskippedIndex(order, 0, 1, skippedIDs);
     const first = firstIdx >= 0 ? order[firstIdx]! : order[0]!;
-    navigate(mediaPath("watch", first.id), {
-      state: playState(identity, audioQueue(order), first),
-    });
+    const state: PlayerNavState = {
+      ...playState(identity, audioQueue(order), first),
+      ...(skippedIDs.has(first.id) ? { allowSkipped: true } : {}),
+    };
+    if (host?.playDocked) {
+      host.playDocked({
+        mediaId: first.id,
+        state: { ...state, startID: newStartID() },
+        search: "",
+        titleSelectionEpoch: Date.now(),
+      });
+      return;
+    }
+    navigate(mediaPath("watch", first.id), { state });
   }
 
   // The same way back the media detail page offers (CORE-2322).
@@ -834,20 +934,22 @@ export function EntityPage() {
               )}
               {/* Radio plays on from this Entity with related music (CORE-2772). */}
               {isAudio && entity && <StartRadioButton entityID={entity.id} />}
-              <p className="bf-entity-next">
-                {!compactHeader && !isPersonHeader && (
-                  <span className="bf-entity-ondeck">
-                    {t(isAudio ? "entityDetailUpNext" : "entityDetailOnDeck")}
+              {!(isAlbumHero && !nextUp.resume && nextUp.item.id === ordered?.[0]?.id) && (
+                <p className="bf-entity-next">
+                  {!compactHeader && !isPersonHeader && (
+                    <span className="bf-entity-ondeck">
+                      {t(isAudio ? "entityDetailUpNext" : "entityDetailOnDeck")}
+                    </span>
+                  )}
+                  <span>
+                    {isAudio
+                      ? nextUpName(nextUp.item, displayLocale)
+                      : t("entityDetailNextUp", {
+                          title: nextUpName(nextUp.item, displayLocale),
+                        })}
                   </span>
-                )}
-                <span>
-                  {isAudio
-                    ? nextUpName(nextUp.item, displayLocale)
-                    : t("entityDetailNextUp", {
-                        title: nextUpName(nextUp.item, displayLocale),
-                      })}
-                </span>
-              </p>
+                </p>
+              )}
             </div>
           )}
       {entity && (
@@ -867,6 +969,19 @@ export function EntityPage() {
   const showInitialSkeleton = useDelayedLoading(loading && !entity && !previewTitle);
   const showMetaSkeleton = useDelayedLoading(loading && !entity);
   const childrenPending = searchPending || fallbackRefreshing;
+  const albumWash =
+    isAlbumHero && cachedSectionItem?.artwork?.dominantColor
+      ? ({ "--bf-album-wash": cachedSectionItem.artwork.dominantColor } as React.CSSProperties)
+      : undefined;
+  const tracksSearchNode =
+    isAlbumHero && entity?.archetype === "container" && fallback && fallback.length > 1 ? (
+      <EntityChildSearch
+        entityId={entityId}
+        title={entity.title}
+        onResults={handleSearchResults}
+        onPendingChange={setSearchPending}
+      />
+    ) : undefined;
 
   return (
     <AppShell actions={<ViewerActions />}>
@@ -895,7 +1010,9 @@ export function EntityPage() {
         </div>
       )}
       {!notFound && (entity || previewTitle) && (
-        <div className="bf-detail bf-entity-detail flex flex-col gap-8">
+        <div
+          className={`bf-detail bf-entity-detail flex flex-col ${isAlbumHero ? "gap-6" : "gap-8"}`}
+        >
           <DetailHeroLayout
             as="header"
             compact={compactHeader}
@@ -907,6 +1024,8 @@ export function EntityPage() {
             hasBackdrop={!compactHeader && Boolean(backdrop)}
             data-compact-header={compactHeader ? "true" : undefined}
             data-person-header={isPersonHeader ? "true" : undefined}
+            data-album-hero={isAlbumHero ? "true" : undefined}
+            style={albumWash}
             back={backButton}
             compactContent={
               compactHeader ? (
@@ -1024,7 +1143,65 @@ export function EntityPage() {
               ) : undefined
             }
             meta={
-              factItems.length > 0 || (!entity && showMetaSkeleton) ? (
+              isAlbumHero ? (
+                albumMetaItems.length > 0 ||
+                albumCategories.length > 0 ||
+                (!entity && showMetaSkeleton) ? (
+                  <>
+                    {albumMetaItems.length > 0 && (
+                      <ul
+                        className="bf-detail-meta bf-album-meta"
+                        aria-label={t("mediaDetailFacts")}
+                      >
+                        {albumMetaItems.map((item) => (
+                          <li
+                            key={item.key}
+                            className={"className" in item ? item.className : undefined}
+                            data-variant={"variant" in item ? item.variant : undefined}
+                          >
+                            {"spoken" in item ? (
+                              <>
+                                <span aria-hidden="true">{item.text}</span>
+                                <span className="sr-only">{item.spoken}</span>
+                              </>
+                            ) : (
+                              item.text
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {albumCategories.length > 0 && (
+                      <p className="bf-detail-categories">
+                        {albumCategories.map((group, groupIndex) => (
+                          <span key={group.kind}>
+                            {groupIndex > 0 && (
+                              <span className="bf-detail-sep" aria-hidden="true">
+                                {" · "}
+                              </span>
+                            )}
+                            {group.shown.map((credit, index) => (
+                              <span key={credit.entityID || credit.title}>
+                                {index > 0 && ", "}
+                                {credit.entityID ? (
+                                  <Link to={`/entity/${encodeURIComponent(credit.entityID)}`}>
+                                    {credit.title}
+                                  </Link>
+                                ) : (
+                                  credit.title
+                                )}
+                              </span>
+                            ))}
+                          </span>
+                        ))}
+                      </p>
+                    )}
+                    {!entity && showMetaSkeleton && (
+                      <Skeleton aria-hidden className="bf-shimmer h-10 w-80 max-w-full" />
+                    )}
+                  </>
+                ) : undefined
+              ) : factItems.length > 0 || (!entity && showMetaSkeleton) ? (
                 <>
                   {factItems.length > 0 && (
                     <ul className="bf-detail-facts" aria-label={t("mediaDetailFacts")}>
@@ -1055,12 +1232,12 @@ export function EntityPage() {
               ) : undefined
             }
             body={
-              summary || fields.length > 0 ? (
+              summary || visibleFields.length > 0 ? (
                 <>
                   {summary && <DetailOverview text={summary} id="bf-entity-overview" />}
-                  {fields.length > 0 && (
+                  {visibleFields.length > 0 && (
                     <dl className="bf-metadata">
-                      {fields.map((field, i) => (
+                      {visibleFields.map((field, i) => (
                         <div key={`${field.name}-${i}`} className="contents">
                           <dt>{displayString(field.label, displayLocale)}</dt>
                           <dd>{fieldDisplayValue(field, displayLocale)}</dd>
@@ -1152,7 +1329,7 @@ export function EntityPage() {
                     {itemCount(childCount)}
                   </h2>
                 )}
-                {entity?.archetype === "container" && fallback.length > 1 && (
+                {!isAlbumHero && entity?.archetype === "container" && fallback.length > 1 && (
                   <EntityChildSearch
                     entityId={entityId}
                     title={entity.title}
@@ -1196,6 +1373,8 @@ export function EntityPage() {
                       label={t("entityDetailChildrenLabel", {
                         title: entity?.title ?? previewTitle,
                       })}
+                      tracksSearch={tracksSearchNode}
+                      tracksSearchActive={searchResults !== null}
                     />
                   )}
                 </div>

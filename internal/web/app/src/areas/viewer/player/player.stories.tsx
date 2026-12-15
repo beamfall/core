@@ -10,6 +10,7 @@ import type { PlayQueueItem } from "../lib/watchQueue";
 import { AudioStage } from "./AudioStage";
 import { AudioSyncPanel } from "./AudioSyncPanel";
 import { ChapterList } from "./ChapterList";
+import { MiniPlayer } from "./MiniPlayer";
 import { NextInSequenceCard } from "./NextInSequenceCard";
 import { NowPlayingDetails } from "./NowPlayingDetails";
 import { PlayerCustomizerPanel } from "./PlayerCustomizerPanel";
@@ -489,6 +490,33 @@ export const ChapterAndSyncControls: Story = {
             skipForward={30}
           />
         </div>
+      </div>
+    );
+  },
+};
+
+export const DockedMiniPlayer: Story = {
+  render: () => {
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    return (
+      <div className="relative min-h-[160px] rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-4">
+        <video ref={videoRef} className="hidden" />
+        <p className="text-sm text-[var(--text-secondary)]">
+          Docked bottom audio bar with seamless 1-click maximize to the full player.
+        </p>
+        <MiniPlayer
+          videoRef={videoRef}
+          title="Platform Nine at Dusk"
+          credits={AUDIO_CREDITS}
+          artworkURL={AUDIO_ART_TRAINS}
+          mediaID="q-trk-2"
+          songScale={1}
+          durationSeconds={242}
+          nextTitle="Signal Box 14"
+          onNext={() => {}}
+          onOpen={() => {}}
+          onStop={() => {}}
+        />
       </div>
     );
   },

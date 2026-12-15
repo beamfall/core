@@ -11,6 +11,7 @@ import {
 import {
   dispatchAddToQueueToActivePlayer,
   dispatchPlayNextToActivePlayer,
+  newStartID,
   type PlayQueueItem,
 } from "../lib/watchQueue";
 import { LazyHostedPlayer } from "./LazyPlayerPage";
@@ -36,6 +37,8 @@ export interface WatchEntry {
 export interface PlayerHostControls {
   /** The watch route shows this entry in the full player. */
   attach: (entry: WatchEntry) => void;
+  /** Starts or updates audio playback directly in the docked mini player. */
+  playDocked?: (entry: WatchEntry) => void;
   /** The watch route closed: audio docks in the mini player, anything else stops. */
   detach: () => void;
   /** Ends playback (a pre-play queue starting, the mini player's Stop, a terminal block). */
@@ -75,6 +78,18 @@ export function PlayerHost({ children }: { children: ReactNode }) {
     setEntry(next);
     setAttached(true);
   }, []);
+  const playDocked = useCallback((next: WatchEntry) => {
+    const raw =
+      next.state && typeof next.state === "object" ? (next.state as Record<string, unknown>) : {};
+    const resolved =
+      typeof raw.startID === "string" && raw.startID
+        ? next
+        : { ...next, state: { ...raw, startID: newStartID() } };
+    audioRef.current = true;
+    entryRef.current = resolved;
+    setEntry(resolved);
+    setAttached(false);
+  }, []);
   const stop = useCallback(() => {
     audioRef.current = false;
     entryRef.current = null;
@@ -101,8 +116,8 @@ export function PlayerHost({ children }: { children: ReactNode }) {
   }, []);
 
   const controls = useMemo(
-    () => ({ attach, detach, stop, playNext, addToQueue }),
-    [attach, detach, stop, playNext, addToQueue],
+    () => ({ attach, playDocked, detach, stop, playNext, addToQueue }),
+    [attach, playDocked, detach, stop, playNext, addToQueue],
   );
   const docked = !!entry && !attached;
 

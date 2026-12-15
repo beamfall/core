@@ -2091,4 +2091,32 @@ describe("MediaDetailPage", () => {
       );
     });
   });
+
+  it("plays audio media docked via host.playDocked while keeping video full-screen on /watch", async () => {
+    const playDocked = vi.fn();
+    vi.mocked(usePlayerHost).mockReturnValue({
+      attach: vi.fn(),
+      playDocked,
+      detach: vi.fn(),
+      stop: vi.fn(),
+    });
+    vi.mocked(fetchMedia).mockResolvedValue({ ...media, id: "m1", mediaClass: "audio" });
+    const first = renderAt(["/media/m1"]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Play Server title" }));
+    expect(playDocked).toHaveBeenCalledTimes(1);
+    expect(playDocked.mock.calls[0]?.[0]).toMatchObject({
+      mediaId: "m1",
+      search: "",
+      state: expect.objectContaining({ title: "Server title" }),
+    });
+    expect(screen.queryByTestId("path")).toBeNull();
+    first.unmount();
+
+    vi.mocked(fetchMedia).mockResolvedValue({ ...media, id: "m2", mediaClass: "video" });
+    renderAt(["/media/m2"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Play Server title" }));
+    expect(playDocked).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("path")).toHaveTextContent("/watch/m2");
+  });
 });

@@ -404,6 +404,18 @@ function FeaturePlayer({
   useLayoutEffect(() => {
     if (serverQueueRun) convertedProfileRef.current = null;
   }, [serverQueueRun]);
+  const dockedStartID = !serverQueueRun
+    ? readPlayerNavState(entry.state, identity).startID
+    : undefined;
+  const prevDockedStartIDRef = useRef(dockedStartID);
+  useLayoutEffect(() => {
+    if (prevDockedStartIDRef.current !== dockedStartID) {
+      prevDockedStartIDRef.current = dockedStartID;
+      if (!serverQueueRun && dockedStartID) {
+        convertedProfileRef.current = null;
+      }
+    }
+  }, [serverQueueRun, dockedStartID]);
   useLayoutEffect(() => {
     convertedProfileRef.current = null;
     convertedDuringPlayRef.current = null;
