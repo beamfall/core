@@ -1,0 +1,179 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import beamfallLogo from "@/assets/beamfall-logo.png";
+import { CinemaBackdrop } from "./CinemaBackdrop";
+import { MetadataAttributionText } from "./MetadataAttributionText";
+import { AVATAR_PICTURES, AVATAR_TONES, avatarToken } from "./profile/avatar";
+import { type AvatarSize, ProfileAvatar } from "./profile/ProfileAvatar";
+import { QrCode } from "./QrCode";
+
+const meta: Meta = {
+  title: "Domain/Shared Components",
+  tags: ["autodocs"],
+};
+
+export default meta;
+
+type Story = StoryObj;
+
+const AVATAR_SIZES: readonly AvatarSize[] = ["sm", "md", "lg", "xl"];
+
+const TONE_NAMES = ["Amber", "Aqua", "Green", "Blue", "Violet", "Red", "Teal", "Silver"] as const;
+
+export const ProfileAvatars: Story = {
+  render: () => (
+    <div className="space-y-8">
+      <section className="space-y-3">
+        <h2 className="m-0 text-sm font-medium text-[var(--text-muted)]">
+          Sizes (sm, md, lg, xl) &amp; Picture Fallback
+        </h2>
+        <div className="flex flex-wrap items-end gap-6">
+          {AVATAR_SIZES.map((size) => (
+            <div key={size} className="flex flex-col items-center gap-2">
+              <ProfileAvatar
+                profile={{ id: `profile-${size}`, name: "Maya Lin" }}
+                choice={{ picture: "film", tone: 0 }}
+                size={size}
+              />
+              <span className="text-dense text-[var(--text-muted)]">{size}</span>
+            </div>
+          ))}
+          <div className="flex flex-col items-center gap-2">
+            <ProfileAvatar
+              profile={{ id: "profile-photo", name: "Maya Lin", pictureURL: beamfallLogo }}
+              choice={{ picture: "star", tone: 3 }}
+              size="xl"
+            />
+            <span className="text-dense text-[var(--text-muted)]">uploaded picture</span>
+          </div>
+          <div className="flex flex-col items-center gap-2">
+            <ProfileAvatar
+              profile={{ id: "profile-initial", name: "Soren Vega" }}
+              choice={{ picture: null, tone: 4 }}
+              size="xl"
+            />
+            <span className="text-dense text-[var(--text-muted)]">initial</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="m-0 text-sm font-medium text-[var(--text-muted)]">All 8 Profile Tones</h2>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 md:grid-cols-8">
+          {AVATAR_TONES.map((_tone, index) => {
+            const pic = AVATAR_PICTURES[index % AVATAR_PICTURES.length];
+            return (
+              <div
+                key={TONE_NAMES[index]}
+                className="flex flex-col items-center gap-2 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+              >
+                <ProfileAvatar
+                  profile={{
+                    id: `tone-${index}`,
+                    name: TONE_NAMES[index],
+                    avatar: avatarToken({ picture: pic.id, tone: index }),
+                  }}
+                  size="lg"
+                />
+                <span className="text-dense text-[var(--text-secondary)]">{TONE_NAMES[index]}</span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  ),
+};
+
+export const CinemaBackdrops: Story = {
+  render: () => (
+    <div
+      data-register="cinema"
+      className="relative isolate overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-10"
+    >
+      <CinemaBackdrop />
+      <div className="mx-auto flex max-w-xl flex-col items-center gap-3 text-center">
+        <span className="text-dense uppercase tracking-wider text-[var(--text-muted)]">
+          Cinema Register Glow
+        </span>
+        <h2 className="m-0 text-2xl font-semibold text-[var(--text-primary)]">
+          Projector Ambient Backdrop
+        </h2>
+        <p className="m-0 text-sm text-[var(--text-secondary)]">
+          Static radial accent glow cast from the top edge of an isolated cinema container.
+        </p>
+      </div>
+    </div>
+  ),
+};
+
+export const QrCodes: Story = {
+  render: () => (
+    <div className="flex flex-wrap gap-6">
+      <div className="flex items-center gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <QrCode
+          value="https://beamfall.example/pair?code=BF72-K904"
+          label="Device activation QR code for BF72-K904"
+          className="size-28 shrink-0 rounded-[var(--radius-sm)]"
+        />
+        <div className="space-y-1">
+          <h2 className="m-0 text-base font-medium text-[var(--text-primary)]">
+            Living Room TV Pairing
+          </h2>
+          <p className="m-0 text-dense text-[var(--text-muted)]">
+            https://beamfall.example/pair?code=BF72-K904
+          </p>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <QrCode
+          value="https://beamfall.example/remote/studio-a"
+          label="Remote control session QR code"
+          className="size-28 shrink-0 rounded-[var(--radius-sm)]"
+        />
+        <div className="space-y-1">
+          <h2 className="m-0 text-base font-medium text-[var(--text-primary)]">
+            Handheld Remote Link
+          </h2>
+          <p className="m-0 text-dense text-[var(--text-muted)]">
+            https://beamfall.example/remote/studio-a
+          </p>
+        </div>
+      </div>
+    </div>
+  ),
+};
+
+export const MetadataAttribution: Story = {
+  render: () => (
+    <div className="flex max-w-xl flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+      <div className="space-y-1">
+        <span className="block text-dense text-[var(--text-muted)]">
+          Verified HTTPS Provider Link
+        </span>
+        <MetadataAttributionText
+          className="text-sm font-medium text-[var(--accent)] underline-offset-4 hover:underline"
+          attribution={{
+            providerName: { en: "TMDB" },
+            text: { en: "Metadata & artwork provided by The Movie Database" },
+            url: "https://www.themoviedb.org/movie/603",
+          }}
+        />
+      </div>
+
+      <div className="space-y-1">
+        <span className="block text-dense text-[var(--text-muted)]">
+          Non-HTTPS URL (Degrades to Plain Text)
+        </span>
+        <MetadataAttributionText
+          className="text-sm text-[var(--text-secondary)]"
+          attribution={{
+            providerName: { en: "Local NFO" },
+            text: { en: "Sidecar metadata imported from local archive" },
+            url: "http://untrusted.local/nfo",
+          }}
+        />
+      </div>
+    </div>
+  ),
+};

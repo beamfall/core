@@ -4,6 +4,13 @@ import "../src/styles/tokens-preset.css";
 import "../src/styles/theme.css";
 import "../src/styles/global.css";
 import "../src/components/chrome/chrome.css";
+import "../src/components/beamfall/workbench/workbench.css";
+import "../src/components/beamfall/profile/profile.css";
+import "../src/areas/viewer/pages/media-detail.css";
+import "../src/areas/viewer/pages/entity-detail.css";
+import "../src/areas/viewer/pages/collection-grid.css";
+import "../src/areas/viewer/player/player-deferred.css";
+import "../src/areas/viewer/player/mini-player.css";
 
 import type { Preview } from "@storybook/react-vite";
 import { type ReactNode, useEffect } from "react";

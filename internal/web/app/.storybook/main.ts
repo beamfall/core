@@ -22,11 +22,7 @@ function flattenPlugins(plugins: unknown[]): unknown[] {
 const config: StorybookConfig = {
   framework: "@storybook/react-vite",
   addons: ["@storybook/addon-docs"],
-  stories: [
-    "../src/components/**/*.mdx",
-    "../src/components/**/*.stories.@(ts|tsx)",
-    "../src/areas/viewer/components/**/*.stories.@(ts|tsx)",
-  ],
+  stories: ["../src/components/**/*.mdx", "../src/**/*.stories.@(ts|tsx)"],
   async viteFinal(viteConfig, { configType }) {
     const filteredPlugins = flattenPlugins(viteConfig.plugins ?? []).filter((plugin) => {
       if (typeof plugin === "object" && plugin !== null && "name" in plugin) {

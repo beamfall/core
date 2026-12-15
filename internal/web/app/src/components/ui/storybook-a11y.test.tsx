@@ -6,7 +6,10 @@ import { act, cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as browseStories from "@/areas/viewer/components/browse.stories";
 import * as viewerElementStories from "@/areas/viewer/components/viewer-elements.stories";
+import * as playerStories from "@/areas/viewer/player/player.stories";
+import * as domainStories from "@/components/beamfall/domain.stories";
 import * as surfaceStories from "@/components/beamfall/surface/surface.stories";
 import * as workbenchStories from "@/components/beamfall/workbench/workbench.stories";
 import * as chromeStories from "@/components/chrome/chrome.stories";
@@ -41,7 +44,10 @@ const composedPortalStories = Object.entries(composeStories(platformGalleryStori
 const composedSurfaceStories = Object.entries(composeStories(surfaceStories));
 const composedWorkbenchStories = Object.entries(composeStories(workbenchStories));
 const composedChromeStories = Object.entries(composeStories(chromeStories));
+const composedDomainStories = Object.entries(composeStories(domainStories));
 const composedViewerElementStories = Object.entries(composeStories(viewerElementStories));
+const composedBrowseStories = Object.entries(composeStories(browseStories));
+const composedPlayerStories = Object.entries(composeStories(playerStories));
 
 async function assertStoryAccessible(Story: () => ReactNode, silenceConsoleError = false) {
   if (silenceConsoleError) {
@@ -111,8 +117,35 @@ describe("Storybook accessibility (axe-core)", () => {
     );
   });
 
+  describe("Tier 3 / Domain (domain.stories.tsx)", () => {
+    it.each(composedDomainStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+
   describe("Tier 4 / Viewer Elements (viewer-elements.stories.tsx)", () => {
     it.each(composedViewerElementStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+
+  describe("Tier 4 / Browse & Discovery (browse.stories.tsx)", () => {
+    it.each(composedBrowseStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+
+  describe("Tier 4 / Player & Audio (player.stories.tsx)", () => {
+    it.each(composedPlayerStories)(
       "%s passes axe-core and tabindex checks",
       async (_name, Story) => {
         await assertStoryAccessible(Story);
