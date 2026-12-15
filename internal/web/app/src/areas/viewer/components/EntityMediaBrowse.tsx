@@ -3,9 +3,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSourceItems } from "@/lib/graphql";
 import type { MediaRow } from "@/lib/graphql/browse";
 import type { EntityInfo, SourceItem } from "@/lib/graphql/types";
-import { useT } from "@/lib/i18n";
+import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { useEngagementEpoch } from "../actions/engagementSync";
+import { groupSections } from "../lib/containerPage";
 import { filmographyOrder } from "../lib/people";
 import { roleGroups } from "../lib/relationOrder";
 import {
@@ -252,6 +253,7 @@ function PersonListening({
   rows: Record<string, MediaRow>;
 }) {
   const t = useT();
+  const displayLocale = useDisplayLocale();
   const identity = useViewerIdentity();
   const epoch = useEngagementEpoch();
   const [ranking, setRanking] = useState<{ identity: string; items: SourceItem[] } | null>(null);
@@ -281,6 +283,11 @@ function PersonListening({
   const all = items.filter((item) => item.kind === "media");
   const allRows = all.length > top.length ? listedTrackRows(all, rows, owners) : null;
   const elsewhere = appearsOn(entity.relatedEntities, items, rows);
+  const showAppearsOnCount = (entity.relatedEntities ?? []).some(
+    (group) =>
+      group.archetype === "container" &&
+      groupSections(group, displayLocale).some((section) => section.count !== undefined),
+  );
   return (
     <>
       <section className="bf-section flex flex-col gap-3">
@@ -301,8 +308,9 @@ function PersonListening({
         <section className="bf-section flex flex-col gap-3">
           <h2 className="bf-section-title">
             <span>{t("personAppearsOn")}</span>
+            {showAppearsOnCount && <span className="bf-section-count">{elsewhere.length}</span>}
           </h2>
-          <ul className="bf-grid">
+          <ul className="bf-grid" aria-label={t("personAppearsOn")}>
             {elsewhere.map((item, index) => (
               <MediaItemCard
                 key={item.id}

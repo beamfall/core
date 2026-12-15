@@ -247,13 +247,96 @@ describe("person page split", () => {
     },
   };
 
-  it("lists containers credited on the person's Media but not related to it as appears-on", () => {
+  it("lists containers credited on the person's Media but not related to it as audio appears-on items", () => {
     expect(appearsOn(own, items, rows)).toEqual([
-      { id: "album-mix", kind: "entity", title: "Test Mix" },
+      { id: "album-mix", kind: "entity", title: "Test Mix", mediaClass: "audio" },
     ]);
     expect(appearsOn(undefined, items, rows).map((item) => item.id)).toEqual([
       "album-own",
       "album-mix",
+    ]);
+  });
+
+  it("preserves container artworkSlots and falls back to track artwork when container lacks art", () => {
+    const richItems: SourceItem[] = [
+      media("t1", "Track One", { artworkSlots: { poster: "/art/t1" } }),
+      media("t2", "Track Two", {
+        artwork: { poster: "/art/t2", dominantColor: "#112233" },
+        artworkSlots: { poster: "/art/t2-slot" },
+      }),
+      media("t3", "Track Three", { artworkSlots: { poster: "/art/t3" } }),
+    ];
+    const richRows: Record<string, MediaRow> = {
+      t1: {
+        id: "t1",
+        title: "Track One",
+        favorited: false,
+        credits: [
+          {
+            ...container("album-mix", "Test Mix"),
+            artworkSlots: { poster: "/art/mix" },
+          },
+        ],
+      },
+      t2: {
+        id: "t2",
+        title: "Track Two",
+        favorited: false,
+        credits: [{ ...container("album-comp", "Comp One"), artworkSlots: {} }],
+      },
+      t3: {
+        id: "t3",
+        title: "Track Three",
+        favorited: false,
+        credits: [container("album-mix", "Test Mix")],
+      },
+    };
+    expect(appearsOn(own, richItems, richRows)).toEqual([
+      {
+        id: "album-mix",
+        kind: "entity",
+        title: "Test Mix",
+        mediaClass: "audio",
+        artworkSlots: { poster: "/art/mix" },
+      },
+      {
+        id: "album-comp",
+        kind: "entity",
+        title: "Comp One",
+        mediaClass: "audio",
+        artwork: { poster: "/art/t2", dominantColor: "#112233" },
+        artworkSlots: { poster: "/art/t2-slot" },
+      },
+    ]);
+  });
+
+  it("enriches an artless earlier container credit from a later track's artwork", () => {
+    const richItems: SourceItem[] = [
+      media("t1", "Track One"),
+      media("t2", "Track Two", { artworkSlots: { poster: "/art/t2" } }),
+    ];
+    const richRows: Record<string, MediaRow> = {
+      t1: {
+        id: "t1",
+        title: "Track One",
+        favorited: false,
+        credits: [container("album-mix", "Test Mix")],
+      },
+      t2: {
+        id: "t2",
+        title: "Track Two",
+        favorited: false,
+        credits: [container("album-mix", "Test Mix")],
+      },
+    };
+    expect(appearsOn(own, richItems, richRows)).toEqual([
+      {
+        id: "album-mix",
+        kind: "entity",
+        title: "Test Mix",
+        mediaClass: "audio",
+        artworkSlots: { poster: "/art/t2" },
+      },
     ]);
   });
 
@@ -310,7 +393,11 @@ describe("rows built from the listing (CORE-2922)", () => {
         container: { id: "album-own", title: "Test Album" },
       }),
       audio("t2", "Track Two", ["Test Artist", "Guest Artist"], {
-        container: { id: "album-mix", title: "Test Mix" },
+        container: {
+          id: "album-mix",
+          title: "Test Mix",
+          artwork: { poster: "/art/mix", dominantColor: "#445566" },
+        },
       }),
     ];
     const listed = Object.fromEntries(items.map((item) => [item.id, listedRow(item) as MediaRow]));
@@ -320,7 +407,13 @@ describe("rows built from the listing (CORE-2922)", () => {
     expect(tracks.map((track) => track.artist)).toEqual([undefined, "Test Artist, Guest Artist"]);
     expect(tracks.every((track) => track.credits === undefined)).toBe(true);
     expect(appearsOn(own(), items, listed)).toEqual([
-      { id: "album-mix", kind: "entity", title: "Test Mix" },
+      {
+        id: "album-mix",
+        kind: "entity",
+        title: "Test Mix",
+        mediaClass: "audio",
+        artwork: { poster: "/art/mix", dominantColor: "#445566" },
+      },
     ]);
   });
 

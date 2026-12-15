@@ -5,6 +5,7 @@ import type {
   MediaCredit,
   RelatedEntityGroup,
   SourceItem,
+  SourceItemArtwork,
 } from "@/lib/graphql/types";
 import {
   applyStagedPlayNext,
@@ -122,7 +123,11 @@ export function listedRow(item: ClassedItem): MediaRow | null {
   const index = usablePosition(item.index);
   if (sequence !== undefined) row.sequence = sequence;
   if (index !== undefined) row.index = index;
-  if (item.container) row.container = { id: item.container.id, title: item.container.title };
+  if (item.container) {
+    row.container = item.container.artwork
+      ? { id: item.container.id, title: item.container.title, artwork: item.container.artwork }
+      : { id: item.container.id, title: item.container.title };
+  }
   return row;
 }
 
@@ -137,9 +142,22 @@ function personNames(row: MediaRow | undefined): string[] {
 }
 
 /** The containers a row is credited on: its "container" credits, else its listed container. */
-function containerCredits(row: MediaRow | undefined): { entityID: string; title: string }[] {
+function containerCredits(row: MediaRow | undefined): {
+  entityID: string;
+  title: string;
+  artworkSlots?: Record<string, string>;
+  artwork?: SourceItemArtwork;
+}[] {
   if (row?.credits) return row.credits.filter((credit) => credit.archetype === "container");
-  return row?.container ? [{ entityID: row.container.id, title: row.container.title }] : [];
+  return row?.container
+    ? [
+        {
+          entityID: row.container.id,
+          title: row.container.title,
+          ...(row.container.artwork ? { artwork: row.container.artwork } : {}),
+        },
+      ]
+    : [];
 }
 
 /** The container's own people by name: related "person" Entities, else those credited on every track. */
@@ -286,9 +304,31 @@ export function formatDuration(seconds: number | undefined): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
+function nonEmptyArtworkSlots(
+  slots: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!slots) return undefined;
+  const filled = Object.entries(slots).filter(([, url]) => Boolean(url));
+  return filled.length > 0 ? Object.fromEntries(filled) : undefined;
+}
+
+function pickArtwork(
+  source: { artwork?: SourceItemArtwork; artworkSlots?: Record<string, string> } | undefined,
+): Pick<SourceItem, "artwork" | "artworkSlots"> {
+  if (!source) return {};
+  const artwork = source.artwork?.poster ? source.artwork : undefined;
+  const artworkSlots = nonEmptyArtworkSlots(source.artworkSlots);
+  return {
+    ...(artwork ? { artwork } : {}),
+    ...(artworkSlots ? { artworkSlots } : {}),
+  };
+}
+
 /**
  * Containers credited on a person's Media that are not among its related
- * containers, in first-credit order, as entity items a card can open.
+ * containers, in first-credit order, as audio entity items a card can open.
+ * Preserves the container's artwork/artworkSlots when present, falling back to
+ * the credited track's artwork when the container has none.
  */
 export function appearsOn(
   groups: readonly RelatedEntityGroup[] | undefined,
@@ -296,18 +336,41 @@ export function appearsOn(
   rows: Readonly<Record<string, MediaRow>>,
 ): SourceItem[] {
   const own = new Set<string>();
+  const relatedByID = new Map<string, SourceItem>();
   for (const group of groups ?? []) {
-    if (group.archetype !== "container") continue;
-    for (const item of group.items) own.add(item.id);
+    for (const item of group.items) {
+      relatedByID.set(item.id, item);
+      if (group.archetype === "container") own.add(item.id);
+    }
   }
-  const seen = new Set<string>();
+  const byID = new Map<string, SourceItem>();
   const out: SourceItem[] = [];
   for (const item of items) {
     for (const credit of containerCredits(rows[item.id])) {
       if (own.has(credit.entityID)) continue;
-      if (seen.has(credit.entityID)) continue;
-      seen.add(credit.entityID);
-      out.push({ id: credit.entityID, kind: "entity", title: credit.title });
+      const containerArt = pickArtwork(credit);
+      const relatedArt =
+        containerArt.artwork || containerArt.artworkSlots
+          ? containerArt
+          : pickArtwork(relatedByID.get(credit.entityID));
+      const resolvedArt =
+        relatedArt.artwork || relatedArt.artworkSlots ? relatedArt : pickArtwork(item);
+      const existing = byID.get(credit.entityID);
+      if (existing) {
+        if (!existing.artwork && !existing.artworkSlots) {
+          Object.assign(existing, resolvedArt);
+        }
+        continue;
+      }
+      const entry: SourceItem = {
+        id: credit.entityID,
+        kind: "entity",
+        title: credit.title,
+        mediaClass: AUDIO_CLASS,
+        ...resolvedArt,
+      };
+      byID.set(credit.entityID, entry);
+      out.push(entry);
     }
   }
   return out;

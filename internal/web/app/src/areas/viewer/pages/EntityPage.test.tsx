@@ -2442,4 +2442,88 @@ describe("EntityPage two-pane master-detail browse", () => {
       "/entity/show-1",
     );
   });
+
+  it("renders Artist Appears On releases with square 1:1 album cards, audio glyph fallback, artwork inheritance, and section count", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({
+      id: "e1",
+      kind: "artist",
+      kindDisplayName: { en: "Artist" },
+      archetype: "person",
+      title: "Test Artist",
+      fields: [],
+      relatedEntities: [
+        {
+          kind: "album",
+          archetype: "container",
+          kindPluralDisplayName: { en: "Albums" },
+          items: [
+            {
+              id: "album-own",
+              kind: "entity",
+              title: "Own Album",
+              mediaClass: "audio",
+              artworkSlots: { poster: "/art/own-album" },
+            },
+          ],
+          sections: [{ value: "album", displayName: { en: "Albums" }, count: 1 }],
+        },
+      ],
+    } as EntityInfo);
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      {
+        id: "t1",
+        kind: "media",
+        title: "Own Track",
+        mediaClass: "audio",
+        byline: ["Test Artist"],
+        container: { id: "album-own", title: "Own Album" },
+      },
+      {
+        id: "t2",
+        kind: "media",
+        title: "Guest Track With Art",
+        mediaClass: "audio",
+        byline: ["Test Artist", "Other Artist"],
+        container: {
+          id: "album-comp",
+          title: "Compilation One",
+          artwork: { poster: "/art/comp-one" },
+        },
+      },
+      {
+        id: "t3",
+        kind: "media",
+        title: "Guest Track Fallback Art",
+        mediaClass: "audio",
+        byline: ["Test Artist"],
+        artworkSlots: { poster: "/art/track-three" },
+        container: { id: "album-fallback", title: "Fallback Release" },
+      },
+      {
+        id: "t4",
+        kind: "media",
+        title: "Guest Track Artless",
+        mediaClass: "audio",
+        byline: ["Test Artist"],
+        container: { id: "album-artless", title: "Artless Release" },
+      },
+    ]);
+
+    renderEntity();
+
+    expect(await screen.findByRole("heading", { name: "Albums 1" })).toBeInTheDocument();
+    const appearsHeading = await screen.findByRole("heading", { name: "Appears on 3" });
+    expect(appearsHeading.querySelector(".bf-section-count")).toHaveTextContent("3");
+    const appearsGrid = screen.getByRole("list", { name: "Appears on" });
+    const cards = within(appearsGrid).getAllByRole("listitem");
+    expect(cards).toHaveLength(3);
+    for (const card of cards) {
+      expect(card.querySelector(".bf-poster.bf-poster-square")).not.toBeNull();
+    }
+    expect(cards[0].querySelector("img")).toHaveAttribute("src", "/art/comp-one?bucket=w320");
+    expect(cards[1].querySelector("img")).toHaveAttribute("src", "/art/track-three?bucket=w320");
+    expect(cards[2].querySelector("img")).toBeNull();
+    expect(cards[2].querySelector('[data-glyph="audio"]')).not.toBeNull();
+    expect(cards[2].querySelector('[data-glyph="film"]')).toBeNull();
+  });
 });
