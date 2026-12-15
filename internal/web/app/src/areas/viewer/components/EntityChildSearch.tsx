@@ -80,7 +80,7 @@ export function EntityChildSearch({
         onChange={(event) => setTerm(event.target.value)}
       />
       {none && (
-        <p role="status" className="mydata-empty">
+        <p role="status" className="m-0 py-1 text-sm text-[var(--text-muted)]">
           {t("entityChildSearchNone", { query: none })}
         </p>
       )}

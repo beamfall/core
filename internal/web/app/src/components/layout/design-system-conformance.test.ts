@@ -63,65 +63,13 @@ const LEGACY_CROSS_AREA_IMPORTS = [
   "areas/viewer/pages/ProfilePickerPage.tsx",
 ] as const;
 
-const LEGACY_AD_HOC_VIEWER_PAGE_WRAPPERS = [
-  "areas/viewer/pages/ProfilePickerPage.tsx",
-  "areas/viewer/pages/ThemeStudioPage.tsx",
-] as const;
+const LEGACY_AD_HOC_VIEWER_PAGE_WRAPPERS = [] as const;
 
-const LEGACY_MYDATA_BORROWERS = [
-  "areas/viewer/components/CollectionShareSheet.tsx",
-  "areas/viewer/components/EntityChildSearch.tsx",
-  "areas/viewer/pages/CollectionListPage.tsx",
-  "areas/viewer/pages/PlayOnDisplayPage.tsx",
-  "areas/viewer/pages/RemotePage.tsx",
-] as const;
+const LEGACY_MYDATA_BORROWERS = [] as const;
 
-const LEGACY_RAW_SELECTS = [
-  "areas/console/sections/Config.tsx",
-  "areas/console/sections/JellyfinCompat.tsx",
-  "areas/console/sections/LibrarySetupFields.tsx",
-  "areas/console/sections/Plugins.tsx",
-  "areas/manage/pages/ProfileSettings.tsx",
-  "areas/slideshow/SlideshowPage.tsx",
-  "areas/viewer/components/HomeEditor.tsx",
-  "areas/viewer/components/HomeFocusEditor.tsx",
-  "areas/viewer/components/HomeFocusSwitcher.tsx",
-  "areas/viewer/components/HomeRuleBuilder.tsx",
-  "areas/viewer/components/HomeShelfInspector.tsx",
-  "areas/viewer/components/SmartPlaylistEditor.tsx",
-  "areas/viewer/components/StartRadio.tsx",
-  "areas/viewer/components/feeds/FeedCatalogue.tsx",
-  "areas/viewer/components/feeds/FeedList.tsx",
-  "areas/viewer/components/feeds/FeedRouteSelect.tsx",
-] as const;
+const LEGACY_RAW_SELECTS = [] as const;
 
-const LEGACY_AD_HOC_ALERT_PARAGRAPHS = [
-  "areas/console/AdminGate.tsx",
-  "areas/console/sections/DevicePlayerBinding.tsx",
-  "areas/console/sections/ItemReports.tsx",
-  "areas/console/sections/PlayerProfiles.tsx",
-  "areas/console/sections/Plugins.tsx",
-  "areas/console/sections/Profiles.tsx",
-  "areas/console/sections/ProfilesAccess.tsx",
-  "areas/console/sections/RemoteAccess.tsx",
-  "areas/enroll/AuthShell.tsx",
-  "areas/manage/pages/RenamePage.tsx",
-  "areas/setup/FolderPicker.tsx",
-  "areas/setup/SetupWizard.tsx",
-  "areas/viewer/components/AddToCollectionDialog.tsx",
-  "areas/viewer/components/AddToPlaylistDialog.tsx",
-  "areas/viewer/components/CollectionShareSheet.tsx",
-  "areas/viewer/components/PluginSurfaceRenderer.tsx",
-  "areas/viewer/components/ReportItemProblemDialog.tsx",
-  "areas/viewer/components/RevealControls.tsx",
-  "areas/viewer/components/SmartPlaylistEditor.tsx",
-  "areas/viewer/components/SubtitleSearchDialog.tsx",
-  "areas/viewer/components/feeds/FeedDiscover.tsx",
-  "areas/viewer/components/feeds/FeedFollowPanel.tsx",
-  "areas/viewer/pages/SmartPlaylistPage.tsx",
-  "areas/viewer/player/WatchPartyPanel.tsx",
-  "components/beamfall/profile/ProfilePhotoEditor.tsx",
-] as const;
+const LEGACY_AD_HOC_ALERT_PARAGRAPHS = [] as const;
 
 const LEGACY_AREA_CSS_FILES = [
   "areas/console/AdminSessionBadge.css",

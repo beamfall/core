@@ -16,6 +16,7 @@ import {
   StatusChip,
 } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
+import { PageContainer } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
@@ -234,7 +235,7 @@ export function ThemeStudioPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto flex max-w-6xl flex-col gap-4">
+      <PageContainer width="wide" className="max-w-6xl gap-4">
         <Link
           to="/settings"
           className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -320,7 +321,7 @@ export function ThemeStudioPage() {
             themes && <p className="text-sm text-muted-foreground">{t("themeStudioListEmpty")}</p>
           )}
         </div>
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }

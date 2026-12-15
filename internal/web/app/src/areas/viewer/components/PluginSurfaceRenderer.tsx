@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
+import { InlineAlert } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -272,11 +273,7 @@ export function PluginSurfaceRenderer({
         </p>
       )}
       {loading && <p className="text-xs text-[var(--text-secondary)]">{t("loading")}</p>}
-      {loadFailed && (
-        <p role="alert" className="text-xs text-[var(--state-danger)]">
-          {t("pluginSurfaceLoadFailed")}
-        </p>
-      )}
+      {loadFailed && <InlineAlert tone="danger">{t("pluginSurfaceLoadFailed")}</InlineAlert>}
 
       {!loading && !loadFailed && data && data.items.length === 0 && (
         <p className="text-sm text-[var(--text-secondary)]">

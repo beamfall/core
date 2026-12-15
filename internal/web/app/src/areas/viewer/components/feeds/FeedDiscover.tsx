@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useId, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   type FeedCategory,
@@ -148,9 +149,7 @@ export function FeedDiscover({
                   </p>
                 )}
                 {category.kind === "failed" && (
-                  <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-                    {t("feedsCategoryFailed")}
-                  </p>
+                  <InlineAlert tone="danger">{t("feedsCategoryFailed")}</InlineAlert>
                 )}
                 {category.kind === "results" && category.results.length === 0 && (
                   <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsCategoryEmpty")}</p>

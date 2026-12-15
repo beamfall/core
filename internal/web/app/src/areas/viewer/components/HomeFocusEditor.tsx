@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { TimeOfDaySelect } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/select";
 import { displayString } from "@/lib/display";
 import { fetchHomeFocus, saveHomeFocus } from "@/lib/graphql/homeFocus";
 import type {
@@ -13,8 +14,6 @@ import type {
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
-
-const selectClass = "h-9 rounded-md border border-border bg-background px-2 text-sm";
 
 type DraftWindow = HomeFocusWindow & { key: string };
 type Draft = Omit<HomeFocusSettings, "windows"> & { windows: DraftWindow[] };
@@ -207,8 +206,8 @@ function FocusEditorForm() {
           <>
             <label className="flex flex-wrap items-center gap-2">
               {t("homeFocusEditMode")}
-              <select
-                className={selectClass}
+              <NativeSelect
+                size="default"
                 value={selected.id}
                 onChange={(event) => setSelectedID(event.currentTarget.value)}
               >
@@ -217,7 +216,7 @@ function FocusEditorForm() {
                     {mode.name || t("homeFocusNew")}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             <label className="grid gap-1">
               {t("homeFocusName")}
@@ -230,8 +229,8 @@ function FocusEditorForm() {
             </label>
             <label className="flex flex-wrap items-center gap-2">
               {t("homeFocusDestination")}
-              <select
-                className={selectClass}
+              <NativeSelect
+                size="default"
                 value={selected.destination ?? ""}
                 onChange={(event) => {
                   const value = event.currentTarget.value;
@@ -243,7 +242,7 @@ function FocusEditorForm() {
                 <option value="">{t("homeFocusNoDestination")}</option>
                 <option value="listen">{t("lensModeListen")}</option>
                 <option value="watch">{t("lensModeWatch")}</option>
-              </select>
+              </NativeSelect>
             </label>
             <ul className="divide-y divide-border" aria-label={t("homeFocusShelves")}>
               {sectionOrder.map((id, index) => {
@@ -331,8 +330,8 @@ function FocusEditorForm() {
               <legend className="px-1 text-sm">{name}</legend>
               <label className="flex flex-wrap items-center gap-2">
                 {t("homeFocusEditMode")}
-                <select
-                  className={selectClass}
+                <NativeSelect
+                  size="default"
                   value={window.modeID}
                   onChange={(event) => updateWindow({ modeID: event.currentTarget.value })}
                 >
@@ -341,7 +340,7 @@ function FocusEditorForm() {
                       {mode.name || t("homeFocusNew")}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </label>
               <div className="flex flex-wrap gap-3">
                 {days.map((day, number) => (

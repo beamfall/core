@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -122,11 +123,7 @@ export function SubtitleSearchDialog({
             {t(searching ? "subtitleSearchSearching" : "subtitleSearchSubmit")}
           </Button>
         </form>
-        {error && (
-          <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         {results && results.length === 0 && (
           <p className="m-0 text-sm text-muted-foreground">{t("subtitleSearchNoResults")}</p>
         )}

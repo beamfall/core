@@ -14,6 +14,7 @@ import {
   SecondaryAction,
   SurfaceHeading,
 } from "@/components/beamfall/surface";
+import { InlineAlert } from "@/components/layout";
 import { ApiDeadlineError, ApiError } from "@/lib/api";
 import { browseServerFolders, fetchJobs, fetchPlugins } from "@/lib/graphql";
 import type { FolderEntryInfo, JobInfo, PluginSummary } from "@/lib/graphql/types";
@@ -141,7 +142,7 @@ export function SetupWizard() {
   // A same-network address that needs no token, offered on the token step.
   const [lanUrl, setLanUrl] = useState<string | null>(null);
 
-  const errorRef = useRef<HTMLParagraphElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const browseRef = useRef<HTMLButtonElement>(null);
   const tokenID = useId();
@@ -631,15 +632,15 @@ export function SetupWizard() {
                 aria-describedby={tokenError ? errorID : undefined}
               />
               {tokenError && (
-                <p
+                <InlineAlert
                   ref={errorRef}
                   id={errorID}
-                  role="alert"
+                  tone="danger"
                   tabIndex={-1}
-                  className="mt-2 text-sm text-(--state-danger) outline-none"
+                  className="mt-2 outline-none"
                 >
                   {tokenError}
-                </p>
+                </InlineAlert>
               )}
               {lanUrl && (
                 <p className="mb-0 mt-4 text-dense leading-snug text-muted-foreground">
@@ -778,9 +779,9 @@ export function SetupWizard() {
               </div>
 
               {pickerNode == null && pickerError && (
-                <p role="alert" className="mb-0 mt-2 text-dense leading-snug text-(--state-danger)">
+                <InlineAlert tone="danger" className="mt-2">
                   {pickerError}
-                </p>
+                </InlineAlert>
               )}
               {pickerNode != null && (
                 <FolderPicker
@@ -856,15 +857,15 @@ export function SetupWizard() {
           )}
 
           {error && step !== 0 && (
-            <p
+            <InlineAlert
               ref={errorRef}
               id={errorID}
-              role="alert"
+              tone="danger"
               tabIndex={-1}
-              className="mb-0 mt-5 text-sm text-(--state-danger) outline-none"
+              className="mt-5 outline-none"
             >
               {error}
-            </p>
+            </InlineAlert>
           )}
           <div className="mt-6 flex items-center gap-2">
             {step > firstStep && !bootstrapped && (

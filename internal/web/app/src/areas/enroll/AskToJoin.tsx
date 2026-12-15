@@ -257,7 +257,7 @@ export function AskToJoinPanel({
   const t = useT();
   const errorID = useId();
   const codeID = useId();
-  const errorRef = useRef<HTMLParagraphElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const { state } = ask;
   if (state.phase === "unsupported") return null;
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -86,11 +87,7 @@ export function AddToPlaylistDialog({
             {t(anyPlaylists ? "addToPlaylistNoneInLibrary" : "addToPlaylistEmpty")}
           </p>
         )}
-        {loadFailed && (
-          <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-            {t("addToPlaylistLoadFailed")}
-          </p>
-        )}
+        {loadFailed && <InlineAlert tone="danger">{t("addToPlaylistLoadFailed")}</InlineAlert>}
         {playlists && playlists.length > 0 && (
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {playlists.map((playlist) => (

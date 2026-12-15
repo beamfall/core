@@ -1,5 +1,6 @@
 import { Plus, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/select";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
@@ -30,9 +32,6 @@ import {
   smartValueKind,
   withSmartField,
 } from "../lib/smartPlaylists";
-
-const SELECT_CLASS =
-  "h-10 rounded-[var(--radius-control)] border border-input bg-transparent px-3 text-sm";
 
 const FIELD_LABELS: Record<string, StringKey> = {
   title: "smartFieldTitle",
@@ -156,9 +155,9 @@ export function SmartPlaylistEditor({
               className="max-w-xs"
             />
             {!playlist && libraries.length > 1 && (
-              <select
+              <NativeSelect
                 aria-label={t("playlistLibraryLabel")}
-                className={SELECT_CLASS}
+                size="default"
                 value={libraryID}
                 onChange={(event) => setLibraryID(event.target.value)}
               >
@@ -167,19 +166,19 @@ export function SmartPlaylistEditor({
                     {library.title}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             )}
           </div>
           <label className="bf-list-toolbar text-sm">
             {t("smartPlaylistMatchLabel")}
-            <select
-              className={SELECT_CLASS}
+            <NativeSelect
+              size="default"
               value={match}
               onChange={(event) => setMatch(event.target.value === "any" ? "any" : "all")}
             >
               <option value="all">{t("smartPlaylistMatchAll")}</option>
               <option value="any">{t("smartPlaylistMatchAny")}</option>
-            </select>
+            </NativeSelect>
           </label>
           {rules.length === 0 && (
             <p className="text-sm text-muted-foreground">{t("smartPlaylistNoRules")}</p>
@@ -191,9 +190,9 @@ export function SmartPlaylistEditor({
               const valueKind = smartValueKind(rule.field, rule.op);
               return (
                 <li key={index} className="bf-list-toolbar">
-                  <select
+                  <NativeSelect
                     aria-label={t("smartPlaylistRuleField", { number })}
-                    className={SELECT_CLASS}
+                    size="default"
                     value={custom ? OTHER_FIELD : rule.field}
                     onChange={(event) => update(index, withSmartField(rule, event.target.value))}
                   >
@@ -219,7 +218,7 @@ export function SmartPlaylistEditor({
                       ))}
                       <option value={OTHER_FIELD}>{t("smartFieldOther")}</option>
                     </optgroup>
-                  </select>
+                  </NativeSelect>
                   {custom && (
                     <Input
                       aria-label={t("smartPlaylistRuleFieldName", { number })}
@@ -230,9 +229,9 @@ export function SmartPlaylistEditor({
                       className="max-w-40"
                     />
                   )}
-                  <select
+                  <NativeSelect
                     aria-label={t("smartPlaylistRuleOp", { number })}
-                    className={SELECT_CLASS}
+                    size="default"
                     value={rule.op}
                     onChange={(event) => update(index, { ...rule, op: event.target.value })}
                   >
@@ -244,7 +243,7 @@ export function SmartPlaylistEditor({
                         {t(OP_LABELS[op])}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                   {valueKind !== "none" && (
                     <Input
                       aria-label={t("smartPlaylistRuleValue", { number })}
@@ -289,9 +288,9 @@ export function SmartPlaylistEditor({
           </Button>
           <div className="bf-list-toolbar text-sm">
             <span aria-hidden>{t("smartPlaylistSortLabel")}</span>
-            <select
+            <NativeSelect
               aria-label={t("smartPlaylistSortLabel")}
-              className={SELECT_CLASS}
+              size="default"
               value={sortBy}
               onChange={(event) => setSortBy(event.target.value)}
             >
@@ -308,17 +307,17 @@ export function SmartPlaylistEditor({
               {sortBy.startsWith("field:") && !pluginFieldNames.has(sortBy) && (
                 <option value={sortBy}>{fieldLabel(sortBy)}</option>
               )}
-            </select>
-            <select
+            </NativeSelect>
+            <NativeSelect
               aria-label={t("smartPlaylistSortDir")}
-              className={SELECT_CLASS}
+              size="default"
               value={sortDir}
               disabled={sortBy === "random"}
               onChange={(event) => setSortDir(event.target.value === "desc" ? "desc" : "asc")}
             >
               <option value="asc">{t("smartPlaylistSortAsc")}</option>
               <option value="desc">{t("smartPlaylistSortDesc")}</option>
-            </select>
+            </NativeSelect>
             <span aria-hidden>{t("smartPlaylistLimitLabel")}</span>
             <Input
               aria-label={t("smartPlaylistLimitLabel")}
@@ -331,11 +330,7 @@ export function SmartPlaylistEditor({
               className="max-w-36"
             />
           </div>
-          {error && (
-            <p role="alert" className="text-sm text-[var(--state-danger)]">
-              {error}
-            </p>
-          )}
+          {error && <InlineAlert tone="danger">{error}</InlineAlert>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
               {t("playlistCancel")}

@@ -77,13 +77,16 @@ export function RemotePage() {
           </InlineAlert>
         )}
 
-        <section className="mydata-panel" aria-label={t("remoteTitle")}>
+        <section
+          className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+          aria-label={t("remoteTitle")}
+        >
           {loadError ? (
             <InlineAlert tone="danger">{t("remoteLoadError")}</InlineAlert>
           ) : sessions === null ? null : sessions.length === 0 ? (
             <StateView kind="empty" className="py-6" description={t("remoteEmpty")} />
           ) : (
-            <ul className="mydata-list">
+            <ul className="m-0 list-none border-t border-[var(--border-subtle)] p-0">
               {sessions.map((session) => (
                 <RemoteDevice key={session.sessionID} session={session} send={send} />
               ))}

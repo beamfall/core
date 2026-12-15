@@ -1,10 +1,8 @@
 import { useId, useState } from "react";
+import { NativeSelect } from "@/components/ui/select";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
 import { NEW_ENTRY_ROUTES } from "../../lib/feeds";
-
-const SELECT_CLASS =
-  "h-8 rounded-[var(--radius-control)] border border-input bg-transparent px-2 text-sm";
 
 const ROUTE_KEYS: Record<(typeof NEW_ENTRY_ROUTES)[number], StringKey> = {
   new: "feedsRouteNew",
@@ -43,9 +41,9 @@ export function FeedRouteSelect({
       <label htmlFor={id} className="text-sm">
         {t("feedsRouteLabel")}
       </label>
-      <select
+      <NativeSelect
         id={id}
-        className={SELECT_CLASS}
+        size="sm"
         value={route}
         disabled={saving}
         onChange={(event) => choose(event.target.value)}
@@ -55,7 +53,7 @@ export function FeedRouteSelect({
             {t(ROUTE_KEYS[value])}
           </option>
         ))}
-      </select>
+      </NativeSelect>
       {failed && (
         <span role="alert" className="text-sm text-[var(--text-secondary)]">
           {t("feedsActionFailed")}

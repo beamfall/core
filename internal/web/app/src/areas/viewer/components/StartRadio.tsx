@@ -12,6 +12,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/select";
 import { getExpectedProfile } from "@/lib/api";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -162,8 +163,8 @@ export function RadioTuning({
       <Radio aria-hidden size={14} />
       <label>
         <span className="sr-only">{t("radioDecade")}</span>
-        <select
-          value={decade ?? ""}
+        <NativeSelect
+          value={decade ? String(decade) : ""}
           disabled={radio.pending}
           onChange={(event) => {
             const value = Number(event.target.value);
@@ -176,13 +177,13 @@ export function RadioTuning({
               {t("radioDecadeValue", { decade: d })}
             </option>
           ))}
-        </select>
+        </NativeSelect>
         <ChevronDown aria-hidden />
       </label>
       {options.length > 0 && (
         <label>
           <span className="sr-only">{t("radioOnly")}</span>
-          <select
+          <NativeSelect
             value={only}
             disabled={radio.pending}
             onChange={(event) => {
@@ -200,7 +201,7 @@ export function RadioTuning({
                 {c.title}
               </option>
             ))}
-          </select>
+          </NativeSelect>
           <ChevronDown aria-hidden />
         </label>
       )}

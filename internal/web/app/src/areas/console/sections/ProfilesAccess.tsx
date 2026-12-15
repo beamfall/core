@@ -6,6 +6,7 @@ import {
   PresetSelect,
   TimeOfDaySelect,
 } from "@/components/beamfall/workbench";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmButton } from "@/components/ui/confirm-button";
@@ -260,11 +261,7 @@ export function LibraryGrantEditor({
       {dropped.length > 0 && (
         <p className="m-0 text-xs text-muted-foreground">{t("libraryAccessRestrictedDropped")}</p>
       )}
-      {saveFailed && (
-        <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-          {t("libraryAccessSaveFailed")}
-        </p>
-      )}
+      {saveFailed && <InlineAlert tone="danger">{t("libraryAccessSaveFailed")}</InlineAlert>}
       <Button size="sm" disabled={busy} onClick={() => void save()}>
         {t("libraryAccessSave")}
       </Button>

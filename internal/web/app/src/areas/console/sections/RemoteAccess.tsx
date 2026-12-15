@@ -10,6 +10,7 @@ import {
   StatusChip,
   type StatusTone,
 } from "@/components/beamfall/workbench";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -585,11 +586,7 @@ export function PortMapping({
         )}
         <p className="text-xs text-muted-foreground">{t("accessHelpReachability")}</p>
       </div>
-      {failed && (
-        <p className="text-sm text-[var(--state-danger)]" role="alert">
-          {t("portMappingActionFailed")}
-        </p>
-      )}
+      {failed && <InlineAlert tone="danger">{t("portMappingActionFailed")}</InlineAlert>}
     </div>
   );
 }

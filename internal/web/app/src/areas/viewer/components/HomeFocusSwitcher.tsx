@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/select";
 import { switchHomeFocus } from "@/lib/graphql/homeFocus";
 import type { HomeFocusState } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -28,9 +29,9 @@ export function HomeFocusSwitcher({ focus }: { focus: HomeFocusState }) {
       <span aria-live="polite" className="rounded-full border border-border px-3 py-1 text-sm">
         {t("homeFocusCurrent", { name: focus.activeMode?.name ?? t("homeFocusNormal") })}
       </span>
-      <select
+      <NativeSelect
         aria-label={t("homeFocusSwitch")}
-        className="h-8 rounded-md border border-border bg-background px-2 text-sm"
+        size="sm"
         disabled={pending}
         value=""
         onChange={(event) => void choose(event.currentTarget.value)}
@@ -43,7 +44,7 @@ export function HomeFocusSwitcher({ focus }: { focus: HomeFocusState }) {
             {mode.name}
           </option>
         ))}
-      </select>
+      </NativeSelect>
       {focus.manual && (
         <Button variant="ghost" size="sm" disabled={pending} onClick={() => void choose("")}>
           {t("homeFocusBack")}
