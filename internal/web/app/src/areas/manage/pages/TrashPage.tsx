@@ -180,7 +180,7 @@ export function TrashPage() {
     <div className="space-y-4">
       <ManageSection
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <StatusBadge state="neutral">
               {t("trashRetainedCount", { count: deleted.length })}
             </StatusBadge>
@@ -504,7 +504,7 @@ function PurgeSection({
     >
       <div className="space-y-3">
         <div className="flex flex-wrap items-end gap-3" data-setting="manage.trash.purgeBefore">
-          <div className="space-y-1">
+          <div className="w-full space-y-1 sm:w-auto">
             <span className="bf-label-with-tip">
               <Label htmlFor="purge-before">{t("purgeBeforeLabel")}</Label>
               <HelpTip label={t("purgeBeforeLabel")} text="manageTrashPurgeBeforeHelp" />
@@ -514,7 +514,7 @@ function PurgeSection({
               type="datetime-local"
               value={before}
               onChange={(e) => setBefore(e.target.value)}
-              className="w-60"
+              className="w-full sm:w-60"
             />
           </div>
           {PURGE_QUICK_DAYS.map((quick) => (
@@ -544,7 +544,7 @@ function PurgeSection({
           <span className="text-sm text-muted-foreground">{t("purgeConfirmGate")}</span>
         </label>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button type="button" variant="danger" disabled={!canPurge}>

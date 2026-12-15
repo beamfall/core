@@ -175,7 +175,7 @@ function ItemSearch({
   return (
     <div>
       <form className="flex flex-wrap items-end gap-3" onSubmit={onSubmit}>
-        <div className="min-w-48 grow space-y-1">
+        <div className="min-w-0 grow space-y-1">
           <Label htmlFor={id}>{label}</Label>
           <Input
             id={id}
@@ -200,7 +200,10 @@ function ItemSearch({
       {results && results.length > 0 && (
         <ul className="mt-3 divide-y divide-[var(--line-soft)] rounded-md border border-[var(--line-soft)]">
           {results.map((item) => (
-            <li key={item.id} className="flex items-center justify-between gap-3 px-3 py-2">
+            <li
+              key={item.id}
+              className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5"
+            >
               <div className="min-w-0">
                 <div className="break-words text-sm font-medium text-[var(--text-primary)]">
                   {item.title || item.id}
@@ -266,7 +269,7 @@ function SubjectHeader({
           </h2>
           <StatusBadge state="cyan">{kind}</StatusBadge>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {editHref && (
             <Button asChild variant="outline" size="sm">
               <Link to={editHref}>{t("curationEditDetails")}</Link>

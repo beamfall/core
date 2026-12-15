@@ -87,7 +87,7 @@ export function EditFeedDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("feedsManageEditTitle", { title })}</DialogTitle>
           <DialogDescription>{t("feedsManageEditLead")}</DialogDescription>
@@ -96,7 +96,7 @@ export function EditFeedDialog({
           <ManageField id="feed-edit-policy" label={t("feedsPolicyLabel")}>
             <div className="flex flex-wrap items-center gap-2">
               <Select value={policy} onValueChange={setPolicy}>
-                <SelectTrigger id="feed-edit-policy" className="w-56">
+                <SelectTrigger id="feed-edit-policy" className="w-full sm:w-56">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -136,7 +136,7 @@ export function EditFeedDialog({
           >
             <div className="flex flex-wrap items-center gap-2">
               <Select value={retentionKind} onValueChange={setRetentionKind}>
-                <SelectTrigger id="feed-edit-retention" className="w-56">
+                <SelectTrigger id="feed-edit-retention" className="w-full sm:w-56">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

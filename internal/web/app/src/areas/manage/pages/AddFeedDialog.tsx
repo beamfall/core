@@ -128,7 +128,7 @@ export function AddFeedDialog({
           <ManageField id="add-feed-policy" label={t("feedsPolicyLabel")}>
             <div className="flex flex-wrap items-center gap-2">
               <Select value={policy} onValueChange={setPolicy}>
-                <SelectTrigger id="add-feed-policy" className="w-56">
+                <SelectTrigger id="add-feed-policy" className="w-full sm:w-56">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

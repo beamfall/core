@@ -141,7 +141,7 @@ export function SeedFolderSection({
         {libraries.length > 1 && (
           <ManageField id="feed-seed-library" label={t("feedsSeedLibrary")}>
             <Select value={libraryID} onValueChange={setLibraryID}>
-              <SelectTrigger id="feed-seed-library" className="w-56">
+              <SelectTrigger id="feed-seed-library" className="w-full sm:w-56">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -159,7 +159,7 @@ export function SeedFolderSection({
             <Input
               id="feed-seed-folder"
               value={folder}
-              className="w-80 font-mono"
+              className="w-full min-w-0 flex-1 font-mono sm:max-w-sm"
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => setFolder(e.target.value)}

@@ -87,7 +87,7 @@ export function ItemMetadataPage() {
   return (
     <div className="space-y-4">
       <ManageSection>
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-1">
           <Label htmlFor="item-metadata-media">{t("fieldLocksMediaLabel")}</Label>
           <EntityPicker
             id="item-metadata-media"

@@ -91,7 +91,7 @@ export function FeedSettingsSection({
               disabled={saving}
               onValueChange={(value) => void patch({ defaultDownloadPolicy: value })}
             >
-              <SelectTrigger id="feed-default-policy" className="w-56">
+              <SelectTrigger id="feed-default-policy" className="w-full sm:w-56">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -228,7 +228,11 @@ function DirectoryCredential({
             save();
           }}
         >
-          <ManageField id="feed-directory-key" label={t("feedsManageDirectoryKey")}>
+          <ManageField
+            id="feed-directory-key"
+            label={t("feedsManageDirectoryKey")}
+            className="min-w-44 flex-1"
+          >
             <Input
               id="feed-directory-key"
               value={key}
@@ -237,7 +241,11 @@ function DirectoryCredential({
               onChange={(e) => setKey(e.target.value)}
             />
           </ManageField>
-          <ManageField id="feed-directory-secret" label={t("feedsManageDirectorySecret")}>
+          <ManageField
+            id="feed-directory-secret"
+            label={t("feedsManageDirectorySecret")}
+            className="min-w-44 flex-1"
+          >
             <Input
               id="feed-directory-secret"
               type="password"

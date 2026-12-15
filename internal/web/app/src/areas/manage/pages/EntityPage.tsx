@@ -63,7 +63,7 @@ export function EntityPage() {
 
   return (
     <ManageSection>
-      <div className="space-y-1">
+      <div className="min-w-0 space-y-1">
         <Label htmlFor="entity-id">{t("tagTargetEntity")}</Label>
         <EntityPicker
           id="entity-id"
@@ -97,11 +97,13 @@ export function EntityPage() {
         ) : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-semibold text-[var(--text-primary)]">{entity.title}</h3>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <h3 className="break-words text-sm font-semibold text-[var(--text-primary)]">
+                  {entity.title}
+                </h3>
                 <StatusBadge state="neutral">{entity.kind}</StatusBadge>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   variant="outline"

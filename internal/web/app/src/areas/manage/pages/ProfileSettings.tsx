@@ -226,7 +226,7 @@ function EntryPinForm({
   return (
     <form onSubmit={submit} className="space-y-2">
       <fieldset disabled={busy} className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
+        <div className="w-full space-y-1 sm:w-auto">
           <Label htmlFor={`${id}-pin`}>{t("restrictionsNewPin")}</Label>
           <Input
             id={`${id}-pin`}
@@ -237,10 +237,10 @@ function EntryPinForm({
             aria-describedby={helpID}
             aria-invalid={invalidPin || undefined}
             required
-            className="w-40"
+            className="w-full sm:w-40"
           />
         </div>
-        <div className="space-y-1">
+        <div className="w-full space-y-1 sm:w-auto">
           <Label htmlFor={`${id}-confirm`}>{t("restrictionsConfirmPin")}</Label>
           <Input
             id={`${id}-confirm`}
@@ -251,7 +251,7 @@ function EntryPinForm({
             aria-describedby={helpID}
             aria-invalid={invalidConfirmation || undefined}
             required
-            className="w-40"
+            className="w-full sm:w-40"
           />
         </div>
         <Button type="submit" size="sm" disabled={!validPin || !validConfirmation}>
@@ -320,7 +320,7 @@ function SubtitleLanguagesForm({
         <Input
           id="profile-subtitle-languages"
           aria-describedby="profile-subtitle-languages-help"
-          className="max-w-sm"
+          className="w-full sm:max-w-sm"
           value={draft}
           disabled={saving}
           onChange={(event) => {

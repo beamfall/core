@@ -113,7 +113,7 @@ export function FieldLocksPage() {
   return (
     <ManageSection>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
+        <div className="min-w-0 flex-1 space-y-1">
           <Label htmlFor="field-locks-media">{t("fieldLocksMediaLabel")}</Label>
           <EntityPicker
             id="field-locks-media"

@@ -229,7 +229,7 @@ export function MarkersPage() {
         }
       >
         <div className="flex flex-wrap items-end gap-3">
-          <div className="grow space-y-1">
+          <div className="min-w-0 grow space-y-1">
             <Label htmlFor="markers-media-id">{t("markersMediaID")}</Label>
             <EntityPicker
               id="markers-media-id"
@@ -440,37 +440,41 @@ function MarkerRow({
           aria-label={`${t("markersHeading")} ${marker.title || marker.id}`}
         />
         <span className="manage-mono text-xs text-muted-foreground">{timeSummary}</span>
-        <span className="grow truncate text-sm font-semibold">{marker.title || marker.id}</span>
+        <span className="min-w-0 grow truncate text-sm font-semibold">
+          {marker.title || marker.id}
+        </span>
         <StatusBadge state={marker.segmentKind ? "cyan" : "neutral"}>{kindLabel}</StatusBadge>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy || !canMoveUp}
-          aria-label={t("markersMoveEarlier")}
-          onClick={() => neighborUp && swapWith(neighborUp)}
-        >
-          ↑
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy || !canMoveDown}
-          aria-label={t("markersMoveLater")}
-          onClick={() => neighborDown && swapWith(neighborDown)}
-        >
-          ↓
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((prev) => !prev)}
-        >
-          {expanded ? t("manageCollapse") : t("manageExpand")}
-        </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy || !canMoveUp}
+            aria-label={t("markersMoveEarlier")}
+            onClick={() => neighborUp && swapWith(neighborUp)}
+          >
+            ↑
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy || !canMoveDown}
+            aria-label={t("markersMoveLater")}
+            onClick={() => neighborDown && swapWith(neighborDown)}
+          >
+            ↓
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? t("manageCollapse") : t("manageExpand")}
+          </Button>
+        </div>
       </div>
 
       {expanded && (
@@ -588,7 +592,7 @@ function MarkerRow({
             </div>
           </div>
 
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             {saved && (
               <span role="status" className="text-xs text-muted-foreground">
                 {t("manageSaved")}
@@ -728,7 +732,7 @@ function BulkSection({
       title={t("markersBulkHeading")}
       lead={t("markersBulkLead")}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="ghost"
@@ -820,8 +824,10 @@ function BulkSection({
           <StatusBadge state="green">{t("markersRetagDone", { count: applied })}</StatusBadge>
         )}
 
-        <div className="flex items-center gap-3 border-t pt-3">
-          <p className="text-sm text-muted-foreground">{t("markersBulkDeleteLead")}</p>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+          <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+            {t("markersBulkDeleteLead")}
+          </p>
           <BulkDeleteConfirm
             count={count}
             disabled={busy || count === 0}

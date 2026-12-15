@@ -210,7 +210,7 @@ const preview: Preview = {
           "Console",
           ["Admin Views", "System & Operations", "Access, Security & Integrations"],
           "Manage",
-          ["Library Manager Views"],
+          ["Library Manager Views", "Content & Metadata", "Operations & Tools"],
           "Interactive States",
           ["Beamfall App"],
           "*",

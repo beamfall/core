@@ -102,7 +102,7 @@
 .manage-area .manage-section {
   min-width: 0;
   gap: var(--mg-space-3);
-  padding: var(--mg-space-3) 0;
+  padding: var(--mg-space-4) 0;
   border-radius: var(--radius-surface, 14px);
   border-color: var(--border-strong);
   box-shadow: inset 0 1px 0 var(--surface-highlight);
@@ -111,7 +111,8 @@
 .manage-area .manage-section-header {
   flex-wrap: wrap;
   min-width: 0;
-  padding: 0 var(--mg-space-3);
+  gap: var(--mg-space-2) var(--mg-space-3);
+  padding: 0 var(--mg-space-4);
 }
 
 /* Header actions wrap under the title at phone width instead of running over it. */
@@ -135,7 +136,17 @@
 
 .manage-area .manage-section-body {
   min-width: 0;
-  padding: 0 var(--mg-space-3);
+  padding: 0 var(--mg-space-4);
+}
+
+@media (max-width: 640px) {
+  .manage-area .manage-section {
+    padding: var(--mg-space-3) 0;
+  }
+  .manage-area .manage-section-header,
+  .manage-area .manage-section-body {
+    padding: 0 var(--mg-space-3);
+  }
 }
 
 /* The primary cell (title/name) reads as the row's anchor. */
@@ -354,6 +365,7 @@
  * idiom as a table, for surfaces that aren't a real <table>.
  * ------------------------------------------------------------------------- */
 .manage-area .manage-fieldrow {
+  min-width: 0;
   padding: var(--mg-space-3) 0;
 }
 
@@ -411,11 +423,13 @@
 /* Underline tabs: the one tab pattern in Manage (Collections / Smart, Versions / Extras). */
 .manage-area .manage-tabs {
   display: inline-flex;
-  gap: var(--mg-space-4, 16px);
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: var(--mg-space-2) var(--mg-space-4, 16px);
 }
 
 .manage-area .manage-tab {
-  height: 32px;
+  min-height: 36px;
   padding: 0 2px;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -424,10 +438,19 @@
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
 }
 
 .manage-area .manage-tab:hover {
   color: var(--text-primary);
+}
+
+.manage-area .manage-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
 }
 
 .manage-area .manage-tab[aria-selected="true"] {
@@ -437,6 +460,41 @@
 
 .manage-area .manage-add-row {
   border-top: 1px solid var(--border-subtle);
+}
+
+/* Workbench table density, sticky header clarity, and keyboard scroll focus. */
+.manage-area [data-slot="table-container"] {
+  max-width: 100%;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--bg-root) 55%, transparent);
+}
+
+.manage-area [data-slot="table-container"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.manage-area .manage-table thead th {
+  height: 36px;
+  padding: var(--mg-space-2) var(--mg-space-3);
+  border-bottom: 1px solid var(--border-strong);
+  background: color-mix(in oklab, var(--bg-raised) 55%, transparent);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.manage-area .manage-table tbody td {
+  min-height: 40px;
+  padding: var(--mg-space-2) var(--mg-space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.manage-area .manage-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .manage-area .manage-table tbody tr[data-selected] td {
