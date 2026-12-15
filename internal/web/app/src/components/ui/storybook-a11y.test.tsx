@@ -1,9 +1,15 @@
 import "@testing-library/jest-dom/vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
 import { composeStories } from "@storybook/react-vite";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as viewerElementStories from "@/areas/viewer/components/viewer-elements.stories";
+import * as surfaceStories from "@/components/beamfall/surface/surface.stories";
+import * as workbenchStories from "@/components/beamfall/workbench/workbench.stories";
+import * as chromeStories from "@/components/chrome/chrome.stories";
 import * as layoutStories from "@/components/layout/layout.stories";
 import * as platformGalleryStories from "@/components/storybook/PlatformGallery.stories";
 import { DirectionProvider } from "@/components/ui/astryx-primitives";
@@ -12,7 +18,10 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
 import { expectNoAxeViolations, expectNoPositiveTabindex } from "@/test/axe";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function StoryProviders({ children }: { children: ReactNode }) {
   return (
@@ -29,17 +38,31 @@ function StoryProviders({ children }: { children: ReactNode }) {
 const composedAtomStories = Object.entries(composeStories(atomStories));
 const composedLayoutStories = Object.entries(composeStories(layoutStories));
 const composedPortalStories = Object.entries(composeStories(platformGalleryStories));
+const composedSurfaceStories = Object.entries(composeStories(surfaceStories));
+const composedWorkbenchStories = Object.entries(composeStories(workbenchStories));
+const composedChromeStories = Object.entries(composeStories(chromeStories));
+const composedViewerElementStories = Object.entries(composeStories(viewerElementStories));
+
+async function assertStoryAccessible(Story: () => ReactNode, silenceConsoleError = false) {
+  if (silenceConsoleError) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  }
+  const { container } = render(
+    <StoryProviders>
+      <Story />
+    </StoryProviders>,
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expectNoPositiveTabindex(container);
+  await expectNoAxeViolations(container);
+}
 
 describe("Storybook accessibility (axe-core)", () => {
   describe("Tier 1 / Primitives (atoms.stories.tsx)", () => {
     it.each(composedAtomStories)("%s passes axe-core and tabindex checks", async (_name, Story) => {
-      const { container } = render(
-        <StoryProviders>
-          <Story />
-        </StoryProviders>,
-      );
-      expectNoPositiveTabindex(container);
-      await expectNoAxeViolations(container);
+      await assertStoryAccessible(Story);
     });
   });
 
@@ -47,13 +70,7 @@ describe("Storybook accessibility (axe-core)", () => {
     it.each(composedLayoutStories)(
       "%s passes axe-core and tabindex checks",
       async (_name, Story) => {
-        const { container } = render(
-          <StoryProviders>
-            <Story />
-          </StoryProviders>,
-        );
-        expectNoPositiveTabindex(container);
-        await expectNoAxeViolations(container);
+        await assertStoryAccessible(Story);
       },
     );
   });
@@ -62,14 +79,130 @@ describe("Storybook accessibility (axe-core)", () => {
     it.each(composedPortalStories)(
       "%s passes axe-core and tabindex checks",
       async (_name, Story) => {
-        const { container } = render(
-          <StoryProviders>
-            <Story />
-          </StoryProviders>,
-        );
-        expectNoPositiveTabindex(container);
-        await expectNoAxeViolations(container);
+        await assertStoryAccessible(Story);
       },
     );
+  });
+
+  describe("Tier 3 / Surface (surface.stories.tsx)", () => {
+    it.each(composedSurfaceStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+
+  describe("Tier 3 / Workbench (workbench.stories.tsx)", () => {
+    it.each(composedWorkbenchStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+
+  describe("Tier 3 / Chrome (chrome.stories.tsx)", () => {
+    it.each(composedChromeStories)(
+      "%s passes axe-core and tabindex checks",
+      async (name, Story) => {
+        await assertStoryAccessible(Story, name === "ErrorBoundaryFallback");
+      },
+    );
+  });
+
+  describe("Tier 4 / Viewer Elements (viewer-elements.stories.tsx)", () => {
+    it.each(composedViewerElementStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+});
+
+const sourceRoot = resolve(import.meta.dirname, "../..");
+
+function collectStoryFiles(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const fullPath = join(directory, entry.name);
+    if (entry.isDirectory()) return collectStoryFiles(fullPath);
+    return /\.stories\.tsx?$/.test(entry.name) ? [fullPath] : [];
+  });
+}
+
+function collectComponentModules(tierDir: "ui" | "layout"): string[] {
+  const dir = join(sourceRoot, "components", tierDir);
+  return readdirSync(dir, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        entry.name.endsWith(".tsx") &&
+        !/\.(?:test|spec|stories)\.tsx$/.test(entry.name),
+    )
+    .map((entry) => join(dir, entry.name))
+    .sort();
+}
+
+function exportedComponentSymbols(source: string): string[] {
+  const symbols = new Set<string>();
+  for (const match of source.matchAll(
+    /\bexport\s+(?:function|const|class)\s+([A-Z][A-Za-z0-9_]*)/g,
+  )) {
+    symbols.add(match[1]);
+  }
+  for (const match of source.matchAll(/\bexport\s*\{([^}]+)\}/g)) {
+    const body = match[1];
+    for (const part of body.split(",")) {
+      const cleaned = part.trim().replace(/^type\s+/, "");
+      const alias = cleaned
+        .split(/\s+as\s+/)
+        .pop()
+        ?.trim();
+      if (alias && /^[A-Z][A-Za-z0-9_]*$/.test(alias)) {
+        symbols.add(alias);
+      }
+    }
+  }
+  return [...symbols];
+}
+
+function isModuleCoveredByStories(
+  modulePath: string,
+  tierDir: "ui" | "layout",
+  storyContents: readonly { path: string; content: string }[],
+): boolean {
+  const stem = basename(modulePath, ".tsx");
+  const exportsList = exportedComponentSymbols(readFileSync(modulePath, "utf8"));
+  const directImportRe = new RegExp(
+    `from\\s+["'](?:\\./|\\.\\./${tierDir}/|@/components/${tierDir}/)${stem}["']`,
+  );
+
+  return storyContents.some(({ content }) => {
+    if (directImportRe.test(content)) return true;
+    if (exportsList.length === 0) return false;
+    const barrelImportRe = new RegExp(`from\\s+["'](?:\\./index|@/components/${tierDir})["']`);
+    if (!barrelImportRe.test(content)) return false;
+    return exportsList.some((sym) => new RegExp(`\\b${sym}\\b`).test(content));
+  });
+}
+
+describe("Storybook core element coverage guard", () => {
+  it("covers every component module in src/components/ui/ and src/components/layout/", () => {
+    const storyContents = collectStoryFiles(sourceRoot).map((path) => ({
+      path: relative(sourceRoot, path),
+      content: readFileSync(path, "utf8"),
+    }));
+
+    const missing: string[] = [];
+    for (const tierDir of ["ui", "layout"] as const) {
+      for (const modulePath of collectComponentModules(tierDir)) {
+        if (!isModuleCoveredByStories(modulePath, tierDir, storyContents)) {
+          missing.push(relative(sourceRoot, modulePath).replaceAll("\\", "/"));
+        }
+      }
+    }
+
+    expect(missing).toEqual([]);
   });
 });
