@@ -245,7 +245,7 @@ function extractOperationName(query: string): string | undefined {
 
 function matchesOp(opName: string | undefined, query: string, needle: string): boolean {
   if (opName?.toLowerCase() === needle.toLowerCase()) return true;
-  return query.includes(needle);
+  return new RegExp(`\\b${needle}\\b`).test(query);
 }
 
 function allMediaSourceItems(store: StoryMockStore): SourceItem[] {

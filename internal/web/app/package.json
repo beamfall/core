@@ -18,6 +18,7 @@
     "verify:build": "npm run check && npm run typecheck && npm run build",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:storybook": "vitest run src/components/ui/storybook-a11y.test.tsx",
     "strings:rerecord": "STRINGS_RERECORD=1 vitest run src/strings.test.ts -t \"rerecords the BASE\" && vitest run src/strings.test.ts",
     "e2e": "playwright test",
     "e2e:rerecord-goldens": "../../../script/web-ui-e2e-rerecord-goldens.sh",

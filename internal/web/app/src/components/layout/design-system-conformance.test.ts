@@ -111,6 +111,97 @@ const LEGACY_AREA_CSS_FILES = [
   "areas/viewer/remote/remote.css",
 ] as const;
 
+const LEGACY_RAW_BUTTONS = [
+  "areas/console/sections/Health.tsx",
+  "areas/console/sections/Profiles.tsx",
+  "areas/console/sections/RemoteAccess.tsx",
+  "areas/manage/pages/SongbookPage.tsx",
+  "areas/manage/pages/UnmatchedPage.tsx",
+  "areas/manage/pages/unmatched/RecordInbox.tsx",
+  "areas/slideshow/SlideshowPage.tsx",
+  "areas/viewer/actions/HiddenControls.tsx",
+  "areas/viewer/actions/ItemActions.tsx",
+  "areas/viewer/components/AccessRequestControl.tsx",
+  "areas/viewer/components/ContainerChildren.tsx",
+  "areas/viewer/components/ContainerMediaRows.tsx",
+  "areas/viewer/components/DetailStage.tsx",
+  "areas/viewer/components/EntityMasterDetailBrowse.tsx",
+  "areas/viewer/components/ExtensionRequestControl.tsx",
+  "areas/viewer/components/FilterBar.tsx",
+  "areas/viewer/components/Hero.tsx",
+  "areas/viewer/components/HomeAddShelfDialog.tsx",
+  "areas/viewer/components/HomeEditor.tsx",
+  "areas/viewer/components/HomeRuleBuilder.tsx",
+  "areas/viewer/components/HomeShelfInspector.tsx",
+  "areas/viewer/components/KaraokeSongbook.tsx",
+  "areas/viewer/components/LibraryBrowseToolbar.tsx",
+  "areas/viewer/components/LibraryDateRail.tsx",
+  "areas/viewer/components/LibraryDisplayToggle.tsx",
+  "areas/viewer/components/LibraryLetterRail.tsx",
+  "areas/viewer/components/MediaItemCard.tsx",
+  "areas/viewer/components/PosterPickerDialog.tsx",
+  "areas/viewer/components/PosterSizeControl.tsx",
+  "areas/viewer/components/RevealControls.tsx",
+  "areas/viewer/components/SectionView.tsx",
+  "areas/viewer/components/SpoilerGuard.tsx",
+  "areas/viewer/components/StartRadio.tsx",
+  "areas/viewer/components/TrackList.tsx",
+  "areas/viewer/components/ViewerFilmstrip.tsx",
+  "areas/viewer/components/WatchTogetherButton.tsx",
+  "areas/viewer/components/feeds/FeedCatalogue.tsx",
+  "areas/viewer/components/feeds/FeedFollowPanel.tsx",
+  "areas/viewer/live/LiveGuideGrid.tsx",
+  "areas/viewer/live/LiveTvView.tsx",
+  "areas/viewer/pages/CastCrewPage.tsx",
+  "areas/viewer/pages/EntityPage.tsx",
+  "areas/viewer/pages/HistoryPage.tsx",
+  "areas/viewer/pages/ImageViewerPage.tsx",
+  "areas/viewer/pages/LibraryViews.tsx",
+  "areas/viewer/pages/MediaDetailPage.tsx",
+  "areas/viewer/pages/PlayerPage.tsx",
+  "areas/viewer/pages/PlaylistPage.tsx",
+  "areas/viewer/pages/ProfilePickerPage.tsx",
+  "areas/viewer/pages/ProfileSettingsPage.tsx",
+  "areas/viewer/pages/SearchPage.tsx",
+  "areas/viewer/pages/SeeAllPage.tsx",
+  "areas/viewer/pages/SmartPlaylistPage.tsx",
+  "areas/viewer/player/AirPlayControl.tsx",
+  "areas/viewer/player/AudioStage.tsx",
+  "areas/viewer/player/ChaptersDrawer.tsx",
+  "areas/viewer/player/ListeningControls.tsx",
+  "areas/viewer/player/LyricsPanel.tsx",
+  "areas/viewer/player/MiniPlayer.tsx",
+  "areas/viewer/player/MusicQueuePanel.tsx",
+  "areas/viewer/player/NextInSequenceCard.tsx",
+  "areas/viewer/player/NowPlayingDetails.tsx",
+  "areas/viewer/player/PlayerCustomizerPanel.tsx",
+  "areas/viewer/player/PlayerTransport.tsx",
+  "areas/viewer/player/PlayingNextCard.tsx",
+  "areas/viewer/player/PrePlayStage.tsx",
+  "areas/viewer/player/SkippedOverlay.tsx",
+  "areas/viewer/player/StillWatchingPrompt.tsx",
+  "areas/viewer/player/SubtitleStylePanel.tsx",
+  "areas/viewer/player/SyncNudger.tsx",
+  "areas/viewer/player/TransportMenu.tsx",
+  "areas/viewer/player/UpNextCard.tsx",
+  "areas/viewer/player/UpNextDrawer.tsx",
+  "areas/viewer/player/VisualControls.tsx",
+  "areas/viewer/player/cast/CastControl.tsx",
+  "areas/viewer/remote/PlayOnButton.tsx",
+  "areas/viewer/remote/RemoteReceiver.tsx",
+  "components/assign/AssignChildColumn.tsx",
+  "components/assign/AssignPanel.tsx",
+  "components/beamfall/workbench/PathPickerField.tsx",
+  "components/chrome/AccountMenu.tsx",
+  "components/chrome/AppShell.tsx",
+  "components/chrome/LaunchLensOverlay.tsx",
+  "components/chrome/LibrarySidebar.tsx",
+  "components/chrome/ModeLensPill.tsx",
+  "components/chrome/PhoneTabBar.tsx",
+  "components/chrome/SectionMenu.tsx",
+  "components/layout/DetailHeroLayout.tsx",
+] as const;
+
 // ---------------------------------------------------------------------------
 // Detectors
 // ---------------------------------------------------------------------------
@@ -123,6 +214,7 @@ const MYDATA_CLASS_RE = /(?<![/.\w-])mydata(?:-[a-z0-9-]+)?(?![.\w/-])/;
 const RAW_SELECT_RE = /<select(?=[\s>])/;
 const RAW_TEXTAREA_OR_DIALOG_RE = /<(?:textarea|dialog)(?=[\s>/])/;
 const RAW_INPUT_OPEN_RE = /<input(?=[\s>/])/g;
+const RAW_BUTTON_OPEN_RE = /<button(?=[\s>/])/;
 const EXCLUDED_INPUT_TYPE_RE =
   /\btype\s*=\s*(?:"(?:file|hidden|color|range)"|'(?:file|hidden|color|range)'|\{\s*["'](?:file|hidden|color|range)["']\s*\})/;
 const IMPORT_CLAUSE_RE =
@@ -226,6 +318,20 @@ export function hasRawInputElement(sourcePath: string, source: string): boolean 
     }
   }
   return false;
+}
+
+export function hasRawButtonElement(sourcePath: string, source: string): boolean {
+  if (
+    !/\.[jt]sx?$/.test(sourcePath) ||
+    sourcePath.startsWith("components/ui/") ||
+    sourcePath.startsWith("storybook/") ||
+    sourcePath.startsWith("components/storybook/") ||
+    sourcePath.startsWith("test/") ||
+    /\.(?:test|spec|stories)\.[jt]sx?$/.test(sourcePath)
+  ) {
+    return false;
+  }
+  return RAW_BUTTON_OPEN_RE.test(stripJsxComments(source));
 }
 
 function parseNamedSpecifiers(clause: string): string[] {
@@ -436,6 +542,45 @@ describe("design system conformance", () => {
         false,
       );
     });
+
+    it("detects raw <button elements outside src/components/ui/ and storybook/test scaffolding", () => {
+      expect(
+        hasRawButtonElement("areas/viewer/pages/NewPage.tsx", '<button type="button">Go</button>'),
+      ).toBe(true);
+      expect(
+        hasRawButtonElement("components/chrome/NewBar.tsx", "<button onClick={fn}>Click</button>"),
+      ).toBe(true);
+      expect(hasRawButtonElement("components/ui/button.tsx", '<button data-slot="button" />')).toBe(
+        false,
+      );
+      expect(
+        hasRawButtonElement(
+          "areas/viewer/components/New.stories.tsx",
+          '<button type="button">Story</button>',
+        ),
+      ).toBe(false);
+      expect(
+        hasRawButtonElement(
+          "storybook/Helper.tsx",
+          '<button type="button">Storybook helper</button>',
+        ),
+      ).toBe(false);
+      expect(
+        hasRawButtonElement(
+          "components/storybook/Gallery.tsx",
+          '<button type="button">Gallery</button>',
+        ),
+      ).toBe(false);
+      expect(
+        hasRawButtonElement("test/helper.tsx", '<button type="button">Test helper</button>'),
+      ).toBe(false);
+      expect(
+        hasRawButtonElement("areas/viewer/pages/NewPage.tsx", "// <button>commented</button>"),
+      ).toBe(false);
+      expect(hasRawButtonElement("areas/viewer/pages/NewPage.tsx", "<Button>Lego</Button>")).toBe(
+        false,
+      );
+    });
   });
 
   describe("shrink-only codebase ratchets", () => {
@@ -499,6 +644,7 @@ describe("design system conformance", () => {
         remainingMydataBorrowers: LEGACY_MYDATA_BORROWERS.length,
         remainingRawSelects: LEGACY_RAW_SELECTS.length,
         remainingRawInputs: LEGACY_RAW_INPUTS.length,
+        remainingRawButtons: LEGACY_RAW_BUTTONS.length,
         remainingAdHocAlerts: LEGACY_AD_HOC_ALERT_PARAGRAPHS.length,
         remainingAreaCssFiles: LEGACY_AREA_CSS_FILES.length,
       };
@@ -579,6 +725,11 @@ describe("design system conformance", () => {
         missingStories: [],
         missingConsumers: [],
       });
+    });
+
+    it("10. forbids new raw <button elements outside src/components/ui/", () => {
+      const actual = files.filter((f) => hasRawButtonElement(f.path, f.content)).map((f) => f.path);
+      assertShrinkOnlyRatchet(actual, LEGACY_RAW_BUTTONS);
     });
   });
 });

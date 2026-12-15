@@ -696,7 +696,9 @@ export const ViewerPlayerAndUpNext: Story = {
     await waitFor(() =>
       expect(canvas.getAllByText("Overture for Sodium Lamps").length).toBeGreaterThan(0),
     );
-    const nextTrackButton = await canvas.findByRole("button", { name: /Platform Nine at Dusk/i });
+    const nextTrackButton = await canvas.findByRole("button", {
+      name: /^Play Platform Nine at Dusk$/i,
+    });
     await userEvent.click(nextTrackButton);
     await waitFor(() => {
       expect(canvas.getByText(/2 of 8/)).toBeInTheDocument();
