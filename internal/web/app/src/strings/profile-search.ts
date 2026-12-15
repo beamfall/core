@@ -14,6 +14,9 @@ export const profileSearchStrings = {
     settingsPlaybackSpeedLabel: "Default playback speed",
     settingsTrimSilence: "Remove long pauses",
     settingsTrimSilenceLead: "Skips long silent gaps when the server has found them in the file.",
+    profileSettingsGaplessPlayback: "Gapless playback",
+    profileSettingsGaplessPlaybackHint:
+      "Pre-buffers the next track for seamless transitions between songs.",
     settingsPrePlay: "Play intros and previews first",
     settingsPrePlayLead:
       "Plays the server's intro clips, then previews where an extension offers them, before a title starts.",
@@ -70,6 +73,9 @@ export const profileSearchStrings = {
     settingsTrimSilence: "Supprimer les longues pauses",
     settingsTrimSilenceLead:
       "Saute les longs silences lorsque le serveur les a repérés dans le fichier.",
+    profileSettingsGaplessPlayback: "Lecture sans interruption",
+    profileSettingsGaplessPlaybackHint:
+      "Précharge la piste suivante pour des transitions fluides entre les morceaux.",
     settingsPrePlay: "Lire d’abord les intros et les aperçus",
     settingsPrePlayLead:
       "Lit les clips d’intro du serveur, puis les aperçus proposés par une extension, avant le début d’un titre.",
@@ -126,6 +132,9 @@ export const profileSearchStrings = {
     settingsTrimSilence: "Lange Pausen entfernen",
     settingsTrimSilenceLead:
       "Überspringt lange stille Lücken, wenn der Server sie in der Datei gefunden hat.",
+    profileSettingsGaplessPlayback: "Lückenlose Wiedergabe",
+    profileSettingsGaplessPlaybackHint:
+      "Puffert den nächsten Titel vorab für nahtlose Übergänge zwischen Liedern.",
     settingsPrePlay: "Intros und Vorschauen zuerst abspielen",
     settingsPrePlayLead:
       "Spielt die Intro-Clips des Servers und dann Vorschauen, die eine Erweiterung anbietet, bevor ein Titel startet.",
@@ -183,6 +192,9 @@ export const profileSearchStrings = {
     settingsTrimSilence: "Quitar pausas largas",
     settingsTrimSilenceLead:
       "Omite los silencios largos cuando el servidor los ha encontrado en el archivo.",
+    profileSettingsGaplessPlayback: "Reproducción sin pausas",
+    profileSettingsGaplessPlaybackHint:
+      "Precarga la pista siguiente para lograr transiciones fluidas entre canciones.",
     settingsPrePlay: "Reproducir antes intros y avances",
     settingsPrePlayLead:
       "Reproduce los clips de introducción del servidor y luego los avances que ofrezca una extensión, antes de que empiece un título.",
@@ -240,6 +252,9 @@ export const profileSearchStrings = {
     settingsTrimSilence: "Remover pausas longas",
     settingsTrimSilenceLead:
       "Pula longos intervalos de silêncio quando o servidor os encontrou no arquivo.",
+    profileSettingsGaplessPlayback: "Reprodução contínua",
+    profileSettingsGaplessPlaybackHint:
+      "Faz o pré-carregamento da próxima faixa para transições contínuas entre músicas.",
     settingsPrePlay: "Reproduzir aberturas e prévias primeiro",
     settingsPrePlayLead:
       "Reproduz os clipes de abertura do servidor e depois as prévias oferecidas por uma extensão, antes de um título começar.",

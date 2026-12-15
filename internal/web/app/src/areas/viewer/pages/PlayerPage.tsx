@@ -75,6 +75,7 @@ import {
   containerSkipKey,
   containerSpeedKey,
   encodeBool,
+  encodeGaplessPlayback,
   loadStoredSkipInterval,
   mediaSpeedKey,
   PREF_KEYS,
@@ -1355,6 +1356,7 @@ function FeaturePlayer({
     next: serverQueueRun ? issuedNext : reportedNext,
     advanceID: nextInQueue?.id ?? issuedNext?.mediaID,
     enabled:
+      resolvedPrefs.gaplessPlayback &&
       playing &&
       showAudioStage &&
       !karaokeSong &&
@@ -2622,6 +2624,11 @@ function FeaturePlayer({
     (on: boolean) => storePrefs([{ key: PREF_KEYS.trimSilence, value: encodeBool(on) }]),
     [storePrefs],
   );
+  const setGaplessPlayback = useCallback(
+    (on: boolean) =>
+      storePrefs([{ key: PREF_KEYS.gaplessPlayback, value: encodeGaplessPlayback(on) }]),
+    [storePrefs],
+  );
   const chooseSleep = useCallback(
     (choice: SleepChoice) => {
       const video = videoRef.current;
@@ -3055,6 +3062,8 @@ function FeaturePlayer({
                 onMusicQueueOpenChange={setMusicQueueOpen}
                 serverQueueNextID={serverQueueRun ? (issuedNext?.mediaID ?? "") : undefined}
                 audioStage={showAudioStage}
+                gaplessPlayback={resolvedPrefs.gaplessPlayback}
+                onGaplessPlaybackChange={setGaplessPlayback}
                 lyricsOpen={lyricsOpen}
                 onLyricsOpenChange={setLyricsOpen}
                 onSpeed={listening ? setSpeed : undefined}

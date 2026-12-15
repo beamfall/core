@@ -198,6 +198,8 @@ export function PlayerTransport({
   musicQueueOpen = false,
   serverQueueNextID,
   audioStage = false,
+  gaplessPlayback = true,
+  onGaplessPlaybackChange,
   listening,
   sleepTimer,
   lyricsOpen = false,
@@ -284,6 +286,9 @@ export function PlayerTransport({
   serverQueueNextID?: string;
   /** The audio stage is showing: the transport carries the visualizer control (CORE-2814). */
   audioStage?: boolean;
+  /** Whether gapless audio transition pre-buffering is enabled (default true). */
+  gaplessPlayback?: boolean;
+  onGaplessPlaybackChange?: (on: boolean) => void;
   /**
    * The audio stage's listening rows (speed, long pauses, sleep timer;
    * CORE-2960), drawn at the top of the settings sheet. They portal into the
@@ -1713,6 +1718,24 @@ export function PlayerTransport({
                 )}
                 {audioOnly && <TrackMotionSettings />}
                 {audioOnly && <VisualSettings />}
+                {audioStage && onGaplessPlaybackChange && (
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={gaplessPlayback}
+                    className="bf-settings-row"
+                    data-active={gaplessPlayback ? "" : undefined}
+                    onClick={() => onGaplessPlaybackChange(!gaplessPlayback)}
+                  >
+                    <span aria-hidden="true" className="bf-settings-tile">
+                      <AudioLines />
+                    </span>
+                    <span className="bf-settings-label">{t("playerGaplessPlayback")}</span>
+                    <span className="bf-settings-value">
+                      {gaplessPlayback ? t("playbackInfoOn") : t("playbackInfoOff")}
+                    </span>
+                  </button>
+                )}
                 {!audioOnly && onShowSkipIntervalChange && showSkipIntervalLabel && (
                   <label className="bf-settings-row">
                     <span aria-hidden="true" className="bf-settings-tile">

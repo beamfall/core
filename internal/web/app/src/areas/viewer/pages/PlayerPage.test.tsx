@@ -7637,4 +7637,22 @@ describe("PlayerPage always-skip tracks", () => {
     fireEvent.click(within(drawer).getByRole("button", { name: "Always skip Track 1" }));
     await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t3"));
   });
+
+  it("gates useGaplessAudio on playback.gapless and persists changes from PlayerTransport", async () => {
+    vi.mocked(useGaplessAudio).mockClear();
+    setupAudioRender("media-t1", []);
+
+    await waitFor(() => {
+      expect(vi.mocked(useGaplessAudio).mock.lastCall?.[0]?.enabled).toBe(true);
+    });
+    const transport = vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
+    expect(transport?.gaplessPlayback).toBe(true);
+
+    act(() => transport?.onGaplessPlaybackChange?.(false));
+    await waitFor(() => {
+      expect(setClientPref).toHaveBeenCalledWith("playback.gapless", "off");
+      expect(vi.mocked(useGaplessAudio).mock.lastCall?.[0]?.enabled).toBe(false);
+    });
+    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.gaplessPlayback).toBe(false);
+  });
 });

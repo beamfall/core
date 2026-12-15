@@ -643,4 +643,21 @@ describe("ProfileSettingsPage", () => {
     await waitFor(() => expect(fetchMetadataCredits).toHaveBeenCalled());
     expect(screen.queryByRole("region", { name: "Credits" })).toBeNull();
   });
+
+  it("defaults Gapless playback to on and persists toggling it off and back on", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const toggle = await screen.findByRole("switch", { name: "Gapless playback" });
+    expect(toggle).toBeChecked();
+    expect(screen.getByText(/Pre-buffers the next track/i)).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(setClientPref).toHaveBeenCalledWith("playback.gapless", "off");
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    expect(setClientPref).toHaveBeenCalledWith("playback.gapless", "");
+    expect(toggle).toBeChecked();
+  });
 });

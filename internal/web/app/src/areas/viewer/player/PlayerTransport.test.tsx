@@ -1569,4 +1569,79 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
     expect(preview.style.getPropertyValue("--bf-subtitle-font")).toContain("monospace");
     expect(preview.style.getPropertyValue("--bf-subtitle-edge")).not.toBe("none");
   });
+
+  it("toggles Gapless playback in the audio stage settings menu", async () => {
+    const user = userEvent.setup();
+    const onGaplessPlaybackChange = vi.fn();
+    const audioInfo: PlayerState["info"] = {
+      mediaClass: "audio",
+      decision: "direct-play",
+      audioTracks: [{ streamIndex: 1, codec: "flac", channels: 2, selected: true }],
+    };
+    const { rerender } = render(
+      <Harness
+        playerState={{ ...state, info: audioInfo }}
+        extra={{
+          audioStage: true,
+          gaplessPlayback: true,
+          onGaplessPlaybackChange,
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const toggle = screen.getByRole("menuitemcheckbox", {
+      name: new RegExp(STRINGS.en.playerGaplessPlayback, "i"),
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    await user.click(toggle);
+    expect(onGaplessPlaybackChange).toHaveBeenCalledWith(false);
+
+    rerender(
+      <Harness
+        playerState={{ ...state, info: audioInfo }}
+        extra={{
+          audioStage: true,
+          gaplessPlayback: false,
+          onGaplessPlaybackChange,
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("menuitemcheckbox", {
+        name: new RegExp(STRINGS.en.playerGaplessPlayback, "i"),
+      }),
+    ).toHaveAttribute("aria-checked", "false");
+    await user.click(
+      screen.getByRole("menuitemcheckbox", {
+        name: new RegExp(STRINGS.en.playerGaplessPlayback, "i"),
+      }),
+    );
+    expect(onGaplessPlaybackChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("omits Gapless playback outside the audio stage", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        playerState={{
+          ...state,
+          info: { mediaClass: "video", decision: "direct-play" },
+        }}
+        extra={{
+          audioStage: false,
+          gaplessPlayback: true,
+          onGaplessPlaybackChange: vi.fn(),
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(
+      screen.queryByRole("menuitemcheckbox", {
+        name: new RegExp(STRINGS.en.playerGaplessPlayback, "i"),
+      }),
+    ).toBeNull();
+  });
 });
