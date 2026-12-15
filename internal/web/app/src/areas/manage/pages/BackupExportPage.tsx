@@ -277,7 +277,7 @@ function BackupHistorySection({
             value={dest}
             placeholder={t("backupDestPlaceholder")}
             onChange={setDest}
-            className="grow"
+            className="min-w-0 grow basis-full sm:basis-64"
           />
           <HelpTip label={t("backupDestLabel")} text="backupDestTip" />
           <Button
@@ -639,7 +639,7 @@ function StagedRestorePanel({ selected }: { selected: BackupHistoryEntry | null 
             <span className="manage-cell-num">{setLabel(selected.directory)}</span>
           </p>
           <div className="flex flex-wrap items-end gap-3">
-            <div className="grow space-y-1">
+            <div className="min-w-0 grow basis-full space-y-1 sm:basis-56">
               <Label htmlFor="staged-restore-key">{t("stagedRestoreKeyLabel")}</Label>
               <Input
                 id="staged-restore-key"
@@ -820,7 +820,7 @@ function ExportSection() {
       <div className="space-y-3">
         {exportData && (
           <>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <Stat label={t("exportLibrariesCount")} value={exportData.libraries.length} />
               <Stat label={t("exportMediaCount")} value={exportData.media.length} />
               <Stat label={t("exportCollectionsCount")} value={exportData.collections.length} />
@@ -831,7 +831,7 @@ function ExportSection() {
           </>
         )}
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" onClick={onGenerate} disabled={busy}>
             {busy ? t("exportGenerating") : t("exportGenerate")}
           </Button>

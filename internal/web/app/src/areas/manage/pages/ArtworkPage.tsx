@@ -74,7 +74,7 @@ export function ArtworkPage() {
   return (
     <ManageSection>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
+        <div className="min-w-0 flex-1 space-y-1">
           <Label htmlFor="artwork-media">{t("fieldLocksMediaLabel")}</Label>
           <EntityPicker
             id="artwork-media"

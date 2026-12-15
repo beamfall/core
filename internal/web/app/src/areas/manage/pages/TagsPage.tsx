@@ -316,7 +316,7 @@ function TagTable({
                     />
                     <Select value={editParent} onValueChange={setEditParent}>
                       <SelectTrigger
-                        className="h-8 w-44"
+                        className="h-8 w-full sm:w-44"
                         aria-label={t("tagMove")}
                         autoFocus={editFocus === "parent"}
                       >
@@ -465,7 +465,7 @@ function CreateTagForm({
   return (
     <form className="manage-add-row mt-3 pt-3" onSubmit={submit(() => void onCreate())}>
       <ManageInlineForm>
-        <ManageField id="tag-new-name" label={t("tagNewLabel")} className="min-w-48 flex-1">
+        <ManageField id="tag-new-name" label={t("tagNewLabel")} className="min-w-0 flex-1 basis-48">
           <Input
             id="tag-new-name"
             value={name}
@@ -475,9 +475,9 @@ function CreateTagForm({
             onChange={(e) => setName(e.target.value)}
           />
         </ManageField>
-        <ManageField id="tag-new-parent" label={t("tagParentLabel")}>
+        <ManageField id="tag-new-parent" label={t("tagParentLabel")} className="w-full sm:w-auto">
           <Select value={parentID} onValueChange={setParentID}>
-            <SelectTrigger id="tag-new-parent" className="w-48">
+            <SelectTrigger id="tag-new-parent" className="w-full sm:w-48">
               <SelectValue placeholder={t("tagNoParent")} />
             </SelectTrigger>
             <SelectContent>
@@ -515,9 +515,9 @@ function TargetTypeField({
 }) {
   const t = useT();
   return (
-    <ManageField id={id} label={t("tagTargetType")}>
+    <ManageField id={id} label={t("tagTargetType")} className="w-full sm:w-auto">
       <Select value={value} onValueChange={(v) => onChange(v as TagTargetType)}>
-        <SelectTrigger id={id} className="w-40">
+        <SelectTrigger id={id} className="w-full sm:w-40">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -615,7 +615,11 @@ function AssignSection({
             value={targetType}
             onChange={(type) => changeTarget(type, "")}
           />
-          <ManageField id="assign-target-id" label={t("tagTargetID")} className="min-w-48 flex-1">
+          <ManageField
+            id="assign-target-id"
+            label={t("tagTargetID")}
+            className="min-w-0 flex-1 basis-48"
+          >
             {targetType === "marker" ? (
               <Input
                 id="assign-target-id"
@@ -661,7 +665,11 @@ function AssignSection({
           )}
           <form onSubmit={submit(() => void onAssign())}>
             <ManageInlineForm>
-              <ManageField id="assign-add-tag" label={t("tagAssign")} className="min-w-48 flex-1">
+              <ManageField
+                id="assign-add-tag"
+                label={t("tagAssign")}
+                className="min-w-0 flex-1 basis-48"
+              >
                 <Select
                   value={addTagID}
                   onValueChange={setAddTagID}
@@ -768,7 +776,7 @@ function BulkSection({
           <ManageField
             id="bulk-target-ids"
             label={t("tagBulkTargetIDs")}
-            className="min-w-48 flex-1"
+            className="min-w-0 flex-1 basis-48"
           >
             {targetType === "marker" ? (
               <Input
@@ -803,7 +811,7 @@ function BulkSection({
               <TagChip key={tag.id} name={tag.name} onRemove={() => toggle(tag.id)} />
             ))}
             <Select value="" onValueChange={toggle} disabled={busy || available.length === 0}>
-              <SelectTrigger id="bulk-add-tag" className="w-48">
+              <SelectTrigger id="bulk-add-tag" className="w-full sm:w-48">
                 <SelectValue placeholder={t("tagChooseTag")} />
               </SelectTrigger>
               <SelectContent>
@@ -827,7 +835,7 @@ function BulkSection({
             }}
             options={BULK_MODES.map((m) => ({ value: m, label: modeLabel(m) }))}
           />
-          <span className="ml-auto flex items-center gap-3">
+          <span className="ml-auto flex flex-wrap items-center gap-3">
             {affected !== null && (
               <StatusBadge state="green">
                 {t("tagBulkApplied")} · {affected} {t("tagBulkAffected")}

@@ -263,7 +263,7 @@ export function UploadPage() {
           <div className="grid gap-1">
             <Label htmlFor="upload-library">{t("library")}</Label>
             <Select value={libraryID} onValueChange={setLibraryID} disabled={rows.length > 0}>
-              <SelectTrigger id="upload-library" className="w-64">
+              <SelectTrigger id="upload-library" className="w-full sm:w-64">
                 <SelectValue placeholder={t("library")} />
               </SelectTrigger>
               <SelectContent>
@@ -328,7 +328,7 @@ export function UploadPage() {
         <ManageSection
           title={t("manageUploadQueueHeading", { count: rows.length })}
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {rows.some((r) => Boolean(r.result?.path)) && (
                 <Button
                   type="button"
@@ -434,6 +434,7 @@ function UploadRowView({
           <>
             <Input
               aria-label={`${t("mediaUploadDestination")} ${row.file.name}`}
+              className="min-w-48"
               value={row.destination}
               disabled={placed}
               onChange={(event) => onChange({ destination: event.target.value })}
@@ -451,7 +452,7 @@ function UploadRowView({
                   onValueChange={(value) => onChange({ conflict: value as MediaUploadConflict })}
                 >
                   <SelectTrigger
-                    className="w-64"
+                    className="w-full max-w-64"
                     aria-label={`${t("mediaUploadConflict")} ${row.file.name}`}
                   >
                     <SelectValue />

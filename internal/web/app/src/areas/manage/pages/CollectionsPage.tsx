@@ -105,7 +105,7 @@ export function CollectionsPage() {
           {t("library")}
         </Label>
         <Select value={libraryID} onValueChange={setLibraryID}>
-          <SelectTrigger id="collections-library" className="w-56">
+          <SelectTrigger id="collections-library" className="w-full sm:w-56">
             <SelectValue placeholder={t("library")} />
           </SelectTrigger>
           <SelectContent>
@@ -356,21 +356,21 @@ function ManualCollections({ libraryID }: { libraryID: string }) {
             void onCreate();
           }}
         >
-          <div className="space-y-1">
+          <div className="w-full space-y-1 sm:w-auto">
             <Label htmlFor="collection-name">{t("newCollectionName")}</Label>
             <Input
               id="collection-name"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              className="w-60"
+              className="w-full sm:w-60"
             />
           </div>
-          <div className="space-y-1">
+          <div className="w-full space-y-1 sm:w-auto">
             <Label htmlFor="collection-parent" className="block">
               {t("collectionParent")}
             </Label>
             <Select value={newParent} onValueChange={setNewParent}>
-              <SelectTrigger id="collection-parent" className="w-52">
+              <SelectTrigger id="collection-parent" className="w-full sm:w-52">
                 <SelectValue placeholder={t("collectionTopLevel")} />
               </SelectTrigger>
               <SelectContent>
@@ -517,7 +517,7 @@ function CollectionRow({
       </TableCell>
       <TableCell className="manage-mono text-muted-foreground">{collection.memberCount}</TableCell>
       <TableCell className="text-right">
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
             variant="outline"
@@ -746,7 +746,7 @@ function MembersEditor({
       )}
 
       <div className="manage-add-row mt-3 flex flex-wrap items-end gap-3 border-t pt-3">
-        <div className="grow space-y-1">
+        <div className="min-w-0 grow space-y-1">
           <Label htmlFor="member-ids">{t("addMediaIDsLabel")}</Label>
           <EntityMultiPicker
             id="member-ids"
@@ -969,7 +969,7 @@ function SmartCollectionEditor({
               setName(e.target.value);
               setSaved(false);
             }}
-            className="w-72"
+            className="w-full max-w-sm"
           />
         </div>
         <div className="space-y-1">
@@ -1000,7 +1000,7 @@ function SmartCollectionEditor({
           />
           <p className="text-xs text-muted-foreground">{t("sortExprHelp")}</p>
         </div>
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {saved && (
             <span role="status" className="text-xs text-muted-foreground">
               {t("manageSaved")}

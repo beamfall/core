@@ -214,7 +214,7 @@ export function NavOverridePage() {
       <ManageSection
         title={t("navOverrideHeading")}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {isOverridden && <StatusBadge state="amber">{t("navOverrideActive")}</StatusBadge>}
             <Button type="button" variant="outline" size="sm" disabled={saving} onClick={load}>
               {t("refresh")}
@@ -347,7 +347,7 @@ function NodesPanel({
                   setEditing(null);
                 }
               }}
-              className="w-56"
+              className="w-full sm:w-56"
             />
             <Button type="button" size="sm" disabled={saving} onClick={() => saveLabel(node.id)}>
               {t("navOverrideSaveLabel")}
@@ -359,7 +359,7 @@ function NodesPanel({
         ) : (
           <div
             key={node.id}
-            className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-muted/50"
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md px-2 py-2 hover:bg-muted/50"
           >
             <Switch
               checked={!isHidden}
@@ -367,7 +367,7 @@ function NodesPanel({
               onCheckedChange={() => void toggleHidden(node.id)}
               aria-label={`${t("navOverrideShow")} ${displayString(node.title, displayLocale)}`}
             />
-            <span className="min-w-0 flex-1 text-sm">
+            <span className="min-w-36 flex-1 text-sm">
               <span className={isHidden ? "text-muted-foreground line-through" : ""}>
                 {labelOverride ?? displayString(node.title, displayLocale)}
               </span>
@@ -378,7 +378,7 @@ function NodesPanel({
                 </span>
               )}
             </span>
-            <span className="flex shrink-0 gap-1.5">
+            <span className="ml-auto flex shrink-0 gap-1.5">
               <Button
                 type="button"
                 size="sm"
@@ -457,7 +457,7 @@ function ThemePanel({
           aria-label={t("manageNavAccentPicker")}
           title={t("manageNavAccentPicker")}
         />
-        <div className="grow space-y-1">
+        <div className="min-w-0 grow space-y-1">
           <span className="bf-label-with-tip">
             <Label htmlFor="nav-accent">{t("navOverrideAccentLabel")}</Label>
             <HelpTip label={t("navOverrideAccentLabel")} text="manageNavAccentHelp" />
@@ -471,7 +471,7 @@ function ThemePanel({
             aria-invalid={trimmed !== "" && !valid}
             aria-describedby={trimmed !== "" && !valid ? "nav-accent-error" : undefined}
             onChange={(e) => setAccent(e.target.value)}
-            className="w-40"
+            className="w-full max-w-44"
           />
           {trimmed !== "" && !valid && (
             <p id="nav-accent-error" role="alert" className="text-xs text-[var(--state-warning)]">
@@ -577,7 +577,7 @@ function SectionsPanel({
       actions={
         layouts.length > 0 ? (
           <Select value={layoutID} onValueChange={setLayoutID}>
-            <SelectTrigger className="w-48" aria-label={t("navOverrideLayout")}>
+            <SelectTrigger className="w-full sm:w-48" aria-label={t("navOverrideLayout")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -602,7 +602,7 @@ function SectionsPanel({
             return (
               <div
                 key={section.id}
-                className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-muted/50"
+                className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md px-2 py-2 hover:bg-muted/50"
               >
                 <Switch
                   checked={!isHidden}
@@ -610,13 +610,13 @@ function SectionsPanel({
                   onCheckedChange={() => void toggleHidden(section.id)}
                   aria-label={`${t("navOverrideShow")} ${displayString(section.title, displayLocale)}`}
                 />
-                <span className="min-w-0 flex-1 text-sm">
+                <span className="min-w-36 flex-1 text-sm">
                   <span className={isHidden ? "text-muted-foreground line-through" : ""}>
                     {displayString(section.title, displayLocale) || section.id}
                   </span>
                   <span className="ml-2 text-xs text-muted-foreground">{section.id}</span>
                 </span>
-                <span className="flex shrink-0 gap-1.5">
+                <span className="ml-auto flex shrink-0 gap-1.5">
                   <Button
                     type="button"
                     size="sm"

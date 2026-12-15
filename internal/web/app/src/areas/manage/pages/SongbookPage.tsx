@@ -262,7 +262,7 @@ export function SongbookPage() {
               </Select>
             </div>
           )}
-          <div className="space-y-1">
+          <div className="min-w-0 flex-1 space-y-1 sm:max-w-xs">
             <Label htmlFor="songbook-filter">{t("songbookFilter")}</Label>
             <Input
               id="songbook-filter"
@@ -291,10 +291,10 @@ export function SongbookPage() {
 
       <ManageSection title={t("songbookPatternLabel")}>
         <div className="flex flex-wrap items-end gap-3">
-          <div className="space-y-1">
+          <div className="w-full min-w-0 space-y-1 sm:w-auto">
             <Label>{t("songbookPatternPreset")}</Label>
             <Select value="" onValueChange={setPattern}>
-              <SelectTrigger aria-label={t("songbookPatternPreset")}>
+              <SelectTrigger className="w-full sm:w-64" aria-label={t("songbookPatternPreset")}>
                 <SelectValue placeholder={t("songbookPatternPreset")} />
               </SelectTrigger>
               <SelectContent>
@@ -306,7 +306,7 @@ export function SongbookPage() {
               </SelectContent>
             </Select>
           </div>
-          <div className="min-w-[24rem] flex-1 space-y-1">
+          <div className="w-full min-w-0 space-y-1 sm:min-w-[18rem] sm:flex-1">
             <Label htmlFor="songbook-pattern">{t("songbookPatternLabel")}</Label>
             <Input
               id="songbook-pattern"
@@ -401,6 +401,7 @@ export function SongbookPage() {
                 {COLUMNS.map(({ field, label }) => (
                   <TableCell key={field}>
                     <Input
+                      className="min-w-24"
                       value={row.values[field]}
                       aria-label={t("songbookEditCell", {
                         field: t(label),
