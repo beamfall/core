@@ -123,6 +123,21 @@ describe("parseCalendarEntry", () => {
 });
 
 describe("AirCalendar", () => {
+  it("defaults to Agenda view when initialView is omitted", () => {
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <AirCalendar items={ITEMS} libraries={LIBRARIES} defaultLibraryID="" today={TODAY} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("tab", { name: "Agenda" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Month" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.queryByRole("grid")).toBeNull();
+    expect(screen.getByText("S07E05 · Episode 5")).toBeInTheDocument();
+  });
+
   it("renders Month, Week, and Agenda views, filters by status/library/search, and inspects days", () => {
     render(
       <I18nProvider initialLocale="en">
@@ -175,7 +190,12 @@ describe("AirCalendar", () => {
     render(
       <I18nProvider initialLocale="en">
         <MemoryRouter>
-          <AirCalendar libraries={LIBRARIES} defaultLibraryID="library-tv" today={TODAY} />
+          <AirCalendar
+            libraries={LIBRARIES}
+            defaultLibraryID="library-tv"
+            initialView="month"
+            today={TODAY}
+          />
         </MemoryRouter>
       </I18nProvider>,
     );
@@ -205,7 +225,12 @@ describe("AirCalendar", () => {
     render(
       <I18nProvider initialLocale="en">
         <MemoryRouter>
-          <AirCalendar libraries={LIBRARIES} defaultLibraryID="library-tv" today={TODAY} />
+          <AirCalendar
+            libraries={LIBRARIES}
+            defaultLibraryID="library-tv"
+            initialView="month"
+            today={TODAY}
+          />
         </MemoryRouter>
       </I18nProvider>,
     );
@@ -240,7 +265,7 @@ describe("AirCalendar", () => {
     const { rerender } = render(
       <I18nProvider initialLocale="en">
         <MemoryRouter>
-          <AirCalendar today={TODAY} />
+          <AirCalendar initialView="month" today={TODAY} />
         </MemoryRouter>
       </I18nProvider>,
     );
@@ -258,7 +283,7 @@ describe("AirCalendar", () => {
     rerender(
       <I18nProvider initialLocale="en">
         <MemoryRouter>
-          <AirCalendar today={TODAY} />
+          <AirCalendar initialView="month" today={TODAY} />
         </MemoryRouter>
       </I18nProvider>,
     );

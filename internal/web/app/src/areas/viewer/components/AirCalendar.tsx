@@ -291,7 +291,7 @@ export function AirCalendar({
   items: providedItems,
   defaultLibraryID,
   libraries: providedLibraries,
-  initialView = "month",
+  initialView = "agenda",
   initialStatus = "all",
   today: providedToday,
 }: AirCalendarProps) {
