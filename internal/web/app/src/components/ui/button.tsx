@@ -22,7 +22,8 @@ const buttonVariants = cva(
       variant: {
         default: "bg-primary-action text-primary-action-foreground hover:bg-primary-action/90",
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
-        outline: "border border-input bg-transparent hover:bg-accent hover:text-accent-foreground",
+        outline:
+          "border border-[color-mix(in_srgb,var(--border-subtle)_55%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_3.5%,transparent)] text-foreground hover:border-[color-mix(in_srgb,var(--border-subtle)_80%,transparent)] hover:bg-[color-mix(in_srgb,var(--text-primary)_7.5%,transparent)]",
         // A destructive trigger that does not shout: repeated per-row actions
         // (Revoke, Remove) read as text in the danger hue. The confirm step
         // that actually destroys keeps the filled `destructive` variant.

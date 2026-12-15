@@ -1,6 +1,7 @@
 import { POSTER_SIZES, type PosterSize, usePosterSize } from "@/components/chrome/posterSize";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
 
 const SIZE_LABELS: Record<PosterSize, { name: StringKey; short: StringKey }> = {
@@ -20,7 +21,7 @@ export function PosterSizeControl({ className = "" }: { className?: string }) {
     <div
       role="group"
       aria-label={t("libraryPosterSizeLabel")}
-      className={`flex items-center gap-1 ${className}`}
+      className={cn("bf-view-switch", className)}
     >
       {POSTER_SIZES.map((option) => {
         const label = t(SIZE_LABELS[option].name);

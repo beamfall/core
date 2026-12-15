@@ -2,6 +2,7 @@ import { GalleryHorizontal, LayoutGrid, List, Table2 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
 import {
   LIBRARY_VIEW_MODES,
@@ -62,7 +63,7 @@ export function LibraryDisplayToggle({
     <div
       role="group"
       aria-label={t("libraryBrowseViewLabel")}
-      className={`flex items-center gap-1 ${className}`}
+      className={cn("bf-view-switch", className)}
     >
       {LIBRARY_VIEW_MODES.map((option) => {
         const Icon = MODE_ICONS[option];
