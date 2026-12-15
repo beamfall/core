@@ -67,14 +67,7 @@ const LEGACY_CROSS_AREA_IMPORTS = [
 ] as const;
 
 const LEGACY_AD_HOC_VIEWER_PAGE_WRAPPERS = [
-  "areas/viewer/pages/CollectionListPage.tsx",
-  "areas/viewer/pages/MyDataPage.tsx",
-  "areas/viewer/pages/NotificationsPage.tsx",
-  "areas/viewer/pages/PartyHostPage.tsx",
-  "areas/viewer/pages/PlayOnDisplayPage.tsx",
   "areas/viewer/pages/ProfilePickerPage.tsx",
-  "areas/viewer/pages/ProfileSettingsPage.tsx",
-  "areas/viewer/pages/RemotePage.tsx",
   "areas/viewer/pages/SearchPage.tsx",
   "areas/viewer/pages/ThemeStudioPage.tsx",
 ] as const;
@@ -105,8 +98,6 @@ const LEGACY_RAW_SELECTS = [
   "areas/viewer/components/feeds/FeedCatalogue.tsx",
   "areas/viewer/components/feeds/FeedList.tsx",
   "areas/viewer/components/feeds/FeedRouteSelect.tsx",
-  "areas/viewer/pages/NotificationsPage.tsx",
-  "areas/viewer/pages/PlaylistsPage.tsx",
 ] as const;
 
 const LEGACY_AD_HOC_ALERT_PARAGRAPHS = [
@@ -132,12 +123,8 @@ const LEGACY_AD_HOC_ALERT_PARAGRAPHS = [
   "areas/viewer/components/SubtitleSearchDialog.tsx",
   "areas/viewer/components/feeds/FeedDiscover.tsx",
   "areas/viewer/components/feeds/FeedFollowPanel.tsx",
-  "areas/viewer/pages/CollectionListPage.tsx",
   "areas/viewer/pages/CollectionPage.tsx",
-  "areas/viewer/pages/NotificationsPage.tsx",
   "areas/viewer/pages/PlaylistPage.tsx",
-  "areas/viewer/pages/PlaylistsPage.tsx",
-  "areas/viewer/pages/ProfileSettingsPage.tsx",
   "areas/viewer/pages/SearchPage.tsx",
   "areas/viewer/pages/SmartPlaylistPage.tsx",
   "areas/viewer/player/WatchPartyPanel.tsx",
