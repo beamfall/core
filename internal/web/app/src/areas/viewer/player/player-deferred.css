@@ -1091,6 +1091,9 @@
 }
 
 .bf-transport,
+.bf-transport .bf-scrub-row,
+.bf-transport .bf-controls,
+.bf-transport .bf-player-meta,
 .bf-up-next {
   transition: opacity 140ms var(--ease-standard);
 }
@@ -1101,6 +1104,9 @@
   .bf-player-stage.is-chrome-hidden .bf-transport,
   .bf-player-stage.is-chrome-hidden .bf-up-next,
   .bf-transport,
+  .bf-transport .bf-scrub-row,
+  .bf-transport .bf-controls,
+  .bf-transport .bf-player-meta,
   .bf-up-next {
     transition: none;
   }
@@ -1126,6 +1132,7 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
   ) {
   --bf-idle-chrome: 0.04;
   --bf-idle-card: 0.82;
+  --bf-idle-timeline: 0.48;
   --bf-idle-secondary: 0;
   --bf-idle-backdrop: none;
   --bf-idle-fade: 800ms;
@@ -1140,15 +1147,26 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
     ) {
     --bf-idle-chrome: initial;
     --bf-idle-card: initial;
+    --bf-idle-timeline: initial;
     --bf-idle-secondary: initial;
     --bf-idle-backdrop: initial;
     --bf-idle-fade: initial;
   }
 }
 
-main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
-.bf-player-stage.is-chrome-dim .bf-transport {
-  opacity: var(--bf-idle-chrome, 1);
+main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
+  opacity: var(--bf-idle-secondary, 1);
+  transition: opacity var(--bf-idle-fade, 140ms) var(--ease-standard);
+}
+
+.bf-player-stage.is-chrome-dim .bf-transport .bf-scrub-row {
+  opacity: var(--bf-idle-timeline, 1);
+  transition: opacity var(--bf-idle-fade, 140ms) var(--ease-standard);
+}
+
+.bf-player-stage.is-chrome-dim .bf-transport .bf-controls,
+.bf-player-stage.is-chrome-dim .bf-transport .bf-player-meta {
+  opacity: var(--bf-idle-secondary, 1);
   transition: opacity var(--bf-idle-fade, 140ms) var(--ease-standard);
 }
 
@@ -1243,6 +1261,9 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 @media (prefers-reduced-motion: reduce) {
   main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   .bf-player-stage.is-chrome-dim .bf-transport,
+  .bf-player-stage.is-chrome-dim .bf-transport .bf-scrub-row,
+  .bf-player-stage.is-chrome-dim .bf-transport .bf-controls,
+  .bf-player-stage.is-chrome-dim .bf-transport .bf-player-meta,
   .bf-player-stage.is-chrome-dim .bf-audio-artwork,
   .bf-player-stage.is-chrome-dim .bf-audio-info,
   .bf-player-stage.is-chrome-dim .bf-audio-position-row,
