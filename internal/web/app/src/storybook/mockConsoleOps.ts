@@ -1969,7 +1969,7 @@ export const CONSOLE_OPS_MOCK_HANDLERS: Record<string, StoryMockHandler> = {
     ops.apiTokens = [info, ...ops.apiTokens];
     return {
       createApiToken: {
-        token: "bf_adm_live_9f8e7d6c5b4a3210fedcba9876543210",
+        token: "bf_demo_token",
         info,
       },
     };
@@ -2093,7 +2093,7 @@ export const CONSOLE_OPS_MOCK_HANDLERS: Record<string, StoryMockHandler> = {
     ops.jellyfinKeys = [key, ...ops.jellyfinKeys];
     return {
       createJellyfinCompatKey: {
-        token: "jf_compat_7e8d9c0a1b2c3d4e5f6a7b8c",
+        token: "jf_demo_token",
         key,
       },
     };
