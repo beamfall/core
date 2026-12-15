@@ -393,7 +393,7 @@ export function RenamePage({ initialFolder = "", autoLoad = false }: RenamePageP
           <div
             role="group"
             aria-label={t("renamePresetsLabel")}
-            className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] pb-3"
+            className="flex flex-wrap items-center gap-2 border-b border-[var(--border-hairline)] pb-3"
           >
             <span className="text-xs font-medium text-muted-foreground">
               {t("renamePresetsLabel")}
@@ -578,7 +578,7 @@ export function RenamePage({ initialFolder = "", autoLoad = false }: RenamePageP
           <div
             role="group"
             aria-label={t("renameCleanupLabel")}
-            className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3"
+            className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-3"
           >
             <span className="text-xs font-medium text-muted-foreground">
               {t("renameCleanupLabel")}

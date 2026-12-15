@@ -202,7 +202,7 @@
   overflow-y: auto;
   transform: translate(-50%, -50%);
   padding: 20px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-surface);
   background: var(--bg-raised);
   color: var(--text-primary);
@@ -240,9 +240,9 @@
 .bf-slideshow-sheet select {
   height: 36px;
   padding: 0 8px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: var(--radius-control);
-  background: var(--bg-surface);
+  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
   color: var(--text-primary);
 }
 
@@ -268,9 +268,9 @@
 .bf-slideshow-times input {
   height: 36px;
   padding: 0 8px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-control-quiet);
   border-radius: var(--radius-control);
-  background: var(--bg-surface);
+  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
   color: var(--text-primary);
 }
 
@@ -287,6 +287,13 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+@media (prefers-contrast: more) {
+  .bf-slideshow-sheet select,
+  .bf-slideshow-times input {
+    border-color: var(--border-control);
+  }
 }
 
 .bf-slideshow-keys {

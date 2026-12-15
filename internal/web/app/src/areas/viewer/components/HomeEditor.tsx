@@ -254,7 +254,7 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
       ) : (
         <div className="flex flex-col gap-5">
           {/* Hero Banner Card */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3.5">
             <div className="flex items-center gap-3">
               <div className="rounded-lg bg-primary/10 p-2 text-primary">
                 <Sparkles className="size-4" aria-hidden />
@@ -355,7 +355,7 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
                     key={shelf.id}
                     data-section-id={shelf.id}
                     className={
-                      "flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-3 transition-colors hover:bg-[var(--bg-raised)]" +
+                      "flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3 transition-colors hover:bg-[var(--bg-raised)]" +
                       (shelf.hidden ? " opacity-50" : "") +
                       (dragging === shelf.id ? " ring-2 ring-primary" : "")
                     }
@@ -465,7 +465,7 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-4">
+      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-4">
         <Button disabled={saving || config === null} onClick={save}>
           {t("homeEditSave")}
         </Button>

@@ -112,7 +112,7 @@ export function HomeRuleBuilder({
       className={
         "flex flex-col gap-3 rounded-xl p-3.5 " +
         (depth > 0
-          ? "border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80"
+          ? "border border-[var(--border-hairline)] bg-[var(--bg-surface)]/80"
           : "bg-[var(--bg-root)]/45")
       }
     >

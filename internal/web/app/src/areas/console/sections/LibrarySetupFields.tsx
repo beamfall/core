@@ -621,7 +621,7 @@ function ListField({ idPrefix, field, entry, problems, disabled, onChange }: Fie
               return (
                 <li
                   key={result.feedURL}
-                  className="flex items-center gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2"
+                  className="flex items-center gap-3 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2"
                 >
                   <ResultArt url={result.artworkURL} />
                   <span className="min-w-0 flex-1 break-words text-sm font-medium">
@@ -645,7 +645,7 @@ function ListField({ idPrefix, field, entry, problems, disabled, onChange }: Fie
         </section>
       )}
       {entry.items.length === 0 ? (
-        <p className="m-0 rounded-md border border-dashed border-[var(--border-subtle)] px-3 py-2.5 text-xs text-muted-foreground">
+        <p className="m-0 rounded-md border border-dashed border-[var(--border-hairline)] px-3 py-2.5 text-xs text-muted-foreground">
           {t("librarySetupListEmpty")}
         </p>
       ) : (

@@ -196,7 +196,7 @@ export function MissingProviderKeys({
       <p className="m-0 mt-1 text-dense leading-snug text-muted-foreground">
         {t("libraryProviderKeysLead")}
       </p>
-      <div className="divide-y divide-[var(--border-subtle)]">
+      <div className="divide-y divide-[var(--border-hairline)]">
         {shown.map((key) => (
           <ProviderKeyRow
             key={key.authRef}

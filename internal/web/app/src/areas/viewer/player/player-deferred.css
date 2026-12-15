@@ -4182,9 +4182,9 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   gap: 4px;
   min-height: 30px;
   padding: 0 9px;
-  border: 1px solid var(--border-control);
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 12%, transparent);
   border-radius: 8px;
-  background: transparent;
+  background: color-mix(in oklab, var(--on-scrim) 5%, transparent);
   color: var(--on-scrim);
   font: inherit;
   font-size: 12px;
@@ -4296,7 +4296,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   gap: 3px;
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid var(--border-control);
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 10%, transparent);
   border-radius: 10px;
   background: color-mix(in oklab, var(--on-scrim) 4%, transparent);
   color: var(--on-scrim);
@@ -4380,9 +4380,9 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 .bf-customizer-seg-btn {
   min-height: 32px;
   padding: 5px 8px;
-  border: 1px solid var(--border-control);
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 10%, transparent);
   border-radius: 8px;
-  background: transparent;
+  background: color-mix(in oklab, var(--on-scrim) 4%, transparent);
   color: var(--on-scrim-muted);
   font: inherit;
   font-size: 12px;
@@ -4442,9 +4442,9 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   gap: 8px;
   min-height: 34px;
   padding: 4px 10px;
-  border: 1px solid var(--border-control);
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 10%, transparent);
   border-radius: 8px;
-  background: transparent;
+  background: color-mix(in oklab, var(--on-scrim) 4%, transparent);
   color: var(--on-scrim);
   font: inherit;
   font-size: 12px;
@@ -4544,5 +4544,14 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 
   .bf-customizer-panel {
     animation: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .bf-customizer-reset,
+  .bf-customizer-preset,
+  .bf-customizer-seg-btn,
+  .bf-customizer-swatch {
+    border-color: var(--border-control);
   }
 }

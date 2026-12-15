@@ -877,7 +877,7 @@ export const ProviderKeyManagement: Story = {
     return (
       <MockConsoleBackend>
         <Section heading="taskProviderKeys" lead="taskProviderKeysLead">
-          <div className="console-card console-card-pad divide-y divide-[var(--border-subtle)]">
+          <div className="console-card console-card-pad divide-y divide-[var(--border-hairline)]">
             {SAMPLE_PROVIDER_KEYS.map((key) => (
               <ProviderKeyRow
                 key={key.authRef}

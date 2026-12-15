@@ -138,7 +138,7 @@ function FeedRow({
       data-feed-row={subscription.id}
       data-health-tone={tone}
       className={`flex flex-col gap-2 rounded-[var(--radius-card)] border p-4 ${
-        tone === "warning" ? "border-[var(--state-warning)]" : "border-[var(--border-subtle)]"
+        tone === "warning" ? "border-[var(--state-warning)]" : "border-[var(--border-hairline)]"
       }`}
     >
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">

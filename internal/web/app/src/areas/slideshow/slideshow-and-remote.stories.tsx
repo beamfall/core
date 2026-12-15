@@ -55,7 +55,7 @@ function createAmbientSlideStreamResponse(): Response {
 export const PlayOnDevicePicker: Story = {
   render: () => (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
-      <div className="relative min-h-[340px] rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim p-6 text-on-scrim">
+      <div className="relative min-h-[340px] rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim p-6 text-on-scrim">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <img
@@ -132,7 +132,7 @@ export const RemoteReceiverToast: Story = {
 
     return (
       <div className="mx-auto flex max-w-3xl flex-col gap-5">
-        <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
+        <div className="rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <h1 className="m-0 text-base font-semibold">Remote Receiver (SSE Control)</h1>
@@ -164,7 +164,7 @@ export const RemoteReceiverToast: Story = {
           </div>
         </div>
 
-        <div className="relative min-h-[140px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim p-6 text-on-scrim [transform:translateZ(0)]">
+        <div className="relative min-h-[140px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim p-6 text-on-scrim [transform:translateZ(0)]">
           <p className="m-0 text-sm text-on-scrim/70">
             Viewer Stage Overlay (RemoteMessage renders when a peer device sends a notice)
           </p>
@@ -190,7 +190,7 @@ export const AmbientRemoteControl: Story = {
     },
   },
   render: () => (
-    <div className="mx-auto max-w-lg rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+    <div className="mx-auto max-w-lg rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
       <Routes>
         <Route path="/ambient-remote" element={<AmbientRemotePage />} />
         <Route path="/view/*" element={<p role="status">Opened photo in viewer</p>} />
@@ -216,7 +216,7 @@ export const AmbientRemoteWaiting: Story = {
     initialEntries: ["/ambient-remote"],
   },
   render: () => (
-    <div className="mx-auto max-w-lg rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+    <div className="mx-auto max-w-lg rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
       <Routes>
         <Route path="/ambient-remote" element={<AmbientRemotePage />} />
       </Routes>
@@ -238,7 +238,7 @@ export const SlideshowPhotoStage: Story = {
     initialEntries: ["/slideshow?source=all-items&library=lib-photos"],
   },
   render: () => (
-    <div className="relative h-[680px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim [transform:translateZ(0)]">
+    <div className="relative h-[680px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim [transform:translateZ(0)]">
       <Routes>
         <Route path="/slideshow" element={<SlideshowPage />} />
         <Route path="*" element={<p role="status">Closed slideshow</p>} />
@@ -268,7 +268,7 @@ export const SlideshowSetupDialog: Story = {
     initialEntries: ["/slideshow"],
   },
   render: () => (
-    <div className="relative h-[760px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim [transform:translateZ(0)]">
+    <div className="relative h-[760px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim [transform:translateZ(0)]">
       <Routes>
         <Route path="/slideshow" element={<SlideshowPage />} />
         <Route path="*" element={<p role="status">Closed slideshow</p>} />

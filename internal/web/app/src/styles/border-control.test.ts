@@ -126,10 +126,19 @@ describe("--border-control", () => {
   it("Tailwind's input border and the shared controls use it (including high-contrast fallback)", () => {
     expect(read("styles/global.css")).toContain("--color-input: var(--border-control);");
     expect(read("components/ui/switch.tsx")).toContain(
-      "data-[state=unchecked]:bg-[var(--border-control)]",
+      "contrast-more:data-[state=unchecked]:bg-[var(--border-control)]",
     );
     expect(read("areas/viewer/components/HeaderSearch.tsx")).toContain(
-      "rounded-md border border-[var(--border-control)]",
+      "contrast-more:border-[var(--border-control)]",
+    );
+    expect(read("components/ui/textarea.tsx")).toContain(
+      "contrast-more:border-[var(--border-control)]",
+    );
+    expect(read("components/ui/select.tsx")).toContain(
+      "contrast-more:border-[var(--border-control)]",
+    );
+    expect(read("components/ui/checkbox.tsx")).toContain(
+      "contrast-more:border-[var(--border-control)]",
     );
     expect(read("components/chrome/chrome.css")).toMatch(
       /@media \(prefers-contrast: more\)\s*\{[\s\S]*?\.bf-chip[\s\S]*?border-color:\s*var\(--border-control\)/,

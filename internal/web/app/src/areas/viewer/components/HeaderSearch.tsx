@@ -188,12 +188,12 @@ export function HeaderSearch() {
           spellCheck={false}
           placeholder={t("searchPlaceholder")}
           onKeyDown={onKeyDown}
-          className="h-10 w-10 rounded-md border border-[var(--border-control)] bg-[var(--bg-raised)] px-0 text-sm text-transparent transition-[width,border-color] placeholder:text-transparent max-sm:focus:w-full max-sm:focus:pr-2 max-sm:focus:pl-9 focus:text-[var(--text-primary)] focus:placeholder:text-[var(--text-muted)] sm:w-56 sm:pr-2 sm:pl-9 sm:text-[var(--text-primary)] sm:placeholder:text-[var(--text-muted)] 2xl:w-64 2xl:pr-7 2xl:focus:w-80 max-sm:[&:not(:focus)]:[&::-webkit-search-cancel-button]:hidden"
+          className="h-10 w-10 rounded-md border border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_4.5%,transparent)] px-0 text-sm text-transparent transition-[width,background-color,border-color] placeholder:text-transparent hover:border-[color-mix(in_srgb,var(--text-primary)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6.5%,transparent)] contrast-more:border-[var(--border-control)] max-sm:focus:w-full max-sm:focus:pr-2 max-sm:focus:pl-9 focus:text-[var(--text-primary)] focus:placeholder:text-[var(--text-muted)] sm:w-56 sm:pr-2 sm:pl-9 sm:text-[var(--text-primary)] sm:placeholder:text-[var(--text-muted)] 2xl:w-64 2xl:pr-7 2xl:focus:w-80 max-sm:[&:not(:focus)]:[&::-webkit-search-cancel-button]:hidden"
         />
         {!query && (
           <kbd
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border border-[var(--border-subtle)] px-1.5 text-xs text-[var(--text-muted)] 2xl:block"
+            className="pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border border-[var(--border-hairline)] px-1.5 text-xs text-[var(--text-muted)] 2xl:block"
           >
             /
           </kbd>
@@ -204,7 +204,7 @@ export function HeaderSearch() {
         {/* Rendered inside the header so the viewer register's styles apply. */}
         <Autocomplete.Portal container={anchor}>
           <Autocomplete.Positioner align="end" sideOffset={8} className="z-50 outline-none">
-            <Autocomplete.Popup className="w-[min(26rem,calc(100vw-2rem))] rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl outline-none">
+            <Autocomplete.Popup className="w-[min(26rem,calc(100vw-2rem))] rounded-[var(--radius-card)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xl outline-none">
               <Autocomplete.List
                 aria-label={t("searchResults")}
                 aria-busy={stale}
@@ -255,7 +255,7 @@ export function HeaderSearch() {
               {(hasRows || (settled && !live.failed)) && (
                 <Link
                   to={searchPagePath(live.term)}
-                  className="block border-t border-[var(--border-subtle)] px-3 py-2 text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:text-[var(--text-primary)]"
+                  className="block border-t border-[var(--border-hairline)] px-3 py-2 text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:text-[var(--text-primary)]"
                 >
                   {hasRows ? t("searchSeeAll", { query: live.term }) : t("searchOpenFull")}
                 </Link>

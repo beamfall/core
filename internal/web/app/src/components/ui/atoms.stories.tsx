@@ -350,7 +350,7 @@ export const TabsExample: Story = {
         >
           <Tabs.List
             aria-label="Media details"
-            className="inline-flex gap-1 rounded-[var(--radius-field)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
+            className="inline-flex gap-1 rounded-[var(--radius-field)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
           >
             {["overview", "streams", "subtitles"].map((value) => (
               <Tabs.Tab
@@ -782,7 +782,7 @@ export const Tooltips: Story = {
 
 export const Trees: Story = {
   render: () => (
-    <div className="max-w-sm rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+    <div className="max-w-sm rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
       <Tree.Root aria-label="Media folders" className="flex flex-col gap-1 text-sm">
         <Tree.Item
           aria-level={1}

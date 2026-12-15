@@ -329,7 +329,7 @@ const REFERENCE_NOW = new Date("2026-12-15T12:00:00Z");
 export const FeedHealthStates: Story = {
   render: () => (
     <div className="max-w-xl space-y-4">
-      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+      <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <h3 className="m-0 mb-1 text-sm font-semibold">Healthy (polled recently)</h3>
         <FeedHealth
           health={{ healthStatus: "ok" }}
@@ -337,11 +337,11 @@ export const FeedHealthStates: Story = {
           now={REFERENCE_NOW}
         />
       </div>
-      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+      <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <h3 className="m-0 mb-1 text-sm font-semibold">Pending first poll</h3>
         <FeedHealth health={{ healthStatus: "ok" }} lastPolledAt={null} now={REFERENCE_NOW} />
       </div>
-      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+      <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <h3 className="m-0 mb-1 text-sm font-semibold">Failing (timeout)</h3>
         <FeedHealth
           health={{
@@ -354,7 +354,7 @@ export const FeedHealthStates: Story = {
           now={REFERENCE_NOW}
         />
       </div>
-      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+      <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <h3 className="m-0 mb-1 text-sm font-semibold">Warning (prolonged failure)</h3>
         <FeedHealth
           health={{
@@ -367,7 +367,7 @@ export const FeedHealthStates: Story = {
           now={REFERENCE_NOW}
         />
       </div>
-      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+      <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <h3 className="m-0 mb-1 text-sm font-semibold">Retired</h3>
         <FeedHealth
           health={{ healthStatus: "retired" }}

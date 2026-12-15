@@ -385,7 +385,7 @@ button.path-browser-crumb:hover {
   height: 40px;
   /* Neutral: a decorative heading tile spent the gold accent budget on every page header
    * (CORE-4511); gold stays for focus, selection and live state. */
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: 12px;
   background: var(--bg-raised);
   color: var(--text-secondary);
@@ -419,7 +419,7 @@ button.path-browser-crumb:hover {
  * ============================================================ */
 .collapsible-card {
   min-width: 0;
-  border: 1px solid var(--glass-border, var(--border-strong));
+  border: 1px solid var(--glass-border, var(--border-hairline));
   border-radius: var(--radius-surface);
   background: var(--glass-fill, var(--bg-surface));
 }
@@ -508,7 +508,7 @@ button.path-browser-crumb:hover {
   flex-direction: column;
   gap: 12px;
   padding: 14px 18px 18px;
-  border-top: 1px solid var(--glass-divider, var(--border-subtle));
+  border-top: 1px solid var(--glass-divider, var(--border-hairline));
 }
 
 .collapsible-card-actions {
@@ -548,7 +548,7 @@ button.path-browser-crumb:hover {
 .bf-help-tip-popup {
   max-width: min(22rem, calc(100vw - 2rem));
   padding: 10px 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-control);
   background: var(--bg-surface);
   color: var(--text-secondary);
@@ -595,5 +595,12 @@ button.path-browser-crumb:hover {
   .bf-setting-found {
     animation: none;
     box-shadow: 0 0 0 3px var(--focus-ring);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .collapsible-card,
+  .bf-help-tip-popup {
+    border-color: var(--border-strong);
   }
 }

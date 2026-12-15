@@ -26,7 +26,7 @@ function badgeClassForTone(tone?: string): string {
     case "accent":
       return "border-[var(--accent-primary)] text-[var(--accent-primary)]";
     default:
-      return "border-[var(--border-subtle)] text-[var(--text-secondary)]";
+      return "border-[var(--border-hairline)] text-[var(--text-secondary)]";
   }
 }
 
@@ -145,7 +145,7 @@ export function PluginSurfaceRenderer({
   return (
     <section
       aria-label={heading}
-      className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+      className="flex flex-col gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-col gap-1">
@@ -158,7 +158,7 @@ export function PluginSurfaceRenderer({
           {showWorkflowLink && data?.workflowSurfaceID && (
             <Link
               to={`/plugin/${encodeURIComponent(surface.pluginID)}/${encodeURIComponent(data.workflowSurfaceID)}`}
-              className="rounded-md border border-[var(--border-control)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+              className="rounded-md border border-[var(--border-control-quiet)] bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] contrast-more:border-[var(--border-control)]"
             >
               {t("pluginSurfaceOpenWorkflow")}
             </Link>
@@ -179,7 +179,7 @@ export function PluginSurfaceRenderer({
       </div>
 
       {headerPrompt && (
-        <div className="flex flex-col gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
+        <div className="flex flex-col gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3">
           {headerPrompt.action.confirmMessage && (
             <p className="text-xs text-[var(--text-secondary)]">
               {headerPrompt.action.confirmMessage}
@@ -223,7 +223,7 @@ export function PluginSurfaceRenderer({
       )}
 
       {data?.headerToggles && data.headerToggles.length > 0 && (
-        <div className="flex flex-wrap items-center gap-4 border-t border-[var(--border-subtle)] pt-3">
+        <div className="flex flex-wrap items-center gap-4 border-t border-[var(--border-hairline)] pt-3">
           {data.headerToggles.map((tg) => (
             <div key={tg.id} className="flex items-center gap-2.5">
               <Switch
@@ -288,7 +288,7 @@ export function PluginSurfaceRenderer({
             return (
               <li
                 key={item.id || item.title}
-                className="flex flex-col justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3"
+                className="flex flex-col justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3"
               >
                 <div className="flex gap-3">
                   {item.imageURL && (
@@ -323,7 +323,7 @@ export function PluginSurfaceRenderer({
                         {item.meta.map((m) => (
                           <span
                             key={`${m.label}:${m.value}`}
-                            className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                            className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
                           >
                             {m.label}: {m.value}
                           </span>
@@ -334,7 +334,7 @@ export function PluginSurfaceRenderer({
                 </div>
 
                 {prompting && promptTarget ? (
-                  <div className="flex flex-col gap-2 border-t border-[var(--border-subtle)] pt-2">
+                  <div className="flex flex-col gap-2 border-t border-[var(--border-hairline)] pt-2">
                     {promptTarget.action.confirmMessage && (
                       <p className="text-xs text-[var(--text-secondary)]">
                         {promptTarget.action.confirmMessage}
@@ -376,11 +376,11 @@ export function PluginSurfaceRenderer({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-2">
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-2">
                     {item.mediaID && (
                       <Link
                         to={`/media/${encodeURIComponent(item.mediaID)}`}
-                        className="rounded-md border border-[var(--border-control)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
+                        className="rounded-md border border-[var(--border-control-quiet)] bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)] contrast-more:border-[var(--border-control)]"
                       >
                         {t("pluginSurfaceOpenInLibrary")}
                       </Link>

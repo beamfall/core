@@ -128,7 +128,7 @@ export function CollectionListPage() {
         )}
         {mine.length > 0 && (
           <section
-            className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+            className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-[22px] py-5"
             aria-label={t("viewerCollectionsMine")}
           >
             <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
@@ -139,7 +139,7 @@ export function CollectionListPage() {
         )}
         {sharedWithMe.length > 0 && (
           <section
-            className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+            className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-[22px] py-5"
             aria-label={t("viewerCollectionsSharedWithMe")}
           >
             <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
@@ -162,7 +162,7 @@ export function CollectionListPage() {
             return (
               <section
                 key={group.library.id}
-                className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+                className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-[22px] py-5"
                 aria-label={heading || t("viewerCollectionsTitle")}
               >
                 {heading && (
@@ -311,7 +311,7 @@ function NewCollectionForm({
 
   return (
     <form
-      className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+      className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-[22px] py-5"
       onSubmit={submit}
       aria-label={t("viewerCollectionsNew")}
     >

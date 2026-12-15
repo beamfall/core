@@ -202,7 +202,7 @@ Controls sit on quiet tonal surfaces rather than a wall of pronounced outlined b
 
 - **Toolbar chips & toggles (`.bf-chip`, `.bf-chip-square`):** Use borderless subtle tonal fills (`color-mix(in srgb, var(--text-primary) 5%, transparent)`, `9%` on hover) instead of heavy `1px` outlined boxes. Active toggles (`[aria-pressed="true"]`) elevate with a soft accent-tinted surface and whisper-thin top highlight (`box-shadow: inset 0 1px 0 var(--surface-highlight)`), never a loud gold/amber border box.
 - **Grouped & segmented controls (`.bf-view-switch`, `.segmented`, `LibraryDisplayToggle`, `PosterSizeControl`):** Place mutually exclusive choices inside one unified low-profile tonal track (`padding: 3px`, `border-radius: 10px`) with borderless inner items and an elevated `--bg-raised` active pill — never a row of separate bordered squares.
-- **Inputs & outline buttons (`<Input>`, `.bf-browse-search`, `<Button variant="outline">`):** Pair recessed or soft tonal fills with whisper-thin translucent `--border-subtle` hairlines that clarify on hover/focus (`focus-visible` ring and high-contrast `--border-control` overrides under `@media (prefers-contrast: more)` stay intact).
+- **Inputs & outline buttons (`<Input>`, `<Textarea>`, `<SelectTrigger>`, `<Button variant="outline">`, `<Checkbox>`):** Pair recessed or soft tonal fills with whisper-thin translucent `--border-hairline` / `--border-control-quiet` hairlines that clarify on hover/focus (`focus-visible` ring and high-contrast `--border-control` / `--border-strong` overrides under `@media (prefers-contrast: more)` stay intact).
 
 ---
 

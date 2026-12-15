@@ -198,9 +198,9 @@ function LiveWebPreview({ surface }: { surface: SurfaceCardSpec }) {
   return (
     <div
       data-surface-preview={surface.id}
-      className="flex flex-col gap-3 rounded-[var(--radius-field)] border border-[var(--border-subtle)] bg-[var(--bg-root)] p-3"
+      className="flex flex-col gap-3 rounded-[var(--radius-field)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-3"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-2">
         <span className="text-xs font-semibold text-[var(--text-primary)]">Orbital Horizon</span>
         <Badge variant="secondary">Live</Badge>
       </div>
@@ -252,7 +252,7 @@ function NativeSnapshotSlot({
 }) {
   if (snapshotSrc) {
     return (
-      <div className="overflow-hidden rounded-[var(--radius-field)] border border-[var(--border-subtle)] bg-[var(--bg-root)]">
+      <div className="overflow-hidden rounded-[var(--radius-field)] border border-[var(--border-hairline)] bg-[var(--bg-root)]">
         <img
           src={snapshotSrc}
           alt={`${surface.name} (${surface.target}) parity snapshot`}
@@ -267,7 +267,7 @@ function NativeSnapshotSlot({
   return (
     <div
       data-snapshot-slot={surface.id}
-      className="flex flex-col justify-between gap-3 rounded-[var(--radius-field)] border border-dashed border-[var(--border-control)] bg-[var(--bg-root)] p-3"
+      className="flex flex-col justify-between gap-3 rounded-[var(--radius-field)] border border-dashed border-[var(--border-control-quiet)] contrast-more:border-[var(--border-control)] bg-[var(--bg-root)] p-3"
     >
       <div className="flex items-center justify-between gap-2">
         <Badge variant="outline">Snapshot slot</Badge>
@@ -278,7 +278,7 @@ function NativeSnapshotSlot({
 
       <div
         aria-hidden
-        className={`mx-auto flex w-full flex-col justify-between rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 ${
+        className={`mx-auto flex w-full flex-col justify-between rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 ${
           isPortrait ? "max-w-[11rem] min-h-24" : "min-h-24"
         }`}
       >
@@ -328,7 +328,7 @@ function SurfaceCard({ surface, snapshotSrc }: { surface: SurfaceCardSpec; snaps
         <p className="m-0 text-xs text-[var(--text-secondary)]">{surface.parityFocus}</p>
       </CardContent>
 
-      <CardFooter className="flex-wrap justify-between gap-2 border-t border-[var(--border-subtle)] pt-4 text-xs text-[var(--text-muted)]">
+      <CardFooter className="flex-wrap justify-between gap-2 border-t border-[var(--border-hairline)] pt-4 text-xs text-[var(--text-muted)]">
         <span>{surface.tokenSource}</span>
         <span>{surface.harness}</span>
       </CardFooter>
@@ -374,7 +374,7 @@ export function PlatformGallery({ initialPlatform = "all", snapshots = {} }: Pla
       >
         <Tabs.List
           aria-label="Filter platform surfaces"
-          className="inline-flex flex-wrap gap-1 rounded-[var(--radius-field)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
+          className="inline-flex flex-wrap gap-1 rounded-[var(--radius-field)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
         >
           {[
             { value: "all", label: "All Surfaces (11)" },

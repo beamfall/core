@@ -124,7 +124,7 @@ export const WatchTogetherAndPanel: Story = {
 
     return (
       <div className="mx-auto flex max-w-6xl flex-col gap-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim p-5 text-on-scrim">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim p-5 text-on-scrim">
           <div className="flex items-center gap-4">
             <img
               src={STAGE_ARTWORK}
@@ -156,7 +156,7 @@ export const WatchTogetherAndPanel: Story = {
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">
-          <div className="relative min-h-[540px] rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim p-5 text-on-scrim">
+          <div className="relative min-h-[540px] rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim p-5 text-on-scrim">
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-1">
                 <h2 className="m-0 text-sm font-semibold">
@@ -196,7 +196,7 @@ export const WatchTogetherAndPanel: Story = {
             </div>
           </div>
 
-          <div className="relative min-h-[540px] rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim p-5 text-on-scrim">
+          <div className="relative min-h-[540px] rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim p-5 text-on-scrim">
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-1">
                 <h2 className="m-0 text-sm font-semibold">Follower Screen (Lead Sync)</h2>
@@ -345,7 +345,7 @@ export const PartyStageActive: Story = {
     initialEntries: ["/party/stage/party-1"],
   },
   render: () => (
-    <div className="min-h-[680px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim">
+    <div className="min-h-[680px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim">
       <Routes>
         <Route path="/party/stage/:sessionID" element={<PartyStagePage />} />
       </Routes>
@@ -378,7 +378,7 @@ export const PartyStageIdle: Story = {
     },
   },
   render: () => (
-    <div className="min-h-[680px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-scrim">
+    <div className="min-h-[680px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim">
       <Routes>
         <Route path="/party/stage/:sessionID" element={<PartyStagePage />} />
       </Routes>

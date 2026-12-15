@@ -232,7 +232,7 @@ export function LibraryGrantEditor({
 
   return (
     <div
-      className="space-y-2 border-t border-[var(--border-subtle)] pt-4"
+      className="space-y-2 border-t border-[var(--border-hairline)] pt-4"
       data-setting="console.schedules.libraryAccess"
     >
       <div className="space-y-1">
@@ -466,7 +466,7 @@ function SchedulePreview({ windows }: { windows: AccessWindowInput[] }) {
   const now = new Date();
   const next = nextTransition(windows, now.getDay(), now.getHours() * 60 + now.getMinutes());
   return (
-    <div className="space-y-1 border-t border-[var(--border-subtle)] pt-3 text-dense text-muted-foreground">
+    <div className="space-y-1 border-t border-[var(--border-hairline)] pt-3 text-dense text-muted-foreground">
       <p>{t("accessScheduleServerLocalNote")}</p>
       {next ? (
         <p>
@@ -556,7 +556,7 @@ function ManagedPolicyControls({
   // console reads neither back, so neither can be kept in view while set.
   if (!managed && !showAdvanced) return null;
   return (
-    <div className="space-y-4 border-t border-[var(--border-subtle)] pt-4">
+    <div className="space-y-4 border-t border-[var(--border-hairline)] pt-4">
       <Advanced>
         <div className="flex flex-wrap items-end gap-2" data-setting="console.schedules.streamCap">
           <div className="space-y-1">
@@ -669,14 +669,14 @@ function AccessGrantList({ profileID, version }: { profileID: string; version: n
 
   if (failed) {
     return (
-      <div className="border-t border-[var(--border-subtle)] pt-4">
+      <div className="border-t border-[var(--border-hairline)] pt-4">
         <p className="text-xs text-muted-foreground">{t("accessGrantsUnavailable")}</p>
       </div>
     );
   }
 
   return (
-    <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2">
+    <div className="border-t border-[var(--border-hairline)] pt-4 space-y-2">
       <div className="space-y-1">
         <Label className="text-xs">{t("accessGrantsHeading")}</Label>
         <p className="text-xs text-muted-foreground">{t("accessGrantsHint")}</p>
@@ -688,7 +688,7 @@ function AccessGrantList({ profileID, version }: { profileID: string; version: n
         data.map((grant) => (
           <div
             key={grant.mediaID}
-            className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-hairline)] px-3 py-2"
           >
             <span className="truncate font-mono text-xs">{grant.mediaID}</span>
             <ConfirmButton
@@ -755,14 +755,14 @@ function AccessRequestList({
 
   if (failed) {
     return (
-      <div className="border-t border-[var(--border-subtle)] pt-4">
+      <div className="border-t border-[var(--border-hairline)] pt-4">
         <p className="text-xs text-muted-foreground">{t("accessRequestsUnavailable")}</p>
       </div>
     );
   }
 
   return (
-    <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2">
+    <div className="border-t border-[var(--border-hairline)] pt-4 space-y-2">
       <div className="space-y-1">
         <Label className="text-xs">{t("accessRequestsHeading")}</Label>
         <p className="text-xs text-muted-foreground">{t("accessRequestsHint")}</p>
@@ -778,7 +778,7 @@ function AccessRequestList({
       {rows.map((request) => (
         <div
           key={request.id}
-          className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
+          className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-hairline)] px-3 py-2"
         >
           <MediaTitle mediaID={request.mediaID} />
           <span className="flex gap-2">

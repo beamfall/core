@@ -803,7 +803,7 @@ function LaunchExperienceSettings({
           return (
             <label
               key={option.id}
-              className="flex cursor-pointer items-start gap-3 rounded-[var(--radius-field)] border border-[var(--border-subtle)] px-3 py-2.5 transition-colors hover:border-[var(--border-strong)]"
+              className="flex cursor-pointer items-start gap-3 rounded-[var(--radius-field)] border border-[var(--border-hairline)] px-3 py-2.5 transition-colors hover:border-[var(--border-hairline-hover)]"
             >
               <input
                 type="radio"
@@ -979,7 +979,7 @@ const PRESET_ACCENTS = THEME_PRESETS.filter((p) => p.id !== "high-contrast").red
 }, []);
 
 const SWATCH_CLASS =
-  "flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-strong)] px-2 text-xs text-[var(--text-secondary)] peer-checked:ring-2 peer-checked:ring-[var(--focus-ring)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--focus-ring)]";
+  "flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-full border border-[color-mix(in_srgb,var(--text-primary)_12%,transparent)] contrast-more:border-[var(--border-strong)] px-2 text-xs text-[var(--text-secondary)] peer-checked:ring-2 peer-checked:ring-[var(--focus-ring)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--focus-ring)]";
 
 /**
  * The accent picker (ADR-0231 D8): the theme's own accent, each preset's accent, or any colour.
@@ -1035,7 +1035,7 @@ function AccentPicker({ accent, onPick }: { accent: string; onPick: (value: stri
           type="color"
           aria-label={t("settingsAccentCustom")}
           defaultValue={accent || THEME_DEFAULT_ACCENT}
-          className="h-8 w-10 cursor-pointer rounded-[var(--radius-control)] border border-[var(--border-strong)] bg-transparent"
+          className="h-8 w-10 cursor-pointer rounded-[var(--radius-control)] border border-[color-mix(in_srgb,var(--text-primary)_12%,transparent)] contrast-more:border-[var(--border-strong)] bg-transparent"
         />
       </div>
     </div>

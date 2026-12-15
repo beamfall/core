@@ -127,7 +127,7 @@ function GovernorStatus() {
           <dl
             role="group"
             aria-label={t("governorStatusAria")}
-            className="m-0 flex flex-wrap gap-x-6 gap-y-2 border-y border-[var(--border-subtle)] py-2"
+            className="m-0 flex flex-wrap gap-x-6 gap-y-2 border-y border-[var(--border-hairline)] py-2"
           >
             <StatFact label="governorWorkers" value={data.generationWorkers} />
             <StatFact

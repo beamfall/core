@@ -198,9 +198,9 @@ export function HomeShelfInspector({
       aria-label={draft.title || "Edit shelf"}
       className="fixed inset-0 z-50 flex justify-end bg-background/80 backdrop-blur-xs"
     >
-      <div className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
+      <div className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl">
         {/* Sticky Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-6 py-4">
           <h3
             className="min-w-0 truncate text-lg font-semibold tracking-tight"
             title={draft.title || "Edit shelf"}
@@ -621,7 +621,7 @@ export function HomeShelfInspector({
               (draft.source.type === "builtin" &&
                 draft.source.builtinKind !== "next-up" &&
                 draft.source.builtinKind !== "continue-listening")) && (
-              <label className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3 text-xs">
+              <label className="flex items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-3 text-xs">
                 <span className="font-medium text-[var(--text-secondary)]">
                   {t("homeShelfRollUp")}
                 </span>
