@@ -1333,3 +1333,156 @@ func TestShortEpisodeClampedTailOffset(t *testing.T) {
 		t.Fatalf("credits = %+v (ok=%v), want [370,400]", credits, ok)
 	}
 }
+
+func TestReverseFingerprintDetectsEpisode2RecapFromSinglePriorEpisode(t *testing.T) {
+	st := storetest.Open(t)
+	ep1, p1 := seedVideo(t, st, "library-local", "ep1", 360)
+	ep2, p2 := seedVideo(t, st, "library-local", "ep2", 360)
+	enable(t, st, "library-local")
+	linkOrderedContainer(t, st, "library-local", "container-ep2-recap", ep1.ID, ep2.ID)
+
+	ep1Sig := repeat(0.05, 360)
+	ep2Sig := repeat(0.95, 360)
+	copy(ep2Sig[2:6], repeat(0.25, 4))
+	copy(ep2Sig[7:11], repeat(0.35, 4))
+	copy(ep2Sig[12:16], repeat(0.45, 4))
+	copy(ep1Sig[60:64], repeat(0.25, 4))
+	copy(ep1Sig[150:154], repeat(0.35, 4))
+	copy(ep1Sig[260:264], repeat(0.45, 4))
+
+	det := &fakeDetector{
+		chaptersByPath: map[string][]ffmpeg.Chapter{},
+		fingerprintByPath: map[string][]float64{
+			p1: ep1Sig,
+			p2: ep2Sig,
+		},
+		tailByPath: map[string][]float64{},
+	}
+	svc := NewService(st, det)
+	svc.now = fixedClock()
+	if err := svc.DetectForMedia(context.Background(), ep2.ID); err != nil {
+		t.Fatalf("DetectForMedia ep2: %v", err)
+	}
+	recap, ok := segmentOfKind(markersOf(t, st, ep2.ID), "recap")
+	if !ok || recap.StartSeconds != 2 || recap.EndSeconds == nil || *recap.EndSeconds != 16 {
+		t.Fatalf("ep2 recap = %+v (ok=%v), want [2,16]", recap, ok)
+	}
+}
+
+func TestReverseFingerprintToleratesRemixGainDeltaWithSpectralConfirmation(t *testing.T) {
+	st := storetest.Open(t)
+	ep1, p1 := seedVideo(t, st, "library-local", "remix-ep1", 360)
+	ep2, p2 := seedVideo(t, st, "library-local", "remix-ep2", 360)
+	enable(t, st, "library-local")
+	linkOrderedContainer(t, st, "library-local", "container-remix-recap", ep1.ID, ep2.ID)
+
+	clip1 := noise(501, 6)
+	clip2 := noise(502, 6)
+	loud1 := repeat(0.12, 360)
+	loud2 := repeat(0.88, 360)
+	// Recap clips are mixed ~0.03 quieter in ep2's recap than in ep1, while spectral shape matches.
+	copy(loud1[80:86], repeat(0.45, 6))
+	copy(loud1[210:216], repeat(0.55, 6))
+	copy(loud2[2:8], repeat(0.42, 6))
+	copy(loud2[9:15], repeat(0.52, 6))
+
+	spec1 := join(noise(503, 80), clip1, noise(504, 124), clip2, noise(505, 144))
+	spec2 := join(noise(506, 2), jitter(507, clip1), noise(508, 1), jitter(509, clip2), noise(510, 345))
+
+	det := &fakeDetector{
+		chaptersByPath:    map[string][]ffmpeg.Chapter{},
+		fingerprintByPath: map[string][]float64{p1: loud1, p2: loud2},
+		framesByPath:      map[string][]uint32{p1: spec1, p2: spec2},
+		tailByPath:        map[string][]float64{},
+	}
+	svc := NewService(st, det)
+	svc.now = fixedClock()
+	if err := svc.DetectForMedia(context.Background(), ep2.ID); err != nil {
+		t.Fatalf("DetectForMedia: %v", err)
+	}
+	recap, ok := segmentOfKind(markersOf(t, st, ep2.ID), "recap")
+	if !ok || recap.StartSeconds != 2 || recap.EndSeconds == nil || *recap.EndSeconds != 15 {
+		t.Fatalf("recap = %+v (ok=%v), want [2,15]", recap, ok)
+	}
+}
+
+func TestTrimRecapBeforeIntroOnCrossfadeOverlap(t *testing.T) {
+	trimmed, ok := trimRecapBeforeIntro(
+		segment{start: 0, end: 47, confidence: 0.9},
+		segment{start: 45, end: 105, confidence: 0.95},
+		false,
+	)
+	if !ok || trimmed.start != 0 || trimmed.end != 45 {
+		t.Fatalf("trimmed = %+v (ok=%v), want [0,45]", trimmed, ok)
+	}
+	if _, ok := trimRecapBeforeIntro(
+		segment{start: 46, end: 70, confidence: 0.9},
+		segment{start: 45, end: 105, confidence: 0.95},
+		false,
+	); ok {
+		t.Fatal("recap starting inside intro should be dropped")
+	}
+}
+
+type failingCueDetector struct {
+	*fakeDetector
+	cueErr error
+}
+
+func (f *failingCueDetector) OpeningTextCues(_ context.Context, _ string, _ int) ([]ffmpeg.TextCue, error) {
+	return nil, f.cueErr
+}
+
+func TestRecapCueErrorDoesNotAbortFingerprintAnalysis(t *testing.T) {
+	st := storetest.Open(t)
+	ep1, p1 := seedVideo(t, st, "library-local", "cue-err-1", 360)
+	ep2, p2 := seedVideo(t, st, "library-local", "cue-err-2", 360)
+	enable(t, st, "library-local")
+	linkOrderedContainer(t, st, "library-local", "container-cue-err", ep1.ID, ep2.ID)
+
+	ep1Sig := repeat(0.05, 360)
+	ep2Sig := repeat(0.95, 360)
+	copy(ep2Sig[2:6], repeat(0.25, 4))
+	copy(ep2Sig[7:11], repeat(0.35, 4))
+	copy(ep2Sig[12:16], repeat(0.45, 4))
+	copy(ep1Sig[60:64], repeat(0.25, 4))
+	copy(ep1Sig[150:154], repeat(0.35, 4))
+	copy(ep1Sig[260:264], repeat(0.45, 4))
+
+	det := &failingCueDetector{
+		fakeDetector: &fakeDetector{
+			chaptersByPath:    map[string][]ffmpeg.Chapter{},
+			fingerprintByPath: map[string][]float64{p1: ep1Sig, p2: ep2Sig},
+			tailByPath:        map[string][]float64{},
+		},
+		cueErr: errors.New("corrupt subtitle stream"),
+	}
+	svc := NewService(st, det)
+	svc.now = fixedClock()
+	if err := svc.DetectForMedia(context.Background(), ep2.ID); err != nil {
+		t.Fatalf("DetectForMedia failed on cue error: %v", err)
+	}
+	if _, ok := segmentOfKind(markersOf(t, st, ep2.ID), "recap"); !ok {
+		t.Fatal("expected audio recap even when OpeningTextCues fails")
+	}
+}
+
+func TestRecapCuePhraseAndChapterMultilingual(t *testing.T) {
+	for _, text := range []string{
+		"Last week on…",
+		"In the last episode",
+		"Précédemment dans la série",
+		"Was bisher geschah",
+		"En el episodio anterior",
+		"No episódio anterior",
+	} {
+		if !recapCuePhrase(text) {
+			t.Errorf("recapCuePhrase(%q) = false, want true", text)
+		}
+	}
+	for _, title := range []string{"Last Week", "Previous Episode", "Résumé", "Rückblick", "Resumen", "Recapitulación"} {
+		if got := kindFromChapterTitle(title); got != "recap" {
+			t.Errorf("kindFromChapterTitle(%q) = %q, want recap", title, got)
+		}
+	}
+}

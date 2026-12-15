@@ -65,6 +65,7 @@ import {
 } from "../lib/subtitleAppearance";
 import { useSubtitleSearchAvailable } from "../lib/subtitleSearch";
 import {
+  type AutoSkipSegment,
   buildChapterList,
   buildMarkerStripModel,
   chapterSeekTarget,
@@ -213,6 +214,7 @@ export function PlayerTransport({
   onPreviousInQueue,
   onNextInQueue,
   onSkipToNext,
+  onManualSkipSegment,
   previousTitle,
   nextTitle,
   upNextOpen,
@@ -296,6 +298,8 @@ export function PlayerTransport({
   onNextInQueue?: () => void;
   /** Advance directly to the next episode when skipping terminal credits. */
   onSkipToNext?: () => void;
+  /** Called after manually skipping a segment so the player can surface an Undo overlay. */
+  onManualSkipSegment?: (segment: AutoSkipSegment) => void;
   /** The previous item's title: names the Previous control and shows on hover or focus. */
   previousTitle?: string;
   /** The next item's title: names the Next control and shows on hover or focus. */
@@ -1218,6 +1222,9 @@ export function PlayerTransport({
     }
     if (videoRef.current) {
       seekTo(activeSkip.endSeconds);
+      if (!followerLocked) {
+        onManualSkipSegment?.(activeSkip);
+      }
     }
   }
 
@@ -1439,7 +1446,12 @@ export function PlayerTransport({
       )}
 
       {markerModel.skip && (
-        <button type="button" onClick={handleSkipSegment} className="bf-control is-skip-segment">
+        <button
+          type="button"
+          onClick={handleSkipSegment}
+          data-segment-kind={markerModel.skip.segmentKind}
+          className="bf-control is-skip-segment"
+        >
           <span>{skipSegmentLabel(markerModel.skip, t)}</span>
           <kbd className="bf-skip-segment-kbd" aria-hidden="true">
             S
@@ -1519,6 +1531,7 @@ export function PlayerTransport({
                         <span
                           key={`range-${i}`}
                           title={range.title}
+                          data-segment-kind={range.segmentKind}
                           className="bf-marker-range"
                           style={{
                             left: `${range.leftPercent}%`,

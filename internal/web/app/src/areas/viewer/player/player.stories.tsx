@@ -285,14 +285,27 @@ export const PlayingNextOverlay: Story = {
           />
         </div>
 
-        <div className="relative min-h-[220px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-4">
+        <div className="relative min-h-[260px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-root)] p-4">
           <span className="text-dense text-[var(--text-muted)]">
             Floating Skip Prompts &amp; SkippedOverlay · {status}
           </span>
-          <div className="bf-transport has-skip-segment relative mt-4 min-h-[140px] rounded-[var(--radius-card)] bg-[var(--scrim)] p-4">
+          <div className="bf-transport has-skip-segment relative mt-4 min-h-[180px] rounded-[var(--radius-card)] bg-[var(--scrim)] p-4">
             <div className="flex flex-col items-end gap-2">
               <button
                 type="button"
+                data-segment-kind="recap"
+                className="bf-control is-skip-segment"
+                onClick={() => setStatus("Skipped Recap")}
+              >
+                <span>Skip Recap</span>
+                <kbd className="bf-skip-segment-kbd" aria-hidden="true">
+                  S
+                </kbd>
+                <ChevronRight aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-segment-kind="intro"
                 className="bf-control is-skip-segment"
                 onClick={() => setStatus("Skipped Intro")}
               >
@@ -304,6 +317,7 @@ export const PlayingNextOverlay: Story = {
               </button>
               <button
                 type="button"
+                data-segment-kind="credits"
                 className="bf-control is-skip-segment"
                 onClick={() => setStatus("Skipped Credits")}
               >
@@ -317,12 +331,12 @@ export const PlayingNextOverlay: Story = {
           </div>
           <SkippedOverlay
             segment={{
-              segmentKind: "intro",
-              startSeconds: 18,
-              endSeconds: 74,
-              title: "Opening Credits",
+              segmentKind: "recap",
+              startSeconds: 0,
+              endSeconds: 42,
+              title: "Previously On",
             }}
-            onUndo={() => setStatus("Undid intro skip")}
+            onUndo={() => setStatus("Undid recap skip")}
             onDismiss={() => {}}
           />
         </div>

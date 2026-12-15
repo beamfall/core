@@ -96,7 +96,7 @@ import {
   SUBTITLE_APPEARANCE_KEYS,
   type SubtitleAppearanceField,
 } from "../lib/subtitleAppearance";
-import { playbackDurationSeconds } from "../lib/transport";
+import { type AutoSkipSegment, playbackDurationSeconds } from "../lib/transport";
 import { useCanonicalMediaAddress, useMediaAddress } from "../lib/useCanonicalMediaAddress";
 import { readVersionChoice, writeVersionChoice } from "../lib/versionChoice";
 import {
@@ -2496,6 +2496,31 @@ function FeaturePlayer({
     seekToPartySkip: watchParty.seekToPartySkip,
     partySeekAutoSkip,
   });
+  const [manualSkipped, setManualSkipped] = useState<AutoSkipSegment | null>(null);
+  useEffect(() => {
+    setManualSkipped(null);
+  }, [mediaId]);
+  useEffect(() => {
+    if (autoSkip.skipped) setManualSkipped(null);
+  }, [autoSkip.skipped]);
+  const activeSkipped = autoSkip.skipped ?? manualSkipped;
+  const undoSkipped = useCallback(() => {
+    if (autoSkip.skipped) {
+      autoSkip.undo();
+      return;
+    }
+    if (!manualSkipped) return;
+    const video = videoRef.current;
+    if (video) {
+      if (multipart) multipart.seek(manualSkipped.startSeconds);
+      else video.currentTime = manualSkipped.startSeconds / songScale;
+    }
+    setManualSkipped(null);
+  }, [autoSkip, manualSkipped, videoRef, multipart, songScale]);
+  const dismissSkipped = useCallback(() => {
+    if (autoSkip.skipped) autoSkip.dismiss();
+    else setManualSkipped(null);
+  }, [autoSkip]);
 
   // Browser Media Session (ADR-0084 §43): mirror transport state to the OS and
   // route OS transport intents back through the engine-owned <video> and the
@@ -3238,6 +3263,7 @@ function FeaturePlayer({
                 onPreviousInQueue={playPrevious}
                 onNextInQueue={playNext}
                 onSkipToNext={sleepEndsItem ? undefined : playNext}
+                onManualSkipSegment={setManualSkipped}
                 previousTitle={previousTitle}
                 nextTitle={nextTitle}
                 upNextOpen={upNextOpen || playlistPinned}
@@ -3352,11 +3378,11 @@ function FeaturePlayer({
                 onStop={stillWatching.stop}
               />
             )}
-            {playing && autoSkip.skipped && (
+            {playing && activeSkipped && (
               <SkippedOverlay
-                segment={autoSkip.skipped}
-                onUndo={autoSkip.undo}
-                onDismiss={autoSkip.dismiss}
+                segment={activeSkipped}
+                onUndo={undoSkipped}
+                onDismiss={dismissSkipped}
               />
             )}
           </div>

@@ -9,6 +9,9 @@ function skippedLabelKey(segmentKind: string): StringKey {
   if (segmentKind === "intro") return "skippedIntro";
   if (segmentKind === "recap") return "skippedRecap";
   if (segmentKind === "credits") return "skippedCredits";
+  if (segmentKind === "ad") return "skippedAd";
+  if (segmentKind === "commercial") return "skippedCommercial";
+  if (segmentKind === "intermission") return "skippedIntermission";
   return "segment";
 }
 

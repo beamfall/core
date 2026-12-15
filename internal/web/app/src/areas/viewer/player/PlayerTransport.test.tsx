@@ -2076,4 +2076,29 @@ describe("PlayerTransport segment skip labels, S shortcut, and credits -> next i
     expect(onSkipToNextPost).not.toHaveBeenCalled();
     expect(postCredits.video.currentTime).toBe(270);
   });
+
+  it("skips recap to endSeconds, notifies onManualSkipSegment, and marks segment kind on button and scrubber range", () => {
+    const onManualSkipSegment = vi.fn();
+    const { container, video } = renderHarnessVideo({
+      currentTime: 12,
+      duration: 600,
+      playerState: {
+        ...state,
+        markers: [{ title: "Previously", segmentKind: "recap", startSeconds: 2, endSeconds: 45 }],
+      },
+      extra: { onManualSkipSegment },
+    });
+    const button = screen.getByRole("button", { name: "Skip Recap" });
+    expect(button).toHaveAttribute("data-segment-kind", "recap");
+    expect(container.querySelector('.bf-marker-range[data-segment-kind="recap"]')).not.toBeNull();
+
+    fireEvent.click(button);
+    expect(video.currentTime).toBe(45);
+    expect(onManualSkipSegment).toHaveBeenCalledWith({
+      title: "Previously",
+      segmentKind: "recap",
+      startSeconds: 2,
+      endSeconds: 45,
+    });
+  });
 });

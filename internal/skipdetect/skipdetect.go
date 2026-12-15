@@ -98,11 +98,14 @@ const (
 	// [0,1] magnitude scale) for two windows to count as "the same" audio.
 	windowMatchTolerance = 0.06
 	// reverseFingerprintHeadWindows bounds the opening region that can be a
-	// recap. Prior sibling signatures are not bounded to their heads.
-	reverseFingerprintHeadWindows = 180
+	// recap (clamped per file to half runtime). Prior sibling signatures are
+	// not bounded to their heads.
+	reverseFingerprintHeadWindows = 240
 	// Reverse matching is stricter than aligned method (b): searching an entire
-	// file creates far more collision opportunities than comparing two heads.
-	reverseWindowMatchTolerance = 0.015
+	// file creates far more collision opportunities than comparing two heads,
+	// while still allowing slight recap remix/re-encode loudness deltas before
+	// spectral confirmation decides.
+	reverseWindowMatchTolerance = 0.04
 	// reverseSilenceFloor is the loudness (on the [0,1] magnitude scale) at or
 	// below which a window counts as silent and can match nothing.
 	reverseSilenceFloor = 0.01
@@ -120,7 +123,7 @@ const (
 	reverseCueMinDensity         = 0.50
 	reverseMaxStartWindows       = 30
 	reverseCoverageSaturation    = 12
-	recapCueMaxStartSeconds      = 45
+	recapCueMaxStartSeconds      = 60
 	recapCueConfidenceBonus      = 0.25
 )
 
@@ -209,7 +212,8 @@ type Service struct {
 	detector       Detector
 	extraDetectors []SegmentDetector
 	now            func() time.Time
-	spectralCache  *spectralFingerprintCache
+	spectralCache  *boundedSliceCache[uint32]
+	audioCache     *boundedSliceCache[float64]
 }
 
 // NewService builds the detector. now defaults to time.Now (UTC applied at
@@ -219,7 +223,8 @@ func NewService(st *store.Store, detector Detector) *Service {
 		store:         st,
 		detector:      detector,
 		now:           func() time.Time { return time.Now().UTC() },
-		spectralCache: newSpectralFingerprintCache(spectralCacheCapacity),
+		spectralCache: newBoundedSliceCache[uint32](spectralCacheCapacity),
+		audioCache:    newBoundedSliceCache[float64](spectralCacheCapacity),
 	}
 }
 
@@ -232,44 +237,44 @@ type spectralCacheKey struct {
 	durationSeconds int
 }
 
-type spectralFingerprintCache struct {
+type boundedSliceCache[T any] struct {
 	mu       sync.Mutex
 	capacity int
-	entries  map[spectralCacheKey][]uint32
+	entries  map[spectralCacheKey][]T
 	order    []spectralCacheKey
 }
 
-func newSpectralFingerprintCache(capacity int) *spectralFingerprintCache {
-	return &spectralFingerprintCache{
+func newBoundedSliceCache[T any](capacity int) *boundedSliceCache[T] {
+	return &boundedSliceCache[T]{
 		capacity: capacity,
-		entries:  make(map[spectralCacheKey][]uint32, capacity),
+		entries:  make(map[spectralCacheKey][]T, capacity),
 		order:    make([]spectralCacheKey, 0, capacity),
 	}
 }
 
-func (c *spectralFingerprintCache) get(key spectralCacheKey) ([]uint32, bool) {
+func (c *boundedSliceCache[T]) get(key spectralCacheKey) ([]T, bool) {
 	if c == nil {
 		return nil, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	frames, ok := c.entries[key]
+	vals, ok := c.entries[key]
 	if !ok {
 		return nil, false
 	}
-	out := make([]uint32, len(frames))
-	copy(out, frames)
+	out := make([]T, len(vals))
+	copy(out, vals)
 	return out, true
 }
 
-func (c *spectralFingerprintCache) set(key spectralCacheKey, frames []uint32) {
+func (c *boundedSliceCache[T]) set(key spectralCacheKey, vals []T) {
 	if c == nil || c.capacity <= 0 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	stored := make([]uint32, len(frames))
-	copy(stored, frames)
+	stored := make([]T, len(vals))
+	copy(stored, vals)
 	if _, exists := c.entries[key]; exists {
 		c.entries[key] = stored
 		return
@@ -282,6 +287,23 @@ func (c *spectralFingerprintCache) set(key spectralCacheKey, frames []uint32) {
 	}
 	c.entries[key] = stored
 	c.order = append(c.order, key)
+}
+
+func (s *Service) cachedAudioFingerprint(ctx context.Context, src string, windowCount, durationSeconds int) ([]float64, error) {
+	key := spectralCacheKey{path: src, region: "audio", seconds: windowCount, durationSeconds: durationSeconds}
+	if s != nil && s.audioCache != nil {
+		if cached, ok := s.audioCache.get(key); ok {
+			return cached, nil
+		}
+	}
+	loudness, err := s.detector.AudioFingerprint(ctx, src, windowCount)
+	if err != nil {
+		return nil, err
+	}
+	if s != nil && s.audioCache != nil {
+		s.audioCache.set(key, loudness)
+	}
+	return loudness, nil
 }
 
 func (s *Service) spectralHead(ctx context.Context, spectral spectralFingerprinter, src string, seconds, durationSeconds int) ([]uint32, error) {
@@ -531,14 +553,17 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 	if err != nil {
 		return result, err
 	}
-	if len(prior) < 2 {
+	if len(prior) == 0 {
 		return result, nil
 	}
-	cue, err := s.recapCue(ctx, path)
+	cue, err := s.recapCue(ctx, path, media.DurationSeconds)
 	if err != nil {
-		return result, err
+		if ctx.Err() != nil {
+			return result, err
+		}
+		cue = recapCue{}
 	}
-	opening, err := s.openingSignatures(ctx, spectral, path)
+	opening, err := s.openingSignatures(ctx, spectral, path, media.DurationSeconds)
 	if err != nil {
 		return result, err
 	}
@@ -550,7 +575,11 @@ func (s *Service) analyzeFingerprints(ctx context.Context, media store.Media, pa
 		return result, nil
 	}
 	if result.hasIntro && overlaps(recap, result.intro) {
-		return result, nil
+		trimmed, kept := trimRecapBeforeIntro(recap, result.intro, cue.found)
+		if !kept {
+			return result, nil
+		}
+		recap = trimmed
 	}
 	if result.hasCredits && overlaps(recap, result.credits) {
 		return result, nil
@@ -675,12 +704,20 @@ type openingSignature struct {
 	frames   []uint32
 }
 
-func (s *Service) openingSignatures(ctx context.Context, spectral spectralFingerprinter, path string) (openingSignature, error) {
-	loudness, err := s.detector.AudioFingerprint(ctx, path, reverseFingerprintHeadWindows)
+func reverseHeadWindows(durationSeconds int) int {
+	if durationSeconds > 0 {
+		return max(1, min(reverseFingerprintHeadWindows, durationSeconds/2))
+	}
+	return reverseFingerprintHeadWindows
+}
+
+func (s *Service) openingSignatures(ctx context.Context, spectral spectralFingerprinter, path string, durationSeconds int) (openingSignature, error) {
+	windows := reverseHeadWindows(durationSeconds)
+	loudness, err := s.cachedAudioFingerprint(ctx, path, windows, durationSeconds)
 	if err != nil {
 		return openingSignature{}, err
 	}
-	frames, err := spectral.SpectralFingerprint(ctx, path, reverseFingerprintHeadWindows)
+	frames, err := s.spectralHead(ctx, spectral, path, windows, durationSeconds)
 	if err != nil {
 		return openingSignature{}, err
 	}
@@ -693,7 +730,9 @@ func (s *Service) reverseFingerprint(ctx context.Context, spectral spectralFinge
 	if cue.found {
 		minMatchWindows = reverseCueMatchMinWindows
 	}
-	for _, siblingID := range prior {
+	// Walk from most recent prior episode backward so recent recaps match first.
+	for i := len(prior) - 1; i >= 0; i-- {
+		siblingID := prior[i]
 		sibling, err := s.store.Media(ctx, siblingID, serverFilter)
 		if err != nil || sibling.DurationSeconds <= 0 {
 			continue
@@ -703,7 +742,7 @@ func (s *Service) reverseFingerprint(ctx context.Context, spectral spectralFinge
 			continue
 		}
 		windowCount := int(math.Ceil(float64(sibling.DurationSeconds) / ffmpeg.FingerprintWindowSeconds))
-		full, err := s.detector.AudioFingerprint(ctx, file.Path, windowCount)
+		full, err := s.cachedAudioFingerprint(ctx, file.Path, windowCount, sibling.DurationSeconds)
 		if err != nil {
 			continue
 		}
@@ -936,7 +975,10 @@ func recapFromMatches(matches []reverseMatch, openingWindows int, cue recapCue) 
 			covered[i] = true
 		}
 	}
-	if len(sources) < 2 || maxOrigin-minOrigin < reverseOriginScatterWindows {
+	if maxOrigin-minOrigin < reverseOriginScatterWindows {
+		return segment{}, false
+	}
+	if len(sources) < 2 && len(matches) < 2 {
 		return segment{}, false
 	}
 	if first > reverseMaxStartWindows && !cue.found {
@@ -973,12 +1015,28 @@ func recapFromMatches(matches []reverseMatch, openingWindows int, cue recapCue) 
 	return segment{start: start, end: end, confidence: confidence}, true
 }
 
-func (s *Service) recapCue(ctx context.Context, path string) (recapCue, error) {
+func trimRecapBeforeIntro(recap, intro segment, hasCue bool) (segment, bool) {
+	if recap.start >= intro.start {
+		return segment{}, false
+	}
+	trimmedEnd := min(recap.end, intro.start)
+	minDuration := float64(reverseMinCoverageWindows) * ffmpeg.FingerprintWindowSeconds
+	if hasCue {
+		minDuration = float64(reverseCueMinCoverageWindows) * ffmpeg.FingerprintWindowSeconds
+	}
+	if trimmedEnd-recap.start < minDuration {
+		return segment{}, false
+	}
+	recap.end = trimmedEnd
+	return recap, true
+}
+
+func (s *Service) recapCue(ctx context.Context, path string, durationSeconds int) (recapCue, error) {
 	detector, ok := s.detector.(openingTextCueDetector)
 	if !ok {
 		return recapCue{}, nil
 	}
-	cues, err := detector.OpeningTextCues(ctx, path, reverseFingerprintHeadWindows)
+	cues, err := detector.OpeningTextCues(ctx, path, reverseHeadWindows(durationSeconds))
 	if err != nil {
 		return recapCue{}, err
 	}
@@ -1007,7 +1065,19 @@ func recapCuePhrase(text string) bool {
 		return ' '
 	}, text)
 	normalized = " " + strings.Join(strings.Fields(normalized), " ") + " "
-	for _, phrase := range []string{" previously on ", " last time on ", " earlier on "} {
+	for _, phrase := range []string{
+		" previously on ",
+		" last time on ",
+		" earlier on ",
+		" last week on ",
+		" in the last episode ",
+		" in previous episodes ",
+		" précédemment dans ",
+		" dans l épisode précédent ",
+		" was bisher geschah ",
+		" en el episodio anterior ",
+		" no episódio anterior ",
+	} {
 		if strings.Contains(normalized, phrase) {
 			return true
 		}
@@ -1418,7 +1488,14 @@ func kindFromChapterTitle(title string) string {
 	switch {
 	case strings.Contains(t, "recap"),
 		strings.Contains(t, "previously"),
-		strings.Contains(t, "last time"):
+		strings.Contains(t, "last time"),
+		strings.Contains(t, "last week"),
+		strings.Contains(t, "previous episode"),
+		strings.Contains(t, "résumé"),
+		strings.Contains(t, "resumé"),
+		strings.Contains(t, "rückblick"),
+		strings.Contains(t, "resumen"),
+		strings.Contains(t, "recapitula"):
 		return "recap"
 	case strings.Contains(t, "intro"),
 		strings.Contains(t, "opening"),

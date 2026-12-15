@@ -516,4 +516,20 @@ describe("shouldShowUpNext credits & post-credits intelligence", () => {
     expect(shouldShowUpNext({ next, duration: 1300, currentTime: 1200 })).toBe(false);
     expect(shouldShowUpNext({ next, duration: 1300, currentTime: 1285 })).toBe(true);
   });
+
+  it("includes startSeconds and prefers nearest-end active segment when recap and intro overlap", () => {
+    const model = buildMarkerStripModel(
+      [
+        { title: "Intro", segmentKind: "intro", startSeconds: 40, endSeconds: 100 },
+        { title: "Recap", segmentKind: "recap", startSeconds: 0, endSeconds: 45 },
+      ],
+      { durationSeconds: 600, currentTimeSeconds: 42 },
+    );
+    expect(model.skip).toEqual({
+      title: "Recap",
+      segmentKind: "recap",
+      startSeconds: 0,
+      endSeconds: 45,
+    });
+  });
 });

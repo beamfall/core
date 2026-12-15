@@ -8045,4 +8045,22 @@ describe("PlayerPage always-skip tracks", () => {
       vi.useRealTimers();
     }
   });
+
+  it("shows SkippedOverlay with Undo after manual Skip Recap and seeks back on Undo", () => {
+    setupAudioRender("media-t1", []);
+    const video = document.querySelector("video") as HTMLVideoElement;
+    video.currentTime = 42;
+    act(() => {
+      vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onManualSkipSegment?.({
+        title: "Recap",
+        segmentKind: "recap",
+        startSeconds: 4,
+        endSeconds: 42,
+      });
+    });
+    expect(screen.getByText("Skipped recap")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(video.currentTime).toBe(4);
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
 });

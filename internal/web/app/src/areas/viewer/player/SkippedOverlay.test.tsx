@@ -82,5 +82,22 @@ describe("SkippedOverlay", () => {
       </I18nProvider>,
     );
     expect(screen.getByRole("status")).toHaveTextContent("Skipped recap");
+
+    for (const [kind, text] of [
+      ["ad", "Skipped ad"],
+      ["commercial", "Skipped commercial"],
+      ["intermission", "Skipped intermission"],
+    ] as const) {
+      rerender(
+        <I18nProvider>
+          <SkippedOverlay
+            segment={{ ...segment, segmentKind: kind }}
+            onUndo={() => {}}
+            onDismiss={() => {}}
+          />
+        </I18nProvider>,
+      );
+      expect(screen.getByRole("status")).toHaveTextContent(text);
+    }
   });
 });

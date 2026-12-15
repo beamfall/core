@@ -237,6 +237,7 @@ export interface MarkerRange {
 export interface MarkerSkip {
   title: string;
   segmentKind: string;
+  startSeconds: number;
   endSeconds: number;
 }
 
@@ -287,8 +288,13 @@ export function buildMarkerStripModel(
           markerPercent(endSeconds, durationSeconds) - markerPercent(startSeconds, durationSeconds),
         skippable,
       });
-      if (skippable && currentTimeSeconds >= startSeconds && currentTimeSeconds < endSeconds) {
-        skip = { title, segmentKind, endSeconds };
+      if (
+        skippable &&
+        currentTimeSeconds >= startSeconds &&
+        currentTimeSeconds < endSeconds &&
+        (!skip || endSeconds < skip.endSeconds)
+      ) {
+        skip = { title, segmentKind, startSeconds, endSeconds };
       }
     } else if (
       hasSegmentKind ||
