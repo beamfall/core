@@ -154,11 +154,12 @@ describe("PlayerTransport neighbours and Now Playing toggles (CORE-3216)", () =>
     expect(centerZone).toContainElement(screen.getByRole("button", { name: "Play" }));
     expect(centerZone).toContainElement(screen.getByRole("button", { name: "Next" }));
 
-    const playlistBtn = screen.getByRole("button", { name: "Up next list" });
+    const playlistBtn = screen.getByRole("button", { name: "Playlist" });
     expect(rightZone).toContainElement(screen.getByRole("slider", { name: "Volume" }));
     expect(rightZone).toContainElement(playlistBtn);
     expect(rightZone).toContainElement(screen.getByRole("button", { name: "Settings" }));
-    expect(playlistBtn).toHaveClass("is-playlist-toggle", "is-open");
+    expect(playlistBtn).toHaveClass("is-playlist-toggle");
+    expect(playlistBtn).toHaveAttribute("aria-pressed", "true");
     expect(playlistBtn).toHaveAttribute("aria-pressed", "true");
   });
 });

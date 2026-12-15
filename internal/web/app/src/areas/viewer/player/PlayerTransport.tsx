@@ -1531,12 +1531,8 @@ export function PlayerTransport({
       type="button"
       onClick={onUpNextToggle}
       aria-pressed={!!upNextOpen}
-      aria-label={t("upNextList")}
-      className={
-        hasAudioStage
-          ? `bf-control is-playlist-toggle${upNextOpen ? " is-open" : ""}`
-          : "bf-control is-icon"
-      }
+      aria-label={t(hasAudioStage ? "playlist" : "upNextList")}
+      className={hasAudioStage ? "bf-control is-playlist-toggle" : "bf-control is-icon"}
     >
       {hasAudioStage ? <ListMusic aria-hidden="true" /> : <ListOrdered aria-hidden="true" />}
       {hasAudioStage && <span className="bf-playlist-toggle-label">{t("playlist")}</span>}

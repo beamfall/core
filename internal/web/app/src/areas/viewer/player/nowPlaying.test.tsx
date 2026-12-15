@@ -229,7 +229,7 @@ describe("UpNextDrawer", () => {
           <UpNextDrawer items={items} currentID="3" onPick={onPick} onClose={onClose} />
         </I18nProvider>,
       );
-      const drawer = screen.getByRole("complementary", { name: "Up next list" });
+      const drawer = screen.getByRole("complementary", { name: "Playlist" });
       expect(screen.getByRole("heading", { name: "Playlist" })).toBeInTheDocument();
       expect(drawer).not.toHaveTextContent("Played before");
       expect(drawer).not.toHaveTextContent("Playing now");

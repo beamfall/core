@@ -9,10 +9,12 @@ import { useDocumentTitle } from "@/lib/documentTitle";
 import {
   fetchClientPrefs,
   fetchMedia,
+  fetchMediaForEntity,
   fetchPlaybackAdjustmentRanges,
   fetchPrePlayQueue,
   setClientPref,
 } from "@/lib/graphql";
+import { fetchMediaRows } from "@/lib/graphql/browse";
 import type {
   ClientPref,
   GenericMediaInfo,
@@ -98,12 +100,15 @@ import {
   type SubtitleAppearanceField,
 } from "../lib/subtitleAppearance";
 import { playbackDurationSeconds } from "../lib/transport";
+import { albumTrackRows, audioQueue, isAudioListing } from "../lib/trackList";
 import { useCanonicalMediaAddress, useMediaAddress } from "../lib/useCanonicalMediaAddress";
 import { readVersionChoice, writeVersionChoice } from "../lib/versionChoice";
 import {
   consumeStagedPlayNext,
   fullCatalogQueueFor,
   insertQueueNext,
+  listsPlaysAlone,
+  MAX_QUEUE,
   navTitleState,
   type PlayQueueItem,
   pinActiveCatalogQueue,
@@ -598,10 +603,64 @@ function FeaturePlayer({
   useEffect(() => {
     setLocalQueueOverride(null);
   }, [entry.state, identity]);
+  // Only a bare watch URL can infer context. A card that deliberately supplied
+  // no siblings, a server queue and a viewer change must keep their own scope.
+  const directContainer =
+    !serverQueueRun &&
+    entry.state == null &&
+    identity &&
+    media?.id === mediaId &&
+    media?.mediaClass === "audio" &&
+    !media.playsAlone &&
+    !sequencePosition(media) &&
+    !playQueueHolds(mediaId)
+      ? media.credits?.find((credit) => credit.archetype === "container")?.entityID
+      : undefined;
+  const [directList, setDirectList] = useState<{
+    route: typeof queueRoute;
+    items: PlayQueueItem[];
+  } | null>(null);
+  useEffect(() => {
+    if (!directContainer || localQueueOverride) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load(containerID: string) {
+      const items = await fetchMediaForEntity(containerID, signal, { rollUp: true });
+      if (
+        signal.aborted ||
+        epoch?.aborted ||
+        items.length > MAX_QUEUE ||
+        listsPlaysAlone(items) ||
+        !isAudioListing(items, {})
+      )
+        return;
+      const playable = items.filter((item) => item.kind === "media" && !item.locked);
+      if (playable.length < 2 || !playable.some((item) => item.id === mediaId)) return;
+      // The same relation policy as EntityPage. Incomplete reads cannot establish a safe order.
+      const rows = await fetchMediaRows(
+        playable.map((item) => item.id),
+        signal,
+        { positions: true },
+      );
+      if (
+        signal.aborted ||
+        epoch?.aborted ||
+        playable.some((item) => !rows[item.id] || sequencePosition(rows[item.id]))
+      )
+        return;
+      const ordered = albumTrackRows(playable, rows, new Set());
+      setDirectList({ route: queueRoute, items: audioQueue(ordered.map((track) => track.item)) });
+    }
+    // A failed optional listing must not interrupt playback of the linked item.
+    void load(directContainer).catch(() => {});
+    return () => controller.abort();
+  }, [directContainer, localQueueOverride, queueRoute, epoch, mediaId]);
+  const directQueue =
+    directContainer && directList?.route === queueRoute ? directList.items : undefined;
   const activeRawQueue =
     !serverQueueRun && localQueueOverride && localQueueOverride.identity === identity
       ? localQueueOverride.queue
-      : navState.queue;
+      : (navState.queue ?? directQueue);
   useEffect(() => {
     if (!serverQueueRun && identity && activeRawQueue?.length && navState.catalogKey) {
       pinActiveCatalogQueue(identity, activeRawQueue, navState.catalogKey);
@@ -2937,7 +2996,14 @@ function FeaturePlayer({
     <>
       <main hidden={docked} className="flex min-h-screen flex-col bf-media bg-scrim">
         <SkipLink />
-        <h1 className="sr-only">{navTitle || t("brand")}</h1>
+        <h1 className="sr-only">
+          {navTitle ||
+            (showAudioStage &&
+              !mediaReadIsCurrent &&
+              !serverQueueRun &&
+              (stage.title || t("playerLoading"))) ||
+            t("brand")}
+        </h1>
         <div className="bf-player-bar">
           <Button variant="outline" size="sm" onClick={back}>
             {t("back")}
@@ -3092,7 +3158,7 @@ function FeaturePlayer({
               >
                 <NowPlayingDetails
                   quality={stageQuality}
-                  upNext={playlistPinnedActive ? NO_UP_NEXT : upNextItems}
+                  upNext={playlistDrawerOpen ? NO_UP_NEXT : upNextItems}
                   look={look}
                   onPlay={partyLeads ? undefined : playUpNext}
                   onSeeAll={drawerQueue ? () => setUpNextOpen(true) : undefined}
