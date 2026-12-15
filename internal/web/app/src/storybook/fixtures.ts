@@ -2097,6 +2097,35 @@ export const STORY_KARAOKE_FACETS: { field: string; values: string[]; counts: nu
   { field: "class", values: ["cdg", "lrc", "video", "ultrastar"], counts: [2, 2, 2, 2] },
 ];
 
+/**
+ * Compute A–Z rail index entries (`{ letter, offset, count }`) over a sorted
+ * list of fixture items, matching `LibraryItemsLetter`.
+ */
+export function buildStoryLetterIndex(
+  items: readonly SourceItem[],
+  getLabel: (item: SourceItem) => string,
+): { letter: string; offset: number; count: number }[] {
+  const letters: { letter: string; offset: number; count: number }[] = [];
+  for (let offset = 0; offset < items.length; offset++) {
+    const item = items[offset];
+    const source = getLabel(item) || item.title;
+    const ch = source.trim().charAt(0).toUpperCase();
+    const letter = /[A-Z]/.test(ch) ? ch : "#";
+    const last = letters[letters.length - 1];
+    if (last && last.letter === letter) {
+      last.count += 1;
+    } else {
+      letters.push({ letter, offset, count: 1 });
+    }
+  }
+  return letters;
+}
+
+/** Tiny 1-second offline VP8 WebM data URI for story `<video>` elements (zero network). */
+export const STORY_STAGE_WEBM_DATA_URI =
+  "data:video/webm;base64," +
+  "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////EU2bdKtNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHNTbuMU6uEElTDZ1OsggEa7AEAAAAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmpyrXsYMPQkBNgI1MYXZmNjMuMTYuMTAwV0GNTGF2ZjYzLjE2LjEwMBZUrmvIrgEAAAAAAAA/14EBc8WI34VtUAxqvICcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QO5rKA4JCwgaC6gVqagQJVsIRVuYEBElTDZ9hzc6BjwIBnyJpFo4dFTkNPREVSRIeNTGF2ZjYzLjE2LjEwMHNzsmPAi2PFiN+FbVAMaryAZ8ihRaOHRU5DT0RFUkSHlExhdmM2My4yNC4xMDAgbGlidnB4H0O2dULG54EAo0GTgQAAgNAKAJ0BKqAAWgAARwiFhYiFhIgCAhvnfVhIXPEO+GAKOk9/1vsyEs2K26uR9cwPuSs53+3iilTpwR+KVE8b6yQ3NxWu/izmegF2uulKKi0jTv4g5h5JHvJf16rN+vfggP7/dguhWcOK/a7wh50sIyxbwdU8ROW1ukt7RmkZ+TKq5cohG+qBitiMYK9sAADn1dOGBWwLvCcAbQUHW4lOE2JLsOudIBXR9PgLHTASjwsIXkGpeXq53HS745HssPWUIEx1AAK8LTzAAoFP7UR7wq7udmEb8pSqAeTidUpQAAP8g9GiAJTZkBSUoTHbQC89uTvZhFpoG6s724NM4BJy3oGv2WEB4G4milAAOgIAAGTyJJSNts6dAABCidpKACrPRqiAAB2AAAkS2QAp6IAAFLQAAAqwTGQLQ/qpFAGFwAAAJFQLyNapm2nGIy5oDCAnZCj88tBSrIzRslqG5MUokDxGPw2EGuBYvDOWdgGoRTzrAEMBfJZAAA3kAqAW4AAHLtkZwBU++VAAGw+pNgAA7KP7gQD6ABEFAAUQEAAYbDoWzhIWoRJOGAaQKwUn4uNbAfcOIZnBfE6XVRFPH0yQgADkQLAppQkmKMIiuy7W5ifftLIA+jIbk+bC6R1o5ANLJIOiYAA2FCk0NB4+IzhyOkAAsLKkkX0HSdGlPmvClvPqJwzy9rkomxWxUOsAo9uBAfQAMQQACRAQABiJLcPgIbknPOuCMqQbfuoYaF5w+56rlaG84qAAiQln4K+Ovcf10Po1M+WXe4esYEecXCKz7c0PGZvJlYkCPEvrKCCbqgkk9Rnl5F9XSrwAo9GBAu4AEQMACRAQABgAJ3AvJ+gCD27Vb4kv1cgpnHgAiQln4K+Ovcf10N+JSSLjl+CQZZDcLeHu+E/NBvJlYkCPEvrKCCbqgkk9Rnl5F9XSrwA=";
+
 export function buildStoryPartySession(nowMs = Date.now()): PartySession {
   const startedAt = new Date(nowMs - 42 * 60_000).toISOString();
   const expiresAt = new Date(nowMs + 5 * 3600_000).toISOString();

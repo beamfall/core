@@ -27,6 +27,7 @@ import {
   buildHostMetrics,
   buildPluginCatalog,
   buildPluginSurfaceQuery,
+  buildStoryLetterIndex,
   buildStoryLiveSchedule,
   buildStoryLiveSources,
   buildStoryPartySession,
@@ -71,6 +72,7 @@ import {
   STORY_REMOTE_ACCESS,
   STORY_SESSION,
   STORY_SLIDESHOW_PHOTOS,
+  STORY_STAGE_WEBM_DATA_URI,
   STORY_SUBSCRIPTIONS,
   STORY_TRACKS,
   STORY_UNMATCHED_ITEMS,
@@ -365,19 +367,8 @@ function filterSourceItemsByQuery(items: SourceItem[], queryText?: string): Sour
 function buildKaraokeLetters(
   items: SourceItem[],
   byArtist: boolean,
-): { letter: string; offset: number }[] {
-  const letters: { letter: string; offset: number }[] = [];
-  let prev = "";
-  items.forEach((item, offset) => {
-    const source = (byArtist ? subtitleText(item) : item.title) || item.title;
-    const ch = source.trim().charAt(0).toUpperCase();
-    const letter = /[A-Z]/.test(ch) ? ch : "#";
-    if (letter !== prev) {
-      letters.push({ letter, offset });
-      prev = letter;
-    }
-  });
-  return letters;
+): { letter: string; offset: number; count: number }[] {
+  return buildStoryLetterIndex(items, (item) => (byArtist ? subtitleText(item) : item.title));
 }
 
 function filterKaraokeByFieldFilters(items: SourceItem[], fieldFilters: unknown): SourceItem[] {
@@ -2029,9 +2020,9 @@ function resolveRestEndpoint(
         : "kar-sodium-lamps";
     return jsonResponse({
       mediaID: reqMediaID,
-      mediaClass: "audio",
-      decision: "direct",
-      streams: [{ kind: "direct", url: "/api/media/stream-placeholder" }],
+      mediaClass: "video",
+      decision: "direct-play",
+      streams: [{ kind: "direct-play", url: STORY_STAGE_WEBM_DATA_URI }],
       durationSeconds: 251,
       audioTracks: [],
       captionTracks: [],

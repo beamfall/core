@@ -50,12 +50,12 @@ function Select({ children, items, onValueChange, ...props }: SelectProps) {
 }
 
 const nativeSelectVariants = cva(
-  "peer w-full appearance-none rounded-md border border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_4.5%,transparent)] py-0 text-sm leading-normal transition-[color,background-color,border-color] hover:border-[color-mix(in_srgb,var(--text-primary)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6.5%,transparent)] focus-visible:border-ring focus-visible:bg-[color-mix(in_srgb,var(--text-primary)_6.5%,transparent)] contrast-more:border-[var(--border-control)] aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50",
+  "peer w-full appearance-none [-webkit-appearance:none] rounded-md border border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_4.5%,transparent)] text-sm leading-5 text-foreground transition-[color,background-color,border-color] hover:border-[color-mix(in_srgb,var(--text-primary)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6.5%,transparent)] focus-visible:border-ring focus-visible:bg-[color-mix(in_srgb,var(--text-primary)_6.5%,transparent)] contrast-more:border-[var(--border-control)] aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50",
   {
     variants: {
       size: {
-        default: "h-10 ps-3 pe-8",
-        sm: "h-8 ps-2.5 pe-7",
+        default: "h-10 py-2 ps-3 pe-8",
+        sm: "h-8 py-1 ps-2.5 pe-7",
       },
     },
     defaultVariants: {
@@ -80,30 +80,24 @@ function NativeSelect({
   value: string;
 }) {
   const selectNode = (
-    <SelectPrimitive.Root<string> open={false} value={value}>
-      <SelectPrimitive.Trigger
-        nativeButton={false}
-        render={
-          <select
-            {...props}
-            className={size ? cn(nativeSelectVariants({ size }), className) : className}
-            value={value}
-            onClick={(event) => {
-              onClick?.(event);
-              if (event.target instanceof HTMLOptionElement) {
-                onValueChange?.(event.target.value);
-              }
-            }}
-            onChange={(event) => {
-              onChange?.(event);
-              onValueChange?.(event.currentTarget.value);
-            }}
-          >
-            {children}
-          </select>
+    <select
+      {...props}
+      data-slot="native-select"
+      className={size ? cn(nativeSelectVariants({ size }), className) : className}
+      value={value}
+      onClick={(event) => {
+        onClick?.(event);
+        if (event.target instanceof HTMLOptionElement) {
+          onValueChange?.(event.target.value);
         }
-      />
-    </SelectPrimitive.Root>
+      }}
+      onChange={(event) => {
+        onChange?.(event);
+        onValueChange?.(event.currentTarget.value);
+      }}
+    >
+      {children}
+    </select>
   );
 
   if (!size) {
