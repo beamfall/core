@@ -110,6 +110,7 @@ import { TrackMotionSettings } from "./TrackMotionSettings";
 import { type MenuRow, TransportMenu } from "./TransportMenu";
 import { fadeBaseVolume } from "./trackFade";
 import { useAudioDelay } from "./useAudioDelay";
+import { heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
 import { useLiveTracks } from "./useLiveTracks";
 import type { PlayerState, SwitchResult } from "./usePlayer";
 import { toggleVideoPlayback, usePlayerShortcuts } from "./usePlayerShortcuts";
@@ -348,6 +349,7 @@ export function PlayerTransport({
   onResetLook?: () => void;
 }) {
   const t = useT();
+  const activeMediaId = mediaID || state.mediaID || "";
   const hasAudioStage = Boolean(audioStage || state.info?.mediaClass === "audio");
   const resolvedLibraryType = libraryType ?? (hasAudioStage ? "music" : "default");
   const fallbackLook = usePlayerLook(resolvedLibraryType);
@@ -664,10 +666,11 @@ export function PlayerTransport({
     enabled: infoOverlayEnabled,
   });
 
-  const renegotiate = useCallback(
-    () => onRenegotiate?.({ paused: videoRef.current?.paused === true }),
-    [onRenegotiate, videoRef],
-  );
+  const renegotiate = useCallback(() => {
+    const video = videoRef.current;
+    const gaplessActive = Boolean(video && activeMediaId && isGaplessPlaying(video, activeMediaId));
+    return onRenegotiate?.({ paused: !gaplessActive && video?.paused === true });
+  }, [onRenegotiate, videoRef, activeMediaId]);
   const tracks = useLiveTracks({
     videoRef,
     hlsRef,
@@ -753,16 +756,24 @@ export function PlayerTransport({
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    let lastSyncedPaused = true;
     const sync = () => {
+      const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
+      const nextPaused = gaplessActive ? false : video.paused;
+      lastSyncedPaused = nextPaused;
       setCurrent(
         multipart?.position() ??
-          (Number.isFinite(video.currentTime) ? video.currentTime * songScale : 0),
+          (gaplessActive
+            ? heardTime(video, activeMediaId) * songScale
+            : Number.isFinite(video.currentTime)
+              ? video.currentTime * songScale
+              : 0),
       );
       setDuration(
         multipart?.durationSeconds ??
           playbackDurationSeconds(serverDuration, video.duration * songScale),
       );
-      setPaused(video.paused);
+      setPaused(nextPaused);
       // A fade holds the element lower for a while; the slider shows the listener's own level.
       setVolumeState(fadeBaseVolume(video));
       setMuted(listenerMuted(video));
@@ -779,7 +790,20 @@ export function PlayerTransport({
     video.addEventListener("volumechange", sync);
     video.addEventListener("ratechange", sync);
     video.addEventListener("progress", sync);
+    // Gapless Web Audio plays from AudioBufferSourceNodes while the shadow <video>
+    // may be paused or blocked from advancing, so poll at 250ms on the audio stage.
+    const interval =
+      hasAudioStage && activeMediaId
+        ? window.setInterval(() => {
+            const gaplessActive = isGaplessPlaying(video, activeMediaId);
+            const expectedPaused = gaplessActive ? false : video.paused;
+            if (gaplessActive || lastSyncedPaused !== expectedPaused) {
+              sync();
+            }
+          }, 250)
+        : undefined;
     return () => {
+      if (interval !== undefined) window.clearInterval(interval);
       video.removeEventListener("timeupdate", sync);
       video.removeEventListener("durationchange", sync);
       video.removeEventListener("play", sync);
@@ -789,7 +813,7 @@ export function PlayerTransport({
       video.removeEventListener("ratechange", sync);
       video.removeEventListener("progress", sync);
     };
-  }, [videoRef, songScale, serverDuration, multipart]);
+  }, [videoRef, songScale, serverDuration, multipart, activeMediaId, hasAudioStage]);
 
   useEffect(() => {
     const sync = () => {
@@ -822,16 +846,33 @@ export function PlayerTransport({
     };
   }, [videoRef]);
 
+  const seekStream = useCallback(
+    (video: HTMLVideoElement, targetStreamSeconds: number, gaplessActive: boolean) => {
+      if (gaplessActive && video.paused) {
+        pauseGapless(video, activeMediaId);
+        video.currentTime = targetStreamSeconds;
+        const started = video.play();
+        if (started && typeof started.catch === "function") void started.catch(() => {});
+        return;
+      }
+      video.currentTime = targetStreamSeconds;
+    },
+    [activeMediaId],
+  );
+
   const seekBy = useCallback(
     (seconds: number) => {
       const video = videoRef.current;
       if (!video) return;
       if (multipart) return multipart.seek(multipart.position() + seconds);
+      const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
+      const baseTime = gaplessActive ? heardTime(video, activeMediaId) : video.currentTime;
       const dur =
         playbackDurationSeconds(serverDuration, video.duration * songScale) / songScale || Infinity;
-      video.currentTime = Math.max(0, Math.min(dur, video.currentTime + seconds / songScale));
+      const target = Math.max(0, Math.min(dur, baseTime + seconds / songScale));
+      seekStream(video, target, gaplessActive);
     },
-    [videoRef, songScale, serverDuration, multipart],
+    [videoRef, songScale, serverDuration, multipart, activeMediaId, seekStream],
   );
 
   const setVolume = useCallback(
@@ -950,8 +991,21 @@ export function PlayerTransport({
 
   const togglePlay = useCallback(() => {
     if (followerLocked) return;
-    toggleVideoPlayback(videoRef.current);
-  }, [followerLocked, videoRef]);
+    const video = videoRef.current;
+    if (!video) return;
+    if (activeMediaId && isGaplessPlaying(video, activeMediaId)) {
+      const heard = heardTime(video, activeMediaId);
+      pauseGapless(video, activeMediaId);
+      if (Number.isFinite(heard)) {
+        video.currentTime = heard;
+        if (!multipart) setCurrent(heard * songScale);
+      }
+      video.pause();
+      setPaused(true);
+      return;
+    }
+    toggleVideoPlayback(video);
+  }, [followerLocked, videoRef, activeMediaId, multipart, songScale]);
 
   const toggleFullscreen = useCallback(() => {
     const stage = stageRef.current;
@@ -1030,8 +1084,12 @@ export function PlayerTransport({
       // A scrub can commit long after the press that began it, so the seek
       // itself marks the viewer's intent for a Watch Party.
       markViewerIntent();
-      if (multipart) multipart.seek(value);
-      else video.currentTime = value / songScale;
+      if (multipart) {
+        multipart.seek(value);
+      } else {
+        const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
+        seekStream(video, value / songScale, gaplessActive);
+      }
       setCurrent(value);
     }
   }
@@ -1130,8 +1188,13 @@ export function PlayerTransport({
   function seekTo(seconds: number | null) {
     const video = videoRef.current;
     if (!video || seconds === null) return;
-    if (multipart) multipart.seek(seconds);
-    else video.currentTime = Math.max(0, Math.min(duration || Infinity, seconds)) / songScale;
+    if (multipart) {
+      multipart.seek(seconds);
+      return;
+    }
+    const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
+    const target = Math.max(0, Math.min(duration || Infinity, seconds)) / songScale;
+    seekStream(video, target, gaplessActive);
   }
 
   const volumeLevel = muted ? 0 : volume;

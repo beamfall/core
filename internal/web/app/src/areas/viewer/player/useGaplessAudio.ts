@@ -313,6 +313,28 @@ export function decodedSound(video: HTMLMediaElement, mediaID: string): AudioNod
   return bridge && segmentFor(bridge, mediaID) ? bridge.output : null;
 }
 
+/**
+ * Whether `mediaID` is currently playing from a scheduled Web Audio segment
+ * on a running AudioContext.
+ */
+export function isGaplessPlaying(video: HTMLMediaElement, mediaID: string): boolean {
+  const bridge = bridges.get(video);
+  return Boolean(bridge && bridge.context.state === "running" && segmentFor(bridge, mediaID));
+}
+
+/**
+ * Stops active gapless audio for `mediaID` and clears any pending start,
+ * keeping decoded tracks when the element is held muted so play can resume them.
+ */
+export function pauseGapless(video: HTMLMediaElement, mediaID: string): void {
+  const bridge = bridges.get(video);
+  if (!bridge) return;
+  clearPending(bridge);
+  if (bridge.segments.length === 0) return;
+  if (muteHeld(video) && bridge.tracks.has(mediaID)) silence(bridge);
+  else handBack(video);
+}
+
 /** Stops the decoded audio and gives the element its sound back. */
 export function handBack(video: HTMLMediaElement) {
   const bridge = bridges.get(video);
@@ -585,16 +607,9 @@ export function useGaplessAudio({
     // Stops the decoded audio for a pause or seek. Held muted over its decoded
     // track, the element starts it again when it plays on; otherwise it takes
     // the sound back.
-    const interrupt = (bridge: Bridge) => {
-      clearPending(bridge);
-      if (bridge.segments.length === 0) return;
-      if (muteHeld(video) && bridge.tracks.has(mediaIDRef.current)) silence(bridge);
-      else handBack(video);
-    };
     const onPause = () => {
-      const bridge = bridges.get(video);
       // The element also pauses when it reaches its end, which is the join.
-      if (bridge && !video.ended) interrupt(bridge);
+      if (!video.ended) pauseGapless(video, mediaIDRef.current);
     };
     const onSeeking = () => {
       const bridge = bridges.get(video);
@@ -606,7 +621,7 @@ export function useGaplessAudio({
       // starts again from where the listener seeks.
       const id = mediaIDRef.current;
       const resumes = muteHeld(video) && (bridge.tracks.has(id) || bridge.pending?.mediaID === id);
-      interrupt(bridge);
+      pauseGapless(video, id);
       if (resumes && !video.paused && !armed(bridge)) handBack(video);
     };
     const onRate = () => {

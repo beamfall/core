@@ -12,10 +12,28 @@ import {
   savePlaybackInfoOverlayEnabled,
 } from "./playbackInfoOverlay";
 import { getTrackChangeMotion, resetTrackChangeMotionForTest } from "./trackChangeMotion";
+import {
+  heardTime as actualHeardTime,
+  isGaplessPlaying as actualIsGaplessPlaying,
+  pauseGapless as actualPauseGapless,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+} from "./useGaplessAudio";
 import type { PlayerState } from "./usePlayer";
 import { resetWaveformCache } from "./useWaveform";
 import { lastViewerIntent } from "./viewerIntent";
 import { foldPeaks } from "./WaveformBars";
+
+vi.mock("./useGaplessAudio", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./useGaplessAudio")>();
+  return {
+    ...actual,
+    heardTime: vi.fn(actual.heardTime),
+    isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
+    pauseGapless: vi.fn(actual.pauseGapless),
+  };
+});
 
 const state: PlayerState = {
   phase: "playing",
@@ -941,6 +959,8 @@ function renderHarnessVideo({
   playbackRate = 1,
   locale,
   playerState,
+  mediaID,
+  extra,
 }: {
   currentTime?: number;
   duration?: number;
@@ -948,8 +968,12 @@ function renderHarnessVideo({
   playbackRate?: number;
   locale?: Locale;
   playerState?: PlayerState;
+  mediaID?: string;
+  extra?: Partial<ComponentProps<typeof PlayerTransport>>;
 } = {}) {
-  const rendered = render(<Harness locale={locale} playerState={playerState} />);
+  const rendered = render(
+    <Harness locale={locale} playerState={playerState} mediaID={mediaID} extra={extra} />,
+  );
   const video = screen.getByTestId("video") as HTMLVideoElement;
   const stage = screen.getByTestId("stage");
   let paused = true;
@@ -1643,5 +1667,117 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
         name: new RegExp(STRINGS.en.playerGaplessPlayback, "i"),
       }),
     ).toBeNull();
+  });
+});
+
+describe("PlayerTransport gapless Web Audio playback", () => {
+  const audioInfo: PlayerState["info"] = {
+    mediaClass: "audio",
+    decision: "direct-play",
+    audioTracks: [{ streamIndex: 1, codec: "flac", channels: 2, selected: true }],
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.mocked(heardTime).mockImplementation(actualHeardTime);
+    vi.mocked(isGaplessPlaying).mockImplementation(actualIsGaplessPlaying);
+    vi.mocked(pauseGapless).mockImplementation(actualPauseGapless);
+  });
+
+  it("shows playing and advances currentTime from heardTime while the shadow <video> is paused at 0:00", () => {
+    vi.useFakeTimers();
+    let gaplessActive = true;
+    let webAudioTime = 12;
+    vi.mocked(isGaplessPlaying).mockImplementation((_video, id) => gaplessActive && id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => webAudioTime);
+
+    const { stage } = renderHarnessVideo({
+      currentTime: 0,
+      duration: 180,
+      mediaID: "m2",
+      playerState: { ...state, mediaID: "m2", info: audioInfo },
+      extra: { audioStage: true },
+    });
+
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(stage.querySelector(".bf-time.is-start")).toHaveTextContent("0:12");
+    expect(screen.getByRole("slider", { name: "Playback position" })).toHaveAttribute(
+      "aria-valuenow",
+      "12",
+    );
+
+    webAudioTime = 65;
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(stage.querySelector(".bf-time.is-start")).toHaveTextContent("1:05");
+    expect(screen.getByRole("slider", { name: "Playback position" })).toHaveAttribute(
+      "aria-valuenow",
+      "65",
+    );
+
+    gaplessActive = false;
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+  });
+
+  it("pauses Web Audio via pauseGapless when clicking Pause or pressing Space with a paused shadow <video>", () => {
+    let gaplessActive = true;
+    const webAudioTime = 34;
+    vi.mocked(isGaplessPlaying).mockImplementation((_video, id) => gaplessActive && id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => webAudioTime);
+    vi.mocked(pauseGapless).mockImplementation(() => {
+      gaplessActive = false;
+    });
+
+    const { pause, play, video } = renderHarnessVideo({
+      currentTime: 0,
+      duration: 180,
+      mediaID: "m2",
+      playerState: { ...state, mediaID: "m2", info: audioInfo },
+      extra: { audioStage: true },
+    });
+
+    const pauseButton = screen.getByRole("button", { name: "Pause" });
+    fireEvent.click(pauseButton);
+
+    expect(pauseGapless).toHaveBeenCalledWith(video, "m2");
+    expect(video.currentTime).toBe(34);
+    expect(pause).toHaveBeenCalledOnce();
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+
+    // Pressing Space while gapless is playing again with a paused shadow <video> also pauses Web Audio.
+    gaplessActive = true;
+    fireEvent(video, new Event("timeupdate"));
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(dispatchKey(" ").defaultPrevented).toBe(true);
+    expect(pauseGapless).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+  });
+
+  it("interrupts gapless, seeks from heardTime, and resumes <video> on skip when shadow <video> is paused", () => {
+    let gaplessActive = true;
+    vi.mocked(isGaplessPlaying).mockImplementation((_video, id) => gaplessActive && id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => 40);
+    vi.mocked(pauseGapless).mockImplementation(() => {
+      gaplessActive = false;
+    });
+
+    const { play, video } = renderHarnessVideo({
+      currentTime: 0,
+      duration: 180,
+      mediaID: "m2",
+      playerState: { ...state, mediaID: "m2", info: audioInfo },
+      extra: { audioStage: true, skipForward: 15 },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Forward 15s" }));
+
+    expect(pauseGapless).toHaveBeenCalledWith(video, "m2");
+    expect(video.currentTime).toBe(55);
+    expect(play).toHaveBeenCalledOnce();
   });
 });

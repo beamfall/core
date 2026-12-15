@@ -7,7 +7,9 @@ import {
   decodableStream,
   decodedSound,
   heardTime,
+  isGaplessPlaying,
   MAX_DECODED_SECONDS,
+  pauseGapless,
   START_LOOKAHEAD_SECONDS,
   START_WAIT_SECONDS,
   skipJoin,
@@ -960,5 +962,42 @@ describe("useGaplessAudio", () => {
     });
     expect(element.currentTime).toBeCloseTo(1.4, 9);
     expect(playSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports isGaplessPlaying only for an active segment on a running context and pauses via pauseGapless even when video.paused", async () => {
+    const element = playing();
+    let paused = false;
+    Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+
+    // Only m2 is scheduled ahead while element plays m1.
+    expect(isGaplessPlaying(element, "m1")).toBe(false);
+    expect(isGaplessPlaying(element, "m2")).toBe(true);
+
+    // Advance to m2 with a shadow <video> that is paused.
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      paused = true;
+      element.currentTime = 0;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    expect(isGaplessPlaying(element, "m2")).toBe(true);
+    expect(element.muted).toBe(true);
+
+    // Suspended context is not reported as playing.
+    contexts[0].state = "suspended";
+    expect(isGaplessPlaying(element, "m2")).toBe(false);
+    contexts[0].state = "running";
+    expect(isGaplessPlaying(element, "m2")).toBe(true);
+
+    // pauseGapless stops the active Web Audio segment even though video.paused is already true,
+    // keeping mute held over the decoded m2 track so play() can resume it.
+    pauseGapless(element, "m2");
+    expect(sources[0].stopped).toHaveBeenCalledTimes(1);
+    expect(isGaplessPlaying(element, "m2")).toBe(false);
+    expect(listenerMuted(element)).toBe(false);
+    expect(element.muted).toBe(true);
   });
 });
