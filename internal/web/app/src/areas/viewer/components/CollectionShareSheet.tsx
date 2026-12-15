@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -99,21 +100,21 @@ export function CollectionShareSheet({
           <DialogDescription>{t("viewerCollectionShareLead")}</DialogDescription>
         </DialogHeader>
         {loadFailed ? (
-          <p role="alert" className="text-sm text-[var(--state-danger)]">
-            {t("viewerCollectionShareLoadFailed")}
-          </p>
+          <InlineAlert tone="danger">{t("viewerCollectionShareLoadFailed")}</InlineAlert>
         ) : profiles === null ? (
-          <p className="mydata-muted" role="status">
+          <p className="m-0 text-sm text-[var(--text-muted)]" role="status">
             {t("loading")}
           </p>
         ) : (
           <div className="flex flex-col gap-5">
             <fieldset className="flex flex-col gap-3">
-              <legend className="mydata-muted mb-2 text-sm">
+              <legend className="mb-2 text-sm text-[var(--text-muted)]">
                 {t("viewerCollectionShareProfiles")}
               </legend>
               {profiles.length === 0 ? (
-                <p className="mydata-muted text-sm">{t("viewerCollectionShareNoProfiles")}</p>
+                <p className="m-0 text-sm text-[var(--text-muted)]">
+                  {t("viewerCollectionShareNoProfiles")}
+                </p>
               ) : (
                 profiles.map((profile) => (
                   <ProfileRow
@@ -129,7 +130,9 @@ export function CollectionShareSheet({
             <div className="flex items-start justify-between gap-4">
               <label htmlFor={ambientID} className="flex flex-col gap-1 text-sm">
                 <span>{t("viewerCollectionShareAmbient")}</span>
-                <span className="mydata-muted">{t("viewerCollectionShareAmbientHint")}</span>
+                <span className="text-xs text-[var(--text-muted)]">
+                  {t("viewerCollectionShareAmbientHint")}
+                </span>
               </label>
               <Switch
                 id={ambientID}
@@ -140,11 +143,7 @@ export function CollectionShareSheet({
             </div>
           </div>
         )}
-        {saveFailed && (
-          <p role="alert" className="text-sm text-[var(--state-danger)]">
-            {t("viewerCollectionShareFailed")}
-          </p>
-        )}
+        {saveFailed && <InlineAlert tone="danger">{t("viewerCollectionShareFailed")}</InlineAlert>}
         <DialogFooter>
           <Button onClick={() => void save()} disabled={saving || profiles === null}>
             {t("viewerCollectionShareSave")}

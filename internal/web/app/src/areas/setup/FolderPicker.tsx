@@ -1,9 +1,9 @@
 import { ChevronRight, Folder, X } from "lucide-react";
 import { Fragment, useEffect, useRef } from "react";
 import { SurfaceInset } from "@/components/beamfall/surface";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import type { FolderEntryInfo } from "@/lib/graphql/types";
-import { cn } from "@/lib/utils";
 
 // Setup folder picker (WEB-6): a directories-only browse of the server
 // filesystem for the first-run wizard's root field. It renders one directory at
@@ -119,15 +119,15 @@ export function FolderPicker({
         {busy ? (
           <p className="m-0 px-3 py-2.5 text-dense text-muted-foreground">{labels.loading}</p>
         ) : folders.length === 0 ? (
-          <p
-            role={error ? "alert" : undefined}
-            className={cn(
-              "m-0 px-3 py-2.5 text-dense leading-snug",
-              error ? "text-(--state-danger)" : "text-muted-foreground",
-            )}
-          >
-            {error ?? labels.empty}
-          </p>
+          error ? (
+            <InlineAlert tone="danger" className="mx-3 my-2">
+              {error}
+            </InlineAlert>
+          ) : (
+            <p className="m-0 px-3 py-2.5 text-dense leading-snug text-muted-foreground">
+              {labels.empty}
+            </p>
+          )
         ) : (
           folders.map((folder) => (
             <Button
@@ -148,9 +148,9 @@ export function FolderPicker({
           ))
         )}
         {error && !busy && folders.length > 0 && (
-          <p role="alert" className="m-0 px-3 py-2 text-dense leading-snug text-(--state-danger)">
+          <InlineAlert tone="danger" className="mx-3 my-2">
             {error}
-          </p>
+          </InlineAlert>
         )}
       </div>
 

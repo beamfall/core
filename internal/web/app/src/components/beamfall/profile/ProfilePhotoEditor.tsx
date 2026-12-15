@@ -1,5 +1,6 @@
 import { ImagePlus, Trash2 } from "lucide-react";
 import { type KeyboardEvent, type PointerEvent, useId, useRef, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { removeProfilePicture, uploadProfilePicture } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
@@ -246,11 +247,7 @@ export function ProfilePhotoEditor({
             className="bf-photo-zoom flex-1"
           />
         </div>
-        {errorKey && (
-          <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-            {t(errorKey)}
-          </p>
-        )}
+        {errorKey && <InlineAlert tone="danger">{t(errorKey)}</InlineAlert>}
         <div className="flex gap-2">
           <Button type="button" variant="outline" disabled={busy} onClick={() => setSource(null)}>
             {t("profilePhotoCancel")}
@@ -299,11 +296,7 @@ export function ProfilePhotoEditor({
         </div>
       </div>
       <p className="m-0 text-sm text-muted-foreground">{t("profilePhotoLead")}</p>
-      {errorKey && (
-        <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-          {t(errorKey)}
-        </p>
-      )}
+      {errorKey && <InlineAlert tone="danger">{t(errorKey)}</InlineAlert>}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { Check, ListPlus, Play, RotateCcw } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Badge } from "@/components/ui/badge";
+import { NativeSelect } from "@/components/ui/select";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { queuePlayNextMedia, type SubscriptionEntry, setWatched } from "@/lib/graphql";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -26,9 +27,6 @@ import {
   stagePlayNext,
 } from "../../lib/watchQueue";
 import { preloadPlayer } from "../../player/preload";
-
-const SELECT_CLASS =
-  "h-8 rounded-[var(--radius-control)] border border-input bg-transparent px-2 text-sm";
 
 const FILTER_KEYS: Record<CatalogueFilter, StringKey> = {
   all: "feedsFilterAll",
@@ -135,9 +133,9 @@ export function FeedCatalogue({
       <div className="flex flex-wrap items-center gap-3">
         <label htmlFor={filterID} className="flex items-center gap-2 text-sm">
           {t("feedsFilterLabel")}
-          <select
+          <NativeSelect
             id={filterID}
-            className={SELECT_CLASS}
+            size="sm"
             value={filter}
             onChange={(event) => setFilter(event.target.value as CatalogueFilter)}
           >
@@ -146,13 +144,13 @@ export function FeedCatalogue({
                 {t(FILTER_KEYS[value])}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </label>
         <label htmlFor={sortID} className="flex items-center gap-2 text-sm">
           {t("feedsSortLabel")}
-          <select
+          <NativeSelect
             id={sortID}
-            className={SELECT_CLASS}
+            size="sm"
             value={sort}
             onChange={(event) => setSort(event.target.value as CatalogueSort)}
           >
@@ -161,7 +159,7 @@ export function FeedCatalogue({
                 {t(SORT_KEYS[value])}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </label>
       </div>
       {notice && (

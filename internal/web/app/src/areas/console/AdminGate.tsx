@@ -18,6 +18,7 @@ import {
   SurfaceHeading,
 } from "@/components/beamfall/surface";
 import { ErrorState } from "@/components/beamfall/workbench";
+import { InlineAlert } from "@/components/layout";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   endAdminSession,
@@ -443,11 +444,7 @@ function LockedCard({
   );
 }
 
-// A refusal under the unlock form: inline danger text on the card.
+// A refusal under the unlock form: inline danger alert on the card.
 function LockedAlert({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="m-0 text-sm leading-snug text-(--state-danger)">
-      {children}
-    </p>
-  );
+  return <InlineAlert tone="danger">{children}</InlineAlert>;
 }

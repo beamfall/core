@@ -8,10 +8,12 @@ import {
   StatusChip,
   type StatusTone,
 } from "@/components/beamfall/workbench";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import {
+  NativeSelect,
   Select,
   SelectContent,
   SelectGroup,
@@ -1028,9 +1030,7 @@ function PluginConfigEditor({
       )}
       {scopeLoadFailed ? (
         <div className="space-y-3">
-          <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
-            {t("pluginConfigScopeLoadFailed")}
-          </p>
+          <InlineAlert tone="danger">{t("pluginConfigScopeLoadFailed")}</InlineAlert>
           <div className="flex items-center justify-end gap-3">
             <Button type="button" size="sm" disabled>
               {t("pluginConfigSave")}
@@ -1500,11 +1500,7 @@ function ActionRow({
               {t("pluginActionRequires", { permissions: perms.join(", ") })}
             </p>
           )}
-          {inputError && (
-            <p role="alert" className="text-xs text-[var(--state-danger)]">
-              {t("pluginActionInvalidInputs")}
-            </p>
-          )}
+          {inputError && <InlineAlert tone="danger">{t("pluginActionInvalidInputs")}</InlineAlert>}
           {notice && (
             <p role="status" className="text-xs text-muted-foreground">
               {t("pluginActionUnavailable")}
@@ -1821,11 +1817,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
         {open && (
           <div className="space-y-4">
             {loading && <p className="console-control-help">{t("pluginWorkerLoading")}</p>}
-            {loadFailed && (
-              <p role="alert" className="text-xs text-[var(--state-danger)]">
-                {t("pluginWorkerError")}
-              </p>
-            )}
+            {loadFailed && <InlineAlert tone="danger">{t("pluginWorkerError")}</InlineAlert>}
             {!loading && !loadFailed && worker && !worker.installed && (
               <p className="console-control-help">{t("pluginWorkerUnavailable")}</p>
             )}
@@ -1842,11 +1834,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                     </span>
                   )}
                 </div>
-                {worker.lastError && (
-                  <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
-                    {worker.lastError}
-                  </p>
-                )}
+                {worker.lastError && <InlineAlert tone="danger">{worker.lastError}</InlineAlert>}
 
                 <div className="space-y-2">
                   <div className="console-control-label">{t("pluginWorkerGrantsHeading")}</div>
@@ -1944,15 +1932,16 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                     <span className="block text-muted-foreground">
                       {t("pluginWorkerUpdateKind")}
                     </span>
-                    <select
+                    <NativeSelect
                       aria-label={t("pluginWorkerUpdateKind")}
+                      size="sm"
                       value={sourceKind}
                       onChange={(e) => setSourceKind(e.target.value)}
-                      className="h-8 w-full rounded-md border border-[var(--border-control)] bg-[var(--bg-surface)] px-2 text-xs"
+                      className="w-full text-xs"
                     >
                       <option value="url">{t("pluginWorkerUpdateKindUrl")}</option>
                       <option value="folder">{t("pluginWorkerUpdateKindFolder")}</option>
-                    </select>
+                    </NativeSelect>
                   </label>
                   <label className="space-y-1 text-xs">
                     <span className="block text-muted-foreground">
@@ -1968,17 +1957,18 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                     <span className="block text-muted-foreground">
                       {t("pluginWorkerUpdatePinKind")}
                     </span>
-                    <select
+                    <NativeSelect
                       aria-label={t("pluginWorkerUpdatePinKind")}
+                      size="sm"
                       value={pinKind}
                       onChange={(e) => setPinKind(e.target.value)}
-                      className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                      className="w-full text-xs"
                     >
                       <option value="hash">{t("pluginWorkerUpdatePinKindHash")}</option>
                       <option value="signing-key">
                         {t("pluginWorkerUpdatePinKindSigningKey")}
                       </option>
-                    </select>
+                    </NativeSelect>
                   </label>
                   <label className="space-y-1 text-xs">
                     <span className="block text-muted-foreground">
@@ -2096,9 +2086,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
               </div>
             )}
             {actionFailed && (
-              <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
-                {t("pluginWorkerActionFailed")}
-              </p>
+              <InlineAlert tone="danger">{t("pluginWorkerActionFailed")}</InlineAlert>
             )}
           </div>
         )}
@@ -2695,11 +2683,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                 {t(fetchingKeys ? "pluginCatalogFetchingKeys" : "pluginCatalogFetchKeys")}
               </Button>
             </div>
-            {fetchKeysError && (
-              <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
-                {fetchKeysError}
-              </p>
-            )}
+            {fetchKeysError && <InlineAlert tone="danger">{fetchKeysError}</InlineAlert>}
             {fetchedKIDs.length > 0 && (
               <p role="status" className="m-0 text-xs text-muted-foreground">
                 {t("pluginStoreKeysFound", { kids: fetchedKIDs.join(", ") })}
@@ -2909,13 +2893,13 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                   </span>
                 )}
                 {sideloadFileError && (
-                  <span role="alert" className="text-xs text-[var(--state-danger)]">
+                  <InlineAlert tone="danger" className="w-full">
                     {t(
                       sideloadFileError === "empty"
                         ? "pluginCatalogSideloadEmpty"
                         : "pluginCatalogSideloadReadFailed",
                     )}
-                  </span>
+                  </InlineAlert>
                 )}
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -2953,9 +2937,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
           </details>
 
           {actionFailed && (
-            <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
-              {t("pluginCatalogActionFailed")}
-            </p>
+            <InlineAlert tone="danger">{t("pluginCatalogActionFailed")}</InlineAlert>
           )}
         </div>
       </Fieldset>
@@ -3031,9 +3013,7 @@ function PluginDiagnosticsPanel() {
           {loading && items.length === 0 ? (
             <p className="console-control-help">{t("pluginDiagnosticsLoading")}</p>
           ) : loadFailed ? (
-            <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
-              {t("pluginDiagnosticsLoadFailed")}
-            </p>
+            <InlineAlert tone="danger">{t("pluginDiagnosticsLoadFailed")}</InlineAlert>
           ) : items.length === 0 ? (
             <p className="console-control-help">{t("pluginDiagnosticsEmpty")}</p>
           ) : (
@@ -3118,11 +3098,7 @@ function PluginDiagnosticsPanel() {
                       <span>playback: {diag.playbackOps}</span>
                     </div>
 
-                    {diag.lastError && (
-                      <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
-                        {diag.lastError}
-                      </p>
-                    )}
+                    {diag.lastError && <InlineAlert tone="danger">{diag.lastError}</InlineAlert>}
 
                     <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
                       <div className="font-medium text-muted-foreground">

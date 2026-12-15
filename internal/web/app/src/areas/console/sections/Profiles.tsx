@@ -3,6 +3,7 @@ import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 
 import { PinSetupForm } from "@/components/beamfall/PinSetupForm";
 import { AvatarChooser, ProfileAvatar, ProfilePhotoEditor } from "@/components/beamfall/profile";
 import { EmptyState, ErrorState, HelpTip } from "@/components/beamfall/workbench";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import {
@@ -174,9 +175,7 @@ export function Profiles() {
               <p className="m-0 text-sm text-muted-foreground">{t("consoleProfilesOrderLead")}</p>
             )}
             {reorderFailed && (
-              <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-                {t("consoleProfilesReorderFailed")}
-              </p>
+              <InlineAlert tone="danger">{t("consoleProfilesReorderFailed")}</InlineAlert>
             )}
             <ul className="console-card divide-y divide-border">
               {rows.map((p, index) => (
@@ -269,9 +268,9 @@ function CreateProfileForm({ onCreated }: { onCreated: (kind: string, id: string
         {t("consoleProfilesCreate")}
       </Button>
       {error && (
-        <p role="alert" className="w-full text-sm text-[var(--state-danger)]">
+        <InlineAlert tone="danger" className="w-full">
           {t("consoleProfilesCreateFailed")}
-        </p>
+        </InlineAlert>
       )}
     </form>
   );
@@ -541,9 +540,7 @@ function CustomizeProfile({
           <section className="space-y-3">
             <h3 className="m-0 text-sm font-semibold">{t("consoleProfilesAvatarHeading")}</h3>
             {avatarFailed && (
-              <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-                {t("consoleProfilesAvatarFailed")}
-              </p>
+              <InlineAlert tone="danger">{t("consoleProfilesAvatarFailed")}</InlineAlert>
             )}
             <AvatarChooser
               profile={profile}

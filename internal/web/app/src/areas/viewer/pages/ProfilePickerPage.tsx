@@ -14,6 +14,7 @@ import {
   Wordmark,
 } from "@/components/beamfall/surface";
 import { MAIN_CONTENT_ID, SkipLink } from "@/components/chrome/SkipLink";
+import { PageContainer } from "@/components/layout";
 import type { ProfileSummary } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
@@ -131,86 +132,90 @@ export function ProfilePickerPage() {
       <main
         id={MAIN_CONTENT_ID}
         tabIndex={-1}
-        className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-4 py-8 sm:px-8"
+        className="flex flex-1 flex-col justify-center px-4 py-8 sm:px-8"
       >
-        {pinProfile ? (
-          <PinPrompt
-            profile={pinProfile}
-            busy={busyID === pinProfile.id}
-            error={failure?.profileID === pinProfile.id ? t(FAILURE_MESSAGE[failure.kind]) : null}
-            onSubmit={(pin) => void onSwitch(pinProfile.id, pin)}
-            onBack={() => {
-              setFailure(null);
-              setPinProfileID(null);
-            }}
-          />
-        ) : (
-          <div className="flex flex-col items-center gap-8 pb-10 text-center">
-            <div className="flex flex-col gap-2">
-              <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-                {t("whosWatchingTitle")}
-              </h1>
-              <p className="text-sm text-muted-foreground sm:text-base">{t("whosWatchingLead")}</p>
+        <PageContainer width="medium" className="max-w-3xl">
+          {pinProfile ? (
+            <PinPrompt
+              profile={pinProfile}
+              busy={busyID === pinProfile.id}
+              error={failure?.profileID === pinProfile.id ? t(FAILURE_MESSAGE[failure.kind]) : null}
+              onSubmit={(pin) => void onSwitch(pinProfile.id, pin)}
+              onBack={() => {
+                setFailure(null);
+                setPinProfileID(null);
+              }}
+            />
+          ) : (
+            <div className="flex flex-col items-center gap-8 pb-10 text-center">
+              <div className="flex flex-col gap-2">
+                <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+                  {t("whosWatchingTitle")}
+                </h1>
+                <p className="text-sm text-muted-foreground sm:text-base">
+                  {t("whosWatchingLead")}
+                </p>
+              </div>
+              {failure && (
+                <p role="alert" className="text-sm text-destructive">
+                  {t(FAILURE_MESSAGE[failure.kind])}
+                </p>
+              )}
+              {needsPinID && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("whosWatchingPinMissing")}
+                </p>
+              )}
+              {profiles.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t("profileUnavailable")}</p>
+              ) : (
+                <ul className="flex w-full flex-wrap justify-center gap-x-2 gap-y-4 sm:gap-x-6">
+                  {profiles.map((profile) => {
+                    const current = profile.id === currentProfileID;
+                    const needsPin = !current && profile.kind !== "managed";
+                    return (
+                      <li key={profile.id} className="w-[calc(50%-0.25rem)] list-none sm:w-44">
+                        <button
+                          type="button"
+                          disabled={busyID !== null}
+                          onClick={() => onPick(profile)}
+                          aria-label={t(
+                            current
+                              ? "whosWatchingTileAriaCurrent"
+                              : needsPin
+                                ? "whosWatchingTileAriaPin"
+                                : "whosWatchingTileAria",
+                            { name: profile.name },
+                          )}
+                          className={"bf-who-tile" + (current ? " is-current" : "")}
+                        >
+                          <ProfileAvatar profile={profile} size="xl" />
+                          <span className="max-w-full text-base font-semibold [overflow-wrap:anywhere]">
+                            {profile.name}
+                          </span>
+                          <span className="flex min-h-[18px] flex-wrap items-center justify-center gap-x-2 text-xs text-muted-foreground">
+                            {current && (
+                              <span className="text-[var(--accent-fg)]">
+                                {t("whosWatchingCurrent")}
+                              </span>
+                            )}
+                            {profile.kind === "managed" && <span>{t("managed")}</span>}
+                            {needsPin && (
+                              <span className="inline-flex items-center gap-1">
+                                <Lock aria-hidden className="size-3" />
+                                {t("whosWatchingPinNeeded")}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
-            {failure && (
-              <p role="alert" className="text-sm text-destructive">
-                {t(FAILURE_MESSAGE[failure.kind])}
-              </p>
-            )}
-            {needsPinID && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {t("whosWatchingPinMissing")}
-              </p>
-            )}
-            {profiles.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t("profileUnavailable")}</p>
-            ) : (
-              <ul className="flex w-full flex-wrap justify-center gap-x-2 gap-y-4 sm:gap-x-6">
-                {profiles.map((profile) => {
-                  const current = profile.id === currentProfileID;
-                  const needsPin = !current && profile.kind !== "managed";
-                  return (
-                    <li key={profile.id} className="w-[calc(50%-0.25rem)] list-none sm:w-44">
-                      <button
-                        type="button"
-                        disabled={busyID !== null}
-                        onClick={() => onPick(profile)}
-                        aria-label={t(
-                          current
-                            ? "whosWatchingTileAriaCurrent"
-                            : needsPin
-                              ? "whosWatchingTileAriaPin"
-                              : "whosWatchingTileAria",
-                          { name: profile.name },
-                        )}
-                        className={"bf-who-tile" + (current ? " is-current" : "")}
-                      >
-                        <ProfileAvatar profile={profile} size="xl" />
-                        <span className="max-w-full text-base font-semibold [overflow-wrap:anywhere]">
-                          {profile.name}
-                        </span>
-                        <span className="flex min-h-[18px] flex-wrap items-center justify-center gap-x-2 text-xs text-muted-foreground">
-                          {current && (
-                            <span className="text-[var(--accent-fg)]">
-                              {t("whosWatchingCurrent")}
-                            </span>
-                          )}
-                          {profile.kind === "managed" && <span>{t("managed")}</span>}
-                          {needsPin && (
-                            <span className="inline-flex items-center gap-1">
-                              <Lock aria-hidden className="size-3" />
-                              {t("whosWatchingPinNeeded")}
-                            </span>
-                          )}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        )}
+          )}
+        </PageContainer>
       </main>
     </div>
   );

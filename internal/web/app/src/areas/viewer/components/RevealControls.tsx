@@ -1,5 +1,6 @@
 import { Lock, LockOpen } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -195,11 +196,7 @@ export function RevealControls() {
             <LockOpen aria-hidden className="size-[18px]" />
           </button>
         </ActionTooltip>
-        {relockError && (
-          <span role="alert" className="text-xs text-[var(--state-danger)]">
-            {relockError}
-          </span>
-        )}
+        {relockError && <InlineAlert tone="danger">{relockError}</InlineAlert>}
       </>
     );
   }

@@ -113,7 +113,7 @@ export function PlayOnDisplayPage() {
         <PageHeader
           title={lookup.kind === "found" ? lookup.display.displayName : t("playerDisplayPageTitle")}
         />
-        <section className="mydata-panel bf-play-on-display">
+        <section className="bf-play-on-display rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5">
           {lookup.kind === "loading" ? (
             <p className="m-0 text-sm text-[var(--text-muted)]" role="status">
               {t("playerDisplayLoading")}

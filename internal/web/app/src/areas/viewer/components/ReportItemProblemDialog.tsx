@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -92,11 +93,7 @@ export function ReportItemProblemDialog({
                 className="min-h-20"
               />
             </div>
-            {failed && (
-              <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-                {t("itemReportFailed")}
-              </p>
-            )}
+            {failed && <InlineAlert tone="danger">{t("itemReportFailed")}</InlineAlert>}
           </div>
         )}
         <DialogFooter>

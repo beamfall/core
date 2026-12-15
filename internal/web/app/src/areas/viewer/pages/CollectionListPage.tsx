@@ -111,7 +111,7 @@ export function CollectionListPage() {
           />
         )}
         {groups === null && !failed && (
-          <p className="mydata-muted" role="status">
+          <p className="m-0 text-sm text-[var(--text-muted)]" role="status">
             {t("loading")}
           </p>
         )}
@@ -127,14 +127,24 @@ export function CollectionListPage() {
           <StateView kind="empty" description={t("viewerCollectionsEmpty")} />
         )}
         {mine.length > 0 && (
-          <section className="mydata-panel" aria-label={t("viewerCollectionsMine")}>
-            <h2 className="mydata-panel-title">{t("viewerCollectionsMine")}</h2>
+          <section
+            className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+            aria-label={t("viewerCollectionsMine")}
+          >
+            <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
+              {t("viewerCollectionsMine")}
+            </h2>
             <CollectionCards collections={mine} posters={posters} />
           </section>
         )}
         {sharedWithMe.length > 0 && (
-          <section className="mydata-panel" aria-label={t("viewerCollectionsSharedWithMe")}>
-            <h2 className="mydata-panel-title">{t("viewerCollectionsSharedWithMe")}</h2>
+          <section
+            className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+            aria-label={t("viewerCollectionsSharedWithMe")}
+          >
+            <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
+              {t("viewerCollectionsSharedWithMe")}
+            </h2>
             <CollectionCards
               collections={sharedWithMe}
               posters={posters}
@@ -152,10 +162,14 @@ export function CollectionListPage() {
             return (
               <section
                 key={group.library.id}
-                className="mydata-panel"
+                className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
                 aria-label={heading || t("viewerCollectionsTitle")}
               >
-                {heading && <h2 className="mydata-panel-title">{heading}</h2>}
+                {heading && (
+                  <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
+                    {heading}
+                  </h2>
+                )}
                 <CollectionCards collections={group.collections} posters={posters} />
               </section>
             );
@@ -296,8 +310,14 @@ function NewCollectionForm({
   }
 
   return (
-    <form className="mydata-panel" onSubmit={submit} aria-label={t("viewerCollectionsNew")}>
-      <h2 className="mydata-panel-title">{t("viewerCollectionsNew")}</h2>
+    <form
+      className="flex flex-col gap-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[22px] py-5"
+      onSubmit={submit}
+      aria-label={t("viewerCollectionsNew")}
+    >
+      <h2 className="m-0 text-[17px] font-semibold leading-6 text-[var(--text-primary)]">
+        {t("viewerCollectionsNew")}
+      </h2>
       <div className="flex flex-wrap items-end gap-3">
         <label htmlFor={nameID} className="flex min-w-48 flex-1 flex-col gap-1 text-sm">
           {t("viewerCollectionsName")}
@@ -340,7 +360,9 @@ function NewCollectionForm({
           {t("viewerCollectionsShareHousehold")}
         </label>
       )}
-      {!(canShare && shared) && <p className="mydata-muted">{t("viewerCollectionsPrivateHint")}</p>}
+      {!(canShare && shared) && (
+        <p className="m-0 text-sm text-[var(--text-muted)]">{t("viewerCollectionsPrivateHint")}</p>
+      )}
       {failed && <InlineAlert tone="danger">{t("viewerCollectionsCreateFailed")}</InlineAlert>}
     </form>
   );

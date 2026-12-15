@@ -1,6 +1,7 @@
 import { Play } from "lucide-react";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { graphqlErrorCode } from "@/lib/api";
@@ -398,9 +399,7 @@ export function FeedFollowPanel({
           <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsSearching")}</p>
         )}
         {state.kind === "failed" && (
-          <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-            {state.message || t("feedsSearchFailed")}
-          </p>
+          <InlineAlert tone="danger">{state.message || t("feedsSearchFailed")}</InlineAlert>
         )}
         {state.kind === "results" && state.results.length === 0 && (
           <p className="m-0 text-sm text-[var(--text-muted)]">
@@ -408,10 +407,10 @@ export function FeedFollowPanel({
           </p>
         )}
         {followFailed !== null && (
-          <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
+          <InlineAlert tone="danger">
             {t("feedsFollowFailed")}
             {followFailed && <> {t(errorClassKey(followFailed))}.</>}
-          </p>
+          </InlineAlert>
         )}
       </div>
 

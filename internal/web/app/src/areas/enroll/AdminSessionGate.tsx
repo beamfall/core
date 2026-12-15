@@ -56,7 +56,7 @@ export function AdminSessionGate({
   const t = useT();
   const passwordID = useId();
   const errorID = useId();
-  const errorRef = useRef<HTMLParagraphElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   // null = still resolving the initial adminSession query; the gate shows
   // nothing actionable until the server's verdict lands (admin is never a
   // hidden mode — but it is also never assumed-active before we know).

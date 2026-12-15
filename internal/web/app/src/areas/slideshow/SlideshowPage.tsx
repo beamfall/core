@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Maximize, Pause, Play, Settings, X } from "l
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/select";
 import { localClockMS } from "@/lib/clockEstimate";
 import { displayString } from "@/lib/display";
 import type { LibrarySummary, SourceItem } from "@/lib/graphql/types";
@@ -1097,7 +1098,11 @@ function SetupSheet({
         <label className="bf-slideshow-label" htmlFor={`${id}-source`}>
           {t("slideshowSource")}
         </label>
-        <select id={`${id}-source`} value={choice} onChange={(e) => setChoice(e.target.value)}>
+        <NativeSelect
+          id={`${id}-source`}
+          value={choice}
+          onChange={(e) => setChoice(e.target.value)}
+        >
           {SLIDESHOW_SOURCE_KINDS.map((kind) => (
             <option key={kind} value={`kind:${kind}`}>
               {t(SOURCE_KIND_LABELS[kind])}
@@ -1112,13 +1117,13 @@ function SetupSheet({
               ))}
             </optgroup>
           ))}
-        </select>
+        </NativeSelect>
         {choice.startsWith("kind:") && (
           <>
             <label className="bf-slideshow-label" htmlFor={`${id}-library`}>
               {t("slideshowLibrary")}
             </label>
-            <select
+            <NativeSelect
               id={`${id}-library`}
               value={libraryID}
               onChange={(e) => setLibraryID(e.target.value)}
@@ -1129,7 +1134,7 @@ function SetupSheet({
                   {library.title}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </>
         )}
       </fieldset>

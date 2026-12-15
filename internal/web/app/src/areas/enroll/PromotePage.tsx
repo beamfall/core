@@ -35,7 +35,7 @@ export function PromotePage() {
   const codeID = useId();
   const errorID = useId();
   const hintID = useId();
-  const errorRef = useRef<HTMLParagraphElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);

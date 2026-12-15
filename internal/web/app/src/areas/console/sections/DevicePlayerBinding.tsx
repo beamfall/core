@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import {
@@ -147,11 +148,7 @@ export function DevicePlayerBinding({
                   onChange={(e) => setName(e.target.value)}
                 />
               </div>
-              {failed && (
-                <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-                  {t("consoleDevicePlayerFailed")}
-                </p>
-              )}
+              {failed && <InlineAlert tone="danger">{t("consoleDevicePlayerFailed")}</InlineAlert>}
             </form>
           )}
           {players.length > 0 && (

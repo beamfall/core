@@ -1,5 +1,6 @@
 import { Check, Plus } from "lucide-react";
 import { type FormEvent, useEffect, useId, useState } from "react";
+import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -142,11 +143,7 @@ export function AddToCollectionDialog({
           <DialogTitle>{t("addToCollectionTitle", { title })}</DialogTitle>
           <DialogDescription>{t("viewerCollectionsPrivateHint")}</DialogDescription>
         </DialogHeader>
-        {loadFailed && (
-          <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-            {t("viewerCollectionsLoadFailed")}
-          </p>
-        )}
+        {loadFailed && <InlineAlert tone="danger">{t("viewerCollectionsLoadFailed")}</InlineAlert>}
         {collections && collections.length === 0 && (
           <p className="m-0 text-sm text-muted-foreground">{t("viewerCollectionsEmpty")}</p>
         )}

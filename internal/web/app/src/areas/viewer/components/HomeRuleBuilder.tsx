@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/select";
 import { displayString } from "@/lib/display";
 import type { HomeFilterField, SmartRuleGroup, SmartRuleNode } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -196,8 +197,9 @@ export function HomeRuleBuilder({
                 key={`r-${index}`}
                 className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--bg-surface)]/80 p-2.5"
               >
-                <select
+                <NativeSelect
                   aria-label={t("homeRuleField")}
+                  size="sm"
                   value={node.field ?? fieldSpec?.key ?? ""}
                   onChange={(e) => {
                     const nextField = fields.find((f) => f.key === e.target.value);
@@ -208,7 +210,7 @@ export function HomeRuleBuilder({
                       value: nextField?.valueType === "number" ? 0 : "",
                     });
                   }}
-                  className={INPUT_CLS}
+                  className="rounded-lg px-2.5 text-xs"
                 >
                   {groupedFields.map((grp) => (
                     <optgroup key={grp.group} label={GROUP_LABELS[grp.group]}>
@@ -219,10 +221,11 @@ export function HomeRuleBuilder({
                       ))}
                     </optgroup>
                   ))}
-                </select>
+                </NativeSelect>
 
-                <select
+                <NativeSelect
                   aria-label={t("homeRuleOperator")}
+                  size="sm"
                   value={currentOp}
                   onChange={(e) => {
                     const nextOp = e.target.value;
@@ -242,14 +245,14 @@ export function HomeRuleBuilder({
                     }
                     updateCondition(index, { field: node.field, op: nextOp, value: nextVal });
                   }}
-                  className={INPUT_CLS}
+                  className="rounded-lg px-2.5 text-xs"
                 >
                   {ops.map((op) => (
                     <option key={op} value={op}>
                       {OP_LABELS[op] ?? op}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
 
                 {!isBoolOp && isBetweenOp && (
                   <div className="flex items-center gap-1.5">

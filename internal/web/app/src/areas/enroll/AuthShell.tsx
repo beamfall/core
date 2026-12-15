@@ -1,5 +1,5 @@
-import { AlertCircle } from "lucide-react";
 import type { RefObject } from "react";
+import { InlineAlert } from "@/components/layout";
 
 // What the enroll and promote pages share on top of the surface primitives
 // (components/beamfall/surface): pairing-code entry and the form feedback.
@@ -25,7 +25,7 @@ export function FormFeedback({
   status?: string | null;
   error: string | null;
   errorID: string;
-  errorRef: RefObject<HTMLParagraphElement | null>;
+  errorRef: RefObject<HTMLDivElement | null>;
 }) {
   return (
     <>
@@ -35,16 +35,15 @@ export function FormFeedback({
         </p>
       )}
       {error && (
-        <p
+        <InlineAlert
           ref={errorRef}
           id={errorID}
-          role="alert"
+          tone="danger"
           tabIndex={-1}
-          className="flex items-start gap-2 text-sm leading-snug text-(--state-danger) outline-none"
+          className="outline-none"
         >
-          <AlertCircle aria-hidden className="mt-0.5 size-4 shrink-0" />
           {error}
-        </p>
+        </InlineAlert>
       )}
     </>
   );

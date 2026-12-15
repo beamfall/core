@@ -5,6 +5,7 @@ import { StatusChip, type StatusTone } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { displayString } from "@/lib/display";
 import { searchFeeds, validateScraperCredential } from "@/lib/graphql";
@@ -34,9 +35,6 @@ import type { StringKey } from "@/strings";
 // The generic setup form of Add a library (CORE-4028, ADR-0248): one renderer
 // per declared field type, labels and help from the plugin, errors from the
 // client checks or the server's refusals on the field or list item they name.
-
-const SELECT_CLASS =
-  "h-10 rounded-[var(--radius-control)] border border-input bg-transparent px-3 text-sm";
 
 const REFUSAL_MESSAGES: Record<string, StringKey> = {
   required: "librarySetupRefusedRequired",
@@ -380,15 +378,16 @@ function SelectField({ idPrefix, field, entry, problems, disabled, onChange }: F
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <select
+      <NativeSelect
         id={id}
+        size="default"
         value={entry.value}
         disabled={disabled}
         required={field.required}
         aria-describedby={describedBy(description, hintID, problem, errorID)}
         aria-invalid={problem ? true : undefined}
         onChange={(e) => onChange(field.name, { ...entry, value: e.target.value })}
-        className={cn(SELECT_CLASS, "w-full sm:max-w-md")}
+        className="w-full sm:max-w-md"
       >
         {(!field.required || entry.value === "") && (
           <option value="">{t("librarySetupSelect")}</option>
@@ -398,7 +397,7 @@ function SelectField({ idPrefix, field, entry, problems, disabled, onChange }: F
             {displayString(option.label, locale) || option.value}
           </option>
         ))}
-      </select>
+      </NativeSelect>
       <FieldMessages
         hintID={hintID}
         errorID={errorID}
