@@ -2,23 +2,24 @@
    mode, marker retag mode). Promoted to Tier 1 (ui/) so Console and Manage share one primitive. */
 .segmented {
   display: inline-flex;
-  height: 32px;
-  padding: 2px;
+  align-items: stretch;
+  min-height: 32px;
+  padding: 3px;
   gap: 2px;
-  border: 1px solid var(--border-control);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 35%, transparent);
   border-radius: 10px;
-  background: var(--bg-raised);
-  box-shadow: inset 0 1px 0 var(--surface-highlight);
+  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
 }
 
 .segmented button {
-  padding: 0 12px;
+  padding: 3px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 13px;
   font-weight: 500;
+  line-height: 18px;
   cursor: pointer;
   transition:
     color var(--duration-fast) var(--ease-standard),
@@ -26,7 +27,8 @@
     box-shadow var(--duration-fast) var(--ease-standard);
 }
 
-.segmented button:hover:not(:disabled) {
+.segmented button:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
   color: var(--text-primary);
 }
 
@@ -36,7 +38,7 @@
 }
 
 .segmented button[aria-pressed="true"] {
-  background: var(--bg-surface);
+  background: var(--bg-raised);
   color: var(--text-primary);
   font-weight: 600;
   box-shadow:
@@ -47,4 +49,14 @@
 .segmented button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+@media (prefers-contrast: more) {
+  .segmented {
+    border-color: var(--border-control);
+  }
+
+  .segmented button[aria-pressed="true"] {
+    border: 1px solid var(--border-control);
+  }
 }

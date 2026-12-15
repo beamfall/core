@@ -123,7 +123,7 @@ describe("--border-control", () => {
     expect(globalCss).toContain("var(--focus-ring-style");
   });
 
-  it("Tailwind's input border and the shared controls use it", () => {
+  it("Tailwind's input border and the shared controls use it (including high-contrast fallback)", () => {
     expect(read("styles/global.css")).toContain("--color-input: var(--border-control);");
     expect(read("components/ui/switch.tsx")).toContain(
       "data-[state=unchecked]:bg-[var(--border-control)]",
@@ -132,10 +132,10 @@ describe("--border-control", () => {
       "rounded-md border border-[var(--border-control)]",
     );
     expect(read("components/chrome/chrome.css")).toMatch(
-      /\.bf-chip \{[^}]*border: 1px solid var\(--border-control\)/,
+      /@media \(prefers-contrast: more\)\s*\{[\s\S]*?\.bf-chip[\s\S]*?border-color:\s*var\(--border-control\)/,
     );
     expect(read("components/ui/segmented.css")).toMatch(
-      /\.segmented \{[^}]*border: 1px solid var\(--border-control\)/,
+      /@media \(prefers-contrast: more\)\s*\{[\s\S]*?\.segmented[\s\S]*?border-color:\s*var\(--border-control\)/,
     );
   });
 });
