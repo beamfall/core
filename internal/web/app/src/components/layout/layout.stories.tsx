@@ -1,0 +1,219 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Plus, RefreshCw, Settings } from "lucide-react";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import {
+  FormField,
+  InlineAlert,
+  PageContainer,
+  type PageContainerWidth,
+  PageHeader,
+  SettingRow,
+  StateView,
+} from "./index";
+
+const meta: Meta = {
+  title: "Tier 2 / Layout",
+  tags: ["autodocs"],
+};
+
+export default meta;
+
+type Story = StoryObj;
+
+const WIDTH_TIERS: readonly { width: PageContainerWidth; label: string }[] = [
+  { width: "narrow", label: "narrow (max-w-2xl)" },
+  { width: "medium", label: "medium (max-w-4xl)" },
+  { width: "wide", label: "wide (max-w-7xl)" },
+  { width: "full", label: "full (w-full)" },
+];
+
+export const PageContainerWidths: Story = {
+  render: () => (
+    <div className="flex flex-col gap-6">
+      {WIDTH_TIERS.map(({ width, label }) => (
+        <PageContainer
+          key={width}
+          width={width}
+          className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+        >
+          <div className="flex items-center justify-between text-sm">
+            <span className="font-medium text-[var(--text-primary)]">{label}</span>
+            <span className="text-[var(--text-muted)]">data-width="{width}"</span>
+          </div>
+        </PageContainer>
+      ))}
+    </div>
+  ),
+};
+
+export const PageHeaderVariants: Story = {
+  render: () => (
+    <PageContainer width="medium">
+      <PageHeader
+        back={{ label: "Back to Library", to: "/library" }}
+        title="Collections"
+        subtitle="Curated groups shared across profiles on this Beamfall server."
+        actions={
+          <>
+            <Button variant="outline" size="sm">
+              <RefreshCw />
+              Refresh
+            </Button>
+            <Button size="sm">
+              <Plus />
+              New Collection
+            </Button>
+          </>
+        }
+      />
+      <PageHeader
+        back={{ label: "Settings", onClick: () => {} }}
+        title="Server Diagnostics"
+        actions={
+          <Button variant="ghost" size="icon-sm" aria-label="Settings">
+            <Settings />
+          </Button>
+        }
+      />
+      <PageHeader title="Title Only" subtitle="Compact header without back link or actions." />
+    </PageContainer>
+  ),
+};
+
+export const StateViewKinds: Story = {
+  render: () => {
+    const [retried, setRetried] = useState(0);
+    return (
+      <PageContainer width="medium">
+        <div className="grid gap-4 md:grid-cols-3">
+          <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <StateView
+              kind="empty"
+              title="No collections yet"
+              description="Create a manual or smart collection to organize items."
+              action={
+                <Button variant="outline" size="sm">
+                  Create collection
+                </Button>
+              }
+            />
+          </div>
+          <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <StateView
+              kind="error"
+              title="Could not load library"
+              description={
+                retried > 0
+                  ? `Retried ${retried} time(s). Server unreachable.`
+                  : "Check your server connection and try again."
+              }
+              onRetry={() => setRetried((c) => c + 1)}
+              retryLabel="Try again"
+            />
+          </div>
+          <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <StateView
+              kind="missing"
+              title="Item not found"
+              description="This media item may have been removed from disk."
+              action={
+                <Button variant="outline" size="sm">
+                  Browse home
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      </PageContainer>
+    );
+  },
+};
+
+export const InlineAlertTones: Story = {
+  render: () => (
+    <PageContainer width="narrow">
+      <InlineAlert tone="danger">
+        Transcoder failed to start: hardware acceleration device could not be opened.
+      </InlineAlert>
+      <InlineAlert tone="warning">
+        Remote access is using relay mode. Direct port forwarding is unavailable.
+      </InlineAlert>
+      <InlineAlert tone="info">
+        Library scan is running in the background. New items appear as they finish.
+      </InlineAlert>
+      <InlineAlert tone="success">
+        Playback preferences saved and synced to your profile.
+      </InlineAlert>
+    </PageContainer>
+  ),
+};
+
+export const SettingRows: Story = {
+  render: () => {
+    const [skipIntros, setSkipIntros] = useState(true);
+    const [quality, setQuality] = useState("original");
+
+    return (
+      <PageContainer width="narrow">
+        <SettingRow
+          htmlFor="setting-skip-intros"
+          title="Skip opening credits"
+          description="Automatically jump past detected intro chapters during playback."
+          control={
+            <Switch id="setting-skip-intros" checked={skipIntros} onCheckedChange={setSkipIntros} />
+          }
+        />
+        <SettingRow
+          htmlFor="setting-quality"
+          title="Default streaming quality"
+          description="Choose the preferred bitrate ceiling for remote playback."
+          control={
+            <NativeSelect id="setting-quality" size="sm" value={quality} onValueChange={setQuality}>
+              <option value="original">Original (Direct Play)</option>
+              <option value="1080p">1080p (12 Mbps)</option>
+              <option value="720p">720p (4 Mbps)</option>
+            </NativeSelect>
+          }
+        />
+      </PageContainer>
+    );
+  },
+};
+
+export const FormFields: Story = {
+  render: () => {
+    const [name, setName] = useState("Weekend Sci-Fi");
+    const [slug, setSlug] = useState("");
+
+    return (
+      <PageContainer width="narrow">
+        <FormField label="Display name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Collection" />
+        </FormField>
+
+        <FormField
+          label="Library root path"
+          hint="Absolute path mounted inside the Beamfall server container."
+        >
+          <Input defaultValue="/media/movies" />
+        </FormField>
+
+        <FormField
+          label="Collection slug"
+          hint="Lowercase letters, numbers, and hyphens only."
+          error="A collection slug is required before saving."
+        >
+          <Input
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+            placeholder="weekend-sci-fi"
+          />
+        </FormField>
+      </PageContainer>
+    );
+  },
+};

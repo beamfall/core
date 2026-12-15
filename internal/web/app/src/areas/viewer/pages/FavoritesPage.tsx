@@ -1,4 +1,5 @@
 import { AppShell } from "@/components/chrome/AppShell";
+import { PageContainer, PageHeader } from "@/components/layout";
 import { useT } from "@/lib/i18n";
 import { ProfileFeed } from "../components/ProfileFeed";
 import { ViewerActions } from "../components/ViewerActions";
@@ -8,10 +9,10 @@ export function FavoritesPage() {
   const t = useT();
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="flex flex-col gap-6">
-        <h1 className="bf-page-title">{t("favoritesTitle")}</h1>
+      <PageContainer width="full">
+        <PageHeader title={t("favoritesTitle")} />
         <ProfileFeed kind="favorites" empty={t("favoritesEmpty")} />
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }

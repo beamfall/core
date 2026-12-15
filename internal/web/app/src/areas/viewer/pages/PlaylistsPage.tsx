@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
+import { InlineAlert, PageContainer, PageHeader, StateView } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -11,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { CollectionInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -26,9 +28,6 @@ import {
   renamePlaylist,
 } from "../lib/playlists";
 import { loadSmartPlaylists, type SmartPlaylist } from "../lib/smartPlaylists";
-
-const SELECT_CLASS =
-  "h-10 rounded-[var(--radius-control)] border border-input bg-transparent px-3 text-sm";
 
 // The listener's playlists (CORE-1635): every Library's Collections, with
 // create, rename and delete. Household playlists need a manager device (the
@@ -106,8 +105,8 @@ export function PlaylistsPage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="flex flex-col gap-6">
-        <h1 className="bf-page-title">{t("playlistsTitle")}</h1>
+      <PageContainer width="full">
+        <PageHeader title={t("playlistsTitle")} />
         {!canCreate && <p className="text-sm text-muted-foreground">{t("playlistManagerOnly")}</p>}
         {canCreate && libraries.length > 0 && (
           <form onSubmit={onCreate} className="bf-list-toolbar" aria-label={t("playlistNew")}>
@@ -119,32 +118,28 @@ export function PlaylistsPage() {
               className="max-w-xs"
             />
             {libraries.length > 1 && (
-              <select
+              <NativeSelect
+                size="default"
                 aria-label={t("playlistLibraryLabel")}
-                className={SELECT_CLASS}
                 value={libraryID || libraries[0].id}
-                onChange={(event) => setLibraryID(event.target.value)}
+                onValueChange={setLibraryID}
               >
                 {libraries.map((library) => (
                   <option key={library.id} value={library.id}>
                     {library.title}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             )}
             <Button type="submit" disabled={busy || !name.trim()}>
               {t("playlistCreate")}
             </Button>
           </form>
         )}
-        {error && (
-          <p role="alert" className="text-sm text-[var(--state-danger)]">
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         {playlists === null && <Skeleton aria-hidden className="bf-shimmer h-24 w-full" />}
         {playlists?.length === 0 && (
-          <p className="text-sm text-muted-foreground">{t("playlistsEmpty")}</p>
+          <StateView kind="empty" className="py-6" description={t("playlistsEmpty")} />
         )}
         {playlists && playlists.length > 0 && (
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -229,7 +224,7 @@ export function PlaylistsPage() {
             </ul>
           )}
         </section>
-      </div>
+      </PageContainer>
       {creatingSmart && (
         <SmartPlaylistEditor
           onClose={() => setCreatingSmart(false)}

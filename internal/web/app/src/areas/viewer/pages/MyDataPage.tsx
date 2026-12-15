@@ -1,19 +1,10 @@
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  Filter,
-  RefreshCw,
-  ShieldCheck,
-  Trash2,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Filter, RefreshCw, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { CollapsibleCard, IconHeading } from "@/components/beamfall/workbench";
+import { CollapsibleCard } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
+import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -269,8 +260,8 @@ export function MyDataPage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="mydata mx-auto flex max-w-3xl flex-col gap-4">
-        <IconHeading icon={ShieldCheck} title={t("myDataTitle")} lead={t("myDataLead")} />
+      <PageContainer width="medium" className="mydata">
+        <PageHeader title={t("myDataTitle")} subtitle={t("myDataLead")} />
 
         <SummarySection summary={summary} error={summaryError} libraryName={libraryName} />
 
@@ -371,19 +362,13 @@ export function MyDataPage() {
           error={pinDialogError}
           onSubmitPin={pinDialogFor === "export" ? onConfirmExportWithPin : onConfirmDeleteWithPin}
         />
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }
 
 function Notice({ tone, children }: { tone: "ok" | "error"; children: ReactNode }) {
-  const Icon = tone === "ok" ? CheckCircle2 : AlertCircle;
-  return (
-    <p className="mydata-notice" data-tone={tone} role={tone === "error" ? "alert" : "status"}>
-      <Icon className="size-4 shrink-0" aria-hidden />
-      <span>{children}</span>
-    </p>
-  );
+  return <InlineAlert tone={tone === "ok" ? "success" : "danger"}>{children}</InlineAlert>;
 }
 
 // SummarySection renders the ADR-0036 §2.2 layer-1 aggregate: headline counts,

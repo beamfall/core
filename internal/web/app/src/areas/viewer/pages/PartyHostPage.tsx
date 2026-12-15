@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { useHref } from "react-router";
 import { QrCode } from "@/components/beamfall/QrCode";
 import { AppShell } from "@/components/chrome/AppShell";
+import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
@@ -42,28 +43,19 @@ export function PartyHostPage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="bf-party mx-auto flex max-w-7xl flex-col gap-6">
+      <PageContainer width="wide" className="bf-party">
         {session ? (
           <PartyHeader session={session} run={run} />
         ) : (
-          <header className="flex flex-col gap-1.5">
-            <h1 className="bf-page-title">{t("partyHostTitle")}</h1>
-            <p className="bf-lead max-w-2xl">{t("partyHostLead")}</p>
-          </header>
+          <PageHeader title={t("partyHostTitle")} subtitle={t("partyHostLead")} />
         )}
         {notice && (
-          <p
-            role={notice.tone === "error" ? "alert" : "status"}
-            className="bf-party-notice"
-            data-tone={notice.tone}
-          >
+          <InlineAlert tone={notice.tone === "error" ? "danger" : "info"}>
             {notice.text}
-          </p>
+          </InlineAlert>
         )}
         {loadError && session === undefined ? (
-          <p role="alert" className="bf-party-notice" data-tone="error">
-            {t("partyHostLoadError")}
-          </p>
+          <InlineAlert tone="danger">{t("partyHostLoadError")}</InlineAlert>
         ) : session === undefined ? null : session === null ? (
           <PartyStartForm run={run} />
         ) : (
@@ -80,7 +72,7 @@ export function PartyHostPage() {
             <PartySettings session={session} run={run} />
           </>
         )}
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }
@@ -102,41 +94,45 @@ function PartyHeader({ session, run }: { session: PartySession; run: RunPartyOp 
   };
 
   return (
-    <header className="bf-party-header">
-      <div className="flex min-w-0 flex-col gap-1">
-        <h1 className="bf-page-title">{t("partyHostTitle")}</h1>
-        <p className="bf-party-muted">
-          {t("partyHostJoinCode")} <strong className="bf-party-code">{session.joinCode}</strong>
-          {!session.joinOpen && <span> · {t("partyHostJoinClosed")}</span>}
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          aria-expanded={showQR}
-          onClick={() => setShowQR((value) => !value)}
-        >
-          <QrIcon className="size-3.5" aria-hidden />
-          {showQR ? t("partyHostHideQR") : t("partyHostShowQR")}
-        </Button>
-        <Button variant="outline" size="sm" onClick={() => void run(partyRotateCode)}>
-          <RefreshCw className="size-3.5" aria-hidden />
-          {t("partyHostRotateCode")}
-        </Button>
-        <Button size="sm" onClick={popOut}>
-          <MonitorUp className="size-3.5" aria-hidden />
-          {t("partyHostPopOut")}
-        </Button>
-      </div>
+    <div className="flex flex-col gap-3">
+      <PageHeader
+        title={t("partyHostTitle")}
+        subtitle={
+          <>
+            {t("partyHostJoinCode")} <strong className="bf-party-code">{session.joinCode}</strong>
+            {!session.joinOpen && <span> · {t("partyHostJoinClosed")}</span>}
+          </>
+        }
+        actions={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={showQR}
+              onClick={() => setShowQR((value) => !value)}
+            >
+              <QrIcon className="size-3.5" aria-hidden />
+              {showQR ? t("partyHostHideQR") : t("partyHostShowQR")}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void run(partyRotateCode)}>
+              <RefreshCw className="size-3.5" aria-hidden />
+              {t("partyHostRotateCode")}
+            </Button>
+            <Button size="sm" onClick={popOut}>
+              <MonitorUp className="size-3.5" aria-hidden />
+              {t("partyHostPopOut")}
+            </Button>
+          </>
+        }
+      />
       {blocked && (
-        <p role="alert" className="bf-party-notice w-full" data-tone="error">
+        <InlineAlert tone="danger">
           {t("partyHostPopupBlocked")}{" "}
           <a href={stageHref} target="_blank" rel="noopener" className="bf-party-link">
             {t("partyHostOpenStage")}
             <ExternalLink className="ml-1 inline size-3.5" aria-hidden />
           </a>
-        </p>
+        </InlineAlert>
       )}
       {showQR && (
         <div className="bf-party-qr w-full">
@@ -151,7 +147,7 @@ function PartyHeader({ session, run }: { session: PartySession; run: RunPartyOp 
           </div>
         </div>
       )}
-    </header>
+    </div>
   );
 }
 
