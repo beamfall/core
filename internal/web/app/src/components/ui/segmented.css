@@ -1,5 +1,5 @@
 /* The one segmented control: a small set of mutually exclusive choices (update channel, bulk tag
-   mode, marker retag mode). Its own sheet because the Console and Manage both render it. */
+   mode, marker retag mode). Promoted to Tier 1 (ui/) so Console and Manage share one primitive. */
 .segmented {
   display: inline-flex;
   height: 32px;

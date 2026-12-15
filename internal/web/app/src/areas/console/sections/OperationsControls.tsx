@@ -11,6 +11,7 @@ import {
   type StatusTone,
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { formatRelativeTime, formatUtcTime } from "@/lib/activityDisplay";
@@ -40,7 +41,6 @@ import {
   jobTargetDetail,
 } from "@/lib/jobDisplay";
 import type { StringKey } from "@/strings";
-import { ConfirmButton } from "../ConfirmButton";
 import {
   arrangeJobQueue,
   collapseJobLog,

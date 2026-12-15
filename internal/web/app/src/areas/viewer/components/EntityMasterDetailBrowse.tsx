@@ -635,7 +635,9 @@ export function EntityMasterDetailBrowse({
           ) : (
             <ul
               ref={gridRef}
-              className="bf-grid bf-master-detail-grid"
+              className={`bf-grid bf-master-detail-grid transition-opacity${
+                filter === "watchlist" && watchlistState.loading ? " opacity-60" : ""
+              }`}
               aria-label={gridLabel}
               aria-busy={filter === "watchlist" && watchlistState.loading ? true : undefined}
               onKeyDown={isSplitActive ? handleGridKeyDown : undefined}

@@ -11,13 +11,16 @@ import {
 } from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
+import { PageContainer } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { displayString } from "@/lib/display";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { findNodeBySlug, nodePath, nodeSlug } from "@/lib/nodePath";
 import { useServerRecoveryEpoch } from "@/lib/serverConnection";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import { SlideshowButton } from "../../slideshow/SlideshowButton";
 import {
   HideWatchedToggle,
@@ -80,7 +83,9 @@ export function LibraryBrowsePage() {
   if (loading && !manifest) {
     return (
       <AppShell actions={<ViewerActions />}>
-        <p className="text-sm text-[var(--text-muted)]">{t("loading")}</p>
+        <PageContainer width="full">
+          <p className="text-sm text-[var(--text-muted)]">{t("loading")}</p>
+        </PageContainer>
       </AppShell>
     );
   }
@@ -157,16 +162,19 @@ function LibraryBrowse({
   const [dates, setDates] = useState<LibraryItemsDate[]>([]);
   const [failed, setFailed] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [refetching, setRefetching] = useState(false);
   // Pages arrive out of order as the window moves; the map is keyed by page
   // index and `loadedTick` re-renders when one lands.
   const pagesRef = useRef(new Map<number, SourceItem[]>());
   const pendingRef = useRef(new Set<number>());
+  const pendingResetRef = useRef(false);
   const generationRef = useRef(0);
   const [loadedTick, setLoadedTick] = useState(0);
   // Decided by the first page loaded and kept for this library, so the browse
   // bar does not change shape as filters reload pages (CORE-2327).
   const [audioOnly, setAudioOnly] = useState<boolean | null>(null);
   const [retryTick, setRetryTick] = useState(0);
+  const showInitialSkeleton = useDelayedLoading(total === null && !failed);
 
   const applyPage = useCallback((pageIndex: number, page: LibraryItemsPage) => {
     pagesRef.current.set(pageIndex, page.items);
@@ -182,7 +190,13 @@ function LibraryBrowse({
 
   const loadPage = useCallback(
     (pageIndex: number) => {
-      if (pagesRef.current.has(pageIndex) || pendingRef.current.has(pageIndex)) return;
+      if (pendingResetRef.current && pageIndex > 0) return;
+      if (
+        (!pendingResetRef.current && pagesRef.current.has(pageIndex)) ||
+        pendingRef.current.has(pageIndex)
+      ) {
+        return;
+      }
       const generation = generationRef.current;
       pendingRef.current.add(pageIndex);
       fetchLibraryItems({
@@ -195,11 +209,20 @@ function LibraryBrowse({
         .then((page) => {
           if (generation !== generationRef.current) return;
           pendingRef.current.delete(pageIndex);
+          if (pendingResetRef.current && pageIndex === 0) {
+            pagesRef.current = new Map();
+            pendingResetRef.current = false;
+            setRefetching(false);
+          }
           applyPage(pageIndex, page);
         })
         .catch(() => {
           if (generation !== generationRef.current) return;
           pendingRef.current.delete(pageIndex);
+          if (pendingResetRef.current) {
+            pendingResetRef.current = false;
+            setRefetching(false);
+          }
           setFailed(true);
         });
     },
@@ -209,15 +232,22 @@ function LibraryBrowse({
     [applyPage, libraryID, stateKey, timelineField],
   );
 
-  // A new query (or a retry) drops every cached page and starts again.
+  // A new query (or a retry) keeps previously loaded items visible at opacity-60
+  // while the new first page fetches, instead of collapsing the grid to skeletons.
   useEffect(() => {
     generationRef.current += 1;
-    pagesRef.current = new Map();
     pendingRef.current = new Set();
     setFailed(false);
-    setTotal(null);
-    setLetters([]);
-    setDates([]);
+    if (pagesRef.current.size > 0) {
+      pendingResetRef.current = true;
+      setRefetching(true);
+    } else {
+      pendingResetRef.current = false;
+      setRefetching(false);
+      setTotal(null);
+      setLetters([]);
+      setDates([]);
+    }
     loadPage(0);
   }, [loadPage, retryTick]);
 
@@ -445,7 +475,7 @@ function LibraryBrowse({
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="flex flex-col gap-5">
+      <PageContainer width="full" className="gap-5">
         <LibraryHeader
           nodeID={nodeID}
           libraryID={libraryID}
@@ -508,12 +538,20 @@ function LibraryBrowse({
         )}
         {total === 0 && !failed && <LibraryBrowseEmpty state={state} onUpdate={update} />}
 
+        {showInitialSkeleton && (
+          <div aria-hidden className="bf-grid">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <Skeleton key={i} className="bf-shimmer aspect-[2/3] w-full" />
+            ))}
+          </div>
+        )}
+
         <div className="flex items-start gap-2">
           <ul
             ref={listRef}
             aria-label={heading}
-            aria-busy={total === null}
-            className={`min-w-0 flex-1 ${libraryViewClass(viewMode)}`}
+            aria-busy={total === null || refetching}
+            className={`min-w-0 flex-1 transition-opacity ${libraryViewClass(viewMode)}${refetching ? " opacity-60" : ""}`}
           >
             {gridWindow && gridWindow.topPad > 0 && <Spacer height={gridWindow.topPad} />}
             {cells}
@@ -526,7 +564,7 @@ function LibraryBrowse({
             <LibraryDateRail dates={dates} current={currentMonth} onJump={dateJump.jumpTo} />
           )}
         </div>
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }

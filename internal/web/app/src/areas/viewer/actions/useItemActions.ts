@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useOptimistic, useRef, useState } from "react";
 import { fetchItemState, setRating, setWatched, setWatchlisted } from "@/lib/graphql";
 import type { ItemStateInfo, ItemTarget } from "@/lib/graphql/types";
 import { notifyEngagementChanged, useEngagementEpoch } from "./engagementSync";
@@ -36,6 +36,11 @@ export function useItemActions(target: ItemTarget, { enabled = true } = {}): Ite
   const key = targetKey(target);
   const epoch = useEngagementEpoch();
   const [state, setState] = useState<ItemStateInfo | null>(null);
+  const [optimisticState, applyOptimistic] = useOptimistic(
+    state,
+    (current: ItemStateInfo | null, patch: Partial<ItemStateInfo>) =>
+      current ? { ...current, ...patch } : current,
+  );
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -63,31 +68,43 @@ export function useItemActions(target: ItemTarget, { enabled = true } = {}): Ite
     return () => controller.abort();
   }, [key, enabled, epoch, attempt]);
 
-  const run = useCallback(async (action: (target: ItemTarget) => Promise<ItemStateInfo>) => {
-    const startedFor = keyRef.current;
-    setPending(true);
-    try {
-      const next = await action(targetRef.current);
-      if (keyRef.current === startedFor) setState(next);
-      setFailed(false);
-      notifyEngagementChanged();
-    } catch {
-      setFailed(true);
-    } finally {
-      setPending(false);
-    }
-  }, []);
+  const run = useCallback(
+    (patch: Partial<ItemStateInfo>, action: (target: ItemTarget) => Promise<ItemStateInfo>) => {
+      const startedFor = keyRef.current;
+      setPending(true);
+      return new Promise<void>((resolve) => {
+        startTransition(async () => {
+          applyOptimistic(patch);
+          try {
+            const next = await action(targetRef.current);
+            if (keyRef.current === startedFor) setState(next);
+            setFailed(false);
+            notifyEngagementChanged();
+          } catch {
+            setFailed(true);
+          } finally {
+            setPending(false);
+            resolve();
+          }
+        });
+      });
+    },
+    [],
+  );
 
   return {
-    state,
+    state: optimisticState,
     pending,
     failed,
     retry: useCallback(() => setAttempt((n) => n + 1), []),
-    setWatched: useCallback((watched: boolean) => run((t) => setWatched(t, watched)), [run]),
-    setWatchlisted: useCallback(
-      (watchlisted: boolean) => run((t) => setWatchlisted(t, watchlisted)),
+    setWatched: useCallback(
+      (watched: boolean) => run({ watched }, (t) => setWatched(t, watched)),
       [run],
     ),
-    setRating: useCallback((rating: number) => run((t) => setRating(t, rating)), [run]),
+    setWatchlisted: useCallback(
+      (watchlisted: boolean) => run({ watchlisted }, (t) => setWatchlisted(t, watchlisted)),
+      [run],
+    ),
+    setRating: useCallback((rating: number) => run({ rating }, (t) => setRating(t, rating)), [run]),
   };
 }

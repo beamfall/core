@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
 import { isRankedShelf, rankShelfItems } from "../lib/containerPage";
 import { SECTION_GRID_CAP } from "../lib/sections";
@@ -42,6 +43,7 @@ export function SectionView({
   gridStatus,
   sectionRef,
   priorityCount = 0,
+  busy = false,
 }: {
   section: Section;
   items: SourceItem[];
@@ -61,6 +63,8 @@ export function SectionView({
   sectionRef?: Ref<HTMLElement>;
   /** Number of leading cards in this section to mark high-priority (`fetchPriority="high"` + `loading="eager"`). */
   priorityCount?: number;
+  /** Keep previous items dimmed while a filter/sort/lens refetch is in flight. */
+  busy?: boolean;
 }) {
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
@@ -111,7 +115,12 @@ export function SectionView({
       />
       {controls}
       <ShelfFrame enabled={section.kind === "shelf"} railRef={gridRef}>
-        <ul ref={gridRef} className={containerClass} aria-label={title}>
+        <ul
+          ref={gridRef}
+          className={cn(containerClass, busy && "opacity-60 transition-opacity")}
+          aria-busy={busy || undefined}
+          aria-label={title}
+        >
           {window && window.topPad > 0 && (
             <li
               aria-hidden

@@ -2,8 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { I18nProvider } from "@/lib/i18n";
-import { ConfirmButton } from "./ConfirmButton";
 
 function renderButton(onConfirm: () => void | Promise<void>) {
   render(

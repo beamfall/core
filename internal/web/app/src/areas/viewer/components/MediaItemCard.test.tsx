@@ -1135,3 +1135,58 @@ describe("MediaItemCard image priority and view transitions", () => {
     }
   });
 });
+
+describe("MediaItemCard dominantColor backing & fade-in", () => {
+  it("seeds poster frame with dominantColor tint when present", () => {
+    const { container } = renderCard({
+      artwork: { poster: "/art/poster-alpha.jpg", dominantColor: "#1a2b3c" },
+    });
+    const poster = container.querySelector<HTMLElement>(".bf-poster");
+    expect(poster).toHaveAttribute("data-dominant-color", "");
+    expect(poster?.style.getPropertyValue("--bf-poster-tint")).toBe("#1a2b3c");
+  });
+
+  it("omits dominantColor tint when absent or artwork is missing", () => {
+    const { container, unmount } = renderCard({
+      artwork: { poster: "/art/poster-alpha.jpg" },
+    });
+    expect(container.querySelector(".bf-poster")).not.toHaveAttribute("data-dominant-color");
+    unmount();
+
+    const noArt = renderCard({
+      artwork: { poster: "", dominantColor: "#1a2b3c" },
+    });
+    expect(noArt.container.querySelector(".bf-poster")).not.toHaveAttribute("data-dominant-color");
+  });
+
+  it("sets data-loaded on image load and immediately skips fade for cached images", () => {
+    const { container, unmount } = renderCard();
+    const img = container.querySelector("img");
+    expect(img).not.toBeNull();
+    expect(img).not.toHaveAttribute("data-loaded");
+
+    fireEvent.load(img!);
+    expect(img).toHaveAttribute("data-loaded", "");
+    unmount();
+
+    const completeDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "complete");
+    const widthDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "naturalWidth");
+    Object.defineProperty(HTMLImageElement.prototype, "complete", {
+      configurable: true,
+      get: () => true,
+    });
+    Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", {
+      configurable: true,
+      get: () => 320,
+    });
+    try {
+      const cached = renderCard();
+      expect(cached.container.querySelector("img")).toHaveAttribute("data-loaded", "");
+    } finally {
+      if (completeDesc) Object.defineProperty(HTMLImageElement.prototype, "complete", completeDesc);
+      else delete (HTMLImageElement.prototype as { complete?: unknown }).complete;
+      if (widthDesc) Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", widthDesc);
+      else delete (HTMLImageElement.prototype as { naturalWidth?: unknown }).naturalWidth;
+    }
+  });
+});

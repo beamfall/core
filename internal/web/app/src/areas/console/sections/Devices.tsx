@@ -10,6 +10,7 @@ import {
   StatusChip,
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -29,7 +30,6 @@ import {
 } from "@/lib/graphql";
 import type { DeviceInfo, RemoteEndpointInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
-import { ConfirmButton } from "../ConfirmButton";
 import { usePairingRequests, useRoleLabel } from "../lib/pairingRequests";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";

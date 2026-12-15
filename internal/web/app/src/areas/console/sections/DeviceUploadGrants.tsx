@@ -1,6 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { DataTable, EmptyState, ErrorState } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { formatLocalTime, formatUtcTime, parseActivityTime } from "@/lib/activityDisplay";
@@ -12,7 +13,6 @@ import {
 } from "@/lib/api";
 import { fetchDevices, fetchLibraries, fetchProfilesAdmin } from "@/lib/graphql";
 import { useDisplayLocale, useT } from "@/lib/i18n";
-import { ConfirmButton } from "../ConfirmButton";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 

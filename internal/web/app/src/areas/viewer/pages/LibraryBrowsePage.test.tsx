@@ -1062,4 +1062,61 @@ describe("karaoke Library browse", () => {
     renderAt("/n/songs/all?sort=year");
     expect(await screen.findByText("1,200 items")).toBeInTheDocument();
   });
+
+  it("keeps previously loaded items visible at opacity-60 with aria-busy while sort changes fetch", async () => {
+    let resolveNext!: (page: ReturnType<typeof pageFor>) => void;
+    vi.mocked(fetchLibraryItems)
+      .mockResolvedValueOnce(
+        pageFor({
+          libraryID: "lib",
+          state: { sort: "year", direction: "desc" } as never,
+          limit: 60,
+          offset: 0,
+        }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveNext = resolve;
+          }),
+      );
+    const user = userEvent.setup();
+
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/n/films/all?sort=year&dir=desc"]}>
+          <Routes>
+            <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByRole("link", { name: "Item 0" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Sort by Year, Descending" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Ascending" }));
+
+    const list = screen.getByRole("list", { name: "Films" });
+    expect(list).toHaveAttribute("aria-busy", "true");
+    expect(list).toHaveClass("opacity-60");
+    expect(screen.getByRole("link", { name: "Item 0" })).toBeInTheDocument();
+
+    await act(async () => {
+      resolveNext({
+        ...pageFor({
+          libraryID: "lib",
+          state: { sort: "year", direction: "asc" } as never,
+          limit: 60,
+          offset: 0,
+        }),
+        items: [{ id: "sorted-1", kind: "media", title: "Sorted Item" }],
+        total: 1,
+      });
+    });
+
+    expect(await screen.findByRole("link", { name: "Sorted Item" })).toBeInTheDocument();
+    expect(list).toHaveAttribute("aria-busy", "false");
+    expect(list).not.toHaveClass("opacity-60");
+  });
 });

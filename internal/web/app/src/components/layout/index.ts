@@ -1,3 +1,8 @@
+export {
+  type DetailHeroBack,
+  DetailHeroLayout,
+  type DetailHeroLayoutProps,
+} from "./DetailHeroLayout";
 export { FormField, type FormFieldControlProps, type FormFieldProps } from "./FormField";
 export { InlineAlert, type InlineAlertProps, type InlineAlertTone } from "./InlineAlert";
 export { PageContainer, type PageContainerProps, type PageContainerWidth } from "./PageContainer";

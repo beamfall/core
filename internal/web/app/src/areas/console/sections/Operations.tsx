@@ -8,6 +8,7 @@ import {
   type StatusTone,
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -21,7 +22,6 @@ import type { BackupStatusInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
 import { Section } from "../Section";
-import { Segmented } from "../Segmented";
 import { useAsync } from "../useAsync";
 
 /**

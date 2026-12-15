@@ -12,6 +12,7 @@ import {
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,7 +33,6 @@ import type {
   JellyfinCompatUpdate,
 } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
-import { ConfirmButton } from "../ConfirmButton";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 import { SecretBanner } from "./ApiCredentials";

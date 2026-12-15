@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -48,12 +48,10 @@ const LEGACY_CROSS_AREA_IMPORTS = [
   "areas/manage/pages/EditFeedDialog.tsx",
   "areas/manage/pages/FeedSettingsSection.tsx",
   "areas/manage/pages/FeedSubscriptionRow.tsx",
-  "areas/manage/pages/MarkersPage.tsx",
   "areas/manage/pages/ProfileSettings.tsx",
   "areas/manage/pages/SeedFolderSection.tsx",
   "areas/manage/pages/SongbookPage.tsx",
   "areas/manage/pages/SubscriptionsPage.tsx",
-  "areas/manage/pages/TagsPage.tsx",
   "areas/slideshow/AmbientRemotePage.tsx",
   "areas/slideshow/SlideshowPage.tsx",
   "areas/slideshow/lib/slideGroup.ts",
@@ -63,12 +61,10 @@ const LEGACY_CROSS_AREA_IMPORTS = [
   "areas/viewer/pages/CollectionPage.tsx",
   "areas/viewer/pages/LibraryBrowsePage.tsx",
   "areas/viewer/pages/ProfilePickerPage.tsx",
-  "areas/viewer/pages/ThemeStudioPage.tsx",
 ] as const;
 
 const LEGACY_AD_HOC_VIEWER_PAGE_WRAPPERS = [
   "areas/viewer/pages/ProfilePickerPage.tsx",
-  "areas/viewer/pages/SearchPage.tsx",
   "areas/viewer/pages/ThemeStudioPage.tsx",
 ] as const;
 
@@ -76,7 +72,6 @@ const LEGACY_MYDATA_BORROWERS = [
   "areas/viewer/components/CollectionShareSheet.tsx",
   "areas/viewer/components/EntityChildSearch.tsx",
   "areas/viewer/pages/CollectionListPage.tsx",
-  "areas/viewer/pages/CollectionPage.tsx",
   "areas/viewer/pages/PlayOnDisplayPage.tsx",
   "areas/viewer/pages/RemotePage.tsx",
 ] as const;
@@ -123,9 +118,6 @@ const LEGACY_AD_HOC_ALERT_PARAGRAPHS = [
   "areas/viewer/components/SubtitleSearchDialog.tsx",
   "areas/viewer/components/feeds/FeedDiscover.tsx",
   "areas/viewer/components/feeds/FeedFollowPanel.tsx",
-  "areas/viewer/pages/CollectionPage.tsx",
-  "areas/viewer/pages/PlaylistPage.tsx",
-  "areas/viewer/pages/SearchPage.tsx",
   "areas/viewer/pages/SmartPlaylistPage.tsx",
   "areas/viewer/player/WatchPartyPanel.tsx",
   "components/beamfall/profile/ProfilePhotoEditor.tsx",
@@ -133,7 +125,6 @@ const LEGACY_AD_HOC_ALERT_PARAGRAPHS = [
 
 const LEGACY_AREA_CSS_FILES = [
   "areas/console/AdminSessionBadge.css",
-  "areas/console/Segmented.css",
   "areas/console/console.css",
   "areas/manage/manage.css",
   "areas/slideshow/ambient-remote.css",
@@ -385,6 +376,37 @@ describe("design system conformance", () => {
         .filter((f) => f.path.startsWith("areas/") && f.path.endsWith(".css"))
         .map((f) => f.path);
       assertShrinkOnlyRatchet(actual, LEGACY_AREA_CSS_FILES);
+    });
+
+    it("6. prints design-system adoption scorecard and enforces Vite main-chunk budget when built", () => {
+      const pageContainerCount = files.filter(
+        (f) => f.path.startsWith("areas/") && f.content.includes("<PageContainer"),
+      ).length;
+      const detailHeroCount = files.filter(
+        (f) => f.path.startsWith("areas/") && f.content.includes("<DetailHeroLayout"),
+      ).length;
+      const scorecard = {
+        pageContainerAdopters: pageContainerCount,
+        detailHeroAdopters: detailHeroCount,
+        remainingCrossAreaImports: LEGACY_CROSS_AREA_IMPORTS.length,
+        remainingAdHocViewerWrappers: LEGACY_AD_HOC_VIEWER_PAGE_WRAPPERS.length,
+        remainingMydataBorrowers: LEGACY_MYDATA_BORROWERS.length,
+        remainingRawSelects: LEGACY_RAW_SELECTS.length,
+        remainingAdHocAlerts: LEGACY_AD_HOC_ALERT_PARAGRAPHS.length,
+        remainingAreaCssFiles: LEGACY_AREA_CSS_FILES.length,
+      };
+      console.info("[design-system scorecard]", JSON.stringify(scorecard));
+      expect(detailHeroCount).toBeGreaterThanOrEqual(4);
+      expect(pageContainerCount).toBeGreaterThanOrEqual(4);
+
+      const assetsDir = resolve(appRoot, "../app-dist/production/assets");
+      if (existsSync(assetsDir)) {
+        const assets = readdirSync(assetsDir);
+        const indexChunk = assets.find((name) => /^index-[^.]+\.js$/.test(name));
+        expect(indexChunk).toBeDefined();
+        const indexBytes = statSync(join(assetsDir, indexChunk!)).size;
+        expect(indexBytes).toBeLessThanOrEqual(50 * 1024);
+      }
     });
   });
 });

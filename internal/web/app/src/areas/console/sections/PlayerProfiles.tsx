@@ -3,6 +3,7 @@ import { ProfileAvatar } from "@/components/beamfall/profile";
 import { EmptyState, ErrorState } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Label } from "@/components/ui/label";
 import {
   disableProfile,
@@ -14,7 +15,6 @@ import {
 import type { LibraryInfo, ProfileAdminInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { getAdminEpochSignal } from "../adminEpoch";
-import { ConfirmButton } from "../ConfirmButton";
 import { type AsyncState, useAsync } from "../useAsync";
 import { LibraryGrantEditor } from "./ProfilesAccess";
 

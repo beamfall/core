@@ -11,7 +11,7 @@ export type PageHeaderBack =
 
 export interface PageHeaderProps extends Omit<React.ComponentProps<"header">, "title"> {
   back?: PageHeaderBack | React.ReactNode;
-  title: React.ReactNode;
+  title?: React.ReactNode;
   subtitle?: React.ReactNode;
   actions?: React.ReactNode;
 }
@@ -77,20 +77,22 @@ export function PageHeader({
           {backNode}
         </div>
       )}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <h1 className="bf-page-title">{title}</h1>
-          {subtitle && <p className="bf-lead max-w-2xl">{subtitle}</p>}
-        </div>
-        {actions && (
-          <div
-            data-slot="page-header-actions"
-            className="flex shrink-0 flex-wrap items-center gap-2"
-          >
-            {actions}
+      {(title || subtitle || actions) && (
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            {title && <h1 className="bf-page-title">{title}</h1>}
+            {subtitle && <p className="bf-lead max-w-2xl">{subtitle}</p>}
           </div>
-        )}
-      </div>
+          {actions && (
+            <div
+              data-slot="page-header-actions"
+              className="flex shrink-0 flex-wrap items-center gap-2"
+            >
+              {actions}
+            </div>
+          )}
+        </div>
+      )}
     </header>
   );
 }
