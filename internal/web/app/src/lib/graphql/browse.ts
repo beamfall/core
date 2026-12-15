@@ -5,10 +5,10 @@
 // nothing here names a domain or a plugin field.
 
 import { graphql } from "@/lib/api";
-import type { GenericMediaInfo } from "./types";
+import type { GenericMediaInfo, SourceItemContainer } from "./types";
 
 const MEDIA_ROW_FIELDS =
-  "id title durationSeconds mediaClass credits { entityID title kind archetype relation attributes }";
+  "id title durationSeconds mediaClass credits { entityID title kind archetype relation attributes artworkSlots }";
 const MEDIA_ROW_QUERY = `query MediaRow($id: String!) { media(id: $id) { ${MEDIA_ROW_FIELDS} } }`;
 // The same row plus the Media's stored fields, read for core's scan positions.
 const MEDIA_TRACK_ROW_QUERY = `query MediaTrackRow($id: String!) { media(id: $id) { ${MEDIA_ROW_FIELDS} } mediaFields(mediaID: $id) { name value } }`;
@@ -31,7 +31,7 @@ export interface MediaRow extends GenericMediaInfo {
    * the container holding it. Such a row carries no `credits`.
    */
   byline?: readonly string[];
-  container?: { id: string; title: string };
+  container?: SourceItemContainer;
 }
 
 type StoredField = { name: string; value: string };

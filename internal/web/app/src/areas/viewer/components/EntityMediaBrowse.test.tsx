@@ -298,10 +298,62 @@ describe("EntityMediaBrowse", () => {
       ),
     );
     expect(screen.getByRole("heading", { name: "Appears on" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /^Test Mix/ })).toBeInTheDocument();
+    const appearsOnGrid = screen.getByRole("list", { name: "Appears on" });
+    expect(within(appearsOnGrid).getByRole("link", { name: /^Test Mix/ })).toBeInTheDocument();
+    expect(appearsOnGrid.querySelector(".bf-poster.bf-poster-square")).not.toBeNull();
+    expect(appearsOnGrid.querySelector('[data-glyph="audio"]')).not.toBeNull();
+    expect(appearsOnGrid.querySelector('[data-glyph="film"]')).toBeNull();
     expect(screen.queryByRole("link", { name: /^Test Album/ })).not.toBeInTheDocument();
     // Every track already shows in the top list, so there is no second list.
     expect(screen.queryByRole("list", { name: "All tracks" })).not.toBeInTheDocument();
+  });
+
+  it("renders Appears on artwork from container credit or track fallback and mirrors section count when Albums are counted", async () => {
+    const countedArtist: EntityInfo = {
+      ...artist,
+      relatedEntities: [
+        {
+          kind: "record",
+          archetype: "container",
+          kindPluralDisplayName: { en: "Albums" },
+          items: [{ id: "album-1", kind: "entity", title: "Test Album" }],
+          sections: [{ value: "album", displayName: { en: "Albums" }, count: 1 }],
+        },
+      ],
+    } as unknown as EntityInfo;
+    const listedItems: SourceItem[] = [
+      { id: "t1", kind: "media", title: "Track One" },
+      { id: "t2", kind: "media", title: "Track Two" },
+      { id: "t3", kind: "media", title: "Track Three", artworkSlots: { poster: "/art/track-3" } },
+    ];
+    vi.mocked(fetchMediaRows).mockResolvedValue({
+      t1: rows.t1,
+      t2: {
+        ...rows.t2,
+        credits: [
+          credit("person-a", "Test Artist", "person"),
+          { ...credit("album-mix", "Test Mix", "container"), artworkSlots: { poster: "/art/mix" } },
+        ],
+      },
+      t3: {
+        ...rows.t3,
+        credits: [
+          credit("person-a", "Test Artist", "person"),
+          credit("album-comp", "Test Compilation", "container"),
+        ],
+      },
+    });
+    renderBrowse(countedArtist, listedItems);
+    const appearsOnGrid = await screen.findByRole("list", { name: "Appears on" });
+    const heading = screen.getByRole("heading", { name: "Appears on 2" });
+    expect(heading.querySelector(".bf-section-count")).toHaveTextContent("2");
+    const cards = within(appearsOnGrid).getAllByRole("listitem");
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card.querySelector(".bf-poster.bf-poster-square")).not.toBeNull();
+    }
+    expect(cards[0].querySelector("img")).toHaveAttribute("src", "/art/mix?bucket=w320");
+    expect(cards[1].querySelector("img")).toHaveAttribute("src", "/art/track-3?bucket=w320");
   });
 
   it("displays a person's top tracks in the same ranked order as the play queue", async () => {
