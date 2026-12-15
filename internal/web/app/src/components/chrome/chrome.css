@@ -4154,7 +4154,7 @@
   align-items: center;
 }
 
-.bf-skip-pill {
+.bf-transport .bf-skip-pill {
   position: absolute;
   bottom: calc(100% + 8px);
   left: 50%;
@@ -4174,17 +4174,16 @@
   animation: bf-skip-pill-in 140ms var(--ease-standard);
 }
 
-.bf-skip-pill[hidden] {
+.bf-transport .bf-skip-pill[hidden] {
   display: none;
 }
 
 /* Seamless hover bridge between the skip button and the floating pill above it. */
-.bf-skip-pill::after {
+.bf-transport .bf-skip-pill::after {
   content: "";
   position: absolute;
   top: 100%;
-  left: -4px;
-  right: -4px;
+  inset-inline: -4px;
   height: 12px;
 }
 

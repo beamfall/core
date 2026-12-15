@@ -497,7 +497,9 @@ export function prewarmPlayback(mediaID: string, mode: "metadata" | "transcode")
   prewarmCooldowns.set(key, now);
   void (async () => {
     try {
-      const capability = withQualityCeiling(await probeCapabilityProfile());
+      const capability = withQualityCeiling(
+        await probeCapabilityProfile(mode === "metadata" ? { clientPrefs: [] } : undefined),
+      );
       await postJSON("/api/playback-prewarm", {
         mediaID,
         capability,

@@ -204,6 +204,7 @@ describe("track list rules", () => {
       titleIdentity: "viewer-1",
       queue,
       queueIdentity: "viewer-1",
+      explicitQueue: true,
     });
     expect(playState(null, queue, { id: "t2", title: "Track Two" })).toEqual({});
   });

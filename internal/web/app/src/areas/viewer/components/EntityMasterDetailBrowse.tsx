@@ -77,6 +77,15 @@ const SPATIAL_PERP_WEIGHT = 2;
 
 type SpatialDirection = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
 
+const GRID_KEY_MOVES: Record<string, SpatialDirection | "first" | "last"> = {
+  Home: "first",
+  End: "last",
+  ArrowLeft: "ArrowLeft",
+  ArrowRight: "ArrowRight",
+  ArrowUp: "ArrowUp",
+  ArrowDown: "ArrowDown",
+};
+
 /**
  * Whether an Entity's non-container, non-audio media listing should render as
  * the two-pane poster & live detail browser (Genre, Studio, Tag, Collection,
@@ -460,6 +469,9 @@ export function EntityMasterDetailBrowse({
     const target = event.target as HTMLElement | null;
     if (!target || target.matches(":read-write, select, button")) return;
 
+    const move = GRID_KEY_MOVES[event.key];
+    if (!move) return;
+
     const links = Array.from(grid.querySelectorAll<HTMLAnchorElement>("a.bf-master-detail-card"));
     if (links.length === 0) return;
 
@@ -467,19 +479,12 @@ export function EntityMasterDetailBrowse({
     if (!activeLink) return;
 
     let next: HTMLAnchorElement | null = null;
-    if (event.key === "Home") {
+    if (move === "first") {
       next = links[0];
-    } else if (event.key === "End") {
+    } else if (move === "last") {
       next = links[links.length - 1];
-    } else if (
-      event.key === "ArrowLeft" ||
-      event.key === "ArrowRight" ||
-      event.key === "ArrowUp" ||
-      event.key === "ArrowDown"
-    ) {
-      next = findSpatialCandidate(links, activeLink, event.key);
     } else {
-      return;
+      next = findSpatialCandidate(links, activeLink, move);
     }
 
     if (!next) return;
