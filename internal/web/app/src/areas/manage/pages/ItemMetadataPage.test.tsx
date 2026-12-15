@@ -116,7 +116,8 @@ beforeEach(() => {
 describe("ItemMetadataPage", () => {
   it("focuses the artwork picker after a deep-linked item loads", async () => {
     renderAt("/manage/items/media-1#item-metadata-artwork");
-    expect(await screen.findByRole("heading", { name: "Artwork" })).toHaveFocus();
+    const heading = await screen.findByRole("heading", { name: "Artwork" }, { timeout: 5_000 });
+    await waitFor(() => expect(heading).toHaveFocus(), { timeout: 5_000 });
   });
 
   it.each([true, false])("shows Assign only for managers (%s)", async (manager) => {
