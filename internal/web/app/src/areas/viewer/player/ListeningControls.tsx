@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { type RefObject, useId, useState } from "react";
 import { Menu, Popover, Slider } from "@/components/ui/astryx-primitives";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { BOOKMARK_NOTE_MAX, type Bookmark } from "../lib/bookmarks";
@@ -331,7 +332,7 @@ function BookmarksPopover({
               <label htmlFor={noteId} className="bf-bookmark-label">
                 {t("bookmarkNote")}
               </label>
-              <input
+              <Input
                 id={noteId}
                 className="bf-bookmark-note"
                 value={note}

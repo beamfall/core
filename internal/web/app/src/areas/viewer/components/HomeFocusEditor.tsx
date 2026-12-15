@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TimeOfDaySelect } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 import { displayString } from "@/lib/display";
@@ -251,15 +252,15 @@ function FocusEditorForm() {
                 return (
                   <li key={id} className="flex items-center gap-2 py-1">
                     <label className="mr-auto flex items-center gap-2">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={!hidden.includes(id)}
                         aria-label={t("homeEditVisible", { name })}
-                        onChange={(event) =>
+                        onCheckedChange={(checked) =>
                           updateMode({
-                            hiddenSectionIDs: event.currentTarget.checked
-                              ? hidden.filter((entry) => entry !== id)
-                              : [...hidden, id],
+                            hiddenSectionIDs:
+                              checked === true
+                                ? hidden.filter((entry) => entry !== id)
+                                : [...hidden, id],
                           })
                         }
                       />
@@ -345,14 +346,14 @@ function FocusEditorForm() {
               <div className="flex flex-wrap gap-3">
                 {days.map((day, number) => (
                   <label key={day} className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={window.days.includes(number)}
-                      onChange={(event) =>
+                      onCheckedChange={(checked) =>
                         updateWindow({
-                          days: event.currentTarget.checked
-                            ? [...window.days, number]
-                            : window.days.filter((value) => value !== number),
+                          days:
+                            checked === true
+                              ? [...window.days, number]
+                              : window.days.filter((value) => value !== number),
                         })
                       }
                     />

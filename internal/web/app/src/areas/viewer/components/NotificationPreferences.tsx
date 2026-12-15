@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   fetchNotificationPreferences,
   type NotificationPreference,
@@ -107,21 +108,19 @@ export function NotificationPreferences() {
                   {label}
                 </th>
                 <td>
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     aria-label={`${label}: ${t("notificationPreferenceInbox")}`}
                     checked={pref.inbox}
                     disabled={busy}
-                    onChange={(event) => void save({ ...pref, inbox: event.target.checked })}
+                    onCheckedChange={(checked) => void save({ ...pref, inbox: checked === true })}
                   />
                 </td>
                 <td>
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     aria-label={`${label}: ${t("notificationPreferencePush")}`}
                     checked={pref.inbox && pref.push}
                     disabled={busy || !pref.inbox}
-                    onChange={(event) => void save({ ...pref, push: event.target.checked })}
+                    onCheckedChange={(checked) => void save({ ...pref, push: checked === true })}
                   />
                 </td>
               </tr>

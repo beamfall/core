@@ -9,6 +9,7 @@ import {
   HelpTip,
   StatusChip,
 } from "@/components/beamfall/workbench";
+import { SettingRow } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
@@ -508,28 +509,30 @@ export function Devices() {
           ) : config.failed || !config.data ? (
             <ErrorState message="devicesUnavailable" />
           ) : (
-            <div
-              className="flex items-start justify-between gap-4 console-card console-card-pad"
+            <SettingRow
               data-setting="console.access.remoteEnrollment"
-            >
-              <div className="space-y-1">
+              title={
                 <span className="bf-label-with-tip">
-                  <p className="m-0 text-dense font-semibold">{t("remoteEnrollToggle")}</p>
+                  <span>{t("remoteEnrollToggle")}</span>
                   <HelpTip label={t("remoteEnrollToggle")} text="accessHelpRemoteEnrollTip" />
                 </span>
-                <p className="m-0 text-[12px] leading-snug text-muted-foreground">
-                  {t("remoteEnrollToggleHint")}
-                </p>
-                <Link to="/console/remote" className="text-[12px] underline underline-offset-2">
-                  {t("accessHelpRemoteEnrollLink")}
-                </Link>
-              </div>
-              <Switch
-                checked={config.data.remoteEnrollmentEnabled}
-                onCheckedChange={(v) => void onToggleRemote(v)}
-                aria-label={t("remoteEnrollToggle")}
-              />
-            </div>
+              }
+              description={
+                <>
+                  {t("remoteEnrollToggleHint")}{" "}
+                  <Link to="/console/remote" className="underline underline-offset-2">
+                    {t("accessHelpRemoteEnrollLink")}
+                  </Link>
+                </>
+              }
+              control={
+                <Switch
+                  checked={config.data.remoteEnrollmentEnabled}
+                  onCheckedChange={(v) => void onToggleRemote(v)}
+                  aria-label={t("remoteEnrollToggle")}
+                />
+              }
+            />
           )}
         </Section>
       </Advanced>

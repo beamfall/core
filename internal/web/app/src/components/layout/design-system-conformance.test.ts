@@ -71,6 +71,22 @@ const LEGACY_RAW_SELECTS = [] as const;
 
 const LEGACY_AD_HOC_ALERT_PARAGRAPHS = [] as const;
 
+// Remaining native type="radio" inputs (no RadioGroup primitive in src/components/ui yet).
+const LEGACY_RAW_INPUTS = [
+  "areas/console/sections/AddLibrary.tsx",
+  "areas/console/sections/SignInSecurity.tsx",
+  "areas/manage/pages/unmatched/SuppressionPanel.tsx",
+  "areas/slideshow/SlideshowPage.tsx",
+  "areas/viewer/components/HomeMediaViewControl.tsx",
+  "areas/viewer/components/feeds/FeedFollowPanel.tsx",
+  "areas/viewer/pages/PartyHostPage.tsx",
+  "areas/viewer/pages/ProfileSettingsPage.tsx",
+  "areas/viewer/player/WatchPartyPanel.tsx",
+  "components/beamfall/LibraryIconPicker.tsx",
+  "components/beamfall/profile/AvatarChooser.tsx",
+  "components/beamfall/surface/index.tsx",
+] as const;
+
 const LEGACY_AREA_CSS_FILES = [
   "areas/console/AdminSessionBadge.css",
   "areas/console/console.css",
@@ -105,6 +121,12 @@ const AD_HOC_WRAPPER_RE =
   /\bmx-auto\b[^"'`\n]*\bflex\b[^"'`\n]*\bmax-w-|\bflex\b[^"'`\n]*\bmx-auto\b[^"'`\n]*\bmax-w-/;
 const MYDATA_CLASS_RE = /(?<![/.\w-])mydata(?:-[a-z0-9-]+)?(?![.\w/-])/;
 const RAW_SELECT_RE = /<select(?=[\s>])/;
+const RAW_TEXTAREA_OR_DIALOG_RE = /<(?:textarea|dialog)(?=[\s>/])/;
+const RAW_INPUT_OPEN_RE = /<input(?=[\s>/])/g;
+const EXCLUDED_INPUT_TYPE_RE =
+  /\btype\s*=\s*(?:"(?:file|hidden|color|range)"|'(?:file|hidden|color|range)'|\{\s*["'](?:file|hidden|color|range)["']\s*\})/;
+const IMPORT_CLAUSE_RE =
+  /(?:^|\n)\s*import\s+(?!type\b)([\s\S]*?)\s+from\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']/g;
 const JSX_ALERT_TAG_RE = /<(?:p|div|span)\b[^>]*>/gs;
 const ROLE_ALERT_ATTR_RE = /\brole=["']alert["']/;
 const STATE_DANGER_TEXT_RE = /\btext-(?:\[var\(--state-danger\)\]|\(--state-danger\))/;
@@ -156,6 +178,106 @@ export function hasMydataClassBorrowing(sourcePath: string, source: string): boo
 export function hasRawSelectElement(sourcePath: string, source: string): boolean {
   if (!sourcePath.startsWith("areas/") || !/\.[jt]sx?$/.test(sourcePath)) return false;
   return RAW_SELECT_RE.test(source);
+}
+
+function stripJsxComments(source: string): string {
+  // Strip block comments and full-line // comments without mangling string URLs like "https://".
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
+
+function extractJsxOpeningTag(source: string, startIndex: number): string {
+  let quote: '"' | "'" | "`" | null = null;
+  let braceDepth = 0;
+  for (let i = startIndex; i < source.length; i += 1) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+    } else if (ch === "{") {
+      braceDepth += 1;
+    } else if (ch === "}" && braceDepth > 0) {
+      braceDepth -= 1;
+    } else if (ch === ">" && braceDepth === 0) {
+      return source.slice(startIndex, i + 1);
+    }
+  }
+  return source.slice(startIndex);
+}
+
+export function hasRawTextareaOrDialog(sourcePath: string, source: string): boolean {
+  if (!/\.[jt]sx?$/.test(sourcePath) || sourcePath.startsWith("components/ui/")) return false;
+  return RAW_TEXTAREA_OR_DIALOG_RE.test(stripJsxComments(source));
+}
+
+export function hasRawInputElement(sourcePath: string, source: string): boolean {
+  if (!/\.[jt]sx?$/.test(sourcePath) || sourcePath.startsWith("components/ui/")) return false;
+  const cleaned = stripJsxComments(source);
+  for (const match of cleaned.matchAll(RAW_INPUT_OPEN_RE)) {
+    const tag = extractJsxOpeningTag(cleaned, match.index ?? 0);
+    if (!EXCLUDED_INPUT_TYPE_RE.test(tag)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseNamedSpecifiers(clause: string): string[] {
+  const braceMatch = clause.match(/\{([\s\S]*?)\}/);
+  if (!braceMatch) return [];
+  return braceMatch[1]
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part && !part.startsWith("type "))
+    .map((part) => part.replace(/\s+as\s+\w+$/, "").trim())
+    .filter(Boolean);
+}
+
+function resolveImportedComponentFiles(
+  sourcePath: string,
+  source: string,
+  componentFileBySymbol: Map<string, string>,
+): Set<string> {
+  const imported = new Set<string>();
+  const sourceFileDir = dirname(resolve(sourceRoot, sourcePath));
+  for (const match of source.matchAll(IMPORT_CLAUSE_RE)) {
+    const clause = match[1] ?? "";
+    const specifier = match[2] ?? match[3];
+    if (!specifier) continue;
+
+    let targetRelNoExt: string | null = null;
+    if (specifier.startsWith("@/")) {
+      targetRelNoExt = specifier.slice("@/".length).replace(/\.[jt]sx?$/, "");
+    } else if (specifier.startsWith(".")) {
+      targetRelNoExt = toPosixRelative(sourceRoot, resolve(sourceFileDir, specifier)).replace(
+        /\.[jt]sx?$/,
+        "",
+      );
+    }
+    if (!targetRelNoExt) continue;
+
+    if (targetRelNoExt === "components/layout" || targetRelNoExt === "components/layout/index") {
+      for (const name of parseNamedSpecifiers(clause)) {
+        const mapped = componentFileBySymbol.get(name);
+        if (mapped) imported.add(mapped);
+      }
+      continue;
+    }
+
+    if (
+      targetRelNoExt.startsWith("components/ui/") ||
+      targetRelNoExt.startsWith("components/layout/")
+    ) {
+      imported.add(`${targetRelNoExt}.tsx`);
+    }
+  }
+  return imported;
 }
 
 export function hasAdHocAlertParagraph(sourcePath: string, source: string): boolean {
@@ -278,6 +400,42 @@ describe("design system conformance", () => {
         ),
       ).toBe(false);
     });
+
+    it("detects raw <textarea and <dialog elements outside src/components/ui/", () => {
+      expect(
+        hasRawTextareaOrDialog("areas/viewer/pages/NewPage.tsx", "<textarea rows={3} />"),
+      ).toBe(true);
+      expect(
+        hasRawTextareaOrDialog("areas/viewer/pages/NewPage.tsx", "<dialog open>hi</dialog>"),
+      ).toBe(true);
+      expect(
+        hasRawTextareaOrDialog("components/ui/textarea.tsx", '<textarea data-slot="textarea" />'),
+      ).toBe(false);
+    });
+
+    it("detects raw <input elements outside src/components/ui/ except file/hidden/color/range", () => {
+      expect(
+        hasRawInputElement("areas/viewer/pages/NewPage.tsx", '<input type="text" value="a" />'),
+      ).toBe(true);
+      expect(
+        hasRawInputElement("areas/viewer/pages/NewPage.tsx", '<input type="checkbox" checked />'),
+      ).toBe(true);
+      expect(
+        hasRawInputElement(
+          "areas/viewer/pages/NewPage.tsx",
+          '<input onChange={(e) => setX(e)} type="range" min={0} max={10} />',
+        ),
+      ).toBe(false);
+      expect(
+        hasRawInputElement(
+          "areas/viewer/pages/NewPage.tsx",
+          '<input type="file" accept="image/*" />\n// <input type="date">',
+        ),
+      ).toBe(false);
+      expect(hasRawInputElement("components/ui/input.tsx", '<input data-slot="input" />')).toBe(
+        false,
+      );
+    });
   });
 
   describe("shrink-only codebase ratchets", () => {
@@ -340,6 +498,7 @@ describe("design system conformance", () => {
         remainingAdHocViewerWrappers: LEGACY_AD_HOC_VIEWER_PAGE_WRAPPERS.length,
         remainingMydataBorrowers: LEGACY_MYDATA_BORROWERS.length,
         remainingRawSelects: LEGACY_RAW_SELECTS.length,
+        remainingRawInputs: LEGACY_RAW_INPUTS.length,
         remainingAdHocAlerts: LEGACY_AD_HOC_ALERT_PARAGRAPHS.length,
         remainingAreaCssFiles: LEGACY_AREA_CSS_FILES.length,
       };
@@ -355,6 +514,71 @@ describe("design system conformance", () => {
         const indexBytes = statSync(join(assetsDir, indexChunk!)).size;
         expect(indexBytes).toBeLessThanOrEqual(50 * 1024);
       }
+    });
+
+    it("7. forbids raw <textarea and <dialog elements outside src/components/ui/", () => {
+      const actual = files
+        .filter((f) => hasRawTextareaOrDialog(f.path, f.content))
+        .map((f) => f.path)
+        .sort();
+      expect(actual).toEqual([]);
+    });
+
+    it("8. forbids new raw <input elements outside src/components/ui/", () => {
+      const actual = files.filter((f) => hasRawInputElement(f.path, f.content)).map((f) => f.path);
+      assertShrinkOnlyRatchet(actual, LEGACY_RAW_INPUTS);
+    });
+
+    it("9. enforces 1:1 Storybook story and production consumer coverage for ui/ and layout/ components", () => {
+      const designSystemComponents = files
+        .filter(
+          (f) =>
+            /^(?:components\/ui|components\/layout)\/[^/]+\.tsx$/.test(f.path) &&
+            !f.path.endsWith(".stories.tsx") &&
+            !f.path.endsWith("/index.tsx"),
+        )
+        .map((f) => f.path)
+        .sort();
+
+      const layoutSymbolToFile = new Map<string, string>();
+      for (const path of designSystemComponents) {
+        if (path.startsWith("components/layout/")) {
+          const symbol = path.slice("components/layout/".length, -".tsx".length);
+          layoutSymbolToFile.set(symbol, path);
+        }
+      }
+
+      const storyFiles = files.filter((f) => f.path.endsWith(".stories.tsx"));
+      const prodFiles = files.filter(
+        (f) =>
+          (f.path.startsWith("areas/") || f.path.startsWith("components/")) &&
+          !f.path.endsWith(".stories.tsx") &&
+          /\.[jt]sx?$/.test(f.path),
+      );
+
+      const storyImports = new Set<string>();
+      for (const sf of storyFiles) {
+        for (const dep of resolveImportedComponentFiles(sf.path, sf.content, layoutSymbolToFile)) {
+          storyImports.add(dep);
+        }
+      }
+
+      const prodImports = new Set<string>();
+      for (const pf of prodFiles) {
+        const isLayoutInternal = pf.path.startsWith("components/layout/");
+        for (const dep of resolveImportedComponentFiles(pf.path, pf.content, layoutSymbolToFile)) {
+          if (dep === pf.path) continue;
+          if (isLayoutInternal && dep.startsWith("components/layout/")) continue;
+          prodImports.add(dep);
+        }
+      }
+
+      const missingStories = designSystemComponents.filter((c) => !storyImports.has(c));
+      const missingConsumers = designSystemComponents.filter((c) => !prodImports.has(c));
+      expect({ missingStories, missingConsumers }).toEqual({
+        missingStories: [],
+        missingConsumers: [],
+      });
     });
   });
 });

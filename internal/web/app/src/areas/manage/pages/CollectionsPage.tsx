@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Tabs } from "@/components/ui/astryx-primitives";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -302,10 +303,9 @@ function ManualCollections({ libraryID }: { libraryID: string }) {
       <ManageSection
         actions={
           <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={includeTrashed}
-              onChange={(e) => setIncludeTrashed(e.target.checked)}
+              onCheckedChange={(checked) => setIncludeTrashed(checked === true)}
             />
             {t("showTrashed")}
           </label>

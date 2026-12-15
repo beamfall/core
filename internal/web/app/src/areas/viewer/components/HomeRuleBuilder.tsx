@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 import { displayString } from "@/lib/display";
 import type { HomeFilterField, SmartRuleGroup, SmartRuleNode } from "@/lib/graphql/types";
@@ -41,8 +42,7 @@ const GROUP_LABELS: Record<HomeFilterField["group"], string> = {
   entities: "People & Tags",
 };
 
-const INPUT_CLS =
-  "h-8 rounded-lg border border-[var(--border-control)] bg-[var(--control-bg)] px-2.5 text-xs transition-colors hover:bg-[var(--control-bg-hover)] focus:border-primary focus:outline-none";
+const INPUT_CLS = "h-8 rounded-lg px-2.5 text-xs md:text-xs";
 
 export function HomeRuleBuilder({
   group,
@@ -256,7 +256,7 @@ export function HomeRuleBuilder({
 
                 {!isBoolOp && isBetweenOp && (
                   <div className="flex items-center gap-1.5">
-                    <input
+                    <Input
                       type="number"
                       aria-label={t("homeRuleMinValue")}
                       value={Array.isArray(node.value) ? Number(node.value[0] ?? 0) : 0}
@@ -268,7 +268,7 @@ export function HomeRuleBuilder({
                       className={`${INPUT_CLS} w-20`}
                     />
                     <span className="text-xs text-[var(--text-muted)]">–</span>
-                    <input
+                    <Input
                       type="number"
                       aria-label={t("homeRuleMaxValue")}
                       value={Array.isArray(node.value) ? Number(node.value[1] ?? 10) : 10}
@@ -284,7 +284,7 @@ export function HomeRuleBuilder({
 
                 {!isBoolOp && isListOp && (
                   <div className="flex min-w-44 flex-1 flex-col gap-1.5">
-                    <input
+                    <Input
                       type="text"
                       aria-label="Comma-separated values"
                       placeholder="Sci-Fi, Noir, Thriller"
@@ -333,7 +333,7 @@ export function HomeRuleBuilder({
 
                 {!isBoolOp && isRelativeDate && (
                   <div className="flex items-center gap-1">
-                    <input
+                    <Input
                       type="number"
                       min={1}
                       max={36500}
@@ -362,7 +362,7 @@ export function HomeRuleBuilder({
 
                 {!isBoolOp && !isBetweenOp && !isListOp && !isRelativeDate && (
                   <>
-                    <input
+                    <Input
                       type={
                         fieldSpec?.valueType === "number"
                           ? "number"
@@ -382,7 +382,7 @@ export function HomeRuleBuilder({
                             : e.target.value;
                         updateCondition(index, { ...node, value: v });
                       }}
-                      className={`${INPUT_CLS} min-w-36 flex-1`}
+                      className={`${INPUT_CLS} w-auto min-w-36 flex-1`}
                     />
                     {fieldSpec?.suggestions && fieldSpec.suggestions.length > 0 && (
                       <datalist id={`rule-sugg-${depth}-${index}`}>

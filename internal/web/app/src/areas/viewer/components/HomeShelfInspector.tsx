@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type {
@@ -44,8 +45,7 @@ const SORT_OPTIONS = [
   { value: "random", label: "Random" },
 ];
 
-const CONTROL_CLS =
-  "h-9 rounded-lg border border-[var(--border-control)] bg-[var(--control-bg)] px-3 text-sm transition-colors hover:bg-[var(--control-bg-hover)] focus:border-primary focus:outline-none";
+const CONTROL_CLS = "h-9 rounded-lg px-3 text-sm";
 
 function previewAspectClass(slot: HomeArtworkSlot): string {
   switch (slot) {
@@ -225,7 +225,7 @@ export function HomeShelfInspector({
               <span className="text-xs font-medium text-[var(--text-secondary)]">
                 {t("homeShelfTitle")}
               </span>
-              <input
+              <Input
                 type="text"
                 value={draft.title}
                 maxLength={120}
@@ -408,7 +408,7 @@ export function HomeShelfInspector({
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
                   {t("homeShelfName")}
                 </span>
-                <input
+                <Input
                   type="text"
                   list="home-entity-suggestions"
                   value={draft.source.entityName ?? ""}

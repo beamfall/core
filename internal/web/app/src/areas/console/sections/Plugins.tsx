@@ -10,6 +10,7 @@ import {
 } from "@/components/beamfall/workbench";
 import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import {
@@ -2138,11 +2139,10 @@ function WorkerGrantRow({
       </div>
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <label className="flex items-center gap-1.5">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={allLibraries}
-            onChange={(e) => {
-              const next = e.target.checked;
+            onCheckedChange={(checked) => {
+              const next = checked === true;
               setAllLibraries(next);
               if (next) setBoundProfileID("");
             }}
@@ -2725,10 +2725,9 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                   onChange={(e) => setNewAuthorKey(e.target.value)}
                 />
                 <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={newAllowUnsigned}
-                    onChange={(e) => setNewAllowUnsigned(e.target.checked)}
+                    onCheckedChange={(checked) => setNewAllowUnsigned(checked === true)}
                   />
                   <span>{t("pluginCatalogAllowUnsigned")}</span>
                 </label>
@@ -2736,10 +2735,9 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
             </details>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={newAllowThirdParty}
-                  onChange={(e) => setNewAllowThirdParty(e.target.checked)}
+                  onCheckedChange={(checked) => setNewAllowThirdParty(checked === true)}
                 />
                 <span>{t("pluginCatalogAllowThirdParty")}</span>
               </label>

@@ -254,10 +254,10 @@ function tsSources(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = resolve(dir, entry.name);
     if (entry.isDirectory()) {
-      // `src/test/` is test scaffolding, not shipping UI — out of ratchet scope.
-      if (entry.name === "test") continue;
+      // `src/test/`, `src/storybook/`, and `src/components/storybook/` are dev scaffolding, not shipping UI — out of ratchet scope.
+      if (entry.name === "test" || entry.name === "storybook") continue;
       tsSources(full, acc);
-    } else if (/\.tsx?$/.test(entry.name) && !/\.(test|spec)\.tsx?$/.test(entry.name)) {
+    } else if (/\.tsx?$/.test(entry.name) && !/\.(test|spec|stories)\.tsx?$/.test(entry.name)) {
       acc.push(full);
     }
   }

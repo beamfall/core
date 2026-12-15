@@ -13,6 +13,7 @@ import {
   TableSkeletonRows,
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -667,10 +668,9 @@ function StagedRestorePanel({ selected }: { selected: BackupHistoryEntry | null 
                   {/* The help button sits outside the label so opening it does not tick the box. */}
                   <div className="flex items-center gap-2 text-sm">
                     <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={replaceIdentity}
-                        onChange={(e) => setReplaceIdentity(e.target.checked)}
+                        onCheckedChange={(checked) => setReplaceIdentity(checked === true)}
                       />
                       {t("stagedRestoreReplaceIdentity")}
                     </label>

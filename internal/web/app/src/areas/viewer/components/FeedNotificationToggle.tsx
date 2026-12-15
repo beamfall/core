@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { setFollowNotifications } from "@/lib/graphql/subscriptionNotifications";
 import type { FollowInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -29,11 +30,10 @@ export function FeedNotificationToggle({
   return (
     <div>
       <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={follow.newEntryNotifications ?? false}
           disabled={busy}
-          onChange={(event) => void save(event.target.checked)}
+          onCheckedChange={(checked) => void save(checked === true)}
         />
         {t("notificationFollowOptIn")}
       </label>

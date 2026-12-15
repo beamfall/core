@@ -20,6 +20,14 @@ import {
 } from "../player/watchPartyStore";
 import { NOTIFICATION_INBOX_POLL_MS, NotificationsPage } from "./NotificationsPage";
 
+// jsdom has no ResizeObserver; the Radix Checkbox (via react-use-size) needs one.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
+
 vi.mock("@/components/chrome/AppShell", () => ({
   AppShell: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
