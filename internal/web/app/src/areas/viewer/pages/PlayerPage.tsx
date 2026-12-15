@@ -2143,9 +2143,24 @@ function FeaturePlayer({
       (playModes.repeat === "all" &&
         !skippedIDs.has(mediaId || "") &&
         (catalogNeighbours.selfOnly || (catalogQueue !== undefined && catalogQueue.length <= 1))));
+  const advancedForRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    advancedForRef.current = null;
+    const video = videoRef.current;
+    if (!video) return;
+    const clearAdvance = () => {
+      advancedForRef.current = null;
+    };
+    video.addEventListener("play", clearAdvance);
+    video.addEventListener("seeked", clearAdvance);
+    return () => {
+      video.removeEventListener("play", clearAdvance);
+      video.removeEventListener("seeked", clearAdvance);
+    };
+  }, [mediaId, videoNode, videoRef]);
   useLayoutEffect(() => {
     const video = videoRef.current;
-    if (!isAudio || !playing || !video || partyLeads) return;
+    if (!isAudio || !playing || state.mediaID !== mediaId || !video || partyLeads) return;
     if (!serverQueueRun && !playNext && !loopItem && !queueEditPending) return;
     const advance = () => {
       if (sleepEndsItemRef.current) {
@@ -2161,13 +2176,20 @@ function FeaturePlayer({
       // A Play now still fading out owns the advance: the end moves its skip
       // on at once, to the item the listener picked (CORE-3348).
       if (finishFadeAdvance()) return;
-      if (serverQueueRun) void runQueueAction("ended");
-      else if (hasPendingQueueEdits() || convertedProfileRef.current) {
+      if (advancedForRef.current === mediaId) return;
+      if (serverQueueRun) {
+        advancedForRef.current = mediaId || null;
+        void runQueueAction("ended");
+      } else if (hasPendingQueueEdits() || convertedProfileRef.current) {
         if (playModes.repeat === "one") restart(0);
-        else runCatalogAdvance("ended", () => (loopItem ? restart(0) : playNext?.()));
+        else {
+          if (!loopItem) advancedForRef.current = mediaId || null;
+          runCatalogAdvance("ended", () => (loopItem ? restart(0) : playNext?.()));
+        }
       } else if (loopItem) {
         restart(0);
       } else {
+        advancedForRef.current = mediaId || null;
         playNext?.();
       }
     };
@@ -2176,6 +2198,8 @@ function FeaturePlayer({
   }, [
     isAudio,
     playing,
+    state.mediaID,
+    mediaId,
     partyLeads,
     serverQueueRun,
     runQueueAction,

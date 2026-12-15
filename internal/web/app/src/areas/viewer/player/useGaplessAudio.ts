@@ -628,15 +628,17 @@ export function useGaplessAudio({
         return;
       }
       if (!bridge.elementPlaying || video.seeking || bridge.ownSeek) return;
+      if (video.ended || !Number.isFinite(video.duration) || video.duration <= 0) return;
       const now = bridge.context.currentTime;
       if (now - bridge.steppedAt < STEP_INTERVAL_SECONDS) return;
       const segment = segmentFor(bridge, mediaIDRef.current);
       if (!segment) return;
       const heard = now - segment.start + segment.offset;
-      if (heard <= 0 || Math.abs(video.currentTime - heard) <= SYNC_TOLERANCE_SECONDS) return;
+      const target = Math.min(heard, Math.max(0, video.duration - 0.05));
+      if (target <= 0 || Math.abs(video.currentTime - target) <= SYNC_TOLERANCE_SECONDS) return;
       bridge.ownSeek = true;
       bridge.steppedAt = now;
-      video.currentTime = heard;
+      video.currentTime = target;
     };
     const onSeeked = () => {
       const bridge = bridges.get(video);

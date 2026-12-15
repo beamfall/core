@@ -805,4 +805,37 @@ describe("useGaplessAudio", () => {
     await vi.waitFor(() => expect(sources).toHaveLength(3));
     expect(fetch).toHaveBeenCalledTimes(3);
   });
+
+  it("clamps keepInStep seeks below video.duration and skips when video.ended is true", async () => {
+    const element = playing();
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    const context = contexts[0];
+    let ended = false;
+    Object.defineProperty(element, "ended", { configurable: true, get: () => ended });
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      element.currentTime = 0;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    Object.defineProperty(element, "duration", { configurable: true, get: () => 2 });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    // Context clock sits past the 2 s duration (join at 5.8 -> heard = 2.7 s).
+    context.currentTime = 8.5;
+    act(() => {
+      element.dispatchEvent(new Event("playing"));
+    });
+    expect(element.currentTime).toBeCloseTo(1.95, 9);
+    expect(element.currentTime).toBeLessThan(element.duration);
+
+    // Once the element itself has ended, keepInStep must not seek it again.
+    ended = true;
+    act(() => {
+      element.dispatchEvent(new Event("seeked"));
+      element.currentTime = 0;
+      context.currentTime = 10;
+      element.dispatchEvent(new Event("timeupdate"));
+    });
+    expect(element.currentTime).toBe(0);
+  });
 });

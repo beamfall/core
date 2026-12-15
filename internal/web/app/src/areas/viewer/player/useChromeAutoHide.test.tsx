@@ -273,15 +273,37 @@ describe("music stage idle dim (CORE-3351)", () => {
     expect(touchBlock.split('[aria-expanded="true"]').length - 1).toBe(3);
     const chrome = Number(/--bf-idle-chrome:\s*([\d.]+)/.exec(block)?.[1]);
     const card = Number(/--bf-idle-card:\s*([\d.]+)/.exec(block)?.[1]);
+    const secondary = Number(/--bf-idle-secondary:\s*([\d.]+)/.exec(block)?.[1]);
     expect(chrome).toBeGreaterThan(0);
     expect(chrome).toBeLessThanOrEqual(0.3);
     expect(card).toBeGreaterThan(chrome);
     expect(card).toBeLessThan(1);
+    expect(secondary).toBe(0);
+    expect(hoverBlock).toContain("--bf-idle-secondary: initial;");
+
+    for (const selector of [
+      ".bf-player-stage.is-chrome-dim .bf-audio-position-row",
+      ".bf-player-stage.is-chrome-dim .bf-audio-collections",
+      ".bf-player-stage.is-chrome-dim .bf-audio-others",
+      ".bf-player-stage.is-chrome-dim .bf-audio-details",
+    ]) {
+      expect(css).toContain(selector);
+    }
+    const secondaryRuleStart = css.indexOf(".bf-player-stage.is-chrome-dim .bf-audio-position-row");
+    const secondaryRule = css.slice(secondaryRuleStart, css.indexOf("}", secondaryRuleStart) + 1);
+    expect(secondaryRule).toContain("opacity: var(--bf-idle-secondary, 1);");
+    expect(css).toContain(
+      ".bf-player-stage.is-chrome-dim .bf-audio-stage:has(.bf-audio-visualizer-canvas) .bf-audio-info",
+    );
 
     const reduced = css.indexOf("@media (prefers-reduced-motion: reduce) {", start);
     const reducedBlock = css.slice(reduced, css.indexOf("}", reduced) + 1);
     expect(reducedBlock).toContain(".bf-player-stage.is-chrome-dim .bf-transport");
     expect(reducedBlock).toContain(".bf-player-stage.is-chrome-dim .bf-audio-artwork");
+    expect(reducedBlock).toContain(".bf-player-stage.is-chrome-dim .bf-audio-position-row");
+    expect(reducedBlock).toContain(".bf-player-stage.is-chrome-dim .bf-audio-collections");
+    expect(reducedBlock).toContain(".bf-player-stage.is-chrome-dim .bf-audio-others");
+    expect(reducedBlock).toContain(".bf-player-stage.is-chrome-dim .bf-audio-details");
     expect(reducedBlock).toContain("transition: none;");
   });
 });

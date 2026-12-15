@@ -1124,8 +1124,10 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
         [aria-expanded="true"]
       )
   ) {
-  --bf-idle-chrome: 0.15;
-  --bf-idle-card: 0.45;
+  --bf-idle-chrome: 0.04;
+  --bf-idle-card: 0.82;
+  --bf-idle-secondary: 0;
+  --bf-idle-backdrop: none;
   --bf-idle-fade: 800ms;
 }
 
@@ -1138,6 +1140,8 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
     ) {
     --bf-idle-chrome: initial;
     --bf-idle-card: initial;
+    --bf-idle-secondary: initial;
+    --bf-idle-backdrop: initial;
     --bf-idle-fade: initial;
   }
 }
@@ -1154,10 +1158,43 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   transition: opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
 }
 
+.bf-player-stage.is-chrome-dim .bf-audio-position-row,
+.bf-player-stage.is-chrome-dim .bf-audio-collections,
+.bf-player-stage.is-chrome-dim .bf-audio-others,
+.bf-player-stage.is-chrome-dim .bf-audio-details,
+.bf-player-stage.is-chrome-dim .bf-audio-details > * {
+  opacity: var(--bf-idle-secondary, 1);
+  transition: opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
+}
+
+/* Over a live visualizer, clear the scrim plate while dimmed so Artwork,
+   Title, and Artist float cleanly without a ghosty gray box. */
+.bf-player-stage.is-chrome-dim .bf-audio-stage:has(.bf-audio-visualizer-canvas) .bf-audio-info {
+  background: color-mix(
+    in oklab,
+    var(--scrim) calc(78% * var(--bf-idle-secondary, 1)),
+    transparent
+  );
+  border-color: transparent;
+  -webkit-backdrop-filter: var(--bf-idle-backdrop, blur(24px));
+  backdrop-filter: var(--bf-idle-backdrop, blur(24px));
+  box-shadow: 0 24px 64px
+    color-mix(in oklab, var(--shadow-color) calc(45% * var(--bf-idle-secondary, 1)), transparent);
+  transition:
+    opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    background-color var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    box-shadow var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
+}
+
 /* Activity brings the artwork and words back quickly (the transport and bar
    already fade back over 140ms). */
 .bf-audio-artwork,
-.bf-audio-info {
+.bf-audio-info,
+.bf-audio-position-row,
+.bf-audio-collections,
+.bf-audio-others,
+.bf-audio-details,
+.bf-audio-details > * {
   transition: opacity var(--motion-normal) var(--ease-standard);
 }
 
@@ -1208,8 +1245,19 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   .bf-player-stage.is-chrome-dim .bf-transport,
   .bf-player-stage.is-chrome-dim .bf-audio-artwork,
   .bf-player-stage.is-chrome-dim .bf-audio-info,
+  .bf-player-stage.is-chrome-dim .bf-audio-position-row,
+  .bf-player-stage.is-chrome-dim .bf-audio-collections,
+  .bf-player-stage.is-chrome-dim .bf-audio-others,
+  .bf-player-stage.is-chrome-dim .bf-audio-details,
+  .bf-player-stage.is-chrome-dim .bf-audio-details > *,
+  .bf-player-stage.is-chrome-dim .bf-audio-stage:has(.bf-audio-visualizer-canvas) .bf-audio-info,
   .bf-audio-artwork,
-  .bf-audio-info {
+  .bf-audio-info,
+  .bf-audio-position-row,
+  .bf-audio-collections,
+  .bf-audio-others,
+  .bf-audio-details,
+  .bf-audio-details > * {
     transition: none;
   }
 }
