@@ -221,7 +221,7 @@ export function MediaItemCard({
   const imgRef = useCallback(
     (img: HTMLImageElement | null) => {
       if (img && img.complete && img.naturalWidth > 0) {
-        img.setAttribute("data-loaded", "");
+        img.setAttribute("data-loaded", "true");
         if (activePosterSrc) {
           setLoadedPosterSrc((prev) => (prev === activePosterSrc ? prev : activePosterSrc));
         }
@@ -540,7 +540,7 @@ export function MediaItemCard({
                 loading={priority ? "eager" : "lazy"}
                 fetchPriority={priority ? "high" : undefined}
                 decoding="async"
-                data-loaded={isImageLoaded ? "" : undefined}
+                data-loaded={isImageLoaded ? "true" : "false"}
                 src={cachedSrc ?? artworkBucketURL(poster, "w320")}
                 srcSet={cachedSrc ? undefined : artworkSrcSet(poster, CARD_BUCKETS)}
                 sizes={cachedSrc ? undefined : cardImageSizes}

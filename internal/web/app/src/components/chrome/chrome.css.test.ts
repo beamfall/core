@@ -119,12 +119,14 @@ describe("poster dominantColor backing and 140ms fade-in", () => {
     expect(rule).toMatch(/var\(--bf-poster-tint\)/);
   });
 
-  it("fades poster images from opacity 0 to 1 over 140ms when data-loaded is set", () => {
+  it("fades card poster images from opacity 0 to 1 over 140ms while keeping other posters visible", () => {
     const base = rules('[data-register="viewer"] .bf-poster img').join("\n");
-    const loaded = rules('[data-register="viewer"] .bf-poster img[data-loaded]').join("\n");
-    expect(base).toMatch(/opacity:\s*0;/);
+    const unloaded = rules('[data-register="viewer"] .bf-poster img[data-loaded="false"]').join(
+      "\n",
+    );
+    expect(base).toMatch(/opacity:\s*1;/);
     expect(base).toMatch(/opacity\s+140ms/);
-    expect(loaded).toMatch(/opacity:\s*1;/);
+    expect(unloaded).toMatch(/opacity:\s*0;/);
     expect(css).toMatch(
       /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\[data-register="viewer"\]\s+\.bf-poster img\s*\{[^}]*opacity:\s*1;[^}]*transition:\s*none;/,
     );

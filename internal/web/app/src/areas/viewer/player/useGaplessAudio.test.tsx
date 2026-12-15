@@ -7,6 +7,7 @@ import {
   declaredPadding,
   decodableStream,
   decodedSound,
+  hasDecodedTrack,
   heardDuration,
   heardTime,
   isAnyGaplessPlaying,
@@ -1096,5 +1097,53 @@ describe("useGaplessAudio", () => {
     expect(handled).toBe(false);
     expect(sources[1].stopped).toHaveBeenCalledTimes(1);
     expect(element.muted).toBe(false);
+  });
+
+  it("reports hasDecodedTrack and clears ownSeek when shadow seek is a no-op or unready", async () => {
+    probedSeconds = 10;
+    decodedSeconds = 10;
+    let readyState = 4;
+    const element = playing();
+    Object.defineProperty(element, "readyState", { configurable: true, get: () => readyState });
+    let paused = false;
+    Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+    vi.spyOn(element, "play").mockResolvedValue(undefined);
+
+    expect(hasDecodedTrack(element, "m2")).toBe(false);
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    expect(hasDecodedTrack(element, "m2")).toBe(true);
+    expect(hasDecodedTrack(element, "missing")).toBe(false);
+
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      paused = true;
+      element.currentTime = 4.5;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    Object.defineProperty(element, "duration", { configurable: true, get: () => 10 });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    act(() => {
+      element.dispatchEvent(new Event("playing"));
+    });
+
+    // Seeking to within 0.05s of currentTime clears ownSeek so a real user seek afterwards is not ignored.
+    act(() => {
+      expect(seekGapless(element, "m2", 4.52)).toBe(true);
+    });
+    act(() => {
+      element.dispatchEvent(new Event("seeking"));
+    });
+    expect(sources[1].stopped).toHaveBeenCalledTimes(1);
+
+    // Seeking when readyState < 1 also clears ownSeek so it cannot stick true.
+    readyState = 0;
+    act(() => {
+      expect(seekGapless(element, "m2", 1.0)).toBe(true);
+    });
+    act(() => {
+      element.dispatchEvent(new Event("seeking"));
+    });
+    expect(sources[2].stopped).toHaveBeenCalledTimes(1);
   });
 });

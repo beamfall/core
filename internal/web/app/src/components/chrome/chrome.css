@@ -1767,14 +1767,14 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0;
+  opacity: 1;
   transition:
     opacity 140ms var(--ease-standard),
     transform var(--duration-normal) var(--ease-standard);
 }
 
-[data-register="viewer"] .bf-poster img[data-loaded] {
-  opacity: 1;
+[data-register="viewer"] .bf-poster img[data-loaded="false"] {
+  opacity: 0;
 }
 
 [data-register="viewer"] .bf-poster.bf-poster-intrinsic {
@@ -3305,6 +3305,10 @@
     transform: none;
   }
   [data-register="viewer"] .bf-poster img {
+    opacity: 1;
+    transition: none;
+  }
+  [data-register="viewer"] .bf-poster img[data-loaded="false"] {
     opacity: 1;
     transition: none;
   }

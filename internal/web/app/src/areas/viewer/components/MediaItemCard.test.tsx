@@ -1163,10 +1163,10 @@ describe("MediaItemCard dominantColor backing & fade-in", () => {
     const { container, unmount } = renderCard();
     const img = container.querySelector("img");
     expect(img).not.toBeNull();
-    expect(img).not.toHaveAttribute("data-loaded");
+    expect(img).toHaveAttribute("data-loaded", "false");
 
     fireEvent.load(img!);
-    expect(img).toHaveAttribute("data-loaded", "");
+    expect(img).toHaveAttribute("data-loaded", "true");
     unmount();
 
     const completeDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "complete");
@@ -1181,7 +1181,7 @@ describe("MediaItemCard dominantColor backing & fade-in", () => {
     });
     try {
       const cached = renderCard();
-      expect(cached.container.querySelector("img")).toHaveAttribute("data-loaded", "");
+      expect(cached.container.querySelector("img")).toHaveAttribute("data-loaded", "true");
     } finally {
       if (completeDesc) Object.defineProperty(HTMLImageElement.prototype, "complete", completeDesc);
       else delete (HTMLImageElement.prototype as { complete?: unknown }).complete;

@@ -338,6 +338,13 @@ export function isGaplessPlaying(video: HTMLMediaElement, mediaID: string): bool
 }
 
 /**
+ * Whether `mediaID` has a decoded Web Audio track held on `video`'s bridge.
+ */
+export function hasDecodedTrack(video: HTMLMediaElement, mediaID: string): boolean {
+  return Boolean(bridges.get(video)?.tracks.has(mediaID));
+}
+
+/**
  * Whether any decoded track is currently playing from a scheduled Web Audio
  * segment on a running AudioContext.
  */
@@ -413,14 +420,14 @@ export function seekGapless(
     bridge.context.currentTime + START_LOOKAHEAD_SECONDS,
     video,
   );
-  bridge.ownSeek = true;
-  bridge.steppedAt = bridge.context.currentTime;
   const shadowTarget = Math.min(
     from,
     Number.isFinite(video.duration) && video.duration > 0
       ? Math.max(0, video.duration - 0.05)
       : from,
   );
+  bridge.ownSeek = Math.abs(video.currentTime - shadowTarget) > 0.05 && video.readyState >= 1;
+  bridge.steppedAt = bridge.context.currentTime;
   video.currentTime = shadowTarget;
   if (video.paused && !video.ended) {
     const started = video.play();

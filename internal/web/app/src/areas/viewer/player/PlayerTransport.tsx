@@ -112,6 +112,7 @@ import { fadeBaseVolume } from "./trackFade";
 import { useAudioDelay } from "./useAudioDelay";
 import {
   handBack,
+  hasDecodedTrack,
   heardDuration,
   heardTime,
   isGaplessPlaying,
@@ -602,6 +603,7 @@ export function PlayerTransport({
   // The position a pointer drag on the scrubber previews; null when not dragging.
   const [scrubValue, setScrubValue] = useState<number | null>(null);
   const pendingScrubRef = useRef<number | null>(null);
+  const lastCommittedScrubRef = useRef<number | null>(null);
   const commitScrubRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     const commit = () => commitScrubRef.current();
@@ -609,6 +611,7 @@ export function PlayerTransport({
     // the slider's touch events carry on to a normal touchend.
     const cancel = () => {
       pendingScrubRef.current = null;
+      lastCommittedScrubRef.current = null;
       setScrubValue(null);
       setTrickplay(null);
       setHover(null);
@@ -939,7 +942,7 @@ export function PlayerTransport({
   const seekStream = useCallback(
     (video: HTMLVideoElement, targetStreamSeconds: number, gaplessActive: boolean) => {
       if (
-        gaplessActive &&
+        (gaplessActive || (activeMediaId && hasDecodedTrack(video, activeMediaId))) &&
         activeMediaId &&
         seekGapless(video, activeMediaId, targetStreamSeconds)
       ) {
@@ -1097,11 +1100,11 @@ export function PlayerTransport({
     if (activeMediaId && isGaplessPlaying(video, activeMediaId)) {
       const heard = heardTime(video, activeMediaId);
       pauseGapless(video, activeMediaId);
+      video.pause();
       if (Number.isFinite(heard)) {
         video.currentTime = heard;
         if (!multipart) setCurrent(heard * songScale);
       }
-      video.pause();
       setPaused(true);
       return;
     }
@@ -1253,24 +1256,36 @@ export function PlayerTransport({
   // own commit, which would leave the tap previewed but never seeked.
   function onScrubberValueChange(value: number, details: Slider.Root.ChangeEventDetails) {
     if (details.reason === "keyboard") {
+      pendingScrubRef.current = null;
+      lastCommittedScrubRef.current = value;
       setPlaybackPosition(value);
       return;
     }
     pendingScrubRef.current = value;
+    lastCommittedScrubRef.current = null;
     setScrubValue(value);
     if (duration > 0) previewAt(Math.max(0, Math.min(1, value / duration)));
   }
 
-  function commitScrub() {
-    const value = pendingScrubRef.current;
+  function commitScrub(committedValue?: number) {
+    const hasCommittedValue = typeof committedValue === "number" && Number.isFinite(committedValue);
+    const value = hasCommittedValue ? committedValue : pendingScrubRef.current;
     setTrickplay(null);
     setHover(null);
     if (value === null) return;
+    if (
+      hasCommittedValue &&
+      pendingScrubRef.current === null &&
+      lastCommittedScrubRef.current === value
+    ) {
+      return;
+    }
     pendingScrubRef.current = null;
+    lastCommittedScrubRef.current = value;
     setScrubValue(null);
     setPlaybackPosition(value);
   }
-  commitScrubRef.current = commitScrub;
+  commitScrubRef.current = () => commitScrub();
 
   // Trickplay preview on scrubber hover (and keep synced during drag), ported from updateTrickplayPreview.
   function onScrubberPointerMove(e: ReactPointerEvent<HTMLElement>) {
@@ -1413,6 +1428,7 @@ export function PlayerTransport({
                 max={Math.max(duration, 0.1)}
                 step={0.1}
                 value={position}
+                thumbAlignment="center"
                 onValueChange={onScrubberValueChange}
                 onValueCommitted={commitScrub}
                 className="bf-slider-root bf-scrubber"
