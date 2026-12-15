@@ -393,6 +393,9 @@ function QueueProgressBar({
   items?: readonly PlayQueueItem[];
   onPick?: (item: PlayQueueItem) => void;
 }) {
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+
   if (total <= 24) {
     const interactive = Boolean(items && onPick && items.length === total);
     if (interactive && items && onPick) {
@@ -436,10 +439,89 @@ function QueueProgressBar({
       </div>
     );
   }
+
   const pct = ((index + 1) / total) * 100;
+  const interactive = Boolean(items && onPick && items.length === total);
+  if (!interactive || !items || !onPick) {
+    return (
+      <div className="bf-audio-queue-bar" aria-hidden="true">
+        <div className="bf-audio-queue-bar-fill" style={{ width: `${pct}%` }} />
+      </div>
+    );
+  }
+
+  const activeHoverIndex =
+    hoverIndex !== null && hoverIndex >= 0 && hoverIndex < total ? hoverIndex : null;
+  const hoveredItem = activeHoverIndex !== null ? items[activeHoverIndex] : undefined;
+  const hoverLeft =
+    activeHoverIndex !== null ? `${((activeHoverIndex + 0.5) / total) * 100}%` : undefined;
+
+  const indexFromClientX = (clientX: number): number | null => {
+    if (!Number.isFinite(clientX)) return null;
+    const el = barRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (!(rect.width > 0)) return null;
+    return Math.max(
+      0,
+      Math.min(total - 1, Math.floor(((clientX - rect.left) / rect.width) * total)),
+    );
+  };
+
   return (
-    <div className="bf-audio-queue-bar" aria-hidden="true">
-      <div className="bf-audio-queue-bar-fill" style={{ width: `${pct}%` }} />
+    <div
+      ref={barRef}
+      className="bf-audio-queue-bar-interactive"
+      role="slider"
+      tabIndex={0}
+      aria-label={label || "Queue position"}
+      aria-valuemin={1}
+      aria-valuemax={total}
+      aria-valuenow={index + 1}
+      aria-valuetext={`${index + 1} · ${items[index]?.title ?? ""}`}
+      onPointerMove={(e) => {
+        const next = indexFromClientX(e.clientX);
+        if (next !== null) setHoverIndex(next);
+      }}
+      onPointerLeave={() => setHoverIndex(null)}
+      onClick={(e) => {
+        const fromPointer =
+          e.detail === 0 && e.clientX === 0 && e.clientY === 0 && activeHoverIndex !== null
+            ? activeHoverIndex
+            : indexFromClientX(e.clientX);
+        const pickedIndex = fromPointer ?? activeHoverIndex;
+        if (pickedIndex !== null && pickedIndex !== index) {
+          const item = items[pickedIndex];
+          if (item) onPick(item);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          if (index > 0) {
+            const item = items[index - 1];
+            if (item) onPick(item);
+          }
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          if (index < total - 1) {
+            const item = items[index + 1];
+            if (item) onPick(item);
+          }
+        }
+      }}
+    >
+      <div className="bf-audio-queue-bar" aria-hidden="true">
+        <div className="bf-audio-queue-bar-fill" style={{ width: `${pct}%` }} />
+        {hoveredItem && hoverLeft && (
+          <div className="bf-audio-queue-bar-hover" style={{ left: hoverLeft }} />
+        )}
+      </div>
+      {hoveredItem && activeHoverIndex !== null && hoverLeft && (
+        <span className="bf-audio-queue-tip" aria-hidden="true" style={{ left: hoverLeft }}>
+          {`${activeHoverIndex + 1} · ${hoveredItem.title}`}
+        </span>
+      )}
     </div>
   );
 }

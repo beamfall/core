@@ -528,6 +528,103 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(container.querySelector(".bf-audio-queue-bar")).toBeTruthy();
   });
 
+  it("renders interactive continuous queue bar for large queues (46 tracks) with hover tooltip, click pick, and keyboard navigation", () => {
+    const tracks = Array.from({ length: 46 }, (_, i) => ({
+      id: `t${i + 1}`,
+      title: `Track ${i + 1}`,
+      mediaClass: "audio",
+    }));
+    const onPickQueueItem = vi.fn();
+    const { container, rerender } = render(
+      <AudioStage
+        title="Track 1"
+        trackKey="t1"
+        queuePosition="1 of 46"
+        queueIndex={0}
+        queueTotal={46}
+        queueItems={tracks}
+        onPickQueueItem={onPickQueueItem}
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+
+    const pos = container.querySelector<HTMLElement>(".bf-audio-position");
+    expect(pos?.textContent).toBe("1 of 46");
+    expect(pos?.classList.contains("sr-only")).toBe(false);
+
+    const bar = container.querySelector<HTMLElement>(".bf-audio-queue-bar-interactive");
+    expect(bar).toBeTruthy();
+    expect(bar?.getAttribute("role")).toBe("slider");
+    expect(bar?.getAttribute("tabindex")).toBe("0");
+    expect(bar?.getAttribute("aria-label")).toBe("1 of 46");
+    expect(bar?.getAttribute("aria-valuemin")).toBe("1");
+    expect(bar?.getAttribute("aria-valuemax")).toBe("46");
+    expect(bar?.getAttribute("aria-valuenow")).toBe("1");
+    expect(bar?.getAttribute("aria-valuetext")).toBe("1 · Track 1");
+    expect(container.querySelector(".bf-audio-queue-tip")).toBeNull();
+    expect(container.querySelector(".bf-audio-queue-bar-hover")).toBeNull();
+
+    vi.spyOn(bar!, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 220,
+      height: 20,
+      right: 220,
+      bottom: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Hover near index 22 (Track 23): (22.5 / 46) * 220 ≈ 107.6
+    const hoverX = (22.5 / 46) * 220;
+    fireEvent(bar!, new MouseEvent("pointermove", { bubbles: true, clientX: hoverX }));
+    const tip = container.querySelector<HTMLElement>(".bf-audio-queue-tip");
+    expect(tip?.textContent).toBe("23 · Track 23");
+    expect(tip?.style.left).toBe(`${((22 + 0.5) / 46) * 100}%`);
+    const hoverMarker = container.querySelector<HTMLElement>(".bf-audio-queue-bar-hover");
+    expect(hoverMarker?.style.left).toBe(`${((22 + 0.5) / 46) * 100}%`);
+
+    // Clicking picks Track 23.
+    fireEvent.click(bar!, { clientX: hoverX });
+    expect(onPickQueueItem).toHaveBeenCalledTimes(1);
+    expect(onPickQueueItem).toHaveBeenCalledWith(tracks[22]);
+
+    // Clicking current index (0) does not re-trigger onPickQueueItem.
+    fireEvent.click(bar!, { clientX: 1 });
+    expect(onPickQueueItem).toHaveBeenCalledTimes(1);
+
+    // Leaving clears hover state.
+    fireEvent.pointerLeave(bar!);
+    expect(container.querySelector(".bf-audio-queue-tip")).toBeNull();
+    expect(container.querySelector(".bf-audio-queue-bar-hover")).toBeNull();
+
+    // Keyboard navigation: ArrowLeft at index 0 is a no-op; ArrowRight picks Track 2.
+    fireEvent.keyDown(bar!, { key: "ArrowLeft" });
+    expect(onPickQueueItem).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(bar!, { key: "ArrowRight" });
+    expect(onPickQueueItem).toHaveBeenCalledTimes(2);
+    expect(onPickQueueItem).toHaveBeenLastCalledWith(tracks[1]);
+
+    // Non-interactive fallback when onPickQueueItem is omitted.
+    rerender(
+      <AudioStage
+        title="Track 1"
+        trackKey="t1"
+        queuePosition="1 of 46"
+        queueIndex={0}
+        queueTotal={46}
+        queueItems={tracks}
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+    expect(container.querySelector(".bf-audio-queue-bar-interactive")).toBeNull();
+    const staticBar = container.querySelector<HTMLElement>(".bf-audio-queue-bar");
+    expect(staticBar?.getAttribute("aria-hidden")).toBe("true");
+  });
+
   it("updates the words in place when the same item's credits arrive", () => {
     const { container, rerender } = render(
       <AudioStage title="Song" trackKey="a" artworkURL="" credits={[]} />,
