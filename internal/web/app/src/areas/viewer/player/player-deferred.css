@@ -1220,6 +1220,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
  * native TextTracks by default, so the rules reach both routes. The values
  * below are the defaults before the hook runs. */
 .bf-player-stage {
+  --bf-subtitle-base-size: clamp(16px, 4.8vh, 68px);
   --bf-subtitle-size-scale: 1;
   --bf-subtitle-color: var(--on-scrim);
   --bf-subtitle-font: system-ui, sans-serif;
@@ -1227,7 +1228,10 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 }
 
 .bf-player-stage video::cue {
-  font-size: calc(1em * var(--bf-subtitle-size-scale));
+  font-size: calc(
+    var(--bf-subtitle-base-size, clamp(16px, 4.8vh, 68px)) *
+    var(--bf-subtitle-size-scale)
+  );
   font-family: var(--bf-subtitle-font);
   line-height: 1.3;
   color: var(--bf-subtitle-color);
