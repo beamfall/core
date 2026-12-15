@@ -1748,6 +1748,29 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     }
   });
 
+  it("advances when ended fires at video.duration even if infoDuration is 5s longer", async () => {
+    renderPlayer(
+      playerState({
+        phase: "playing",
+        info: {
+          mediaClass: "audio",
+          timeline: { durationSeconds: 205 },
+          next: {
+            mediaID: "media-t2",
+            mediaClass: "audio",
+            streams: [{ kind: "direct-play", url: "/api/media/t2" }],
+          },
+        } as PlayerState["info"],
+      }),
+      { title: "Alpha" },
+    );
+    const video = stageVideo();
+    Object.defineProperty(video, "duration", { configurable: true, value: 200 });
+    video.currentTime = 200;
+    fireEvent.ended(video);
+    await waitFor(() => expect(lastPlayedID()).toBe("media-t2"));
+  });
+
   it("does not advance into an issued next once the media read says plays-alone (CORE-3147)", async () => {
     vi.mocked(fetchMedia).mockResolvedValue({
       id: "media-alpha",

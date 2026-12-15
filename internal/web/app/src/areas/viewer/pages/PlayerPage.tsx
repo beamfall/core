@@ -2194,8 +2194,7 @@ function FeaturePlayer({
         const infoDuration = state.info?.timeline?.durationSeconds ?? 0;
         const elemDuration =
           Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-        const effectiveDuration =
-          infoDuration > 0 ? Math.max(infoDuration, elemDuration) : elemDuration;
+        const effectiveDuration = elemDuration > 0 ? elemDuration : infoDuration;
         const cutoff =
           containerSkips.last > 0 && effectiveDuration > containerSkips.last
             ? effectiveDuration - containerSkips.last

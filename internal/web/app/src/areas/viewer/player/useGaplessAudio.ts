@@ -405,7 +405,6 @@ function schedule(
     bridge.tracks.delete(mediaID);
     if (
       bridge.segments.length > 0 &&
-      !video.ended &&
       segment.duration > 0 &&
       bridge.context.currentTime >= segment.start + segment.duration - 0.5
     ) {

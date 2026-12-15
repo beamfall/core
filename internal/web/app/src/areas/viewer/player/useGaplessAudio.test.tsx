@@ -856,7 +856,7 @@ describe("useGaplessAudio", () => {
     expect(element.currentTime).toBe(0);
   });
 
-  it("notifies onSegmentEnded when a segment ends with a chained successor and !video.ended", async () => {
+  it("notifies onSegmentEnded when a segment ends with a chained successor even if video.ended is true", async () => {
     const element = playing();
     let ended = false;
     Object.defineProperty(element, "ended", { configurable: true, get: () => ended });
@@ -876,7 +876,8 @@ describe("useGaplessAudio", () => {
     act(() => sources[1].onended?.());
     expect(onSegmentEnded).toHaveBeenCalledTimes(1);
 
-    // When video.ended is already true, ending a segment with a chained successor must not notify.
+    // When video.ended is already true (e.g. from the prior track or shadow drift),
+    // ending a segment with a chained successor must still notify.
     const element2 = playing();
     let ended2 = false;
     Object.defineProperty(element2, "ended", { configurable: true, get: () => ended2 });
@@ -888,7 +889,8 @@ describe("useGaplessAudio", () => {
     contexts[1].currentTime = 8;
     ended2 = true;
     act(() => sources[2].onended?.());
-    expect(onSegmentEnded2).not.toHaveBeenCalled();
+    expect(onSegmentEnded2).toHaveBeenCalledTimes(1);
+    expect(onSegmentEnded2).toHaveBeenCalledWith("m2");
   });
 
   it("ignores premature node.onended before segment.start + segment.duration - 0.5", async () => {
