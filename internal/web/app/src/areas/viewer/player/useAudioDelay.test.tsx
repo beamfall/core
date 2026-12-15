@@ -256,4 +256,55 @@ describe("elementSound (CORE-2209)", () => {
     expect(source.disconnect).toHaveBeenCalledTimes(1);
     expect(source.disconnect).toHaveBeenCalledWith(line);
   });
+
+  it("retries routing when the first call happened before src or applier was ready", () => {
+    const element = document.createElement("video");
+    Object.defineProperty(element, "paused", { configurable: true, get: () => false });
+    // First call before mount and before src is set.
+    expect(elementSound(element)).toBeNull();
+    render(element, "m11");
+    expect(createMediaElementSource).not.toHaveBeenCalled();
+
+    // Still no src on a subsequent frame.
+    expect(elementSound(element)).toBeNull();
+    expect(createMediaElementSource).not.toHaveBeenCalled();
+
+    // Once src is set, the next elementSound() call retries apply() and establishes routing.
+    element.src = "/api/media/m11/stream";
+    let sound: AudioNode | null = null;
+    act(() => {
+      sound = elementSound(element);
+    });
+    expect(createMediaElementSource).toHaveBeenCalledTimes(1);
+    expect(sound).toBe(createMediaElementSource.mock.results[0]?.value);
+  });
+
+  it("does not spam resume while a suspended context resume is in flight", () => {
+    const element = video("/api/media/m1/stream");
+    let created: FakeAudioContext | undefined;
+    vi.stubGlobal(
+      "AudioContext",
+      class extends FakeAudioContext {
+        state = "suspended";
+        constructor() {
+          super();
+          created = this;
+        }
+      },
+    );
+    render(element, "m12");
+    act(() => {
+      elementSound(element);
+    });
+    expect(created).toBeDefined();
+    expect(created?.resume).toHaveBeenCalledTimes(1);
+    expect(createMediaElementSource).not.toHaveBeenCalled();
+
+    // Subsequent calls while resume is in flight do not re-trigger apply() or resume().
+    act(() => {
+      elementSound(element);
+      elementSound(element);
+    });
+    expect(created?.resume).toHaveBeenCalledTimes(1);
+  });
 });

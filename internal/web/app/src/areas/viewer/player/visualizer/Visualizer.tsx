@@ -4,7 +4,14 @@ import { usePrefersReducedMotion } from "../trackChangeMotion";
 import { browserPlaysNativeHls, elementSound } from "../useAudioDelay";
 import { decodable, decodedSound, heardTime } from "../useGaplessAudio";
 import { engineFor } from "../usePlayer";
-import { type AudioFrame, easeFrame, LiveAnalysis, silentFrame } from "./analysis";
+import {
+  type AudioFrame,
+  decodeTrack,
+  easeFrame,
+  LiveAnalysis,
+  silentFrame,
+  TrackAnalysis,
+} from "./analysis";
 import { loadArtwork } from "./artwork";
 import { createHeardClock } from "./heardClock";
 import { lagBounds, lagHistory, recordLag } from "./limiter";
@@ -218,6 +225,8 @@ export function Visualizer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<Renderer | null>(null);
   const analysisRef = useRef<LiveAnalysis | null>(null);
+  const fallbackRef = useRef<{ key: string; analysis: TrackAnalysis } | null>(null);
+  const fallbackStarterRef = useRef<(() => void) | null>(null);
   // The visual shown, or about to be; and for a rotation, the drawn time when it next moves on.
   const visualRef = useRef<Visual | null>(null);
   const rotateRef = useRef<Rotation>({
@@ -286,23 +295,43 @@ export function Visualizer({
     // time heard, not the element's: a decoded track sounds while the element shadows it.
     const listen = (video: HTMLVideoElement, heard: number): AudioFrame | null => {
       const analysis = analysisRef.current;
-      if (!analysis) return null;
       const mediaID = trackRef.current;
-      try {
-        // The decoded track while it sounds, which plays on while the element loads the item;
-        // else the element's own sound, while it plays.
-        const decoded = decodedSound(video, mediaID);
-        const sound = decoded ?? elementSound(video);
-        const playing =
-          !video.paused && (!!decoded || (!video.seeking && video.readyState >= HAVE_FUTURE_DATA));
-        return analysis.sample(sound, heard * 1000, playing);
-      } catch (err) {
-        // Without analysis the visual keeps drawing, idle.
-        console.warn("visualizer: no analysis", err);
-        analysisRef.current = null;
-        analysis.free();
-        return null;
+      const decoded = decodedSound(video, mediaID);
+      const sound = decoded ?? elementSound(video);
+      if (analysis) {
+        try {
+          if (sound) {
+            // The decoded track while it sounds, which plays on while the element loads the item;
+            // else the element's own sound, while it plays.
+            const playing =
+              !video.paused &&
+              (!!decoded || (!video.seeking && video.readyState >= HAVE_FUTURE_DATA));
+            return analysis.sample(sound, heard * 1000, playing);
+          }
+          analysis.sample(null, heard * 1000, false);
+        } catch (err) {
+          // Without analysis the visual keeps drawing, idle.
+          console.warn("visualizer: no analysis", err);
+          analysisRef.current = null;
+          analysis.free();
+          return null;
+        }
       }
+      if (!sound) {
+        const fallback = fallbackRef.current;
+        if (fallback?.key === mediaID) {
+          try {
+            return fallback.analysis.sample(heard * 1000);
+          } catch (err) {
+            console.warn("visualizer: no fallback analysis", err);
+            fallbackRef.current = null;
+            fallback.analysis.free();
+            return null;
+          }
+        }
+        fallbackStarterRef.current?.();
+      }
+      return null;
     };
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     // The slot's size from a ResizeObserver, in device pixels where the browser reports them,
@@ -782,6 +811,45 @@ export function Visualizer({
       analysis?.free();
     };
   }, [enabled]);
+
+  // Safari / native-HLS fallback: elementSound intentionally returns null on native-HLS browsers,
+  // so when useGaplessAudio is not actively playing on bridge.output, decode this track (bounded
+  // by MAX_DECODED_SECONDS) for TrackAnalysis. Non-Safari browsers never decode here, and any
+  // active decodedSound takes precedence immediately in listen().
+  const fallbackURL = (enabled && decodable(stream) && stream?.url) || "";
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!enabled || !video || !fallbackURL || !browserPlaysNativeHls(video)) {
+      fallbackStarterRef.current = null;
+      return;
+    }
+    const abort = new AbortController();
+    let alive = true;
+    let started = false;
+    let fallback: TrackAnalysis | null = null;
+    const start = () => {
+      if (started || !alive) return;
+      started = true;
+      Promise.all([loadOscillux(), decodeTrack(fallbackURL, abort.signal)])
+        .then(([osc, pcm]) => {
+          if (!alive || !pcm) return;
+          fallback = new TrackAnalysis(osc, pcm);
+          fallbackRef.current = { key: trackKey, analysis: fallback };
+        })
+        .catch((err) => {
+          if (alive && !abort.signal.aborted) console.warn("visualizer: no fallback analysis", err);
+        });
+    };
+    fallbackStarterRef.current = start;
+    if (!decodedSound(video, trackKey)) start();
+    return () => {
+      alive = false;
+      if (fallbackStarterRef.current === start) fallbackStarterRef.current = null;
+      abort.abort();
+      if (fallbackRef.current?.analysis === fallback) fallbackRef.current = null;
+      fallback?.free();
+    };
+  }, [enabled, trackKey, fallbackURL, videoRef]);
 
   if (!enabled) return null;
   return <canvas ref={canvasRef} className="bf-audio-visualizer-canvas" />;
