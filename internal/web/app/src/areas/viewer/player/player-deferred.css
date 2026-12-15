@@ -1359,11 +1359,11 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   z-index: 3;
   pointer-events: none;
   opacity: 0;
-  mix-blend-mode: screen;
+  mix-blend-mode: soft-light;
   background: radial-gradient(
     circle at var(--bf-glint-x, 50%) var(--bf-glint-y, 50%),
-    color-mix(in oklab, var(--on-scrim) 24%, transparent),
-    transparent 62%
+    color-mix(in oklab, var(--on-scrim) 10%, transparent),
+    transparent 68%
   );
   transition: opacity 200ms var(--ease-standard);
 }
@@ -1759,6 +1759,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   width: min(140px, 100%);
   height: 3px;
   border-radius: 9999px;
+  pointer-events: auto;
 }
 
 .bf-audio-queue-segment {
@@ -1792,11 +1793,13 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   border: 0;
   background: transparent;
   cursor: pointer;
+  pointer-events: auto;
   appearance: none;
 }
 
 .bf-audio-queue-segment-btn[data-state="now"],
 .bf-audio-queue-segment-btn:disabled {
+  pointer-events: auto;
   cursor: default;
 }
 
