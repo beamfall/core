@@ -1598,6 +1598,10 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
 
       const drawer = screen.getByRole("complementary", { name: "Up next list" });
       expect(drawer).toHaveAttribute("data-pinned", "true");
+      expect(document.querySelector(".bf-player-stage")).toHaveClass(
+        "is-audio",
+        "has-upnext-docked",
+      );
       expect(document.querySelector(".bf-player-stage")).toHaveAttribute(
         "data-playlist-pinned",
         "true",
@@ -1625,6 +1629,8 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
       );
       expect(screen.queryByRole("complementary", { name: "Up next list" })).toBeNull();
       expect(window.localStorage.getItem("beamfall.player.playlistPinned")).toBeNull();
+      expect(document.querySelector(".bf-player-stage")).toHaveClass("is-audio");
+      expect(document.querySelector(".bf-player-stage")).not.toHaveClass("has-upnext-docked");
       expect(document.querySelector(".bf-player-stage")).not.toHaveAttribute(
         "data-playlist-pinned",
       );
@@ -1632,6 +1638,30 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     } finally {
       window.localStorage.removeItem("beamfall.player.playlistPinned");
     }
+  });
+
+  it("marks .bf-player-stage with has-upnext-docked when unpinned audio UpNextDrawer opens and clears it on close", () => {
+    renderPlayer(playerState({ phase: "playing", info: audioInfo() }), {
+      title: "Alpha",
+      queue: [
+        { id: "media-prev", title: "Before", mediaClass: "audio" },
+        { id: "media-alpha", title: "Alpha", mediaClass: "audio" },
+        { id: "media-next", title: "After", mediaClass: "audio" },
+      ],
+      queueIdentity: "viewer-1",
+    });
+
+    const stage = document.querySelector(".bf-player-stage");
+    expect(stage).toHaveClass("is-audio");
+    expect(stage).not.toHaveClass("has-upnext-docked");
+
+    act(() => lastTransportProps()?.onUpNextToggle?.());
+    expect(screen.getByRole("complementary", { name: "Up next list" })).toBeInTheDocument();
+    expect(stage).toHaveClass("is-audio", "has-upnext-docked");
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("complementary", { name: "Up next list" })).toBeNull();
+    expect(stage).not.toHaveClass("has-upnext-docked");
   });
 
   it("drops the declared next item once playback-info reports it is a video", async () => {
