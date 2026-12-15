@@ -1231,7 +1231,11 @@ export function PlayerTransport({
                 >
                   <Slider.Track className="bf-slider-track">
                     {showWaveform && (
-                      <WaveformBars points={waveform.points} progressPercent={progressPercent} />
+                      <WaveformBars
+                        points={waveform.points}
+                        progressPercent={progressPercent}
+                        playing={!paused}
+                      />
                     )}
                     <span
                       aria-hidden="true"

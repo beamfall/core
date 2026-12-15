@@ -3697,6 +3697,28 @@
   filter: drop-shadow(0 0 6px color-mix(in oklab, var(--accent) 45%, transparent));
 }
 
+.bf-waveform.is-playing .bf-waveform-layer.is-played {
+  filter: drop-shadow(0 0 7px color-mix(in oklab, var(--accent) 55%, transparent)) brightness(1.06);
+}
+
+.bf-waveform-layer.is-glow {
+  fill: color-mix(in oklab, var(--accent) 42%, #ffffff);
+  filter: drop-shadow(0 0 8px color-mix(in oklab, var(--accent) 85%, #ffffff)) brightness(1.18);
+  mask-image: linear-gradient(
+    90deg,
+    transparent calc(var(--bf-wave-pos) - 52px),
+    #000 calc(var(--bf-wave-pos) - 6px),
+    #000 calc(var(--bf-wave-pos) + 4px),
+    transparent calc(var(--bf-wave-pos) + 34px)
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-waveform-layer.is-glow {
+    display: none;
+  }
+}
+
 /* While the bars morph to a new track's peaks, the played fill eases back with
    them instead of jumping (CORE-4041). WaveformBars sets the class only for the
    morph (MORPH_MS) and never under reduced motion, so seeking stays immediate. */
