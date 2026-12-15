@@ -260,10 +260,24 @@ a.bf-mini-artwork:hover img {
 
 @media (max-width: 560px) {
   .bf-mini-player {
+    gap: 10px;
     padding-inline: 12px 4px;
   }
 
   .bf-mini-time {
     display: none;
+  }
+
+  .bf-mini-controls {
+    gap: 0;
+  }
+
+  .bf-mini-button {
+    width: 36px;
+  }
+
+  .bf-mini-button svg {
+    width: 18px;
+    height: 18px;
   }
 }
