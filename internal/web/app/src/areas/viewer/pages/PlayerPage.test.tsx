@@ -60,6 +60,7 @@ import {
   unavailableReason,
 } from "../lib/playback";
 import { readVersionChoice, writeVersionChoice } from "../lib/versionChoice";
+import { listenerMuted, setListenerMuted } from "../player/listenerMute";
 import { PlayerHost } from "../player/PlayerHost";
 import { PlayerTransport } from "../player/PlayerTransport";
 import { attachCaptionElements, captionElement, showCaptionElement } from "../player/streamTracks";
@@ -1775,6 +1776,120 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     video.currentTime = 200;
     fireEvent.ended(video);
     await waitFor(() => expect(lastPlayedID()).toBe("media-t2"));
+  });
+
+  it("ignores premature ended when video.duration is truncated (0.5s) against infoDuration (459s) and recovers at most once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      renderPlayer(
+        playerState({
+          phase: "playing",
+          info: {
+            mediaClass: "audio",
+            timeline: { durationSeconds: 459 },
+            next: {
+              mediaID: "media-t2",
+              mediaClass: "audio",
+              streams: [{ kind: "direct-play", url: "/api/media/t2" }],
+            },
+          } as PlayerState["info"],
+        }),
+        { title: "Alpha" },
+      );
+      const video = stageVideo();
+      const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
+      Object.defineProperty(video, "duration", { configurable: true, value: 0.5 });
+      video.currentTime = 0.5;
+      fireEvent.ended(video);
+      await act(async () => {});
+      expect(lastPlayedID()).toBe("media-alpha");
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(video.currentTime).toBe(0);
+      expect(warn).toHaveBeenCalledWith(
+        "[beamfall:player] ignored premature audio ended",
+        expect.objectContaining({
+          mediaId: "media-alpha",
+          currentTime: 0.5,
+          effectiveDuration: 459,
+          elemDuration: 0.5,
+        }),
+      );
+
+      // A repeated premature ended for the same mediaId stays blocked without looping recovery.
+      video.currentTime = 0.5;
+      fireEvent.ended(video);
+      await act(async () => {});
+      expect(lastPlayedID()).toBe("media-alpha");
+      expect(playSpy).toHaveBeenCalledTimes(1);
+
+      // Once full duration metadata arrives and playback reaches EOF, it advances.
+      Object.defineProperty(video, "duration", { configurable: true, value: 459 });
+      video.currentTime = 459;
+      fireEvent.ended(video);
+      await waitFor(() => expect(lastPlayedID()).toBe("media-t2"));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("ignores instant spurious ended (< 1500ms after play start from 0) on a 200s muted track even if currentTime jumped", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-15T15:00:00Z"));
+      renderPlayer(
+        playerState({
+          phase: "playing",
+          info: {
+            mediaClass: "audio",
+            timeline: { durationSeconds: 200 },
+            next: {
+              mediaID: "media-t2",
+              mediaClass: "audio",
+              streams: [{ kind: "direct-play", url: "/api/media/t2" }],
+            },
+          } as PlayerState["info"],
+        }),
+        { title: "Alpha" },
+      );
+      const video = stageVideo();
+      const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
+      let paused = false;
+      Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+      Object.defineProperty(video, "duration", { configurable: true, value: 200 });
+      setListenerMuted(video, true);
+      video.currentTime = 0;
+      fireEvent.play(video);
+      fireEvent.playing(video);
+
+      // Jump currentTime to 200 and fire ended 200ms after starting from 0.
+      vi.advanceTimersByTime(200);
+      video.currentTime = 200;
+      fireEvent.ended(video);
+      await act(async () => {});
+      expect(lastPlayedID()).toBe("media-alpha");
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(video.currentTime).toBe(0);
+      expect(warn).toHaveBeenCalledWith(
+        "[beamfall:player] ignored premature audio ended",
+        expect.objectContaining({
+          mediaId: "media-alpha",
+          currentTime: 200,
+          effectiveDuration: 200,
+          reason: "wall-clock",
+        }),
+      );
+
+      // After real playback time (>= 1500ms), ending at 200 advances normally.
+      vi.advanceTimersByTime(2000);
+      video.currentTime = 200;
+      fireEvent.ended(video);
+      await act(async () => {});
+      expect(lastPlayedID()).toBe("media-t2");
+    } finally {
+      vi.useRealTimers();
+      warn.mockRestore();
+    }
   });
 
   it("does not advance into an issued next once the media read says plays-alone (CORE-3147)", async () => {
@@ -4564,6 +4679,86 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
     );
     expect(screen.getByText("search route")).toBeInTheDocument();
     expect(within(miniPlayer() as HTMLElement).getByText("Track Two")).toBeInTheDocument();
+  });
+
+  it("pick song -> mute -> pick another song stays on the newly picked song even on premature ended", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const items = [
+        { id: "media-alpha", kind: "media", title: "Track One", mediaClass: "audio" },
+        { id: "media-beta", kind: "media", title: "Track Two", mediaClass: "audio" },
+        { id: "media-gamma", kind: "media", title: "Track Three", mediaClass: "audio" },
+      ];
+      renderHosted(
+        (mediaID) => ({
+          videoRef: { current: null },
+          hlsRef: { current: null },
+          state: playerState({
+            phase: "playing",
+            mediaID,
+            info: {
+              mediaClass: "audio",
+              timeline: { durationSeconds: 459 },
+              next:
+                mediaID === "media-beta"
+                  ? {
+                      mediaID: "media-gamma",
+                      mediaClass: "audio",
+                      streams: [{ kind: "direct-play", url: "/api/media/gamma" }],
+                    }
+                  : undefined,
+            } as PlayerState["info"],
+          }),
+          retry: vi.fn(),
+          restart: vi.fn(),
+          switchToHls: vi.fn(() => false as const),
+          adjustment: DEFAULT_ADJUSTMENT,
+          adjust: vi.fn(),
+        }),
+        {},
+        "/",
+        <TrackList
+          rows={items.map((item, i) => ({ number: i + 1, item, durationSeconds: 459 }))}
+          queue={items}
+          label="Tracks"
+        />,
+      );
+
+      // 1. Pick Track One (docked).
+      fireEvent.click(screen.getByRole("button", { name: "Play Track One" }));
+      await waitFor(() => expect(miniPlayer()).toBeVisible());
+      const video = await waitFor(() => stageVideo());
+      expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-alpha");
+
+      // 2. Mute the player.
+      setListenerMuted(video, true);
+      expect(listenerMuted(video)).toBe(true);
+
+      // 3. Pick Track Two while muted.
+      fireEvent.click(screen.getByRole("button", { name: "Play Track Two" }));
+      await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-beta"));
+      expect(within(miniPlayer() as HTMLElement).getByText("Track Two")).toBeInTheDocument();
+      expect(listenerMuted(video)).toBe(true);
+
+      // Simulate Safari firing a truncated premature ended on the newly picked muted track.
+      const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
+      let paused = false;
+      Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+      Object.defineProperty(video, "duration", { configurable: true, value: 0.5 });
+      video.currentTime = 0;
+      fireEvent.play(video);
+      video.currentTime = 0.5;
+      fireEvent.ended(video);
+      await act(async () => {});
+
+      expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-beta");
+      expect(within(miniPlayer() as HTMLElement).getByText("Track Two")).toBeInTheDocument();
+      expect(listenerMuted(video)).toBe(true);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(video.currentTime).toBe(0);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("keeps a Play now still fading out when the player docks under it (CORE-3352)", async () => {

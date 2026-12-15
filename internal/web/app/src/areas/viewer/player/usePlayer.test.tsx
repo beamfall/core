@@ -3727,4 +3727,63 @@ describe("usePlayer", () => {
       vi.mocked(heardDuration).mockImplementation(() => 0);
     }
   });
+
+  it("does not report finished on premature ended for direct-play audio (truncated duration or instant jump)", async () => {
+    vi.mocked(fetchPlaybackInfo).mockResolvedValue({
+      decision: "direct-play",
+      mediaClass: "audio",
+      timeline: { durationSeconds: 459 },
+      streams: [{ kind: "direct-play", url: "/api/media/direct/audio.flac" }],
+    });
+    const pending = capturePendingProgress();
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+
+    const video = screen.getByTestId("player") as HTMLVideoElement;
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    Object.defineProperty(video, "seeking", { configurable: true, value: false });
+    Object.defineProperty(video, "readyState", {
+      configurable: true,
+      value: HTMLMediaElement.HAVE_ENOUGH_DATA,
+    });
+
+    // 1. Truncated duration 0.5s with infoDuration 459s firing ended at 0.5s must not finish.
+    Object.defineProperty(video, "duration", { configurable: true, value: 0.5 });
+    Object.defineProperty(video, "currentTime", { configurable: true, value: 0.5 });
+    fireEvent.ended(video);
+    await Promise.resolve();
+    expect(pending.requests.filter(({ variables }) => variables.finished)).toHaveLength(0);
+
+    // 2. Instant spurious ended (< 1500ms after play from 0) even with currentTime jumped must not finish.
+    const nowSpy = vi.spyOn(Date, "now");
+    let now = 1_000_000;
+    nowSpy.mockImplementation(() => now);
+    try {
+      Object.defineProperty(video, "duration", { configurable: true, value: 459 });
+      Object.defineProperty(video, "currentTime", { configurable: true, value: 0 });
+      fireEvent.play(video);
+      await waitFor(() => expect(pending.requests).toHaveLength(1));
+      pending.requests[0].resolve();
+
+      now += 200;
+      Object.defineProperty(video, "currentTime", { configurable: true, value: 459 });
+      fireEvent.ended(video);
+      await Promise.resolve();
+      expect(pending.requests.filter(({ variables }) => variables.finished)).toHaveLength(0);
+
+      // 3. Genuine end after >= 1500ms at 459s does report finished.
+      now += 2_000;
+      fireEvent.ended(video);
+      await waitFor(() => expect(pending.requests).toHaveLength(2));
+      expect(pending.requests[1].variables).toMatchObject({
+        mediaID: "media-alpha",
+        positionSeconds: 459,
+        durationSeconds: 459,
+        finished: true,
+      });
+      pending.requests[1].resolve();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });
