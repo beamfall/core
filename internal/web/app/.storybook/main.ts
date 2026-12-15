@@ -23,6 +23,38 @@ const config: StorybookConfig = {
   framework: "@storybook/react-vite",
   addons: ["@storybook/addon-docs", "@storybook/addon-a11y"],
   stories: ["../src/components/**/*.mdx", "../src/**/*.stories.@(ts|tsx)"],
+  storySorts: [
+    {
+      method: "configure",
+      order: [
+        "Overview",
+        ["Design System", "Design Tokens"],
+        "Portal",
+        ["Platform Gallery"],
+        "Tier 1",
+        ["Primitives"],
+        "Tier 2",
+        ["Layout", "Page Matrix"],
+        "Tier 3",
+        ["Surface", "Workbench", "Chrome"],
+        "Domain",
+        ["Shared Components"],
+        "Tier 4",
+        ["Viewer Elements"],
+        "Viewer",
+        ["Browse & Discovery", "Player & Audio"],
+        "Plugins",
+        ["Plugin Surfaces"],
+        "Console",
+        ["Admin Views"],
+        "Manage",
+        ["Library Manager Views"],
+        "Interactive States",
+        ["Beamfall App"],
+        "*",
+      ],
+    },
+  ],
   async viteFinal(viteConfig, { configType }) {
     const filteredPlugins = flattenPlugins(viteConfig.plugins ?? []).filter((plugin) => {
       if (typeof plugin === "object" && plugin !== null && "name" in plugin) {

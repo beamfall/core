@@ -78,15 +78,15 @@ export function PageHeader({
         </div>
       )}
       {(title || subtitle || actions) && (
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
+          <div className="flex min-w-0 flex-col gap-1.5 sm:flex-1">
             {title && <h1 className="bf-page-title">{title}</h1>}
             {subtitle && <p className="bf-lead max-w-2xl">{subtitle}</p>}
           </div>
           {actions && (
             <div
               data-slot="page-header-actions"
-              className="flex shrink-0 flex-wrap items-center gap-2"
+              className="flex flex-wrap items-center gap-2 sm:shrink-0"
             >
               {actions}
             </div>

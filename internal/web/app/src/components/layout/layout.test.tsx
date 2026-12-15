@@ -61,6 +61,10 @@ describe("PageHeader", () => {
     expect(onBack).toHaveBeenCalledOnce();
 
     expect(screen.getByRole("button", { name: "New" })).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="page-header-actions"]')?.parentElement).toHaveClass(
+      "flex-col",
+      "sm:flex-row",
+    );
     await expectNoAxeViolations(container);
   });
 

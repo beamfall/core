@@ -468,16 +468,22 @@ export function ManageSection({
   return (
     <Card className="manage-section">
       {(title || lead || actions) && (
-        <CardHeader className="manage-section-header flex flex-row items-start justify-between gap-2">
-          <div className="min-w-0 space-y-1">
-            {title && (
-              <CardTitle role="heading" aria-level={2} className="manage-section-title">
-                {title}
-              </CardTitle>
-            )}
-            {lead && <CardDescription className="manage-section-lead">{lead}</CardDescription>}
-          </div>
-          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        <CardHeader className="manage-section-header flex flex-wrap items-start justify-between gap-2">
+          {(title || lead) && (
+            <div className="min-w-0 flex-1 space-y-1">
+              {title && (
+                <CardTitle role="heading" aria-level={2} className="manage-section-title">
+                  {title}
+                </CardTitle>
+              )}
+              {lead && <CardDescription className="manage-section-lead">{lead}</CardDescription>}
+            </div>
+          )}
+          {actions && (
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:shrink-0">
+              {actions}
+            </div>
+          )}
         </CardHeader>
       )}
       {children ? <CardContent className="manage-section-body">{children}</CardContent> : null}

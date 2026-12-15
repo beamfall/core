@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { ListMusic, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { HostGraphs, LiveSessions } from "@/areas/console/sections/Dashboard";
@@ -25,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs } from "@/components/ui/tabs";
 import { fetchEntity, fetchMediaForEntity, fetchSourceItems } from "@/lib/graphql";
 import { fetchPluginSurfaces } from "@/lib/graphql/pluginSurfaces";
 import type {
@@ -191,7 +193,7 @@ function ViewerMasterDetailInteractive() {
   }, [load, retryTick]);
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="mx-auto max-w-[1680px]">
       <StateBanner area="Viewer" label="Library Browse & Entity Master-Detail" />
       {dataState === "degraded" && !loading && !error && (
         <div className="mb-4">
@@ -323,35 +325,31 @@ function ViewerMediaDetailInteractive() {
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <StateBanner area="Viewer" label="Media Detail, Episodes & Lossless Tracks" />
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Detail view">
-        <Button
-          size="sm"
-          variant={viewMode === "film" ? "default" : "outline"}
-          role="tab"
-          aria-selected={viewMode === "film"}
-          onClick={() => setViewMode("film")}
+      <Tabs.Root
+        value={viewMode}
+        onValueChange={(value) => setViewMode(value as "film" | "series" | "album")}
+      >
+        <Tabs.List
+          aria-label="Detail view"
+          className="inline-flex flex-wrap gap-1 rounded-[var(--radius-field)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
         >
-          Film Detail
-        </Button>
-        <Button
-          size="sm"
-          variant={viewMode === "series" ? "default" : "outline"}
-          role="tab"
-          aria-selected={viewMode === "series"}
-          onClick={() => setViewMode("series")}
-        >
-          Series & Episodes
-        </Button>
-        <Button
-          size="sm"
-          variant={viewMode === "album" ? "default" : "outline"}
-          role="tab"
-          aria-selected={viewMode === "album"}
-          onClick={() => setViewMode("album")}
-        >
-          Lossless FLAC Album
-        </Button>
-      </div>
+          {(
+            [
+              ["film", "Film Detail"],
+              ["series", "Series & Episodes"],
+              ["album", "Lossless FLAC Album"],
+            ] as const
+          ).map(([value, label]) => (
+            <Tabs.Tab
+              key={value}
+              value={value}
+              className="rounded-[calc(var(--radius-field)-3px)] px-3 py-1.5 text-sm font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] data-[selected]:bg-[var(--bg-raised)] data-[selected]:font-semibold data-[selected]:text-[var(--text-primary)] data-[selected]:shadow-[inset_0_1px_0_var(--surface-highlight),var(--elevation-1)]"
+            >
+              {label}
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      </Tabs.Root>
 
       {dataState === "degraded" && !loading && !error && (
         <InlineAlert tone="warning">
@@ -503,10 +501,20 @@ export const ViewerMediaDetailAndEpisodes: Story = {
 // 3. Viewer: Interactive Player + UpNext Playlist State
 // ---------------------------------------------------------------------------
 
+function formatAudioTime(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(whole / 60);
+  const secs = String(whole % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
 function ViewerPlayerUpNextInteractive() {
   const dataState = useStoryDataState();
   const [tracks, setTracks] = useState<SourceItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [playing, setPlaying] = useState(true);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [pinned, setPinned] = useState(true);
   const [skippedIDs, setSkippedIDs] = useState<Set<string>>(() => new Set());
@@ -553,9 +561,11 @@ function ViewerPlayerUpNextInteractive() {
     [queueItems, currentIndex],
   );
   const peaks = currentTrack ? (STORY_TRACK_PEAKS[currentTrack.id] ?? null) : null;
+  const durationSeconds = currentSource?.durationSeconds ?? 210;
+  const elapsedSeconds = Math.round(durationSeconds * 0.38);
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="mx-auto max-w-[1680px]">
       <StateBanner area="Viewer" label="Audio Stage, Waveform & UpNext Queue" />
       {loading ? (
         <div
@@ -583,10 +593,14 @@ function ViewerPlayerUpNextInteractive() {
           description="Select an album or track to begin lossless playback."
         />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-          <div className="relative overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-root)] p-4">
+        <div
+          className={
+            drawerOpen ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]" : "grid gap-4 grid-cols-1"
+          }
+        >
+          <div className="bf-media bf-player-preview-stage overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--scrim)] text-[var(--on-scrim)] shadow-[var(--elevation-2)]">
             {dataState === "degraded" && (
-              <div className="mb-3">
+              <div className="relative z-10 px-4 pt-4">
                 <InlineAlert tone="warning">
                   <p className="font-semibold">Transcoded fallback</p>
                   <p>Direct lossless path throttled; streaming AAC 256 kbps fallback.</p>
@@ -625,8 +639,14 @@ function ViewerPlayerUpNextInteractive() {
                 if (idx >= 0) setCurrentIndex(idx);
               }}
             >
-              <div className="mt-4 w-full max-w-md">
-                <WaveformBars points={peaks} progressPercent={38} playing />
+              <div className="mt-3 w-full max-w-md space-y-2">
+                <div className="h-9 w-full">
+                  <WaveformBars points={peaks} progressPercent={38} playing={playing} />
+                </div>
+                <div className="flex items-center justify-between text-xs tabular-nums text-[var(--on-scrim-muted)]">
+                  <span>{formatAudioTime(elapsedSeconds)}</span>
+                  <span>{formatAudioTime(durationSeconds)}</span>
+                </div>
               </div>
               <NowPlayingDetails
                 quality={
@@ -655,9 +675,75 @@ function ViewerPlayerUpNextInteractive() {
                 onSeeAll={() => setDrawerOpen(true)}
               />
             </AudioStage>
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--scrim-raised)] px-4 py-3">
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Shuffle"
+                  aria-pressed={shuffle}
+                  className={shuffle ? "text-[var(--accent)]" : "text-[var(--on-scrim-muted)]"}
+                  onClick={() => setShuffle((s) => !s)}
+                >
+                  <Shuffle aria-hidden />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Repeat"
+                  aria-pressed={repeat}
+                  className={repeat ? "text-[var(--accent)]" : "text-[var(--on-scrim-muted)]"}
+                  onClick={() => setRepeat((r) => !r)}
+                >
+                  <Repeat aria-hidden />
+                </Button>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Previous track"
+                  disabled={currentIndex === 0}
+                  onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+                >
+                  <SkipBack aria-hidden />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  aria-label={playing ? "Pause" : "Play"}
+                  onClick={() => setPlaying((p) => !p)}
+                >
+                  {playing ? <Pause aria-hidden /> : <Play aria-hidden />}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Next track"
+                  disabled={currentIndex >= queueItems.length - 1}
+                  onClick={() => setCurrentIndex((i) => Math.min(queueItems.length - 1, i + 1))}
+                >
+                  <SkipForward aria-hidden />
+                </Button>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-pressed={drawerOpen}
+                onClick={() => setDrawerOpen((open) => !open)}
+              >
+                <ListMusic aria-hidden />
+                Playlist
+              </Button>
+            </div>
           </div>
           {drawerOpen && (
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <div className="bf-media bf-player-preview-drawer overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--scrim-raised)] shadow-[var(--elevation-2)]">
               <UpNextDrawer
                 items={queueItems}
                 currentID={currentTrack.id}

@@ -155,6 +155,7 @@ const preview: Preview = {
     },
     options: {
       storySort: {
+        method: "configure",
         order: [
           "Overview",
           ["Design System", "Design Tokens"],

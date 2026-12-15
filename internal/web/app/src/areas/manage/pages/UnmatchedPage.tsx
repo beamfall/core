@@ -302,10 +302,10 @@ export function UnmatchedPage() {
     <div className="space-y-4">
       <ManageSection
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
             {libraries.length > 0 && (
               <Select value={libraryID} onValueChange={setLibraryID}>
-                <SelectTrigger className="w-44" aria-label={t("library")}>
+                <SelectTrigger className="w-full min-w-0 sm:w-44" aria-label={t("library")}>
                   <SelectValue placeholder={t("library")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -393,9 +393,9 @@ export function UnmatchedPage() {
         ) : groups.length === 0 ? (
           !error && <EmptyLine message={t("unmatchedEmpty")} />
         ) : (
-          <div className="grid gap-3 lg:grid-cols-[minmax(240px,0.8fr)_minmax(320px,1.4fr)]">
-            <div className="flex min-h-0 flex-col self-start rounded-md border border-border bg-card lg:h-[calc(100dvh-14rem)] lg:min-h-96 lg:self-stretch">
-              <div className="grid gap-2 border-b p-2">
+          <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(240px,0.8fr)_minmax(320px,1.4fr)]">
+            <div className="flex min-h-0 min-w-0 flex-col self-start rounded-md border border-border bg-card lg:h-[calc(100dvh-14rem)] lg:min-h-96 lg:self-stretch">
+              <div className="grid min-w-0 gap-2 border-b p-2">
                 <Input
                   type="search"
                   value={query}
@@ -403,9 +403,12 @@ export function UnmatchedPage() {
                   aria-label={t("unmatchedListSearch")}
                   onChange={(event) => setQuery(event.target.value)}
                 />
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Select value={sort} onValueChange={(value) => setSort(value as GroupSort)}>
-                    <SelectTrigger className="flex-1" aria-label={t("unmatchedSortLabel")}>
+                    <SelectTrigger
+                      className="min-w-[8.5rem] flex-1"
+                      aria-label={t("unmatchedSortLabel")}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -417,7 +420,10 @@ export function UnmatchedPage() {
                     value={reason}
                     onValueChange={(value) => setReason(value as ReasonFilter)}
                   >
-                    <SelectTrigger className="flex-1" aria-label={t("unmatchedReasonLabel")}>
+                    <SelectTrigger
+                      className="min-w-[8.5rem] flex-1"
+                      aria-label={t("unmatchedReasonLabel")}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -530,7 +536,10 @@ export function UnmatchedPage() {
                     const name = groupName(group, hint);
                     const accept = oneClick(group, hint);
                     return (
-                      <li key={group.key} className="flex items-start gap-2 px-3 py-2">
+                      <li
+                        key={group.key}
+                        className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2 sm:flex-nowrap"
+                      >
                         <Checkbox
                           className="mt-1"
                           checked={selected.has(group.key)}

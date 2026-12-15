@@ -21,9 +21,14 @@ export function artworkSlotURL(item: SourceItem, slot: string): string {
 
 // Appends the derivative bucket query the server keys cached artwork on
 // (ADR-0014 artwork derivative buckets): w320 for cards, w1280 for the hero.
+// Inline data:/blob: URIs (e.g. Storybook SVG fixtures or local previews) are
+// returned verbatim because appending a query string corrupts SVG XML payloads.
 export function artworkBucketURL(url: string, bucket: string): string {
   if (!url) {
     return "";
+  }
+  if (url.startsWith("data:") || url.startsWith("blob:")) {
+    return url;
   }
   return `${url}${url.includes("?") ? "&" : "?"}bucket=${bucket}`;
 }
@@ -32,7 +37,7 @@ export function artworkBucketURL(url: string, bucket: string): string {
 // derivative (the server serves w320, w640, w1280 and original). Each bucket is
 // named `w<width>`, which is also its intrinsic width descriptor.
 export function artworkSrcSet(url: string, buckets: readonly `w${number}`[]): string {
-  if (!url) {
+  if (!url || url.startsWith("data:") || url.startsWith("blob:")) {
     return "";
   }
   return buckets.map((bucket) => `${artworkBucketURL(url, bucket)} ${bucket.slice(1)}w`).join(", ");

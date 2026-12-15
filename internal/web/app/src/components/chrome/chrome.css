@@ -1426,6 +1426,7 @@
 /* Content fills the column beside the sidebar up to a wide cap, aligned to
  * the sidebar edge rather than floating in the middle of a large screen. */
 [data-register="viewer"] .bf-main {
+  width: 100%;
   max-width: 1760px;
   padding: 28px 32px 72px;
 }
@@ -1664,12 +1665,25 @@
   }
 }
 
+@media (min-width: 1600px) {
+  [data-register="viewer"] {
+    --bf-grid-min: 172px;
+    --bf-grid-wide-min: 248px;
+  }
+}
+
 /* Paged / virtualized grid. */
 [data-register="viewer"] .bf-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--bf-grid-min), 1fr));
   gap: 24px 18px;
   padding: 6px 4px;
+}
+
+@media (min-width: 1600px) {
+  [data-register="viewer"] .bf-grid {
+    gap: 28px 22px;
+  }
 }
 
 /* List & info Sections: dense vertical stacked rows (same card contract,
@@ -1719,8 +1733,9 @@
 /* Hover lifts the artwork's edge; keyboard focus rings the artwork itself. */
 [data-register="viewer"] .bf-card:hover .bf-poster {
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 14%, transparent),
-    0 10px 28px color-mix(in oklab, var(--bg-root) 60%, transparent);
+    inset 0 1px 0 var(--surface-highlight),
+    inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 16%, transparent),
+    var(--surface-shadow-hover);
 }
 
 [data-register="viewer"] .bf-card:focus-visible .bf-poster {
@@ -2439,9 +2454,10 @@
 }
 
 [data-register="viewer"] .bf-chip[aria-pressed="true"] {
-  border-color: color-mix(in oklab, var(--library-accent, var(--accent)) 70%, transparent);
-  background: color-mix(in oklab, var(--library-accent, var(--accent)) 18%, var(--bg-surface));
+  border-color: color-mix(in oklab, var(--library-accent, var(--accent)) 45%, transparent);
+  background: color-mix(in oklab, var(--library-accent, var(--accent)) 16%, var(--bg-raised));
   color: var(--text-primary);
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
 }
 
 /* Segmented view switcher (All items / Folders / Entity kinds). */
@@ -2454,6 +2470,7 @@
   border: 1px solid var(--border-control);
   border-radius: var(--radius-field);
   background: var(--bg-surface);
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
 }
 
 [data-register="viewer"] .bf-view-switch .bf-chip {
@@ -2474,9 +2491,13 @@
 }
 
 [data-register="viewer"] .bf-view-switch .bf-chip[aria-pressed="true"] {
-  border-color: color-mix(in oklab, var(--library-accent, var(--accent)) 55%, transparent);
-  background: color-mix(in oklab, var(--library-accent, var(--accent)) 18%, var(--bg-raised));
+  border-color: var(--border-subtle);
+  background: var(--bg-raised);
   color: var(--text-primary);
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--elevation-1);
 }
 
 @media (pointer: coarse) {

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { createBackdropSvgDataUri, createPosterSvgDataUri } from "@/storybook/fixtures";
 import {
   DetailHeroLayout,
   FormField,
@@ -291,6 +292,21 @@ export const DetailHero: Story = {
     <PageContainer width="wide">
       <DetailHeroLayout
         back={{ label: "Back", onClick: () => {} }}
+        backdrop={
+          <div className="bf-detail-backdrop">
+            <img
+              src={createBackdropSvgDataUri(
+                "Orbital Horizon",
+                "Sci-Fi Anthology · 2026",
+                "orbital-horizon",
+              )}
+              alt=""
+              data-loaded=""
+            />
+            <div className="bf-detail-scrim" aria-hidden="true" />
+          </div>
+        }
+        hasBackdrop
         eyebrow={
           <span className="text-xs font-semibold text-[var(--text-secondary)]">
             Sci-Fi Anthology
@@ -298,7 +314,11 @@ export const DetailHero: Story = {
         }
         title="Orbital Horizon"
         artwork={
-          <div className="bf-detail-poster aspect-[2/3] w-44 rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+          <img
+            src={createPosterSvgDataUri("Orbital Horizon", "2026 · 2h 14m", "orbital-horizon")}
+            alt="Orbital Horizon poster"
+            className="bf-detail-poster aspect-[2/3] w-44 rounded-[var(--radius-card)] border border-[var(--border-subtle)] object-cover shadow-[var(--elevation-2)]"
+          />
         }
         meta={
           <div className="flex flex-wrap gap-2">

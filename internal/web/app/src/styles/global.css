@@ -155,7 +155,11 @@ time,
   outline-offset: 2px;
 }
 
-[data-slot="tabs-tab"][data-focus-visible]:focus,
+[data-slot="tabs-tab"]:focus:not([data-focus-visible]) {
+  outline: none;
+}
+
+[data-slot="tabs-tab"][data-focus-visible]:focus-visible,
 [data-slot="select-item"][data-focus-visible]:focus {
   outline: var(--focus-ring-width, 2px) var(--focus-ring-style, solid) var(--focus-ring);
   outline-offset: 2px;

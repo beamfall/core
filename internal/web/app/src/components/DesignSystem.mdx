@@ -20,12 +20,44 @@ Tier 4 (Area Features: src/areas/)
               └──▶ Tier 1 (Atoms: src/components/ui/)
 ```
 
-| Tier | Directory | Responsibility | Key Exports |
-|---|---|---|---|
-| **Tier 1 — Atoms** | `src/components/ui/` | Domain-agnostic Base UI & Tailwind primitives; zero colour literals | `Button`, `Input`, `NativeSelect`, `Checkbox`, `Switch`, `Tabs`, `Dialog`, `AlertDialog`, `Badge`, `Card`, `Skeleton`, `Segmented`, `ConfirmButton`, `Tooltip` |
-| **Tier 2 — Layouts & Feedback** | `src/components/layout/` | Mandatory page framing, feedback banners, and form scaffolding | `PageContainer`, `PageHeader`, `StateView`, `InlineAlert`, `SettingRow`, `FormField`, `DetailHeroLayout` |
-| **Tier 3 — Chrome & Shared Domain** | `src/components/chrome/`, `src/components/beamfall/` | Persistent `AppShell`, navigation rails, unchromed gates, workbench & media widgets | `AppShell`, `LibrarySidebar`, `PhoneTabBar`, `PageShell`, `ManageSection`, `DataTable`, `ProfileAvatar` |
-| **Tier 4 — Area Features** | `src/areas/` | Route-owned feature surfaces (`viewer`, `manage`, `console`, `setup`, `slideshow`, `enroll`, `join`) | Area routes and feature sections; no cross-area imports |
+<div style={{ overflowX: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-surface)", background: "var(--bg-surface)", marginBlock: "1rem" }}>
+  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem", textAlign: "left" }}>
+    <thead>
+      <tr style={{ borderBottom: "1px solid var(--border-strong)", background: "var(--bg-raised)", color: "var(--text-primary)" }}>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Tier</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Directory</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Responsibility</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Key Exports</th>
+      </tr>
+    </thead>
+    <tbody style={{ color: "var(--text-secondary)" }}>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Tier 1 — Atoms</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>src/components/ui/</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Domain-agnostic Base UI &amp; Tailwind primitives; zero colour literals</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>Button</code>, <code>Input</code>, <code>NativeSelect</code>, <code>Checkbox</code>, <code>Switch</code>, <code>Tabs</code>, <code>Dialog</code>, <code>AlertDialog</code>, <code>Badge</code>, <code>Card</code>, <code>Skeleton</code>, <code>Segmented</code>, <code>ConfirmButton</code>, <code>Tooltip</code></td>
+      </tr>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Tier 2 — Layouts &amp; Feedback</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>src/components/layout/</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Mandatory page framing, feedback banners, and form scaffolding</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>PageContainer</code>, <code>PageHeader</code>, <code>StateView</code>, <code>InlineAlert</code>, <code>SettingRow</code>, <code>FormField</code>, <code>DetailHeroLayout</code></td>
+      </tr>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Tier 3 — Chrome &amp; Shared Domain</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>src/components/chrome/</code>, <code>src/components/beamfall/</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Persistent <code>AppShell</code>, navigation rails, unchromed gates, workbench &amp; media widgets</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>AppShell</code>, <code>LibrarySidebar</code>, <code>PhoneTabBar</code>, <code>PageShell</code>, <code>ManageSection</code>, <code>DataTable</code>, <code>ProfileAvatar</code></td>
+      </tr>
+      <tr>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Tier 4 — Area Features</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>src/areas/</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Route-owned feature surfaces (<code>viewer</code>, <code>manage</code>, <code>console</code>, <code>setup</code>, <code>slideshow</code>, <code>enroll</code>, <code>join</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}>Area routes and feature sections; no cross-area imports</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
 
 ### Automated Guardrails
 
@@ -57,11 +89,42 @@ All colour, surface, elevation, and semantic state values originate from **`beam
 
 Web Storybook pairs directly with the native component labs so every surface shares the same `1.6.0` token semantics, state vocabulary, and accessibility contracts (ADR-0100):
 
-| Surface Lab | Repository / Target | Form Factors | Token Consumer | Verification Harness |
-|---|---|---|---|---|
-| **Web Storybook** | `beamfall/internal/web/app` | Phone (`390×844`), Tablet (`820×1180`), Desktop (`1440×900`), 10-Foot TV (`1920×1080`) | `tokens.css` (`1.6.0`) | Vitest + `axe-core` (`storybook-a11y.test.tsx`), Playwright E2E |
-| **`BeamfallAppleLab`** | `beamfall-apple` (`ui-catalog/`) | **iOS**, **iPadOS**, **macOS** (`BeamfallManager`), **tvOS** (`BeamfallTV`) | `BeamfallDesignSystem` (`1.6.0`) | `UICatalogSnapshotTests`, `script/ui_catalog_a11y_gate.sh` (APPLE-7) |
-| **`beamfall-android-ui/lab`** | `beamfall-android-ui` (`:ui` + `:lab`) | **Phone**, **Tablet**, **Google TV** | `BeamfallTokens.kt` (`1.6.0`) | `:ui:assemble :lab:assembleDebug`, Roborazzi & Compose UI tests |
+<div style={{ overflowX: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-surface)", background: "var(--bg-surface)", marginBlock: "1rem" }}>
+  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem", textAlign: "left" }}>
+    <thead>
+      <tr style={{ borderBottom: "1px solid var(--border-strong)", background: "var(--bg-raised)", color: "var(--text-primary)" }}>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Surface Lab</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Repository / Target</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Form Factors</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Token Consumer</th>
+        <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Verification Harness</th>
+      </tr>
+    </thead>
+    <tbody style={{ color: "var(--text-secondary)" }}>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>Web Storybook</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>beamfall/internal/web/app</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}>Phone (<code>390×844</code>), Tablet (<code>820×1180</code>), Desktop (<code>1440×900</code>), 10-Foot TV (<code>1920×1080</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>tokens.css</code> (<code>1.6.0</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}>Vitest + <code>axe-core</code> (<code>storybook-a11y.test.tsx</code>), Playwright E2E</td>
+      </tr>
+      <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}><code>BeamfallAppleLab</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>beamfall-apple</code> (<code>ui-catalog/</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}>iOS, iPadOS, macOS (<code>BeamfallManager</code>), tvOS (<code>BeamfallTV</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>BeamfallDesignSystem</code> (<code>1.6.0</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>UICatalogSnapshotTests</code>, <code>script/ui_catalog_a11y_gate.sh</code> (APPLE-7)</td>
+      </tr>
+      <tr>
+        <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}><code>beamfall-android-ui/lab</code></td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>beamfall-android-ui</code> (<code>:ui</code> + <code>:lab</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}>Phone, Tablet, Google TV</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>BeamfallTokens.kt</code> (<code>1.6.0</code>)</td>
+        <td style={{ padding: "0.75rem 1rem" }}><code>:ui:assemble :lab:assembleDebug</code>, Roborazzi &amp; Compose UI tests</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
 
 ---
 

@@ -97,8 +97,15 @@
   --action-ink: var(--bg-root);
   --control-bg: color-mix(in oklab, var(--bg-raised) 60%, transparent);
   --control-bg-hover: var(--bg-raised);
+  --surface-highlight: color-mix(in oklab, var(--text) 7%, transparent);
+  --surface-shadow: var(--elevation-1);
+  --surface-shadow-hover: var(--elevation-2);
   --focus-ring-width: 2px;
   --focus-ring-style: solid;
+}
+
+:root[data-theme="light"] {
+  --surface-highlight: color-mix(in oklab, var(--bg-raised) 85%, transparent);
 }
 
 /* High-contrast role overrides (cinema-hc / workbench-hc in tokens.css, CORE-4525).
