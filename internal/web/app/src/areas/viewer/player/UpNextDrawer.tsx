@@ -3,6 +3,33 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { useT } from "@/lib/i18n";
 import type { PlayQueueItem } from "../lib/watchQueue";
 
+// Measure `row` relative to the `.bf-queue-drawer-tracklist` scroll content origin.
+// Each row button sits inside a `position: relative` `<li>`, so `row.offsetTop`
+// alone is `0` rather than its offset within the tracklist.
+function measureRowInTracklist(
+  list: HTMLElement,
+  row: HTMLElement,
+): { top: number; height: number } {
+  const rowRect = row.getBoundingClientRect();
+  if (rowRect.height > 0) {
+    const listRect = list.getBoundingClientRect();
+    return {
+      top: rowRect.top - listRect.top + list.scrollTop,
+      height: rowRect.height,
+    };
+  }
+  let top = 0;
+  let el: HTMLElement | null = row;
+  while (el && el !== list) {
+    top += el.offsetTop;
+    const parent: Element | null = el.offsetParent;
+    if (!(parent instanceof HTMLElement)) break;
+    if (parent !== list && !list.contains(parent)) break;
+    el = parent;
+  }
+  return { top, height: row.offsetHeight };
+}
+
 // The audio Playlist drawer (CORE-3216): a fixed-order tracklist along the
 // stage's right edge with a gliding highlight pill for the current track and
 // optional pinning. A row plays that item; queue edits happen elsewhere.
@@ -72,12 +99,13 @@ export const UpNextDrawer = memo(function UpNextDrawer({
 
   useLayoutEffect(() => {
     const updatePill = () => {
+      const list = listRef.current;
       const row = activeRowRef.current;
-      if (!row) {
+      if (!list || !row) {
         setPill(null);
         return;
       }
-      const next = { top: row.offsetTop, height: row.offsetHeight };
+      const next = measureRowInTracklist(list, row);
       setPill((prev) =>
         prev && prev.top === next.top && prev.height === next.height ? prev : next,
       );
@@ -88,14 +116,14 @@ export const UpNextDrawer = memo(function UpNextDrawer({
     const observer = new ResizeObserver(updatePill);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [rows]);
+  }, [rows, currentID]);
 
   useEffect(() => {
     const list = listRef.current;
     const row = activeRowRef.current;
     if (!list || !row) return;
-    const rowTop = row.offsetTop;
-    const rowBottom = rowTop + row.offsetHeight;
+    const { top: rowTop, height: rowHeight } = measureRowInTracklist(list, row);
+    const rowBottom = rowTop + rowHeight;
     const viewTop = list.scrollTop;
     const viewBottom = viewTop + list.clientHeight;
     let targetTop: number | null = null;
