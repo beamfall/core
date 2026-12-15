@@ -1,25 +1,29 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchSourceItems } from "@/lib/graphql";
 import type { LibrarySummary, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import { AirCalendar, parseCalendarEntry } from "./AirCalendar";
+import { AirCalendar, clearCalendarCache, parseCalendarEntry } from "./AirCalendar";
 
 vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
   fetchSourceItems: vi.fn(),
 }));
 
+const sessionState = vi.hoisted(() => ({
+  manifest: {
+    libraries: [
+      { id: "library-tv", title: "TV" },
+      { id: "library-films", title: "Films" },
+    ],
+  } as { libraries: { id: string; title: string }[] } | null,
+}));
+
 vi.mock("@/lib/session", () => ({
   useSession: () => ({
-    manifest: {
-      libraries: [
-        { id: "library-tv", title: "TV" },
-        { id: "library-films", title: "Films" },
-      ],
-    },
+    manifest: sessionState.manifest,
   }),
 }));
 
@@ -72,8 +76,20 @@ const ITEMS: SourceItem[] = [
   },
 ];
 
+beforeEach(() => {
+  clearCalendarCache();
+  sessionState.manifest = {
+    libraries: [
+      { id: "library-tv", title: "TV" },
+      { id: "library-films", title: "Films" },
+    ],
+  };
+});
+
 afterEach(() => {
   cleanup();
+  clearCalendarCache();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
@@ -176,5 +192,95 @@ describe("AirCalendar", () => {
       }),
       expect.anything(),
     );
+  });
+
+  it("reuses covering cached month window when switching to week view and keeps grid mounted while loading", async () => {
+    let resolveNext!: (items: SourceItem[]) => void;
+    const pendingNext = new Promise<SourceItem[]>((resolve) => {
+      resolveNext = resolve;
+    });
+
+    vi.mocked(fetchSourceItems).mockResolvedValueOnce(ITEMS).mockReturnValueOnce(pendingNext);
+
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <AirCalendar libraries={LIBRARIES} defaultLibraryID="library-tv" today={TODAY} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText("S07E05 · Episode 5")).toBeInTheDocument());
+    expect(fetchSourceItems).toHaveBeenCalledTimes(1);
+
+    // Switching to Week view inside December 2026 is covered by the Month cache — zero fetches.
+    fireEvent.click(screen.getByRole("tab", { name: "Week" }));
+    expect(screen.getAllByText("S07E05 · Episode 5").length).toBeGreaterThan(0);
+    expect(fetchSourceItems).toHaveBeenCalledTimes(1);
+
+    // Switching back to Month and navigating to January 2027 (uncached) keeps the grid mounted.
+    fireEvent.click(screen.getByRole("tab", { name: "Month" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("heading", { name: "January 2027" })).toBeInTheDocument();
+    expect(screen.getByRole("grid")).toBeInTheDocument();
+    expect(fetchSourceItems).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveNext([]);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("grid")).toBeInTheDocument();
+  });
+
+  it("prefetches adjacent months and avoids fetching before manifest loads", async () => {
+    vi.useFakeTimers();
+    sessionState.manifest = null;
+    vi.mocked(fetchSourceItems).mockResolvedValue(ITEMS);
+
+    const { rerender } = render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <AirCalendar today={TODAY} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    // Manifest is null — must not fire an All-Libraries fetch yet.
+    expect(fetchSourceItems).not.toHaveBeenCalled();
+
+    // Manifest arrives — initializes libraryID to "library-tv" and fires 1 fetch.
+    sessionState.manifest = {
+      libraries: [
+        { id: "library-tv", title: "TV" },
+        { id: "library-films", title: "Films" },
+      ],
+    };
+    rerender(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <AirCalendar today={TODAY} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchSourceItems).toHaveBeenCalledTimes(1);
+    expect(fetchSourceItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({ libraryID: "library-tv", value: "2026-11-29..2027-01-02" }),
+      expect.anything(),
+    );
+
+    // Advance past 150ms prefetch delay -> prefetches November and January.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(160);
+    });
+    expect(fetchSourceItems).toHaveBeenCalledTimes(3);
+
+    // Navigating to Next month (January 2027) hits cache synchronously with 0 new fetches.
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("heading", { name: "January 2027" })).toBeInTheDocument();
+    expect(fetchSourceItems).toHaveBeenCalledTimes(3);
   });
 });

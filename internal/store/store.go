@@ -4969,7 +4969,7 @@ func (s *Store) SourceItems(ctx context.Context, filter LibraryFilter, query Sou
 	if err != nil {
 		return nil, err
 	}
-	if query.ProfileID != "" && query.Layout.progressPredicate() == "" && !layoutSortUsesMemberProgress(query.Layout.SortKey) {
+	if query.Kind != "calendar" && query.ProfileID != "" && query.Layout.progressPredicate() == "" && !layoutSortUsesMemberProgress(query.Layout.SortKey) {
 		if err := s.loadCardMembersLocked(ctx, filter, query.ProfileID, query.Layout.Containers, items); err != nil {
 			return nil, err
 		}
@@ -4982,8 +4982,10 @@ func (s *Store) SourceItems(ctx context.Context, filter LibraryFilter, query Sou
 			return nil, err
 		}
 	}
-	if err := s.annotateEntityYearsLocked(ctx, filter, items); err != nil {
-		return nil, err
+	if query.Kind != "calendar" {
+		if err := s.annotateEntityYearsLocked(ctx, filter, items); err != nil {
+			return nil, err
+		}
 	}
 	return items, nil
 }

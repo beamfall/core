@@ -2999,8 +2999,8 @@ func (s *Store) recentlyAiredItemsSQL(ctx context.Context, filter LibraryFilter,
 	}
 	cutoffMS := s.serverNow().UTC().Truncate(24 * time.Hour).Add(24*time.Hour - time.Millisecond).UnixMilli()
 	placeholders := make([]string, len(visible))
-	args := make([]any, 0, len(visible)+5)
-	args = append(args, airDateField, releaseDateField, cutoffMS)
+	args := make([]any, 0, len(visible)+7)
+	args = append(args, airDateField, cutoffMS, releaseDateField, cutoffMS, airDateField)
 	for i, id := range visible {
 		placeholders[i] = "?"
 		args = append(args, id)
@@ -3017,14 +3017,18 @@ func (s *Store) recentlyAiredItemsSQL(ctx context.Context, filter LibraryFilter,
 	args = append(args, limit, offset)
 	// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
 	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT m.id, m.title, m.library_id, m.duration_seconds,
-		       COALESCE(ad.value_ms, rd.value_ms) AS aired_ms
-		FROM media m
-		LEFT JOIN media_field_date ad ON ad.media_id = m.id AND ad.field = ?
-		LEFT JOIN media_field_date rd ON rd.media_id = m.id AND rd.field = ?
-		WHERE COALESCE(ad.value_ms, rd.value_ms) IS NOT NULL
-		  AND COALESCE(ad.value_ms, rd.value_ms) <= ?
-		  AND m.library_id IN (`+strings.Join(placeholders, ", ")+`)
+		WITH dated AS (
+			SELECT media_id, value_ms FROM media_field_date
+			WHERE field = ? AND value_ms <= ?
+			UNION ALL
+			SELECT rd.media_id, rd.value_ms FROM media_field_date rd
+			WHERE rd.field = ? AND rd.value_ms <= ?
+			  AND NOT EXISTS (SELECT 1 FROM media_field_date ad WHERE ad.media_id = rd.media_id AND ad.field = ?)
+		)
+		SELECT m.id, m.title, m.library_id, m.duration_seconds, dated.value_ms AS aired_ms
+		FROM dated
+		JOIN media m ON m.id = dated.media_id
+		WHERE m.library_id IN (`+strings.Join(placeholders, ", ")+`)
 		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
 		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
 		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+filterClause+entityClause+certClause+`
@@ -3167,8 +3171,11 @@ func (s *Store) calendarItemsSQL(ctx context.Context, filter LibraryFilter, quer
 	entityClause, entityArgs := entityRelationFilterSQL(query.EntityFilter, visible, false)
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 
-	mediaArgs := make([]any, 0, 4+len(libArgs)+len(filterArgs)+len(entityArgs)+len(certArgs))
-	mediaArgs = append(mediaArgs, airDateField, releaseDateField, fromMS, toMS)
+	mediaArgs := make([]any, 0, 7+len(libArgs)+len(filterArgs)+len(entityArgs)+len(certArgs))
+	mediaArgs = append(mediaArgs,
+		airDateField, fromMS, toMS,
+		releaseDateField, fromMS, toMS, airDateField,
+	)
 	mediaArgs = append(mediaArgs, libArgs...)
 	mediaArgs = append(mediaArgs, filterArgs...)
 	mediaArgs = append(mediaArgs, entityArgs...)
@@ -3176,14 +3183,18 @@ func (s *Store) calendarItemsSQL(ctx context.Context, filter LibraryFilter, quer
 
 	// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
 	mediaRows, err := s.catalogR.QueryContext(ctx, `
-		SELECT m.id, m.title, m.library_id, m.duration_seconds,
-		       COALESCE(ad.value_ms, rd.value_ms) AS aired_ms
-		FROM media m
-		LEFT JOIN media_field_date ad ON ad.media_id = m.id AND ad.field = ?
-		LEFT JOIN media_field_date rd ON rd.media_id = m.id AND rd.field = ?
-		WHERE COALESCE(ad.value_ms, rd.value_ms) IS NOT NULL
-		  AND COALESCE(ad.value_ms, rd.value_ms) BETWEEN ? AND ?
-		  AND m.library_id IN (`+libIn+`)
+		WITH dated AS (
+			SELECT media_id, value_ms FROM media_field_date
+			WHERE field = ? AND value_ms BETWEEN ? AND ?
+			UNION ALL
+			SELECT rd.media_id, rd.value_ms FROM media_field_date rd
+			WHERE rd.field = ? AND rd.value_ms BETWEEN ? AND ?
+			  AND NOT EXISTS (SELECT 1 FROM media_field_date ad WHERE ad.media_id = rd.media_id AND ad.field = ?)
+		)
+		SELECT m.id, m.title, m.library_id, m.duration_seconds, dated.value_ms AS aired_ms
+		FROM dated
+		JOIN media m ON m.id = dated.media_id
+		WHERE m.library_id IN (`+libIn+`)
 		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
 		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
 		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+filterClause+entityClause+certClause+`
@@ -3278,33 +3289,39 @@ func (s *Store) calendarItemsSQL(ctx context.Context, filter LibraryFilter, quer
 	// c) Projected Coming-Soon TV Airings for Returning Series / In Production shows.
 	if toMS > todayEndMS {
 		recentLoMS := todayUTC.AddDate(0, 0, -28).UnixMilli()
-		projArgs := make([]any, 0, 3+len(libArgs))
-		projArgs = append(projArgs, airDateField)
+		projArgs := make([]any, 0, 3+3*len(libArgs))
+		projArgs = append(projArgs, airDateField, recentLoMS, toMS)
 		projArgs = append(projArgs, libArgs...)
-		projArgs = append(projArgs, recentLoMS, toMS)
+		projArgs = append(projArgs, libArgs...)
+		projArgs = append(projArgs, libArgs...)
 		// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
 		projRows, err := s.catalogR.QueryContext(ctx, `
-			SELECT DISTINCT s.id, s.title, s.library_id, md.value_ms
-			FROM entity s
+			WITH recent_media AS (
+				SELECT md.media_id, md.value_ms
+				FROM media_field_date md
+				JOIN media m ON m.id = md.media_id
+				WHERE md.field = ?
+				  AND md.value_ms BETWEEN ? AND ?
+				  AND m.library_id IN (`+libIn+`)
+				  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
+				  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
+				       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))
+			)
+			SELECT DISTINCT s.id, s.title, s.library_id, rm.value_ms
+			FROM recent_media rm
+			JOIN entity_relation mr ON mr.to_media_id = rm.media_id
+			JOIN entity_relation sr ON sr.from_entity_id = mr.from_entity_id AND sr.to_entity_id IS NOT NULL
+			JOIN entity s ON s.id = sr.to_entity_id
 			JOIN entity_field_text st ON st.entity_id = s.id AND st.field = 'status' AND st.value IN ('Returning Series', 'In Production')
-			JOIN (
-				SELECT sr.to_entity_id AS show_id, mr.to_media_id AS media_id
-				FROM entity_relation sr
-				JOIN entity_relation mr ON mr.from_entity_id = sr.from_entity_id AND mr.to_media_id IS NOT NULL
-				WHERE sr.to_entity_id IS NOT NULL
-				UNION ALL
-				SELECT mr.from_entity_id AS show_id, mr.to_media_id AS media_id
-				FROM entity_relation mr
-				WHERE mr.to_media_id IS NOT NULL
-			) rel ON rel.show_id = s.id
-			JOIN media m ON m.id = rel.media_id AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
-			  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
-			       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))
-			JOIN media_field_date md ON md.media_id = m.id AND md.field = ?
-			WHERE s.library_id IN (`+libIn+`)
-			  AND s.trashed_at_ms IS NULL
-			  AND md.value_ms BETWEEN ? AND ?
-			ORDER BY s.id ASC, md.value_ms ASC
+			WHERE s.library_id IN (`+libIn+`) AND s.trashed_at_ms IS NULL
+			UNION
+			SELECT DISTINCT s.id, s.title, s.library_id, rm.value_ms
+			FROM recent_media rm
+			JOIN entity_relation mr ON mr.to_media_id = rm.media_id
+			JOIN entity s ON s.id = mr.from_entity_id
+			JOIN entity_field_text st ON st.entity_id = s.id AND st.field = 'status' AND st.value IN ('Returning Series', 'In Production')
+			WHERE s.library_id IN (`+libIn+`) AND s.trashed_at_ms IS NULL
+			ORDER BY 1 ASC, 4 ASC
 		`, projArgs...)
 		if err != nil {
 			return nil, err

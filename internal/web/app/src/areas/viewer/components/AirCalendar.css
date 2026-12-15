@@ -34,6 +34,13 @@
   color: var(--text-primary);
 }
 
+[data-register="viewer"] .bf-cal-loading-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  color: var(--text-muted);
+}
+
 [data-register="viewer"] .bf-cal-controls {
   display: flex;
   flex-wrap: wrap;
@@ -171,6 +178,11 @@
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: 16px;
   align-items: start;
+  transition: opacity 150ms ease;
+}
+
+[data-register="viewer"] .bf-cal-workspace[data-loading="true"] {
+  opacity: 0.72;
 }
 
 [data-register="viewer"] .bf-cal-workspace[data-inspector="false"] {

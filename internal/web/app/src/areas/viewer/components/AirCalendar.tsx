@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ExternalLink,
   List,
+  Loader2,
   Play,
   Search,
   Sparkles,
@@ -20,9 +21,65 @@ import { fetchSourceItems } from "@/lib/graphql";
 import type { LibrarySummary, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { onViewerCacheClear } from "@/lib/viewerCache";
 import { artworkBucketURL, artworkSlotURL } from "../lib/artwork";
 import { PosterGlyph } from "./PosterGlyph";
 import "./AirCalendar.css";
+
+interface CalendarCacheEntry {
+  identityKey: string;
+  from: string;
+  to: string;
+  items: SourceItem[];
+}
+
+const CALENDAR_CACHE_MAX_ENTRIES = 24;
+const CALENDAR_PREFETCH_DELAY_MS = 150;
+const CALENDAR_FETCH_LIMIT = 500;
+const calendarCache = new Map<string, CalendarCacheEntry>();
+
+export function clearCalendarCache(): void {
+  calendarCache.clear();
+}
+
+onViewerCacheClear(clearCalendarCache);
+
+function findCachedCalendarWindow(
+  identityKey: string,
+  from: string,
+  to: string,
+): SourceItem[] | null {
+  const exactKey = `${identityKey}\0${from}..${to}`;
+  const exact = calendarCache.get(exactKey);
+  if (exact) return exact.items;
+  for (const entry of calendarCache.values()) {
+    if (
+      entry.identityKey === identityKey &&
+      entry.from <= from &&
+      entry.to >= to &&
+      entry.items.length < CALENDAR_FETCH_LIMIT
+    ) {
+      return entry.items;
+    }
+  }
+  return null;
+}
+
+function writeCalendarCache(
+  identityKey: string,
+  from: string,
+  to: string,
+  items: SourceItem[],
+): void {
+  const key = `${identityKey}\0${from}..${to}`;
+  calendarCache.delete(key);
+  calendarCache.set(key, { identityKey, from, to, items });
+  while (calendarCache.size > CALENDAR_CACHE_MAX_ENTRIES) {
+    const oldest = calendarCache.keys().next().value;
+    if (oldest === undefined) break;
+    calendarCache.delete(oldest);
+  }
+}
 
 export type CalendarViewMode = "month" | "week" | "agenda";
 export type CalendarStatusFilter = "all" | "coming-soon" | "aired" | "unwatched";
@@ -70,6 +127,22 @@ function endOfMonthUTC(d: Date): Date {
 
 function startOfWeekUTC(d: Date): Date {
   return addDaysUTC(d, -d.getUTCDay());
+}
+
+function monthGridRange(d: Date): { from: string; to: string; days: Date[] } {
+  const mStart = startOfMonthUTC(d);
+  const mEnd = endOfMonthUTC(d);
+  const gridStart = startOfWeekUTC(mStart);
+  const gridEnd = addDaysUTC(startOfWeekUTC(mEnd), 6);
+  const days: Date[] = [];
+  for (let day = gridStart; day <= gridEnd; day = addDaysUTC(day, 1)) {
+    days.push(day);
+  }
+  return {
+    from: toUTCDateKey(gridStart),
+    to: toUTCDateKey(gridEnd),
+    days,
+  };
 }
 
 /**
@@ -224,8 +297,10 @@ export function AirCalendar({
 }: AirCalendarProps) {
   const t = useT();
   const locale = useDisplayLocale();
-  const { manifest } = useSession();
+  const { session, manifest, revealed } = useSession();
   const libraries = providedLibraries ?? manifest?.libraries ?? [];
+  const waitingForManifest =
+    providedItems === undefined && providedLibraries === undefined && !manifest;
 
   const todayDate = useMemo(() => {
     const base = providedToday ?? new Date();
@@ -237,35 +312,37 @@ export function AirCalendar({
   const [view, setView] = useState<CalendarViewMode>(initialView);
   const [statusFilter, setStatusFilter] = useState<CalendarStatusFilter>(initialStatus);
   const [search, setSearch] = useState("");
-  const [libraryID, setLibraryID] = useState<string>(
-    () => defaultLibraryID ?? defaultCalendarLibraryID(libraries, locale),
+  const [selectedLibraryID, setSelectedLibraryID] = useState<string | null>(() =>
+    defaultLibraryID !== undefined
+      ? defaultLibraryID
+      : providedLibraries !== undefined
+        ? defaultCalendarLibraryID(providedLibraries, locale)
+        : manifest
+          ? defaultCalendarLibraryID(manifest.libraries, locale)
+          : null,
   );
+  const libraryID =
+    selectedLibraryID ?? defaultLibraryID ?? defaultCalendarLibraryID(libraries, locale);
+
   const [cursor, setCursor] = useState<Date>(() => todayDate);
   const [selectedDay, setSelectedDay] = useState<string>(todayKey);
   const [attempt, setAttempt] = useState(0);
 
   const [fetched, setFetched] = useState<{
-    key: string;
     items: SourceItem[];
     loading: boolean;
     failed: boolean;
-  }>({ key: "", items: [], loading: false, failed: false });
+    hasLoaded: boolean;
+  }>({ items: [], loading: false, failed: false, hasLoaded: false });
 
   // Active grid window bounds
   const { rangeFrom, rangeTo, monthGridDays, weekDays } = useMemo(() => {
     if (view === "month") {
-      const mStart = startOfMonthUTC(cursor);
-      const mEnd = endOfMonthUTC(cursor);
-      const gridStart = startOfWeekUTC(mStart);
-      const gridEnd = addDaysUTC(startOfWeekUTC(mEnd), 6);
-      const days: Date[] = [];
-      for (let d = gridStart; d <= gridEnd; d = addDaysUTC(d, 1)) {
-        days.push(d);
-      }
+      const grid = monthGridRange(cursor);
       return {
-        rangeFrom: toUTCDateKey(gridStart),
-        rangeTo: toUTCDateKey(gridEnd),
-        monthGridDays: days,
+        rangeFrom: grid.from,
+        rangeTo: grid.to,
+        monthGridDays: grid.days,
         weekDays: [] as Date[],
       };
     }
@@ -290,12 +367,27 @@ export function AirCalendar({
     };
   }, [view, cursor]);
 
-  const requestKey = `${rangeFrom}..${rangeTo}:${libraryID}:${attempt}`;
+  const profileID = session?.profileID || manifest?.profileID;
+  const identity = profileID ? `${profileID}:${revealed ? "1" : "0"}` : "anon";
+  const cacheScope = `${identity}:${libraryID}`;
+
+  const cachedItems =
+    providedItems === undefined && !waitingForManifest
+      ? findCachedCalendarWindow(cacheScope, rangeFrom, rangeTo)
+      : null;
 
   useEffect(() => {
-    if (providedItems !== undefined) return;
+    if (providedItems !== undefined || waitingForManifest) return;
+    if (cachedItems !== null) {
+      setFetched((prev) =>
+        prev.loading || prev.failed || !prev.hasLoaded
+          ? { items: cachedItems, loading: false, failed: false, hasLoaded: true }
+          : prev,
+      );
+      return;
+    }
     const controller = new AbortController();
-    setFetched((prev) => ({ ...prev, key: requestKey, loading: true, failed: false }));
+    setFetched((prev) => ({ ...prev, loading: true, failed: false }));
     fetchSourceItems(
       {
         kind: "calendar",
@@ -303,27 +395,105 @@ export function AirCalendar({
         libraryID: libraryID || "",
         entityID: "",
         fieldFilters: null,
-        limit: 500,
+        limit: CALENDAR_FETCH_LIMIT,
         offset: 0,
       },
       controller.signal,
     )
       .then((res) => {
         if (!controller.signal.aborted) {
-          setFetched({ key: requestKey, items: res, loading: false, failed: false });
+          writeCalendarCache(cacheScope, rangeFrom, rangeTo, res);
+          setFetched({ items: res, loading: false, failed: false, hasLoaded: true });
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setFetched({ key: requestKey, items: [], loading: false, failed: true });
+          setFetched((prev) => ({ ...prev, loading: false, failed: true }));
         }
       });
     return () => controller.abort();
-  }, [providedItems, requestKey, rangeFrom, rangeTo, libraryID]);
+  }, [
+    providedItems,
+    waitingForManifest,
+    cachedItems,
+    cacheScope,
+    rangeFrom,
+    rangeTo,
+    libraryID,
+    attempt,
+  ]);
 
-  const rawItems = providedItems ?? fetched.items;
-  const loading = providedItems === undefined && fetched.loading;
-  const failed = providedItems === undefined && fetched.failed;
+  const rawItems = providedItems ?? cachedItems ?? fetched.items;
+  const loading =
+    providedItems === undefined &&
+    (waitingForManifest || (cachedItems === null && fetched.loading));
+  const failed =
+    providedItems === undefined && !waitingForManifest && cachedItems === null && fetched.failed;
+  const hasLoaded = providedItems !== undefined || cachedItems !== null || fetched.hasLoaded;
+
+  // Silently prefetch immediately adjacent months after the active Month settles.
+  useEffect(() => {
+    if (
+      providedItems !== undefined ||
+      waitingForManifest ||
+      view !== "month" ||
+      loading ||
+      failed ||
+      !hasLoaded
+    ) {
+      return;
+    }
+    const prevCursor = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() - 1, 1));
+    const nextCursor = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1));
+    const windows = [monthGridRange(prevCursor), monthGridRange(nextCursor)];
+    const missing = windows.filter(
+      (w) => findCachedCalendarWindow(cacheScope, w.from, w.to) === null,
+    );
+    if (missing.length === 0) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      for (const w of missing) {
+        if (controller.signal.aborted) break;
+        if (findCachedCalendarWindow(cacheScope, w.from, w.to) !== null) continue;
+        fetchSourceItems(
+          {
+            kind: "calendar",
+            value: `${w.from}..${w.to}`,
+            libraryID: libraryID || "",
+            entityID: "",
+            fieldFilters: null,
+            limit: CALENDAR_FETCH_LIMIT,
+            offset: 0,
+          },
+          controller.signal,
+        )
+          .then((res) => {
+            if (!controller.signal.aborted) {
+              writeCalendarCache(cacheScope, w.from, w.to, res);
+            }
+          })
+          .catch(() => {
+            // Silent background prefetch
+          });
+      }
+    }, CALENDAR_PREFETCH_DELAY_MS);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    providedItems,
+    waitingForManifest,
+    view,
+    loading,
+    failed,
+    hasLoaded,
+    cursor,
+    cacheScope,
+    libraryID,
+  ]);
 
   const allEntries = useMemo(() => {
     const out: CalendarEntry[] = [];
@@ -459,7 +629,12 @@ export function AirCalendar({
       <article key={entry.key} className="bf-cal-entry">
         <div className={square ? "bf-cal-poster is-square" : "bf-cal-poster"}>
           {entry.poster ? (
-            <img src={artworkBucketURL(entry.poster, "w320")} alt="" loading="lazy" />
+            <img
+              src={artworkBucketURL(entry.poster, "w320")}
+              alt=""
+              loading="lazy"
+              decoding="async"
+            />
           ) : (
             <PosterGlyph mediaClass={entry.item.mediaClass} icon={entry.item.placeholderIcon} />
           )}
@@ -536,6 +711,11 @@ export function AirCalendar({
             <ChevronRight className="size-4" aria-hidden />
           </Button>
           <h2 className="bf-cal-period">{periodLabel}</h2>
+          {loading && hasLoaded && (
+            <span className="bf-cal-loading-pill" role="status" aria-label={t("loading")}>
+              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            </span>
+          )}
         </div>
 
         <div className="bf-cal-controls">
@@ -569,7 +749,7 @@ export function AirCalendar({
               aria-label={t("homeShelfLibraries")}
               size="sm"
               value={libraryID}
-              onChange={(e) => setLibraryID(e.target.value)}
+              onChange={(e) => setSelectedLibraryID(e.target.value)}
             >
               <option value="">{t("calendarAllLibraries")}</option>
               {libraries.map((lib) => (
@@ -678,7 +858,7 @@ export function AirCalendar({
         </div>
       )}
 
-      {loading && !failed && (
+      {loading && !hasLoaded && !failed && (
         <div aria-busy="true" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="bf-shimmer h-28 w-full rounded-xl" />
@@ -686,8 +866,13 @@ export function AirCalendar({
         </div>
       )}
 
-      {!loading && !failed && (
-        <div className="bf-cal-workspace" data-inspector={showInspector ? "true" : "false"}>
+      {!failed && hasLoaded && (
+        <div
+          className="bf-cal-workspace"
+          data-inspector={showInspector ? "true" : "false"}
+          data-loading={loading ? "true" : undefined}
+          aria-busy={loading || undefined}
+        >
           <div className="min-w-0">
             {view === "month" && (
               <div className="bf-cal-month-wrap" role="grid" aria-label={periodLabel}>
@@ -804,6 +989,7 @@ export function AirCalendar({
                                         src={artworkBucketURL(entry.poster, "w320")}
                                         alt=""
                                         loading="lazy"
+                                        decoding="async"
                                       />
                                     ) : (
                                       <PosterGlyph
