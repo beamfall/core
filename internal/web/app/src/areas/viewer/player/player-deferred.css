@@ -812,11 +812,11 @@
 .bf-subtitle-preview-cue {
   display: inline-block;
   max-width: 100%;
-  padding: 2px 8px;
-  border-radius: 4px;
+  padding: 0.24em 0.6em;
+  border-radius: 6px;
   font-size: calc(13px * var(--bf-subtitle-size-scale, 1));
   font-family: var(--bf-subtitle-font, system-ui, sans-serif);
-  line-height: 1.3;
+  line-height: 1.42;
   color: var(--bf-subtitle-color, var(--on-scrim));
   text-shadow: var(--bf-subtitle-edge, none);
   text-align: center;
@@ -1302,9 +1302,19 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
     var(--bf-subtitle-size-scale)
   );
   font-family: var(--bf-subtitle-font);
-  line-height: 1.3;
+  line-height: 1.42;
+  padding: 0.14em 0.42em;
   color: var(--bf-subtitle-color);
   text-shadow: var(--bf-subtitle-edge);
+}
+
+.bf-player-stage video::-webkit-media-text-track-display-backdrop {
+  padding: 0.24em 0.6em;
+  border-radius: 6px;
+}
+
+.bf-player-stage.bf-subtitle-bg-none video::-webkit-media-text-track-display-backdrop {
+  padding: 0;
 }
 
 .bf-player-stage.bf-subtitle-bg-none video::cue {
