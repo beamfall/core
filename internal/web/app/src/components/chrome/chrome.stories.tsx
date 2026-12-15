@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { Link } from "react-router";
+import { ViewerActions } from "@/areas/viewer/components/ViewerActions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { NavigationManifest, ViewerPluginInfo } from "@/lib/graphql/types";
@@ -389,8 +390,8 @@ export const AppShellFrameStory: Story = {
   render: () => (
     <RegisterProvider>
       <ExperienceLensProvider initialPlugins={LENS_PLUGINS}>
-        <div className="overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)]">
-          <AppShell>
+        <div className="-m-6">
+          <AppShell actions={<ViewerActions />}>
             <div className="mx-auto max-w-3xl space-y-2 p-4">
               <h1 className="m-0 text-xl font-semibold text-[var(--text-primary)]">
                 AppShell Chrome Preview

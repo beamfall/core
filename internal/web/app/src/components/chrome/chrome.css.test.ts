@@ -132,3 +132,36 @@ describe("poster dominantColor backing and 140ms fade-in", () => {
     );
   });
 });
+
+describe("responsive header layout prevents nav/search overlap", () => {
+  it("keeps desktop .bf-area-switch non-shrinking and allows .bf-actions / .bf-search to shrink smoothly", () => {
+    const areaSwitch = rules(".bf-area-switch").join("\n");
+    expect(areaSwitch).toMatch(/flex-shrink:\s*0;|flex:\s*0 0 auto;/);
+
+    const actions = rules(".bf-actions").join("\n");
+    expect(actions).toMatch(/flex:\s*0 1 auto;/);
+    expect(actions).toMatch(/min-width:\s*0;/);
+
+    expect(css).toMatch(
+      /@media \(min-width:\s*640px\)\s*\{[\s\S]*?\.bf-search\s*\{[^}]*flex:\s*0 1 280px;[^}]*min-width:\s*0;/,
+    );
+  });
+
+  it("hides .bf-build-label at <=1200px, compacts header/nav at <=1120px, and hides .bf-wordmark at <=960px", () => {
+    expect(css).toMatch(
+      /@media \(max-width:\s*1200px\)\s*\{[\s\S]*?\.bf-build-label\s*\{[^}]*display:\s*none;/,
+    );
+    expect(css).toMatch(
+      /@media \(max-width:\s*1120px\)\s*\{[\s\S]*?\.bf-header\s*\{[^}]*gap:\s*12px;[^}]*padding-inline:\s*16px;/,
+    );
+    expect(css).toMatch(
+      /@media \(max-width:\s*1120px\)\s*\{[\s\S]*?\.bf-area-link\s*\{[^}]*padding:\s*0 10px;/,
+    );
+    expect(css).toMatch(
+      /@media \(max-width:\s*960px\)\s*\{[\s\S]*?\.bf-wordmark\s*\{[^}]*display:\s*none;/,
+    );
+    expect(css).toMatch(
+      /@media \(min-width:\s*640px\) and \(max-width:\s*960px\)\s*\{[\s\S]*?\.bf-search\s*\{[^}]*flex:\s*0 1 200px;/,
+    );
+  });
+});
