@@ -380,6 +380,9 @@ function resolveQueueProgress(
   return { index, total };
 }
 
+const MAX_QUEUE_SEGMENTS = 60;
+const DENSE_QUEUE_SEGMENTS_AFTER = 24;
+
 function QueueProgressBar({
   index,
   total,
@@ -396,11 +399,17 @@ function QueueProgressBar({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
 
-  if (total <= 24) {
+  if (total <= MAX_QUEUE_SEGMENTS) {
+    const dense = total > DENSE_QUEUE_SEGMENTS_AFTER ? "true" : undefined;
     const interactive = Boolean(items && onPick && items.length === total);
     if (interactive && items && onPick) {
       return (
-        <div className="bf-audio-queue-segments" role="group" aria-label={label || undefined}>
+        <div
+          className="bf-audio-queue-segments"
+          data-dense={dense}
+          role="group"
+          aria-label={label || undefined}
+        >
           {items.map((item, i) => {
             const state = i < index ? "before" : i === index ? "now" : "next";
             const tip = `${i + 1} · ${item.title}`;
@@ -428,7 +437,7 @@ function QueueProgressBar({
       );
     }
     return (
-      <div className="bf-audio-queue-segments" aria-hidden="true">
+      <div className="bf-audio-queue-segments" data-dense={dense} aria-hidden="true">
         {Array.from({ length: total }, (_, i) => (
           <span
             key={i}

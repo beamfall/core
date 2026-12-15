@@ -396,6 +396,45 @@ describe("MediaDetailPage", () => {
     });
   });
 
+  it("queues the parent album when Play is clicked with no incoming queue", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      ...media,
+      id: "t2",
+      title: "Track Two",
+      mediaClass: "audio",
+      credits: [
+        {
+          entityID: "alb1",
+          title: "The Album",
+          kind: "album",
+          archetype: "container",
+          relation: "in",
+        },
+      ],
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      { id: "t1", kind: "media", title: "Track One", mediaClass: "audio" },
+      { id: "t2", kind: "media", title: "Track Two", mediaClass: "audio" },
+      { id: "t3", kind: "media", title: "Track Three", mediaClass: "audio" },
+    ]);
+    renderAt(["/media/t2"]);
+    await act(async () => {});
+
+    fireEvent.click(await screen.findByRole("button", { name: "Play Track Two" }));
+    expect(screen.getByTestId("path")).toHaveTextContent("/watch/t2");
+    expect(watchState()).toEqual({
+      title: "Track Two",
+      titleIdentity: identity,
+      queue: [
+        { id: "t1", title: "Track One", mediaClass: "audio" },
+        { id: "t2", title: "Track Two", mediaClass: "audio" },
+        { id: "t3", title: "Track Three", mediaClass: "audio" },
+      ],
+      queueIdentity: identity,
+      allowSkipped: true,
+    });
+  });
+
   it("drops a queue listed for another identity", async () => {
     vi.mocked(fetchMedia).mockResolvedValue(media);
     renderAt([

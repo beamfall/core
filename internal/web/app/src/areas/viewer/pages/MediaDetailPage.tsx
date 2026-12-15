@@ -408,23 +408,43 @@ export function MediaDetailPage() {
     // item whose detail has not loaded yet, since it decides whether it is
     // one; the one-item queue also ends an earlier Play all.
     const alone = !media || !!media.playsAlone || !!series;
-    const { queue, catalogKey, explicitQueue, queueScope } = alone
+    const { queue, catalogKey, explicitQueue, queueScope, allowSkipped } = alone
       ? {
           queue: [{ id: previewID, title }],
           catalogKey: undefined,
           explicitQueue: undefined,
           queueScope: undefined,
+          allowSkipped: undefined,
         }
       : readPlayerNavState(location.state, identity);
+    // When opened directly (or with a single-item queue) on an item belonging to
+    // a multi-item container such as an album, queue the full container so
+    // playback continues through the album, and allow playing the chosen track
+    // even if it is marked Always skip.
+    const albumQueue =
+      !alone &&
+      (!queue || queue.length <= 1) &&
+      context.items.length > 1 &&
+      context.items.some((item) => item.id === mediaId)
+        ? context.items.map((item) => ({
+            id: item.id,
+            title: item.title,
+            ...(item.mediaClass ? { mediaClass: item.mediaClass } : {}),
+          }))
+        : undefined;
+    const effectiveQueue = albumQueue ?? queue;
     // Every Play or Start over is its own start, so pressing one while the
     // mini player already plays this Media starts it again with these picks.
     const state: PlayerNavState = { ...navTitleState(identity, title), startID: newStartID() };
-    if (identity && queue) {
-      state.queue = queue;
+    if (identity && effectiveQueue) {
+      state.queue = effectiveQueue;
       state.queueIdentity = identity;
       if (catalogKey) state.catalogKey = catalogKey;
       if (explicitQueue) state.explicitQueue = true;
       if (queueScope) state.queueScope = queueScope;
+    }
+    if ((identity && albumQueue) || allowSkipped) {
+      state.allowSkipped = true;
     }
     if (
       trackPicks?.mediaID === mediaId &&

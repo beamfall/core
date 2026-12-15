@@ -379,7 +379,7 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(screen.queryByText("25")).toBeNull();
   });
 
-  it("renders segmented progress for queues up to 24 tracks and continuous bar above 24", () => {
+  it("renders segmented progress for queues up to 60 tracks and continuous bar above 60", () => {
     const { container, rerender } = render(
       <AudioStage
         title="Track 2"
@@ -391,6 +391,7 @@ describe("AudioStage track change (CORE-2218)", () => {
     );
     const segmentsWrap = container.querySelector<HTMLElement>(".bf-audio-queue-segments");
     expect(segmentsWrap).toBeTruthy();
+    expect(segmentsWrap?.dataset.dense).toBeUndefined();
     expect(segmentsWrap?.getAttribute("aria-hidden")).toBe("true");
     const segments = [...container.querySelectorAll<HTMLElement>(".bf-audio-queue-segment")];
     expect(segments).toHaveLength(11);
@@ -418,12 +419,28 @@ describe("AudioStage track change (CORE-2218)", () => {
         credits={[]}
       />,
     );
+    const denseSegmentsWrap = container.querySelector<HTMLElement>(".bf-audio-queue-segments");
+    expect(denseSegmentsWrap).toBeTruthy();
+    expect(denseSegmentsWrap?.dataset.dense).toBe("true");
+    expect(denseSegmentsWrap?.getAttribute("aria-hidden")).toBe("true");
+    expect(container.querySelectorAll(".bf-audio-queue-segment")).toHaveLength(30);
+    expect(container.querySelector(".bf-audio-queue-bar")).toBeNull();
+
+    rerender(
+      <AudioStage
+        title="Track 5"
+        trackKey="t5"
+        queuePosition="5 of 72"
+        artworkURL=""
+        credits={[]}
+      />,
+    );
     expect(container.querySelector(".bf-audio-queue-segments")).toBeNull();
     const bar = container.querySelector<HTMLElement>(".bf-audio-queue-bar");
     expect(bar).toBeTruthy();
     expect(bar?.getAttribute("aria-hidden")).toBe("true");
     const fill = container.querySelector<HTMLElement>(".bf-audio-queue-bar-fill");
-    expect(fill?.style.width).toBe(`${(5 / 30) * 100}%`);
+    expect(fill?.style.width).toBe(`${(5 / 72) * 100}%`);
   });
 
   it("renders interactive segment buttons with song tooltips and picks a track on click", () => {
@@ -503,7 +520,7 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(visiblePos?.textContent).toBe("2 of 3");
     expect(visiblePos?.classList.contains("sr-only")).toBe(false);
 
-    // Keeps X of Y visible when total > 24 (continuous bar) even with queueItems and onPickQueueItem.
+    // Keeps X of Y visible when total > 24 (dense segments up to 60, continuous bar above 60) even with queueItems and onPickQueueItem.
     const longQueue = Array.from({ length: 25 }, (_, i) => ({
       id: `m${i + 1}`,
       title: `Song ${i + 1}`,
@@ -522,13 +539,16 @@ describe("AudioStage track change (CORE-2218)", () => {
         credits={[]}
       />,
     );
-    const continuousPos = container.querySelector<HTMLElement>(".bf-audio-position");
-    expect(continuousPos?.textContent).toBe("5 of 25");
-    expect(continuousPos?.classList.contains("sr-only")).toBe(false);
-    expect(container.querySelector(".bf-audio-queue-bar")).toBeTruthy();
+    const densePos = container.querySelector<HTMLElement>(".bf-audio-position");
+    expect(densePos?.textContent).toBe("5 of 25");
+    expect(densePos?.classList.contains("sr-only")).toBe(false);
+    expect(container.querySelector<HTMLElement>(".bf-audio-queue-segments")?.dataset.dense).toBe(
+      "true",
+    );
+    expect(container.querySelectorAll(".bf-audio-queue-segment-btn")).toHaveLength(25);
   });
 
-  it("renders interactive continuous queue bar for large queues (46 tracks) with hover tooltip, click pick, and keyboard navigation", () => {
+  it("renders 46 discrete interactive dense segment buttons with visible counter, tooltip, and click pick", () => {
     const tracks = Array.from({ length: 46 }, (_, i) => ({
       id: `t${i + 1}`,
       title: `Track ${i + 1}`,
@@ -553,13 +573,79 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(pos?.textContent).toBe("1 of 46");
     expect(pos?.classList.contains("sr-only")).toBe(false);
 
+    const group = container.querySelector<HTMLElement>(".bf-audio-queue-segments");
+    expect(group?.dataset.dense).toBe("true");
+    expect(group?.getAttribute("role")).toBe("group");
+    expect(group?.getAttribute("aria-label")).toBe("1 of 46");
+    expect(container.querySelector(".bf-audio-queue-bar")).toBeNull();
+
+    const buttons = [
+      ...container.querySelectorAll<HTMLButtonElement>(".bf-audio-queue-segment-btn"),
+    ];
+    expect(buttons).toHaveLength(46);
+    expect(buttons[0]?.dataset.state).toBe("now");
+    expect(buttons[0]?.disabled).toBe(true);
+    expect(buttons[0]?.getAttribute("aria-current")).toBe("true");
+    expect(buttons[22]?.getAttribute("aria-label")).toBe("23 · Track 23");
+    expect(buttons[22]?.querySelector(".bf-audio-queue-tip")?.textContent).toBe("23 · Track 23");
+
+    fireEvent.click(buttons[22]!);
+    expect(onPickQueueItem).toHaveBeenCalledTimes(1);
+    expect(onPickQueueItem).toHaveBeenCalledWith(tracks[22]);
+
+    // Non-interactive dense fallback when onPickQueueItem is omitted.
+    rerender(
+      <AudioStage
+        title="Track 1"
+        trackKey="t1"
+        queuePosition="1 of 46"
+        queueIndex={0}
+        queueTotal={46}
+        queueItems={tracks}
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+    expect(container.querySelector(".bf-audio-queue-segment-btn")).toBeNull();
+    const staticSegments = container.querySelector<HTMLElement>(".bf-audio-queue-segments");
+    expect(staticSegments?.dataset.dense).toBe("true");
+    expect(staticSegments?.getAttribute("aria-hidden")).toBe("true");
+    expect(container.querySelectorAll(".bf-audio-queue-segment")).toHaveLength(46);
+  });
+
+  it("renders interactive continuous queue bar for very large queues (72 tracks > 60) with hover tooltip, click pick, and keyboard navigation", () => {
+    const tracks = Array.from({ length: 72 }, (_, i) => ({
+      id: `t${i + 1}`,
+      title: `Track ${i + 1}`,
+      mediaClass: "audio",
+    }));
+    const onPickQueueItem = vi.fn();
+    const { container, rerender } = render(
+      <AudioStage
+        title="Track 1"
+        trackKey="t1"
+        queuePosition="1 of 72"
+        queueIndex={0}
+        queueTotal={72}
+        queueItems={tracks}
+        onPickQueueItem={onPickQueueItem}
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+
+    const pos = container.querySelector<HTMLElement>(".bf-audio-position");
+    expect(pos?.textContent).toBe("1 of 72");
+    expect(pos?.classList.contains("sr-only")).toBe(false);
+    expect(container.querySelector(".bf-audio-queue-segments")).toBeNull();
+
     const bar = container.querySelector<HTMLElement>(".bf-audio-queue-bar-interactive");
     expect(bar).toBeTruthy();
     expect(bar?.getAttribute("role")).toBe("slider");
     expect(bar?.getAttribute("tabindex")).toBe("0");
-    expect(bar?.getAttribute("aria-label")).toBe("1 of 46");
+    expect(bar?.getAttribute("aria-label")).toBe("1 of 72");
     expect(bar?.getAttribute("aria-valuemin")).toBe("1");
-    expect(bar?.getAttribute("aria-valuemax")).toBe("46");
+    expect(bar?.getAttribute("aria-valuemax")).toBe("72");
     expect(bar?.getAttribute("aria-valuenow")).toBe("1");
     expect(bar?.getAttribute("aria-valuetext")).toBe("1 · Track 1");
     expect(container.querySelector(".bf-audio-queue-tip")).toBeNull();
@@ -577,14 +663,14 @@ describe("AudioStage track change (CORE-2218)", () => {
       toJSON: () => ({}),
     });
 
-    // Hover near index 22 (Track 23): (22.5 / 46) * 220 ≈ 107.6
-    const hoverX = (22.5 / 46) * 220;
+    // Hover near index 22 (Track 23): (22.5 / 72) * 220
+    const hoverX = (22.5 / 72) * 220;
     fireEvent(bar!, new MouseEvent("pointermove", { bubbles: true, clientX: hoverX }));
     const tip = container.querySelector<HTMLElement>(".bf-audio-queue-tip");
     expect(tip?.textContent).toBe("23 · Track 23");
-    expect(tip?.style.left).toBe(`${((22 + 0.5) / 46) * 100}%`);
+    expect(tip?.style.left).toBe(`${((22 + 0.5) / 72) * 100}%`);
     const hoverMarker = container.querySelector<HTMLElement>(".bf-audio-queue-bar-hover");
-    expect(hoverMarker?.style.left).toBe(`${((22 + 0.5) / 46) * 100}%`);
+    expect(hoverMarker?.style.left).toBe(`${((22 + 0.5) / 72) * 100}%`);
 
     // Clicking picks Track 23.
     fireEvent.click(bar!, { clientX: hoverX });
@@ -612,9 +698,9 @@ describe("AudioStage track change (CORE-2218)", () => {
       <AudioStage
         title="Track 1"
         trackKey="t1"
-        queuePosition="1 of 46"
+        queuePosition="1 of 72"
         queueIndex={0}
-        queueTotal={46}
+        queueTotal={72}
         queueItems={tracks}
         artworkURL=""
         credits={[]}
