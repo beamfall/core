@@ -1251,6 +1251,7 @@ function FeaturePlayer({
   const containerSkips = resolveContainerSkips(clientPrefs, collectionID);
   useContainerSkips(videoRef, mediaId || "", containerSkips, listening, multipart);
   const silenceMapURL = infoIsCurrent && !multipart ? state.info?.assets?.silenceMap : undefined;
+  const trimSilenceActive = listening && resolvedPrefs.trimSilence && Boolean(silenceMapURL);
   const pauses = useLongPauseSkip(videoRef, silenceMapURL, listening && resolvedPrefs.trimSilence);
   const sleep = useSleepTimer(
     videoRef,
@@ -1357,6 +1358,7 @@ function FeaturePlayer({
     advanceID: nextInQueue?.id ?? issuedNext?.mediaID,
     enabled:
       resolvedPrefs.gaplessPlayback &&
+      !trimSilenceActive &&
       playing &&
       showAudioStage &&
       !karaokeSong &&

@@ -305,6 +305,16 @@ export function heardTime(video: HTMLMediaElement, mediaID: string): number {
 }
 
 /**
+ * The duration of `mediaID`'s active decoded segment in stream seconds, or 0
+ * when no segment is active.
+ */
+export function heardDuration(video: HTMLMediaElement, mediaID: string): number {
+  const bridge = bridges.get(video);
+  const segment = bridge && segmentFor(bridge, mediaID);
+  return segment ? segment.offset + segment.duration : 0;
+}
+
+/**
  * The node carrying the decoded tracks' sound while `mediaID` is heard from one,
  * else null: the visualizer's analysis reads it there (CORE-2209).
  */

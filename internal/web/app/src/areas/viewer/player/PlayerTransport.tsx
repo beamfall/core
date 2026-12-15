@@ -110,7 +110,7 @@ import { TrackMotionSettings } from "./TrackMotionSettings";
 import { type MenuRow, TransportMenu } from "./TransportMenu";
 import { fadeBaseVolume } from "./trackFade";
 import { useAudioDelay } from "./useAudioDelay";
-import { heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
+import { heardDuration, heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
 import { useLiveTracks } from "./useLiveTracks";
 import type { PlayerState, SwitchResult } from "./usePlayer";
 import { toggleVideoPlayback, usePlayerShortcuts } from "./usePlayerShortcuts";
@@ -769,9 +769,12 @@ export function PlayerTransport({
               ? video.currentTime * songScale
               : 0),
       );
+      const baseDuration = playbackDurationSeconds(serverDuration, video.duration * songScale);
       setDuration(
         multipart?.durationSeconds ??
-          playbackDurationSeconds(serverDuration, video.duration * songScale),
+          (gaplessActive && baseDuration === 0
+            ? heardDuration(video, activeMediaId) * songScale
+            : baseDuration),
       );
       setPaused(nextPaused);
       // A fade holds the element lower for a while; the slider shows the listener's own level.
@@ -782,14 +785,20 @@ export function PlayerTransport({
       setBuffered(multipart?.position(buffered) ?? buffered * songScale);
     };
     sync();
-    video.addEventListener("timeupdate", sync);
-    video.addEventListener("durationchange", sync);
-    video.addEventListener("play", sync);
-    video.addEventListener("pause", sync);
-    video.addEventListener("loadedmetadata", sync);
-    video.addEventListener("volumechange", sync);
-    video.addEventListener("ratechange", sync);
-    video.addEventListener("progress", sync);
+    const events = [
+      "timeupdate",
+      "durationchange",
+      "play",
+      "playing",
+      "pause",
+      "canplay",
+      "seeked",
+      "loadedmetadata",
+      "volumechange",
+      "ratechange",
+      "progress",
+    ] as const;
+    for (const event of events) video.addEventListener(event, sync);
     // Gapless Web Audio plays from AudioBufferSourceNodes while the shadow <video>
     // may be paused or blocked from advancing, so poll at 250ms on the audio stage.
     const interval =
@@ -804,14 +813,7 @@ export function PlayerTransport({
         : undefined;
     return () => {
       if (interval !== undefined) window.clearInterval(interval);
-      video.removeEventListener("timeupdate", sync);
-      video.removeEventListener("durationchange", sync);
-      video.removeEventListener("play", sync);
-      video.removeEventListener("pause", sync);
-      video.removeEventListener("loadedmetadata", sync);
-      video.removeEventListener("volumechange", sync);
-      video.removeEventListener("ratechange", sync);
-      video.removeEventListener("progress", sync);
+      for (const event of events) video.removeEventListener(event, sync);
     };
   }, [videoRef, songScale, serverDuration, multipart, activeMediaId, hasAudioStage]);
 

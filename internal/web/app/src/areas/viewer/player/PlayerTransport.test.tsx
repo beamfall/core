@@ -12,14 +12,7 @@ import {
   savePlaybackInfoOverlayEnabled,
 } from "./playbackInfoOverlay";
 import { getTrackChangeMotion, resetTrackChangeMotionForTest } from "./trackChangeMotion";
-import {
-  heardTime as actualHeardTime,
-  isGaplessPlaying as actualIsGaplessPlaying,
-  pauseGapless as actualPauseGapless,
-  heardTime,
-  isGaplessPlaying,
-  pauseGapless,
-} from "./useGaplessAudio";
+import { heardDuration, heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
 import type { PlayerState } from "./usePlayer";
 import { resetWaveformCache } from "./useWaveform";
 import { lastViewerIntent } from "./viewerIntent";
@@ -29,11 +22,15 @@ vi.mock("./useGaplessAudio", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./useGaplessAudio")>();
   return {
     ...actual,
+    heardDuration: vi.fn(actual.heardDuration),
     heardTime: vi.fn(actual.heardTime),
     isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
     pauseGapless: vi.fn(actual.pauseGapless),
   };
 });
+
+const actualGapless =
+  await vi.importActual<typeof import("./useGaplessAudio")>("./useGaplessAudio");
 
 const state: PlayerState = {
   phase: "playing",
@@ -1679,9 +1676,10 @@ describe("PlayerTransport gapless Web Audio playback", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.mocked(heardTime).mockImplementation(actualHeardTime);
-    vi.mocked(isGaplessPlaying).mockImplementation(actualIsGaplessPlaying);
-    vi.mocked(pauseGapless).mockImplementation(actualPauseGapless);
+    vi.mocked(heardDuration).mockImplementation(actualGapless.heardDuration);
+    vi.mocked(heardTime).mockImplementation(actualGapless.heardTime);
+    vi.mocked(isGaplessPlaying).mockImplementation(actualGapless.isGaplessPlaying);
+    vi.mocked(pauseGapless).mockImplementation(actualGapless.pauseGapless);
   });
 
   it("shows playing and advances currentTime from heardTime while the shadow <video> is paused at 0:00", () => {
@@ -1779,5 +1777,28 @@ describe("PlayerTransport gapless Web Audio playback", () => {
     expect(pauseGapless).toHaveBeenCalledWith(video, "m2");
     expect(video.currentTime).toBe(55);
     expect(play).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to heardDuration when video.duration is NaN during gapless playback", () => {
+    vi.mocked(isGaplessPlaying).mockImplementation((_video, id) => id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => 30);
+    vi.mocked(heardDuration).mockImplementation(() => 150);
+
+    const { stage, video } = renderHarnessVideo({
+      currentTime: 0,
+      duration: Number.NaN,
+      mediaID: "m2",
+      playerState: { ...state, mediaID: "m2", info: audioInfo },
+      extra: { audioStage: true },
+    });
+
+    fireEvent(video, new Event("playing"));
+
+    const scrubber = screen.getByRole("slider", { name: "Playback position" });
+    expect(scrubber).toHaveAttribute("aria-valuenow", "30");
+    expect(scrubber).toHaveAttribute("aria-valuetext", "30 seconds of 2 minutes 30 seconds");
+    expect(stage.querySelector('.bf-scrub-row input[type="range"]')).toHaveAttribute("max", "150");
+    expect(stage.querySelector(".bf-time.is-start")).toHaveTextContent("0:30");
+    expect(stage.querySelector(".bf-time.is-end")).toHaveTextContent("-2:00");
   });
 });

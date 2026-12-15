@@ -14,7 +14,7 @@ import { formatAriaTime, formatClockTime, playbackDurationSeconds } from "../lib
 import { useRemotePlayerTarget } from "../remote/remoteControl";
 import { NeighbourTip } from "./NeighbourTip";
 import type { PartPlayback } from "./partTimeline";
-import { heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
+import { heardDuration, heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
 import { useWaveform, type WaveformInput } from "./useWaveform";
 import { markViewerIntent } from "./viewerIntent";
 import { WaveformBars } from "./WaveformBars";
@@ -92,6 +92,7 @@ export function MiniPlayer({
       const nextPaused = gaplessActive ? false : video.paused;
       lastSyncedPaused = nextPaused;
       setPaused(nextPaused);
+      const baseDuration = playbackDurationSeconds(durationSeconds, video.duration * songScale);
       setTime({
         current:
           multipart?.position() ??
@@ -102,11 +103,23 @@ export function MiniPlayer({
               : 0),
         duration:
           multipart?.durationSeconds ??
-          playbackDurationSeconds(durationSeconds, video.duration * songScale),
+          (gaplessActive && baseDuration === 0
+            ? heardDuration(video, mediaID) * songScale
+            : baseDuration),
       });
     };
     sync();
-    const events = ["timeupdate", "durationchange", "loadedmetadata", "play", "pause", "emptied"];
+    const events = [
+      "timeupdate",
+      "durationchange",
+      "loadedmetadata",
+      "play",
+      "playing",
+      "pause",
+      "canplay",
+      "seeked",
+      "emptied",
+    ];
     for (const name of events) video.addEventListener(name, sync);
     const interval = mediaID
       ? window.setInterval(() => {

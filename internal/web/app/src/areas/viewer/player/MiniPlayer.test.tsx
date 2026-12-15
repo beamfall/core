@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { MiniPlayer } from "./MiniPlayer";
-import { heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
+import { heardDuration, heardTime, isGaplessPlaying, pauseGapless } from "./useGaplessAudio";
 import { loadWaveform, resetWaveformCache, type WaveformInput } from "./useWaveform";
 import * as viewerIntent from "./viewerIntent";
 
@@ -15,6 +15,7 @@ vi.mock("./useGaplessAudio", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./useGaplessAudio")>();
   return {
     ...actual,
+    heardDuration: vi.fn(actual.heardDuration),
     heardTime: vi.fn(actual.heardTime),
     isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
     pauseGapless: vi.fn(actual.pauseGapless),
@@ -27,6 +28,7 @@ const actualGapless =
 beforeEach(() => resetWaveformCache());
 afterEach(() => {
   vi.useRealTimers();
+  vi.mocked(heardDuration).mockImplementation(actualGapless.heardDuration);
   vi.mocked(heardTime).mockImplementation(actualGapless.heardTime);
   vi.mocked(isGaplessPlaying).mockImplementation(actualGapless.isGaplessPlaying);
   vi.mocked(pauseGapless).mockImplementation(actualGapless.pauseGapless);
@@ -296,5 +298,23 @@ describe("MiniPlayer gapless Web Audio playback", () => {
     expect(pauseGapless).toHaveBeenCalledWith(video, "m2");
     expect(video.currentTime).toBe(45);
     expect(playSpy).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to heardDuration when video.duration is NaN during gapless playback", () => {
+    vi.mocked(isGaplessPlaying).mockImplementation((_video, id) => id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => 30);
+    vi.mocked(heardDuration).mockImplementation(() => 150);
+
+    const videoRef = createRef<HTMLVideoElement>();
+    const { container } = render(<Mini mediaID="m2" videoRef={videoRef} />);
+    const video = videoRef.current as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { configurable: true, value: Number.NaN });
+    fireEvent(video, new Event("canplay"));
+
+    expect(container.querySelector(".bf-mini-time")).toHaveTextContent("0:30 / 2:30");
+    expect(screen.getByRole("slider", { name: "Playback position" })).toHaveAttribute(
+      "aria-valuemax",
+      "150",
+    );
   });
 });

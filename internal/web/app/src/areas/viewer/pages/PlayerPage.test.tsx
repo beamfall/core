@@ -7678,4 +7678,57 @@ describe("PlayerPage always-skip tracks", () => {
     });
     expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.gaplessPlayback).toBe(false);
   });
+
+  it("disables useGaplessAudio while trimSilence is active with a silence map", async () => {
+    vi.mocked(useGaplessAudio).mockClear();
+    setupAudioRender("media-t1", []);
+    vi.mocked(fetchClientPrefs).mockResolvedValue([{ key: "playback.trim-silence", value: "on" }]);
+    const baseUsePlayer = vi.mocked(usePlayer).getMockImplementation()!;
+    vi.mocked(usePlayer).mockImplementation((id, ...rest) => {
+      const result = baseUsePlayer(id, ...rest);
+      return {
+        ...result,
+        state: {
+          ...result.state,
+          info: result.state.info
+            ? ({
+                ...result.state.info,
+                assets: { silenceMap: "/silence-t1.json" },
+              } as PlayerState["info"])
+            : null,
+        },
+      };
+    });
+
+    // Re-render to pick up the updated mocks.
+    cleanup();
+    const view = render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter
+          initialEntries={[
+            {
+              pathname: "/watch/media-t1",
+              state: {
+                skipPrePlay: true,
+                title: "Track 1",
+                titleIdentity: "viewer-1",
+                queue: albumQueue,
+                queueIdentity: "viewer-1",
+                explicitQueue: true,
+              },
+            },
+          ]}
+        >
+          <Routes>
+            <Route path="/watch/*" element={<PlayerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(vi.mocked(useGaplessAudio).mock.lastCall?.[0]?.enabled).toBe(false);
+    });
+    view.unmount();
+  });
 });

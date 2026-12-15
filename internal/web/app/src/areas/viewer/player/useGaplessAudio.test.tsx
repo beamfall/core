@@ -6,6 +6,7 @@ import {
   declaredPadding,
   decodableStream,
   decodedSound,
+  heardDuration,
   heardTime,
   isGaplessPlaying,
   MAX_DECODED_SECONDS,
@@ -703,6 +704,7 @@ describe("useGaplessAudio", () => {
     const element = playing();
     const hook = render(element);
     expect(heardTime(element, "m1")).toBe(element.currentTime);
+    expect(heardDuration(element, "m1")).toBe(0);
     await vi.waitFor(() => expect(sources).toHaveLength(1));
     const context = contexts[0];
     // The join at 5.8: m2 sounds from there while the element still loads it.
@@ -715,6 +717,7 @@ describe("useGaplessAudio", () => {
     context.currentTime = 6;
     expect(element.currentTime).toBe(0);
     expect(heardTime(element, "m2")).toBeCloseTo(0.2, 9);
+    expect(heardDuration(element, "m2")).toBeCloseTo(2, 9);
     // What the context has rendered reaches the speakers its output latency later.
     Object.assign(context, { outputLatency: 0.05 });
     expect(heardTime(element, "m2")).toBeCloseTo(0.15, 9);
