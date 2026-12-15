@@ -3,6 +3,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Columns3,
   ExternalLink,
   List,
   Loader2,
@@ -10,7 +11,7 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -81,7 +82,7 @@ function writeCalendarCache(
   }
 }
 
-export type CalendarViewMode = "month" | "week" | "agenda";
+export type CalendarViewMode = "agenda" | "horizontal" | "week" | "month";
 export type CalendarStatusFilter = "all" | "coming-soon" | "aired" | "unwatched";
 export type CalendarEntryStatus = "aired" | "today" | "upcoming" | "expected";
 
@@ -307,9 +308,13 @@ export function AirCalendar({
     return new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate()));
   }, [providedToday]);
   const todayKey = useMemo(() => toUTCDateKey(todayDate), [todayDate]);
+  const yesterdayKey = useMemo(() => toUTCDateKey(addDaysUTC(todayDate, -1)), [todayDate]);
   const tomorrowKey = useMemo(() => toUTCDateKey(addDaysUTC(todayDate, 1)), [todayDate]);
 
   const [view, setView] = useState<CalendarViewMode>(initialView);
+  const [scrollTrigger, setScrollTrigger] = useState(0);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const anchorColRef = useRef<HTMLElement | null>(null);
   const [statusFilter, setStatusFilter] = useState<CalendarStatusFilter>(initialStatus);
   const [search, setSearch] = useState("");
   const [selectedLibraryID, setSelectedLibraryID] = useState<string | null>(() =>
@@ -336,7 +341,7 @@ export function AirCalendar({
   }>({ items: [], loading: false, failed: false, hasLoaded: false });
 
   // Active grid window bounds
-  const { rangeFrom, rangeTo, monthGridDays, weekDays } = useMemo(() => {
+  const { rangeFrom, rangeTo, monthGridDays, weekDays, stripDays } = useMemo(() => {
     if (view === "month") {
       const grid = monthGridRange(cursor);
       return {
@@ -344,6 +349,7 @@ export function AirCalendar({
         rangeTo: grid.to,
         monthGridDays: grid.days,
         weekDays: [] as Date[],
+        stripDays: [] as Date[],
       };
     }
     if (view === "week") {
@@ -354,9 +360,10 @@ export function AirCalendar({
         rangeTo: toUTCDateKey(days[6]),
         monthGridDays: [] as Date[],
         weekDays: days,
+        stripDays: [] as Date[],
       };
     }
-    // Agenda spans cursor - 21d .. cursor + 35d
+    // Agenda & Horizontal span cursor - 21d .. cursor + 35d
     const aFrom = addDaysUTC(cursor, -21);
     const aTo = addDaysUTC(cursor, 35);
     return {
@@ -364,8 +371,13 @@ export function AirCalendar({
       rangeTo: toUTCDateKey(aTo),
       monthGridDays: [] as Date[],
       weekDays: [] as Date[],
+      stripDays:
+        view === "horizontal"
+          ? Array.from({ length: 57 }, (_, i) => addDaysUTC(aFrom, i))
+          : ([] as Date[]),
     };
   }, [view, cursor]);
+  const anchorDateKey = useMemo(() => toUTCDateKey(addDaysUTC(cursor, -1)), [cursor]);
 
   const profileID = session?.profileID || manifest?.profileID;
   const identity = profileID ? `${profileID}:${revealed ? "1" : "0"}` : "anon";
@@ -590,7 +602,29 @@ export function AirCalendar({
   const goToday = useCallback(() => {
     setCursor(todayDate);
     setSelectedDay(todayKey);
+    setScrollTrigger((n) => n + 1);
   }, [todayDate, todayKey]);
+
+  useLayoutEffect(() => {
+    if (view !== "horizontal" || !hasLoaded || failed) return;
+    const container = stripRef.current;
+    const anchorEl = anchorColRef.current;
+    if (!container || !anchorEl) return;
+    const style = window.getComputedStyle(container);
+    const padLeft = Number.parseFloat(style.paddingLeft) || 0;
+    container.scrollLeft = Math.max(0, anchorEl.offsetLeft - padLeft);
+  }, [view, hasLoaded, failed, anchorDateKey, scrollTrigger]);
+
+  const scrollStrip = useCallback((dir: -1 | 1) => {
+    const container = stripRef.current;
+    if (!container) return;
+    const step = Math.max(260, Math.round((container.clientWidth || 640) * 0.75));
+    if (typeof container.scrollBy === "function") {
+      container.scrollBy({ left: dir * step, behavior: "smooth" });
+    } else {
+      container.scrollLeft = Math.max(0, container.scrollLeft + dir * step);
+    }
+  }, []);
 
   const periodLabel =
     view === "month"
@@ -722,9 +756,10 @@ export function AirCalendar({
           <div className="bf-cal-segmented" role="tablist" aria-label="Calendar view">
             {(
               [
-                { id: "month", label: t("calendarViewMonth"), icon: CalendarDays },
-                { id: "week", label: t("calendarViewWeek"), icon: CalendarDays },
                 { id: "agenda", label: t("calendarViewAgenda"), icon: List },
+                { id: "horizontal", label: t("calendarViewHorizontal"), icon: Columns3 },
+                { id: "week", label: t("calendarViewWeek"), icon: CalendarDays },
+                { id: "month", label: t("calendarViewMonth"), icon: CalendarDays },
               ] as const
             ).map((opt) => {
               const Icon = opt.icon;
@@ -735,7 +770,12 @@ export function AirCalendar({
                   role="tab"
                   aria-selected={view === opt.id}
                   className="bf-cal-seg-btn"
-                  onClick={() => setView(opt.id)}
+                  onClick={() => {
+                    setView(opt.id);
+                    if (opt.id === "horizontal") {
+                      setScrollTrigger((n) => n + 1);
+                    }
+                  }}
                 >
                   <Icon className="size-3.5" aria-hidden />
                   {opt.label}
@@ -870,6 +910,7 @@ export function AirCalendar({
         <div
           className="bf-cal-workspace"
           data-inspector={showInspector ? "true" : "false"}
+          data-layout={view === "horizontal" ? "stacked" : undefined}
           data-loading={loading ? "true" : undefined}
           aria-busy={loading || undefined}
         >
@@ -1020,6 +1061,193 @@ export function AirCalendar({
                     </section>
                   );
                 })}
+              </div>
+            )}
+
+            {view === "horizontal" && (
+              <div className="bf-cal-strip-wrap">
+                <div className="bf-cal-strip-bar">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => scrollStrip(-1)}
+                    aria-label={t("calendarScrollEarlier")}
+                  >
+                    <ChevronLeft className="size-3.5" aria-hidden />
+                    {t("calendarScrollEarlier")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => scrollStrip(1)}
+                    aria-label={t("calendarScrollLater")}
+                  >
+                    {t("calendarScrollLater")}
+                    <ChevronRight className="size-3.5" aria-hidden />
+                  </Button>
+                </div>
+                <div
+                  ref={stripRef}
+                  className="bf-cal-strip"
+                  role="region"
+                  aria-label={t("calendarViewHorizontal")}
+                >
+                  {stripDays.map((day) => {
+                    const key = toUTCDateKey(day);
+                    const isToday = key === todayKey;
+                    const isYesterday = key === yesterdayKey;
+                    const isTomorrow = key === tomorrowKey;
+                    const isSelected = key === selectedDay;
+                    const dayItems = byDay.get(key) ?? [];
+                    const relLabel = isToday
+                      ? t("calendarBadgeToday")
+                      : isYesterday
+                        ? t("calendarYesterday")
+                        : isTomorrow
+                          ? t("calendarTomorrow")
+                          : null;
+                    const relTone = isToday ? "accent" : "neutral";
+                    return (
+                      <section
+                        key={key}
+                        ref={key === anchorDateKey ? anchorColRef : undefined}
+                        data-date={key}
+                        data-anchor={isYesterday ? "yesterday" : undefined}
+                        className={[
+                          "bf-cal-strip-col",
+                          isToday ? "is-today" : "",
+                          isYesterday ? "is-yesterday" : "",
+                          isSelected ? "is-selected" : "",
+                          dayItems.length === 0 ? "is-empty" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                      >
+                        <button
+                          type="button"
+                          className="bf-cal-strip-head"
+                          aria-pressed={isSelected}
+                          onClick={() => setSelectedDay(key)}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                                {formatShortDay(key, locale)}
+                              </span>
+                            </div>
+                            {relLabel && (
+                              <span className="bf-cal-badge mt-1" data-tone={relTone}>
+                                {relLabel}
+                              </span>
+                            )}
+                          </div>
+                          <span className="bf-cal-day-count">{dayItems.length}</span>
+                        </button>
+                        {dayItems.length === 0 ? (
+                          <p className="m-0 py-3 text-[11px] leading-snug text-[var(--text-muted)]">
+                            {t("calendarEmptyDay")}
+                          </p>
+                        ) : (
+                          <div className="bf-cal-strip-cards">
+                            {dayItems.map((entry) => {
+                              const badge = statusBadge(entry);
+                              const square = entry.item.mediaClass === "audio";
+                              return (
+                                <article key={entry.key} className="bf-cal-strip-card">
+                                  <button
+                                    type="button"
+                                    className="flex w-full cursor-pointer items-start gap-2.5 border-0 bg-transparent p-0 text-left"
+                                    onClick={() => setSelectedDay(key)}
+                                  >
+                                    <div
+                                      className={
+                                        square ? "bf-cal-poster is-square" : "bf-cal-poster"
+                                      }
+                                      style={{ width: 44 }}
+                                    >
+                                      {entry.poster ? (
+                                        <img
+                                          src={artworkBucketURL(entry.poster, "w320")}
+                                          alt=""
+                                          loading="lazy"
+                                          decoding="async"
+                                        />
+                                      ) : (
+                                        <PosterGlyph
+                                          mediaClass={entry.item.mediaClass}
+                                          icon={entry.item.placeholderIcon}
+                                        />
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div
+                                        className="truncate text-xs font-semibold text-[var(--text-primary)]"
+                                        title={entry.showTitle}
+                                      >
+                                        {entry.showTitle}
+                                      </div>
+                                      {entry.episodeTitle && (
+                                        <div
+                                          className="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]"
+                                          title={entry.episodeTitle}
+                                        >
+                                          {entry.episodeTitle}
+                                        </div>
+                                      )}
+                                      <div className="bf-cal-badges mt-1.5">
+                                        <span className="bf-cal-badge" data-tone={badge.tone}>
+                                          {entry.status === "expected" && (
+                                            <Sparkles className="size-3" aria-hidden />
+                                          )}
+                                          {badge.label}
+                                        </span>
+                                        {(entry.status === "aired" || entry.status === "today") && (
+                                          <span
+                                            className="bf-cal-badge"
+                                            data-tone={entry.watched ? "neutral" : "direct"}
+                                          >
+                                            {entry.watched && (
+                                              <Check className="size-3" aria-hidden />
+                                            )}
+                                            {entry.watched
+                                              ? t("calendarBadgeWatched")
+                                              : t("calendarBadgeUnwatched")}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </button>
+                                  <div className="bf-cal-entry-actions">
+                                    {entry.playHref && (
+                                      <Link
+                                        to={entry.playHref}
+                                        className="inline-flex items-center gap-1 rounded-md bg-[var(--action-fill)] px-2 py-1 text-[11px] font-medium text-[var(--action-ink)] no-underline transition-opacity hover:opacity-90"
+                                      >
+                                        <Play className="size-3 fill-current" aria-hidden />
+                                        {t("calendarPlayEpisode")}
+                                      </Link>
+                                    )}
+                                    <Link
+                                      to={entry.openHref}
+                                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-control-quiet)] bg-[var(--control-bg)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] no-underline transition-colors hover:bg-[var(--control-bg-hover)]"
+                                    >
+                                      <ExternalLink className="size-3" aria-hidden />
+                                      {entry.item.container
+                                        ? t("calendarOpenShow")
+                                        : t("calendarOpenDetails")}
+                                    </Link>
+                                  </div>
+                                </article>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

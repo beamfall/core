@@ -308,4 +308,58 @@ describe("AirCalendar", () => {
     expect(screen.getByRole("heading", { name: "January 2027" })).toBeInTheDocument();
     expect(fetchSourceItems).toHaveBeenCalledTimes(3);
   });
+
+  it("renders Horizontal view anchored on Yesterday and reuses Agenda cache without re-fetching", async () => {
+    vi.mocked(fetchSourceItems).mockResolvedValueOnce(ITEMS);
+
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <AirCalendar libraries={LIBRARIES} defaultLibraryID="library-tv" today={TODAY} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText("S07E05 · Episode 5")).toBeInTheDocument());
+    expect(fetchSourceItems).toHaveBeenCalledTimes(1);
+
+    // Switch Agenda -> Horizontal: reuses the [cursor - 21d .. cursor + 35d] cache with 0 extra fetches.
+    fireEvent.click(screen.getByRole("tab", { name: "Horizontal" }));
+    expect(screen.getByRole("tab", { name: "Horizontal" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(fetchSourceItems).toHaveBeenCalledTimes(1);
+
+    const region = screen.getByRole("region", { name: "Horizontal" });
+    const yesterdayCol = region.querySelector<HTMLElement>('[data-anchor="yesterday"]');
+    expect(yesterdayCol).not.toBeNull();
+    expect(yesterdayCol).toHaveAttribute("data-date", "2026-12-14");
+    expect(within(yesterdayCol as HTMLElement).getByText("Yesterday")).toBeInTheDocument();
+    expect(within(yesterdayCol as HTMLElement).getByText("S07E04 · Episode 4")).toBeInTheDocument();
+
+    // Past day (Nov 24), Today (Dec 15), and future coming-soon day (Dec 22) all appear in the strip.
+    const pastCol = region.querySelector<HTMLElement>('[data-date="2026-11-24"]');
+    const todayCol = region.querySelector<HTMLElement>('[data-date="2026-12-15"]');
+    const futureCol = region.querySelector<HTMLElement>('[data-date="2026-12-22"]');
+    expect(pastCol).not.toBeNull();
+    expect(todayCol).not.toBeNull();
+    expect(futureCol).not.toBeNull();
+    expect(within(todayCol as HTMLElement).getAllByText("Today").length).toBeGreaterThanOrEqual(1);
+    expect(within(todayCol as HTMLElement).getByText("S07E05 · Episode 5")).toBeInTheDocument();
+
+    // Scroll controls exist and clicking a future day updates the Day Detail Inspector.
+    expect(screen.getByRole("button", { name: "Scroll earlier" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Scroll later" })).toBeInTheDocument();
+    fireEvent.click(within(futureCol as HTMLElement).getAllByRole("button")[0]);
+    const inspector = screen.getByRole("complementary");
+    expect(
+      within(inspector).getByRole("heading", { name: /December 22, 2026/ }),
+    ).toBeInTheDocument();
+    expect(within(inspector).getByText("Strike")).toBeInTheDocument();
+
+    // Switch Horizontal -> Agenda: still 0 extra fetches.
+    fireEvent.click(screen.getByRole("tab", { name: "Agenda" }));
+    expect(fetchSourceItems).toHaveBeenCalledTimes(1);
+  });
 });

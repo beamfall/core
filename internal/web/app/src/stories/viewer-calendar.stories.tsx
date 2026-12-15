@@ -187,6 +187,20 @@ export const AgendaView: Story = {
   ),
 };
 
+export const Horizontal: Story = {
+  render: () => (
+    <div data-register="viewer">
+      <AirCalendar
+        items={CALENDAR_ITEMS}
+        libraries={LIBRARIES}
+        defaultLibraryID=""
+        initialView="horizontal"
+        today={TODAY}
+      />
+    </div>
+  ),
+};
+
 export const ComingSoonFilter: Story = {
   render: () => (
     <div data-register="viewer">
