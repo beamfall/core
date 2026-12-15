@@ -52,6 +52,7 @@ import {
 } from "./hlsRecovery";
 import { listenerMuted } from "./listenerMute";
 import { mediaPosition, type PartPlayback, partAt, partTimeline } from "./partTimeline";
+import { type AudioPlayStart, checkPrematureAudioEnded } from "./prematureAudioEnded";
 import {
   acceptRebufferReport,
   createRebufferClock,
@@ -686,6 +687,7 @@ export function usePlayer(
   const multipartRef = useRef<PartPlayback | null>(null);
   const activeVideo = useCallback(() => partVideoRef.current ?? videoRef.current, []);
   const pausedAtRef = useRef<number | null>(null);
+  const audioPlayStartRef = useRef<AudioPlayStart | null>(null);
   const smartRewindRef = useRef(smartRewind);
   smartRewindRef.current = smartRewind;
   const hlsRef = useRef<Hls | null>(null);
@@ -1063,6 +1065,7 @@ export function usePlayer(
     const startAt = restartFrom ? restartFrom.at : startAtSeconds;
     lastPositionRef.current = retryFrom;
     presentedPositionRef.current = null;
+    audioPlayStartRef.current = null;
     const requestedAdjustment = adjustmentRef.current;
     songScaleRef.current = 1;
     // Listeners bound to the <video> for the whole load (not one engine).
@@ -2148,10 +2151,22 @@ export function usePlayer(
     // reports. The end position is forgotten, so the new play reports only a
     // presented frame: none while the seek back to the start is pending, the
     // start once `seeked` fires.
+    const recordAudioPlayStart = (force = false) => {
+      if (video.paused || !mediaID) return;
+      if (!force && audioPlayStartRef.current?.mediaID === mediaID) return;
+      const elemPos =
+        Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : 0;
+      audioPlayStartRef.current = {
+        mediaID,
+        startOffset: elemPos * songScaleRef.current,
+        startedAt: Date.now(),
+      };
+    };
     const onPlay = () => {
       if (video !== activeVideo()) return;
       const pausedAt = video.paused ? null : pausedAtRef.current;
       if (!video.paused) pausedAtRef.current = null;
+      recordAudioPlayStart(true);
       const play = playRef.current;
       if (play && play.queue === progressQueueRef.current && play.queue.ended) {
         if (multipartRef.current) {
@@ -2190,13 +2205,46 @@ export function usePlayer(
     const reportActiveProgress = () => {
       if (video === activeVideo()) reportProgress();
     };
+    const onSeeked = () => {
+      if (video !== activeVideo()) return;
+      const elemPos =
+        Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : 0;
+      audioPlayStartRef.current =
+        video.paused || !mediaID
+          ? null
+          : {
+              mediaID,
+              startOffset: elemPos * songScaleRef.current,
+              startedAt: Date.now(),
+            };
+      reportActiveProgress();
+    };
     const onPause = () => {
       if (video !== activeVideo()) return;
-      if (video.paused && !video.ended) pausedAtRef.current ??= Date.now();
+      if (video.paused && !video.ended) {
+        pausedAtRef.current ??= Date.now();
+        audioPlayStartRef.current = null;
+      }
       reportProgress("pause");
     };
     const onEnded = () => {
       if (video !== activeVideo() || multipartRef.current) return;
+      const currentState = stateRef.current;
+      if (
+        currentState.mediaID === mediaID &&
+        currentState.info?.mediaClass === "audio" &&
+        (currentState.stream?.kind === "direct-play" || currentState.decision === "direct-play")
+      ) {
+        const verdict = checkPrematureAudioEnded({
+          currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
+          elemDuration: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0,
+          infoDuration: currentState.info.timeline?.durationSeconds ?? 0,
+          songScale: songScaleRef.current,
+          playStart:
+            audioPlayStartRef.current?.mediaID === mediaID ? audioPlayStartRef.current : null,
+        });
+        if (verdict.premature) return;
+      }
       stopProgressReporting("end");
     };
     // The played clock starts and stops with every change in whether the
@@ -2204,6 +2252,11 @@ export function usePlayer(
     const syncPlayed = () => {
       const queue = progressQueueRef.current;
       if (queue && video === activeVideo()) syncPlayedClock(queue, video, mediaID);
+    };
+    const onPlaying = () => {
+      if (video !== activeVideo()) return;
+      recordAudioPlayStart(false);
+      syncPlayed();
     };
     const onSeeking = () => {
       if (video !== activeVideo()) return;
@@ -2217,10 +2270,10 @@ export function usePlayer(
     const listeners: Array<[string, () => void]> = [
       ["play", onPlay],
       ["pause", onPause],
-      ["seeked", reportActiveProgress],
+      ["seeked", onSeeked],
       ["ended", onEnded],
       ["timeupdate", onTimeUpdate],
-      ["playing", syncPlayed],
+      ["playing", onPlaying],
       ["waiting", syncPlayed],
       ["seeking", onSeeking],
       ["emptied", syncPlayed],
@@ -2245,6 +2298,7 @@ export function usePlayer(
   }, [
     activeVideo,
     loadedVideo,
+    mediaID,
     notePresentedPosition,
     reportProgress,
     restart,

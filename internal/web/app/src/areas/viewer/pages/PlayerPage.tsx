@@ -161,6 +161,7 @@ import {
   usePlayerLook,
 } from "../player/playerLook";
 import { applyPlayerVolume } from "../player/playerVolume";
+import { type AudioPlayStart, checkPrematureAudioEnded } from "../player/prematureAudioEnded";
 import { SkippedOverlay } from "../player/SkippedOverlay";
 import { StillWatchingPrompt } from "../player/StillWatchingPrompt";
 import { cancelFadeAdvance, fadeAdvance, finishFadeAdvance } from "../player/trackFade";
@@ -1607,8 +1608,10 @@ function FeaturePlayer({
     async (action: QueueAction, pick?: string) => {
       // The track ending on its own mid-fade is not a newer choice: Play now
       // still wins, so the end moves its skip on at once instead of picking.
-      if (action !== "ended") cancelFadeAdvance();
-      else if (finishFadeAdvance()) return;
+      if (action !== "ended") {
+        cancelFadeAdvance();
+        if (videoRef.current) handBack(videoRef.current);
+      } else if (finishFadeAdvance()) return;
       // Record arrival before awaiting pending edits so track-end never overrides
       // an explicit "Play queue" or Up Next pick queued behind an edit.
       if (
@@ -1800,24 +1803,30 @@ function FeaturePlayer({
   const retryMusicQueue = () =>
     retryAction ? void runQueueAction(retryAction, failedAction?.pick) : void refreshMusicQueue();
   const playUpNext = useCallback(
-    (item: UpNextItem) =>
-      serverQueueRun
-        ? void runQueueAction("pick", item.id)
-        : runCatalogAdvance(
-            "pick",
-            () => playItem(item.id, item.title, true, undefined, true),
-            item.id,
-          ),
-    [serverQueueRun, runQueueAction, runCatalogAdvance, playItem],
-  );
-  const pickQueueItem = useCallback(
-    (item: PlayQueueItem) =>
+    (item: UpNextItem) => {
+      if (videoRef.current) handBack(videoRef.current);
+      if (serverQueueRun) {
+        void runQueueAction("pick", item.id);
+        return;
+      }
       runCatalogAdvance(
         "pick",
         () => playItem(item.id, item.title, true, undefined, true),
         item.id,
-      ),
-    [runCatalogAdvance, playItem],
+      );
+    },
+    [serverQueueRun, runQueueAction, runCatalogAdvance, playItem, videoRef],
+  );
+  const pickQueueItem = useCallback(
+    (item: PlayQueueItem) => {
+      if (videoRef.current) handBack(videoRef.current);
+      runCatalogAdvance(
+        "pick",
+        () => playItem(item.id, item.title, true, undefined, true),
+        item.id,
+      );
+    },
+    [runCatalogAdvance, playItem, videoRef],
   );
   const isAllowedSkipped =
     !!mediaId && (navState.allowSkipped === true || allowedSkippedRef.current === mediaId);
@@ -1880,6 +1889,7 @@ function FeaturePlayer({
             ? convertedProfileRef.current.profileID
             : profileID;
         if (neighbours.next && effectiveProfile) {
+          if (videoRef.current) handBack(videoRef.current);
           playItem(neighbours.next.id, "", true, effectiveProfile);
         }
         return;
@@ -1892,6 +1902,7 @@ function FeaturePlayer({
         reorder && playModes.repeat === "all",
       );
       if (neighbours.next) {
+        if (videoRef.current) handBack(videoRef.current);
         playItem(neighbours.next.id, neighbours.next.title);
       }
     },
@@ -2229,10 +2240,32 @@ function FeaturePlayer({
         !skippedIDs.has(mediaId || "") &&
         (catalogNeighbours.selfOnly || (catalogQueue !== undefined && catalogQueue.length <= 1))));
   const advancedForRef = useRef<string | null>(null);
+  const playStartRef = useRef<AudioPlayStart | null>(null);
+  const lastValidAudioTimeRef = useRef<{ mediaID: string; currentTime: number }>({
+    mediaID: "",
+    currentTime: 0,
+  });
+  const prematureRecoveryRef = useRef<string | null>(null);
+  const infoDurationRef = useRef(0);
+  infoDurationRef.current =
+    state.mediaID === mediaId ? (state.info?.timeline?.durationSeconds ?? 0) : 0;
+  const handedBackStartIDRef = useRef(dockedStartID);
+  useLayoutEffect(() => {
+    if (handedBackStartIDRef.current !== dockedStartID) {
+      handedBackStartIDRef.current = dockedStartID;
+      if (!serverQueueRun && dockedStartID && videoRef.current) {
+        handBack(videoRef.current);
+      }
+    }
+  }, [serverQueueRun, dockedStartID, videoRef]);
   useLayoutEffect(() => {
     advancedForRef.current = null;
+    playStartRef.current = null;
+    prematureRecoveryRef.current = null;
+    lastValidAudioTimeRef.current = { mediaID: mediaId || "", currentTime: 0 };
     const video = videoRef.current;
     if (!video) return;
+    const id = mediaId || "";
     const clearAdvance = () => {
       if (
         !video.ended &&
@@ -2243,13 +2276,77 @@ function FeaturePlayer({
         advancedForRef.current = null;
       }
     };
-    video.addEventListener("play", clearAdvance);
-    video.addEventListener("seeked", clearAdvance);
-    return () => {
-      video.removeEventListener("play", clearAdvance);
-      video.removeEventListener("seeked", clearAdvance);
+    const recordPlayStart = (force = false) => {
+      if (video.paused || !id) return;
+      if (!force && playStartRef.current?.mediaID === id) return;
+      const elemPos =
+        Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : 0;
+      playStartRef.current = {
+        mediaID: id,
+        startOffset: elemPos * songScale,
+        startedAt: Date.now(),
+      };
     };
-  }, [mediaId, videoNode, videoRef]);
+    const onPlay = () => {
+      clearAdvance();
+      recordPlayStart(true);
+    };
+    const onPlaying = () => {
+      recordPlayStart(false);
+    };
+    const onPause = () => {
+      if (!video.ended) playStartRef.current = null;
+    };
+    const onSeeked = () => {
+      clearAdvance();
+      const elemPos =
+        Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : 0;
+      lastValidAudioTimeRef.current = { mediaID: id, currentTime: elemPos };
+      if (video.paused) {
+        playStartRef.current = null;
+      } else if (id) {
+        playStartRef.current = {
+          mediaID: id,
+          startOffset: elemPos * songScale,
+          startedAt: Date.now(),
+        };
+      }
+    };
+    const onTimeUpdate = () => {
+      if (
+        video.ended ||
+        video.seeking ||
+        !Number.isFinite(video.currentTime) ||
+        video.currentTime < 0
+      ) {
+        return;
+      }
+      const start = playStartRef.current;
+      const knownDuration = infoDurationRef.current;
+      if (
+        start?.mediaID === id &&
+        knownDuration > 10 &&
+        start.startOffset < knownDuration - 10 &&
+        Date.now() - start.startedAt < 1500 &&
+        video.currentTime * songScale >= knownDuration - 10
+      ) {
+        return;
+      }
+      lastValidAudioTimeRef.current = { mediaID: id, currentTime: video.currentTime };
+    };
+    video.addEventListener("play", onPlay);
+    video.addEventListener("playing", onPlaying);
+    video.addEventListener("pause", onPause);
+    video.addEventListener("seeked", onSeeked);
+    video.addEventListener("timeupdate", onTimeUpdate);
+    return () => {
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("pause", onPause);
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("timeupdate", onTimeUpdate);
+    };
+  }, [mediaId, dockedStartID, videoNode, videoRef, songScale]);
   useLayoutEffect(() => {
     const video = videoRef.current;
     if (!isAudio || !playing || state.mediaID !== mediaId || !video || partyLeads) return;
@@ -2268,22 +2365,50 @@ function FeaturePlayer({
       // A Play now still fading out owns the advance: the end moves its skip
       // on at once, to the item the listener picked (CORE-3348).
       if (finishFadeAdvance()) return;
-      if (source === "video") {
+      if (source === "video" && !multipart) {
         const infoDuration = state.info?.timeline?.durationSeconds ?? 0;
         const elemDuration =
           Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-        const effectiveDuration = elemDuration > 0 ? elemDuration : infoDuration;
-        const cutoff =
-          containerSkips.last > 0 && effectiveDuration > containerSkips.last
-            ? effectiveDuration - containerSkips.last
-            : effectiveDuration;
-        if (!multipart && effectiveDuration > 5 && video.currentTime * songScale < cutoff - 2.5) {
+        const verdict = checkPrematureAudioEnded({
+          currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
+          elemDuration,
+          infoDuration,
+          songScale,
+          skipLastSeconds: containerSkips.last,
+          playStart: playStartRef.current?.mediaID === mediaId ? playStartRef.current : null,
+        });
+        if (verdict.premature) {
           console.warn("[beamfall:player] ignored premature audio ended", {
             mediaId,
             currentTime: video.currentTime,
-            effectiveDuration,
+            effectiveDuration: verdict.effectiveDuration,
             elemDuration,
+            reason: verdict.reason,
           });
+          if (prematureRecoveryRef.current !== mediaId) {
+            prematureRecoveryRef.current = mediaId || null;
+            const lastValid =
+              lastValidAudioTimeRef.current.mediaID === mediaId
+                ? lastValidAudioTimeRef.current.currentTime
+                : 0;
+            const recoveryTime =
+              Number.isFinite(lastValid) &&
+              lastValid >= 0 &&
+              lastValid * songScale < verdict.cutoff - 2.5
+                ? lastValid
+                : 0;
+            if (
+              Math.abs(
+                (Number.isFinite(video.currentTime) ? video.currentTime : 0) - recoveryTime,
+              ) > 0.05
+            ) {
+              video.currentTime = recoveryTime;
+            }
+            const resumed = video.play?.();
+            if (resumed && typeof resumed.catch === "function") {
+              void resumed.catch(() => {});
+            }
+          }
           return;
         }
       }

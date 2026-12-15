@@ -818,8 +818,20 @@ export function useGaplessAudio({
     const onEnded = () => {
       const bridge = bridges.get(video);
       if (!bridge) return;
-      if (bridge.segments.length === 0) handBack(video);
-      else shadow(video);
+      if (bridge.segments.length === 0) {
+        handBack(video);
+        return;
+      }
+      const current = segmentFor(bridge, mediaIDRef.current);
+      if (
+        !current &&
+        Number.isFinite(video.duration) &&
+        video.duration > 5 &&
+        video.currentTime < video.duration - 2.5
+      ) {
+        return;
+      }
+      shadow(video);
     };
     const onGesture = () => {
       const bridge = bridges.get(video);
