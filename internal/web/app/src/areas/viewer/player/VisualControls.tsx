@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
+import { memo } from "react";
 import { useT } from "@/lib/i18n";
 import {
   canVisualize,
@@ -14,7 +15,7 @@ import { visualById } from "./visualizer/visuals";
  * names the visual on screen, and next visual. Stepping pins a visual, the same choice the
  * settings sheet makes; V and Shift+V do the same from the keyboard.
  */
-export function VisualControls() {
+export const VisualControls = memo(function VisualControls() {
   const t = useT();
   const choice = useVisualChoice();
   const shown = useShownVisual();
@@ -56,4 +57,4 @@ export function VisualControls() {
       </button>
     </div>
   );
-}
+});

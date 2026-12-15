@@ -14,12 +14,15 @@ export function useChromeAutoHide({
   stageRef,
   videoRef,
   menuOpen,
+  alwaysVisible = false,
   mounted = true,
 }: {
   stageRef: React.RefObject<HTMLElement | null>;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** True while any track menu / overlay is open — suppresses hiding. */
   menuOpen: boolean;
+  /** True when chromeBehavior is "always-visible" — suppresses idle auto-hide. */
+  alwaysVisible?: boolean;
   /**
    * Whether the stage and video are rendered. A playback error swaps the stage
    * for a message and a retry mounts new nodes: the listeners rebind on change.
@@ -28,8 +31,9 @@ export function useChromeAutoHide({
 }): { chromeHidden: boolean; reveal: () => void } {
   const [chromeHidden, setChromeHidden] = useState(false);
   const timerRef = useRef<number | null>(null);
-  const menuOpenRef = useRef(menuOpen);
-  menuOpenRef.current = menuOpen;
+  const suppressed = menuOpen || alwaysVisible;
+  const suppressedRef = useRef(suppressed);
+  suppressedRef.current = suppressed;
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -42,31 +46,31 @@ export function useChromeAutoHide({
     setChromeHidden(false);
     clearTimer();
     const video = videoRef.current;
-    // Only schedule a hide while actively playing; a paused player keeps chrome.
+    // Only schedule a hide while actively playing; a paused or pinned player keeps chrome.
     const playing = Boolean(video && (!video.paused || isAnyGaplessPlaying(video)));
-    if (playing) {
+    if (playing && !suppressedRef.current) {
       timerRef.current = window.setTimeout(() => {
         const currentVideo = videoRef.current;
         const stillPlaying = Boolean(
           currentVideo && (!currentVideo.paused || isAnyGaplessPlaying(currentVideo)),
         );
-        if (!menuOpenRef.current && stillPlaying) {
+        if (!suppressedRef.current && stillPlaying) {
           setChromeHidden(true);
         }
       }, IDLE_MS);
     }
   }, [clearTimer, videoRef]);
 
-  // While a menu is open the chrome must stay up; reschedule the idle timer when
-  // it closes so the controls fade again after the user is done.
+  // While a menu is open or chrome is pinned visible, keep chrome up;
+  // reschedule the idle timer when suppression clears.
   useEffect(() => {
-    if (menuOpen) {
+    if (suppressed) {
       setChromeHidden(false);
       clearTimer();
     } else {
       reveal();
     }
-  }, [menuOpen, reveal, clearTimer]);
+  }, [suppressed, reveal, clearTimer]);
 
   // Reveal on stage interaction; reveal (and keep up) whenever playback pauses.
   // The key listener binds on window, where PlayerTransport binds its shortcut
@@ -120,13 +124,15 @@ export function idleChromeClass({
   chromeHidden,
   audioStage,
   ambient,
+  alwaysVisible = false,
 }: {
   playing: boolean;
   chromeHidden: boolean;
   audioStage: boolean;
   ambient: boolean;
+  alwaysVisible?: boolean;
 }): string {
-  if (!playing || !chromeHidden) return "";
+  if (alwaysVisible || !playing || !chromeHidden) return "";
   if (!audioStage) return " is-chrome-hidden";
   return ambient ? "" : " is-chrome-dim";
 }

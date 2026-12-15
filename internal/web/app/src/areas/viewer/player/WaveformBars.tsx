@@ -1,4 +1,4 @@
-import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePrefersReducedMotion } from "./trackChangeMotion";
 
 /** Horizontal pixels per bar (bar plus gap) at the measured track width. */
@@ -108,7 +108,7 @@ function barsPath(bars: readonly number[], playheadBar: number | null): string {
  * the morph costs no React render per frame; a width change or reduced motion
  * swaps at once.
  */
-export function WaveformBars({
+export const WaveformBars = memo(function WaveformBars({
   points,
   progressPercent,
   playing = false,
@@ -237,4 +237,4 @@ export function WaveformBars({
       )}
     </span>
   );
-}
+});

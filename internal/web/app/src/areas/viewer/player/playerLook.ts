@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { setClientPref } from "@/lib/graphql";
 import type { ClientPref, MediaCredit } from "@/lib/graphql/types";
+import type { PlayerSpec } from "../lib/playerSpec";
 
 export const PLAYER_LIBRARY_TYPES = [
   "music",
@@ -526,6 +527,111 @@ export function playerLookCapabilitiesFor(
       }
       return playerLookCapabilitiesFor("movies", false);
   }
+}
+
+export interface ResolvePlayerLookCapabilitiesOptions {
+  libraryType?: string | null;
+  hasAudioStage?: boolean;
+  playerSpec?: PlayerSpec | null;
+  hasLyrics?: boolean;
+  hasQueue?: boolean;
+}
+
+/**
+ * Intersects the library-type baseline capabilities with live server/plugin
+ * PlayerSpec availability and item-level features (lyrics, queue).
+ */
+export function resolvePlayerLookCapabilities({
+  libraryType,
+  hasAudioStage = false,
+  playerSpec,
+  hasLyrics,
+  hasQueue,
+}: ResolvePlayerLookCapabilitiesOptions): PlayerLookCapabilities {
+  const base = playerLookCapabilitiesFor(libraryType, hasAudioStage);
+  const controls = playerSpec
+    ? new Set([...playerSpec.transport.primary, ...playerSpec.transport.secondary])
+    : null;
+  const tabs = playerSpec ? new Set(playerSpec.sheet.tabs.map((entry) => entry.tab)) : null;
+
+  const specAllowsAudioStage = !playerSpec || playerSpec.stage !== "video";
+  const specAllowsVisualizer = !controls || controls.has("visualizer");
+  const specAllowsLyrics = !controls || !tabs || controls.has("lyrics") || tabs.has("lyrics");
+  const specAllowsQueue =
+    !playerSpec ||
+    (playerSpec.queue?.upNext !== "none" &&
+      (Boolean(controls?.has("up-next")) ||
+        Boolean(controls?.has("previous-item")) ||
+        Boolean(controls?.has("next-item")) ||
+        Boolean(tabs?.has("queue")) ||
+        Boolean(tabs?.has("items"))));
+  const specAllowsSkip =
+    !playerSpec ||
+    !controls ||
+    controls.has("skip-back") ||
+    controls.has("skip-forward") ||
+    (playerSpec.stage === "audio" && !controls.has("live-edge"));
+  const specAllowsShuttle =
+    !playerSpec ||
+    !controls ||
+    !tabs ||
+    controls.has("previous-item") ||
+    controls.has("next-item") ||
+    controls.has("previous-chapter") ||
+    controls.has("next-chapter") ||
+    tabs.has("chapters") ||
+    tabs.has("items") ||
+    tabs.has("queue");
+  const specAllowsSleepTimer =
+    !playerSpec ||
+    (playerSpec.playbackOptions?.["sleep-timer"]?.offered !== false &&
+      (Boolean(controls?.has("sleep-timer")) ||
+        Boolean(tabs?.has("playback")) ||
+        playerSpec.playbackOptions?.["sleep-timer"]?.offered === true));
+  const specAllowsPlaylist =
+    !playerSpec ||
+    (playerSpec.queue?.upNext !== "none" &&
+      (Boolean(controls?.has("up-next")) ||
+        Boolean(tabs?.has("queue")) ||
+        Boolean(tabs?.has("items"))));
+  const specAllowsFloatingUpNext =
+    !playerSpec ||
+    ((playerSpec.queue?.upNext !== "none" ||
+      (playerSpec.queue?.postPlay !== undefined && playerSpec.queue.postPlay !== "none")) &&
+      (Boolean(controls?.has("up-next")) ||
+        Boolean(controls?.has("next-item")) ||
+        Boolean(tabs?.has("queue")) ||
+        Boolean(tabs?.has("items")) ||
+        (playerSpec.queue?.postPlay !== undefined && playerSpec.queue.postPlay !== "none")));
+
+  const queueAvailable = hasQueue !== false;
+
+  return {
+    ...base,
+    supportsStageLayout: base.supportsStageLayout && specAllowsAudioStage,
+    supportsArtwork: base.supportsArtwork && specAllowsAudioStage,
+    supportsQueueProgress:
+      base.supportsQueueProgress && specAllowsAudioStage && specAllowsQueue && queueAvailable,
+    supportsArtist: base.supportsArtist && specAllowsAudioStage,
+    supportsAlbum: base.supportsAlbum && specAllowsAudioStage,
+    supportsQualityBadge: base.supportsQualityBadge && specAllowsAudioStage,
+    supportsUpNextGlance:
+      base.supportsUpNextGlance &&
+      specAllowsAudioStage &&
+      specAllowsFloatingUpNext &&
+      queueAvailable,
+    supportsWaveform: base.supportsWaveform && specAllowsAudioStage,
+    supportsVisualizer: base.supportsVisualizer && specAllowsAudioStage && specAllowsVisualizer,
+    supportsSkipButtons: base.supportsSkipButtons && specAllowsSkip,
+    supportsQueueControls:
+      base.supportsQueueControls && specAllowsAudioStage && specAllowsQueue && queueAvailable,
+    supportsShuttleControls: base.supportsShuttleControls && specAllowsShuttle,
+    supportsSleepTimer: base.supportsSleepTimer && specAllowsSleepTimer,
+    supportsLyricsButton:
+      base.supportsLyricsButton && specAllowsAudioStage && specAllowsLyrics && hasLyrics !== false,
+    supportsPlaylistButton: base.supportsPlaylistButton && specAllowsPlaylist && queueAvailable,
+    supportsFloatingUpNext: base.supportsFloatingUpNext && specAllowsFloatingUpNext,
+  };
 }
 
 export function clampPlayerLook(

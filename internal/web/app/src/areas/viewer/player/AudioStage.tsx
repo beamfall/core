@@ -1,6 +1,7 @@
 import { Music } from "lucide-react";
 import {
   type CSSProperties,
+  memo,
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -35,7 +36,7 @@ import { useVisualChoice } from "./visualizer/visualChoice";
 // Now Playing (CORE-1637): inside a router the title links to the item's page
 // and each credit to its Entity page; `children` (Up Next, the quality badge)
 // sit under the words.
-export function AudioStage({
+export const AudioStage = memo(function AudioStage({
   title,
   artworkURL,
   credits,
@@ -306,7 +307,7 @@ export function AudioStage({
       </div>
     </div>
   );
-}
+});
 
 function renderOrderedMetaSlots({
   fieldOrder,

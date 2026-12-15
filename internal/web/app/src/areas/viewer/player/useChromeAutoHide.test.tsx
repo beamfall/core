@@ -281,6 +281,39 @@ describe("music stage idle dim (CORE-3351)", () => {
         ambient: false,
       }),
     ).toBe("");
+    expect(
+      idleChromeClass({
+        playing: true,
+        chromeHidden: true,
+        audioStage: true,
+        ambient: false,
+        alwaysVisible: true,
+      }),
+    ).toBe("");
+  });
+
+  it("suppresses idle auto-hide when alwaysVisible is true", () => {
+    function AlwaysVisibleHarness() {
+      const stageRef = useRef<HTMLDivElement>(null);
+      const videoRef = useRef<HTMLVideoElement>(null);
+      const { chromeHidden } = useChromeAutoHide({
+        stageRef,
+        videoRef,
+        menuOpen: false,
+        alwaysVisible: true,
+      });
+      return (
+        <div ref={stageRef} data-testid="stage" data-hidden={String(chromeHidden)}>
+          <video ref={videoRef} />
+        </div>
+      );
+    }
+    const { container, getByTestId } = render(<AlwaysVisibleHarness />);
+    startPlaying(container);
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(getByTestId("stage").dataset.hidden).toBe("false");
   });
 
   it("dims to translucent, stays up under the pointer, focus or an open menu, and skips the fade for reduced motion", () => {

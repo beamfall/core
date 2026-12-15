@@ -2,6 +2,7 @@ import { Check, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/lib/i18n";
+import type { PlayerSpec } from "../lib/playerSpec";
 import {
   clampPlayerLook,
   PLAYER_LOOK_ACCENTS,
@@ -36,7 +37,7 @@ import {
   type PlayerLookTitleScale,
   type PlayerLookTransportAlign,
   type PlayerLookVerticalAlign,
-  playerLookCapabilitiesFor,
+  resolvePlayerLookCapabilities,
 } from "./playerLook";
 
 type StringKey = Parameters<ReturnType<typeof useT>>[0];
@@ -287,6 +288,9 @@ export interface PlayerCustomizerPanelProps {
   hasAudioStage: boolean;
   look: PlayerLookConfig;
   capabilities?: PlayerLookCapabilities;
+  playerSpec?: PlayerSpec | null;
+  hasLyrics?: boolean;
+  hasQueue?: boolean;
   isCustomized: boolean;
   onUpdate: (patch: PlayerLookPatch) => void;
   onApplyPreset: (preset: PlayerLookPresetId) => void;
@@ -300,6 +304,9 @@ export function PlayerCustomizerPanel({
   hasAudioStage,
   look,
   capabilities: capabilitiesProp,
+  playerSpec,
+  hasLyrics,
+  hasQueue,
   isCustomized,
   onUpdate,
   onApplyPreset,
@@ -311,8 +318,16 @@ export function PlayerCustomizerPanel({
   const [activeTab, setActiveTab] = useState<CustomizerTab>("presets");
 
   const capabilities = useMemo(
-    () => capabilitiesProp ?? playerLookCapabilitiesFor(libraryType, hasAudioStage),
-    [capabilitiesProp, libraryType, hasAudioStage],
+    () =>
+      capabilitiesProp ??
+      resolvePlayerLookCapabilities({
+        libraryType,
+        hasAudioStage,
+        playerSpec,
+        hasLyrics,
+        hasQueue,
+      }),
+    [capabilitiesProp, libraryType, hasAudioStage, playerSpec, hasLyrics, hasQueue],
   );
   const effectiveLook = useMemo(() => clampPlayerLook(look, capabilities), [look, capabilities]);
 

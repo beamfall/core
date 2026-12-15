@@ -1,12 +1,12 @@
 import { Ban, Pin, PinOff, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import type { PlayQueueItem } from "../lib/watchQueue";
 
 // The audio Playlist drawer (CORE-3216): a fixed-order tracklist along the
 // stage's right edge with a gliding highlight pill for the current track and
 // optional pinning. A row plays that item; queue edits happen elsewhere.
-export function UpNextDrawer({
+export const UpNextDrawer = memo(function UpNextDrawer({
   items,
   upcoming: playOrder,
   currentID,
@@ -210,4 +210,4 @@ export function UpNextDrawer({
       </div>
     </aside>
   );
-}
+});

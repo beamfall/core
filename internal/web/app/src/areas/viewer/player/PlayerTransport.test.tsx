@@ -1439,6 +1439,39 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
     expect(screen.getByRole("button", { name: "Forward 10s" })).toBeInTheDocument();
   });
 
+  it("keeps Tab moving between primary transport buttons and opens skip interval options via ArrowUp", async () => {
+    const user = userEvent.setup();
+    render(<Harness extra={{ profileID: "profile-tab" }} />);
+
+    const play = screen.getByRole("button", { name: "Play" });
+    const back = screen.getByRole("button", { name: "Back 10s" });
+    const forward = screen.getByRole("button", { name: "Forward 10s" });
+
+    play.focus();
+    expect(play).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(back).toHaveFocus();
+
+    // Tabbing back forward must return straight to Play, not enter the pill options.
+    await user.tab();
+    expect(play).toHaveFocus();
+
+    await user.tab();
+    expect(forward).toHaveFocus();
+
+    // ArrowUp enters the interval pill and Enter applies the choice and returns focus.
+    await user.keyboard("{ArrowUp}");
+    const forwardPill = forward
+      .closest(".bf-skip-wrap")
+      ?.querySelector(".bf-skip-pill") as HTMLElement;
+    expect(within(forwardPill).getByRole("button", { name: "10s" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(within(forwardPill).getByRole("button", { name: "15s" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Forward 15s" })).toHaveFocus();
+  });
+
   it("wires Previous and Next transport buttons to chapter navigation for standalone movies with chapters", () => {
     const markers = [
       { title: "Opening", startSeconds: 0, endSeconds: 300, segmentKind: "" },
@@ -1886,5 +1919,42 @@ describe("PlayerTransport gapless Web Audio playback", () => {
     expect(stage.querySelector('.bf-scrub-row input[type="range"]')).toHaveAttribute("max", "200");
     expect(stage.querySelector(".bf-time.is-start")).toHaveTextContent("3:05");
     expect(stage.querySelector(".bf-time.is-end")).toHaveTextContent("-0:15");
+  });
+
+  it("routes digit percentage and chapter shortcuts through seekGapless during gapless playback", () => {
+    vi.mocked(isGaplessPlaying).mockImplementation((_video, id) => id === "m2");
+    vi.mocked(heardTime).mockImplementation(() => 40);
+    vi.mocked(heardDuration).mockImplementation(() => 200);
+    vi.mocked(seekGapless).mockImplementation(() => true);
+
+    const { video } = renderHarnessVideo({
+      currentTime: 0,
+      duration: 180,
+      mediaID: "m2",
+      playerState: {
+        ...state,
+        mediaID: "m2",
+        markers: [
+          { title: "Opening", startSeconds: 0, segmentKind: "chapter" },
+          { title: "Chorus", startSeconds: 90, segmentKind: "chapter" },
+        ],
+        info: {
+          ...audioInfo,
+          timeline: { durationSeconds: 180 },
+        },
+      },
+      extra: { audioStage: true },
+    });
+
+    vi.mocked(seekGapless).mockClear();
+    fireEvent(window, new KeyboardEvent("keydown", { key: "5", bubbles: true, cancelable: true }));
+    expect(seekGapless).toHaveBeenCalledWith(video, "m2", 100);
+    expect(video.currentTime).toBe(0);
+
+    fireEvent(
+      window,
+      new KeyboardEvent("keydown", { key: "PageDown", bubbles: true, cancelable: true }),
+    );
+    expect(seekGapless).toHaveBeenCalledWith(video, "m2", 90);
   });
 });

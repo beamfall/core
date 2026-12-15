@@ -15,6 +15,7 @@ import { setClientPref } from "@/lib/graphql";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { STRINGS } from "@/strings";
+import { compiledPreset } from "../lib/playerSpec";
 import { AudioStage } from "./AudioStage";
 import { NowPlayingDetails } from "./NowPlayingDetails";
 import { PlayerCustomizerPanel } from "./PlayerCustomizerPanel";
@@ -28,6 +29,7 @@ import {
   playerLookPrefKey,
   playerLookStorageKey,
   resolvePlayerLibraryType,
+  resolvePlayerLookCapabilities,
   usePlayerLook,
 } from "./playerLook";
 import { resetTrackChangeMotionForTest, setTrackChangeMotion } from "./trackChangeMotion";
@@ -285,6 +287,46 @@ describe("per-plugin PlayerLookCapabilities & clampPlayerLook", () => {
     expect(clamped.showPiPButton).toBe(true);
     expect(clamped.scrubberStyle).toBe("bar");
   });
+
+  it("intersects library capabilities with live PlayerSpec, hasLyrics, and hasQueue", () => {
+    const baseSpec = compiledPreset("audio-track");
+    const restrictedSpec = {
+      ...baseSpec,
+      transport: {
+        primary: ["previous-item", "play-pause", "next-item"],
+        secondary: ["up-next", "more"],
+      },
+      sheet: {
+        tabs: [{ tab: "info" }, { tab: "queue" }],
+      },
+      playbackOptions: {
+        ...baseSpec.playbackOptions,
+        "sleep-timer": { offered: false },
+      },
+    };
+    const caps = resolvePlayerLookCapabilities({
+      libraryType: "music",
+      hasAudioStage: true,
+      playerSpec: restrictedSpec,
+    });
+    expect(caps.supportsVisualizer).toBe(false);
+    expect(caps.supportsLyricsButton).toBe(false);
+    expect(caps.supportsSleepTimer).toBe(false);
+    expect(caps.supportsPlaylistButton).toBe(true);
+
+    const noQueueOrLyrics = resolvePlayerLookCapabilities({
+      libraryType: "music",
+      hasAudioStage: true,
+      playerSpec: baseSpec,
+      hasLyrics: false,
+      hasQueue: false,
+    });
+    expect(noQueueOrLyrics.supportsLyricsButton).toBe(false);
+    expect(noQueueOrLyrics.supportsQueueProgress).toBe(false);
+    expect(noQueueOrLyrics.supportsUpNextGlance).toBe(false);
+    expect(noQueueOrLyrics.supportsQueueControls).toBe(false);
+    expect(noQueueOrLyrics.supportsPlaylistButton).toBe(false);
+  });
 });
 
 describe("PlayerCustomizerPanel UI & capability filtering", () => {
@@ -373,6 +415,28 @@ describe("PlayerCustomizerPanel UI & capability filtering", () => {
       },
     });
     expect(screen.queryByRole("tab", { name: "Elements" })).toBeNull();
+  });
+
+  it("hides plugin-unsupported controls in PlayerCustomizerPanel via playerSpec", () => {
+    const baseSpec = compiledPreset("audio-track");
+    const noVisualizerOrLyricsSpec = {
+      ...baseSpec,
+      transport: {
+        primary: ["previous-item", "play-pause", "next-item"],
+        secondary: ["up-next"],
+      },
+      sheet: { tabs: [{ tab: "info" }, { tab: "queue" }] },
+    };
+    renderPanel({
+      libraryType: "music",
+      hasAudioStage: true,
+      playerSpec: noVisualizerOrLyricsSpec,
+      hasLyrics: false,
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Elements" }));
+    expect(screen.queryByRole("switch", { name: "Visualizer strip" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Lyrics button" })).toBeNull();
+    expect(screen.getByRole("switch", { name: "Playlist / queue button" })).toBeInTheDocument();
   });
 });
 

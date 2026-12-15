@@ -46,6 +46,17 @@ export interface PlayerSpec {
   inputs: PlayerSpecInputs;
   sheet: { tabs: PlayerSpecTab[] };
   more: string[];
+  playbackOptions?: {
+    speed?: { offered?: boolean };
+    "sleep-timer"?: { offered?: boolean };
+    "trim-silence"?: { offered?: boolean };
+    "key-tempo"?: { offered?: boolean };
+  };
+  queue?: {
+    upNext?: string;
+    autoplayNext?: boolean;
+    postPlay?: string;
+  };
 }
 
 /** What the client knows about the item and itself when it renders (render.go ClientFacts). */
@@ -207,6 +218,28 @@ export function normalizePlayerSpec(raw: unknown, preset: PlayerSpec): PlayerSpe
         return known(tab.when, WHENS) ? [{ tab: tab.tab, when: tab.when }] : [];
       })
     : preset.sheet.tabs;
+  const wireOptions = record(wire.playbackOptions);
+  const presetOptions = preset.playbackOptions;
+  const optionOffered = (key: "speed" | "sleep-timer" | "trim-silence" | "key-tempo") => {
+    const rawOpt = record(wireOptions[key]);
+    if (typeof rawOpt.offered === "boolean") return { offered: rawOpt.offered };
+    const fallback = presetOptions?.[key];
+    return typeof fallback?.offered === "boolean" ? { offered: fallback.offered } : undefined;
+  };
+  const wireQueue = record(wire.queue);
+  const presetQueue = preset.queue;
+  const upNext =
+    typeof wireQueue.upNext === "string" && wireQueue.upNext
+      ? wireQueue.upNext
+      : presetQueue?.upNext;
+  const autoplayNext =
+    typeof wireQueue.autoplayNext === "boolean"
+      ? wireQueue.autoplayNext
+      : presetQueue?.autoplayNext;
+  const postPlay =
+    typeof wireQueue.postPlay === "string" && wireQueue.postPlay
+      ? wireQueue.postPlay
+      : presetQueue?.postPlay;
   return {
     ...(typeof wire.schemaVersion === "number" && { schemaVersion: wire.schemaVersion }),
     ref: {
@@ -233,6 +266,29 @@ export function normalizePlayerSpec(raw: unknown, preset: PlayerSpec): PlayerSpe
     },
     sheet: { tabs },
     more: list(wire.more, preset.more, isMoreEntry),
+    ...(presetOptions || wire.playbackOptions
+      ? {
+          playbackOptions: {
+            ...(optionOffered("speed") ? { speed: optionOffered("speed") } : {}),
+            ...(optionOffered("sleep-timer")
+              ? { "sleep-timer": optionOffered("sleep-timer") }
+              : {}),
+            ...(optionOffered("trim-silence")
+              ? { "trim-silence": optionOffered("trim-silence") }
+              : {}),
+            ...(optionOffered("key-tempo") ? { "key-tempo": optionOffered("key-tempo") } : {}),
+          },
+        }
+      : {}),
+    ...(upNext !== undefined || autoplayNext !== undefined || postPlay !== undefined
+      ? {
+          queue: {
+            ...(upNext !== undefined ? { upNext } : {}),
+            ...(autoplayNext !== undefined ? { autoplayNext } : {}),
+            ...(postPlay !== undefined ? { postPlay } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -460,5 +516,7 @@ function clone(spec: PlayerSpec): PlayerSpec {
     inputs: { ...spec.inputs },
     sheet: { tabs: spec.sheet.tabs.map((t) => ({ ...t })) },
     more: [...spec.more],
+    ...(spec.playbackOptions && { playbackOptions: { ...spec.playbackOptions } }),
+    ...(spec.queue && { queue: { ...spec.queue } }),
   };
 }

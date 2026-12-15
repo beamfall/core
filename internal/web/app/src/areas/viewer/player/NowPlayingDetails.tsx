@@ -1,5 +1,5 @@
 import { Play } from "lucide-react";
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, memo, useEffect, useState } from "react";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import type { AudioQuality } from "../lib/playback";
 import { audioQualityLabel } from "./nowPlaying";
@@ -18,7 +18,7 @@ export interface UpNextItem {
 export const UP_NEXT_GLANCE = 3;
 const PROMOTE_RESET_MS = 320;
 
-export function NowPlayingDetails({
+export const NowPlayingDetails = memo(function NowPlayingDetails({
   quality,
   upNext,
   look = PLAYER_LOOK_PRESETS.studio,
@@ -106,4 +106,4 @@ export function NowPlayingDetails({
       )}
     </>
   );
-}
+});

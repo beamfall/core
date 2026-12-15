@@ -156,8 +156,8 @@ import { PrePlayStage } from "../player/PrePlayStage";
 import {
   clampPlayerLook,
   playerLookAttributes,
-  playerLookCapabilitiesFor,
   resolvePlayerLibraryType,
+  resolvePlayerLookCapabilities,
   usePlayerLook,
 } from "../player/playerLook";
 import { applyPlayerVolume } from "../player/playerVolume";
@@ -171,7 +171,16 @@ import { type PartySeekAutoSkip, useAutoSkip } from "../player/useAutoSkip";
 import { useCaptionLoad } from "../player/useCaptionLoad";
 import { idleChromeClass, useChromeAutoHide } from "../player/useChromeAutoHide";
 import { useChromeReserve } from "../player/useChromeReserve";
-import { handBack, rejoinSkip, skipJoin, useGaplessAudio } from "../player/useGaplessAudio";
+import {
+  handBack,
+  heardTime,
+  isGaplessPlaying,
+  pauseGapless,
+  rejoinSkip,
+  seekGapless,
+  skipJoin,
+  useGaplessAudio,
+} from "../player/useGaplessAudio";
 import {
   useContainerSkips,
   useLongPauseSkip,
@@ -982,9 +991,29 @@ function FeaturePlayer({
     resetLook,
     isCustomized: lookCustomized,
   } = usePlayerLook(libraryType, clientPrefs, persistLookPref);
+  // ADR-0246: the item's resolved Player Spec sets the default skip pair and
+  // what the arrows do; until this item's playback-info arrives, the
+  // stream-shape preset. The viewer's own skip choices still win.
+  const wirePlayerSpec = infoIsCurrent ? state.info?.playerSpec : undefined;
+  const playerSpec = useMemo(
+    () => playerSpecFor(wirePlayerSpec, !(isAudio || showAudioStage)),
+    [wirePlayerSpec, isAudio, showAudioStage],
+  );
+  const hasQueue = Boolean(
+    serverQueueRun ||
+      (queue && queue.length > 1) ||
+      (isAudio && profileID && !playsAlone) ||
+      (infoIsCurrent && state.info?.next),
+  );
   const lookCapabilities = useMemo(
-    () => playerLookCapabilitiesFor(libraryType, showAudioStage),
-    [libraryType, showAudioStage],
+    () =>
+      resolvePlayerLookCapabilities({
+        libraryType,
+        hasAudioStage: showAudioStage,
+        playerSpec,
+        hasQueue,
+      }),
+    [libraryType, showAudioStage, playerSpec, hasQueue],
   );
   const look = useMemo(
     () => clampPlayerLook(rawLook, lookCapabilities),
@@ -995,14 +1024,6 @@ function FeaturePlayer({
   const collection = credits.find((credit) => credit.archetype === "container");
   const collectionID = collection?.entityID || "";
   const showSkipInterval = collectionID ? skipIntervalOverrideValue(clientPrefs, collectionID) : "";
-  // ADR-0246: the item's resolved Player Spec sets the default skip pair and
-  // what the arrows do; until this item's playback-info arrives, the
-  // stream-shape preset. The viewer's own skip choices still win.
-  const wirePlayerSpec = infoIsCurrent ? state.info?.playerSpec : undefined;
-  const playerSpec = useMemo(
-    () => playerSpecFor(wirePlayerSpec, !isAudio),
-    [wirePlayerSpec, isAudio],
-  );
   const specHasChapters = hasChapters(state.markers);
   const hasNextItem = Boolean(infoIsCurrent && state.info?.next);
   const specInputs = useMemo(
@@ -1141,7 +1162,8 @@ function FeaturePlayer({
   const { chromeHidden, reveal } = useChromeAutoHide({
     stageRef,
     videoRef,
-    menuOpen: menuOpen || partyOpen || look.chromeBehavior === "always-visible",
+    menuOpen: menuOpen || partyOpen,
+    alwaysVisible: look.chromeBehavior === "always-visible",
     mounted: stageMounted,
   });
   // A karaoke picture sits above the transport, never under it (CORE-3373).
@@ -1911,7 +1933,7 @@ function FeaturePlayer({
         : previousInPlayQueue(mediaId),
     [serverQueueRun, queue, mediaId, isStandaloneMovie],
   );
-  const playPrevious = useMemo(() => {
+  const stepPrevious = useMemo(() => {
     if (serverQueueRun) {
       return previousInQueue ? () => void runQueueAction("previous") : undefined;
     }
@@ -1932,6 +1954,48 @@ function FeaturePlayer({
     goToQueueItem,
     playItem,
   ]);
+  // For music, Previous restarts the current track to 0:00 once past 3s, and
+  // steps to the previous track at <= 3s.
+  const playPrevious = useMemo(() => {
+    if (!stepPrevious) return undefined;
+    if (!showAudioStage) return stepPrevious;
+    return () => {
+      const video = videoRef.current;
+      const id = mediaId || "";
+      const gaplessActive = Boolean(video && id && isGaplessPlaying(video, id));
+      const elapsed = multipart
+        ? multipart.position()
+        : video
+          ? gaplessActive
+            ? heardTime(video, id)
+            : video.currentTime
+          : 0;
+      if (elapsed > 3) {
+        if (multipart) {
+          multipart.seek(0);
+          return;
+        }
+        if (video && gaplessActive && seekGapless(video, id, 0)) {
+          return;
+        }
+        if (video) {
+          if (gaplessActive) {
+            pauseGapless(video, id);
+            handBack(video);
+          }
+          video.currentTime = 0;
+          if (gaplessActive && video.paused) {
+            const started = video.play();
+            if (started && typeof started.catch === "function") void started.catch(() => {});
+          }
+        } else {
+          restart(0);
+        }
+        return;
+      }
+      stepPrevious();
+    };
+  }, [stepPrevious, showAudioStage, videoRef, mediaId, multipart, restart]);
   // Neighbour titles and the audio Playing next card (CORE-3216).
   const previousTitle = playPrevious
     ? previousInQueue?.title || playAllPrevious?.title || undefined
@@ -2804,6 +2868,7 @@ function FeaturePlayer({
                 chromeHidden,
                 audioStage: showAudioStage,
                 ambient,
+                alwaysVisible: look.chromeBehavior === "always-visible",
               }) +
               (ambient ? " is-ambient" : "") +
               (ambientIdle ? " is-ambient-idle" : "") +

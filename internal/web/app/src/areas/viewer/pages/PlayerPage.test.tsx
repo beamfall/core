@@ -64,8 +64,11 @@ import { PlayerHost } from "../player/PlayerHost";
 import { PlayerTransport } from "../player/PlayerTransport";
 import { attachCaptionElements, captionElement, showCaptionElement } from "../player/streamTracks";
 import {
+  heardTime,
+  isGaplessPlaying,
   rejoinSkip,
   START_LOOKAHEAD_SECONDS,
+  seekGapless,
   skipJoin,
   useGaplessAudio,
 } from "../player/useGaplessAudio";
@@ -170,7 +173,10 @@ vi.mock("../player/useGaplessAudio", async (importOriginal) => {
   return {
     ...actual,
     handBack: vi.fn(actual.handBack),
+    heardTime: vi.fn(actual.heardTime),
+    isGaplessPlaying: vi.fn(actual.isGaplessPlaying),
     rejoinSkip: vi.fn(actual.rejoinSkip),
+    seekGapless: vi.fn(actual.seekGapless),
     skipJoin: vi.fn(actual.skipJoin),
     useGaplessAudio: vi.fn(actual.useGaplessAudio),
   };
@@ -7730,5 +7736,57 @@ describe("PlayerPage always-skip tracks", () => {
       expect(vi.mocked(useGaplessAudio).mock.lastCall?.[0]?.enabled).toBe(false);
     });
     view.unmount();
+  });
+
+  it("restarts the current music track to 0:00 on Previous when elapsed > 3s, and steps back when <= 3s", async () => {
+    setupAudioRender("media-t2", []);
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video).not.toBeNull();
+    Object.defineProperty(video, "currentTime", { configurable: true, writable: true, value: 8 });
+
+    const transport = vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
+    expect(transport?.onPreviousInQueue).toBeTypeOf("function");
+
+    // > 3s on <video>: restarts current track to 0:00 without navigating.
+    act(() => transport?.onPreviousInQueue?.());
+    expect(video.currentTime).toBe(0);
+    expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t2");
+
+    // > 3s via gapless heardTime while shadow <video> is at 0s: seeks gapless to 0:00.
+    vi.mocked(isGaplessPlaying).mockImplementation((_v, id) => id === "media-t2");
+    vi.mocked(heardTime).mockImplementation(() => 12);
+    vi.mocked(seekGapless).mockImplementation(() => true);
+    act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onPreviousInQueue?.());
+    expect(seekGapless).toHaveBeenCalledWith(video, "media-t2", 0);
+    expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t2");
+
+    // <= 3s: steps back to previous track.
+    vi.mocked(isGaplessPlaying).mockReturnValue(false);
+    video.currentTime = 2.5;
+    act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onPreviousInQueue?.());
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t1"));
+  });
+
+  it("suppresses idle chrome auto-hide and dimming when look.chromeBehavior is always-visible", () => {
+    vi.useFakeTimers();
+    try {
+      window.localStorage.setItem(
+        "beamfall.player.look.music",
+        JSON.stringify({ chromeBehavior: "always-visible" }),
+      );
+      setupAudioRender("media-t1", []);
+      const video = document.querySelector("video") as HTMLVideoElement;
+      Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+      act(() => {
+        video.dispatchEvent(new Event("play"));
+        vi.advanceTimersByTime(5000);
+      });
+      const stage = document.querySelector(".bf-player-stage");
+      expect(stage).not.toBeNull();
+      expect(stage?.className).not.toContain("is-chrome-dim");
+      expect(stage?.className).not.toContain("is-chrome-hidden");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
