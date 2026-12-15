@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -666,14 +667,16 @@ func (s *Service) ScopeWithDeviceCredential(ctx context.Context, sessionID store
 }
 
 func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credentialDeviceID store.DeviceID, deviceSecret string) (Scope, error) {
-	session, err := s.store.Session(ctx, sessionID)
+	now := s.now()
+	authCtx, err := s.store.SessionAuthContext(ctx, sessionID)
 	if err != nil {
 		noteLookupRefusal(ctx, RefusalSessionInvalid, err)
 		return Scope{}, err
 	}
+	session := authCtx.Session
 	// A zero ExpiresAt (NULL expires_at_ms) is expired, never "no expiry": every
 	// real enrolment records one, so only a malformed or legacy row lacks it.
-	if session.ExpiresAt.IsZero() || !s.now().Before(session.ExpiresAt) {
+	if session.ExpiresAt.IsZero() || !now.Before(session.ExpiresAt) {
 		noteCredentialRefusal(ctx, RefusalSessionExpired)
 		return Scope{}, store.ErrSessionExpired
 	}
@@ -681,22 +684,21 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 		noteCredentialRefusal(ctx, RefusalIntegrationRestricted)
 		return Scope{}, errors.New("integration session is restricted to compat routes")
 	}
-	device, err := s.store.Device(ctx, session.DeviceID)
-	if err != nil {
-		noteLookupRefusal(ctx, RefusalDeviceRevoked, err)
-		return Scope{}, err
+	if !authCtx.HasDevice {
+		noteLookupRefusal(ctx, RefusalDeviceRevoked, store.ErrDeviceNotFound)
+		return Scope{}, store.ErrDeviceNotFound
 	}
+	device := authCtx.Device
 	if credentialDeviceID != "" {
 		if credentialDeviceID != session.DeviceID {
 			noteCredentialRefusal(ctx, RefusalDeviceMismatch)
 			return Scope{}, errors.New("device credential mismatch")
 		}
-		verified, err := s.store.VerifyDeviceSecret(ctx, credentialDeviceID, deviceSecret)
-		if err != nil {
+		if device.SecretHash == "" || deviceSecret == "" ||
+			subtle.ConstantTimeCompare([]byte(device.SecretHash), []byte(store.HashDeviceSecret(deviceSecret))) != 1 {
 			noteCredentialRefusal(ctx, RefusalDeviceSecretInvalid)
-			return Scope{}, err
+			return Scope{}, errors.New("invalid device credential")
 		}
-		device = verified
 	}
 	if device.Revoked {
 		noteCredentialRefusal(ctx, RefusalDeviceRevoked)
@@ -706,20 +708,12 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 		noteCredentialRefusal(ctx, RefusalSessionInvalid)
 		return Scope{}, store.ErrSessionProfileMismatch
 	}
-	if device.PlayerBindingGeneration != 0 {
-		// A binding change between the session and Device reads can pair an
-		// ended session with a newer generation. Binding changes delete the
-		// sessions in the same transaction as incrementing the generation.
-		if _, err := s.store.Session(ctx, session.ID); err != nil {
-			noteLookupRefusal(ctx, RefusalSessionInvalid, err)
-			return Scope{}, err
-		}
-	}
-	profile, err := s.store.Profile(ctx, session.ProfileID)
-	if err != nil {
+	if !authCtx.HasProfile {
+		err := store.ValidationError("profile not found")
 		noteLookupRefusal(ctx, RefusalProfileUnavailable, err)
 		return Scope{}, err
 	}
+	profile := authCtx.Profile
 	if profile.Disabled {
 		noteCredentialRefusal(ctx, RefusalProfileUnavailable)
 		return Scope{}, store.ErrProfileDisabled
@@ -748,7 +742,7 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	// for Reveal — the stored window alone is not sufficient.
 	adminUntil := time.Time{}
 	if profile.Kind == store.ProfileAdult &&
-		!session.AdminUntil.IsZero() && s.now().Before(session.AdminUntil) {
+		!session.AdminUntil.IsZero() && now.Before(session.AdminUntil) {
 		adminUntil = session.AdminUntil
 	}
 	// ACCESS-3: for managed Profiles, resolve the active access

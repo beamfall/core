@@ -290,3 +290,48 @@ func TestDerivativeDoesNotRememberCancelledAttempts(t *testing.T) {
 		t.Fatalf("scale calls = %d, want 2", calls.Load())
 	}
 }
+
+func TestArtworkVersionsReadsPresentSlotsOnly(t *testing.T) {
+	svc := NewService(storetest.Open(t), nil, t.TempDir())
+	hashes := countHashes(svc)
+
+	if got := svc.ArtworkVersions("media-missing"); got != nil {
+		t.Fatalf("ArtworkVersions(missing) = %#v, want nil", got)
+	}
+	if got := svc.EntityArtworkVersions("entity-missing"); got != nil {
+		t.Fatalf("EntityArtworkVersions(missing) = %#v, want nil", got)
+	}
+
+	poster := svc.ArtworkPath("media-alpha", SlotPoster)
+	legacyLogo := legacyOverlayPath(svc.ArtworkPath("media-alpha", SlotLogo))
+	writeAged(t, poster, "poster bytes", time.Hour)
+	writeAged(t, legacyLogo, "legacy logo bytes", time.Hour)
+	writeAged(t, svc.EntityArtworkPath("entity-one", SlotBackdrop), "entity backdrop", time.Hour)
+
+	mediaVersions := svc.ArtworkVersions("media-alpha")
+	if len(mediaVersions) != 2 ||
+		mediaVersions[SlotPoster] != mustContentVersion(t, poster) ||
+		mediaVersions[SlotLogo] != mustContentVersion(t, legacyLogo) {
+		t.Fatalf("ArtworkVersions = %#v, want poster and legacy logo versions", mediaVersions)
+	}
+	entityVersions := svc.EntityArtworkVersions("entity-one")
+	if len(entityVersions) != 1 || entityVersions[SlotBackdrop] == "" {
+		t.Fatalf("EntityArtworkVersions = %#v, want only backdrop", entityVersions)
+	}
+	if got := hashes.Load(); got != 3 {
+		t.Fatalf("hashes = %d, want 3 (only present slots hashed)", got)
+	}
+}
+
+func TestColorCacheIsBounded(t *testing.T) {
+	var c colorCache
+	for i := 0; i < colorCacheCap+10; i++ {
+		c.store(&colorEntry{poster: "/art/" + strconv.Itoa(i), version: "v1", colour: "#112233", hasColor: true})
+	}
+	if len(c.entries) != colorCacheCap || c.lru.Len() != colorCacheCap {
+		t.Fatalf("entries = %d / lru = %d, want %d", len(c.entries), c.lru.Len(), colorCacheCap)
+	}
+	if _, _, hit := c.get("/art/0", "v1"); hit {
+		t.Fatal("least recently used color entry survived eviction")
+	}
+}

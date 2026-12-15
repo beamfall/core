@@ -111,7 +111,82 @@ func (c *versionCache) forget(path string) {
 // forgetDir drops every entry under dir, for writers that remove a whole
 // artwork directory.
 func (c *versionCache) forgetDir(dir string) {
-	prefix := filepath.Clean(dir) + string(filepath.Separator)
+	prefix := dirPrefix(dir)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for path, el := range c.entries {
+		if strings.HasPrefix(path, prefix) {
+			c.lru.Remove(el)
+			delete(c.entries, path)
+		}
+	}
+}
+
+func dirPrefix(dir string) string {
+	return filepath.Clean(dir) + string(filepath.Separator)
+}
+
+// colorCacheCap bounds the memoised dominant-colour results per poster path.
+const colorCacheCap = 4096
+
+// colorCache memoises dominant-colour lookups keyed by poster path and matched
+// against the poster's content version token so reads avoid re-opening the
+// sidecar .color file when the poster is unchanged.
+type colorCache struct {
+	mu      sync.Mutex
+	entries map[string]*list.Element
+	lru     list.List
+}
+
+type colorEntry struct {
+	poster   string
+	version  string
+	colour   string
+	hasColor bool
+}
+
+func (c *colorCache) get(poster, version string) (string, bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[poster]; ok {
+		if e := el.Value.(*colorEntry); e.version == version {
+			c.lru.MoveToFront(el)
+			return e.colour, e.hasColor, true
+		}
+	}
+	return "", false, false
+}
+
+func (c *colorCache) store(e *colorEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[e.poster]; ok {
+		el.Value = e
+		c.lru.MoveToFront(el)
+		return
+	}
+	if c.entries == nil {
+		c.entries = make(map[string]*list.Element)
+	}
+	c.entries[e.poster] = c.lru.PushFront(e)
+	if c.lru.Len() > colorCacheCap {
+		oldest := c.lru.Back()
+		c.lru.Remove(oldest)
+		delete(c.entries, oldest.Value.(*colorEntry).poster)
+	}
+}
+
+func (c *colorCache) forget(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[path]; ok {
+		c.lru.Remove(el)
+		delete(c.entries, path)
+	}
+}
+
+func (c *colorCache) forgetDir(dir string) {
+	prefix := dirPrefix(dir)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for path, el := range c.entries {
