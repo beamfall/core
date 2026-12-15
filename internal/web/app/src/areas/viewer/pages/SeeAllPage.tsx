@@ -222,7 +222,9 @@ function SeeAllResults({
       : () => "";
     return groupByContainer(loaded, countLabel, {
       multiItemContainers,
-      preserveSubtitle: ctx.section.source?.kind === "recently-aired",
+      preserveSubtitle:
+        ctx.section.source?.kind === "recently-aired" ||
+        ctx.section.source?.kind === "family-enjoying",
     });
   }, [ctx, foldSeeAll, loaded, multiItemContainers, t]);
   const gridRef = useRef<HTMLUListElement | null>(null);

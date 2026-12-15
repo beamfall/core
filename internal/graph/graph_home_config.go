@@ -513,7 +513,7 @@ func homeShelfShouldRollUp(shelf store.HomeShelf) bool {
 		return true
 	case "builtin":
 		switch shelf.Source.BuiltinKind {
-		case "recently-added", "recently-aired", "recently-played", "most-played", "top-picks", "random":
+		case "recently-added", "recently-aired", "family-enjoying", "recently-played", "most-played", "top-picks", "random":
 			return true
 		default:
 			return false

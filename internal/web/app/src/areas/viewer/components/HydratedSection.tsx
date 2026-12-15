@@ -332,7 +332,8 @@ export function HydratedSection({
       : () => "";
     return foldNewShelf(kept, countLabel, {
       multiItemContainers,
-      preserveSubtitle: section.source?.kind === "recently-aired",
+      preserveSubtitle:
+        section.source?.kind === "recently-aired" || section.source?.kind === "family-enjoying",
     });
   }, [kept, continueRow, foldShelf, section, multiItemContainers, t]);
   // A row emptied by removals reads as empty to the Layout, as a served empty

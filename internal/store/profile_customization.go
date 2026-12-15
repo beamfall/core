@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -165,6 +167,14 @@ func (s *Store) ProfilePicture(ctx context.Context, id ProfileID) ([]byte, int64
 	return image, version, nil
 }
 
+// ProfilePictureURL formats the versioned HTTP path for a Profile's uploaded picture.
+func ProfilePictureURL(id ProfileID, version int64) string {
+	if version <= 0 {
+		return ""
+	}
+	return "/api/profiles/picture/" + url.PathEscape(string(id)) + "?v=2-" + strconv.FormatInt(version, 10)
+}
+
 // ProfilePictureVersions returns the picture version stamp of every Profile
 // that has a picture. Profiles without one are absent.
 func (s *Store) ProfilePictureVersions(ctx context.Context) (map[ProfileID]int64, error) {
@@ -173,6 +183,10 @@ func (s *Store) ProfilePictureVersions(ctx context.Context) (map[ProfileID]int64
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
+	return s.profilePictureVersionsLocked(ctx)
+}
+
+func (s *Store) profilePictureVersionsLocked(ctx context.Context) (map[ProfileID]int64, error) {
 	rows, err := s.catalogR.QueryContext(ctx, `SELECT profile_id, updated_at_ms FROM profile_picture WHERE length(image) > 0`)
 	if err != nil {
 		return nil, err

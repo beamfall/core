@@ -2048,6 +2048,54 @@
   padding: 0;
 }
 
+[data-register="viewer"] .bf-card-watched-stack {
+  position: absolute;
+  bottom: 8px;
+  inset-inline-end: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
+[data-register="viewer"] .bf-card-watched-avatar {
+  display: inline-flex;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--bg-root) 88%, transparent);
+}
+
+[data-register="viewer"] .bf-card-watched-avatar + .bf-card-watched-avatar {
+  margin-inline-start: -6px;
+}
+
+[data-register="viewer"] .bf-card-watched-avatar .bf-avatar {
+  --avatar-size: 22px;
+  border-radius: 999px;
+}
+
+[data-register="viewer"] .bf-card-watched-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  margin-inline-start: 3px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--text-primary) 14%, transparent);
+  background: color-mix(in oklab, var(--bg-root) 84%, transparent);
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.bf-watched-badge-avatar .bf-avatar {
+  --avatar-size: 20px;
+  border-radius: 999px;
+}
+
 [data-register="viewer"] .bf-card-watch-by {
   display: inline-flex;
   align-items: center;

@@ -20,6 +20,7 @@ const BUILTIN_FEEDS = [
   { kind: "watchlist", title: "Watchlist" },
   { kind: "recently-added", title: "Recently Added" },
   { kind: "recently-aired", title: "Recently Aired" },
+  { kind: "family-enjoying", title: "Enjoyed by Family" },
   { kind: "most-played", title: "Your Most-Played" },
   { kind: "favorites", title: "Favorites" },
 ];

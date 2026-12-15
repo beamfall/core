@@ -151,6 +151,7 @@ type Server struct {
 	libraryRequests    libraryRequestStore
 	leavingSoon        leavingSoonStore
 	requestBridge      *requestbridge.SeerrClient
+	householdActivity  householdActivityStore
 	// eventStreams counts open /api/events and /v1/events streams for the
 	// per-principal cap and the open-streams gauge.
 	eventStreams eventStreamState
@@ -405,6 +406,9 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	if leavingSoon, ok := jobStats.(leavingSoonStore); ok {
 		s.leavingSoon = leavingSoon
 	}
+	if ha, ok := jobStats.(householdActivityStore); ok {
+		s.householdActivity = ha
+	}
 	s.requestBridge = requestbridge.NewSeerrClient()
 	s.handle(http.MethodGet, "/health", "", s.health)
 	s.handle(http.MethodGet, "/metrics", reveal.Aggregate, s.metrics)
@@ -429,6 +433,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.registerPrewarmConfigRoutes()
 	s.registerLibraryRequestRoutes()
 	s.registerLeavingSoonRoutes()
+	s.registerHouseholdActivityRoutes()
 	s.handle(http.MethodPost, "/api/preview-info", reveal.ContentJSON, s.previewInfo)
 	s.handle(http.MethodPost, "/api/player-spec/resolve", reveal.ContentJSON, s.resolvePlayerSpec)
 	s.handle(http.MethodPost, "/api/beam/offers", reveal.ContentJSON, s.createBeamOffer)

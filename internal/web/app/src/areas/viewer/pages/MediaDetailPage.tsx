@@ -61,6 +61,7 @@ import { SectionView } from "../components/SectionView";
 import { ContainerTracks } from "../components/TrackList";
 import { useListingRows } from "../components/useListingRows";
 import { ViewerActions } from "../components/ViewerActions";
+import { WatchedByBadge } from "../components/WatchedByBadge";
 import { WatchTogetherButton } from "../components/WatchTogetherButton";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
 import { artFrameClass, hasSquareArt } from "../lib/cardArt";
@@ -73,6 +74,7 @@ import {
   useContainerContext,
 } from "../lib/containerContext";
 import { entryAvailabilityKey } from "../lib/feeds";
+import { fetchItemHouseholdActivity, type HouseholdViewerActivity } from "../lib/householdActivity";
 import { formatWatchBy, useLeavingSoonDeadlines } from "../lib/leavingSoon";
 import { mediaPath } from "../lib/mediaAddress";
 import {
@@ -225,6 +227,23 @@ export function MediaDetailPage() {
   const current = detail?.media.id === mediaId ? detail : null;
   const media = current?.media;
   useCanonicalMediaAddress("media", media ?? null, confirmed);
+
+  const [householdViewers, setHouseholdViewers] = useState<HouseholdViewerActivity[]>([]);
+  useEffect(() => {
+    if (!mediaId || !media) {
+      setHouseholdViewers([]);
+      return;
+    }
+    const controller = new AbortController();
+    fetchItemHouseholdActivity({ mediaID: mediaId }, controller.signal)
+      .then((viewers) => {
+        if (!controller.signal.aborted) setHouseholdViewers(viewers);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHouseholdViewers([]);
+      });
+    return () => controller.abort();
+  }, [identity, mediaId, media]);
 
   // Trigger 1: speculatively warm file metadata immediately on mount for
   // playable non-locked media, and warm transcode after a 1500ms dwell timer.
@@ -795,6 +814,7 @@ export function MediaDetailPage() {
                   ))}
                 </p>
               )}
+              <WatchedByBadge viewers={householdViewers} />
             </>
           }
           body={

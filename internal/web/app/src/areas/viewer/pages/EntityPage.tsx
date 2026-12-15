@@ -59,6 +59,7 @@ import { StartRadioButton } from "../components/StartRadio";
 import { useListingRows } from "../components/useListingRows";
 import { useRelationProbe } from "../components/useRelationProbe";
 import { ViewerActions } from "../components/ViewerActions";
+import { WatchedByBadge } from "../components/WatchedByBadge";
 import { artworkBucketURL, artworkSrcSet, withFallbackPoster } from "../lib/artwork";
 import { hasSquareArt } from "../lib/cardArt";
 import {
@@ -93,6 +94,7 @@ import {
 } from "../lib/entityHero";
 import { entityLinkState, readEntityPreview } from "../lib/entityPreview";
 import { catalogueView } from "../lib/feeds";
+import { fetchItemHouseholdActivity, type HouseholdViewerActivity } from "../lib/householdActivity";
 import {
   entityPeople,
   layoutListsOnlyMedia,
@@ -197,6 +199,22 @@ export function EntityPage() {
   fallbackRef.current = fallback;
   const fallbackEntityRef = useRef(entityId);
   const [childMedia, setChildMedia] = useState<{ id: string; items: SourceItem[] } | null>(null);
+  const [householdViewers, setHouseholdViewers] = useState<HouseholdViewerActivity[]>([]);
+  useEffect(() => {
+    if (!entityId || !entity) {
+      setHouseholdViewers([]);
+      return;
+    }
+    const controller = new AbortController();
+    fetchItemHouseholdActivity({ entityID: entityId }, controller.signal)
+      .then((viewers) => {
+        if (!controller.signal.aborted) setHouseholdViewers(viewers);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHouseholdViewers([]);
+      });
+    return () => controller.abort();
+  }, [identity, entityId, entity]);
 
   const navPreview = readEntityPreview(location.state, identity, entityId);
   const cachedSectionItem = findCachedSectionItem(identity, entityId);
@@ -1146,6 +1164,7 @@ export function EntityPage() {
               isAlbumHero ? (
                 albumMetaItems.length > 0 ||
                 albumCategories.length > 0 ||
+                householdViewers.length > 0 ||
                 (!entity && showMetaSkeleton) ? (
                   <>
                     {albumMetaItems.length > 0 && (
@@ -1196,12 +1215,15 @@ export function EntityPage() {
                         ))}
                       </p>
                     )}
+                    <WatchedByBadge viewers={householdViewers} />
                     {!entity && showMetaSkeleton && (
                       <Skeleton aria-hidden className="bf-shimmer h-10 w-80 max-w-full" />
                     )}
                   </>
                 ) : undefined
-              ) : factItems.length > 0 || (!entity && showMetaSkeleton) ? (
+              ) : factItems.length > 0 ||
+                householdViewers.length > 0 ||
+                (!entity && showMetaSkeleton) ? (
                 <>
                   {factItems.length > 0 && (
                     <ul className="bf-detail-facts" aria-label={t("mediaDetailFacts")}>
@@ -1225,6 +1247,7 @@ export function EntityPage() {
                       ))}
                     </ul>
                   )}
+                  <WatchedByBadge viewers={householdViewers} />
                   {!entity && showMetaSkeleton && (
                     <Skeleton aria-hidden className="bf-shimmer h-10 w-80 max-w-full" />
                   )}

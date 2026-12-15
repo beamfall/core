@@ -17,6 +17,10 @@ import {
 import { I18nProvider } from "@/lib/i18n";
 import { RegisterProvider } from "@/lib/register";
 import { useSession } from "@/lib/session";
+import {
+  fetchHouseholdActivitySettings,
+  setHouseholdActivitySetting,
+} from "../lib/householdActivity";
 import { ProfileSettingsPage } from "./ProfileSettingsPage";
 
 vi.mock("@/components/chrome/AppShell", () => ({
@@ -43,6 +47,11 @@ vi.mock("@/lib/graphql", () => ({
 vi.mock("@/lib/session", () => ({
   useSession: vi.fn(),
   useViewerIdentity: () => "p1",
+}));
+
+vi.mock("../lib/householdActivity", () => ({
+  fetchHouseholdActivitySettings: vi.fn(),
+  setHouseholdActivitySetting: vi.fn(),
 }));
 
 Element.prototype.hasPointerCapture ??= () => false;
@@ -76,6 +85,15 @@ beforeEach(() => {
   vi.mocked(fetchMetadataCredits).mockReset();
   vi.mocked(fetchMetadataCredits).mockResolvedValue([]);
   vi.mocked(fetchThemes).mockReset().mockResolvedValue([]);
+  vi.mocked(fetchHouseholdActivitySettings)
+    .mockReset()
+    .mockResolvedValue({ shareWatchActivity: false, optedInProfiles: 0 });
+  vi.mocked(setHouseholdActivitySetting)
+    .mockReset()
+    .mockImplementation(async (enabled: boolean) => ({
+      shareWatchActivity: enabled,
+      optedInProfiles: enabled ? 1 : 0,
+    }));
   setProfileKind("adult");
 });
 
@@ -658,6 +676,21 @@ describe("ProfileSettingsPage", () => {
 
     await user.click(toggle);
     expect(setClientPref).toHaveBeenCalledWith("playback.gapless", "");
+    expect(toggle).toBeChecked();
+  });
+
+  it("renders household watch sharing toggle defaulting OFF and persists opt-in", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const toggle = await screen.findByRole("switch", {
+      name: "Share what I watch with my household",
+    });
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/Restricted libraries are never shared/i)).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(setHouseholdActivitySetting).toHaveBeenCalledWith(true);
     expect(toggle).toBeChecked();
   });
 });

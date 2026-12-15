@@ -42,6 +42,10 @@ export const profileSearchStrings = {
     settingsRecommendHeading: "Recommendations",
     settingsRecommendOptIn: "Personalized recommendations",
     settingsRecommendOptInLead: "Let “Suggested for you” search use what this profile has watched.",
+    settingsHouseholdHeading: "Household sharing",
+    settingsShareWatchActivity: "Share what I watch with my household",
+    settingsShareWatchActivityLead:
+      "Let other profiles on this server see titles you watch, favorite, or rate. Restricted libraries are never shared.",
     settingsCreditsHeading: "Credits",
     settingsCreditsLead: "Metadata on this server comes from these sources.",
     settingsManagedNote:
@@ -102,6 +106,10 @@ export const profileSearchStrings = {
     settingsRecommendOptIn: "Recommandations personnalisées",
     settingsRecommendOptInLead:
       "Permettre à la recherche « Suggestions pour vous » d’utiliser ce que ce profil a regardé.",
+    settingsHouseholdHeading: "Partage familial",
+    settingsShareWatchActivity: "Partager ce que je regarde avec mon foyer",
+    settingsShareWatchActivityLead:
+      "Permet aux autres profils de ce serveur de voir les titres que vous regardez, mettez en favoris ou notez. Les bibliothèques restreintes ne sont jamais partagées.",
     settingsCreditsHeading: "Crédits",
     settingsCreditsLead: "Les métadonnées de ce serveur proviennent de ces sources.",
     settingsManagedNote:
@@ -161,6 +169,10 @@ export const profileSearchStrings = {
     settingsRecommendOptIn: "Personalisierte Empfehlungen",
     settingsRecommendOptInLead:
       "Erlaubt der Suche „Für dich vorgeschlagen“, zu nutzen, was dieses Profil angesehen hat.",
+    settingsHouseholdHeading: "Haushaltsfreigabe",
+    settingsShareWatchActivity: "Teilen, was ich in meinem Haushalt ansehe",
+    settingsShareWatchActivityLead:
+      "Ermöglicht anderen Profilen auf diesem Server zu sehen, welche Titel du ansiehst, favorisierst oder bewertest. Eingeschränkte Mediatheken werden nie geteilt.",
     settingsCreditsHeading: "Quellenangaben",
     settingsCreditsLead: "Die Metadaten auf diesem Server stammen aus diesen Quellen.",
     settingsManagedNote:
@@ -222,6 +234,10 @@ export const profileSearchStrings = {
     settingsRecommendOptIn: "Recomendaciones personalizadas",
     settingsRecommendOptInLead:
       "Permite que la búsqueda «Sugerencias para ti» use lo que este perfil ha visto.",
+    settingsHouseholdHeading: "Compartir en el hogar",
+    settingsShareWatchActivity: "Compartir lo que veo con mi hogar",
+    settingsShareWatchActivityLead:
+      "Permite que otros perfiles de este servidor vean los títulos que ves, marcas como favoritos o valoras. Las bibliotecas restringidas nunca se comparten.",
     settingsCreditsHeading: "Créditos",
     settingsCreditsLead: "Los metadatos de este servidor provienen de estas fuentes.",
     settingsManagedNote:
@@ -281,6 +297,10 @@ export const profileSearchStrings = {
     settingsRecommendOptIn: "Recomendações personalizadas",
     settingsRecommendOptInLead:
       "Permite que a busca “Sugestões para você” use o que este perfil assistiu.",
+    settingsHouseholdHeading: "Compartilhamento doméstico",
+    settingsShareWatchActivity: "Compartilhar o que assisto com minha casa",
+    settingsShareWatchActivityLead:
+      "Permite que outros perfis neste servidor vejam os títulos que você assiste, favorita ou avalia. Bibliotecas restritas nunca são compartilhadas.",
     settingsCreditsHeading: "Créditos",
     settingsCreditsLead: "Os metadados deste servidor vêm destas fontes.",
     settingsManagedNote:

@@ -207,6 +207,7 @@ describe("groupsShelfByContainer", () => {
     });
     expect(groupsShelfByContainer(mk("shelf", "recently-added"))).toBe(true);
     expect(groupsShelfByContainer(mk("shelf", "recently-aired"))).toBe(true);
+    expect(groupsShelfByContainer(mk("shelf", "family-enjoying"))).toBe(true);
     expect(groupsShelfByContainer(mk("shelf", "recently-played"))).toBe(true);
     expect(groupsShelfByContainer(mk("shelf", "most-played"))).toBe(true);
     expect(groupsShelfByContainer(mk("grid", "recently-played"))).toBe(false);

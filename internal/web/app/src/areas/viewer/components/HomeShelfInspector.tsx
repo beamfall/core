@@ -30,6 +30,7 @@ const BUILTIN_OPTIONS = [
   { value: "watchlist", label: "Watchlist" },
   { value: "recently-added", label: "Recently Added" },
   { value: "recently-aired", label: "Recently Aired" },
+  { value: "family-enjoying", label: "Enjoyed by Family" },
   { value: "most-played", label: "Your Most-Played" },
   { value: "favorites", label: "Favorites" },
   { value: "random", label: "Random Discovery" },

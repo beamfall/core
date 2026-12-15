@@ -2,6 +2,7 @@ import { Check, Clock, Play } from "lucide-react";
 import type { CSSProperties, MouseEvent, PointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
+import { ProfileAvatar } from "@/components/beamfall/profile";
 import { useCardImageSizes } from "@/components/chrome/posterSize";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { displayString } from "@/lib/display";
@@ -24,6 +25,7 @@ import { cardPreviewAllowed } from "../lib/cardPreview";
 import { cardAccessibleName, cardRating, cardState } from "../lib/cardState";
 import { cardHeading, cardSubline, showsAudioEntityDetails } from "../lib/cardTitles";
 import { entityLinkState } from "../lib/entityPreview";
+import { formatWatchedBySummary, useHouseholdWatchedSummary } from "../lib/householdActivity";
 import { formatWatchBy, useLeavingSoonDeadlines } from "../lib/leavingSoon";
 import type { LibraryViewMode } from "../lib/libraryBrowse";
 import { mediaPath } from "../lib/mediaAddress";
@@ -139,6 +141,10 @@ export function MediaItemCard({
   const deadlines = useLeavingSoonDeadlines();
   const watchByDeadline = isMedia ? deadlines.get(item.id) : undefined;
   const watchByLabel = watchByDeadline ? formatWatchBy(watchByDeadline, displayLocale, t) : "";
+  const householdSummary = useHouseholdWatchedSummary();
+  const householdViewers =
+    (isMedia ? householdSummary.byMedia.get(item.id) : householdSummary.byEntity.get(item.id)) ??
+    [];
   const isTable = display === "table";
   const rawSubtitle = displayString(item.subtitle, displayLocale);
   const cardCopyItem =
@@ -595,6 +601,31 @@ export function MediaItemCard({
               remainingLabel={state.label}
               progressPercent={state.progressPercent}
             />
+            {!spoilerHidden && !isClip && householdViewers.length > 0 && (
+              <span
+                aria-hidden="true"
+                className="bf-card-watched-stack"
+                title={formatWatchedBySummary(householdViewers, t)}
+                data-testid="card-watched-stack"
+              >
+                {householdViewers.slice(0, 3).map((viewer) => (
+                  <span key={viewer.profileID} className="bf-card-watched-avatar">
+                    <ProfileAvatar
+                      size="sm"
+                      profile={{
+                        id: viewer.profileID,
+                        name: viewer.displayName || viewer.profileID,
+                        avatar: viewer.avatar,
+                        pictureURL: viewer.pictureURL,
+                      }}
+                    />
+                  </span>
+                ))}
+                {householdViewers.length > 3 && (
+                  <span className="bf-card-watched-more">+{householdViewers.length - 3}</span>
+                )}
+              </span>
+            )}
             {/* The pill names what activating the card does, so it shows only when that plays. */}
             {isMedia && playOnActivate && (
               <span aria-hidden="true" className="bf-card-play">

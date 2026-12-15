@@ -30,6 +30,10 @@ func (s *Store) ProfileAvatars(ctx context.Context) (map[ProfileID]string, error
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
+	return s.profileAvatarsLocked(ctx)
+}
+
+func (s *Store) profileAvatarsLocked(ctx context.Context) (map[ProfileID]string, error) {
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT profile_id, value FROM profile_client_prefs WHERE key = ?
 	`, ProfileAvatarPrefKey)

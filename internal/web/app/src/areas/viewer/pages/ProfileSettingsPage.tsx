@@ -54,6 +54,10 @@ import type { StringKey } from "@/strings";
 import { notifyEngagementChanged, useHiddenItems } from "../actions";
 import { HomeFocusEditor } from "../components/HomeFocusEditor";
 import {
+  fetchHouseholdActivitySettings,
+  setHouseholdActivitySetting,
+} from "../lib/householdActivity";
+import {
   DOWNSTREAM_AUDIO_DEFAULT,
   DOWNSTREAM_AUDIO_MODES,
   type DownstreamAudioMode,
@@ -123,6 +127,8 @@ export function ProfileSettingsPage() {
   const [avatarError, setAvatarError] = useState(false);
   const [credits, setCredits] = useState<MetadataAttribution[]>([]);
   const [savedThemes, setSavedThemes] = useState<ProfileTheme[]>([]);
+  const [shareWatchActivity, setShareWatchActivity] = useState(false);
+  const [shareWatchBusy, setShareWatchBusy] = useState(false);
   const loadToken = useRef(0);
 
   const load = useCallback(async () => {
@@ -150,6 +156,43 @@ export function ProfileSettingsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!profileID || managed) {
+      setShareWatchActivity(false);
+      return;
+    }
+    const controller = new AbortController();
+    fetchHouseholdActivitySettings(controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setShareWatchActivity(res.shareWatchActivity);
+        }
+      })
+      .catch(() => {
+        // Leave default OFF if household settings are unavailable.
+      });
+    return () => controller.abort();
+  }, [profileID, managed]);
+
+  const toggleShareWatchActivity = useCallback(
+    async (next: boolean) => {
+      const prev = shareWatchActivity;
+      setSaveError(false);
+      setShareWatchActivity(next);
+      setShareWatchBusy(true);
+      try {
+        const updated = await setHouseholdActivitySetting(next);
+        setShareWatchActivity(updated.shareWatchActivity);
+      } catch {
+        setShareWatchActivity(prev);
+        setSaveError(true);
+      } finally {
+        setShareWatchBusy(false);
+      }
+    },
+    [shareWatchActivity],
+  );
 
   // The Profile's saved themes (CORE-1184). A failed read lists the presets alone.
   useEffect(() => {
@@ -716,6 +759,29 @@ export function ProfileSettingsPage() {
             </div>
           </CollapsibleCard>
         </section>
+
+        {!managed && (
+          <section aria-label={t("settingsHouseholdHeading")}>
+            <CollapsibleCard title={t("settingsHouseholdHeading")} defaultOpen>
+              <div className="settings-row flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-4">
+                  <Label htmlFor="settings-shareWatchActivity">
+                    {t("settingsShareWatchActivity")}
+                  </Label>
+                  <Switch
+                    id="settings-shareWatchActivity"
+                    checked={shareWatchActivity}
+                    disabled={shareWatchBusy}
+                    onCheckedChange={(on) => void toggleShareWatchActivity(on)}
+                  />
+                </div>
+                <span className="text-sm text-[var(--text-muted)]">
+                  {t("settingsShareWatchActivityLead")}
+                </span>
+              </div>
+            </CollapsibleCard>
+          </section>
+        )}
 
         {/* Recommendations opt-in uses the Profile's activity — adult-only on
             this self-service surface (managed-Profile recommendation policy is

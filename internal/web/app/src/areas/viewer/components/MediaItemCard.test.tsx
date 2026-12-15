@@ -1223,3 +1223,97 @@ describe("MediaItemCard Watch by badge", () => {
     expect(screen.queryByTestId("watch-by-badge")).toBeNull();
   });
 });
+
+describe("MediaItemCard household ProfileAvatar stack", () => {
+  it("renders overlapping ProfileAvatar chips for byMedia and byEntity viewers with +N overflow", async () => {
+    vi.useRealTimers();
+    clearViewerCache();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/api/household-activity/summary")) {
+        return new Response(
+          JSON.stringify({
+            enabled: true,
+            byMedia: {
+              "media-hh": [
+                {
+                  profileID: "p-alex",
+                  displayName: "Alex",
+                  avatar: "fox.0",
+                  pictureURL: "/api/profiles/picture/p-alex?v=2-1",
+                  watched: true,
+                  favorited: false,
+                  rating: 0,
+                  lastActivityAt: "2026-12-15T18:00:00Z",
+                },
+                {
+                  profileID: "p-sam",
+                  displayName: "Sam",
+                  avatar: "owl.2",
+                  watched: true,
+                  favorited: true,
+                  rating: 9,
+                  lastActivityAt: "2026-12-14T18:00:00Z",
+                },
+                {
+                  profileID: "p-mia",
+                  displayName: "Mia",
+                  watched: true,
+                  favorited: false,
+                  rating: 0,
+                  lastActivityAt: "2026-12-13T18:00:00Z",
+                },
+                {
+                  profileID: "p-elena",
+                  displayName: "Elena",
+                  watched: true,
+                  favorited: false,
+                  rating: 0,
+                  lastActivityAt: "2026-12-12T18:00:00Z",
+                },
+              ],
+            },
+            byEntity: {
+              "entity-hh": [
+                {
+                  profileID: "p-sam",
+                  displayName: "Sam",
+                  watched: true,
+                  favorited: false,
+                  rating: 0,
+                  lastActivityAt: "2026-12-14T18:00:00Z",
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ enabled: false, deadlines: {} }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const first = renderCard({ id: "media-hh", title: "Shared Film" });
+    const stack = await screen.findByTestId("card-watched-stack");
+    expect(stack).toHaveAttribute("title", "Watched by Alex, Sam +2");
+    expect(stack.querySelectorAll('[data-slot="profile-avatar"]')).toHaveLength(3);
+    expect(stack.querySelector("img.bf-avatar-picture")).toHaveAttribute(
+      "src",
+      "/api/profiles/picture/p-alex?v=2-1",
+    );
+    expect(stack).toHaveTextContent("+1");
+    first.unmount();
+
+    const second = renderCard({ id: "entity-hh", kind: "entity", title: "Shared Show" });
+    const entityStack = await screen.findByTestId("card-watched-stack");
+    expect(entityStack).toHaveAttribute("title", "Watched by Sam");
+    expect(entityStack.querySelectorAll('[data-slot="profile-avatar"]')).toHaveLength(1);
+    second.unmount();
+
+    renderCard({ id: "media-none", title: "Private Film" });
+    expect(screen.queryByTestId("card-watched-stack")).toBeNull();
+  });
+});

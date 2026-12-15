@@ -24,6 +24,7 @@ export function groupsNewByContainer(section: Section): boolean {
 const SHELF_CONTAINER_SOURCES = new Set([
   "recently-added",
   "recently-aired",
+  "family-enjoying",
   "focus-library",
   "recently-played",
   "most-played",

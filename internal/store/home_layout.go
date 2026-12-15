@@ -36,7 +36,7 @@ const (
 // HomeLayoutCoreKeys are the row keys of core rows: the manifest Section IDs
 // of the default rows plus the Home editor's favorites and random rows
 // (ADR-0251 §3.3).
-var HomeLayoutCoreKeys = []string{"continue", "next-up", "continue-listening", "watchlist", "recent", "recently-aired", "your-most-played", "favorites", "random"}
+var HomeLayoutCoreKeys = []string{"continue", "next-up", "continue-listening", "watchlist", "recent", "recently-aired", "family-enjoying", "your-most-played", "favorites", "random"}
 
 // HomeLayoutDocument is one layer's delta. The revision fields come from the
 // row's columns, not from document_json.
