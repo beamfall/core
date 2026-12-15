@@ -70,14 +70,32 @@ function watchAddress(id: string): RegExp {
   return new RegExp(`/web/watch/(?:${segment}/)?(?:${id}|${token}|${segment}-${token})$`);
 }
 
-/** Plays Track One from its album page's track list (CORE-1635), which starts playback directly. */
+/**
+ * Audio playback from album/detail surfaces starts in the docked mini player
+ * without leaving the page; expand it into the full watch view so AudioStage
+ * assertions run against the active session.
+ */
+async function openDockedPlayer(
+  page: Page,
+  stayingOn: RegExp,
+  targetWatchURL: RegExp,
+): Promise<void> {
+  const mini = page.getByRole("region", { name: "Now playing" });
+  await expect(mini).toBeVisible();
+  await expect(page).toHaveURL(stayingOn);
+  await expect.poll(async () => (await mediaState(page))?.paused, { timeout: 10_000 }).toBe(false);
+  await mini.getByRole("button", { name: "Open player" }).click();
+  await expect(page).toHaveURL(targetWatchURL);
+}
+
+/** Plays Track One from its album page's track list (CORE-1635), which starts docked playback. */
 async function playAlbumFromTrackOne(page: Page): Promise<void> {
   await page.goto(`/web/entity/${library.albumEntityID}`);
   await page
     .getByRole("button", { name: /Track One/ })
     .first()
     .click();
-  await expect(page).toHaveURL(watchAddress(library.tracks[0].id));
+  await openDockedPlayer(page, /\/web\/entity\//, watchAddress(library.tracks[0].id));
 }
 
 test("plays an album and advances to its next track (CORE-1640)", async ({ page }) => {
@@ -171,6 +189,7 @@ test("a track from a mixed shelf queues only audio items (CORE-1490)", async ({ 
       .first()
       .click();
     await page.locator(".bf-detail-play").click();
+    await openDockedPlayer(page, /\/web\/media\//, /\/web\/watch\//);
     await expect(page.locator(AUDIO_TITLE)).toHaveText("Lone Track");
     await expectPlaying(page);
     await expect(page.locator(".bf-audio-position")).toHaveText(/ of 2$/, {
