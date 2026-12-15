@@ -208,6 +208,7 @@ function playing() {
   const element = document.createElement("video");
   element.src = "/api/media/m1/stream";
   Object.defineProperty(element, "paused", { configurable: true, get: () => false });
+  Object.defineProperty(element, "readyState", { configurable: true, get: () => 4 });
   Object.defineProperty(element, "duration", { configurable: true, get: () => 10 });
   let time = 9.2;
   Object.defineProperty(element, "currentTime", {
@@ -227,6 +228,7 @@ function starting() {
   let paused = true;
   let time = 0;
   Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+  Object.defineProperty(element, "readyState", { configurable: true, get: () => 4 });
   Object.defineProperty(element, "duration", { configurable: true, get: () => 2 });
   Object.defineProperty(element, "currentTime", {
     configurable: true,
@@ -863,6 +865,7 @@ describe("useGaplessAudio", () => {
     await vi.waitFor(() => expect(sources).toHaveLength(2));
 
     // m2 ends on Web Audio while m3 is already chained and the video has not ended yet.
+    contexts[0].currentTime = 8;
     act(() => sources[0].onended?.());
     expect(onSegmentEnded).toHaveBeenCalledTimes(1);
     expect(onSegmentEnded).toHaveBeenCalledWith("m2");
@@ -880,8 +883,46 @@ describe("useGaplessAudio", () => {
     await vi.waitFor(() => expect(sources).toHaveLength(3));
     hook2.rerender({ mediaID: "m2", next: nextItem("m3") });
     await vi.waitFor(() => expect(sources).toHaveLength(4));
+    contexts[1].currentTime = 8;
     ended2 = true;
     act(() => sources[2].onended?.());
     expect(onSegmentEnded2).not.toHaveBeenCalled();
+  });
+
+  it("ignores premature node.onended before segment.start + segment.duration - 0.5", async () => {
+    const element = playing();
+    const onSegmentEnded = vi.fn();
+    const hook = render(element, false, onSegmentEnded);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    await vi.waitFor(() => expect(sources).toHaveLength(2));
+
+    // m2 was scheduled at 5.8 with duration 2 (end = 7.8); firing onended at 5.0 is premature.
+    contexts[0].currentTime = 5;
+    act(() => sources[0].onended?.());
+    expect(onSegmentEnded).not.toHaveBeenCalled();
+  });
+
+  it("does not schedule join() when readyState < 2, currentTime === 0, or endsIn < JOIN_MARGIN_SECONDS", async () => {
+    // 1. readyState < 2
+    const notReady = playing();
+    Object.defineProperty(notReady, "readyState", { configurable: true, get: () => 1 });
+    render(notReady);
+    await settle();
+    expect(sources).toHaveLength(0);
+
+    // 2. currentTime === 0
+    const atZero = playing();
+    atZero.currentTime = 0;
+    render(atZero);
+    await settle();
+    expect(sources).toHaveLength(0);
+
+    // 3. endsIn < JOIN_MARGIN_SECONDS (remaining = 0.01 < 0.05)
+    const tooLate = playing();
+    tooLate.currentTime = 9.99;
+    render(tooLate);
+    await settle();
+    expect(sources).toHaveLength(0);
   });
 });

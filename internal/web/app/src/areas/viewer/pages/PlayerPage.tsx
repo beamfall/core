@@ -1343,9 +1343,9 @@ function FeaturePlayer({
     issuedNext,
     skippedIDs,
   ]);
-  const endedAdvanceRef = useRef<(() => void) | null>(null);
+  const endedAdvanceRef = useRef<((source?: "video" | "gapless") => void) | null>(null);
   const handleGaplessSegmentEnded = useCallback((endedID: string) => {
-    if (endedID === mediaIdRef.current) endedAdvanceRef.current?.();
+    if (endedID === mediaIdRef.current) endedAdvanceRef.current?.("gapless");
   }, []);
   // Decode early, then let the ended read authorize both the sound and the route.
   const confirmGaplessAdvance = useGaplessAudio({
@@ -2154,7 +2154,14 @@ function FeaturePlayer({
     const video = videoRef.current;
     if (!video) return;
     const clearAdvance = () => {
-      advancedForRef.current = null;
+      if (
+        !video.ended &&
+        (!Number.isFinite(video.duration) ||
+          video.duration <= 0 ||
+          video.currentTime < video.duration - 2)
+      ) {
+        advancedForRef.current = null;
+      }
     };
     video.addEventListener("play", clearAdvance);
     video.addEventListener("seeked", clearAdvance);
@@ -2167,7 +2174,7 @@ function FeaturePlayer({
     const video = videoRef.current;
     if (!isAudio || !playing || state.mediaID !== mediaId || !video || partyLeads) return;
     if (!serverQueueRun && !playNext && !loopItem && !queueEditPending) return;
-    const advance = () => {
+    const advance = (source: "video" | "gapless" = "video") => {
       if (sleepEndsItemRef.current) {
         setSleepTimer(null);
         return;
@@ -2181,6 +2188,26 @@ function FeaturePlayer({
       // A Play now still fading out owns the advance: the end moves its skip
       // on at once, to the item the listener picked (CORE-3348).
       if (finishFadeAdvance()) return;
+      if (source === "video") {
+        const infoDuration = state.info?.timeline?.durationSeconds ?? 0;
+        const elemDuration =
+          Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        const effectiveDuration =
+          infoDuration > 0 ? Math.max(infoDuration, elemDuration) : elemDuration;
+        const cutoff =
+          containerSkips.last > 0 && effectiveDuration > containerSkips.last
+            ? effectiveDuration - containerSkips.last
+            : effectiveDuration;
+        if (!multipart && effectiveDuration > 5 && video.currentTime * songScale < cutoff - 2.5) {
+          console.warn("[beamfall:player] ignored premature audio ended", {
+            mediaId,
+            currentTime: video.currentTime,
+            effectiveDuration,
+            elemDuration,
+          });
+          return;
+        }
+      }
       if (advancedForRef.current === mediaId) return;
       if (serverQueueRun) {
         advancedForRef.current = mediaId || null;
@@ -2198,16 +2225,18 @@ function FeaturePlayer({
         playNext?.();
       }
     };
+    const onVideoEnded = () => advance("video");
     endedAdvanceRef.current = advance;
-    video.addEventListener("ended", advance);
+    video.addEventListener("ended", onVideoEnded);
     return () => {
       if (endedAdvanceRef.current === advance) endedAdvanceRef.current = null;
-      video.removeEventListener("ended", advance);
+      video.removeEventListener("ended", onVideoEnded);
     };
   }, [
     isAudio,
     playing,
     state.mediaID,
+    state.info?.timeline?.durationSeconds,
     mediaId,
     partyLeads,
     serverQueueRun,
@@ -2220,6 +2249,9 @@ function FeaturePlayer({
     queueEditPending,
     restart,
     setSleepTimer,
+    containerSkips.last,
+    multipart,
+    songScale,
   ]);
   // A sequenced item that ends with nothing to advance to offers the next one
   // in its sequence, as a choice only (CORE-3013, ADR-0055 §2.4).

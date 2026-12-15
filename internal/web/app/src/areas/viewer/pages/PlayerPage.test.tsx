@@ -1703,6 +1703,51 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     await waitFor(() => expect(lastPlayedID()).toBe("media-t2"));
   });
 
+  it("ignores a premature ended event mid-song and advances once at genuine end", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      renderPlayer(
+        playerState({
+          phase: "playing",
+          info: {
+            mediaClass: "audio",
+            timeline: { durationSeconds: 200 },
+            next: {
+              mediaID: "media-t2",
+              mediaClass: "audio",
+              streams: [{ kind: "direct-play", url: "/api/media/t2" }],
+            },
+          } as PlayerState["info"],
+        }),
+        { title: "Alpha" },
+      );
+      const video = stageVideo();
+      Object.defineProperty(video, "duration", { configurable: true, value: 200 });
+      video.currentTime = 15;
+      fireEvent.ended(video);
+      await act(async () => {});
+      expect(lastPlayedID()).toBe("media-alpha");
+      expect(warn).toHaveBeenCalledWith(
+        "[beamfall:player] ignored premature audio ended",
+        expect.objectContaining({
+          mediaId: "media-alpha",
+          currentTime: 15,
+          effectiveDuration: 200,
+          elemDuration: 200,
+        }),
+      );
+
+      video.currentTime = 199.5;
+      fireEvent.ended(video);
+      await waitFor(() => expect(lastPlayedID()).toBe("media-t2"));
+      expect(
+        vi.mocked(usePlayer).mock.calls.filter(([id]) => id === "media-t2").length,
+      ).toBeGreaterThanOrEqual(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("does not advance into an issued next once the media read says plays-alone (CORE-3147)", async () => {
     vi.mocked(fetchMedia).mockResolvedValue({
       id: "media-alpha",
@@ -2046,6 +2091,7 @@ describe("PlayerPage server Play Queue", () => {
     act(() => controls()?.onMusicQueueOpenChange?.(true));
     await waitFor(() => expect(controls()?.onNextInQueue).toBeTypeOf("function"));
     // B ends under the fade: the declined skip does not swallow the end, whose own read picks D.
+    video.currentTime = 199;
     fireEvent.ended(video);
     await waitFor(() => expect(playingID()).toBe(d.id));
     expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === c.id)).toBe(false);
@@ -3640,6 +3686,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
 
   it("moves a Play now still fading out on at once, once, when the track ends under it", async () => {
     const video = await playNowAudibly();
+    video.currentTime = 199;
     act(() => {
       video.dispatchEvent(new Event("ended"));
     });
@@ -3660,6 +3707,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
       act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.shuffle?.onToggle());
       // A hidden tab runs no animation frames: the skip cannot wait for them.
       hidden.mockReturnValue(true);
+      video.currentTime = 199;
       act(() => {
         document.dispatchEvent(new Event("visibilitychange"));
         video.dispatchEvent(new Event("ended"));

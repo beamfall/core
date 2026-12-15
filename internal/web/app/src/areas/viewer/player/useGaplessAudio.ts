@@ -381,7 +381,14 @@ function schedule(
     bridge.segments = bridge.segments.filter((other) => other !== segment);
     release(node);
     bridge.tracks.delete(mediaID);
-    if (bridge.segments.length > 0 && !video.ended) bridge.onSegmentEnded?.(mediaID);
+    if (
+      bridge.segments.length > 0 &&
+      !video.ended &&
+      segment.duration > 0 &&
+      bridge.context.currentTime >= segment.start + segment.duration - 0.5
+    ) {
+      bridge.onSegmentEnded?.(mediaID);
+    }
     // The last decoded track is over and nothing follows it: the muted element
     // has ended too, or ends within the drift, and then gets its sound back.
     if (bridge.segments.length === 0 && (video.ended || video.paused)) handBack(video);
@@ -684,6 +691,13 @@ export function useGaplessAudio({
       const bridge = bridges.get(video);
       if (bridge) wake(bridge);
     };
+    const onVisibilityChange = () => {
+      if (document.hidden) return;
+      const bridge = bridges.get(video);
+      if (bridge && bridge.segments.length > 0 && muteHeld(video) && video.paused && !video.ended) {
+        void video.play().catch(() => {});
+      }
+    };
     video.addEventListener("pause", onPause);
     video.addEventListener("seeking", onSeeking);
     video.addEventListener("seeked", onSeeked);
@@ -699,6 +713,7 @@ export function useGaplessAudio({
     video.addEventListener("play", onPlay);
     document.addEventListener("pointerdown", onGesture, true);
     document.addEventListener("keydown", onGesture, true);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       video.removeEventListener("pause", onPause);
       video.removeEventListener("seeking", onSeeking);
@@ -715,6 +730,7 @@ export function useGaplessAudio({
       video.removeEventListener("play", onPlay);
       document.removeEventListener("pointerdown", onGesture, true);
       document.removeEventListener("keydown", onGesture, true);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [videoRef]);
 
@@ -839,7 +855,12 @@ export function useGaplessAudio({
           video.paused ||
           video.seeking ||
           bridge.stalled ||
-          video.playbackRate !== 1)
+          video.playbackRate !== 1 ||
+          video.readyState < 2 ||
+          video.ended ||
+          !Number.isFinite(video.duration) ||
+          video.duration <= 0 ||
+          video.currentTime <= 0)
       )
         return;
       // The decoded track starts where the element's declared padding begins;
@@ -847,7 +868,7 @@ export function useGaplessAudio({
       const now = bridge.context.currentTime;
       const at = current ? current.start + current.duration : now + remaining() - padding;
       const endsIn = at - now;
-      if (!Number.isFinite(endsIn) || (!current && endsIn < JOIN_MARGIN_SECONDS)) return;
+      if (!Number.isFinite(endsIn) || endsIn < JOIN_MARGIN_SECONDS) return;
       if (!current && endsIn > JOIN_AHEAD_SECONDS) {
         clearTimeout(timer);
         timer = setTimeout(check, (endsIn - JOIN_AHEAD_SECONDS) * 1000);
