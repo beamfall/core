@@ -575,11 +575,16 @@ describe("AudioStage track change (CORE-2218)", () => {
           credits={[]}
         />,
       );
+      container.querySelector<HTMLButtonElement>(".bf-audio-queue-segment-btn:enabled")?.focus();
       act(() => resize(250));
       const slider = screen.getByRole("slider");
+      expect(document.activeElement).toBe(slider);
       fireEvent.keyDown(slider, { key: "ArrowRight" });
       expect(pick).toHaveBeenCalledWith(items[1]);
       act(() => resize(total * 24));
+      expect(document.activeElement).toBe(
+        container.querySelector(".bf-audio-queue-segment-btn:enabled"),
+      );
       expect(container.querySelectorAll(".bf-audio-queue-segment-btn")).toHaveLength(total);
     } finally {
       vi.unstubAllGlobals();
