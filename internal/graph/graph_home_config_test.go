@@ -322,3 +322,223 @@ func TestHomeShelfEvaluatesRollUpContainersForAudioMultiVsSingle(t *testing.T) {
 		t.Fatalf("rollUpContainers=false len = %d, want 3 media items: %#v", len(rawItems), rawItems)
 	}
 }
+
+func TestRecentlyAiredRollUpPreservesAirDateAndEngagement(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	const profile = store.ProfileID("profile-default")
+	const showID = store.EntityID("tv-show-1")
+	bundle := plugin.Bundle{
+		ID:          "tvkit",
+		Version:     "0.1.0",
+		DisplayName: plugin.L("TV Kit"),
+		MediaLabel:  plugin.L("Episode"),
+		MediaSubtitle: []plugin.LocaleString{
+			plugin.L("S{sequence} · E{index}"),
+		},
+		EntityKinds: []plugin.EntityKind{
+			{Name: "show", Archetype: "container", OrderedChildren: true, Relations: []plugin.RelationSpec{
+				{Name: "holds", ToKind: plugin.MediaKindName, Cardinality: "one"},
+			}},
+		},
+		Layouts: []plugin.LayoutSpec{{
+			ID:   "home",
+			Role: "browse",
+			Sections: []plugin.SectionSpec{
+				{ID: "shows", Kind: "grid", Title: plugin.L("Shows"), Source: plugin.SourceSpec{Kind: "entity-items", EntityKind: "show"}},
+			},
+		}},
+	}
+	registry, err := newTestPluginRegistry([]plugin.Bundle{bundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	library, err := st.CreateLibrary(ctx, "TV", false, string(bundle.ID), profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntity(ctx, store.Entity{ID: showID, LibraryID: library.ID, Kind: "show", Title: "Severance"}); err != nil {
+		t.Fatal(err)
+	}
+
+	addMedia := func(title, field string, date time.Time, seq, idx float64, linkShow bool) store.MediaID {
+		item, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+			LibraryID: library.ID, Path: "/tv/" + title + ".mkv", Title: title,
+			Container: "mkv", Codec: "h264", Class: store.MediaClassVideo, ContentFingerprint: "fp-tv-" + title,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := []store.MediaField{
+			{Name: "sequence", Type: store.EntityFieldNumber, Number: seq},
+			{Name: "index", Type: store.EntityFieldNumber, Number: idx},
+		}
+		if field != "" {
+			fields = append(fields, store.MediaField{Name: field, Type: store.EntityFieldDate, Date: date})
+		}
+		if err := st.SetMediaFields(ctx, item.ID, fields); err != nil {
+			t.Fatal(err)
+		}
+		if linkShow {
+			if err := st.UpsertEntityRelation(ctx, store.EntityRelation{
+				FromEntityID: showID, Name: "holds", ToMediaID: item.ID, SortOrder: new(int(idx)),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return item.ID
+	}
+
+	now := time.Now().UTC()
+	day0 := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	dNewest := day0.AddDate(0, 0, -1)
+	dFilm := day0.AddDate(0, 0, -2)
+	dOlder := day0.AddDate(0, 0, -5)
+	dFuture := day0.AddDate(0, 0, 3)
+
+	epOld := addMedia("Ep 1", "air-date", dOlder, 1, 1, true)
+	epNew := addMedia("Ep 2", "air-date", dNewest, 1, 2, true)
+	_ = addMedia("Ep Future", "air-date", dFuture, 1, 3, true)
+	filmID := addMedia("Standalone Film", "release-date", dFilm, 0, 0, false)
+
+	if _, err := st.SetItemWatched(ctx, profile, store.ItemTarget{MediaID: epOld}, true, store.LibraryFilter{AllLibraries: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. previewHomeShelf rolls up show episodes into one entity card keeping the latest air date & unplayed badge.
+	var preview HomeShelfPreviewInfo
+	execGraph(t, handler, authorizeViewer,
+		`query($shelf: HomeShelfInput!) { previewHomeShelf(shelf: $shelf, limit: 10) { items { id kind title subtitle engagement { totalCount remainingCount completed } } } }`,
+		map[string]any{"shelf": store.HomeShelf{
+			ID: "recently-aired", Title: "Recently Aired",
+			Display: store.HomeShelfDisplay{Style: "shelf", ArtworkSlot: "auto", Limit: 20},
+			Source:  store.HomeShelfSource{Type: "builtin", BuiltinKind: "recently-aired"},
+		}}, "previewHomeShelf", &preview)
+
+	if len(preview.Items) != 2 {
+		t.Fatalf("previewHomeShelf items = %+v, want 2 (rolled-up show + standalone film)", preview.Items)
+	}
+	if preview.Items[0].ID != string(showID) || preview.Items[0].Kind != "entity" {
+		t.Fatalf("items[0] = %+v, want entity %s", preview.Items[0], showID)
+	}
+	if got := preview.Items[0].Subtitle.Resolve("en"); got != dNewest.Format("Jan 2, 2006") {
+		t.Fatalf("rolled-up show subtitle = %q, want %q", got, dNewest.Format("Jan 2, 2006"))
+	}
+	if preview.Items[0].Engagement == nil || preview.Items[0].Engagement.RemainingCount != 2 || preview.Items[0].Engagement.TotalCount != 3 {
+		t.Fatalf("rolled-up show engagement = %+v, want remainingCount=2 totalCount=3", preview.Items[0].Engagement)
+	}
+	if preview.Items[1].ID != string(filmID) || preview.Items[1].Kind != "media" {
+		t.Fatalf("items[1] = %+v, want media %s", preview.Items[1], filmID)
+	}
+	if got := preview.Items[1].Subtitle.Resolve("en"); got != dFilm.Format("Jan 2, 2006") {
+		t.Fatalf("film subtitle = %q, want %q", got, dFilm.Format("Jan 2, 2006"))
+	}
+
+	// 2. Direct sourceItems(kind: "recently-aired") preserves air date subtitles (never overwritten by MediaSubtitle template).
+	var raw []SourceItem
+	execGraph(t, handler, authorizeViewer,
+		`query { sourceItems(kind: "recently-aired", limit: 10) { id subtitle } }`,
+		nil, "sourceItems", &raw)
+	if len(raw) != 3 {
+		t.Fatalf("sourceItems(recently-aired) = %+v, want 3", raw)
+	}
+	if raw[0].ID != string(epNew) || raw[0].Subtitle.Resolve("en") != dNewest.Format("Jan 2, 2006") {
+		t.Fatalf("raw[0] = %+v, want %s with %q", raw[0], epNew, dNewest.Format("Jan 2, 2006"))
+	}
+	if raw[1].ID != string(filmID) || raw[2].ID != string(epOld) {
+		t.Fatalf("raw order = %+v, want [%s, %s, %s]", raw, epNew, filmID, epOld)
+	}
+}
+
+func TestCalendarGraphHydratesMediaAndEntities(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	const profile = store.ProfileID("profile-default")
+	const showID = store.EntityID("cal-show-1")
+	bundle := plugin.Bundle{
+		ID:          "calkit",
+		Version:     "0.1.0",
+		DisplayName: plugin.L("Cal Kit"),
+		MediaLabel:  plugin.L("Episode"),
+		MediaSubtitle: []plugin.LocaleString{
+			plugin.L("S{sequence} · E{index}"),
+		},
+		EntityKinds: []plugin.EntityKind{
+			{Name: "show", Archetype: "container", OrderedChildren: true, Relations: []plugin.RelationSpec{
+				{Name: "holds", ToKind: plugin.MediaKindName, Cardinality: "one"},
+			}},
+		},
+		Layouts: []plugin.LayoutSpec{{
+			ID:   "home",
+			Role: "browse",
+			Sections: []plugin.SectionSpec{
+				{ID: "shows", Kind: "grid", Title: plugin.L("Shows"), Source: plugin.SourceSpec{Kind: "entity-items", EntityKind: "show"}},
+			},
+		}},
+	}
+	registry, err := newTestPluginRegistry([]plugin.Bundle{bundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	library, err := st.CreateLibrary(ctx, "TV", false, string(bundle.ID), profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntity(ctx, store.Entity{
+		ID: showID, LibraryID: library.ID, Kind: "show", Title: "Slow Horses",
+		Fields: []store.EntityField{{Name: "status", Type: store.EntityFieldText, Text: "Returning Series"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	day0 := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	d1 := day0.AddDate(0, 0, -7)
+	d2 := day0
+
+	for i, d := range []time.Time{d1, d2} {
+		ep, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+			LibraryID: library.ID, Path: "/cal/ep" + string(rune('1'+i)) + ".mkv", Title: "Ep " + string(rune('1'+i)),
+			Container: "mkv", Codec: "h264", Class: store.MediaClassVideo, ContentFingerprint: "fp-cal-ep-" + string(rune('1'+i)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMediaFields(ctx, ep.ID, []store.MediaField{
+			{Name: "air-date", Type: store.EntityFieldDate, Date: d},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertEntityRelation(ctx, store.EntityRelation{
+			FromEntityID: showID, Name: "holds", ToMediaID: ep.ID, SortOrder: new(i + 1),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if _, err := st.SetItemWatched(ctx, profile, store.ItemTarget{MediaID: ep.ID}, true, store.LibraryFilter{AllLibraries: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	from := day0.AddDate(0, 0, -10).Format("2006-01-02")
+	to := day0.AddDate(0, 0, 14).Format("2006-01-02")
+	var items []SourceItem
+	execGraph(t, handler, authorizeViewer,
+		`query($val: String!, $lib: String!) { sourceItems(kind: "calendar", value: $val, libraryID: $lib, limit: 400) { id kind title subtitle container { id title } engagement { completed totalCount remainingCount } } }`,
+		map[string]any{"val": from + ".." + to, "lib": string(library.ID)}, "sourceItems", &items)
+
+	if len(items) != 4 {
+		t.Fatalf("calendar items = %+v, want 4 (2 aired episodes + 2 expected weekly airings)", items)
+	}
+	if items[0].Kind != "media" || items[0].Container == nil || items[0].Container.ID != string(showID) ||
+		items[0].Engagement == nil || !items[0].Engagement.Completed {
+		t.Fatalf("items[0] = %+v, want completed media with container %s", items[0], showID)
+	}
+	if items[2].Kind != "entity" || items[2].ID != string(showID) ||
+		items[2].Subtitle.Resolve("en") != day0.AddDate(0, 0, 7).Format("2006-01-02")+"|expected" {
+		t.Fatalf("items[2] = %+v, want expected entity for +7d", items[2])
+	}
+}

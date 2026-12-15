@@ -29,7 +29,7 @@ var (
 	homeShelfStyles     = []string{"shelf", "grid", "list"}
 	homeArtworkSlots    = []string{"auto", "poster", "landscape", "square"}
 	homeSourceTypes     = []string{"builtin", "rules", "playlist", "collection", "saved-filter", "library", "entity"}
-	homeBuiltinKinds    = []string{"continue-watching", "next-up", "continue-listening", "watchlist", "recently-added", "most-played", "favorites", "random"}
+	homeBuiltinKinds    = []string{"continue-watching", "next-up", "continue-listening", "watchlist", "recently-added", "recently-aired", "most-played", "favorites", "random"}
 	homeRandomSeedModes = []string{"", "session", "hourly", "daily"}
 )
 
@@ -130,6 +130,13 @@ func DefaultHomeConfig() HomeConfig {
 				HideWhenEmpty: true,
 				Display:       HomeShelfDisplay{Style: "shelf", ArtworkSlot: "auto", Limit: 20},
 				Source:        HomeShelfSource{Type: "builtin", BuiltinKind: "recently-added"},
+			},
+			{
+				ID:            "recently-aired",
+				Title:         "Recently Aired",
+				HideWhenEmpty: true,
+				Display:       HomeShelfDisplay{Style: "shelf", ArtworkSlot: "auto", Limit: 20},
+				Source:        HomeShelfSource{Type: "builtin", BuiltinKind: "recently-aired"},
 			},
 			{
 				ID:            "your-most-played",
@@ -328,6 +335,8 @@ func defaultTitleForHomeSource(src HomeShelfSource) string {
 			return "Watchlist"
 		case "recently-added":
 			return "Recently Added"
+		case "recently-aired":
+			return "Recently Aired"
 		case "most-played":
 			return "Your Most-Played"
 		case "favorites":

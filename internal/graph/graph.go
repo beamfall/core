@@ -2493,7 +2493,11 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	if grid != nil && len(grid.dedupeShelves) > 0 {
 		return h.heroSourceItems(ctx, scope, req, filter, queryText, grid)
 	}
-	return h.resolveSourceItems(ctx, scope, req, filter, queryText, grid, boundedIntVar(req, "limit", 50, 200), nonNegativeIntVar(req, "offset"))
+	maxLimit := 200
+	if stringVar(req, "kind") == "calendar" {
+		maxLimit = 500
+	}
+	return h.resolveSourceItems(ctx, scope, req, filter, queryText, grid, boundedIntVar(req, "limit", 50, maxLimit), nonNegativeIntVar(req, "offset"))
 }
 
 // resolveSourceItems evaluates one Source read once the request is validated

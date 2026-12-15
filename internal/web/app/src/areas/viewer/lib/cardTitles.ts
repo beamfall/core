@@ -55,18 +55,20 @@ export function cardSubline(
 ): string {
   const byline = cardByline(item);
   const year = item.year && item.year > 0 ? String(item.year) : "";
+  const yearInLead = Boolean(year && lead && lead.includes(year));
   if (showsAudioEntityDetails(item)) {
-    return [byline, year].filter(Boolean).join(" · ");
+    return [byline, lead, yearInLead ? "" : year].filter(Boolean).join(" · ");
   }
   // A Media card prints its runtime on a line of its own, so a summary that
   // only restates it ("45 sec" over "0:45") is left out.
   const summary = restatesRuntime(item) ? "" : item.summary;
+  const effectiveYear = showYear && !yearInLead ? year : "";
   // A listener reads who made a track before its album, so an audio card
   // names its artist first and a long album title cannot crowd it out.
   const parts =
     item.mediaClass === "audio"
-      ? [byline, lead, showYear ? year : "", summary]
-      : [lead, showYear ? year : "", byline, summary];
+      ? [byline, lead, effectiveYear, summary]
+      : [lead, effectiveYear, byline, summary];
   return [...new Set(parts.filter(Boolean))].join(" · ");
 }
 

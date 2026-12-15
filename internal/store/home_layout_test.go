@@ -166,7 +166,7 @@ func TestResolveHomeLayoutAnchorsUnorderedRows(t *testing.T) {
 	for _, row := range got.Rows {
 		keys = append(keys, row.Key)
 	}
-	want := []string{"watchlist", "recent", "your-most-played", "custom.abc", "continue", "next-up", "continue-listening"}
+	want := []string{"watchlist", "recent", "recently-aired", "your-most-played", "custom.abc", "continue", "next-up", "continue-listening"}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("order = %v, want %v", keys, want)
 	}

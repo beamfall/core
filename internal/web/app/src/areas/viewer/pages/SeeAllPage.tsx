@@ -1,4 +1,4 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, CalendarDays, LayoutGrid } from "lucide-react";
 import {
   type ReactNode,
   startTransition,
@@ -8,14 +8,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getIdentityEpochSignal, isAuthRejection } from "@/lib/api";
 import { displayString } from "@/lib/display";
-import type { HomeMediaView, SourceItem } from "@/lib/graphql/types";
+import type { HomeMediaView, LibrarySummary, SourceItem } from "@/lib/graphql/types";
 import { fetchHomeLibraries, type HomeLibrary } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { HOME_NODE_ID, nodePath } from "@/lib/nodePath";
@@ -23,6 +23,7 @@ import { useSession, useViewerIdentity } from "@/lib/session";
 import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import { clearViewerCache } from "@/lib/viewerCache";
 import { useEngagementEpoch } from "../actions";
+import { AirCalendar, defaultCalendarLibraryID } from "../components/AirCalendar";
 import { GridControls } from "../components/GridControls";
 import { invalidateHomeRecentCache, reconcileHomeRecentCache } from "../components/HomeRecent";
 import { MediaItemCard } from "../components/MediaItemCard";
@@ -114,6 +115,7 @@ export function SeeAllPage() {
       ctx={pageContext}
       identity={identity}
       manifestRevision={manifest?.generatedAt}
+      libraries={manifest?.libraries ?? []}
       mediaView={mediaView}
       controls={
         ctx?.layoutID && (
@@ -170,18 +172,23 @@ function SeeAllResults({
   ctx,
   identity,
   manifestRevision,
+  libraries,
   mediaView,
   controls,
 }: {
   ctx: PageContext | null;
   identity: string | null;
   manifestRevision?: string;
+  libraries: readonly LibrarySummary[];
   mediaView: HomeMediaView;
   controls: ReactNode;
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
+  const isRecentlyAired =
+    ctx?.section.source?.kind === "recently-aired" || ctx?.section.id === "recently-aired";
+  const [viewMode, setViewMode] = useState<"grid" | "calendar">("grid");
 
   const [result, setResult] = useState({ items: [] as SourceItem[], mediaView, manifestRevision });
   const current = result.mediaView === mediaView && result.manifestRevision === manifestRevision;
@@ -213,7 +220,10 @@ function SeeAllResults({
     const countLabel = groupsNewByContainer(ctx.section)
       ? (count: number) => t("cardNewCount", { count })
       : () => "";
-    return groupByContainer(loaded, countLabel, { multiItemContainers });
+    return groupByContainer(loaded, countLabel, {
+      multiItemContainers,
+      preserveSubtitle: ctx.section.source?.kind === "recently-aired",
+    });
   }, [ctx, foldSeeAll, loaded, multiItemContainers, t]);
   const gridRef = useRef<HTMLUListElement | null>(null);
   const gridWindow = useVirtualGrid({
@@ -380,6 +390,8 @@ function SeeAllResults({
     );
   }
 
+  const showCalendar = isRecentlyAired && viewMode === "calendar";
+
   return (
     <AppShell actions={<ViewerActions />}>
       <PageContainer width="full">
@@ -391,74 +403,132 @@ function SeeAllResults({
             </button>
           }
           title={title ? displayString(title, displayLocale) : undefined}
+          actions={
+            isRecentlyAired ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="inline-flex items-center rounded-lg border border-[var(--border-control-quiet)] bg-[var(--control-bg)] p-0.5"
+                  role="tablist"
+                  aria-label="Recently Aired view"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "grid"}
+                    onClick={() => setViewMode("grid")}
+                    className={
+                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors " +
+                      (viewMode === "grid"
+                        ? "bg-[var(--bg-raised)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]")
+                    }
+                  >
+                    <LayoutGrid className="size-3.5" aria-hidden />
+                    {t("calendarViewGrid")}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "calendar"}
+                    onClick={() => setViewMode("calendar")}
+                    className={
+                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors " +
+                      (viewMode === "calendar"
+                        ? "bg-[var(--bg-raised)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]")
+                    }
+                  >
+                    <CalendarDays className="size-3.5" aria-hidden />
+                    {t("calendarViewCalendar")}
+                  </button>
+                </div>
+                <Link
+                  to="/calendar"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-control-quiet)] bg-[var(--control-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] no-underline transition-colors hover:bg-[var(--control-bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <CalendarDays className="size-3.5" aria-hidden />
+                  {t("calendarOpenFull")}
+                </Link>
+              </div>
+            ) : undefined
+          }
         />
-        {controls}
-        {firstPageLoading && (
-          <div aria-busy="true" className="bf-grid">
-            <span className="sr-only">{t("loading")}</span>
-            {showSkeleton &&
-              Array.from({ length: 12 }).map((_, i) => (
-                <Skeleton key={i} aria-hidden className="bf-shimmer aspect-[2/3] w-full" />
-              ))}
-          </div>
-        )}
-        {loadFailed && (
-          <div role="alert" className="bf-empty flex flex-col gap-3">
-            <p className="text-sm text-[var(--text-secondary)]">{t("seeAllLoadFailed")}</p>
-            <Button variant="outline" className="self-start" onClick={reloadShown}>
-              {t("jobRetryAction")}
-            </Button>
-          </div>
-        )}
-        {empty && (
-          <div className="bf-empty flex flex-col gap-2" role="status">
-            <p className="text-sm text-[var(--text-secondary)]">{t("libraryEmptyTitle")}</p>
-          </div>
-        )}
-        <ul
-          ref={gridRef}
-          aria-busy={refetching || undefined}
-          className={`bf-grid transition-opacity${refetching ? " opacity-60" : ""}`}
-          style={items.length === 0 ? { display: "none" } : undefined}
-        >
-          {gridWindow && gridWindow.topPad > 0 && (
-            <li
-              aria-hidden
-              role="presentation"
-              className="bf-grid-spacer"
-              style={{ gridColumn: "1 / -1", height: `${gridWindow.topPad}px` }}
-            />
-          )}
-          {visibleItems.map((item, offset) => {
-            const index = start + offset;
-            return (
-              <MediaItemCard
-                key={`${item.id}-${index}`}
-                item={item}
-                posInSet={index + 1}
-                setSize={items.length}
-                queue={queue ?? playQueueOf([item])}
-                showYear={showsYear(item, repeated)}
-                intrinsicArtwork={ctx.home}
-                priority={index < 6}
-              />
-            );
-          })}
-          {gridWindow && gridWindow.bottomPad > 0 && (
-            <li
-              aria-hidden
-              role="presentation"
-              className="bf-grid-spacer"
-              style={{ gridColumn: "1 / -1", height: `${gridWindow.bottomPad}px` }}
-            />
-          )}
-        </ul>
-        {hasMore && items.length > 0 && (
-          <div className="flex justify-center">
-            <Button onClick={loadPage} disabled={busy}>
-              {t("loadMore")}
-            </Button>
-          </div>
+        {showCalendar ? (
+          <AirCalendar
+            libraries={libraries}
+            defaultLibraryID={defaultCalendarLibraryID(libraries, displayLocale)}
+          />
+        ) : (
+          <>
+            {controls}
+            {firstPageLoading && (
+              <div aria-busy="true" className="bf-grid">
+                <span className="sr-only">{t("loading")}</span>
+                {showSkeleton &&
+                  Array.from({ length: 12 }).map((_, i) => (
+                    <Skeleton key={i} aria-hidden className="bf-shimmer aspect-[2/3] w-full" />
+                  ))}
+              </div>
+            )}
+            {loadFailed && (
+              <div role="alert" className="bf-empty flex flex-col gap-3">
+                <p className="text-sm text-[var(--text-secondary)]">{t("seeAllLoadFailed")}</p>
+                <Button variant="outline" className="self-start" onClick={reloadShown}>
+                  {t("jobRetryAction")}
+                </Button>
+              </div>
+            )}
+            {empty && (
+              <div className="bf-empty flex flex-col gap-2" role="status">
+                <p className="text-sm text-[var(--text-secondary)]">{t("libraryEmptyTitle")}</p>
+              </div>
+            )}
+            <ul
+              ref={gridRef}
+              aria-busy={refetching || undefined}
+              className={`bf-grid transition-opacity${refetching ? " opacity-60" : ""}`}
+              style={items.length === 0 ? { display: "none" } : undefined}
+            >
+              {gridWindow && gridWindow.topPad > 0 && (
+                <li
+                  aria-hidden
+                  role="presentation"
+                  className="bf-grid-spacer"
+                  style={{ gridColumn: "1 / -1", height: `${gridWindow.topPad}px` }}
+                />
+              )}
+              {visibleItems.map((item, offset) => {
+                const index = start + offset;
+                return (
+                  <MediaItemCard
+                    key={`${item.id}-${index}`}
+                    item={item}
+                    posInSet={index + 1}
+                    setSize={items.length}
+                    queue={queue ?? playQueueOf([item])}
+                    showYear={showsYear(item, repeated)}
+                    intrinsicArtwork={ctx.home}
+                    priority={index < 6}
+                  />
+                );
+              })}
+              {gridWindow && gridWindow.bottomPad > 0 && (
+                <li
+                  aria-hidden
+                  role="presentation"
+                  className="bf-grid-spacer"
+                  style={{ gridColumn: "1 / -1", height: `${gridWindow.bottomPad}px` }}
+                />
+              )}
+            </ul>
+            {hasMore && items.length > 0 && (
+              <div className="flex justify-center">
+                <Button onClick={loadPage} disabled={busy}>
+                  {t("loadMore")}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </PageContainer>
     </AppShell>

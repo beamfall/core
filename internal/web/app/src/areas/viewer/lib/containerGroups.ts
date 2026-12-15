@@ -23,6 +23,7 @@ export function groupsNewByContainer(section: Section): boolean {
 
 const SHELF_CONTAINER_SOURCES = new Set([
   "recently-added",
+  "recently-aired",
   "focus-library",
   "recently-played",
   "most-played",
@@ -106,6 +107,8 @@ const EMPTY_CONTAINERS: ReadonlySet<string> = new Set();
 export interface GroupByContainerOptions {
   /** Container IDs confirmed to hold >= 2 visible items in catalog. */
   multiItemContainers?: ReadonlySet<string>;
+  /** Keep the leading item's subtitle (e.g. air date on recently-aired) on the folded container card. */
+  preserveSubtitle?: boolean;
 }
 
 /**
@@ -153,7 +156,8 @@ export function groupByContainer(
       kind: "entity",
       title: container.title,
       // Nothing left to watch is nothing new: a fully finished group names no count.
-      subtitle: label || undefined,
+      // Shelves like recently-aired carry the latest item's air date in subtitle.
+      subtitle: (options?.preserveSubtitle ? item.subtitle : undefined) || label || undefined,
       artwork: container.artwork,
       mediaClass: item.mediaClass,
     });

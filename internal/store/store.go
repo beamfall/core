@@ -4908,7 +4908,7 @@ const defaultSourceItemsLimit = 50
 // SourceItems returns visible Media rows for a bounded manifest Source.
 func (s *Store) SourceItems(ctx context.Context, filter LibraryFilter, query SourceQuery) ([]SourceItem, error) {
 	switch query.Kind {
-	case "", "recently-added", "all-items", "on-this-day", "continue-watching", "next-up", "recently-played", "most-played", "top-tracks", "top-artists", "top-albums", "listening-summary", "queue", "entity-items", "entity-media", "random", "resume-progress", "availability", "watched-by-any-profile", "directory", "smart-collection", "collection", "watchlist", "rated", "favorites", "subscription-new":
+	case "", "recently-added", "recently-aired", "calendar", "all-items", "on-this-day", "continue-watching", "next-up", "recently-played", "most-played", "top-tracks", "top-artists", "top-albums", "listening-summary", "queue", "entity-items", "entity-media", "random", "resume-progress", "availability", "watched-by-any-profile", "directory", "smart-collection", "collection", "watchlist", "rated", "favorites", "subscription-new":
 	default:
 		return []SourceItem{}, nil
 	}
@@ -4936,8 +4936,12 @@ func (s *Store) SourceItems(ctx context.Context, filter LibraryFilter, query Sou
 	if limit <= 0 {
 		limit = defaultSourceItemsLimit
 	}
-	if limit > 200 {
-		limit = 200
+	maxLimit := 200
+	if query.Kind == "calendar" {
+		maxLimit = 500
+	}
+	if limit > maxLimit {
+		limit = maxLimit
 	}
 	offset := query.Offset
 	if offset < 0 {
@@ -5090,6 +5094,10 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 		return s.allItemsSQL(ctx, filter, query, limit, offset)
 	case "on-this-day":
 		return s.onThisDayItemsSQL(ctx, filter, limit, offset)
+	case "recently-aired":
+		return s.recentlyAiredItemsSQL(ctx, filter, query.FieldFilters, query.EntityFilter, limit, offset)
+	case "calendar":
+		return s.calendarItemsSQL(ctx, filter, query, limit, offset)
 	case "random":
 		return s.randomItemsSQL(ctx, filter, query.Seed, limit, offset)
 	case "availability":

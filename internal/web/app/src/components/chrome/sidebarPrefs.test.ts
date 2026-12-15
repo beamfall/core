@@ -67,7 +67,12 @@ describe("Your stuff choice (CORE-2827)", () => {
       (entry) => entry.id,
       prefs.personal ?? EMPTY_SIDEBAR_PREFS,
     );
-    expect(pinned.map((entry) => entry.id)).toEqual(["playlists", "favorites", "history"]);
+    expect(pinned.map((entry) => entry.id)).toEqual([
+      "playlists",
+      "favorites",
+      "history",
+      "calendar",
+    ]);
     expect(unpinned).toEqual([]);
   });
 

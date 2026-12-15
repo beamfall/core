@@ -171,10 +171,33 @@ describe("foldNewShelf (CORE-2823)", () => {
     });
     expect(played[0].subtitle).toBeUndefined();
   });
+
+  it("preserves the leading episode air date subtitle when preserveSubtitle is set (recently-aired)", () => {
+    const dated = (id: string, show: string, date: string): SourceItem => ({
+      ...episode(id, show),
+      subtitle: { en: date },
+    });
+    const grouped = groupByContainer(
+      [
+        dated("s1e5", "Severance", "Dec 14, 2026"),
+        dated("s1e4", "Severance", "Dec 7, 2026"),
+        dated("film", "", "Dec 12, 2026"),
+      ],
+      () => "",
+      { preserveSubtitle: true },
+    );
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0]).toMatchObject({
+      id: "show-Severance",
+      kind: "entity",
+      title: "Severance",
+      subtitle: { en: "Dec 14, 2026" },
+    });
+  });
 });
 
 describe("groupsShelfByContainer", () => {
-  it("matches recently-added, recently-played, and most-played shelves only", () => {
+  it("matches recently-added, recently-aired, recently-played, and most-played shelves only", () => {
     const mk = (kind: Section["kind"], sourceKind: string): Section => ({
       id: `${kind}-${sourceKind}`,
       kind,
@@ -183,6 +206,7 @@ describe("groupsShelfByContainer", () => {
       source: { kind: sourceKind },
     });
     expect(groupsShelfByContainer(mk("shelf", "recently-added"))).toBe(true);
+    expect(groupsShelfByContainer(mk("shelf", "recently-aired"))).toBe(true);
     expect(groupsShelfByContainer(mk("shelf", "recently-played"))).toBe(true);
     expect(groupsShelfByContainer(mk("shelf", "most-played"))).toBe(true);
     expect(groupsShelfByContainer(mk("grid", "recently-played"))).toBe(false);

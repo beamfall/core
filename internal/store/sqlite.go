@@ -2981,6 +2981,441 @@ func (s *Store) sourceItemsSQL(ctx context.Context, filter LibraryFilter, fieldF
 	return items, nil
 }
 
+const airDateField = "air-date"
+
+func (s *Store) recentlyAiredItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilters map[string]any, entityFilter *EntityFilter, limit, offset int) ([]SourceItem, error) {
+	libraries, err := loadLibraries(ctx, s.catalogR)
+	if err != nil {
+		return nil, err
+	}
+	var visible []LibraryID
+	for _, library := range libraries {
+		if libraryVisible(library, filter) {
+			visible = append(visible, library.ID)
+		}
+	}
+	if len(visible) == 0 {
+		return []SourceItem{}, nil
+	}
+	cutoffMS := s.serverNow().UTC().Truncate(24 * time.Hour).Add(24*time.Hour - time.Millisecond).UnixMilli()
+	placeholders := make([]string, len(visible))
+	args := make([]any, 0, len(visible)+5)
+	args = append(args, airDateField, releaseDateField, cutoffMS)
+	for i, id := range visible {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	filterClause, filterArgs, err := mediaFieldFilterSQL(fieldFilters)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, filterArgs...)
+	entityClause, entityArgs := entityRelationFilterSQL(entityFilter, visible, false)
+	args = append(args, entityArgs...)
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	args = append(args, certArgs...)
+	args = append(args, limit, offset)
+	// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT m.id, m.title, m.library_id, m.duration_seconds,
+		       COALESCE(ad.value_ms, rd.value_ms) AS aired_ms
+		FROM media m
+		LEFT JOIN media_field_date ad ON ad.media_id = m.id AND ad.field = ?
+		LEFT JOIN media_field_date rd ON rd.media_id = m.id AND rd.field = ?
+		WHERE COALESCE(ad.value_ms, rd.value_ms) IS NOT NULL
+		  AND COALESCE(ad.value_ms, rd.value_ms) <= ?
+		  AND m.library_id IN (`+strings.Join(placeholders, ", ")+`)
+		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
+		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
+		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+filterClause+entityClause+certClause+`
+		ORDER BY aired_ms DESC, m.rowid DESC
+		LIMIT ? OFFSET ?
+	`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SourceItem{}
+	for rows.Next() {
+		var id MediaID
+		var title string
+		var libraryID LibraryID
+		var durationSeconds int
+		var releaseMS int64
+		if err := rows.Scan(&id, &title, &libraryID, &durationSeconds, &releaseMS); err != nil {
+			return nil, err
+		}
+		items = append(items, SourceItem{
+			ID:        id,
+			Kind:      "media",
+			Title:     title,
+			LibraryID: libraryID,
+			Summary:   mediaDurationSummary(durationSeconds),
+			Subtitle:  map[string]string{"en": time.UnixMilli(releaseMS).UTC().Format("Jan 2, 2006")},
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func parseCalendarRange(value string, todayUTC time.Time) (time.Time, time.Time) {
+	fromDay := todayUTC.AddDate(0, 0, -35)
+	toDay := todayUTC.AddDate(0, 0, 35)
+	if raw := strings.TrimSpace(value); raw != "" {
+		if left, right, ok := strings.Cut(raw, ".."); ok {
+			if f, err1 := time.Parse("2006-01-02", strings.TrimSpace(left)); err1 == nil {
+				if t, err2 := time.Parse("2006-01-02", strings.TrimSpace(right)); err2 == nil {
+					fromDay = f.UTC()
+					toDay = t.UTC()
+					if toDay.Before(fromDay) {
+						fromDay, toDay = toDay, fromDay
+					}
+					if toDay.Sub(fromDay) > 180*24*time.Hour {
+						toDay = fromDay.AddDate(0, 0, 180)
+					}
+				}
+			}
+		}
+	}
+	return fromDay, toDay
+}
+
+func inferCadenceDays(pastDays []time.Time, todayUTC time.Time) (int, bool) {
+	if len(pastDays) == 0 {
+		return 0, false
+	}
+	last := pastDays[len(pastDays)-1]
+	if len(pastDays) == 1 {
+		if !last.Before(todayUTC.AddDate(0, 0, -14)) {
+			return 7, true
+		}
+		return 0, false
+	}
+	tail := pastDays
+	if len(tail) > 4 {
+		tail = tail[len(tail)-4:]
+	}
+	gaps := make([]int, 0, len(tail)-1)
+	for i := 1; i < len(tail); i++ {
+		days := int(tail[i].Sub(tail[i-1]) / (24 * time.Hour))
+		if days > 0 {
+			gaps = append(gaps, days)
+		}
+	}
+	if len(gaps) == 0 {
+		if !last.Before(todayUTC.AddDate(0, 0, -14)) {
+			return 7, true
+		}
+		return 0, false
+	}
+	slices.Sort(gaps)
+	median := gaps[len(gaps)/2]
+	switch {
+	case median == 1:
+		return 1, true
+	case median >= 6 && median <= 8:
+		return 7, true
+	case median >= 13 && median <= 15:
+		return 14, true
+	default:
+		return 0, false
+	}
+}
+
+func (s *Store) calendarItemsSQL(ctx context.Context, filter LibraryFilter, query SourceQuery, limit, offset int) ([]SourceItem, error) {
+	libraries, err := loadLibraries(ctx, s.catalogR)
+	if err != nil {
+		return nil, err
+	}
+	var visible []LibraryID
+	for _, library := range libraries {
+		if libraryVisible(library, filter) {
+			visible = append(visible, library.ID)
+		}
+	}
+	if len(visible) == 0 {
+		return []SourceItem{}, nil
+	}
+	todayUTC := s.serverNow().UTC().Truncate(24 * time.Hour)
+	todayEndMS := todayUTC.Add(24*time.Hour - time.Millisecond).UnixMilli()
+	fromDay, toDay := parseCalendarRange(query.Value, todayUTC)
+	fromMS := fromDay.UnixMilli()
+	toMS := toDay.Add(24*time.Hour - time.Millisecond).UnixMilli()
+
+	placeholders := make([]string, len(visible))
+	libArgs := make([]any, len(visible))
+	for i, id := range visible {
+		placeholders[i] = "?"
+		libArgs[i] = id
+	}
+	libIn := strings.Join(placeholders, ", ")
+
+	type calEntry struct {
+		sortMS   int64
+		kindRank int
+		item     SourceItem
+	}
+	var entries []calEntry
+
+	// a) Aired & confirmed future Media (media_field_date air-date or release-date).
+	filterClause, filterArgs, err := mediaFieldFilterSQL(query.FieldFilters)
+	if err != nil {
+		return nil, err
+	}
+	entityClause, entityArgs := entityRelationFilterSQL(query.EntityFilter, visible, false)
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+
+	mediaArgs := make([]any, 0, 4+len(libArgs)+len(filterArgs)+len(entityArgs)+len(certArgs))
+	mediaArgs = append(mediaArgs, airDateField, releaseDateField, fromMS, toMS)
+	mediaArgs = append(mediaArgs, libArgs...)
+	mediaArgs = append(mediaArgs, filterArgs...)
+	mediaArgs = append(mediaArgs, entityArgs...)
+	mediaArgs = append(mediaArgs, certArgs...)
+
+	// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
+	mediaRows, err := s.catalogR.QueryContext(ctx, `
+		SELECT m.id, m.title, m.library_id, m.duration_seconds,
+		       COALESCE(ad.value_ms, rd.value_ms) AS aired_ms
+		FROM media m
+		LEFT JOIN media_field_date ad ON ad.media_id = m.id AND ad.field = ?
+		LEFT JOIN media_field_date rd ON rd.media_id = m.id AND rd.field = ?
+		WHERE COALESCE(ad.value_ms, rd.value_ms) IS NOT NULL
+		  AND COALESCE(ad.value_ms, rd.value_ms) BETWEEN ? AND ?
+		  AND m.library_id IN (`+libIn+`)
+		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
+		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
+		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+filterClause+entityClause+certClause+`
+		ORDER BY aired_ms ASC, m.rowid ASC
+	`, mediaArgs...)
+	if err != nil {
+		return nil, err
+	}
+	for mediaRows.Next() {
+		var id MediaID
+		var title string
+		var libraryID LibraryID
+		var durationSeconds int
+		var airedMS int64
+		if err := mediaRows.Scan(&id, &title, &libraryID, &durationSeconds, &airedMS); err != nil {
+			_ = mediaRows.Close()
+			return nil, err
+		}
+		dateKey := time.UnixMilli(airedMS).UTC().Format("2006-01-02")
+		status := "aired"
+		if airedMS > todayEndMS {
+			status = "upcoming"
+		}
+		entries = append(entries, calEntry{
+			sortMS:   airedMS,
+			kindRank: 0,
+			item: SourceItem{
+				ID:        id,
+				Kind:      "media",
+				Title:     title,
+				LibraryID: libraryID,
+				Summary:   mediaDurationSummary(durationSeconds),
+				Subtitle:  map[string]string{"en": dateKey + "|" + status},
+			},
+		})
+	}
+	if err := mediaRows.Err(); err != nil {
+		_ = mediaRows.Close()
+		return nil, err
+	}
+	_ = mediaRows.Close()
+
+	// b) Confirmed future Entities (entity_field_date air-date / first-air-date / release-date strictly after todayEndMS).
+	futureLoMS := max(todayEndMS+1, fromMS)
+	if futureLoMS <= toMS {
+		entArgs := make([]any, 0, 5+len(libArgs))
+		entArgs = append(entArgs, airDateField, "first-air-date", releaseDateField, futureLoMS, toMS)
+		entArgs = append(entArgs, libArgs...)
+		// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
+		entRows, err := s.catalogR.QueryContext(ctx, `
+			SELECT e.id, e.title, e.library_id, MIN(fd.value_ms) AS air_ms
+			FROM entity e
+			JOIN entity_field_date fd ON fd.entity_id = e.id AND fd.field IN (?, ?, ?)
+			WHERE fd.value_ms BETWEEN ? AND ?
+			  AND e.library_id IN (`+libIn+`)
+			  AND e.trashed_at_ms IS NULL
+			GROUP BY e.id
+			ORDER BY air_ms ASC, e.title ASC
+		`, entArgs...)
+		if err != nil {
+			return nil, err
+		}
+		for entRows.Next() {
+			var id EntityID
+			var title string
+			var libraryID LibraryID
+			var airMS int64
+			if err := entRows.Scan(&id, &title, &libraryID, &airMS); err != nil {
+				_ = entRows.Close()
+				return nil, err
+			}
+			dateKey := time.UnixMilli(airMS).UTC().Format("2006-01-02")
+			entries = append(entries, calEntry{
+				sortMS:   airMS,
+				kindRank: 1,
+				item: SourceItem{
+					ID:        MediaID(id),
+					Kind:      "entity",
+					Title:     title,
+					LibraryID: libraryID,
+					Subtitle:  map[string]string{"en": dateKey + "|upcoming"},
+				},
+			})
+		}
+		if err := entRows.Err(); err != nil {
+			_ = entRows.Close()
+			return nil, err
+		}
+		_ = entRows.Close()
+	}
+
+	// c) Projected Coming-Soon TV Airings for Returning Series / In Production shows.
+	if toMS > todayEndMS {
+		recentLoMS := todayUTC.AddDate(0, 0, -28).UnixMilli()
+		projArgs := make([]any, 0, 3+len(libArgs))
+		projArgs = append(projArgs, airDateField)
+		projArgs = append(projArgs, libArgs...)
+		projArgs = append(projArgs, recentLoMS, toMS)
+		// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
+		projRows, err := s.catalogR.QueryContext(ctx, `
+			SELECT DISTINCT s.id, s.title, s.library_id, md.value_ms
+			FROM entity s
+			JOIN entity_field_text st ON st.entity_id = s.id AND st.field = 'status' AND st.value IN ('Returning Series', 'In Production')
+			JOIN (
+				SELECT sr.to_entity_id AS show_id, mr.to_media_id AS media_id
+				FROM entity_relation sr
+				JOIN entity_relation mr ON mr.from_entity_id = sr.from_entity_id AND mr.to_media_id IS NOT NULL
+				WHERE sr.to_entity_id IS NOT NULL
+				UNION ALL
+				SELECT mr.from_entity_id AS show_id, mr.to_media_id AS media_id
+				FROM entity_relation mr
+				WHERE mr.to_media_id IS NOT NULL
+			) rel ON rel.show_id = s.id
+			JOIN media m ON m.id = rel.media_id AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
+			  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
+			       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))
+			JOIN media_field_date md ON md.media_id = m.id AND md.field = ?
+			WHERE s.library_id IN (`+libIn+`)
+			  AND s.trashed_at_ms IS NULL
+			  AND md.value_ms BETWEEN ? AND ?
+			ORDER BY s.id ASC, md.value_ms ASC
+		`, projArgs...)
+		if err != nil {
+			return nil, err
+		}
+		type showHistory struct {
+			id         EntityID
+			title      string
+			libraryID  LibraryID
+			pastSeen   map[string]bool
+			pastDays   []time.Time
+			futureSeen map[string]bool
+		}
+		shows := map[EntityID]*showHistory{}
+		var showOrder []EntityID
+		for projRows.Next() {
+			var id EntityID
+			var title string
+			var libraryID LibraryID
+			var airMS int64
+			if err := projRows.Scan(&id, &title, &libraryID, &airMS); err != nil {
+				_ = projRows.Close()
+				return nil, err
+			}
+			h, ok := shows[id]
+			if !ok {
+				h = &showHistory{
+					id:         id,
+					title:      title,
+					libraryID:  libraryID,
+					pastSeen:   map[string]bool{},
+					futureSeen: map[string]bool{},
+				}
+				shows[id] = h
+				showOrder = append(showOrder, id)
+			}
+			day := time.UnixMilli(airMS).UTC().Truncate(24 * time.Hour)
+			dayKey := day.Format("2006-01-02")
+			if airMS <= todayEndMS {
+				if !h.pastSeen[dayKey] {
+					h.pastSeen[dayKey] = true
+					h.pastDays = append(h.pastDays, day)
+				}
+			} else {
+				h.futureSeen[dayKey] = true
+			}
+		}
+		if err := projRows.Err(); err != nil {
+			_ = projRows.Close()
+			return nil, err
+		}
+		_ = projRows.Close()
+
+		for _, showID := range showOrder {
+			h := shows[showID]
+			stepDays, ok := inferCadenceDays(h.pastDays, todayUTC)
+			if !ok {
+				continue
+			}
+			next := h.pastDays[len(h.pastDays)-1].AddDate(0, 0, stepDays)
+			for !next.After(todayUTC) {
+				next = next.AddDate(0, 0, stepDays)
+			}
+			projected := 0
+			for !next.After(toDay) && projected < 4 {
+				dayKey := next.Format("2006-01-02")
+				if !h.futureSeen[dayKey] {
+					if !next.Before(fromDay) {
+						entries = append(entries, calEntry{
+							sortMS:   next.UnixMilli(),
+							kindRank: 2,
+							item: SourceItem{
+								ID:         MediaID(h.id),
+								Kind:       "entity",
+								Title:      h.title,
+								LibraryID:  h.libraryID,
+								MediaClass: MediaClassVideo,
+								Subtitle:   map[string]string{"en": dayKey + "|expected"},
+							},
+						})
+					}
+					projected++
+				}
+				next = next.AddDate(0, 0, stepDays)
+			}
+		}
+	}
+
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].sortMS != entries[j].sortMS {
+			return entries[i].sortMS < entries[j].sortMS
+		}
+		if entries[i].kindRank != entries[j].kindRank {
+			return entries[i].kindRank < entries[j].kindRank
+		}
+		if entries[i].item.Title != entries[j].item.Title {
+			return entries[i].item.Title < entries[j].item.Title
+		}
+		return entries[i].item.ID < entries[j].item.ID
+	})
+
+	if offset >= len(entries) {
+		return []SourceItem{}, nil
+	}
+	end := min(offset+limit, len(entries))
+	items := make([]SourceItem, 0, end-offset)
+	for _, entry := range entries[offset:end] {
+		items = append(items, entry.item)
+	}
+	return items, nil
+}
+
 func (s *Store) onThisDayItemsSQL(ctx context.Context, filter LibraryFilter, limit, offset int) ([]SourceItem, error) {
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {

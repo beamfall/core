@@ -1,4 +1,5 @@
 import {
+  CalendarDays,
   Cast,
   CircleHelp,
   Database,
@@ -120,6 +121,10 @@ export function AccountMenu({ showActivity = false }: { showActivity?: boolean }
             <Link to="/history" className="bf-account-item" aria-current={current("/history")}>
               <History aria-hidden />
               {t("historyTitle")}
+            </Link>
+            <Link to="/calendar" className="bf-account-item" aria-current={current("/calendar")}>
+              <CalendarDays aria-hidden />
+              {t("calendarTitle")}
             </Link>
             <Link to="/remote" className="bf-account-item" aria-current={current("/remote")}>
               <Cast aria-hidden />

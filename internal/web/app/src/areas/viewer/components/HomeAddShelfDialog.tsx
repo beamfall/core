@@ -19,6 +19,7 @@ const BUILTIN_FEEDS = [
   { kind: "continue-listening", title: "Continue Listening" },
   { kind: "watchlist", title: "Watchlist" },
   { kind: "recently-added", title: "Recently Added" },
+  { kind: "recently-aired", title: "Recently Aired" },
   { kind: "most-played", title: "Your Most-Played" },
   { kind: "favorites", title: "Favorites" },
 ];

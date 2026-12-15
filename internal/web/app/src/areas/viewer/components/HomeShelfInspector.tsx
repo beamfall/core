@@ -29,6 +29,7 @@ const BUILTIN_OPTIONS = [
   { value: "continue-listening", label: "Continue Listening" },
   { value: "watchlist", label: "Watchlist" },
   { value: "recently-added", label: "Recently Added" },
+  { value: "recently-aired", label: "Recently Aired" },
   { value: "most-played", label: "Your Most-Played" },
   { value: "favorites", label: "Favorites" },
   { value: "random", label: "Random Discovery" },

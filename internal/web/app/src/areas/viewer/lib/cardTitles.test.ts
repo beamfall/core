@@ -62,6 +62,25 @@ describe("card titles (CORE-2320)", () => {
     expect(cardSubline({ ...episode, summary: "S5 · E3" }, false)).toBe("S5 · E3");
     expect(cardSubline({ ...episode, subtitle: undefined }, false)).toBe("Reunion");
   });
+
+  it("does not duplicate the year when subtitle already includes a full date", () => {
+    const aired = {
+      ...item("m", "Severance", 2026),
+      kind: "entity" as const,
+      mediaClass: "video" as const,
+      subtitle: { en: "Dec 14, 2026" },
+    };
+    expect(cardSubline(aired, true)).toBe("Dec 14, 2026");
+
+    const album = {
+      ...item("a", "New Album", 2026),
+      kind: "entity" as const,
+      mediaClass: "audio" as const,
+      byline: ["Artist"],
+      subtitle: { en: "Dec 14, 2026" },
+    };
+    expect(cardSubline(album, true)).toBe("Artist · Dec 14, 2026");
+  });
 });
 
 describe("cardHeading for audio (CORE-2824)", () => {

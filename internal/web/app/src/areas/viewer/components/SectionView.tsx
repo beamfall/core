@@ -1,6 +1,6 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { type ReactNode, type Ref, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -102,11 +102,15 @@ export function SectionView({
   const repeated = useMemo(() => repeatedTitles(items), [items]);
   const title = displayString(section.title, displayLocale);
 
+  const isRecentlyAired =
+    section.source?.kind === "recently-aired" || section.id === "recently-aired";
+
   return (
     <section ref={sectionRef} className="bf-section flex flex-col gap-3">
       <SectionHeading
         title={title}
         level={headingLevel}
+        calendarHref={isRecentlyAired ? "/calendar" : undefined}
         onSeeAll={
           seeAll && (section.kind === "shelf" || items.length >= SECTION_GRID_CAP)
             ? () => navigate(seeAll.href, { state: seeAll.state })
@@ -181,20 +185,32 @@ export function SectionHeading({
   title,
   level: Heading = "h2",
   onSeeAll,
+  calendarHref,
 }: {
   title: string;
   level?: "h2" | "h3";
   onSeeAll?: () => void;
+  calendarHref?: string;
 }) {
   const t = useT();
   return (
     <Heading className="bf-section-title">
       <span>{title}</span>
-      {onSeeAll && (
-        <button type="button" onClick={onSeeAll} className="bf-see-all">
-          {t("seeAll")}
-          <ChevronRight aria-hidden className="size-4" />
-        </button>
+      {(calendarHref || onSeeAll) && (
+        <span className="inline-flex items-baseline gap-3">
+          {calendarHref && (
+            <Link to={calendarHref} className="bf-see-all no-underline">
+              <CalendarDays aria-hidden className="size-3.5" />
+              {t("calendarTitle")}
+            </Link>
+          )}
+          {onSeeAll && (
+            <button type="button" onClick={onSeeAll} className="bf-see-all">
+              {t("seeAll")}
+              <ChevronRight aria-hidden className="size-4" />
+            </button>
+          )}
+        </span>
       )}
     </Heading>
   );

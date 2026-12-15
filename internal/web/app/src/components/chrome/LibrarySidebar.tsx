@@ -1,4 +1,5 @@
 import {
+  CalendarDays,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -58,11 +59,13 @@ const PERSONAL_LABELS: Record<PersonalEntry["id"], StringKey> = {
   playlists: "playlistsTitle",
   favorites: "favoritesTitle",
   history: "historyTitle",
+  calendar: "calendarTitle",
 };
 const PERSONAL_ICONS: Record<PersonalEntry["id"], LucideIcon> = {
   playlists: ListOrdered,
   favorites: Heart,
   history: History,
+  calendar: CalendarDays,
 };
 
 export type SidebarGroup = "libraries" | "personal";

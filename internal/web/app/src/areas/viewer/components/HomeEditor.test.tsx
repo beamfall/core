@@ -196,4 +196,16 @@ describe("HomeEditor (Home Studio)", () => {
     });
     expect(await within(dialog).findByText("Match ALL")).toBeInTheDocument();
   });
+
+  it("exposes Recently Aired in both the Add shelf dialog and builtin inspector", async () => {
+    renderEditor();
+    fireEvent.click(await screen.findByRole("button", { name: "Add shelf" }));
+    const addDialog = await screen.findByRole("dialog", { name: "Add shelf" });
+    expect(within(addDialog).getByRole("button", { name: "Recently Aired" })).toBeInTheDocument();
+    fireEvent.click(within(addDialog).getByRole("button", { name: "Recently Aired" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Recently Aired" }));
+    const inspector = await screen.findByRole("dialog", { name: "Recently Aired" });
+    expect(within(inspector).getByRole("option", { name: "Recently Aired" })).toBeInTheDocument();
+  });
 });

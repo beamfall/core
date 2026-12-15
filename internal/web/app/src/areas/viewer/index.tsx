@@ -100,6 +100,9 @@ const FavoritesPage = lazyRoute(() =>
 const HistoryPage = lazyRoute(() =>
   import("./pages/HistoryPage").then((m) => ({ default: m.HistoryPage })),
 );
+const CalendarPage = lazyRoute(() =>
+  import("./pages/CalendarPage").then((m) => ({ default: m.CalendarPage })),
+);
 const CollectionListPage = lazyRoute(() =>
   import("./pages/CollectionListPage").then((m) => ({ default: m.CollectionListPage })),
 );
@@ -463,6 +466,7 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
               <Route path="/mydata" element={<MyDataPage />} />
               <Route path="/favorites" element={<FavoritesPage />} />
               <Route path="/history" element={<HistoryPage />} />
+              <Route path="/calendar" element={<CalendarPage />} />
               <Route path="/about" element={<HelpAboutPage />} />
               <Route path="/playlists" element={<PlaylistsPage />} />
               <Route path="/playlists/smart/:smartId" element={<SmartPlaylistPage />} />

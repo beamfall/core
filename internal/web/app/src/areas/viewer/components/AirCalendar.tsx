@@ -1,0 +1,910 @@
+import {
+  CalendarDays,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  List,
+  Play,
+  Search,
+  Sparkles,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { displayString } from "@/lib/display";
+import { fetchSourceItems } from "@/lib/graphql";
+import type { LibrarySummary, SourceItem } from "@/lib/graphql/types";
+import { useDisplayLocale, useT } from "@/lib/i18n";
+import { useSession } from "@/lib/session";
+import { artworkBucketURL, artworkSlotURL } from "../lib/artwork";
+import { PosterGlyph } from "./PosterGlyph";
+import "./AirCalendar.css";
+
+export type CalendarViewMode = "month" | "week" | "agenda";
+export type CalendarStatusFilter = "all" | "coming-soon" | "aired" | "unwatched";
+export type CalendarEntryStatus = "aired" | "today" | "upcoming" | "expected";
+
+export interface CalendarEntry {
+  key: string;
+  dateKey: string;
+  status: CalendarEntryStatus;
+  watched: boolean;
+  showTitle: string;
+  episodeTitle: string;
+  poster: string;
+  playable: boolean;
+  openHref: string;
+  playHref?: string;
+  item: SourceItem;
+}
+
+const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+export function toUTCDateKey(d: Date): string {
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function parseUTCDateKey(key: string): Date {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y || 1970, (m || 1) - 1, d || 1));
+}
+
+function addDaysUTC(d: Date, days: number): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + days));
+}
+
+function startOfMonthUTC(d: Date): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+}
+
+function endOfMonthUTC(d: Date): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
+}
+
+function startOfWeekUTC(d: Date): Date {
+  return addDaysUTC(d, -d.getUTCDay());
+}
+
+/**
+ * Parses `"YYYY-MM-DD|aired|upcoming|expected"` (or plain `"Jan 2, 2006"`) from
+ * `SourceItem.subtitle` into a typed calendar entry.
+ */
+export function parseCalendarEntry(
+  item: SourceItem,
+  locale: string,
+  todayKey: string,
+): CalendarEntry | null {
+  const raw = displayString(item.subtitle, locale).trim();
+  if (!raw) return null;
+
+  let dateKey = "";
+  let rawStatus = "";
+  if (raw.includes("|")) {
+    const [d, s] = raw.split("|", 2);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      dateKey = d;
+      rawStatus = (s ?? "").trim();
+    }
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    dateKey = raw;
+  } else {
+    const parsed = Date.parse(`${raw} UTC`);
+    if (!Number.isNaN(parsed)) {
+      dateKey = toUTCDateKey(new Date(parsed));
+    }
+  }
+  if (!dateKey) return null;
+
+  let status: CalendarEntryStatus;
+  if (rawStatus === "expected") {
+    status = "expected";
+  } else if (rawStatus === "upcoming" || dateKey > todayKey) {
+    status = "upcoming";
+  } else if (dateKey === todayKey) {
+    status = "today";
+  } else {
+    status = "aired";
+  }
+
+  const isMedia = item.kind === "media";
+  const watched = isMedia
+    ? Boolean(item.engagement?.completed)
+    : Boolean(
+        item.engagement &&
+          (item.engagement.totalCount ?? 0) > 0 &&
+          (item.engagement.remainingCount ?? 0) === 0,
+      );
+  const hasContainer = Boolean(item.container?.title?.trim());
+  const showTitle = hasContainer ? (item.container?.title.trim() ?? item.title) : item.title;
+  const episodeTitle = hasContainer ? item.title : "";
+  const poster =
+    item.container?.artwork?.poster ||
+    artworkSlotURL(item, "poster") ||
+    artworkSlotURL(item, "thumb");
+  const playable = isMedia && (status === "aired" || status === "today") && !item.locked;
+  const openHref = item.container?.id
+    ? `/entity/${encodeURIComponent(item.container.id)}`
+    : isMedia
+      ? `/media/${encodeURIComponent(item.id)}`
+      : `/entity/${encodeURIComponent(item.id)}`;
+  const playHref = playable ? `/watch/${encodeURIComponent(item.id)}` : undefined;
+
+  return {
+    key: `${item.kind}:${item.id}:${dateKey}:${status}`,
+    dateKey,
+    status,
+    watched,
+    showTitle,
+    episodeTitle,
+    poster,
+    playable,
+    openHref,
+    playHref,
+    item,
+  };
+}
+
+export function defaultCalendarLibraryID(
+  libraries: readonly LibrarySummary[],
+  locale: string,
+): string {
+  const tv = libraries.find(
+    (lib) =>
+      lib.id === "library-tv" ||
+      lib.icon === "tv" ||
+      /\btv\b/i.test(displayString(lib.title, locale)),
+  );
+  return tv?.id ?? "";
+}
+
+function formatMonthYear(d: Date, locale: string): string {
+  return new Intl.DateTimeFormat(locale || "en", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(d);
+}
+
+function formatWeekRange(start: Date, locale: string): string {
+  const end = addDaysUTC(start, 6);
+  const fmt = new Intl.DateTimeFormat(locale || "en", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+  return `${fmt.format(start)} – ${fmt.format(end)}, ${end.getUTCFullYear()}`;
+}
+
+function formatFullDay(dateKey: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale || "en", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(parseUTCDateKey(dateKey));
+}
+
+function formatShortDay(dateKey: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale || "en", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(parseUTCDateKey(dateKey));
+}
+
+export interface AirCalendarProps {
+  /** Pre-supplied items (for Storybook / tests). When omitted, fetches `kind: "calendar"` live. */
+  items?: readonly SourceItem[];
+  /** Initial library ID filter. Defaults to TV library when present, else All Libraries. */
+  defaultLibraryID?: string;
+  /** Override manifest libraries (used in Storybook / tests). */
+  libraries?: readonly LibrarySummary[];
+  initialView?: CalendarViewMode;
+  initialStatus?: CalendarStatusFilter;
+  /** Deterministic "today" override for Storybook / tests. */
+  today?: Date;
+}
+
+export function AirCalendar({
+  items: providedItems,
+  defaultLibraryID,
+  libraries: providedLibraries,
+  initialView = "month",
+  initialStatus = "all",
+  today: providedToday,
+}: AirCalendarProps) {
+  const t = useT();
+  const locale = useDisplayLocale();
+  const { manifest } = useSession();
+  const libraries = providedLibraries ?? manifest?.libraries ?? [];
+
+  const todayDate = useMemo(() => {
+    const base = providedToday ?? new Date();
+    return new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate()));
+  }, [providedToday]);
+  const todayKey = useMemo(() => toUTCDateKey(todayDate), [todayDate]);
+  const tomorrowKey = useMemo(() => toUTCDateKey(addDaysUTC(todayDate, 1)), [todayDate]);
+
+  const [view, setView] = useState<CalendarViewMode>(initialView);
+  const [statusFilter, setStatusFilter] = useState<CalendarStatusFilter>(initialStatus);
+  const [search, setSearch] = useState("");
+  const [libraryID, setLibraryID] = useState<string>(
+    () => defaultLibraryID ?? defaultCalendarLibraryID(libraries, locale),
+  );
+  const [cursor, setCursor] = useState<Date>(() => todayDate);
+  const [selectedDay, setSelectedDay] = useState<string>(todayKey);
+  const [attempt, setAttempt] = useState(0);
+
+  const [fetched, setFetched] = useState<{
+    key: string;
+    items: SourceItem[];
+    loading: boolean;
+    failed: boolean;
+  }>({ key: "", items: [], loading: false, failed: false });
+
+  // Active grid window bounds
+  const { rangeFrom, rangeTo, monthGridDays, weekDays } = useMemo(() => {
+    if (view === "month") {
+      const mStart = startOfMonthUTC(cursor);
+      const mEnd = endOfMonthUTC(cursor);
+      const gridStart = startOfWeekUTC(mStart);
+      const gridEnd = addDaysUTC(startOfWeekUTC(mEnd), 6);
+      const days: Date[] = [];
+      for (let d = gridStart; d <= gridEnd; d = addDaysUTC(d, 1)) {
+        days.push(d);
+      }
+      return {
+        rangeFrom: toUTCDateKey(gridStart),
+        rangeTo: toUTCDateKey(gridEnd),
+        monthGridDays: days,
+        weekDays: [] as Date[],
+      };
+    }
+    if (view === "week") {
+      const wStart = startOfWeekUTC(cursor);
+      const days = Array.from({ length: 7 }, (_, i) => addDaysUTC(wStart, i));
+      return {
+        rangeFrom: toUTCDateKey(days[0]),
+        rangeTo: toUTCDateKey(days[6]),
+        monthGridDays: [] as Date[],
+        weekDays: days,
+      };
+    }
+    // Agenda spans cursor - 21d .. cursor + 35d
+    const aFrom = addDaysUTC(cursor, -21);
+    const aTo = addDaysUTC(cursor, 35);
+    return {
+      rangeFrom: toUTCDateKey(aFrom),
+      rangeTo: toUTCDateKey(aTo),
+      monthGridDays: [] as Date[],
+      weekDays: [] as Date[],
+    };
+  }, [view, cursor]);
+
+  const requestKey = `${rangeFrom}..${rangeTo}:${libraryID}:${attempt}`;
+
+  useEffect(() => {
+    if (providedItems !== undefined) return;
+    const controller = new AbortController();
+    setFetched((prev) => ({ ...prev, key: requestKey, loading: true, failed: false }));
+    fetchSourceItems(
+      {
+        kind: "calendar",
+        value: `${rangeFrom}..${rangeTo}`,
+        libraryID: libraryID || "",
+        entityID: "",
+        fieldFilters: null,
+        limit: 500,
+        offset: 0,
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setFetched({ key: requestKey, items: res, loading: false, failed: false });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setFetched({ key: requestKey, items: [], loading: false, failed: true });
+        }
+      });
+    return () => controller.abort();
+  }, [providedItems, requestKey, rangeFrom, rangeTo, libraryID]);
+
+  const rawItems = providedItems ?? fetched.items;
+  const loading = providedItems === undefined && fetched.loading;
+  const failed = providedItems === undefined && fetched.failed;
+
+  const allEntries = useMemo(() => {
+    const out: CalendarEntry[] = [];
+    for (const item of rawItems) {
+      if (
+        providedItems !== undefined &&
+        libraryID &&
+        item.libraryID &&
+        item.libraryID !== libraryID
+      ) {
+        continue;
+      }
+      const parsed = parseCalendarEntry(item, locale, todayKey);
+      if (parsed) out.push(parsed);
+    }
+    return out;
+  }, [rawItems, providedItems, libraryID, locale, todayKey]);
+
+  const stats = useMemo(() => {
+    let todayCount = 0;
+    let comingSoonCount = 0;
+    let airedCount = 0;
+    let unwatchedCount = 0;
+    for (const entry of allEntries) {
+      if (entry.dateKey < rangeFrom || entry.dateKey > rangeTo) continue;
+      if (entry.status === "today") todayCount++;
+      if (entry.status === "upcoming" || entry.status === "expected" || entry.status === "today") {
+        comingSoonCount++;
+      }
+      if (entry.status === "aired" || entry.status === "today") {
+        airedCount++;
+        if (!entry.watched) unwatchedCount++;
+      }
+    }
+    return { todayCount, comingSoonCount, airedCount, unwatchedCount };
+  }, [allEntries, rangeFrom, rangeTo]);
+
+  const filteredEntries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allEntries.filter((entry) => {
+      if (entry.dateKey < rangeFrom || entry.dateKey > rangeTo) return false;
+      if (statusFilter === "coming-soon") {
+        if (
+          entry.status !== "upcoming" &&
+          entry.status !== "expected" &&
+          entry.status !== "today"
+        ) {
+          return false;
+        }
+      } else if (statusFilter === "aired") {
+        if (entry.status !== "aired" && entry.status !== "today") return false;
+      } else if (statusFilter === "unwatched") {
+        if ((entry.status !== "aired" && entry.status !== "today") || entry.watched) return false;
+      }
+      if (q) {
+        const hay = `${entry.showTitle} ${entry.episodeTitle}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allEntries, rangeFrom, rangeTo, statusFilter, search]);
+
+  const byDay = useMemo(() => {
+    const map = new Map<string, CalendarEntry[]>();
+    for (const entry of filteredEntries) {
+      const list = map.get(entry.dateKey);
+      if (list) list.push(entry);
+      else map.set(entry.dateKey, [entry]);
+    }
+    return map;
+  }, [filteredEntries]);
+
+  const agendaDays = useMemo(() => {
+    const keys = [...byDay.keys()].sort();
+    // Place today and upcoming near top if viewing default range? Keep chronological ASC as specified.
+    return keys.map((key) => ({
+      dateKey: key,
+      entries: byDay.get(key) ?? [],
+    }));
+  }, [byDay]);
+
+  const stepPeriod = useCallback(
+    (dir: -1 | 1) => {
+      setCursor((prev) => {
+        if (view === "month") {
+          return new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() + dir, 1));
+        }
+        return addDaysUTC(prev, dir * 7);
+      });
+    },
+    [view],
+  );
+
+  const goToday = useCallback(() => {
+    setCursor(todayDate);
+    setSelectedDay(todayKey);
+  }, [todayDate, todayKey]);
+
+  const periodLabel =
+    view === "month"
+      ? formatMonthYear(cursor, locale)
+      : view === "week"
+        ? formatWeekRange(startOfWeekUTC(cursor), locale)
+        : formatMonthYear(cursor, locale);
+
+  const selectedEntries = byDay.get(selectedDay) ?? [];
+  const showInspector = view !== "agenda";
+
+  function statusBadge(entry: CalendarEntry): { label: string; tone: string } {
+    switch (entry.status) {
+      case "today":
+        return { label: t("calendarBadgeToday"), tone: "accent" };
+      case "upcoming":
+        return { label: t("calendarBadgeUpcoming"), tone: "remote" };
+      case "expected":
+        return { label: t("calendarBadgeExpected"), tone: "warning" };
+      default:
+        return { label: t("calendarBadgeAired"), tone: "neutral" };
+    }
+  }
+
+  function agendaDayContext(dateKey: string): string {
+    if (dateKey === todayKey) return t("calendarBadgeToday");
+    if (dateKey === tomorrowKey) return t("calendarTomorrow");
+    if (dateKey > todayKey) return t("calendarBadgeUpcoming");
+    return t("calendarEarlier");
+  }
+
+  function renderEntryCard(entry: CalendarEntry) {
+    const badge = statusBadge(entry);
+    const square = entry.item.mediaClass === "audio";
+    return (
+      <article key={entry.key} className="bf-cal-entry">
+        <div className={square ? "bf-cal-poster is-square" : "bf-cal-poster"}>
+          {entry.poster ? (
+            <img src={artworkBucketURL(entry.poster, "w320")} alt="" loading="lazy" />
+          ) : (
+            <PosterGlyph mediaClass={entry.item.mediaClass} icon={entry.item.placeholderIcon} />
+          )}
+        </div>
+        <div className="bf-cal-entry-body">
+          <div className="bf-cal-entry-title" title={entry.showTitle}>
+            {entry.showTitle}
+          </div>
+          {entry.episodeTitle && (
+            <div className="bf-cal-entry-sub" title={entry.episodeTitle}>
+              {entry.episodeTitle}
+            </div>
+          )}
+          <div className="bf-cal-badges">
+            <span className="bf-cal-badge" data-tone={badge.tone}>
+              {entry.status === "expected" && <Sparkles className="size-3" aria-hidden />}
+              {badge.label}
+            </span>
+            {(entry.status === "aired" || entry.status === "today") && (
+              <span className="bf-cal-badge" data-tone={entry.watched ? "neutral" : "direct"}>
+                {entry.watched && <Check className="size-3" aria-hidden />}
+                {entry.watched ? t("calendarBadgeWatched") : t("calendarBadgeUnwatched")}
+              </span>
+            )}
+            {entry.item.summary && <span className="bf-cal-badge">{entry.item.summary}</span>}
+          </div>
+          <div className="bf-cal-entry-actions">
+            {entry.playHref && (
+              <Link
+                to={entry.playHref}
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--action-fill)] px-2.5 py-1 text-xs font-medium text-[var(--action-ink)] no-underline transition-opacity hover:opacity-90"
+              >
+                <Play className="size-3 fill-current" aria-hidden />
+                {t("calendarPlayEpisode")}
+              </Link>
+            )}
+            <Link
+              to={entry.openHref}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-control-quiet)] bg-[var(--control-bg)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] no-underline transition-colors hover:bg-[var(--control-bg-hover)]"
+            >
+              <ExternalLink className="size-3" aria-hidden />
+              {entry.item.container ? t("calendarOpenShow") : t("calendarOpenDetails")}
+            </Link>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <div className="bf-cal-root">
+      {/* Toolbar */}
+      <div className="bf-cal-toolbar">
+        <div className="bf-cal-nav-group">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            aria-label={t("calendarPrev")}
+            onClick={() => stepPeriod(-1)}
+          >
+            <ChevronLeft className="size-4" aria-hidden />
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={goToday}>
+            {t("calendarToday")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            aria-label={t("calendarNext")}
+            onClick={() => stepPeriod(1)}
+          >
+            <ChevronRight className="size-4" aria-hidden />
+          </Button>
+          <h2 className="bf-cal-period">{periodLabel}</h2>
+        </div>
+
+        <div className="bf-cal-controls">
+          <div className="bf-cal-segmented" role="tablist" aria-label="Calendar view">
+            {(
+              [
+                { id: "month", label: t("calendarViewMonth"), icon: CalendarDays },
+                { id: "week", label: t("calendarViewWeek"), icon: CalendarDays },
+                { id: "agenda", label: t("calendarViewAgenda"), icon: List },
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === opt.id}
+                  className="bf-cal-seg-btn"
+                  onClick={() => setView(opt.id)}
+                >
+                  <Icon className="size-3.5" aria-hidden />
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {libraries.length > 0 && (
+            <NativeSelect
+              aria-label={t("homeShelfLibraries")}
+              size="sm"
+              value={libraryID}
+              onChange={(e) => setLibraryID(e.target.value)}
+            >
+              <option value="">{t("calendarAllLibraries")}</option>
+              {libraries.map((lib) => (
+                <option key={lib.id} value={lib.id}>
+                  {displayString(lib.title, locale)}
+                </option>
+              ))}
+            </NativeSelect>
+          )}
+        </div>
+      </div>
+
+      {/* Status filter pills + search */}
+      <div className="bf-cal-filter-row">
+        <div className="bf-cal-pills" role="group" aria-label="Status filter">
+          {(
+            [
+              { id: "all", label: t("calendarFilterAll") },
+              { id: "coming-soon", label: t("calendarFilterComingSoon") },
+              { id: "aired", label: t("calendarFilterAired") },
+              { id: "unwatched", label: t("calendarFilterUnwatched") },
+            ] as const
+          ).map((pill) => (
+            <button
+              key={pill.id}
+              type="button"
+              className="bf-cal-pill"
+              aria-pressed={statusFilter === pill.id}
+              onClick={() => setStatusFilter(pill.id)}
+            >
+              {pill.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="bf-cal-search-wrap">
+          <Search
+            className="pointer-events-none absolute left-2.5 size-3.5 text-[var(--text-muted)]"
+            aria-hidden
+          />
+          <Input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t("calendarSearchPlaceholder")}
+            aria-label={t("calendarSearchLabel")}
+            className="h-8 pl-8 text-xs"
+          />
+        </div>
+      </div>
+
+      {/* Summary Strip */}
+      <div className="bf-cal-stats">
+        <button
+          type="button"
+          className="bf-cal-stat"
+          onClick={() => {
+            goToday();
+            setStatusFilter("all");
+          }}
+        >
+          <span className="bf-cal-dot" data-status="today" />
+          <span>{t("calendarStatToday")}</span>
+          <span className="bf-cal-stat-count">{stats.todayCount}</span>
+        </button>
+        <button
+          type="button"
+          className="bf-cal-stat"
+          onClick={() => setStatusFilter((s) => (s === "coming-soon" ? "all" : "coming-soon"))}
+        >
+          <span className="bf-cal-dot" data-status="upcoming" />
+          <span>{t("calendarStatComingSoon")}</span>
+          <span className="bf-cal-stat-count">{stats.comingSoonCount}</span>
+        </button>
+        <button
+          type="button"
+          className="bf-cal-stat"
+          onClick={() => setStatusFilter((s) => (s === "aired" ? "all" : "aired"))}
+        >
+          <span className="bf-cal-dot" data-status="aired" data-watched="true" />
+          <span>{t("calendarStatAired")}</span>
+          <span className="bf-cal-stat-count">{stats.airedCount}</span>
+        </button>
+        <button
+          type="button"
+          className="bf-cal-stat"
+          onClick={() => setStatusFilter((s) => (s === "unwatched" ? "all" : "unwatched"))}
+        >
+          <span className="bf-cal-dot" data-status="aired" data-watched="false" />
+          <span>{t("calendarStatUnwatched")}</span>
+          <span className="bf-cal-stat-count">{stats.unwatchedCount}</span>
+        </button>
+      </div>
+
+      {failed && (
+        <div role="alert" className="bf-cal-empty flex flex-col items-center gap-3">
+          <p className="m-0">{t("calendarLoadFailed")}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setAttempt((a) => a + 1)}
+          >
+            {t("calendarRetry")}
+          </Button>
+        </div>
+      )}
+
+      {loading && !failed && (
+        <div aria-busy="true" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="bf-shimmer h-28 w-full rounded-xl" />
+          ))}
+        </div>
+      )}
+
+      {!loading && !failed && (
+        <div className="bf-cal-workspace" data-inspector={showInspector ? "true" : "false"}>
+          <div className="min-w-0">
+            {view === "month" && (
+              <div className="bf-cal-month-wrap" role="grid" aria-label={periodLabel}>
+                <div className="bf-cal-weekdays" role="row">
+                  {WEEKDAY_NAMES.map((day) => (
+                    <div key={day} className="bf-cal-weekday" role="columnheader">
+                      {day}
+                    </div>
+                  ))}
+                </div>
+                <div className="bf-cal-month-grid">
+                  {monthGridDays.map((day) => {
+                    const key = toUTCDateKey(day);
+                    const outside = day.getUTCMonth() !== cursor.getUTCMonth();
+                    const isToday = key === todayKey;
+                    const isSelected = key === selectedDay;
+                    const dayItems = byDay.get(key) ?? [];
+                    const shown = dayItems.slice(0, 3);
+                    const overflow = dayItems.length - shown.length;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        data-date={key}
+                        aria-label={`${formatFullDay(key, locale)}${dayItems.length ? `, ${dayItems.length}` : ""}`}
+                        aria-pressed={isSelected}
+                        className={[
+                          "bf-cal-day",
+                          outside ? "is-outside" : "",
+                          isToday ? "is-today" : "",
+                          isSelected ? "is-selected" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        onClick={() => setSelectedDay(key)}
+                      >
+                        <div className="bf-cal-day-head">
+                          <span className="bf-cal-day-num">{day.getUTCDate()}</span>
+                          {dayItems.length > 0 && (
+                            <span className="bf-cal-day-count">{dayItems.length}</span>
+                          )}
+                        </div>
+                        <div className="bf-cal-chips">
+                          {shown.map((entry) => (
+                            <span key={entry.key} className={`bf-cal-chip is-${entry.status}`}>
+                              <span
+                                className="bf-cal-dot"
+                                data-status={entry.status}
+                                data-watched={String(entry.watched)}
+                              />
+                              <span className="bf-cal-chip-label">{entry.showTitle}</span>
+                            </span>
+                          ))}
+                          {overflow > 0 && (
+                            <span className="bf-cal-more">
+                              {t("calendarMoreCount", { count: overflow })}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {view === "week" && (
+              <div className="bf-cal-week">
+                {weekDays.map((day) => {
+                  const key = toUTCDateKey(day);
+                  const isToday = key === todayKey;
+                  const isSelected = key === selectedDay;
+                  const dayItems = byDay.get(key) ?? [];
+                  return (
+                    <section
+                      key={key}
+                      data-date={key}
+                      className={[
+                        "bf-cal-week-col",
+                        isToday ? "is-today" : "",
+                        isSelected ? "is-selected" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                    >
+                      <button
+                        type="button"
+                        className="bf-cal-week-head cursor-pointer border-0 bg-transparent text-left"
+                        onClick={() => setSelectedDay(key)}
+                      >
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          {formatShortDay(key, locale)}
+                        </span>
+                        <span className="bf-cal-day-count">{dayItems.length}</span>
+                      </button>
+                      {dayItems.length === 0 ? (
+                        <p className="m-0 py-2 text-xs text-[var(--text-muted)]">
+                          {t("calendarEmptyDay")}
+                        </p>
+                      ) : (
+                        <div className="flex flex-col gap-2">
+                          {dayItems.map((entry) => {
+                            const badge = statusBadge(entry);
+                            return (
+                              <div key={entry.key} className="bf-cal-week-card">
+                                <button
+                                  type="button"
+                                  className="flex cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left"
+                                  onClick={() => setSelectedDay(key)}
+                                >
+                                  <div className="bf-cal-poster" style={{ width: 34 }}>
+                                    {entry.poster ? (
+                                      <img
+                                        src={artworkBucketURL(entry.poster, "w320")}
+                                        alt=""
+                                        loading="lazy"
+                                      />
+                                    ) : (
+                                      <PosterGlyph
+                                        mediaClass={entry.item.mediaClass}
+                                        icon={entry.item.placeholderIcon}
+                                      />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                                      {entry.showTitle}
+                                    </div>
+                                    {entry.episodeTitle && (
+                                      <div className="truncate text-[11px] text-[var(--text-secondary)]">
+                                        {entry.episodeTitle}
+                                      </div>
+                                    )}
+                                    <span className="bf-cal-badge mt-1" data-tone={badge.tone}>
+                                      {badge.label}
+                                    </span>
+                                  </div>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+
+            {view === "agenda" &&
+              (agendaDays.length === 0 ? (
+                <div className="bf-cal-empty">{t("calendarEmptyRange")}</div>
+              ) : (
+                <div className="bf-cal-agenda">
+                  {agendaDays.map((group) => (
+                    <section key={group.dateKey} className="bf-cal-agenda-group">
+                      <header
+                        className={
+                          group.dateKey === todayKey
+                            ? "bf-cal-agenda-head is-today"
+                            : "bf-cal-agenda-head"
+                        }
+                      >
+                        <span>{formatFullDay(group.dateKey, locale)}</span>
+                        <span
+                          className="bf-cal-badge"
+                          data-tone={group.dateKey === todayKey ? "accent" : "neutral"}
+                        >
+                          {agendaDayContext(group.dateKey)}
+                        </span>
+                      </header>
+                      <div className="bf-cal-agenda-list">
+                        {group.entries.map((entry) => renderEntryCard(entry))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              ))}
+          </div>
+
+          {showInspector && (
+            <aside
+              className="bf-cal-inspector"
+              aria-label={t("calendarDayDetails", { date: formatFullDay(selectedDay, locale) })}
+            >
+              <div className="bf-cal-inspector-head">
+                <div>
+                  <h3 className="m-0 text-sm font-semibold text-[var(--text-primary)]">
+                    {formatFullDay(selectedDay, locale)}
+                  </h3>
+                  <p className="m-0 mt-0.5 text-xs text-[var(--text-muted)]">
+                    {selectedDay === todayKey
+                      ? t("calendarBadgeToday")
+                      : selectedDay > todayKey
+                        ? t("calendarBadgeUpcoming")
+                        : t("calendarBadgeAired")}
+                  </p>
+                </div>
+                {selectedDay === todayKey && (
+                  <span className="bf-cal-badge" data-tone="accent">
+                    {t("calendarBadgeToday")}
+                  </span>
+                )}
+              </div>
+              {selectedEntries.length === 0 ? (
+                <p className="m-0 py-6 text-center text-xs text-[var(--text-muted)]">
+                  {t("calendarEmptyDay")}
+                </p>
+              ) : (
+                <div className="bf-cal-inspector-list">
+                  {selectedEntries.map((entry) => renderEntryCard(entry))}
+                </div>
+              )}
+            </aside>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

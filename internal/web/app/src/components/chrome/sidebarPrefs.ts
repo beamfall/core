@@ -69,6 +69,7 @@ export const PERSONAL_ENTRIES = [
   { id: "playlists", path: "/playlists" },
   { id: "favorites", path: "/favorites" },
   { id: "history", path: "/history" },
+  { id: "calendar", path: "/calendar" },
 ] as const;
 
 export type PersonalEntry = (typeof PERSONAL_ENTRIES)[number];

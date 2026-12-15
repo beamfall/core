@@ -330,7 +330,10 @@ export function HydratedSection({
     const countLabel = groupsNewByContainer(section)
       ? (count: number) => t("cardNewCount", { count })
       : () => "";
-    return foldNewShelf(kept, countLabel, { multiItemContainers });
+    return foldNewShelf(kept, countLabel, {
+      multiItemContainers,
+      preserveSubtitle: section.source?.kind === "recently-aired",
+    });
   }, [kept, continueRow, foldShelf, section, multiItemContainers, t]);
   // A row emptied by removals reads as empty to the Layout, as a served empty
   // row does, and as visible again when an Undo brings a card back.

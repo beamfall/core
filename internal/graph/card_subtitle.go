@@ -61,6 +61,9 @@ func (h *Handler) annotateSubtitles(ctx context.Context, items []store.SourceIte
 		}
 		item.Sequence = fields["sequence"].Number
 		item.Index = fields["index"].Number
+		if len(item.Subtitle) > 0 {
+			continue
+		}
 		segments := templates[item.LibraryID]
 		if len(segments) == 0 {
 			continue

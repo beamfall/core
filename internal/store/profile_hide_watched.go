@@ -39,7 +39,7 @@ func hideWatchedApplies(kind string) bool {
 	switch kind {
 	case "continue-watching", "next-up", "recently-played", "most-played", "watchlist",
 		"favorites", "rated", "queue", "resume-progress", "top-tracks", "top-artists",
-		"top-albums", "listening-summary", "watched-by-any-profile":
+		"top-albums", "listening-summary", "watched-by-any-profile", "calendar":
 		return false
 	}
 	return true
@@ -162,8 +162,9 @@ func (s *Store) profileSourceItemsLocked(ctx context.Context, filter LibraryFilt
 type sourceProfileVisibility struct {
 	watched   map[MediaID]bool
 	muted     bool
+	calendar  bool
 	relations map[LibraryID]*sql.DB
-	seen      map[MediaID]bool
+	seen      map[string]bool
 }
 
 func (s *Store) sourceProfileVisibilityLocked(ctx context.Context, query SourceQuery) (*sourceProfileVisibility, error) {
@@ -182,7 +183,12 @@ func (s *Store) sourceProfileVisibilityLocked(ctx context.Context, query SourceQ
 	if err != nil || watched == nil && !muted {
 		return nil, err
 	}
-	visibility := &sourceProfileVisibility{watched: watched, muted: muted, seen: make(map[MediaID]bool)}
+	visibility := &sourceProfileVisibility{
+		watched:  watched,
+		muted:    muted,
+		calendar: query.Kind == "calendar",
+		seen:     make(map[string]bool),
+	}
 	// The legacy queue read uses the same main-catalog mute lookup as queueItemsProjection.
 	if muted && query.Kind != "queue" {
 		visibility.relations = make(map[LibraryID]*sql.DB)
@@ -208,9 +214,14 @@ func (s *Store) visibleSourceBatchLocked(ctx context.Context, filter LibraryFilt
 		items = dropWatched(items, visibility.watched)
 	}
 	// A row that moved down between chunk reads comes back in the next chunk.
+	// Calendar entries can legitimately project multiple future dates for one show ID.
 	return slices.DeleteFunc(items, func(item SourceItem) bool {
-		seen := visibility.seen[item.ID]
-		visibility.seen[item.ID] = true
+		key := string(item.ID)
+		if visibility.calendar {
+			key += "\x00" + item.Subtitle["en"]
+		}
+		seen := visibility.seen[key]
+		visibility.seen[key] = true
 		return seen
 	}), nil
 }

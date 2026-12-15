@@ -179,3 +179,176 @@ func TestEvaluateSmartRulesCrossLibraryAndExtendedOperators(t *testing.T) {
 		t.Fatalf("between got %v total=%d", items3, total3)
 	}
 }
+
+func TestRecentlyAiredSourceItemsAndDefaultHomeConfig(t *testing.T) {
+	def := DefaultHomeConfig()
+	var ids []string
+	for _, sh := range def.Shelves {
+		ids = append(ids, sh.ID)
+	}
+	recentIdx := slices.Index(ids, "recent")
+	airedIdx := slices.Index(ids, "recently-aired")
+	if recentIdx < 0 || airedIdx != recentIdx+1 {
+		t.Fatalf("DefaultHomeConfig shelves = %v, want recently-aired immediately after recent", ids)
+	}
+	if def.Shelves[airedIdx].Title != "Recently Aired" || def.Shelves[airedIdx].Source.BuiltinKind != "recently-aired" {
+		t.Fatalf("recently-aired shelf = %+v", def.Shelves[airedIdx])
+	}
+
+	st := openSeeded(t)
+	now := time.Date(2026, time.December, 15, 14, 30, 0, 0, time.UTC)
+	st.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	importDated := func(title, field string, date time.Time) MediaID {
+		item, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: "library-local", Path: "/aired/" + title + ".mkv", Title: title,
+			Container: "mkv", Codec: "h264", ContentFingerprint: "fp-aired-" + title,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if field != "" {
+			if err := st.SetMediaFields(ctx, item.ID, []MediaField{
+				{Name: field, Type: EntityFieldDate, Date: date},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return item.ID
+	}
+
+	todayID := importDated("Today Ep", "air-date", time.Date(2026, time.December, 15, 0, 0, 0, 0, time.UTC))
+	yesterdayID := importDated("Yesterday Film", "release-date", time.Date(2026, time.December, 14, 0, 0, 0, 0, time.UTC))
+	olderID := importDated("Older Ep", "air-date", time.Date(2026, time.December, 10, 0, 0, 0, 0, time.UTC))
+	_ = importDated("Tomorrow Ep", "air-date", time.Date(2026, time.December, 16, 0, 0, 0, 0, time.UTC))
+	_ = importDated("Undated Item", "", time.Time{})
+
+	items, err := st.SourceItems(ctx, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}, SourceQuery{
+		Kind:  "recently-aired",
+		Limit: 20,
+	})
+	if err != nil {
+		t.Fatalf("SourceItems(recently-aired): %v", err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("got %d items %+v, want 3 (excluding future and undated)", len(items), items)
+	}
+	wantOrder := []MediaID{todayID, yesterdayID, olderID}
+	wantDates := []string{"Dec 15, 2026", "Dec 14, 2026", "Dec 10, 2026"}
+	for i, it := range items {
+		if it.ID != wantOrder[i] {
+			t.Fatalf("items[%d].ID = %s, want %s", i, it.ID, wantOrder[i])
+		}
+		if got := it.Subtitle["en"]; got != wantDates[i] {
+			t.Fatalf("items[%d].Subtitle[en] = %q, want %q", i, got, wantDates[i])
+		}
+	}
+}
+
+func TestCalendarSourceItems(t *testing.T) {
+	st := openSeeded(t)
+	now := time.Date(2026, time.December, 15, 12, 0, 0, 0, time.UTC)
+	st.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	// Seed a returning TV show (weekly cadence) with 2 past episodes and 1 future episode on Dec 29,
+	// plus an ended show (must NOT project), and a confirmed future entity.
+	for _, e := range []Entity{
+		{
+			ID: "show-weekly", LibraryID: "library-local", Kind: "show", Title: "Weekly Show",
+			Fields: []EntityField{{Name: "status", Type: EntityFieldText, Text: "Returning Series"}},
+		},
+		{ID: "season-weekly", LibraryID: "library-local", Kind: "season", Title: "Season 1"},
+		{
+			ID: "show-ended", LibraryID: "library-local", Kind: "show", Title: "Ended Show",
+			Fields: []EntityField{{Name: "status", Type: EntityFieldText, Text: "Ended"}},
+		},
+		{
+			ID: "show-upcoming", LibraryID: "library-local", Kind: "show", Title: "Upcoming Premiere",
+			Fields: []EntityField{{Name: "first-air-date", Type: EntityFieldDate, Date: time.Date(2026, time.December, 20, 0, 0, 0, 0, time.UTC)}},
+		},
+	} {
+		if err := st.UpsertEntity(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: "season-weekly", Name: "season-of", ToEntityID: "show-weekly"}); err != nil {
+		t.Fatal(err)
+	}
+
+	addEp := func(title, field string, date time.Time, linkTo EntityID, rel string) MediaID {
+		item, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: "library-local", Path: "/cal/" + title + ".mkv", Title: title,
+			Container: "mkv", Codec: "h264", Class: MediaClassVideo, ContentFingerprint: "fp-cal-" + title,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMediaFields(ctx, item.ID, []MediaField{{Name: field, Type: EntityFieldDate, Date: date}}); err != nil {
+			t.Fatal(err)
+		}
+		if linkTo != "" {
+			if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: linkTo, Name: rel, ToMediaID: item.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return item.ID
+	}
+
+	epDec8 := addEp("Ep Dec 8", "air-date", time.Date(2026, time.December, 8, 0, 0, 0, 0, time.UTC), "season-weekly", "season-episode")
+	epDec15 := addEp("Ep Dec 15", "air-date", time.Date(2026, time.December, 15, 0, 0, 0, 0, time.UTC), "season-weekly", "season-episode")
+	epDec29 := addEp("Ep Dec 29", "air-date", time.Date(2026, time.December, 29, 0, 0, 0, 0, time.UTC), "season-weekly", "season-episode")
+	epEnded := addEp("Ended Ep", "air-date", time.Date(2026, time.December, 12, 0, 0, 0, 0, time.UTC), "show-ended", "holds")
+	filmDec10 := addEp("Film Dec 10", "release-date", time.Date(2026, time.December, 10, 0, 0, 0, 0, time.UTC), "", "")
+	// Out of queried range:
+	_ = addEp("Old Nov Ep", "air-date", time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC), "", "")
+
+	// Enable mute on an unrelated media ID so visibility/seen path is also exercised.
+	if err := st.SetMute(ctx, "profile-default", MuteKindMedia, "media-alpha", false, true); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := st.SourceItems(ctx, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}, SourceQuery{
+		Kind:      "calendar",
+		Value:     "2026-12-01..2027-01-10",
+		ProfileID: "profile-default",
+		Limit:     300,
+	})
+	if err != nil {
+		t.Fatalf("SourceItems(calendar): %v", err)
+	}
+
+	type entry struct {
+		id       MediaID
+		kind     string
+		subtitle string
+	}
+	var got []entry
+	for _, it := range items {
+		got = append(got, entry{id: it.ID, kind: it.Kind, subtitle: it.Subtitle["en"]})
+	}
+	// Expected chronological order:
+	// Dec 8: Ep Dec 8 (aired)
+	// Dec 10: Film Dec 10 (aired)
+	// Dec 12: Ended Ep (aired)
+	// Dec 15: Ep Dec 15 (aired)
+	// Dec 20: show-upcoming (entity, upcoming)
+	// Dec 22: show-weekly (expected)
+	// Dec 29: Ep Dec 29 (upcoming — skips expected Dec 29!)
+	// Jan 5: show-weekly (expected)
+	// (Note: Dec 29 skipped for projection, so up to 4 projected: Dec 22, Jan 5, plus Jan 12/19 outside range)
+	want := []entry{
+		{epDec8, "media", "2026-12-08|aired"},
+		{filmDec10, "media", "2026-12-10|aired"},
+		{epEnded, "media", "2026-12-12|aired"},
+		{epDec15, "media", "2026-12-15|aired"},
+		{"show-upcoming", "entity", "2026-12-20|upcoming"},
+		{"show-weekly", "entity", "2026-12-22|expected"},
+		{epDec29, "media", "2026-12-29|upcoming"},
+		{"show-weekly", "entity", "2027-01-05|expected"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("calendar entries =\n  %+v\nwant\n  %+v", got, want)
+	}
+}

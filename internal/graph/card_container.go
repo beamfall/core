@@ -215,6 +215,7 @@ func (h *Handler) rollUpContainers(ctx context.Context, filter store.LibraryFilt
 			MediaClass: item.MediaClass,
 			Restricted: item.Restricted,
 			Year:       item.Year,
+			Subtitle:   item.Subtitle,
 		})
 	}
 	return rolled, nil

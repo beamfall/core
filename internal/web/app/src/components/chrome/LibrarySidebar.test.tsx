@@ -423,7 +423,7 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
   it("puts Playlists one click away, marked current on its page, on the rail too", async () => {
     const { container } = renderSidebar({ pathname: "/playlists" });
     expect(screen.getByRole("heading", { name: "Your stuff" })).toBeInTheDocument();
-    expect(groupNames()).toEqual(["Playlists", "Favorites", "History"]);
+    expect(groupNames()).toEqual(["Playlists", "Favorites", "History", "Calendar"]);
     const playlists = screen.getByRole("link", { name: "Playlists" });
     expect(playlists).toHaveAttribute("href", "/playlists");
     expect(playlists).toHaveAttribute("aria-current", "page");
@@ -443,7 +443,7 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
         personal: { order: ["history", "playlists"], hidden: ["favorites"] },
       },
     });
-    expect(groupNames()).toEqual(["History", "Playlists"]);
+    expect(groupNames()).toEqual(["History", "Playlists", "Calendar"]);
     expect(screen.queryByRole("link", { name: "Favorites" })).toBeNull();
     expect(screen.getByRole("link", { name: "Films" })).toBeInTheDocument();
   });
@@ -533,7 +533,7 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
     expect(save.mock.calls[0][0]).toEqual({
       order: ["a"],
       hidden: [],
-      personal: { order: ["playlists", "history", "favorites"], hidden: ["favorites"] },
+      personal: { order: ["playlists", "history", "favorites", "calendar"], hidden: ["favorites"] },
     });
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Edit your stuff" })).toHaveFocus(),

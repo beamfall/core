@@ -459,7 +459,7 @@ describe("AppShell library sidebar", () => {
           value: JSON.stringify({
             order: [],
             hidden: [],
-            personal: { order: [], hidden: ["playlists", "favorites", "history"] },
+            personal: { order: [], hidden: ["playlists", "favorites", "history", "calendar"] },
           }),
         },
       ]);
