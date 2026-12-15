@@ -925,4 +925,40 @@ describe("useGaplessAudio", () => {
     await settle();
     expect(sources).toHaveLength(0);
   });
+
+  it("syncs and starts a newly loaded shadow video when Web Audio is already playing its segment", async () => {
+    const element = playing();
+    let paused = false;
+    Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+    const playSpy = vi.spyOn(element, "play").mockResolvedValue();
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      paused = true;
+      element.currentTime = 0;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    Object.defineProperty(element, "duration", { configurable: true, get: () => 2 });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    // Segment m2 started at 5.8; at context time 6.6, heard position is 0.8 s.
+    contexts[0].currentTime = 6.6;
+    playSpy.mockClear();
+
+    act(() => {
+      element.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(element.muted).toBe(true);
+    expect(element.currentTime).toBeCloseTo(0.8, 9);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // If still paused when canplay arrives at a later heard position, it syncs and calls play again.
+    contexts[0].currentTime = 7.2;
+    act(() => {
+      element.dispatchEvent(new Event("canplay"));
+    });
+    expect(element.currentTime).toBeCloseTo(1.4, 9);
+    expect(playSpy).toHaveBeenCalledTimes(2);
+  });
 });

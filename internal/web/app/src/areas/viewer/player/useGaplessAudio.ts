@@ -633,6 +633,25 @@ export function useGaplessAudio({
       // not be heard.
       shadow(video);
     };
+    const syncShadowLoad = () => {
+      const bridge = bridges.get(video);
+      if (!bridge || bridge.context.state !== "running") return;
+      const segment = segmentFor(bridge, mediaIDRef.current);
+      if (!segment) return;
+      shadow(video);
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        const heard = bridge.context.currentTime - segment.start + segment.offset;
+        const target = Math.min(Math.max(0, heard), Math.max(0, video.duration - 0.05));
+        if (Math.abs(video.currentTime - target) > SYNC_TOLERANCE_SECONDS) {
+          bridge.ownSeek = true;
+          bridge.steppedAt = bridge.context.currentTime;
+          video.currentTime = target;
+        }
+      }
+      if (video.paused && !video.ended) {
+        void video.play().catch(() => {});
+      }
+    };
     const keepInStep = () => {
       const bridge = active();
       if (!bridge) return;
@@ -705,6 +724,9 @@ export function useGaplessAudio({
     video.addEventListener("volumechange", onVolume);
     video.addEventListener("emptied", onLoad);
     video.addEventListener("loadstart", onLoad);
+    video.addEventListener("loadedmetadata", syncShadowLoad);
+    video.addEventListener("loadeddata", syncShadowLoad);
+    video.addEventListener("canplay", syncShadowLoad);
     video.addEventListener("playing", onPlaying);
     video.addEventListener("waiting", onStalled);
     video.addEventListener("stalled", onStalled);
@@ -722,6 +744,9 @@ export function useGaplessAudio({
       video.removeEventListener("volumechange", onVolume);
       video.removeEventListener("emptied", onLoad);
       video.removeEventListener("loadstart", onLoad);
+      video.removeEventListener("loadedmetadata", syncShadowLoad);
+      video.removeEventListener("loadeddata", syncShadowLoad);
+      video.removeEventListener("canplay", syncShadowLoad);
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("waiting", onStalled);
       video.removeEventListener("stalled", onStalled);
