@@ -152,14 +152,30 @@ export function HydratedSection({
     mediaView,
     heroLayoutID,
   );
+  const sectionScopeKey = JSON.stringify([
+    section.id,
+    libraryID,
+    entityID,
+    home,
+    mediaView,
+    heroLayoutID ?? "",
+  ]);
   const [result, setResult] = useState(() => ({
     cacheKey,
+    sectionScopeKey,
     identity,
     items: readViewerCache<SourceItem[]>(identity, cacheKey) ?? null,
     failed: false,
   }));
-  const resultInScope = !grid || (result.cacheKey === cacheKey && result.identity === identity);
+  const exactMatch = result.cacheKey === cacheKey && result.identity === identity;
+  const sameScopePrevious =
+    !exactMatch &&
+    result.identity === identity &&
+    result.sectionScopeKey === sectionScopeKey &&
+    result.items !== null;
+  const resultInScope = !grid || exactMatch || sameScopePrevious;
   const items = resultInScope ? result.items : null;
+  const stale = sameScopePrevious;
   // Cards removed from Continue Watching here leave the row at once, and stay
   // out until this row holds a read that started after the removal's write
   // (CORE-2017).
@@ -194,10 +210,22 @@ export function HydratedSection({
     const controller = new AbortController();
     const cached = readViewerCache<SourceItem[]>(identity, cacheKey);
     const setItems = (items: SourceItem[] | null, failed = false) =>
-      setResult({ cacheKey, identity, items, failed });
-    setItems(cached ?? null);
+      setResult({ cacheKey, sectionScopeKey, identity, items, failed });
+    const keepPreviousOnFilterChange =
+      cached === undefined &&
+      result.cacheKey !== cacheKey &&
+      result.identity === identity &&
+      result.sectionScopeKey === sectionScopeKey &&
+      result.items !== null;
+    if (cached !== undefined) {
+      setItems(cached);
+    } else if (!keepPreviousOnFilterChange) {
+      setItems(null);
+    }
     if (!eager && !inView) {
-      onHydrationStateChange?.(cached?.length ? "visible" : "loading");
+      onHydrationStateChange?.(
+        cached?.length || keepPreviousOnFilterChange ? "visible" : "loading",
+      );
       return;
     }
     const readSeq = continueWatchingReadSeq();
@@ -217,7 +245,7 @@ export function HydratedSection({
     // server confirms it: it may have filled since (a Profile started something
     // that Continue Watching now holds), and the Layout must not act on a stale
     // "empty" (CORE-2825).
-    onHydrationStateChange?.(cached?.length ? "visible" : "loading");
+    onHydrationStateChange?.(cached?.length || keepPreviousOnFilterChange ? "visible" : "loading");
     const abandon = () => {
       alive = false;
       window.clearTimeout(timeout);
@@ -341,6 +369,7 @@ export function HydratedSection({
       intrinsicArtwork={home}
       sectionRef={sectionRef}
       priorityCount={eager ? 6 : 0}
+      busy={stale}
       controls={grid && <GridControls section={section} choices={choices} onChange={setChoices} />}
       gridStatus={
         grid && !shown?.length

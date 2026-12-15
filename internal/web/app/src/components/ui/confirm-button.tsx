@@ -13,9 +13,9 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
 
-// Every destructive Console op (terminate a session, revoke a token/key, run a
-// health bulk op) routes through a confirm dialog (HARD invariant #6 / task
-// constraint). The label IS the action; `confirm` is the localized prompt.
+// Every destructive op (terminate a session, revoke a token/key, run a health
+// bulk op, delete a theme) routes through a confirm dialog (HARD invariant #6).
+// The label IS the action; `confirm` is the localized prompt.
 //
 // The dialog closes only once the action resolves. A rejected action keeps it
 // open, says so (with the reason when the error carries one) and turns the

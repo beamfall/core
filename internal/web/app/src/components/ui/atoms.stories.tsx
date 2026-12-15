@@ -24,6 +24,7 @@ import {
   CardTitle,
 } from "./card";
 import { Checkbox } from "./checkbox";
+import { ConfirmButton } from "./confirm-button";
 import {
   Dialog,
   DialogClose,
@@ -36,6 +37,7 @@ import {
 } from "./dialog";
 import { Input } from "./input";
 import { Label } from "./label";
+import { Segmented } from "./segmented";
 import { NativeSelect } from "./select";
 import { Skeleton } from "./skeleton";
 import { Switch } from "./switch";
@@ -451,4 +453,63 @@ export const Skeletons: Story = {
       <Skeleton className="h-36 w-full rounded-[var(--radius-surface)]" />
     </div>
   ),
+};
+
+export const SegmentedControls: Story = {
+  render: () => {
+    const [scope, setScope] = useState<"all" | "active" | "archived">("all");
+    return (
+      <div className="flex flex-col items-start gap-4">
+        <Segmented
+          label="Item scope"
+          value={scope}
+          options={[
+            { value: "all", label: "All" },
+            { value: "active", label: "Active" },
+            { value: "archived", label: "Archived" },
+          ]}
+          onChange={setScope}
+        />
+        <Segmented
+          label="Disabled scope"
+          value="all"
+          disabled
+          options={[
+            { value: "all", label: "All" },
+            { value: "active", label: "Active" },
+          ]}
+          onChange={() => {}}
+        />
+      </div>
+    );
+  },
+};
+
+export const ConfirmButtons: Story = {
+  render: () => {
+    const [confirmed, setConfirmed] = useState(0);
+    return (
+      <div className="flex flex-wrap items-center gap-4">
+        <ConfirmButton
+          label={
+            <>
+              <Trash2 />
+              Delete item
+            </>
+          }
+          confirm="deviceRevokeAllConfirm"
+          onConfirm={async () => {
+            setConfirmed((c) => c + 1);
+          }}
+        >
+          This removes the selected item permanently.
+        </ConfirmButton>
+        {confirmed > 0 && (
+          <Badge variant="secondary" role="status">
+            Confirmed {confirmed} time(s)
+          </Badge>
+        )}
+      </div>
+    );
+  },
 };

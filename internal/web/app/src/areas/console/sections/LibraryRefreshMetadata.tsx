@@ -1,9 +1,9 @@
 import { RefreshCcwDot } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { refreshLibraryMetadata } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
-import { ConfirmButton } from "../ConfirmButton";
 
 // "Refresh all metadata" for one Library (CORE-1136). The server runs it as a
 // background job (deduped per Library, so a second click returns the job

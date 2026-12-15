@@ -1,6 +1,5 @@
 import { CornerDownRight, FolderInput, Pencil, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Segmented } from "@/areas/console/Segmented";
 import { EntityMultiPicker, EntityPicker } from "@/components/beamfall/EntityPicker";
 import {
   EmptyLine,
@@ -26,6 +25,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import {
   Select,
   SelectContent,

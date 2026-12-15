@@ -17,10 +17,12 @@ export function EntityChildSearch({
   entityId,
   title,
   onResults,
+  onPendingChange,
 }: {
   entityId: string;
   title: string;
   onResults: (items: SourceItem[] | null) => void;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useT();
   const [term, setTerm] = useState("");
@@ -30,9 +32,11 @@ export function EntityChildSearch({
   useEffect(() => {
     if (!query) {
       onResults(null);
+      onPendingChange?.(false);
       setNone("");
       return;
     }
+    onPendingChange?.(true);
     const controller = new AbortController();
     const timer = setTimeout(() => {
       fetchSourceItems(
@@ -49,17 +53,22 @@ export function EntityChildSearch({
       )
         .then((items) => {
           onResults(items);
+          onPendingChange?.(false);
           setNone(items.length === 0 ? query : "");
         })
         .catch(() => {
-          if (!controller.signal.aborted) onResults([]);
+          if (!controller.signal.aborted) {
+            onResults([]);
+            onPendingChange?.(false);
+          }
         });
     }, DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();
+      onPendingChange?.(false);
     };
-  }, [entityId, query, onResults]);
+  }, [entityId, query, onResults, onPendingChange]);
 
   return (
     <div className="bf-entity-child-search">

@@ -1,4 +1,4 @@
-import { ArrowLeft, LayoutGrid } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import {
   type ReactNode,
   startTransition,
@@ -9,8 +9,8 @@ import {
   useState,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
+import { PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getIdentityEpochSignal, isAuthRejection } from "@/lib/api";
@@ -20,6 +20,7 @@ import { fetchHomeLibraries, type HomeLibrary } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { HOME_NODE_ID, nodePath } from "@/lib/nodePath";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import { clearViewerCache } from "@/lib/viewerCache";
 import { useEngagementEpoch } from "../actions";
 import { GridControls } from "../components/GridControls";
@@ -109,7 +110,7 @@ export function SeeAllPage() {
   const mediaView = manifest?.layouts.find(({ focus }) => focus)?.focus?.mediaView ?? "all";
   return (
     <SeeAllResults
-      key={JSON.stringify([location.key, identity, Boolean(ctx), pageContext?.grid])}
+      key={JSON.stringify([location.key, identity, Boolean(ctx)])}
       ctx={pageContext}
       identity={identity}
       manifestRevision={manifest?.generatedAt}
@@ -188,8 +189,13 @@ function SeeAllResults({
   const [libraryTitle, setLibraryTitle] = useState<HomeLibrary["title"]>();
   const [hasMore, setHasMore] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [refetching, setRefetching] = useState(false);
   const [failed, setFailed] = useState(false);
   const offsetRef = useRef(0);
+  const gridKey = JSON.stringify(ctx?.grid ?? null);
+  const prevGridKeyRef = useRef(gridKey);
+  const hasLoadedRef = useRef(false);
+  hasLoadedRef.current = loaded.length > 0;
   // Bumped by every reset or reload, so a response from before it is dropped.
   const generationRef = useRef(0);
   const engagementEpoch = useEngagementEpoch();
@@ -312,17 +318,31 @@ function SeeAllResults({
       }
       // Keep what is shown; the next change or Load More tries again.
     } finally {
-      if (generationRef.current === generation) setBusy(false);
+      if (generationRef.current === generation) {
+        setBusy(false);
+        setRefetching(false);
+      }
     }
   }, [ctx, identity, mediaView, manifestRevision, clearResults]);
 
   useEffect(() => {
+    if (prevGridKeyRef.current !== gridKey) {
+      prevGridKeyRef.current = gridKey;
+      offsetRef.current = 0;
+      if (hasLoadedRef.current) {
+        setRefetching(true);
+        void reloadShown();
+        return () => {
+          generationRef.current += 1;
+        };
+      }
+    }
     if (offsetRef.current > 0) void reloadShown();
     else void loadPage();
     return () => {
       generationRef.current += 1;
     };
-  }, [loadPage, reloadShown]);
+  }, [loadPage, reloadShown, gridKey]);
 
   useEffect(() => {
     if (seenEpochRef.current === engagementEpoch) return;
@@ -331,6 +351,7 @@ function SeeAllResults({
   }, [engagementEpoch, reloadShown]);
 
   const firstPageLoading = (busy || (!current && !failed)) && items.length === 0;
+  const showSkeleton = useDelayedLoading(firstPageLoading);
   const loadFailed = !busy && failed && items.length === 0;
   const empty = current && !busy && !failed && !hasMore && items.length === 0;
   const title = ctx?.homeLibraryShelf ? (current ? libraryTitle : undefined) : ctx?.section.title;
@@ -342,36 +363,43 @@ function SeeAllResults({
   if (!ctx) {
     return (
       <AppShell actions={<ViewerActions />}>
-        <div className="flex flex-col gap-3">
-          <button type="button" className="bf-detail-back" onClick={() => navigate("/")}>
-            <ArrowLeft aria-hidden />
-            {t("back")}
-          </button>
+        <PageContainer width="full" className="gap-3">
+          <PageHeader
+            back={
+              <button type="button" className="bf-detail-back" onClick={() => navigate("/")}>
+                <ArrowLeft aria-hidden />
+                {t("back")}
+              </button>
+            }
+          />
           <div className="bf-empty flex flex-col gap-2" role="status">
             <p className="text-sm text-[var(--text-secondary)]">{t("libraryEmptyLead")}</p>
           </div>
-        </div>
+        </PageContainer>
       </AppShell>
     );
   }
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-col items-start gap-1">
-          <button type="button" className="bf-detail-back" onClick={goBack}>
-            <ArrowLeft aria-hidden />
-            {t("back")}
-          </button>
-          {title && <IconHeading icon={LayoutGrid} title={displayString(title, displayLocale)} />}
-        </div>
+      <PageContainer width="full">
+        <PageHeader
+          back={
+            <button type="button" className="bf-detail-back" onClick={goBack}>
+              <ArrowLeft aria-hidden />
+              {t("back")}
+            </button>
+          }
+          title={title ? displayString(title, displayLocale) : undefined}
+        />
         {controls}
         {firstPageLoading && (
           <div aria-busy="true" className="bf-grid">
             <span className="sr-only">{t("loading")}</span>
-            {Array.from({ length: 12 }).map((_, i) => (
-              <Skeleton key={i} aria-hidden className="bf-shimmer aspect-[2/3] w-full" />
-            ))}
+            {showSkeleton &&
+              Array.from({ length: 12 }).map((_, i) => (
+                <Skeleton key={i} aria-hidden className="bf-shimmer aspect-[2/3] w-full" />
+              ))}
           </div>
         )}
         {loadFailed && (
@@ -389,7 +417,8 @@ function SeeAllResults({
         )}
         <ul
           ref={gridRef}
-          className="bf-grid"
+          aria-busy={refetching || undefined}
+          className={`bf-grid transition-opacity${refetching ? " opacity-60" : ""}`}
           style={items.length === 0 ? { display: "none" } : undefined}
         >
           {gridWindow && gridWindow.topPad > 0 && (
@@ -431,7 +460,7 @@ function SeeAllResults({
             </Button>
           </div>
         )}
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }

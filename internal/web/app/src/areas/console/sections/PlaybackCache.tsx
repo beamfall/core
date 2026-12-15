@@ -3,6 +3,7 @@ import { useState } from "react";
 import { EntityPicker } from "@/components/beamfall/EntityPicker";
 import { EmptyState, ErrorState, StatusChip } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   evictPlaybackRenditionCache,
@@ -11,7 +12,6 @@ import {
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
-import { ConfirmButton } from "../ConfirmButton";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 

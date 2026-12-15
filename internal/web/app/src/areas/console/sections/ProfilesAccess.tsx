@@ -8,6 +8,7 @@ import {
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -46,7 +47,6 @@ import type {
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
-import { ConfirmButton } from "../ConfirmButton";
 import { formatMinute, nextTransition } from "../lib/schedulePreview";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";

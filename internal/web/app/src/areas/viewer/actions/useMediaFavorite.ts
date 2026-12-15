@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { startTransition, useCallback, useEffect, useOptimistic, useState } from "react";
 import { setMediaFavorite } from "../lib/imageViewer";
 import { fetchMedia } from "../lib/mediaDetail";
 
@@ -38,19 +38,28 @@ export function useMediaFavorite(
   }, [mediaID, enabled, known]);
 
   const favorited = read && read.id === mediaID ? read.value : (known ?? null);
-  const toggle = useCallback(async () => {
-    if (!mediaID || favorited === null) return;
+  const [optimisticFavorited, setOptimisticFavorited] = useOptimistic(favorited);
+
+  const toggle = useCallback(() => {
+    if (!mediaID || favorited === null) return Promise.resolve();
+    const nextValue = !favorited;
     setPending(true);
-    try {
-      const stored = await setMediaFavorite(mediaID, !favorited);
-      setRead({ id: mediaID, value: stored });
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    } finally {
-      setPending(false);
-    }
+    return new Promise<void>((resolve) => {
+      startTransition(async () => {
+        setOptimisticFavorited(nextValue);
+        try {
+          const stored = await setMediaFavorite(mediaID, nextValue);
+          setRead({ id: mediaID, value: stored });
+          setFailed(false);
+        } catch {
+          setFailed(true);
+        } finally {
+          setPending(false);
+          resolve();
+        }
+      });
+    });
   }, [mediaID, favorited]);
 
-  return { favorited, pending, failed, toggle };
+  return { favorited: optimisticFavorited, pending, failed, toggle };
 }

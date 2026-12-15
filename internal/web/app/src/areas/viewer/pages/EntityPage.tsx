@@ -6,10 +6,12 @@ import {
   useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
+import { DetailHeroLayout } from "@/components/layout";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isAuthRejection } from "@/lib/api";
@@ -27,6 +29,7 @@ import {
 import type { EntityInfo, Layout, Section, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import {
   clearViewerCache,
   deleteViewerCache,
@@ -170,12 +173,20 @@ export function EntityPage() {
   // playable Media of its own (a container of containers).
   // Matches of the in-container search; null while the search box is empty.
   const [searchResults, setSearchResults] = useState<SourceItem[] | null>(null);
+  const [searchPending, setSearchPending] = useState(false);
   const deferredSearchResults = useDeferredValue(searchResults);
   const handleSearchResults = useCallback(
     (items: SourceItem[] | null) => startTransition(() => setSearchResults(items)),
     [],
   );
-  useEffect(() => setSearchResults(null), [entityId]);
+  useEffect(() => {
+    setSearchResults(null);
+    setSearchPending(false);
+  }, [entityId]);
+  const [fallbackRefreshing, setFallbackRefreshing] = useState(false);
+  const fallbackRef = useRef(fallback);
+  fallbackRef.current = fallback;
+  const fallbackEntityRef = useRef(entityId);
   const [childMedia, setChildMedia] = useState<{ id: string; items: SourceItem[] } | null>(null);
 
   const navPreview = readEntityPreview(location.state, identity, entityId);
@@ -526,15 +537,27 @@ export function EntityPage() {
     const controller = new AbortController();
     const key = entityMediaCacheKey(entityId);
     const cached = readViewerCache<SourceItem[]>(identity, key);
-    setFallback(cached ?? null);
+    const sameEntity = fallbackEntityRef.current === entityId;
+    fallbackEntityRef.current = entityId;
+    if (cached !== undefined) {
+      setFallback(cached);
+      setFallbackRefreshing(false);
+    } else if (sameEntity && fallbackRef.current && fallbackRef.current.length > 0) {
+      setFallbackRefreshing(true);
+    } else {
+      setFallback(null);
+      setFallbackRefreshing(false);
+    }
     fetchMediaForEntity(entityId, controller.signal, { rollUp: true })
       .then((items) => {
         if (!alive) return;
         writeViewerCache(identity, key, items);
         setFallback(items);
+        setFallbackRefreshing(false);
       })
       .catch((err: unknown) => {
         if (!alive) return;
+        setFallbackRefreshing(false);
         if (isAuthRejection(err)) clearViewerCache();
         else if (cached) return;
         setFallback([]);
@@ -841,18 +864,24 @@ export function EntityPage() {
     </div>
   );
 
+  const showInitialSkeleton = useDelayedLoading(loading && !entity && !previewTitle);
+  const showMetaSkeleton = useDelayedLoading(loading && !entity);
+  const childrenPending = searchPending || fallbackRefreshing;
+
   return (
     <AppShell actions={<ViewerActions />}>
       {loading && !entity && !previewTitle && (
         <div className="bf-detail bf-entity-detail">
           {backButton}
-          <div aria-hidden className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <Skeleton className="bf-shimmer h-9 w-72 max-w-full" />
-              <Skeleton className="bf-shimmer h-[22px] w-28" />
+          {showInitialSkeleton && (
+            <div aria-hidden className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1">
+                <Skeleton className="bf-shimmer h-9 w-72 max-w-full" />
+                <Skeleton className="bf-shimmer h-[22px] w-28" />
+              </div>
+              <Skeleton className="bf-shimmer h-10 w-80 max-w-full" />
             </div>
-            <Skeleton className="bf-shimmer h-10 w-80 max-w-full" />
-          </div>
+          )}
         </div>
       )}
       {/* fetchEntity returns null for an inaccessible OR a missing entity (the
@@ -867,151 +896,167 @@ export function EntityPage() {
       )}
       {!notFound && (entity || previewTitle) && (
         <div className="bf-detail bf-entity-detail flex flex-col gap-8">
-          <header
-            className={`bf-detail-stage${compactHeader ? " bf-entity-hero-compact" : ""}`}
-            data-backdrop={!compactHeader && backdrop ? "" : undefined}
+          <DetailHeroLayout
+            as="header"
+            compact={compactHeader}
+            backdrop={
+              !compactHeader && backdrop ? (
+                <DetailBackdrop key={backdrop} url={backdrop} />
+              ) : undefined
+            }
+            hasBackdrop={!compactHeader && Boolean(backdrop)}
             data-compact-header={compactHeader ? "true" : undefined}
             data-person-header={isPersonHeader ? "true" : undefined}
-          >
-            {!compactHeader && backdrop && <DetailBackdrop key={backdrop} url={backdrop} />}
-            {/* Inside the stage, matching MediaDetailPage so the top bar never covers it. */}
-            {backButton}
-            {compactHeader ? (
-              <div className="bf-entity-compact-row">
-                <div className="bf-entity-compact-lead">
-                  {photo && (
-                    <img
-                      className="bf-entity-compact-thumb"
-                      src={artworkBucketURL(photo, "w320")}
-                      srcSet={artworkSrcSet(photo, ["w320", "w640"])}
-                      sizes="48px"
-                      alt=""
-                    />
-                  )}
-                  <div className="bf-entity-compact-heading">
-                    <h1 className="bf-page-title">{entity?.title ?? previewTitle}</h1>
-                    {(kindLabel || (listedMediaCount !== null && listedMediaCount > 0)) && (
-                      <p className="bf-entity-compact-meta">
-                        {kindLabel && <span className="bf-entity-kind">{kindLabel}</span>}
-                        {kindLabel && listedMediaCount !== null && listedMediaCount > 0 && (
-                          <span aria-hidden="true"> · </span>
-                        )}
-                        {listedMediaCount !== null && listedMediaCount > 0 && (
-                          <span>{listedMediaCount}</span>
-                        )}
-                      </p>
+            back={backButton}
+            compactContent={
+              compactHeader ? (
+                <div className="bf-entity-compact-row">
+                  <div className="bf-entity-compact-lead">
+                    {photo && (
+                      <img
+                        className="bf-entity-compact-thumb"
+                        src={artworkBucketURL(photo, "w320")}
+                        srcSet={artworkSrcSet(photo, ["w320", "w640"])}
+                        sizes="48px"
+                        alt=""
+                      />
                     )}
-                  </div>
-                </div>
-                {detailControls}
-              </div>
-            ) : (
-              <div
-                className={`bf-detail-lockup bf-entity-lockup${photo ? " bf-entity-has-photo" : ""}`}
-              >
-                {photo && (
-                  <div className="bf-entity-poster">
-                    <img
-                      className={`bf-detail-poster bf-entity-photo${squareArt ? " bf-entity-photo-square" : ""}`}
-                      src={artworkBucketURL(photo, "w320")}
-                      srcSet={artworkSrcSet(photo, ["w320", "w640"])}
-                      sizes={
-                        isPersonHeader
-                          ? "(max-width: 640px) 120px, 132px"
-                          : "(max-width: 640px) 120px, 240px"
-                      }
-                      alt=""
-                    />
-                    {!isAudio && unwatched > 0 && (
-                      <span className="bf-card-badge bf-entity-unwatched">
-                        <span aria-hidden="true">{unwatched}</span>
-                        <span className="sr-only">{remainingLabel}</span>
-                      </span>
-                    )}
-                  </div>
-                )}
-                <div className="bf-detail-copy">
-                  <div className="bf-detail-heading">
-                    {ancestor && (
-                      <p className="bf-entity-parent">
-                        <Link
-                          to={entityPath(
-                            ancestor.id,
-                            revealed ? undefined : { title: ancestor.title },
+                    <div className="bf-entity-compact-heading">
+                      <h1 className="bf-page-title">{entity?.title ?? previewTitle}</h1>
+                      {(kindLabel || (listedMediaCount !== null && listedMediaCount > 0)) && (
+                        <p className="bf-entity-compact-meta">
+                          {kindLabel && <span className="bf-entity-kind">{kindLabel}</span>}
+                          {kindLabel && listedMediaCount !== null && listedMediaCount > 0 && (
+                            <span aria-hidden="true"> · </span>
                           )}
-                          state={entityLinkState(ancestor, identity)}
-                        >
-                          {ancestor.title}
-                        </Link>
-                      </p>
-                    )}
-                    <h1 className="bf-page-title">{entity?.title ?? previewTitle}</h1>
-                    {siblings && (
-                      <nav
-                        className="bf-entity-siblings"
-                        aria-label={groupHeading(siblings.group, displayLocale)}
-                      >
-                        <ul>
-                          {siblings.items.map((item) => (
-                            <li key={item.id}>
-                              <Link
-                                to={entityPath(
-                                  item.id,
-                                  revealed
-                                    ? undefined
-                                    : { title: item.title, parent: ancestor?.title },
-                                )}
-                                state={entityLinkState(item, identity)}
-                                aria-current={item.id === entityId ? "page" : undefined}
-                              >
-                                {item.title}
-                              </Link>
-                            </li>
-                          ))}
-                        </ul>
-                      </nav>
-                    )}
-                    {people.length > 0 && (
-                      <p className="bf-entity-people">
-                        {people.map((person, index) => (
-                          <Fragment key={person.id}>
-                            {index > 0 && ", "}
+                          {listedMediaCount !== null && listedMediaCount > 0 && (
+                            <span>{listedMediaCount}</span>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {detailControls}
+                </div>
+              ) : undefined
+            }
+            lockupClassName={`bf-entity-lockup${photo ? " bf-entity-has-photo" : ""}`}
+            artwork={
+              photo ? (
+                <div className="bf-entity-poster">
+                  <img
+                    className={`bf-detail-poster bf-entity-photo${squareArt ? " bf-entity-photo-square" : ""}`}
+                    src={artworkBucketURL(photo, "w320")}
+                    srcSet={artworkSrcSet(photo, ["w320", "w640"])}
+                    sizes={
+                      isPersonHeader
+                        ? "(max-width: 640px) 120px, 132px"
+                        : "(max-width: 640px) 120px, 240px"
+                    }
+                    alt=""
+                  />
+                  {!isAudio && unwatched > 0 && (
+                    <span className="bf-card-badge bf-entity-unwatched">
+                      <span aria-hidden="true">{unwatched}</span>
+                      <span className="sr-only">{remainingLabel}</span>
+                    </span>
+                  )}
+                </div>
+              ) : undefined
+            }
+            eyebrow={
+              ancestor ? (
+                <p className="bf-entity-parent">
+                  <Link
+                    to={entityPath(ancestor.id, revealed ? undefined : { title: ancestor.title })}
+                    state={entityLinkState(ancestor, identity)}
+                  >
+                    {ancestor.title}
+                  </Link>
+                </p>
+              ) : undefined
+            }
+            title={entity?.title ?? previewTitle}
+            subtitle={
+              siblings || people.length > 0 ? (
+                <>
+                  {siblings && (
+                    <nav
+                      className="bf-entity-siblings"
+                      aria-label={groupHeading(siblings.group, displayLocale)}
+                    >
+                      <ul>
+                        {siblings.items.map((item) => (
+                          <li key={item.id}>
                             <Link
-                              to={`/entity/${encodeURIComponent(person.id)}`}
-                              state={entityLinkState(person, identity)}
+                              to={entityPath(
+                                item.id,
+                                revealed
+                                  ? undefined
+                                  : { title: item.title, parent: ancestor?.title },
+                              )}
+                              state={entityLinkState(item, identity)}
+                              aria-current={item.id === entityId ? "page" : undefined}
                             >
-                              {person.title}
+                              {item.title}
                             </Link>
-                          </Fragment>
-                        ))}
-                      </p>
-                    )}
-                    {factItems.length > 0 && (
-                      <ul className="bf-detail-facts" aria-label={t("mediaDetailFacts")}>
-                        {factItems.map((item) => (
-                          <li
-                            key={item.key}
-                            className={`bf-detail-fact${"className" in item ? ` ${item.className}` : ""}`}
-                            data-variant={"variant" in item ? item.variant : undefined}
-                          >
-                            {"to" in item && item.to ? (
-                              <Link to={item.to}>{item.text}</Link>
-                            ) : "spoken" in item ? (
-                              <>
-                                <span aria-hidden="true">{item.text}</span>
-                                <span className="sr-only">{item.spoken}</span>
-                              </>
-                            ) : (
-                              item.text
-                            )}
                           </li>
                         ))}
                       </ul>
-                    )}
-                    {!entity && (
-                      <Skeleton aria-hidden className="bf-shimmer h-10 w-80 max-w-full" />
-                    )}
-                  </div>
+                    </nav>
+                  )}
+                  {people.length > 0 && (
+                    <p className="bf-entity-people">
+                      {people.map((person, index) => (
+                        <Fragment key={person.id}>
+                          {index > 0 && ", "}
+                          <Link
+                            to={`/entity/${encodeURIComponent(person.id)}`}
+                            state={entityLinkState(person, identity)}
+                          >
+                            {person.title}
+                          </Link>
+                        </Fragment>
+                      ))}
+                    </p>
+                  )}
+                </>
+              ) : undefined
+            }
+            meta={
+              factItems.length > 0 || (!entity && showMetaSkeleton) ? (
+                <>
+                  {factItems.length > 0 && (
+                    <ul className="bf-detail-facts" aria-label={t("mediaDetailFacts")}>
+                      {factItems.map((item) => (
+                        <li
+                          key={item.key}
+                          className={`bf-detail-fact${"className" in item ? ` ${item.className}` : ""}`}
+                          data-variant={"variant" in item ? item.variant : undefined}
+                        >
+                          {"to" in item && item.to ? (
+                            <Link to={item.to}>{item.text}</Link>
+                          ) : "spoken" in item ? (
+                            <>
+                              <span aria-hidden="true">{item.text}</span>
+                              <span className="sr-only">{item.spoken}</span>
+                            </>
+                          ) : (
+                            item.text
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {!entity && showMetaSkeleton && (
+                    <Skeleton aria-hidden className="bf-shimmer h-10 w-80 max-w-full" />
+                  )}
+                </>
+              ) : undefined
+            }
+            body={
+              summary || fields.length > 0 ? (
+                <>
                   {summary && <DetailOverview text={summary} id="bf-entity-overview" />}
                   {fields.length > 0 && (
                     <dl className="bf-metadata">
@@ -1023,11 +1068,11 @@ export function EntityPage() {
                       ))}
                     </dl>
                   )}
-                  {detailControls}
-                </div>
-              </div>
-            )}
-          </header>
+                </>
+              ) : undefined
+            }
+            actions={detailControls}
+          />
 
           {/* Child containers first, each card counting its items; a kind the
               plugin splits by a field (a release type) heads each run (CORE-2769). */}
@@ -1112,32 +1157,48 @@ export function EntityPage() {
                     entityId={entityId}
                     title={entity.title}
                     onResults={handleSearchResults}
+                    onPendingChange={setSearchPending}
                   />
                 )}
-                {!probe.pending &&
-                !(listing.wanted && listing.rows === null) &&
-                !probe.sequenced &&
-                !probe.roles &&
-                !isAudio &&
-                usesMasterDetailBrowse(
-                  entity,
-                  deferredSearchResults ?? withoutShownCards(fallback, groups.containers),
-                ) ? (
-                  <EntityMasterDetailBrowse
-                    entity={entity}
-                    items={deferredSearchResults ?? withoutShownCards(fallback, groups.containers)}
-                    label={t("entityDetailChildrenLabel", { title: entity?.title ?? previewTitle })}
-                  />
-                ) : (
-                  <EntityMediaBrowse
-                    entity={entity}
-                    guardContainerID={guardContainerID}
-                    items={deferredSearchResults ?? withoutShownCards(fallback, groups.containers)}
-                    listing={listing}
-                    probe={probe}
-                    label={t("entityDetailChildrenLabel", { title: entity?.title ?? previewTitle })}
-                  />
-                )}
+                <div
+                  aria-busy={childrenPending || undefined}
+                  className={
+                    childrenPending ? "opacity-60 transition-opacity" : "transition-opacity"
+                  }
+                >
+                  {!probe.pending &&
+                  !(listing.wanted && listing.rows === null) &&
+                  !probe.sequenced &&
+                  !probe.roles &&
+                  !isAudio &&
+                  usesMasterDetailBrowse(
+                    entity,
+                    deferredSearchResults ?? withoutShownCards(fallback, groups.containers),
+                  ) ? (
+                    <EntityMasterDetailBrowse
+                      entity={entity}
+                      items={
+                        deferredSearchResults ?? withoutShownCards(fallback, groups.containers)
+                      }
+                      label={t("entityDetailChildrenLabel", {
+                        title: entity?.title ?? previewTitle,
+                      })}
+                    />
+                  ) : (
+                    <EntityMediaBrowse
+                      entity={entity}
+                      guardContainerID={guardContainerID}
+                      items={
+                        deferredSearchResults ?? withoutShownCards(fallback, groups.containers)
+                      }
+                      listing={listing}
+                      probe={probe}
+                      label={t("entityDetailChildrenLabel", {
+                        title: entity?.title ?? previewTitle,
+                      })}
+                    />
+                  )}
+                </div>
               </>
             )
           )}

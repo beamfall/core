@@ -112,3 +112,21 @@ describe("folder list wrapping for reduced motion and touch pointers", () => {
     );
   });
 });
+
+describe("poster dominantColor backing and 140ms fade-in", () => {
+  it("tints .bf-poster[data-dominant-color] with --bf-poster-tint", () => {
+    const rule = rules('[data-register="viewer"] .bf-poster[data-dominant-color]').join("\n");
+    expect(rule).toMatch(/var\(--bf-poster-tint\)/);
+  });
+
+  it("fades poster images from opacity 0 to 1 over 140ms when data-loaded is set", () => {
+    const base = rules('[data-register="viewer"] .bf-poster img').join("\n");
+    const loaded = rules('[data-register="viewer"] .bf-poster img[data-loaded]').join("\n");
+    expect(base).toMatch(/opacity:\s*0;/);
+    expect(base).toMatch(/opacity\s+140ms/);
+    expect(loaded).toMatch(/opacity:\s*1;/);
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\[data-register="viewer"\]\s+\.bf-poster img\s*\{[^}]*opacity:\s*1;[^}]*transition:\s*none;/,
+    );
+  });
+});

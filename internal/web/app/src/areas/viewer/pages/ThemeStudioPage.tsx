@@ -7,7 +7,6 @@
 import { ArrowLeft, Palette } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { ConfirmButton } from "@/areas/console/ConfirmButton";
 import {
   CollapsibleCard,
   ControlRow,
@@ -18,6 +17,7 @@ import {
 } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";

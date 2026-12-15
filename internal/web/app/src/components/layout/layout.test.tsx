@@ -7,7 +7,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { expectNoAxeViolations } from "@/test/axe";
-import { FormField, InlineAlert, PageContainer, PageHeader, SettingRow, StateView } from "./index";
+import {
+  DetailHeroLayout,
+  FormField,
+  InlineAlert,
+  PageContainer,
+  PageHeader,
+  SettingRow,
+  StateView,
+} from "./index";
 
 afterEach(cleanup);
 
@@ -149,6 +157,38 @@ describe("FormField", () => {
     expect(input.getAttribute("aria-describedby")).toBeTruthy();
     expect(screen.getByText("Up to 200 characters")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Name is required");
+    await expectNoAxeViolations(container);
+  });
+});
+
+describe("DetailHeroLayout", () => {
+  it("renders back button, artwork preserving .bf-detail-poster, title, meta, body, and actions", async () => {
+    const onBack = vi.fn();
+    const user = userEvent.setup();
+    const { container } = render(
+      <DetailHeroLayout
+        back={{ label: "Back", onClick: onBack }}
+        artwork={<div className="bf-detail-poster">Poster</div>}
+        title="Orbital Horizon"
+        titleId="hero-title"
+        meta={<span>2026</span>}
+        body={<p>Summary text</p>}
+        actions={<Button>Play</Button>}
+      />,
+    );
+
+    const stage = container.querySelector(".bf-detail-stage");
+    expect(stage?.querySelector(":scope > .bf-detail-back")).not.toBeNull();
+    expect(stage?.querySelector(".bf-detail-poster")).not.toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Orbital Horizon" })).toHaveAttribute(
+      "id",
+      "hero-title",
+    );
+    expect(screen.getByText("2026")).toBeInTheDocument();
+    expect(screen.getByText("Summary text")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(onBack).toHaveBeenCalledOnce();
     await expectNoAxeViolations(container);
   });
 });

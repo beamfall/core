@@ -1,5 +1,5 @@
 import { Check, Play } from "lucide-react";
-import type { MouseEvent, PointerEvent } from "react";
+import type { CSSProperties, MouseEvent, PointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCardImageSizes } from "@/components/chrome/posterSize";
@@ -186,6 +186,10 @@ export function MediaItemCard({
           : "");
   const frameClass = wide ? "bf-poster bf-poster-wide" : artFrameClass(item);
   const showArtwork = poster && failedPoster !== poster;
+  const dominantColor = spoilerHidden
+    ? item.container?.artwork?.dominantColor
+    : item.artwork?.dominantColor;
+  const posterTint = showArtwork && dominantColor ? dominantColor : undefined;
   const viewTransition = supportsViewTransitions();
   const targetBucket =
     typeof window !== "undefined" && window.devicePixelRatio > 1 ? "w640" : "w320";
@@ -210,6 +214,21 @@ export function MediaItemCard({
   }
   const cachedSrc = cachedSrcState.src;
   const setCachedSrc = (src: string | undefined) => setCachedSrcState({ key: cacheKey, src });
+  const activePosterSrc = cachedSrc ?? (showArtwork ? artworkBucketURL(poster, "w320") : "");
+  const [loadedPosterSrc, setLoadedPosterSrc] = useState("");
+  const isImageLoaded =
+    Boolean(cachedSrc) || (activePosterSrc !== "" && loadedPosterSrc === activePosterSrc);
+  const imgRef = useCallback(
+    (img: HTMLImageElement | null) => {
+      if (img && img.complete && img.naturalWidth > 0) {
+        img.setAttribute("data-loaded", "");
+        if (activePosterSrc) {
+          setLoadedPosterSrc((prev) => (prev === activePosterSrc ? prev : activePosterSrc));
+        }
+      }
+    },
+    [activePosterSrc],
+  );
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const posterRef = useRef<HTMLDivElement>(null);
@@ -509,18 +528,25 @@ export function MediaItemCard({
             className={
               intrinsicArtwork && showArtwork ? `${frameClass} bf-poster-intrinsic` : frameClass
             }
+            data-dominant-color={posterTint ? "" : undefined}
+            style={posterTint ? ({ "--bf-poster-tint": posterTint } as CSSProperties) : undefined}
             onClick={spoilerHidden ? revealFromArt : undefined}
           >
             {showArtwork ? (
               <img
+                ref={imgRef}
                 key={poster}
                 alt=""
                 loading={priority ? "eager" : "lazy"}
                 fetchPriority={priority ? "high" : undefined}
                 decoding="async"
+                data-loaded={isImageLoaded ? "" : undefined}
                 src={cachedSrc ?? artworkBucketURL(poster, "w320")}
                 srcSet={cachedSrc ? undefined : artworkSrcSet(poster, CARD_BUCKETS)}
                 sizes={cachedSrc ? undefined : cardImageSizes}
+                onLoad={() => {
+                  if (activePosterSrc) setLoadedPosterSrc(activePosterSrc);
+                }}
                 onError={() => {
                   if (cachedSrc) {
                     deleteCachedArtworkURL(cacheableArtworkURL);

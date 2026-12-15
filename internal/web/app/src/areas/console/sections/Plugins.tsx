@@ -9,6 +9,7 @@ import {
   type StatusTone,
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -65,7 +66,6 @@ import { useDisplayLocale, useT } from "@/lib/i18n";
 import { groupProviderKeys, keyNeededForLibraries, libraryPluginIDs } from "@/lib/providerKeys";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
-import { ConfirmButton } from "../ConfirmButton";
 import { ProviderKeyRow } from "../ProviderKeys";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";

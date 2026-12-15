@@ -17,6 +17,7 @@ import {
   type StatusTone,
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { isAuthRejection, subscribeEvents } from "@/lib/api";
@@ -30,7 +31,6 @@ import {
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
-import { ConfirmButton } from "../ConfirmButton";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 

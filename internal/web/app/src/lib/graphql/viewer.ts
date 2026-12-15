@@ -244,7 +244,7 @@ export async function relock(signalOrCommitted?: AbortSignal | (() => void)): Pr
 // --- Catalog: Section feeds (sourceItems) ---------------------------------
 
 const SOURCE_ITEMS_QUERY =
-  "query SourceItems($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $libraryIDs: [String!], $entityID: String, $layoutID: String, $sectionID: String, $excludeEditionGroupOf: String, $fieldFilters: FieldFilters, $entityFilter: EntityFilter, $limit: Int, $offset: Int, $home: Boolean, $homeFocus: Boolean, $timeZone: String, $seed: String, $value: String, $query: String, $playedAfter: String, $playedBefore: String) { sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, libraryIDs: $libraryIDs, entityID: $entityID, layoutID: $layoutID, sectionID: $sectionID, excludeEditionGroupOf: $excludeEditionGroupOf, fieldFilters: $fieldFilters, entityFilter: $entityFilter, limit: $limit, offset: $offset, home: $home, homeFocus: $homeFocus, timeZone: $timeZone, seed: $seed, value: $value, query: $query, playedAfter: $playedAfter, playedBefore: $playedBefore) { id kind title summary artwork { poster } artworkSlots locked mediaClass libraryID year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query SourceItems($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $libraryIDs: [String!], $entityID: String, $layoutID: String, $sectionID: String, $excludeEditionGroupOf: String, $fieldFilters: FieldFilters, $entityFilter: EntityFilter, $limit: Int, $offset: Int, $home: Boolean, $homeFocus: Boolean, $timeZone: String, $seed: String, $value: String, $query: String, $playedAfter: String, $playedBefore: String) { sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, libraryIDs: $libraryIDs, entityID: $entityID, layoutID: $layoutID, sectionID: $sectionID, excludeEditionGroupOf: $excludeEditionGroupOf, fieldFilters: $fieldFilters, entityFilter: $entityFilter, limit: $limit, offset: $offset, home: $home, homeFocus: $homeFocus, timeZone: $timeZone, seed: $seed, value: $value, query: $query, playedAfter: $playedAfter, playedBefore: $playedBefore) { id kind title summary artwork { poster dominantColor } artworkSlots locked mediaClass libraryID year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster dominantColor } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /** Variables for one Section feed query (the Source context + paging cursor). */
 export interface SourceItemsVars {
@@ -357,7 +357,7 @@ export async function fetchSmartCollectionItems(
 // --- Entity detail --------------------------------------------------------
 
 const ENTITY_QUERY =
-  "query Entity($id: String!) { entity(id: $id) { id kind kindDisplayName title archetype audioForm subscriptionID artworkSlots fields { name type value label } relatedEntities { kind direction kindDisplayName kindPluralDisplayName archetype sections { value displayName count } items { id kind title summary artwork { poster } artworkSlots mediaClass year byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } } } }";
+  "query Entity($id: String!) { entity(id: $id) { id kind kindDisplayName title archetype audioForm subscriptionID artworkSlots fields { name type value label } relatedEntities { kind direction kindDisplayName kindPluralDisplayName archetype sections { value displayName count } items { id kind title summary artwork { poster dominantColor } artworkSlots mediaClass year byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } } } }";
 
 /** Entity — the detail header (declared fields, server-stringified) and its related Entities. */
 export async function fetchEntity(id: string, signal?: AbortSignal): Promise<EntityInfo | null> {
@@ -390,7 +390,7 @@ export async function fetchMetadataCredits(signal?: AbortSignal): Promise<Metada
 }
 
 const MEDIA_FOR_ENTITY_QUERY =
-  "query MediaForEntity($entityID: String!, $rollUp: Boolean) { mediaForEntity(entityID: $entityID, rollUp: $rollUp) { id kind title summary locked libraryID artwork { poster } artworkSlots mediaClass year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query MediaForEntity($entityID: String!, $rollUp: Boolean) { mediaForEntity(entityID: $entityID, rollUp: $rollUp) { id kind title summary locked libraryID artwork { poster dominantColor } artworkSlots mediaClass year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /**
  * MediaForEntity — the hand-rolled related-Media fallback list for a detail
@@ -418,7 +418,7 @@ export async function fetchMediaForEntity(
 }
 
 const RELATED_MEDIA_QUERY =
-  "query RelatedMedia($mediaID: String!, $limit: Int) { relatedMedia(mediaID: $mediaID, limit: $limit) { id kind title summary artwork { poster } artworkSlots mediaClass year certification locked audienceScore audienceScoreVotes playsAlone placeholderIcon byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query RelatedMedia($mediaID: String!, $limit: Int) { relatedMedia(mediaID: $mediaID, limit: $limit) { id kind title summary artwork { poster dominantColor } artworkSlots mediaClass year certification locked audienceScore audienceScoreVotes playsAlone placeholderIcon byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /**
  * RelatedMedia — Media sharing a Media item's credits, ranked and bounded on the
@@ -438,7 +438,7 @@ export async function fetchRelatedMedia(
 }
 
 const SIMILAR_MEDIA_QUERY =
-  "query SimilarMedia($mediaID: String!, $limit: Int) { similarMedia(mediaID: $mediaID, limit: $limit) { id kind title summary artwork { poster } artworkSlots mediaClass year certification locked audienceScore audienceScoreVotes byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query SimilarMedia($mediaID: String!, $limit: Int) { similarMedia(mediaID: $mediaID, limit: $limit) { id kind title summary artwork { poster dominantColor } artworkSlots mediaClass year certification locked audienceScore audienceScoreVotes byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /**
  * SimilarMedia — Media whose locally computed sonic features are nearest a
@@ -461,7 +461,7 @@ export async function fetchSimilarMedia(
 // --- Search ---------------------------------------------------------------
 
 const SEARCH_QUERY =
-  "query Search($query: String!, $timeZone: String) { search(query: $query, timeZone: $timeZone) { id kind title summary artwork { poster } artworkSlots locked mediaClass year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query Search($query: String!, $timeZone: String) { search(query: $query, timeZone: $timeZone) { id kind title summary artwork { poster dominantColor } artworkSlots locked mediaClass year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /** Search — keyword catalog search (reveal-filtered server-side). */
 export async function search(term: string): Promise<SourceItem[]> {
@@ -473,7 +473,7 @@ export async function search(term: string): Promise<SourceItem[]> {
 }
 
 const SEARCH_RESULT_QUERY =
-  "query SearchResult($query: String!, $mode: SearchMode, $offset: Int, $limit: Int, $libraryIDs: [String!], $timeZone: String) { searchResult(query: $query, mode: $mode, offset: $offset, limit: $limit, libraryIDs: $libraryIDs, timeZone: $timeZone) { mode hasMore restrictedResultsPresent items { id kind title summary score artwork { poster } artworkSlots locked libraryID libraryTitle year mediaClass certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index container { id title artwork { poster } } entityKind entityKindDisplayName engagement { positionSeconds durationSeconds completed totalCount remainingCount } } } }";
+  "query SearchResult($query: String!, $mode: SearchMode, $offset: Int, $limit: Int, $libraryIDs: [String!], $timeZone: String) { searchResult(query: $query, mode: $mode, offset: $offset, limit: $limit, libraryIDs: $libraryIDs, timeZone: $timeZone) { mode hasMore restrictedResultsPresent items { id kind title summary score artwork { poster dominantColor } artworkSlots locked libraryID libraryTitle year mediaClass certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index container { id title artwork { poster dominantColor } } entityKind entityKindDisplayName engagement { positionSeconds durationSeconds completed totalCount remainingCount } } } }";
 
 /**
  * searchResult — the explainable, mode-aware search (ADR-0041 #106). `mode`
@@ -1014,7 +1014,7 @@ export async function previewHomeShelf(
     `query PreviewHomeShelf($shelf: HomeShelfInput!, $limit: Int) {
       previewHomeShelf(shelf: $shelf, limit: $limit) {
         totalCount
-        items { id kind title summary artwork { poster } }
+        items { id kind title summary artwork { poster dominantColor } }
       }
     }`,
     { shelf, limit },

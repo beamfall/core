@@ -144,6 +144,7 @@ export type FieldFilterValue = string | number | boolean | { gte?: number; lte?:
 /** Stored artwork for a SourceItem (graph.SourceItemArtwork). */
 export interface SourceItemArtwork {
   poster: string;
+  dominantColor?: string;
 }
 
 /**

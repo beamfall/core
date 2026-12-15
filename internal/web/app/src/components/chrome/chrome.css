@@ -1743,6 +1743,10 @@
   background: color-mix(in oklab, var(--library-accent, var(--accent)) 8%, var(--bg-surface));
 }
 
+[data-register="viewer"] .bf-poster[data-dominant-color] {
+  background: color-mix(in oklab, var(--bf-poster-tint) 28%, var(--bg-root));
+}
+
 /* Listening artwork is square: audio cards and thumbnails frame it 1:1
  * wherever they render (cardArt.ts, CORE-2362). */
 [data-register="viewer"] .bf-poster.bf-poster-square {
@@ -1763,7 +1767,14 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform var(--duration-normal) var(--ease-standard);
+  opacity: 0;
+  transition:
+    opacity 140ms var(--ease-standard),
+    transform var(--duration-normal) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-poster img[data-loaded] {
+  opacity: 1;
 }
 
 [data-register="viewer"] .bf-poster.bf-poster-intrinsic {
@@ -3292,6 +3303,10 @@
   }
   [data-register="viewer"] .bf-card:hover .bf-poster img {
     transform: none;
+  }
+  [data-register="viewer"] .bf-poster img {
+    opacity: 1;
+    transition: none;
   }
   [data-register="viewer"] .bf-card-play,
   [data-register="viewer"] .bf-card-more,

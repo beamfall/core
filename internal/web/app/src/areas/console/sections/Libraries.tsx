@@ -36,6 +36,7 @@ import {
   StatusChip,
 } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -82,7 +83,6 @@ import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
-import { ConfirmButton } from "../ConfirmButton";
 import { MissingProviderKeys } from "../ProviderKeys";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";

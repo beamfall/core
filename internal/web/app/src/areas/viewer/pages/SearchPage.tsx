@@ -17,6 +17,7 @@ import {
   useExperienceModeLabel,
 } from "@/components/chrome/experienceLens";
 import { ModeLensPill } from "@/components/chrome/ModeLensPill";
+import { InlineAlert, PageContainer } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -169,7 +170,7 @@ export function SearchPage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="mx-auto flex max-w-3xl flex-col gap-4">
+      <PageContainer width="medium" className="max-w-3xl gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <IconHeading icon={Search} title={t("search")} />
           {showModePill && <ModeLensPill variant="inline" />}
@@ -229,11 +230,7 @@ export function SearchPage() {
             </Button>
           )}
         </form>
-        {live.failed && (
-          <p className="text-sm text-[var(--state-danger)]" role="alert">
-            {t("searchUnavailable")}
-          </p>
-        )}
+        {live.failed && <InlineAlert tone="danger">{t("searchUnavailable")}</InlineAlert>}
         {fellBack && (
           <p className="text-sm text-[var(--text-secondary)]" role="status">
             {t("searchModeFellBackToKeyword")}
@@ -261,7 +258,7 @@ export function SearchPage() {
                 {searchCountLabel(t, total, live.resultTerm, live.hasMore)}
               </p>
             </div>
-            {live.moreFailed && <p role="alert">{t("searchUnavailable")}</p>}
+            {live.moreFailed && <InlineAlert tone="danger">{t("searchUnavailable")}</InlineAlert>}
             {groups.map((group, groupIndex) => (
               <section key={group.key} aria-label={group.label} className="flex flex-col gap-2">
                 <h3 className="text-base font-semibold text-[var(--text-primary)]">
@@ -336,7 +333,7 @@ export function SearchPage() {
               showWorkflowLink
             />
           ))}
-      </div>
+      </PageContainer>
     </AppShell>
   );
 }

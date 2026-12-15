@@ -20,6 +20,7 @@ import { useT } from "@/lib/i18n";
 import { lazyRoute } from "@/lib/lazyRoute";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
+import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import type { StringKey } from "@/strings";
 import { enrollPathFor } from "../enroll/returnTo";
 import { useScreensaver } from "../slideshow/useScreensaver";
@@ -390,12 +391,17 @@ function ViewerRouteFallback() {
 
 function BrowseFallback() {
   const t = useT();
+  const showSkeleton = useDelayedLoading(true);
   return (
     <div aria-busy="true" className="flex flex-col gap-10">
       <RouteProgressBar />
       <span className="sr-only">{t("loading")}</span>
-      <SectionSkeleton hero />
-      <SectionSkeleton hero={false} />
+      {showSkeleton && (
+        <>
+          <SectionSkeleton hero />
+          <SectionSkeleton hero={false} />
+        </>
+      )}
     </div>
   );
 }

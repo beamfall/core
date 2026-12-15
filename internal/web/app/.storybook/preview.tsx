@@ -8,6 +8,7 @@ import "../src/components/chrome/chrome.css";
 import type { Preview } from "@storybook/react-vite";
 import { type ReactNode, useEffect } from "react";
 import { MemoryRouter } from "react-router";
+import type { ViewportMap } from "storybook/viewport";
 import { DirectionProvider } from "@/components/ui/astryx-primitives";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
@@ -15,6 +16,29 @@ import { I18nProvider } from "@/lib/i18n";
 type RegisterMode = "viewer" | "manage" | "console" | "cinema";
 type ThemeMode = "dark" | "light";
 type DirectionMode = "ltr" | "rtl";
+
+const SURFACE_VIEWPORTS = {
+  phone: {
+    name: "Phone (390×844)",
+    styles: { width: "390px", height: "844px" },
+    type: "mobile",
+  },
+  tablet: {
+    name: "Tablet (820×1180)",
+    styles: { width: "820px", height: "1180px" },
+    type: "tablet",
+  },
+  desktop: {
+    name: "Desktop (1440×900)",
+    styles: { width: "1440px", height: "900px" },
+    type: "desktop",
+  },
+  tv10ft: {
+    name: "10-Foot TV (1920×1080)",
+    styles: { width: "1920px", height: "1080px" },
+    type: "other",
+  },
+} satisfies ViewportMap;
 
 function StorybookShell({
   register,
@@ -39,7 +63,9 @@ function StorybookShell({
       <DirectionProvider direction={direction}>
         <TooltipProvider>
           <MemoryRouter>
-            <div className="bg-[var(--bg-root)] p-6 text-[var(--text-primary)]">{children}</div>
+            <div className="min-h-screen bg-[var(--bg-root)] p-6 text-[var(--text-primary)]">
+              {children}
+            </div>
           </MemoryRouter>
         </TooltipProvider>
       </DirectionProvider>
@@ -95,6 +121,9 @@ const preview: Preview = {
   },
   parameters: {
     layout: "fullscreen",
+    viewport: {
+      options: SURFACE_VIEWPORTS,
+    },
   },
   decorators: [
     (Story, context) => {

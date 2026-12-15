@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import {
   Dialog,
   DialogContent,
@@ -22,7 +23,6 @@ import { clearDevicePlayerBinding, setDevicePlayerBinding } from "@/lib/graphql"
 import type { DeviceInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { getAdminEpochSignal } from "../adminEpoch";
-import { ConfirmButton } from "../ConfirmButton";
 
 export interface PlayerProfileChoice {
   id: string;

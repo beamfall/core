@@ -1,11 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Plus, RefreshCw, Settings } from "lucide-react";
+import { Play, Plus, RefreshCw, Settings } from "lucide-react";
 import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import {
+  DetailHeroLayout,
   FormField,
   InlineAlert,
   PageContainer,
@@ -216,4 +218,44 @@ export const FormFields: Story = {
       </PageContainer>
     );
   },
+};
+
+export const DetailHero: Story = {
+  render: () => (
+    <PageContainer width="wide">
+      <DetailHeroLayout
+        back={{ label: "Back", onClick: () => {} }}
+        eyebrow={
+          <span className="text-xs font-semibold text-[var(--text-secondary)]">
+            Sci-Fi Anthology
+          </span>
+        }
+        title="Orbital Horizon"
+        artwork={
+          <div className="bf-detail-poster aspect-[2/3] w-44 rounded-[var(--radius-card)] bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+        }
+        meta={
+          <div className="flex flex-wrap gap-2">
+            <Badge variant="secondary">2026</Badge>
+            <Badge variant="secondary">2h 14m</Badge>
+          </div>
+        }
+        body={
+          <p className="m-0 max-w-2xl text-sm text-[var(--text-secondary)]">
+            A crew stationed at the edge of the heliosphere decodes a recurring signal from a lost
+            survey vessel.
+          </p>
+        }
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button>
+              <Play aria-hidden />
+              Play
+            </Button>
+            <Button variant="outline">Watchlist</Button>
+          </div>
+        }
+      />
+    </PageContainer>
+  ),
 };
