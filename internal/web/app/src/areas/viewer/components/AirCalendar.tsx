@@ -1101,6 +1101,12 @@ export function AirCalendar({
                     const isTomorrow = key === tomorrowKey;
                     const isSelected = key === selectedDay;
                     const dayItems = byDay.get(key) ?? [];
+                    const density =
+                      dayItems.length >= 3
+                        ? "compact"
+                        : dayItems.length > 0
+                          ? "featured"
+                          : undefined;
                     const relLabel = isToday
                       ? t("calendarBadgeToday")
                       : isYesterday
@@ -1108,13 +1114,13 @@ export function AirCalendar({
                         : isTomorrow
                           ? t("calendarTomorrow")
                           : null;
-                    const relTone = isToday ? "accent" : "neutral";
                     return (
                       <section
                         key={key}
                         ref={key === anchorDateKey ? anchorColRef : undefined}
                         data-date={key}
                         data-anchor={isYesterday ? "yesterday" : undefined}
+                        data-density={density}
                         className={[
                           "bf-cal-strip-col",
                           isToday ? "is-today" : "",
@@ -1131,19 +1137,23 @@ export function AirCalendar({
                           aria-pressed={isSelected}
                           onClick={() => setSelectedDay(key)}
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
-                                {formatShortDay(key, locale)}
-                              </span>
-                            </div>
+                          <span className="bf-cal-strip-head-title">
+                            <span className="bf-cal-strip-date">{formatShortDay(key, locale)}</span>
                             {relLabel && (
-                              <span className="bf-cal-badge mt-1" data-tone={relTone}>
-                                {relLabel}
-                              </span>
+                              <>
+                                <span className="bf-cal-strip-sep" aria-hidden>
+                                  ·
+                                </span>
+                                <span
+                                  className="bf-cal-strip-rel"
+                                  data-tone={isToday ? "accent" : undefined}
+                                >
+                                  {relLabel}
+                                </span>
+                              </>
                             )}
-                          </div>
-                          <span className="bf-cal-day-count">{dayItems.length}</span>
+                          </span>
+                          <span className="bf-cal-strip-count">{dayItems.length}</span>
                         </button>
                         {dayItems.length === 0 ? (
                           <p className="m-0 py-3 text-[11px] leading-snug text-[var(--text-muted)]">
@@ -1154,18 +1164,21 @@ export function AirCalendar({
                             {dayItems.map((entry) => {
                               const badge = statusBadge(entry);
                               const square = entry.item.mediaClass === "audio";
+                              const showWatchState =
+                                entry.status === "aired" || entry.status === "today";
                               return (
                                 <article key={entry.key} className="bf-cal-strip-card">
-                                  <button
-                                    type="button"
-                                    className="flex w-full cursor-pointer items-start gap-2.5 border-0 bg-transparent p-0 text-left"
+                                  <Link
+                                    to={entry.openHref}
+                                    className="bf-cal-strip-link"
                                     onClick={() => setSelectedDay(key)}
                                   >
                                     <div
                                       className={
-                                        square ? "bf-cal-poster is-square" : "bf-cal-poster"
+                                        square
+                                          ? "bf-cal-poster bf-cal-strip-poster is-square"
+                                          : "bf-cal-poster bf-cal-strip-poster"
                                       }
-                                      style={{ width: 44 }}
                                     >
                                       {entry.poster ? (
                                         <img
@@ -1181,35 +1194,34 @@ export function AirCalendar({
                                         />
                                       )}
                                     </div>
-                                    <div className="min-w-0 flex-1">
-                                      <div
-                                        className="truncate text-xs font-semibold text-[var(--text-primary)]"
-                                        title={entry.showTitle}
-                                      >
+                                    <div className="bf-cal-strip-body">
+                                      <div className="bf-cal-strip-title" title={entry.showTitle}>
                                         {entry.showTitle}
                                       </div>
                                       {entry.episodeTitle && (
                                         <div
-                                          className="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]"
+                                          className="bf-cal-strip-sub"
                                           title={entry.episodeTitle}
                                         >
                                           {entry.episodeTitle}
                                         </div>
                                       )}
-                                      <div className="bf-cal-badges mt-1.5">
-                                        <span className="bf-cal-badge" data-tone={badge.tone}>
-                                          {entry.status === "expected" && (
-                                            <Sparkles className="size-3" aria-hidden />
-                                          )}
+                                      <div className="bf-cal-strip-meta">
+                                        <span className="bf-cal-strip-tag" data-tone={badge.tone}>
+                                          <span
+                                            className="bf-cal-dot"
+                                            data-status={entry.status}
+                                            data-watched={String(entry.watched)}
+                                          />
                                           {badge.label}
                                         </span>
-                                        {(entry.status === "aired" || entry.status === "today") && (
+                                        {showWatchState && (
                                           <span
-                                            className="bf-cal-badge"
-                                            data-tone={entry.watched ? "neutral" : "direct"}
+                                            className="bf-cal-strip-watch"
+                                            data-watched={String(entry.watched)}
                                           >
                                             {entry.watched && (
-                                              <Check className="size-3" aria-hidden />
+                                              <Check className="size-2.5" aria-hidden />
                                             )}
                                             {entry.watched
                                               ? t("calendarBadgeWatched")
@@ -1218,27 +1230,18 @@ export function AirCalendar({
                                         )}
                                       </div>
                                     </div>
-                                  </button>
-                                  <div className="bf-cal-entry-actions">
-                                    {entry.playHref && (
-                                      <Link
-                                        to={entry.playHref}
-                                        className="inline-flex items-center gap-1 rounded-md bg-[var(--action-fill)] px-2 py-1 text-[11px] font-medium text-[var(--action-ink)] no-underline transition-opacity hover:opacity-90"
-                                      >
-                                        <Play className="size-3 fill-current" aria-hidden />
-                                        {t("calendarPlayEpisode")}
-                                      </Link>
-                                    )}
+                                  </Link>
+                                  {entry.playHref && (
                                     <Link
-                                      to={entry.openHref}
-                                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-control-quiet)] bg-[var(--control-bg)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] no-underline transition-colors hover:bg-[var(--control-bg-hover)]"
+                                      to={entry.playHref}
+                                      className="bf-cal-strip-play"
+                                      aria-label={`${t("calendarPlayEpisode")} ${entry.showTitle}${entry.episodeTitle ? ` — ${entry.episodeTitle}` : ""}`}
+                                      title={t("calendarPlayEpisode")}
+                                      onClick={() => setSelectedDay(key)}
                                     >
-                                      <ExternalLink className="size-3" aria-hidden />
-                                      {entry.item.container
-                                        ? t("calendarOpenShow")
-                                        : t("calendarOpenDetails")}
+                                      <Play className="size-3.5 fill-current" aria-hidden />
                                     </Link>
-                                  </div>
+                                  )}
                                 </article>
                               );
                             })}

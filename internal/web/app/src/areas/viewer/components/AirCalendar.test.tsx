@@ -362,4 +362,100 @@ describe("AirCalendar", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Agenda" }));
     expect(fetchSourceItems).toHaveBeenCalledTimes(1);
   });
+
+  it("adapts Horizontal column density (featured vs compact) and renders clickable rows with inline Play only for playable media", () => {
+    const denseItems: SourceItem[] = [
+      // 1 item on Yesterday (2026-12-14) -> featured, playable
+      ITEMS[0],
+      // 3 items on Today (2026-12-15) -> compact, playable
+      ITEMS[1],
+      {
+        id: "ep-sev-201",
+        kind: "media",
+        libraryID: "library-tv",
+        mediaClass: "video",
+        title: "S02E01 · Hello, Ms. Cobel",
+        subtitle: { en: "2026-12-15|aired" },
+        container: { id: "show-sev", title: "Severance" },
+      },
+      {
+        id: "ep-pitt-101",
+        kind: "media",
+        libraryID: "library-tv",
+        mediaClass: "video",
+        title: "S01E01 · 7:00 A.M.",
+        subtitle: { en: "2026-12-15|aired" },
+        container: {
+          id: "show-pitt",
+          title: "The Pitt: A Very Long Show Title That Wraps Two Lines Cleanly",
+        },
+      },
+      // 1 item on Tomorrow (2026-12-16) -> featured, upcoming (not playable)
+      {
+        id: "ep-tomorrow-1",
+        kind: "media",
+        libraryID: "library-tv",
+        mediaClass: "video",
+        title: "S01E02 · Next Day",
+        subtitle: { en: "2026-12-16|upcoming" },
+        container: { id: "show-tomorrow", title: "Tomorrow Show" },
+      },
+      // 1 expected entity on Dec 22 -> featured, not playable
+      ITEMS[3],
+    ];
+
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <AirCalendar
+            items={denseItems}
+            libraries={LIBRARIES}
+            defaultLibraryID="library-tv"
+            initialView="horizontal"
+            today={TODAY}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const region = screen.getByRole("region", { name: "Horizontal" });
+    const yesterdayCol = region.querySelector<HTMLElement>('[data-date="2026-12-14"]');
+    const todayCol = region.querySelector<HTMLElement>('[data-date="2026-12-15"]');
+    const tomorrowCol = region.querySelector<HTMLElement>('[data-date="2026-12-16"]');
+    const emptyCol = region.querySelector<HTMLElement>('[data-date="2026-12-17"]');
+    const futureCol = region.querySelector<HTMLElement>('[data-date="2026-12-22"]');
+
+    expect(yesterdayCol).toHaveAttribute("data-density", "featured");
+    expect(todayCol).toHaveAttribute("data-density", "compact");
+    expect(tomorrowCol).toHaveAttribute("data-density", "featured");
+    expect(emptyCol).not.toHaveAttribute("data-density");
+
+    // Inline relative labels in column headers
+    expect(within(tomorrowCol as HTMLElement).getByText("Tomorrow")).toBeInTheDocument();
+
+    // No bulky "Open show" / "Open details" buttons in the horizontal strip
+    expect(within(region).queryByText("Open show")).toBeNull();
+    expect(within(region).queryByText("Open details")).toBeNull();
+
+    // Row navigates to openHref, and inline Play link exists only for playable aired/today media
+    const yesterdayLinks = within(yesterdayCol as HTMLElement).getAllByRole("link");
+    expect(yesterdayLinks).toHaveLength(2);
+    expect(yesterdayLinks[0]).toHaveAttribute("href", "/entity/show-strike");
+    expect(yesterdayLinks[1]).toHaveAttribute("href", "/watch/ep-strike-704");
+
+    const tomorrowLinks = within(tomorrowCol as HTMLElement).getAllByRole("link");
+    expect(tomorrowLinks).toHaveLength(1);
+    expect(tomorrowLinks[0]).toHaveAttribute("href", "/entity/show-tomorrow");
+
+    const futureLinks = within(futureCol as HTMLElement).getAllByRole("link");
+    expect(futureLinks).toHaveLength(1);
+    expect(futureLinks[0]).toHaveAttribute("href", "/entity/show-strike-expected");
+
+    // Clicking a row selects that day in the inspector
+    fireEvent.click(tomorrowLinks[0]);
+    const inspector = screen.getByRole("complementary");
+    expect(
+      within(inspector).getByRole("heading", { name: /December 16, 2026/ }),
+    ).toBeInTheDocument();
+  });
 });

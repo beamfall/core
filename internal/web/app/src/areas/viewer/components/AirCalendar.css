@@ -461,12 +461,12 @@
 }
 
 [data-register="viewer"] .bf-cal-strip-col {
-  flex: 0 0 256px;
+  flex: 0 0 264px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding: 10px;
+  padding: 10px 10px 8px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border-hairline);
   background: var(--bg-surface);
@@ -487,19 +487,19 @@
 }
 
 [data-register="viewer"] .bf-cal-strip-col.is-today {
-  border-color: color-mix(in oklab, var(--accent) 55%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 50%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 28%, transparent);
 }
 
 [data-register="viewer"] .bf-cal-strip-col.is-selected {
-  background: color-mix(in oklab, var(--accent) 6%, var(--bg-surface));
+  background: color-mix(in oklab, var(--accent) 5%, var(--bg-surface));
 }
 
 [data-register="viewer"] .bf-cal-strip-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
   padding: 0 0 8px;
   border: 0;
@@ -509,26 +509,290 @@
   cursor: pointer;
 }
 
+[data-register="viewer"] .bf-cal-strip-head-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+[data-register="viewer"] .bf-cal-strip-date {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+[data-register="viewer"] .bf-cal-strip-sep {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+[data-register="viewer"] .bf-cal-strip-rel {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+[data-register="viewer"] .bf-cal-strip-rel[data-tone="accent"] {
+  color: var(--accent-fg);
+}
+
+[data-register="viewer"] .bf-cal-strip-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--control-bg);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+[data-register="viewer"] .bf-cal-strip-col.is-today .bf-cal-strip-count {
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  color: var(--accent-fg);
+}
+
 [data-register="viewer"] .bf-cal-strip-cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  margin: 0 -4px;
 }
 
 [data-register="viewer"] .bf-cal-strip-card {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px;
-  border-radius: 10px;
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-raised);
-  cursor: pointer;
-  transition: border-color 140ms ease;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border-radius: 8px;
+  transition: background-color 140ms ease;
+}
+
+[data-register="viewer"] .bf-cal-strip-card + .bf-cal-strip-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 6px;
+  right: 6px;
+  height: 1px;
+  background: var(--border-hairline);
+  pointer-events: none;
+  transition: opacity 140ms ease;
 }
 
 [data-register="viewer"] .bf-cal-strip-card:hover {
-  border-color: var(--border-hairline-hover);
+  background: var(--surface-highlight);
+}
+
+[data-register="viewer"] .bf-cal-strip-card:hover::before,
+[data-register="viewer"] .bf-cal-strip-card:hover + .bf-cal-strip-card::before {
+  opacity: 0;
+}
+
+[data-register="viewer"] .bf-cal-strip-card:has(.bf-cal-strip-link:focus-visible) {
+  outline: var(--focus-ring-width) var(--focus-ring-style) var(--focus-ring);
+  outline-offset: -2px;
+  background: var(--surface-highlight);
+}
+
+[data-register="viewer"] .bf-cal-strip-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 6px;
+  color: inherit;
+  text-decoration: none;
+}
+
+[data-register="viewer"] .bf-cal-strip-link:focus-visible {
+  outline: none;
+}
+
+[data-register="viewer"] .bf-cal-strip-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="featured"] .bf-cal-strip-poster {
+  width: 48px;
+  border-radius: 7px;
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="compact"] .bf-cal-strip-link {
+  gap: 8px;
+  padding: 5px 6px;
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="compact"] .bf-cal-strip-poster {
+  width: 36px;
+  border-radius: 5px;
+}
+
+[data-register="viewer"] .bf-cal-strip-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+[data-register="viewer"] .bf-cal-strip-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="compact"] .bf-cal-strip-title {
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+[data-register="viewer"] .bf-cal-strip-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="compact"] .bf-cal-strip-sub {
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+[data-register="viewer"] .bf-cal-strip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="compact"] .bf-cal-strip-meta {
+  margin-top: 2px;
+  gap: 5px;
+}
+
+[data-register="viewer"] .bf-cal-strip-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--control-bg);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+[data-register="viewer"] .bf-cal-strip-tag[data-tone="accent"] {
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+  color: var(--accent-fg);
+}
+
+[data-register="viewer"] .bf-cal-strip-tag[data-tone="remote"] {
+  background: color-mix(in oklab, var(--state-remote) 12%, transparent);
+  color: var(--state-remote);
+}
+
+[data-register="viewer"] .bf-cal-strip-tag[data-tone="warning"] {
+  background: color-mix(in oklab, var(--state-warning) 10%, transparent);
+  color: var(--text-secondary);
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="compact"] .bf-cal-strip-tag {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
+[data-register="viewer"] .bf-cal-strip-watch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-muted);
+}
+
+[data-register="viewer"] .bf-cal-strip-watch[data-watched="false"] {
+  color: var(--state-direct);
+}
+
+[data-register="viewer"]
+  .bf-cal-strip-col[data-density="compact"]
+  .bf-cal-strip-watch[data-watched="false"] {
+  color: var(--text-secondary);
+}
+
+[data-register="viewer"] .bf-cal-strip-play {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-inline-end: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-control-quiet);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="compact"] .bf-cal-strip-play {
+  width: 26px;
+  height: 26px;
+  margin-inline-end: 4px;
+}
+
+[data-register="viewer"] .bf-cal-strip-card:hover .bf-cal-strip-play {
+  background: var(--control-bg-hover);
+  border-color: var(--border-control-quiet-hover);
+}
+
+[data-register="viewer"] .bf-cal-strip-play:hover {
+  background: var(--action-fill);
+  border-color: var(--action-fill);
+  color: var(--action-ink);
+  transform: scale(1.06);
 }
 
 /* Agenda view */
