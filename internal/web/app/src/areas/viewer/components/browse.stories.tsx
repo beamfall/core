@@ -226,7 +226,7 @@ const CAST_AND_CREW: MediaCredit[] = [
     kind: "person",
     archetype: "person",
     relation: "actor",
-    attributes: { character: "Cmdr. Tessa Vance", billing: "1" },
+    attributes: { character: "Cmdr. Tessa Vance" },
     artworkSlots: { poster: createAvatarSvgDataUri("Nadia Morales", "person-1") },
   },
   {
@@ -235,7 +235,7 @@ const CAST_AND_CREW: MediaCredit[] = [
     kind: "person",
     archetype: "person",
     relation: "actor",
-    attributes: { character: "Dr. Aris Thorne", billing: "2" },
+    attributes: { character: "Dr. Aris Thorne" },
     artworkSlots: { poster: createAvatarSvgDataUri("Julian Kestrel", "person-2") },
   },
   {
