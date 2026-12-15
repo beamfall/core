@@ -223,6 +223,163 @@ describe("RenamePage", () => {
       }),
     );
   });
+
+  it("applies presets, cleanup toggles, suffix, and resets back to default", async () => {
+    vi.mocked(fetchFolderTree).mockResolvedValueOnce({
+      name: "Movies",
+      path: "/srv/Movies",
+      kind: "folder",
+      size: 0,
+      modifiedAt: "",
+      children: [
+        {
+          name: "the.meridian_protocol.[x265].mkv",
+          path: "/srv/Movies/the.meridian_protocol.[x265].mkv",
+          kind: "file",
+          size: 1,
+          modifiedAt: "",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Batch rename");
+    await user.type(screen.getByLabelText("Folder"), "/srv/Movies");
+    await user.click(screen.getByRole("button", { name: "Load files" }));
+    await screen.findAllByText("the.meridian_protocol.[x265].mkv");
+
+    const presetsGroup = screen.getByRole("group", { name: "Presets" });
+    await user.click(within(presetsGroup).getByRole("button", { name: "Title Case" }));
+    expect(await screen.findByText("The Meridian Protocol [X265].mkv")).toBeInTheDocument();
+
+    await user.click(within(presetsGroup).getByRole("button", { name: "Strip [tags]" }));
+    expect(await screen.findByText("the.meridian_protocol..mkv")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Dots → spaces" }));
+    expect(await screen.findByText("the meridian_protocol.mkv")).toBeInTheDocument();
+
+    const suffixInput = screen.getByLabelText("Suffix ({n})");
+    await user.click(suffixInput);
+    await user.paste(" ({n})");
+    expect(await screen.findByText("the meridian_protocol (01).mkv")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Apply \(0\)$/ })).toBeDisabled();
+  });
+
+  it("supports regex mode, case-sensitive toggle, and surfaces invalid regex errors", async () => {
+    vi.mocked(fetchFolderTree).mockResolvedValueOnce({
+      name: "Movies",
+      path: "/srv/Movies",
+      kind: "folder",
+      size: 0,
+      modifiedAt: "",
+      children: [
+        {
+          name: "Show.S02E01.1080p.mkv",
+          path: "/srv/Movies/Show.S02E01.1080p.mkv",
+          kind: "file",
+          size: 1,
+          modifiedAt: "",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Batch rename");
+    await user.type(screen.getByLabelText("Folder"), "/srv/Movies");
+    await user.click(screen.getByRole("button", { name: "Load files" }));
+    await screen.findAllByText("Show.S02E01.1080p.mkv");
+
+    const regexToggle = screen.getByRole("button", { name: "Use regular expression" });
+    const caseToggle = screen.getByRole("button", { name: "Case sensitive" });
+    await user.click(regexToggle);
+    expect(regexToggle).toHaveAttribute("aria-pressed", "true");
+
+    await user.type(screen.getByLabelText("Find"), "\\.(s\\d+e\\d+)\\.1080p");
+    await user.type(screen.getByLabelText("Replace"), " - $1");
+    expect(await screen.findByText("Show - S02E01.mkv")).toBeInTheDocument();
+
+    // Case-sensitive mode skips lowercase `s` match against `S02E01`.
+    await user.click(caseToggle);
+    expect(caseToggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /^Apply \(0\)$/ })).toBeDisabled();
+
+    // Invalid regex displays an inline alert and keeps Apply disabled.
+    await user.clear(screen.getByLabelText("Find"));
+    await user.type(screen.getByLabelText("Find"), "[[unclosed");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Invalid regex:/);
+    expect(screen.getByRole("button", { name: /^Apply \(0\)$/ })).toBeDisabled();
+  });
+
+  it("supports per-row selection checkboxes, header Select All, and collision resolution", async () => {
+    vi.mocked(batchRenameManagedPaths).mockResolvedValue({
+      batchID: "batch-sel",
+      kind: "rename",
+      affected: 1,
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await loadFiles(user);
+
+    // Rename both one.mp4 and two.mp4 -> same.mp4 (collision!)
+    await user.click(screen.getByRole("button", { name: "Use regular expression" }));
+    await user.type(screen.getByLabelText("Find"), "one|two");
+    await user.type(screen.getByLabelText("Replace"), "same");
+
+    expect(
+      await screen.findByText("Resolve duplicate target filenames before applying."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Apply \(2\)$/ })).toBeDisabled();
+
+    // Exclude two.mp4 via its row checkbox — resolves the collision and leaves one.mp4 selected.
+    await user.click(screen.getByRole("checkbox", { name: "Select two.mp4" }));
+    expect(
+      screen.queryByText("Resolve duplicate target filenames before applying."),
+    ).not.toBeInTheDocument();
+    const applyBtn = screen.getByRole("button", { name: /^Apply \(1\)$/ });
+    expect(applyBtn).toBeEnabled();
+
+    await user.click(applyBtn);
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: /^Apply \(1\)$/ }));
+    await waitFor(() =>
+      expect(batchRenameManagedPaths).toHaveBeenCalledWith("library-local", [
+        { path: "/srv/Movies/one.mp4", name: "same.mp4" },
+      ]),
+    );
+
+    // Header checkbox toggles all visible selections off and back on.
+    const selectAll = screen.getByRole("checkbox", { name: "Select all files" });
+    await user.click(selectAll);
+    expect(screen.getByRole("checkbox", { name: "Select one.mp4" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select two.mp4" })).not.toBeChecked();
+    await user.click(selectAll);
+    expect(screen.getByRole("checkbox", { name: "Select one.mp4" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select two.mp4" })).toBeChecked();
+  });
+
+  it("filters preview rows by All / Changed / Collisions and filename query", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await loadFiles(user);
+
+    await user.type(screen.getByLabelText("Find"), "one");
+    await user.type(screen.getByLabelText("Replace"), "uno");
+
+    await user.click(screen.getByRole("button", { name: "Changed (1)" }));
+    expect(screen.getByText("uno.mp4")).toBeInTheDocument();
+    expect(screen.queryByText("two.mp4")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Collisions (0)" }));
+    expect(screen.getByText("No files match the current filter.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "All (2)" }));
+    await user.type(screen.getByLabelText("Filter files"), "two");
+    expect(screen.getAllByText("two.mp4").length).toBeGreaterThan(0);
+    expect(screen.queryByText("uno.mp4")).not.toBeInTheDocument();
+  });
 });
 
 describe("RenamePage CORE-0060 recovery", () => {
