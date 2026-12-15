@@ -81,11 +81,13 @@ function StorybookShell({
   register,
   theme,
   direction,
+  initialEntries,
   children,
 }: {
   register: RegisterMode;
   theme: ThemeMode;
   direction: DirectionMode;
+  initialEntries?: string[];
   children: ReactNode;
 }) {
   useEffect(() => {
@@ -99,7 +101,10 @@ function StorybookShell({
     <I18nProvider initialLocale="en">
       <DirectionProvider direction={direction}>
         <TooltipProvider>
-          <MemoryRouter>
+          <MemoryRouter
+            key={initialEntries?.join("|") ?? "default"}
+            initialEntries={initialEntries}
+          >
             <div className="min-h-screen bg-[var(--bg-root)] p-6 text-[var(--text-primary)]">
               {children}
             </div>
@@ -198,6 +203,8 @@ const preview: Preview = {
           ["Viewer Elements"],
           "Viewer",
           ["Browse & Discovery", "Player & Audio"],
+          "Features",
+          ["Karaoke", "Watch Party & Party Stage", "Live TV", "Remote, Cast & Slideshow"],
           "Plugins",
           ["Plugin Surfaces"],
           "Console",
@@ -230,9 +237,15 @@ const preview: Preview = {
       const mockHandlers = context.parameters.mockHandlers as
         | Record<string, StoryMockHandler>
         | undefined;
+      const initialEntries = context.parameters.initialEntries as string[] | undefined;
 
       const content = (
-        <StorybookShell register={register} theme={theme} direction={direction}>
+        <StorybookShell
+          register={register}
+          theme={theme}
+          direction={direction}
+          initialEntries={initialEntries}
+        >
           <StorySessionProvider>
             <Story />
           </StorySessionProvider>

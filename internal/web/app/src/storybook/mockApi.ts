@@ -1,3 +1,5 @@
+import type { LiveSource } from "@/lib/graphql/live";
+import type { PartyEntry, PartySession, PartyStage } from "@/lib/graphql/party";
 import type {
   ClientPref,
   ConsoleConfigInfo,
@@ -10,6 +12,7 @@ import type {
   LibraryInfo,
   LiveSessionInfo,
   MuteInfo,
+  PlayerDisplayInfo,
   PluginCatalogResultInfo,
   PluginSummary,
   PluginSurfaceActionResponse,
@@ -23,6 +26,10 @@ import {
   buildHostMetrics,
   buildPluginCatalog,
   buildPluginSurfaceQuery,
+  buildStoryLiveSchedule,
+  buildStoryLiveSources,
+  buildStoryPartySession,
+  buildStoryPartyStage,
   STORY_ADMIN_PROFILES,
   STORY_ALBUMS,
   STORY_BACKUP_HISTORY,
@@ -37,6 +44,9 @@ import {
   STORY_FIX_MATCH_CURRENT,
   STORY_FIX_MATCH_SOURCES,
   STORY_INITIAL_ITEM_STATES,
+  STORY_KARAOKE_FACETS,
+  STORY_KARAOKE_RANGES,
+  STORY_KARAOKE_SONGS,
   STORY_LIBRARIES,
   STORY_LIBRARIES_DEGRADED,
   STORY_LIBRARY_HEALTH,
@@ -49,6 +59,9 @@ import {
   STORY_MEDIA_FILES,
   STORY_MY_SESSIONS,
   STORY_PEOPLE,
+  STORY_PHOTO_MEDIA_DETAILS,
+  STORY_PHOTO_MEDIA_FIELDS,
+  STORY_PLAYER_DISPLAYS,
   STORY_PLUGIN_DIAGNOSTICS,
   STORY_PLUGIN_REGISTRIES,
   STORY_PLUGIN_SURFACES,
@@ -56,6 +69,7 @@ import {
   STORY_PROFILES,
   STORY_REMOTE_ACCESS,
   STORY_SESSION,
+  STORY_SLIDESHOW_PHOTOS,
   STORY_SUBSCRIPTIONS,
   STORY_TRACKS,
   STORY_UNMATCHED_ITEMS,
@@ -68,6 +82,8 @@ export interface StoryMockStore {
   films: SourceItem[];
   episodes: SourceItem[];
   tracks: SourceItem[];
+  karaokeSongs: SourceItem[];
+  photos: SourceItem[];
   entities: Record<string, EntityInfo>;
   mediaDetails: Record<string, GenericMediaInfo>;
   itemStates: Record<string, ItemStateInfo>;
@@ -76,7 +92,11 @@ export interface StoryMockStore {
   libraryHealth: LibraryHealthInfo[];
   hostMetrics: HostMetricsInfo;
   liveSessions: LiveSessionInfo[];
+  liveSources: LiveSource[];
   devices: DeviceInfo[];
+  playerDisplays: PlayerDisplayInfo[];
+  partySession: PartySession | null;
+  partyStage: PartyStage | null;
   consoleConfig: ConsoleConfigInfo;
   pluginCatalog: PluginCatalogResultInfo;
   unmatchedItems: UnmatchedItemInfo[];
@@ -163,13 +183,18 @@ export function createStoryMockStore(state: StoryDataState): StoryMockStore {
     pluginSurfaceData[key] = empty ? { ...response, items: [] } : response;
   }
 
+  const partySession = empty ? null : buildStoryPartySession();
+  const partyStage = empty ? null : buildStoryPartyStage(Date.now(), partySession);
+
   return {
     state,
     films,
     episodes,
     tracks,
+    karaokeSongs: empty ? [] : clone(STORY_KARAOKE_SONGS),
+    photos: empty ? [] : clone(STORY_SLIDESHOW_PHOTOS),
     entities,
-    mediaDetails: clone(STORY_MEDIA_DETAILS),
+    mediaDetails: clone({ ...STORY_MEDIA_DETAILS, ...STORY_PHOTO_MEDIA_DETAILS }),
     itemStates: clone(STORY_INITIAL_ITEM_STATES),
     libraries: empty ? [] : clone(degraded ? STORY_LIBRARIES_DEGRADED : STORY_LIBRARIES),
     plugins: empty ? [] : clone(STORY_PLUGINS_LIST),
@@ -178,7 +203,11 @@ export function createStoryMockStore(state: StoryDataState): StoryMockStore {
       : clone(degraded ? STORY_LIBRARY_HEALTH_DEGRADED : STORY_LIBRARY_HEALTH),
     hostMetrics: empty ? { intervalSeconds: 60, samples: [] } : buildHostMetrics(degraded),
     liveSessions: empty ? [] : clone(STORY_LIVE_SESSIONS),
+    liveSources: empty ? [] : buildStoryLiveSources(),
     devices: empty ? [] : clone(STORY_DEVICES),
+    playerDisplays: empty ? [] : clone(STORY_PLAYER_DISPLAYS),
+    partySession,
+    partyStage,
     consoleConfig: buildConsoleConfig(degraded),
     pluginCatalog: empty
       ? { stale: false, offlineMode: false, entries: [] }
@@ -252,15 +281,79 @@ function allMediaSourceItems(store: StoryMockStore): SourceItem[] {
   return [...store.films, ...store.episodes, ...store.tracks];
 }
 
+function subtitleText(item: SourceItem): string {
+  if (!item.subtitle) return "";
+  return typeof item.subtitle === "string" ? item.subtitle : (item.subtitle.en ?? "");
+}
+
 function filterSourceItemsByQuery(items: SourceItem[], queryText?: string): SourceItem[] {
   const q = (queryText ?? "").trim().toLowerCase();
   if (!q) return items;
   return items.filter(
     (item) =>
       item.title.toLowerCase().includes(q) ||
+      subtitleText(item).toLowerCase().includes(q) ||
       (item.summary?.toLowerCase().includes(q) ?? false) ||
       (item.byline?.some((b) => b.toLowerCase().includes(q)) ?? false),
   );
+}
+
+function buildKaraokeLetters(
+  items: SourceItem[],
+  byArtist: boolean,
+): { letter: string; offset: number }[] {
+  const letters: { letter: string; offset: number }[] = [];
+  let prev = "";
+  items.forEach((item, offset) => {
+    const source = (byArtist ? subtitleText(item) : item.title) || item.title;
+    const ch = source.trim().charAt(0).toUpperCase();
+    const letter = /[A-Z]/.test(ch) ? ch : "#";
+    if (letter !== prev) {
+      letters.push({ letter, offset });
+      prev = letter;
+    }
+  });
+  return letters;
+}
+
+function filterKaraokeByFieldFilters(items: SourceItem[], fieldFilters: unknown): SourceItem[] {
+  if (!Array.isArray(fieldFilters) || fieldFilters.length === 0) return items;
+  const active = fieldFilters as { field?: string; value?: string }[];
+  return items.filter((item) =>
+    active.every(({ field, value }) => {
+      if (!field || !value) return true;
+      const meta = `${item.title} ${subtitleText(item)} ${item.id}`.toLowerCase();
+      if (field === "singers" && value === "duet") {
+        return (
+          item.id === "kar-channel-fourteen" ||
+          item.id === "kar-dockside-choir" ||
+          item.id === "kar-sodium-lamps"
+        );
+      }
+      if (field === "vocals" && value === "guide") {
+        return item.id === "kar-bergen-ferry" || item.id === "kar-fjord-echo";
+      }
+      if (field === "class") {
+        if (value === "cdg") return item.id === "kar-amber-wave" || item.id === "kar-fjord-echo";
+        if (value === "lrc")
+          return item.id === "kar-bergen-ferry" || item.id === "kar-midnight-relay";
+        if (value === "video")
+          return item.id === "kar-dockside-choir" || item.id === "kar-winter-frequency";
+        if (value === "ultrastar")
+          return item.id === "kar-channel-fourteen" || item.id === "kar-sodium-lamps";
+      }
+      return meta.includes(value.toLowerCase());
+    }),
+  );
+}
+
+function refreshPartyStage(store: StoryMockStore): PartyStage | null {
+  if (!store.partySession) {
+    store.partyStage = null;
+    return null;
+  }
+  store.partyStage = buildStoryPartyStage(Date.now(), store.partySession);
+  return store.partyStage;
 }
 
 function resolveGraphQL(
@@ -326,15 +419,30 @@ function resolveGraphQL(
   }
 
   // --- Viewer Catalog / Entity / Media / Player --------------------------
+  if (matchesOp(op, query, "PlaybackAdjustments")) {
+    return {
+      serverInfo: {
+        playbackAdjustments: store.state === "empty" ? null : STORY_KARAOKE_RANGES,
+      },
+    };
+  }
   if (matchesOp(op, query, "LibraryItems")) {
     const libraryID = String(variables.libraryID ?? "lib-films");
+    const isKaraoke = libraryID === "lib-karaoke";
     const base =
-      libraryID === "lib-music"
-        ? store.tracks
-        : libraryID === "lib-series"
-          ? store.episodes
-          : store.films;
+      libraryID === "lib-karaoke"
+        ? store.karaokeSongs
+        : libraryID === "lib-music"
+          ? store.tracks
+          : libraryID === "lib-series"
+            ? store.episodes
+            : libraryID === "lib-photos"
+              ? store.photos
+              : store.films;
     let list = filterSourceItemsByQuery(base, variables.query as string | undefined);
+    if (isKaraoke) {
+      list = filterKaraokeByFieldFilters(list, variables.fieldFilters);
+    }
     const watch = String(variables.watch ?? "");
     if (watch === "watched") {
       list = list.filter((it) => store.itemStates[it.id]?.watched || it.engagement?.completed);
@@ -347,6 +455,14 @@ function resolveGraphQL(
     const direction = String(variables.direction ?? "asc");
     const dir = direction === "desc" ? -1 : 1;
     list = [...list].sort((a, b) => {
+      if (isKaraoke && sort === "field:artist") {
+        return (
+          subtitleText(a).localeCompare(subtitleText(b)) * dir || a.title.localeCompare(b.title)
+        );
+      }
+      if (isKaraoke && (sort === "plays" || sort === "added")) {
+        return a.id.localeCompare(b.id) * dir;
+      }
       if (sort === "year") return ((a.year ?? 0) - (b.year ?? 0)) * dir;
       if (sort === "audience-score") return ((a.audienceScore ?? 0) - (b.audienceScore ?? 0)) * dir;
       if (sort === "duration") return ((a.durationSeconds ?? 0) - (b.durationSeconds ?? 0)) * dir;
@@ -363,18 +479,34 @@ function resolveGraphQL(
           groupings: [],
           decades: [2020],
           qualities: ["uhd", "hd1080"],
-          fields: [],
+          fields: isKaraoke && store.state !== "empty" ? STORY_KARAOKE_FACETS : [],
         },
-        letters: [],
+        letters: isKaraoke ? buildKaraokeLetters(list, sort === "field:artist") : [],
         dates: [],
       },
     };
+  }
+
+  if (matchesOp(op, query, "CollectionItems") || matchesOp(op, query, "CollectionLocks")) {
+    const value = String(variables.value ?? "");
+    const offset = Number(variables.offset ?? 0);
+    if (offset > 0) return { sourceItems: [] };
+    if (value === "col-photos") return { sourceItems: store.photos };
+    return { sourceItems: store.films };
   }
 
   if (matchesOp(op, query, "SourceItems")) {
     const kind = String(variables.kind ?? "all-items");
     const entityID = String(variables.entityID ?? "");
     const libraryID = String(variables.libraryID ?? "");
+    if (libraryID === "lib-photos" || kind === "on-this-day" || kind === "favorites") {
+      return { sourceItems: store.photos };
+    }
+    if (kind === "collection") {
+      return {
+        sourceItems: String(variables.value ?? "") === "col-photos" ? store.photos : store.films,
+      };
+    }
     if (kind === "watchlist") {
       const watchlisted = allMediaSourceItems(store).filter(
         (it) => store.itemStates[it.id]?.watchlisted,
@@ -426,15 +558,27 @@ function resolveGraphQL(
       .toLowerCase();
     const offset = Number(variables.offset ?? 0);
     const limit = Number(variables.limit ?? 16);
-    const mediaRows = [...store.films, ...store.episodes, ...store.tracks].map((item) => ({
-      ...item,
-      kind: "media" as const,
-      mode: "keyword" as const,
-      score: 0.95,
-      libraryID: "lib-films",
-      libraryTitle: "Cinema",
-      mediaClass: item.id.startsWith("track-") ? "audio" : "video",
-    }));
+    const filterLibs = Array.isArray(variables.libraryIDs)
+      ? (variables.libraryIDs as string[])
+      : null;
+    const mediaRows = [
+      ...store.films,
+      ...store.episodes,
+      ...store.tracks,
+      ...store.karaokeSongs,
+    ].map((item) => {
+      const isKaraoke = item.libraryID === "lib-karaoke" || item.id.startsWith("kar-");
+      const isAudio = isKaraoke || item.id.startsWith("track-") || item.mediaClass === "audio";
+      return {
+        ...item,
+        kind: "media" as const,
+        mode: "keyword" as const,
+        score: 0.95,
+        libraryID: isKaraoke ? "lib-karaoke" : (item.libraryID ?? "lib-films"),
+        libraryTitle: isKaraoke ? "Karaoke" : "Cinema",
+        mediaClass: isAudio ? "audio" : "video",
+      };
+    });
     const entityRows = Object.values(store.entities).map((e) => ({
       id: e.id,
       kind: "entity" as const,
@@ -449,7 +593,17 @@ function resolveGraphQL(
       entityKindDisplayName: e.kindDisplayName ? { en: e.kindDisplayName } : undefined,
     }));
     const all = [...mediaRows, ...entityRows].filter(
-      (row) => !q || row.title.toLowerCase().includes(q) || row.id.toLowerCase().includes(q),
+      (row) =>
+        (!filterLibs || filterLibs.length === 0 || filterLibs.includes(row.libraryID)) &&
+        (!q ||
+          row.title.toLowerCase().includes(q) ||
+          row.id.toLowerCase().includes(q) ||
+          ("subtitle" in row &&
+            typeof row.subtitle === "object" &&
+            row.subtitle !== null &&
+            "en" in row.subtitle &&
+            typeof row.subtitle.en === "string" &&
+            row.subtitle.en.toLowerCase().includes(q))),
     );
     const slice = store.state === "empty" ? [] : all.slice(offset, offset + limit);
     return {
@@ -472,9 +626,10 @@ function resolveGraphQL(
   if (matchesOp(op, query, "MediaFields")) {
     const mediaID = String(variables.mediaID ?? "film-meridian");
     return {
-      mediaFields: STORY_MEDIA_FIELDS[mediaID] ?? [
-        { name: "format", type: "text", value: "4K HEVC · Direct Play", label: "Format" },
-      ],
+      mediaFields: STORY_MEDIA_FIELDS[mediaID] ??
+        STORY_PHOTO_MEDIA_FIELDS[mediaID] ?? [
+          { name: "format", type: "text", value: "4K HEVC · Direct Play", label: "Format" },
+        ],
     };
   }
 
@@ -1219,6 +1374,501 @@ function resolveGraphQL(
     };
   }
 
+  // --- Karaoke Party & Stage (CORE-1662 / CORE-2945) ----------------------
+  if (matchesOp(op, query, "PartySession")) {
+    return { partySession: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyStage")) {
+    return { partyStage: store.partyStage };
+  }
+  if (matchesOp(op, query, "PartyStart")) {
+    const libraryIDs = Array.isArray(variables.libraryIDs)
+      ? (variables.libraryIDs as string[])
+      : ["lib-karaoke"];
+    const base = buildStoryPartySession();
+    base.libraryIDs = libraryIDs.length > 0 ? libraryIDs : ["lib-karaoke"];
+    if (variables.fairness === "fifo" || variables.fairness === "round-robin") {
+      base.fairness = variables.fairness;
+    }
+    if (typeof variables.autoAdd === "boolean") base.autoAdd = variables.autoAdd;
+    store.partySession = base;
+    refreshPartyStage(store);
+    return { partyStart: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyEnd")) {
+    store.partySession = null;
+    refreshPartyStage(store);
+    return { partyEnd: true };
+  }
+  if (matchesOp(op, query, "PartyUpdate") && store.partySession) {
+    if (variables.fairness === "fifo" || variables.fairness === "round-robin") {
+      store.partySession.fairness = variables.fairness;
+    }
+    if (typeof variables.autoAdd === "boolean") store.partySession.autoAdd = variables.autoAdd;
+    if (typeof variables.joinOpen === "boolean") store.partySession.joinOpen = variables.joinOpen;
+    refreshPartyStage(store);
+    return { partyUpdate: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyRotateCode") && store.partySession) {
+    const nextCode = store.partySession.joinCode === "K7M4P2" ? "R9W3N8" : "K7M4P2";
+    store.partySession.joinCode = nextCode;
+    store.partySession.joinPath = `/web/join/${nextCode}`;
+    refreshPartyStage(store);
+    return { partyRotateCode: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyAdd") && store.partySession) {
+    const mediaID = String(variables.mediaID ?? "");
+    const song =
+      store.karaokeSongs.find((s) => s.id === mediaID) ??
+      store.tracks.find((s) => s.id === mediaID) ??
+      store.karaokeSongs[0];
+    const participantID = String(variables.participantID ?? "");
+    const participantName =
+      String(variables.participantName ?? "").trim() ||
+      store.partySession.participants.find((p) => p.id === participantID)?.name ||
+      "Guest";
+    const resolvedParticipantID = participantID || `pp-${Date.now()}`;
+    if (!store.partySession.participants.some((p) => p.id === resolvedParticipantID)) {
+      store.partySession.participants.push({
+        id: resolvedParticipantID,
+        name: participantName,
+        guest: true,
+        waiting: 1,
+        lastTurnAt: new Date().toISOString(),
+      });
+    }
+    const position = store.partySession.entries.length + 1;
+    const entry: PartyEntry = {
+      id: `pe-${Date.now()}`,
+      mediaID: song?.id ?? mediaID,
+      title: song?.title ?? "Requested Song",
+      subtitle: song ? subtitleText(song) : "",
+      durationSeconds: song?.durationSeconds ?? 210,
+      artworkURL: song?.artworkSlots?.poster ?? "",
+      participantID: resolvedParticipantID,
+      participantName,
+      state: "waiting",
+      pinned: false,
+      position,
+      etaSeconds: position * 210,
+      pitchSemitones: 0,
+      addedAt: new Date().toISOString(),
+      lastPlayedAt: "",
+    };
+    store.partySession.entries = [...store.partySession.entries, entry];
+    refreshPartyStage(store);
+    return { partyAdd: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyReview") && store.partySession) {
+    const entryID = String(variables.entryID ?? "");
+    const approve = Boolean(variables.approve);
+    const target = store.partySession.requests.find((r) => r.id === entryID);
+    store.partySession.requests = store.partySession.requests.filter((r) => r.id !== entryID);
+    if (approve && target) {
+      const nextPos = store.partySession.entries.length + 1;
+      store.partySession.entries.push({ ...target, state: "waiting", position: nextPos });
+    }
+    refreshPartyStage(store);
+    return { partyReview: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyMove") && store.partySession) {
+    const entryID = String(variables.entryID ?? "");
+    const pos = Math.max(1, Number(variables.position ?? 1));
+    const idx = store.partySession.entries.findIndex((e) => e.id === entryID);
+    if (idx >= 0) {
+      const [item] = store.partySession.entries.splice(idx, 1);
+      store.partySession.entries.splice(
+        Math.min(pos - 1, store.partySession.entries.length),
+        0,
+        item,
+      );
+      store.partySession.entries = store.partySession.entries.map((e, i) => ({
+        ...e,
+        position: i + 1,
+      }));
+    }
+    refreshPartyStage(store);
+    return { partyMove: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyRemove") && store.partySession) {
+    const entryID = String(variables.entryID ?? "");
+    const removed = store.partySession.entries.find((e) => e.id === entryID);
+    store.partySession.entries = store.partySession.entries
+      .filter((e) => e.id !== entryID)
+      .map((e, i) => ({ ...e, position: i + 1 }));
+    if (removed) store.partySession.removed.unshift({ ...removed, state: "removed", position: 0 });
+    refreshPartyStage(store);
+    return { partyRemove: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyRestore") && store.partySession) {
+    const entryID = String(variables.entryID ?? "");
+    const fromRemoved = store.partySession.removed.find((e) => e.id === entryID);
+    const fromSkipped = store.partySession.skipped.find((e) => e.id === entryID);
+    const target = fromRemoved ?? fromSkipped;
+    store.partySession.removed = store.partySession.removed.filter((e) => e.id !== entryID);
+    store.partySession.skipped = store.partySession.skipped.filter((e) => e.id !== entryID);
+    if (target) {
+      store.partySession.entries.unshift({ ...target, state: "waiting", position: 1 });
+      store.partySession.entries = store.partySession.entries.map((e, i) => ({
+        ...e,
+        position: i + 1,
+      }));
+    }
+    refreshPartyStage(store);
+    return { partyRestore: store.partySession };
+  }
+  if (matchesOp(op, query, "PartySkip") && store.partySession) {
+    const entryID = String(variables.entryID ?? "");
+    if (store.partySession.current?.id === entryID) {
+      store.partySession.skipped.unshift({
+        ...store.partySession.current,
+        state: "skipped",
+        position: 0,
+      });
+      const next = store.partySession.entries.shift() ?? null;
+      store.partySession.current = next ? { ...next, state: "current", position: 0 } : null;
+      store.partySession.entries = store.partySession.entries.map((e, i) => ({
+        ...e,
+        position: i + 1,
+      }));
+      store.partySession.playback = store.partySession.current
+        ? {
+            entryID: store.partySession.current.id,
+            state: "playing",
+            positionMS: 0,
+            anchorAtMS: Date.now(),
+            tempo: 1,
+            pitchSemitones: store.partySession.current.pitchSemitones,
+          }
+        : null;
+    }
+    refreshPartyStage(store);
+    return { partySkip: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyAdvance") && store.partySession) {
+    const next = store.partySession.entries.shift() ?? null;
+    store.partySession.current = next ? { ...next, state: "current", position: 0 } : null;
+    store.partySession.entries = store.partySession.entries.map((e, i) => ({
+      ...e,
+      position: i + 1,
+    }));
+    store.partySession.playback = store.partySession.current
+      ? {
+          entryID: store.partySession.current.id,
+          state: "playing",
+          positionMS: 0,
+          anchorAtMS: Date.now(),
+          tempo: 1,
+          pitchSemitones: store.partySession.current.pitchSemitones,
+        }
+      : null;
+    refreshPartyStage(store);
+    return { partyAdvance: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyPlayback") && store.partySession) {
+    store.partySession.playback = {
+      entryID: String(variables.entryID ?? store.partySession.current?.id ?? ""),
+      state: variables.state === "paused" ? "paused" : "playing",
+      positionMS: Number(variables.positionMS ?? 0),
+      anchorAtMS: Date.now(),
+      tempo: Number(variables.tempo ?? 1),
+      pitchSemitones: Number(variables.pitchSemitones ?? 0),
+    };
+    refreshPartyStage(store);
+    return { partyPlayback: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyRemoveParticipant") && store.partySession) {
+    const participantID = String(variables.participantID ?? "");
+    store.partySession.participants = store.partySession.participants.filter(
+      (p) => p.id !== participantID,
+    );
+    store.partySession.entries = store.partySession.entries
+      .filter((e) => e.participantID !== participantID)
+      .map((e, i) => ({ ...e, position: i + 1 }));
+    refreshPartyStage(store);
+    return { partyRemoveParticipant: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyScreenRegister")) {
+    const existing = store.partySession?.screens[0] ?? {
+      id: "scr-popout",
+      name: String(variables.name ?? "Stage Screen"),
+      kind: variables.kind === "joined" ? "joined" : "popout",
+      carrier: "local",
+      lead: true,
+      ticker: true,
+      qrCorner: "bottom-right",
+      muted: false,
+      offsetMS: 0,
+      rttMS: 2,
+      reportedAt: new Date().toISOString(),
+    };
+    return { partyScreenRegister: existing };
+  }
+  if (matchesOp(op, query, "PartyScreenReport")) {
+    return { partyScreenReport: true };
+  }
+  if (matchesOp(op, query, "PartyScreenDisplay") && store.partySession) {
+    const screenID = String(variables.screenID ?? "");
+    store.partySession.screens = store.partySession.screens.map((scr) =>
+      scr.id === screenID
+        ? {
+            ...scr,
+            qrCorner: (variables.qrCorner as typeof scr.qrCorner) ?? scr.qrCorner,
+            muted: typeof variables.muted === "boolean" ? variables.muted : scr.muted,
+          }
+        : scr,
+    );
+    refreshPartyStage(store);
+    return { partyScreenDisplay: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyScreenTicker") && store.partySession) {
+    const screenID = String(variables.screenID ?? "");
+    store.partySession.screens = store.partySession.screens.map((scr) =>
+      scr.id === screenID ? { ...scr, ticker: Boolean(variables.ticker) } : scr,
+    );
+    refreshPartyStage(store);
+    return { partyScreenTicker: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyScreenLead") && store.partySession) {
+    const screenID = String(variables.screenID ?? "");
+    store.partySession.screens = store.partySession.screens.map((scr) => ({
+      ...scr,
+      lead: scr.id === screenID,
+    }));
+    refreshPartyStage(store);
+    return { partyScreenLead: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyScreenDrop") && store.partySession) {
+    const screenID = String(variables.screenID ?? "");
+    store.partySession.screens = store.partySession.screens.filter((scr) => scr.id !== screenID);
+    refreshPartyStage(store);
+    return { partyScreenDrop: store.partySession };
+  }
+  if (matchesOp(op, query, "PartyScreenAddDisplay") && store.partySession) {
+    const handle = String(variables.handle ?? "");
+    const display = store.partySession.availableDisplays?.find((d) => d.handle === handle);
+    const screen = {
+      id: `scr-${handle}`,
+      name: display?.displayName ?? "Player Display",
+      kind: "joined" as const,
+      carrier: "local" as const,
+      lead: false,
+      ticker: true,
+      qrCorner: "off" as const,
+      muted: true,
+      offsetMS: 0,
+      rttMS: 5,
+      reportedAt: new Date().toISOString(),
+      playerDisplay: true,
+      playerDisplayHandle: handle,
+    };
+    store.partySession.screens = [...store.partySession.screens, screen];
+    store.partySession.availableDisplays = store.partySession.availableDisplays?.map((d) =>
+      d.handle === handle ? { ...d, joined: true } : d,
+    );
+    refreshPartyStage(store);
+    return {
+      partyScreenAddDisplay: {
+        screen,
+        session: store.partySession,
+        coversLibraries: true,
+        missingLibraryIDs: [],
+      },
+    };
+  }
+
+  // --- Watch Party (CORE-1677) -------------------------------------------
+  if (matchesOp(op, query, "CreateWatchParty")) {
+    return {
+      createWatchParty: {
+        partyID: "wp-1",
+        content: String(variables.content ?? "film-meridian"),
+        relaxed: Boolean(variables.relaxed),
+        members: [{ displayName: "Russell", present: true }],
+      },
+    };
+  }
+  if (matchesOp(op, query, "InviteToWatchParty")) {
+    const name = String(variables.displayName ?? "Elena");
+    return {
+      inviteToWatchParty: {
+        partyID: String(variables.partyID ?? "wp-1"),
+        content: "film-meridian",
+        relaxed: true,
+        members: [
+          { displayName: "Russell", present: true },
+          { displayName: name, present: false },
+        ],
+      },
+    };
+  }
+  if (matchesOp(op, query, "AcceptWatchParty")) {
+    return {
+      acceptWatchParty: {
+        partyID: String(variables.partyID ?? "wp-1"),
+        item: "film-meridian",
+        positionMS: 120_000,
+        presentAtMS: Date.now(),
+        degraded: false,
+      },
+    };
+  }
+  if (matchesOp(op, query, "IssueWatchPartyJoinCode")) {
+    return {
+      issueWatchPartyJoinCode: {
+        partyID: String(variables.partyID ?? "wp-1"),
+        code: "7K4M2P",
+        expiresAtMS: Date.now() + 900_000,
+      },
+    };
+  }
+  if (matchesOp(op, query, "RevokeWatchPartyJoinCode")) {
+    return {
+      revokeWatchPartyJoinCode: {
+        partyID: String(variables.partyID ?? "wp-1"),
+        revoked: true,
+      },
+    };
+  }
+  if (matchesOp(op, query, "JoinWatchPartyByCode")) {
+    return {
+      joinWatchPartyByCode: {
+        partyID: "wp-1",
+        item: "film-meridian",
+        positionMS: 120_000,
+        presentAtMS: Date.now(),
+        degraded: false,
+      },
+    };
+  }
+  if (
+    matchesOp(op, query, "WatchPartyTransport") ||
+    matchesOp(op, query, "DecideWatchPartyRequest")
+  ) {
+    return {
+      watchPartyTransport: {
+        item: String(variables.item ?? "film-meridian"),
+        positionMS: Number(variables.positionMS ?? 120_000),
+        presentAtMS: Date.now(),
+      },
+    };
+  }
+  if (matchesOp(op, query, "WatchPartyAutoSkip")) {
+    return {
+      watchPartyAutoSkip: {
+        partyID: String(variables.partyID ?? "wp-1"),
+        applied: true,
+        item: String(variables.item ?? "film-meridian"),
+        positionMS: Number(variables.positionMS ?? 120_000),
+        presentAtMS: Date.now(),
+      },
+    };
+  }
+  if (matchesOp(op, query, "RequestWatchPartyTransport")) {
+    return {
+      requestWatchPartyTransport: {
+        partyID: String(variables.partyID ?? "wp-1"),
+        approved: true,
+      },
+    };
+  }
+  if (matchesOp(op, query, "ReportDrift")) {
+    return {
+      reportDrift: {
+        groupID: String(variables.groupID ?? "wp-1"),
+        action: "none",
+        rate: 1,
+      },
+    };
+  }
+  if (matchesOp(op, query, "LeaveWatchParty")) {
+    return {
+      leaveWatchParty: {
+        partyID: String(variables.partyID ?? "wp-1"),
+      },
+    };
+  }
+
+  // --- Live TV (CORE-3778) -----------------------------------------------
+  if (matchesOp(op, query, "LiveSources")) {
+    return { liveSources: store.liveSources };
+  }
+  if (matchesOp(op, query, "LiveSchedule")) {
+    const libraryID = String(variables.libraryID ?? "lib-live");
+    const fromMs = Date.parse(String(variables.from ?? "")) || Date.now() - 30 * 60_000;
+    const toMs = Date.parse(String(variables.to ?? "")) || fromMs + 4 * 3600_000;
+    if (store.state === "empty") {
+      return {
+        liveSchedule: {
+          from: new Date(fromMs).toISOString(),
+          to: new Date(toMs).toISOString(),
+          truncated: false,
+          slots: [],
+        },
+      };
+    }
+    return { liveSchedule: buildStoryLiveSchedule(libraryID, fromMs, toMs) };
+  }
+
+  // --- Remote / Cast & Ambient Slideshow (CORE-1678 / CORE-2989 / 2990) ---
+  if (matchesOp(op, query, "PlayerDisplays")) {
+    return { playerDisplays: store.playerDisplays };
+  }
+  if (matchesOp(op, query, "ProfileSessions")) {
+    return {
+      profileSessions:
+        store.state === "empty"
+          ? []
+          : [
+              {
+                sessionID: "my-sess-2",
+                deviceID: "dev-appletv",
+                deviceName: "Living Room Apple TV",
+                deviceRole: "viewer",
+                current: false,
+                mediaID: "film-meridian",
+                title: "The Meridian Protocol",
+                positionSeconds: 2940,
+                durationSeconds: 8340,
+              },
+            ],
+    };
+  }
+  if (matchesOp(op, query, "ControlSession")) {
+    return {
+      controlSession: {
+        sessionID: String(variables.sessionID ?? ""),
+        command: String(variables.command ?? ""),
+      },
+    };
+  }
+  if (matchesOp(op, query, "ControlRendererSession")) {
+    return {
+      controlRendererSession: {
+        status: "APPLIED",
+        sessionID: String(variables.sessionID ?? ""),
+        command: String(variables.command ?? ""),
+        revision: Number(variables.expectedRevision ?? 0) + 1,
+      },
+    };
+  }
+  if (matchesOp(op, query, "JoinGroup")) {
+    return {
+      joinGroup: {
+        groupID: String(variables.groupID ?? "grp-ambient-1"),
+      },
+    };
+  }
+  if (matchesOp(op, query, "TransitionGroup") || matchesOp(op, query, "SlideAction")) {
+    return {
+      transitionGroup: {
+        groupID: String(variables.groupID ?? "grp-ambient-1"),
+        item: String(variables.item || store.photos[0]?.id || "photo-lofoten-dawn"),
+        presentAtMS: Date.now(),
+      },
+    };
+  }
+
   return {};
 }
 
@@ -1226,6 +1876,7 @@ function resolveRestEndpoint(
   store: StoryMockStore,
   url: string,
   method: string,
+  body: unknown,
 ): Response | undefined {
   const path = url.split("?")[0] ?? url;
   if (path === "/api/manifest" && method === "GET") {
@@ -1248,6 +1899,32 @@ function resolveRestEndpoint(
   }
   if (path === "/api/events") {
     return createLiveEventStreamResponse();
+  }
+  if (path === "/api/group/calibrate") {
+    const now = Date.now();
+    return jsonResponse({ t2MS: now, t3MS: now });
+  }
+  if (path === "/api/playback-info") {
+    const reqMediaID =
+      typeof body === "object" && body !== null && "mediaID" in body
+        ? String((body as { mediaID?: unknown }).mediaID ?? "kar-sodium-lamps")
+        : "kar-sodium-lamps";
+    return jsonResponse({
+      mediaID: reqMediaID,
+      mediaClass: "audio",
+      decision: "direct",
+      streams: [{ kind: "direct", url: "/api/media/stream-placeholder" }],
+      durationSeconds: 251,
+      audioTracks: [],
+      captionTracks: [],
+      adjustment: { pitchShiftSemitones: 1, tempo: 1 },
+    });
+  }
+  if (path === "/api/preview-info") {
+    return jsonResponse({ assets: {} });
+  }
+  if (path === "/api/playback-prewarm") {
+    return jsonResponse({ ok: true });
   }
   if (path.startsWith("/api/")) {
     return jsonResponse({ ok: true });
@@ -1336,7 +2013,17 @@ export function createStoryMockFetch(options: CreateStoryMockFetchOptions = {}):
     if (handlerKey) {
       const customResult = await customHandlers[handlerKey](ctx);
       if (customResult !== undefined) {
-        return customResult instanceof Response ? customResult : jsonResponse(customResult);
+        if (customResult instanceof Response) return customResult;
+        if (
+          parsedPath === "/api/graphql" &&
+          typeof customResult === "object" &&
+          customResult !== null &&
+          !("data" in customResult) &&
+          !("errors" in customResult)
+        ) {
+          return jsonResponse({ data: customResult });
+        }
+        return jsonResponse(customResult);
       }
     }
 
@@ -1362,7 +2049,7 @@ export function createStoryMockFetch(options: CreateStoryMockFetchOptions = {}):
       return jsonResponse({ data }, 200);
     }
 
-    const restResponse = resolveRestEndpoint(store, rawUrl, method);
+    const restResponse = resolveRestEndpoint(store, rawUrl, method, parsedBody);
     if (restResponse) return restResponse;
 
     return jsonResponse({ error: "Not found" }, 404);
