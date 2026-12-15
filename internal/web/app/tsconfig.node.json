@@ -20,6 +20,7 @@
     "playwright.config.ts",
     "sw-plugin.ts",
     "sw-plugin.test.ts",
-    "brand-splash-plugin.ts"
+    "brand-splash-plugin.ts",
+    ".storybook/main.ts"
   ]
 }
