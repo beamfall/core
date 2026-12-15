@@ -1,6 +1,10 @@
 export const managedFileOptionsStrings = {
   en: {
     previewClipsHelp: "Short silent previews while browsing.",
+    previewClipsDisableTitle: "Turn off preview clips for {title}?",
+    previewClipsDisableBody:
+      "Turning off preview clips will permanently delete all generated preview clips for this library to free disk space. Turning it back on later will regenerate them.",
+    previewClipsDisableConfirm: "Turn off and delete clips",
     showOnHomeHelp:
       "Include this library's rows on Home. It stays in the menu and in search either way.",
     skipDetectionHelp: "Find intros and credits so viewers can skip them.",
@@ -62,6 +66,10 @@ export const managedFileOptionsStrings = {
   },
   fr: {
     previewClipsHelp: "Courts aperçus muets pendant la navigation.",
+    previewClipsDisableTitle: "Désactiver les clips d’aperçu pour {title} ?",
+    previewClipsDisableBody:
+      "La désactivation des clips d’aperçu supprimera définitivement tous les clips d’aperçu générés pour cette bibliothèque afin de libérer de l’espace disque. Les réactiver plus tard les régénérera.",
+    previewClipsDisableConfirm: "Désactiver et supprimer les clips",
     showOnHomeHelp:
       "Inclure les rangées de cette bibliothèque sur l’accueil. Elle reste dans le menu et la recherche dans tous les cas.",
     skipDetectionHelp:
@@ -126,6 +134,10 @@ export const managedFileOptionsStrings = {
   },
   de: {
     previewClipsHelp: "Kurze stumme Vorschauen beim Durchsuchen.",
+    previewClipsDisableTitle: "Vorschauclips für {title} deaktivieren?",
+    previewClipsDisableBody:
+      "Beim Deaktivieren der Vorschauclips werden alle für diese Bibliothek generierten Vorschauclips dauerhaft gelöscht, um Speicherplatz freizugeben. Bei einer späteren Aktivierung werden sie neu generiert.",
+    previewClipsDisableConfirm: "Deaktivieren und Clips löschen",
     showOnHomeHelp:
       "Zeigt die Reihen dieser Bibliothek auf der Startseite. Im Menü und in der Suche bleibt sie in jedem Fall.",
     skipDetectionHelp: "Erkennt Intros und Abspänne, damit Zuschauer sie überspringen können.",
@@ -188,6 +200,10 @@ export const managedFileOptionsStrings = {
   },
   es: {
     previewClipsHelp: "Vistas previas breves y sin sonido mientras exploras.",
+    previewClipsDisableTitle: "¿Desactivar los clips de vista previa para {title}?",
+    previewClipsDisableBody:
+      "Al desactivar los clips de vista previa se eliminarán de forma permanente todos los clips generados para esta biblioteca y se liberará espacio en disco. Si los activas más adelante, se volverán a generar.",
+    previewClipsDisableConfirm: "Desactivar y eliminar clips",
     showOnHomeHelp:
       "Incluye las filas de esta biblioteca en Inicio. Sigue en el menú y en la búsqueda en cualquier caso.",
     skipDetectionHelp: "Detecta intros y créditos para que los espectadores puedan saltarlos.",
@@ -250,6 +266,10 @@ export const managedFileOptionsStrings = {
   },
   pt: {
     previewClipsHelp: "Prévias curtas e silenciosas ao navegar.",
+    previewClipsDisableTitle: "Desativar os clipes de prévia de {title}?",
+    previewClipsDisableBody:
+      "Desativar os clipes de prévia excluirá permanentemente todos os clipes gerados para esta biblioteca para liberar espaço em disco. Ativá-los novamente mais tarde irá regenerá-los.",
+    previewClipsDisableConfirm: "Desativar e excluir clipes",
     showOnHomeHelp:
       "Inclui as linhas desta biblioteca no Início. Ela continua no menu e na busca em qualquer caso.",
     skipDetectionHelp: "Detecta aberturas e créditos para que os espectadores possam pulá-los.",

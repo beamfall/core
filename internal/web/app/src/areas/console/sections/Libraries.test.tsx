@@ -27,6 +27,7 @@ import {
   refreshLibraryMetadata,
   scanLibrary,
   searchFeeds,
+  setLibraryPreviewClips,
   setLibraryRestricted,
   setLibraryRoots,
   setLibraryShowOnHome,
@@ -953,6 +954,72 @@ describe("Console Libraries scan", () => {
       expect(within(card).getByRole("switch", { name: "Show on Home" })).toBeInTheDocument();
     }
     vi.mocked(useSession).mockReturnValue({ revealed: false } as SessionState);
+  });
+
+  it("confirms before turning off Preview clips and deletes only on confirm", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryPreviewClips).mockResolvedValue({
+      id: "library-1",
+      previewClips: false,
+    });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = within(card).getByRole("switch", { name: "Preview clips" });
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Turn off preview clips for Library?",
+    });
+    expect(
+      within(dialog).getByText(/permanently delete all generated preview clips for this library/),
+    ).toBeInTheDocument();
+    expect(setLibraryPreviewClips).not.toHaveBeenCalled();
+
+    // Canceling closes the warning without mutating and keeps the switch ON.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(setLibraryPreviewClips).not.toHaveBeenCalled();
+    expect(within(card).getByRole("switch", { name: "Preview clips" })).toBeChecked();
+
+    // Confirming calls setLibraryPreviewClips(id, false) and closes the dialog.
+    await user.click(within(card).getByRole("switch", { name: "Preview clips" }));
+    const dialogAgain = await screen.findByRole("alertdialog", {
+      name: "Turn off preview clips for Library?",
+    });
+    await user.click(
+      within(dialogAgain).getByRole("button", { name: "Turn off and delete clips" }),
+    );
+    await waitFor(() => expect(setLibraryPreviewClips).toHaveBeenCalledWith("library-1", false));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("turns on Preview clips immediately without a confirmation dialog", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "library-1",
+        title: "Library",
+        pluginID: "filmtv",
+        roots: ["/Volumes/library"],
+        previewClips: false,
+        restricted: false,
+      },
+    ]);
+    vi.mocked(setLibraryPreviewClips).mockResolvedValue({
+      id: "library-1",
+      previewClips: true,
+    });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = within(card).getByRole("switch", { name: "Preview clips" });
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    await waitFor(() => expect(setLibraryPreviewClips).toHaveBeenCalledWith("library-1", true));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("says so when the server refuses a restriction change (CORE-2463)", async () => {

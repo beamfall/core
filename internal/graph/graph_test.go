@@ -2447,6 +2447,51 @@ func TestSetLibraryPreviewClipsMutationIsAdminGatedAuditedAndEchoesState(t *test
 	}
 }
 
+func TestSetLibraryPreviewClipsInvokesPurgerOnDisableOnly(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	openManagerAdminSession(t, st)
+
+	var purged []store.LibraryID
+	handler.SetPreviewClipsPurger(func(_ context.Context, libraryID store.LibraryID) error {
+		purged = append(purged, libraryID)
+		return nil
+	})
+
+	call := func(enabled bool) {
+		body, err := json.Marshal(map[string]any{
+			"query":     `mutation SetLibraryPreviewClips($libraryID: String!, $enabled: Boolean!) { setLibraryPreviewClips(libraryID: $libraryID, enabled: $enabled) { id previewClips } }`,
+			"variables": map[string]any{"libraryID": "library-local", "enabled": enabled},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
+		authorizeManager(req)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var resp struct {
+			Errors []graphError `json:"errors"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.Errors) != 0 {
+			t.Fatalf("setLibraryPreviewClips(%v) errors = %#v", enabled, resp.Errors)
+		}
+	}
+
+	call(true)
+	if len(purged) != 0 {
+		t.Fatalf("enabling preview clips invoked purger: %v", purged)
+	}
+
+	call(false)
+	if len(purged) != 1 || purged[0] != "library-local" {
+		t.Fatalf("disabling preview clips purged = %v, want [library-local]", purged)
+	}
+}
+
 func TestLibraryRootsMutationIsAdminGatedAuditedAndEchoesState(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)

@@ -808,6 +808,66 @@ func (s *Service) GeneratePreviewClip(ctx context.Context, id store.MediaID) err
 	})
 }
 
+// DeleteLibraryPreviewClips removes generated preview clips for files in
+// libraryID that are not shared with another active Library whose preview clips
+// remain enabled, freeing unreferenced generation links while keeping trickplay,
+// waveform, and marker assets intact. Sealed encrypted Libraries are skipped.
+func (s *Service) DeleteLibraryPreviewClips(ctx context.Context, libraryID store.LibraryID) error {
+	if libraryID == "" {
+		return nil
+	}
+	encrypted := s.isEncrypted(libraryID)
+	if encrypted && s.sealed != nil && s.sealed(libraryID) {
+		return nil
+	}
+	fingerprints, err := s.store.LibraryFingerprintsForPreviewCleanup(ctx, libraryID)
+	if errors.Is(err, store.ErrEncryptedLibraryDBDisabled) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(fingerprints) == 0 {
+		return nil
+	}
+	s.publish.Lock()
+	defer s.publish.Unlock()
+	root, err := os.OpenRoot(s.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var sharedEncrypted map[string]bool
+	if encrypted {
+		sharedEncrypted, err = otherEncryptedReferences(root, filepath.Base(encryptedRefsLibraryRel(libraryID)))
+		if err != nil {
+			return err
+		}
+	}
+	removed := false
+	for _, fp := range fingerprints {
+		dir := assetFingerprintDir(fp)
+		if sharedEncrypted[dir] {
+			continue
+		}
+		err := root.Remove(filepath.Join(dir, PreviewClipName))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			removed = true
+		}
+	}
+	if !removed {
+		return nil
+	}
+	_, err = collectUnreferencedGenerations(root)
+	return err
+}
+
 // GenerateMarkerThumbs grabs the missing thumbnail frames for one Media
 // item's Markers — always on, no toggle. A range Marker's grab
 // is at its start time; the fingerprint+timestamp file key means a Marker

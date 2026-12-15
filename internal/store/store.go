@@ -2729,6 +2729,128 @@ func (s *Store) SetLibraryPreviewClips(ctx context.Context, id LibraryID, enable
 	return nil
 }
 
+// LibraryFingerprintsForPreviewCleanup returns distinct non-empty
+// content_fingerprint values for files belonging to libraryID that are not
+// referenced by any non-trashed Media in another non-trashed Library with
+// preview_clips_enabled = 1.
+func (s *Store) LibraryFingerprintsForPreviewCleanup(ctx context.Context, libraryID LibraryID) ([]string, error) {
+	if libraryID == "" {
+		return nil, errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	candidates, err := scanDistinctFingerprints(ctx, plane.reader, `
+		SELECT DISTINCT f.content_fingerprint
+		FROM media_file f
+		JOIN media m ON m.id = f.media_id
+		WHERE m.library_id = ?
+		  AND f.content_fingerprint != ''
+		ORDER BY f.content_fingerprint
+	`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	keep := map[string]bool{}
+	plaintextShared, err := scanDistinctFingerprints(ctx, s.catalogR, `
+		SELECT DISTINCT f.content_fingerprint
+		FROM media_file f
+		JOIN media m ON m.id = f.media_id
+		JOIN library l ON l.id = m.library_id
+		WHERE l.id != ?
+		  AND l.trashed_at_ms IS NULL
+		  AND l.preview_clips_enabled = 1
+		  AND l.encrypted = 0
+		  AND m.trashed_at_ms IS NULL
+		  AND f.content_fingerprint != ''
+	`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	for _, fp := range plaintextShared {
+		keep[fp] = true
+	}
+	otherEncryptedEnabled, err := s.previewEnabledEncryptedLibrariesLocked(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	for _, other := range s.unsealedEncryptedPlanesLocked() {
+		if other.libraryID == libraryID || !otherEncryptedEnabled[other.libraryID] {
+			continue
+		}
+		shared, err := scanDistinctFingerprints(ctx, other.reader, `
+			SELECT DISTINCT f.content_fingerprint
+			FROM media_file f
+			JOIN media m ON m.id = f.media_id
+			WHERE m.library_id = ?
+			  AND m.trashed_at_ms IS NULL
+			  AND f.content_fingerprint != ''
+		`, other.libraryID)
+		if err != nil {
+			return nil, err
+		}
+		for _, fp := range shared {
+			keep[fp] = true
+		}
+	}
+	out := make([]string, 0, len(candidates))
+	for _, fp := range candidates {
+		if !keep[fp] {
+			out = append(out, fp)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) previewEnabledEncryptedLibrariesLocked(ctx context.Context, exclude LibraryID) (map[LibraryID]bool, error) {
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT id FROM library
+		WHERE id != ?
+		  AND trashed_at_ms IS NULL
+		  AND preview_clips_enabled = 1
+		  AND encrypted != 0
+	`, exclude)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[LibraryID]bool{}
+	for rows.Next() {
+		var id LibraryID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func scanDistinctFingerprints(ctx context.Context, db *sql.DB, query string, args ...any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var fps []string
+	for rows.Next() {
+		var fp string
+		if err := rows.Scan(&fp); err != nil {
+			return nil, err
+		}
+		fps = append(fps, fp)
+	}
+	return fps, rows.Err()
+}
+
 // SetLibraryShowOnHome sets whether the Library's Media appear on Home.
 func (s *Store) SetLibraryShowOnHome(ctx context.Context, id LibraryID, enabled bool) error {
 	if id == "" {

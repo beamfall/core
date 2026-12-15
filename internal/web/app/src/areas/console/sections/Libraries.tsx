@@ -35,6 +35,15 @@ import {
   PathPickerField,
   StatusChip,
 } from "@/components/beamfall/workbench";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Label } from "@/components/ui/label";
@@ -383,8 +392,20 @@ function LibraryCard({
     await addRootPath(newRoot);
   }
 
+  const [confirmDisablePreview, setConfirmDisablePreview] = useState(false);
+
   async function togglePreview(enabled: boolean) {
-    await setLibraryPreviewClips(library.id, enabled);
+    if (!enabled) {
+      setConfirmDisablePreview(true);
+      return;
+    }
+    await setLibraryPreviewClips(library.id, true);
+    onChanged();
+  }
+
+  async function confirmDisablePreviewClips() {
+    setConfirmDisablePreview(false);
+    await setLibraryPreviewClips(library.id, false);
     onChanged();
   }
 
@@ -699,6 +720,26 @@ function LibraryCard({
           <DeleteLibraryButton library={library} onDeleted={onDeleted} />
         </footer>
       </CollapsibleCard>
+      <AlertDialog open={confirmDisablePreview} onOpenChange={setConfirmDisablePreview}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("previewClipsDisableTitle", { title: library.title })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>{t("previewClipsDisableBody")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void confirmDisablePreviewClips()}
+            >
+              {t("previewClipsDisableConfirm")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </article>
   );
 }

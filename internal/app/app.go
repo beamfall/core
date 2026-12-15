@@ -1742,6 +1742,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
 	graphHandler.SetConfigChangeBus(configBus)
+	graphHandler.SetPreviewClipsPurger(assetService.DeleteLibraryPreviewClips)
 	if cfg.DataDir != "" {
 		// A feed Library created without folders keeps what it saves here
 		// (CORE-4017).

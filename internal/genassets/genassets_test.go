@@ -808,6 +808,137 @@ func TestGeneratePreviewClipSkipsWhenPluginDisallows(t *testing.T) {
 	}
 }
 
+type noopEncDBCipher struct{}
+
+func (noopEncDBCipher) UnsealDBFile(context.Context, store.LibraryID, string, string) error {
+	return nil
+}
+
+func (noopEncDBCipher) SealDBFile(context.Context, store.LibraryID, string, string) error {
+	return nil
+}
+
+func TestDeleteLibraryPreviewClipsPreservesSharedAndOtherAssets(t *testing.T) {
+	ctx := context.Background()
+	gen := &fakeGen{
+		sheetCount:      1,
+		sheetHeight:     1800,
+		waveformSamples: []float64{0.2, 0.8, 0.4},
+	}
+	st, err := store.OpenOwner(ctx, storetest.MigratedDataDir(t), store.Options{
+		SeedDevelopmentData:               true,
+		EnableEncryptedLibraryDBLifecycle: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	storetest.InstallSnapshotSealer(st)
+
+	sharedSrc := filepath.Join(t.TempDir(), "shared.bin")
+	if err := os.WriteFile(sharedSrc, []byte("shared video bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPrimaryMediaFile(ctx, "media-alpha", sharedSrc); err != nil {
+		t.Fatal(err)
+	}
+	sharedFile, err := st.PrimaryMediaFile(ctx, "media-alpha", store.LibraryFilter{Revealed: true, AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedFP := sharedFile.ContentFingerprint
+
+	uniqueSrc := filepath.Join(t.TempDir(), "unique.bin")
+	if err := os.WriteFile(uniqueSrc, []byte("unique video bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uniqueFP, err := store.HashMediaFileContent(uniqueSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uniqueMedia, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID:           "library-local",
+		Path:                uniqueSrc,
+		Title:               "Unique Video",
+		Container:           "mp4",
+		Codec:               "h264",
+		Class:               store.MediaClassVideo,
+		ContentFingerprint:  uniqueFP,
+		DurationSecondsHint: 120,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewService(st, gen, t.TempDir())
+	for _, id := range []store.MediaID{"media-alpha", uniqueMedia.ID} {
+		if err := svc.GenerateTrickplay(ctx, id); err != nil {
+			t.Fatalf("GenerateTrickplay(%s): %v", id, err)
+		}
+		if err := svc.GeneratePreviewClip(ctx, id); err != nil {
+			t.Fatalf("GeneratePreviewClip(%s): %v", id, err)
+		}
+	}
+	if err := os.WriteFile(svc.WaveformPath(uniqueFP), []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create another active Library (encrypted plane so it can legally hold
+	// the exact same content_fingerprint) with preview clips enabled.
+	encLib, err := st.CreateLibrary(ctx, "Shared Archive", true, "archive", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryBacking(ctx, encLib.ID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, encLib.ID, noopEncDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID:           encLib.ID,
+		Path:                sharedSrc,
+		Title:               "Shared Copy",
+		Container:           "mp4",
+		Codec:               "h264",
+		Class:               store.MediaClassVideo,
+		ContentFingerprint:  sharedFP,
+		DurationSecondsHint: 120,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.DeleteLibraryPreviewClips(ctx, "library-local"); err != nil {
+		t.Fatalf("DeleteLibraryPreviewClips: %v", err)
+	}
+
+	// Unique preview.mp4 is deleted, while trickplay and waveform stay intact.
+	if _, ok := svc.PreviewClipAsset(uniqueFP); ok {
+		t.Fatal("unique preview clip still present after DeleteLibraryPreviewClips")
+	}
+	if _, ok := svc.TrickplayAsset(uniqueFP); !ok {
+		t.Fatal("trickplay.json was removed by DeleteLibraryPreviewClips")
+	}
+	if _, ok := svc.WaveformAsset(uniqueFP); !ok {
+		t.Fatal("waveform.json was removed by DeleteLibraryPreviewClips")
+	}
+	// Shared preview.mp4 is kept because encLib still has preview clips enabled.
+	if _, ok := svc.PreviewClipAsset(sharedFP); !ok {
+		t.Fatal("shared preview clip was deleted while another enabled library still references it")
+	}
+
+	// Disabling preview clips on the second library allows cleanup of sharedFP.
+	if err := st.SetLibraryPreviewClips(ctx, encLib.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteLibraryPreviewClips(ctx, "library-local"); err != nil {
+		t.Fatalf("DeleteLibraryPreviewClips after disabling other library: %v", err)
+	}
+	if _, ok := svc.PreviewClipAsset(sharedFP); ok {
+		t.Fatal("shared preview clip still present after other library disabled preview clips")
+	}
+}
+
 func TestGenerateMarkerThumbsKeyedByTimestamp(t *testing.T) {
 	gen := &fakeGen{}
 	svc, st, fingerprint := newTestService(t, gen)

@@ -635,6 +635,9 @@ type Handler struct {
 	// (ADR-0033 §4: thumbnails are generated when a Marker is created or its
 	// timestamp edited). Nil (the default) disables.
 	assetSweep func(context.Context)
+	// previewClipsPurger removes generated preview clips when a Library's
+	// preview-clips toggle is turned off. Nil (the default) disables cleanup.
+	previewClipsPurger func(context.Context, store.LibraryID) error
 	// sonicAnalysisAvailable and sonicAnalysisSweep back the per-Library
 	// sonic-analysis toggle (graph_sonic.go). Nil reports analysis
 	// unavailable and refuses turning the toggle on.
@@ -1398,6 +1401,12 @@ func (h *Handler) SetFeedSearcher(searcher FeedSearcher) {
 // thumbnails regenerate.
 func (h *Handler) SetAssetSweep(fn func(context.Context)) {
 	h.assetSweep = fn
+}
+
+// SetPreviewClipsPurger wires cleanup of generated preview clips when a
+// Library's preview-clips toggle is turned off. Nil disables cleanup.
+func (h *Handler) SetPreviewClipsPurger(fn func(ctx context.Context, libraryID store.LibraryID) error) {
+	h.previewClipsPurger = fn
 }
 
 // SetSubscriptionSecrets wires the secure-store seam for private-feed
@@ -3950,6 +3959,11 @@ func (h *Handler) setLibraryPreviewClips(ctx context.Context, scope auth.Scope, 
 	}
 	if err := h.store.SetLibraryPreviewClips(ctx, store.LibraryID(libraryID), enabled); err != nil {
 		return LibraryInfo{}, err
+	}
+	if !enabled && h.previewClipsPurger != nil {
+		if err := h.previewClipsPurger(ctx, store.LibraryID(libraryID)); err != nil {
+			return LibraryInfo{}, err
+		}
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityLibraryPreviewClips, "library", libraryID, store.LibraryID(libraryID)); err != nil {
 		return LibraryInfo{}, err
