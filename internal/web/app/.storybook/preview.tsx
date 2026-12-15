@@ -81,6 +81,7 @@ function StorybookShell({
 }
 
 const preview: Preview = {
+  tags: ["autodocs"],
   globalTypes: {
     register: {
       description: "Visual register (data-register)",
@@ -128,6 +129,9 @@ const preview: Preview = {
   },
   parameters: {
     layout: "fullscreen",
+    controls: {
+      expanded: true,
+    },
     viewport: {
       options: SURFACE_VIEWPORTS,
     },

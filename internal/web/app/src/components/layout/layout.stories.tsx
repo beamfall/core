@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Play, Plus, RefreshCw, Settings } from "lucide-react";
 import { useState } from "react";
+import { expect, userEvent, within } from "storybook/test";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -86,8 +87,30 @@ export const PageHeaderVariants: Story = {
   ),
 };
 
-export const StateViewKinds: Story = {
-  render: () => {
+interface StateViewKindsArgs {
+  emptyTitle: string;
+  errorTitle: string;
+  errorDescription: string;
+  retryLabel: string;
+  missingTitle: string;
+}
+
+export const StateViewKinds: StoryObj<StateViewKindsArgs> = {
+  args: {
+    emptyTitle: "No collections yet",
+    errorTitle: "Could not load library",
+    errorDescription: "Check your server connection and try again.",
+    retryLabel: "Try again",
+    missingTitle: "Item not found",
+  },
+  argTypes: {
+    emptyTitle: { control: "text", description: "Heading for the empty state" },
+    errorTitle: { control: "text", description: "Heading for the error state" },
+    errorDescription: { control: "text", description: "Description shown before retrying" },
+    retryLabel: { control: "text", description: "Retry button label" },
+    missingTitle: { control: "text", description: "Heading for the missing state" },
+  },
+  render: (args) => {
     const [retried, setRetried] = useState(0);
     return (
       <PageContainer width="medium">
@@ -95,7 +118,7 @@ export const StateViewKinds: Story = {
           <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
             <StateView
               kind="empty"
-              title="No collections yet"
+              title={args.emptyTitle}
               description="Create a manual or smart collection to organize items."
               action={
                 <Button variant="outline" size="sm">
@@ -107,20 +130,20 @@ export const StateViewKinds: Story = {
           <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
             <StateView
               kind="error"
-              title="Could not load library"
+              title={args.errorTitle}
               description={
                 retried > 0
                   ? `Retried ${retried} time(s). Server unreachable.`
-                  : "Check your server connection and try again."
+                  : args.errorDescription
               }
               onRetry={() => setRetried((c) => c + 1)}
-              retryLabel="Try again"
+              retryLabel={args.retryLabel}
             />
           </div>
           <div className="rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
             <StateView
               kind="missing"
-              title="Item not found"
+              title={args.missingTitle}
               description="This media item may have been removed from disk."
               action={
                 <Button variant="outline" size="sm">
@@ -132,6 +155,15 @@ export const StateViewKinds: Story = {
         </div>
       </PageContainer>
     );
+  },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const retryButton = canvas.getByRole("button", { name: args.retryLabel });
+    await expect(canvas.getByText(args.errorDescription)).toBeInTheDocument();
+    await userEvent.click(retryButton);
+    await expect(
+      canvas.getByText(/Retried 1 time\(s\)\. Server unreachable\./),
+    ).toBeInTheDocument();
   },
 };
 
@@ -186,10 +218,37 @@ export const SettingRows: Story = {
   },
 };
 
-export const FormFields: Story = {
-  render: () => {
+interface FormFieldsArgs {
+  slugLabel: string;
+  slugHint: string;
+  slugError: string;
+  clearErrorOnInput: boolean;
+}
+
+export const FormFields: StoryObj<FormFieldsArgs> = {
+  args: {
+    slugLabel: "Collection slug",
+    slugHint: "Lowercase letters, numbers, and hyphens only.",
+    slugError: "A collection slug is required before saving.",
+    clearErrorOnInput: true,
+  },
+  argTypes: {
+    slugLabel: { control: "text", description: "Label for the validated slug field" },
+    slugHint: { control: "text", description: "Helper hint below the slug field" },
+    slugError: {
+      control: "text",
+      description: "Validation error message (clear to inspect valid state)",
+    },
+    clearErrorOnInput: {
+      control: "boolean",
+      description: "Automatically resolve error once non-empty slug is entered",
+    },
+  },
+  render: (args) => {
     const [name, setName] = useState("Weekend Sci-Fi");
     const [slug, setSlug] = useState("");
+    const activeError =
+      args.clearErrorOnInput && slug.trim().length > 0 ? undefined : args.slugError || undefined;
 
     return (
       <PageContainer width="narrow">
@@ -204,11 +263,7 @@ export const FormFields: Story = {
           <Input defaultValue="/media/movies" />
         </FormField>
 
-        <FormField
-          label="Collection slug"
-          hint="Lowercase letters, numbers, and hyphens only."
-          error="A collection slug is required before saving."
-        >
+        <FormField label={args.slugLabel} hint={args.slugHint} error={activeError}>
           <Input
             value={slug}
             onChange={(e) => setSlug(e.target.value)}
@@ -217,6 +272,17 @@ export const FormFields: Story = {
         </FormField>
       </PageContainer>
     );
+  },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const slugInput = canvas.getByLabelText(args.slugLabel);
+    await expect(slugInput).toHaveAttribute("aria-invalid", "true");
+    await expect(canvas.getByRole("alert")).toHaveTextContent(args.slugError);
+
+    await userEvent.type(slugInput, "weekend-sci-fi");
+    await expect(slugInput).toHaveValue("weekend-sci-fi");
+    await expect(slugInput).not.toHaveAttribute("aria-invalid");
+    await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
   },
 };
 

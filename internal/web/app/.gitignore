@@ -7,3 +7,6 @@ test-results/
 e2e/.artifacts/
 e2e/.auth/
 storybook-static/
+bundle-stats.html
+arch-graph.*
+graphql-map.html

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Check, Film, Play, Plus, Search, Settings, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { expect, userEvent, within } from "storybook/test";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -469,14 +470,37 @@ export const Skeletons: Story = {
   ),
 };
 
-export const SegmentedControls: Story = {
-  render: () => {
-    const [scope, setScope] = useState<"all" | "active" | "archived">("all");
+type ScopeOption = "all" | "active" | "archived";
+
+interface SegmentedControlsArgs {
+  label: string;
+  initialScope: ScopeOption;
+  disabled: boolean;
+}
+
+export const SegmentedControls: StoryObj<SegmentedControlsArgs> = {
+  args: {
+    label: "Item scope",
+    initialScope: "all",
+    disabled: false,
+  },
+  argTypes: {
+    label: { control: "text", description: "Accessible group label" },
+    initialScope: {
+      control: "inline-radio",
+      options: ["all", "active", "archived"],
+      description: "Initial selected segment",
+    },
+    disabled: { control: "boolean", description: "Disable interactive group" },
+  },
+  render: (args) => {
+    const [scope, setScope] = useState<ScopeOption>(args.initialScope);
     return (
       <div className="flex flex-col items-start gap-4">
         <Segmented
-          label="Item scope"
+          label={args.label}
           value={scope}
+          disabled={args.disabled}
           options={[
             { value: "all", label: "All" },
             { value: "active", label: "Active" },
@@ -484,6 +508,9 @@ export const SegmentedControls: Story = {
           ]}
           onChange={setScope}
         />
+        <Badge variant="secondary" role="status">
+          Selected scope: {scope}
+        </Badge>
         <Segmented
           label="Disabled scope"
           value="all"
@@ -497,18 +524,58 @@ export const SegmentedControls: Story = {
       </div>
     );
   },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const group = canvas.getByRole("group", { name: args.label });
+    const allBtn = within(group).getByRole("button", { name: "All" });
+    const activeBtn = within(group).getByRole("button", { name: "Active" });
+
+    await expect(allBtn).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(activeBtn);
+    await expect(activeBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(allBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(canvas.getByRole("status")).toHaveTextContent("Selected scope: active");
+  },
 };
 
-export const ConfirmButtons: Story = {
-  render: () => {
+interface ConfirmButtonsArgs {
+  labelText: string;
+  variant: "destructive" | "outline" | "secondary" | "default" | "ghost";
+  size: "default" | "sm";
+  disabled: boolean;
+  bodyText: string;
+}
+
+export const ConfirmButtons: StoryObj<ConfirmButtonsArgs> = {
+  args: {
+    labelText: "Delete item",
+    variant: "destructive",
+    size: "default",
+    disabled: false,
+    bodyText: "This removes the selected item permanently.",
+  },
+  argTypes: {
+    labelText: { control: "text", description: "Trigger and confirm action label" },
+    variant: {
+      control: "select",
+      options: ["destructive", "outline", "secondary", "default", "ghost"],
+    },
+    size: { control: "inline-radio", options: ["default", "sm"] },
+    disabled: { control: "boolean" },
+    bodyText: { control: "text", description: "Confirmation dialog body copy" },
+  },
+  render: (args) => {
     const [confirmed, setConfirmed] = useState(0);
     return (
       <div className="flex flex-wrap items-center gap-4">
         <ConfirmButton
+          variant={args.variant}
+          size={args.size}
+          disabled={args.disabled}
           label={
             <>
               <Trash2 />
-              Delete item
+              {args.labelText}
             </>
           }
           confirm="deviceRevokeAllConfirm"
@@ -516,7 +583,7 @@ export const ConfirmButtons: Story = {
             setConfirmed((c) => c + 1);
           }}
         >
-          This removes the selected item permanently.
+          {args.bodyText}
         </ConfirmButton>
         {confirmed > 0 && (
           <Badge variant="secondary" role="status">
@@ -525,6 +592,24 @@ export const ConfirmButtons: Story = {
         )}
       </div>
     );
+  },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+
+    const trigger = canvas.getByRole("button", { name: new RegExp(args.labelText, "i") });
+    await userEvent.click(trigger);
+
+    const dialog = await body.findByRole("alertdialog");
+    await expect(dialog).toBeInTheDocument();
+
+    const confirmAction = within(dialog).getByRole("button", {
+      name: new RegExp(args.labelText, "i"),
+    });
+    await userEvent.click(confirmAction);
+
+    const status = await canvas.findByRole("status");
+    await expect(status).toHaveTextContent("Confirmed 1 time(s)");
   },
 };
 
