@@ -640,7 +640,7 @@ function ViewerPlayerUpNextInteractive() {
               }}
             >
               <div className="mt-3 w-full max-w-md space-y-2">
-                <div className="h-9 w-full">
+                <div className="relative flex h-9 w-full items-center overflow-hidden">
                   <WaveformBars points={peaks} progressPercent={38} playing={playing} />
                 </div>
                 <div className="flex items-center justify-between text-xs tabular-nums text-[var(--on-scrim-muted)]">

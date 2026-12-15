@@ -399,9 +399,67 @@ function resolveGraphQL(
     };
   }
 
+  if (matchesOp(op, query, "EntitySearch")) {
+    const kind = String(variables.kind ?? "");
+    const q = String(variables.query ?? "").toLowerCase();
+    const limit = Number(variables.limit ?? 20);
+    const list = Object.values(store.entities)
+      .filter((e) => (!kind || e.kind === kind) && (!q || e.title.toLowerCase().includes(q)))
+      .slice(0, limit)
+      .map((e) => ({
+        id: e.id,
+        title: e.title,
+        kind: e.kind,
+        libraryID: e.kind === "artist" ? "lib-music" : "lib-films",
+      }));
+    return { entitySearch: store.state === "empty" ? [] : list };
+  }
+
   if (matchesOp(op, query, "Entity")) {
     const id = String(variables.id ?? "col-arctic-cinema");
     return { entity: store.entities[id] ?? store.entities["col-arctic-cinema"] ?? null };
+  }
+
+  if (matchesOp(op, query, "SearchResult")) {
+    const q = String(variables.query ?? "")
+      .trim()
+      .toLowerCase();
+    const offset = Number(variables.offset ?? 0);
+    const limit = Number(variables.limit ?? 16);
+    const mediaRows = [...store.films, ...store.episodes, ...store.tracks].map((item) => ({
+      ...item,
+      kind: "media" as const,
+      mode: "keyword" as const,
+      score: 0.95,
+      libraryID: "lib-films",
+      libraryTitle: "Cinema",
+      mediaClass: item.id.startsWith("track-") ? "audio" : "video",
+    }));
+    const entityRows = Object.values(store.entities).map((e) => ({
+      id: e.id,
+      kind: "entity" as const,
+      title: e.title,
+      artwork: e.artworkSlots?.poster ? { poster: e.artworkSlots.poster } : undefined,
+      artworkSlots: e.artworkSlots,
+      mode: "keyword" as const,
+      score: 0.9,
+      libraryID: e.kind === "artist" || e.kind === "album" ? "lib-music" : "lib-films",
+      libraryTitle: e.kind === "artist" || e.kind === "album" ? "Lossless Audio" : "Cinema",
+      entityKind: e.kind,
+      entityKindDisplayName: e.kindDisplayName ? { en: e.kindDisplayName } : undefined,
+    }));
+    const all = [...mediaRows, ...entityRows].filter(
+      (row) => !q || row.title.toLowerCase().includes(q) || row.id.toLowerCase().includes(q),
+    );
+    const slice = store.state === "empty" ? [] : all.slice(offset, offset + limit);
+    return {
+      searchResult: {
+        mode: "keyword",
+        hasMore: offset + slice.length < all.length,
+        restrictedResultsPresent: false,
+        items: slice,
+      },
+    };
   }
 
   if (matchesOp(op, query, "MediaForEntity")) {
@@ -729,6 +787,318 @@ function resolveGraphQL(
   }
   if (matchesOp(op, query, "BackupHistory")) {
     return { backupHistory: store.state === "empty" ? [] : STORY_BACKUP_HISTORY };
+  }
+
+  if (matchesOp(op, query, "AdminSession")) {
+    return {
+      adminSession: {
+        active: store.state !== "empty",
+        expiresAt: "2099-01-01T00:00:00Z",
+      },
+    };
+  }
+  if (matchesOp(op, query, "Jobs")) {
+    return {
+      jobs:
+        store.state === "empty"
+          ? []
+          : [
+              {
+                id: "job-scan-cinema",
+                kind: "scan",
+                status: "running",
+                error: "",
+                progress: {
+                  current: 42,
+                  total: 120,
+                  unit: "files",
+                  message: "Scanning /media/cinema",
+                },
+                target: {
+                  libraryID: "lib-films",
+                  libraryTitle: "Cinema",
+                  root: "/media/cinema",
+                  backfill: false,
+                },
+              },
+            ],
+    };
+  }
+  if (matchesOp(op, query, "MediaMetadata")) {
+    const mediaID = String(variables.mediaID ?? "film-meridian");
+    const detail = store.mediaDetails[mediaID] ?? Object.values(store.mediaDetails)[0];
+    return {
+      mediaMetadata: {
+        mediaID,
+        title: detail?.title ?? "The Meridian Protocol",
+        sortTitle: detail?.title ?? "Meridian Protocol, The",
+        summary: detail?.summary ?? "Archived film metadata.",
+        year: detail?.year ?? 2026,
+        refreshable: true,
+        locks: [
+          { field: "title", locked: true },
+          { field: "summary", locked: false },
+          { field: "year", locked: false },
+        ],
+        operatorOrdinal: null,
+      },
+    };
+  }
+  if (matchesOp(op, query, "EditMediaMetadata")) {
+    const mediaID = String(variables.mediaID ?? "film-meridian");
+    const detail = store.mediaDetails[mediaID];
+    if (detail) {
+      if (typeof variables.title === "string") detail.title = variables.title;
+      if (typeof variables.summary === "string") detail.summary = variables.summary;
+      if (typeof variables.year === "number") detail.year = variables.year;
+    }
+    return {
+      editMediaMetadata: {
+        mediaID,
+        title: String(variables.title ?? detail?.title ?? "The Meridian Protocol"),
+        sortTitle: String(variables.sortTitle ?? detail?.title ?? "Meridian Protocol, The"),
+        summary: String(variables.summary ?? detail?.summary ?? ""),
+        year: Number(variables.year ?? detail?.year ?? 2026),
+        refreshable: true,
+        locks: [
+          { field: "title", locked: true },
+          { field: "summary", locked: true },
+          { field: "year", locked: true },
+        ],
+        operatorOrdinal: null,
+      },
+    };
+  }
+  if (matchesOp(op, query, "SetMediaFieldLock")) {
+    return {
+      setMediaFieldLock: [
+        { field: String(variables.field ?? "title"), locked: Boolean(variables.locked) },
+      ],
+    };
+  }
+  if (matchesOp(op, query, "RefreshMediaMetadata")) {
+    const mediaID = String(variables.mediaID ?? "film-meridian");
+    const detail = store.mediaDetails[mediaID];
+    return {
+      refreshMediaMetadata: {
+        mediaID,
+        title: detail?.title ?? "The Meridian Protocol",
+        sortTitle: detail?.title ?? "Meridian Protocol, The",
+        summary: detail?.summary ?? "",
+        year: detail?.year ?? 2026,
+        refreshable: true,
+        locks: [],
+        operatorOrdinal: null,
+      },
+    };
+  }
+  if (matchesOp(op, query, "BulkEditApply")) {
+    return { bulkEditApply: { applied: 1 } };
+  }
+  if (matchesOp(op, query, "ArtworkCandidates")) {
+    const slot = String(variables.slot ?? "poster");
+    return {
+      artworkCandidates:
+        store.state === "empty"
+          ? []
+          : [
+              {
+                id: `cand-${slot}-1`,
+                slot,
+                applied: true,
+                pluginID: "tmdb-metadata",
+                scraperID: "tmdb-film",
+                previewURL: "",
+              },
+              {
+                id: `cand-${slot}-2`,
+                slot,
+                applied: false,
+                pluginID: "tmdb-metadata",
+                scraperID: "tmdb-film",
+                previewURL: "",
+              },
+            ],
+    };
+  }
+  if (matchesOp(op, query, "PinArtworkCandidate")) {
+    const slot = String(variables.slot ?? "poster");
+    const candidateID = String(variables.candidateID ?? `cand-${slot}-1`);
+    return {
+      pinArtworkCandidate: {
+        id: candidateID,
+        slot,
+        applied: true,
+        pluginID: "tmdb-metadata",
+        scraperID: "tmdb-film",
+        previewURL: "",
+      },
+    };
+  }
+  if (matchesOp(op, query, "PathPicker")) {
+    const role = String(variables.role ?? "libraryRoot");
+    const path = typeof variables.path === "string" && variables.path ? variables.path : "";
+    const roots = [
+      { name: "media", path: "/media", entryClass: "folder" },
+      { name: "mnt", path: "/mnt", entryClass: "folder" },
+    ];
+    if (!path) {
+      return {
+        pathPicker: {
+          runtime: "linux",
+          roles: ["libraryRoot", "downloadDestination"],
+          role,
+          purposeKey: null,
+          previewTimeoutMs: 2000,
+          maxPreviewEntries: 100,
+          roots,
+          entries: roots.map((r) => ({
+            name: r.name,
+            path: r.path,
+            kind: "folder",
+            accessError: null,
+            entryClass: r.entryClass,
+            selectable: true,
+            reasonCode: null,
+            mediaCount: 42,
+            sampleNames: ["Cinema", "Series", "Lossless Audio"],
+            previewTimeoutMs: 2000,
+            maxPreviewEntries: 100,
+            truncated: false,
+            children: [],
+          })),
+        },
+      };
+    }
+    return {
+      pathPicker: {
+        runtime: "linux",
+        roles: ["libraryRoot", "downloadDestination"],
+        role,
+        purposeKey: null,
+        previewTimeoutMs: 2000,
+        maxPreviewEntries: 100,
+        roots,
+        entries: [
+          {
+            name: path.split("/").pop() || "media",
+            path,
+            kind: "folder",
+            accessError: null,
+            entryClass: "folder",
+            selectable: true,
+            reasonCode: null,
+            mediaCount: 42,
+            sampleNames: ["The Meridian Protocol (2026)"],
+            previewTimeoutMs: 2000,
+            maxPreviewEntries: 100,
+            truncated: false,
+            children: [
+              {
+                name: "cinema",
+                path: `${path}/cinema`,
+                kind: "folder",
+                accessError: null,
+                entryClass: "folder",
+                selectable: true,
+                reasonCode: null,
+                mediaCount: 18,
+                sampleNames: ["The Meridian Protocol (2026)"],
+                previewTimeoutMs: 2000,
+                maxPreviewEntries: 100,
+                truncated: false,
+                children: [],
+              },
+              {
+                name: "flac",
+                path: `${path}/flac`,
+                kind: "folder",
+                accessError: null,
+                entryClass: "folder",
+                selectable: true,
+                reasonCode: null,
+                mediaCount: 24,
+                sampleNames: ["Tape Loops for Late Trains"],
+                previewTimeoutMs: 2000,
+                maxPreviewEntries: 100,
+                truncated: false,
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+    };
+  }
+  if (matchesOp(op, query, "AddPathPickerRoot")) {
+    const path = String(variables.path ?? "/media");
+    return {
+      addPathPickerRoot: { name: path.split("/").pop() || "root", path, entryClass: "folder" },
+    };
+  }
+  if (matchesOp(op, query, "FixMatchChildren")) {
+    return {
+      fixMatchChildren: [
+        {
+          key: "season-1",
+          label: "Season 1",
+          sequence: "1",
+          index: 1,
+          year: 2026,
+          artworkURL: "",
+          detail: ["8 episodes"],
+        },
+      ],
+    };
+  }
+  if (matchesOp(op, query, "FixMatchPreview")) {
+    return {
+      fixMatchPreview: [
+        { field: "title", current: "Night.Ferry.1998", proposed: "Night Ferry", changed: true },
+        { field: "year", current: "", proposed: "1998", changed: true },
+      ],
+    };
+  }
+  if (matchesOp(op, query, "IdentifyLookup")) {
+    return { identifyLookup: Object.values(STORY_FIX_MATCH_CANDIDATES).flat().slice(0, 1) };
+  }
+  if (matchesOp(op, query, "SetMediaRelation")) {
+    return {
+      setMediaRelation: {
+        relation: String(variables.relation ?? "contains-book"),
+        sourceID: String(variables.mediaID ?? ""),
+        targetID: String(variables.entityID ?? "new-entity"),
+      },
+    };
+  }
+  if (matchesOp(op, query, "RemoveMediaRelation")) {
+    return {
+      removeMediaRelation: {
+        relation: String(variables.relation ?? "contains-book"),
+        sourceID: String(variables.mediaID ?? ""),
+        targetID: String(variables.entityID ?? ""),
+      },
+    };
+  }
+  if (matchesOp(op, query, "SetMediaOrdinal")) {
+    return { setMediaOrdinal: true };
+  }
+  if (matchesOp(op, query, "CombineMedia")) {
+    return { combineMedia: { batchID: "batch-combine-1", kind: "parts", affected: 2 } };
+  }
+  if (matchesOp(op, query, "SplitMedia")) {
+    return { splitMedia: { batchID: "batch-split-1", kind: "parts", affected: 1 } };
+  }
+  if (matchesOp(op, query, "ReorderParts")) {
+    return { reorderParts: { batchID: "batch-reorder-1", kind: "parts", affected: 2 } };
+  }
+  if (matchesOp(op, query, "UndoBatch")) {
+    return { undoBatch: true };
+  }
+  if (matchesOp(op, query, "DeleteLibrary")) {
+    const id = String(variables.libraryID ?? variables.id ?? "");
+    store.libraries = store.libraries.filter((l) => l.id !== id);
+    return { deleteLibrary: true };
   }
 
   // --- Plugin Surfaces ---------------------------------------------------

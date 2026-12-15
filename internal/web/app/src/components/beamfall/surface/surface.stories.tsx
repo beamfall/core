@@ -1,10 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import {
+  FieldButton,
   FieldHint,
   FieldInput,
   FieldLabel,
+  FieldLegend,
   GlassCard,
+  HairlineList,
   HairlineRows,
   OptionRadio,
   OptionRow,
@@ -125,23 +128,44 @@ export const FullPageShell: Story = {
 };
 
 export const GlassCardsAndHeadings: Story = {
-  render: () => (
-    <div className="max-w-lg">
-      <GlassCard>
-        <SurfaceHeading
-          level={2}
-          focusTarget
-          title="Mount Media Folder"
-          lead="Select a read-only folder on the host to scan into your new library."
-        />
-        <SurfaceInset className="p-4">
-          <div className="font-mono text-xs text-[var(--text-secondary)]">/srv/media/cinema</div>
-        </SurfaceInset>
-        <SurfaceSection className="flex justify-end gap-2">
-          <SecondaryAction>Change folder</SecondaryAction>
-          <PrimaryAction>Add library</PrimaryAction>
-        </SurfaceSection>
-      </GlassCard>
-    </div>
-  ),
+  render: () => {
+    const [folderPath, setFolderPath] = useState("/srv/media/cinema");
+    return (
+      <div className="max-w-lg">
+        <GlassCard>
+          <SurfaceHeading
+            level={2}
+            focusTarget
+            title="Mount Media Folder"
+            lead="Select a read-only folder on the host to scan into your new library."
+          />
+          <fieldset className="m-0 border-0 p-0">
+            <FieldLegend>Folder path</FieldLegend>
+            <div className="flex items-center gap-2">
+              <FieldInput
+                aria-label="Folder path"
+                value={folderPath}
+                onChange={(event) => setFolderPath(event.target.value)}
+              />
+              <FieldButton onClick={() => setFolderPath("/srv/media/flac")}>Browse…</FieldButton>
+            </div>
+          </fieldset>
+          <SurfaceInset className="mt-4 p-4">
+            <HairlineList>
+              <li className="py-2 font-mono text-xs text-[var(--text-secondary)]">
+                /srv/media/cinema
+              </li>
+              <li className="py-2 font-mono text-xs text-[var(--text-secondary)]">
+                /srv/media/flac
+              </li>
+            </HairlineList>
+          </SurfaceInset>
+          <SurfaceSection className="flex justify-end gap-2">
+            <SecondaryAction>Change folder</SecondaryAction>
+            <PrimaryAction>Add library</PrimaryAction>
+          </SurfaceSection>
+        </GlassCard>
+      </div>
+    );
+  },
 };

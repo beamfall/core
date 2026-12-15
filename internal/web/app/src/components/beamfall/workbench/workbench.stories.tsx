@@ -1,13 +1,27 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Server } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { TableCell, TableRow } from "@/components/ui/table";
+import { Switch } from "@/components/ui/switch";
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   type BadgeState,
+  CollapsibleCard,
+  ControlRow,
   DataTable,
+  EmptyLine,
   EmptyState,
+  ErrorLine,
   ErrorState,
+  Fieldset,
   HelpTip,
+  IconHeading,
+  ManageField,
+  ManageInlineForm,
+  ManageSection,
+  ManageTable,
   type Preset,
   PresetSelect,
   StatusBadge,
@@ -198,6 +212,98 @@ export const EmptyAndErrorStates: Story = {
             </p>
           )}
         </div>
+      </div>
+    );
+  },
+};
+
+export const InlineFeedbackLines: Story = {
+  render: () => (
+    <div className="max-w-xl space-y-4 rounded-[var(--radius-surface)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+      <div>
+        <Label htmlFor="story-inline-error">Library mount path</Label>
+        <Input id="story-inline-error" defaultValue="/invalid/path" aria-invalid />
+        <ErrorLine message="Directory does not exist on the host filesystem." />
+      </div>
+      <div className="border-t border-[var(--border-subtle)] pt-3">
+        <EmptyLine message="No custom metadata rules configured for this library." />
+      </div>
+    </div>
+  ),
+};
+
+export const ManageFormsAndSections: Story = {
+  parameters: {
+    register: "manage",
+  },
+  render: () => {
+    const [libraryTitle, setLibraryTitle] = useState("Arctic Cinema");
+    const [backgroundWorkers, setBackgroundWorkers] = useState(true);
+    return (
+      <div className="mx-auto max-w-3xl space-y-6">
+        <IconHeading
+          icon={Server}
+          title="Workbench Headings & Forms"
+          lead="Shared Manage and Console page framing, fieldsets, and inline table forms."
+        />
+
+        <ManageSection
+          title="Libraries"
+          lead="Manage media sources and metadata overrides."
+          actions={<StatusBadge state="green">healthy</StatusBadge>}
+        >
+          <ManageInlineForm className="mb-4">
+            <ManageField
+              id="story-manage-library-title"
+              label="Library name"
+              tip="manageNavAccentHelp"
+              setting="libraryTitle"
+            >
+              <Input
+                id="story-manage-library-title"
+                value={libraryTitle}
+                onChange={(event) => setLibraryTitle(event.target.value)}
+              />
+            </ManageField>
+            <Button type="button" size="sm">
+              Save
+            </Button>
+          </ManageInlineForm>
+
+          <ManageTable>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Library</TableHead>
+                <TableHead>Root</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow>
+                <TableCell className="font-medium">{libraryTitle}</TableCell>
+                <TableCell className="font-mono text-xs">/media/cinema</TableCell>
+              </TableRow>
+            </TableBody>
+          </ManageTable>
+        </ManageSection>
+
+        <CollapsibleCard
+          title="Advanced Transcoding Policy"
+          lead="Optional hardware acceleration controls."
+          defaultOpen
+        >
+          <Fieldset title="consoleConfigHeading">
+            <ControlRow
+              label="consoleConfigBackgroundWorkers"
+              control={
+                <Switch
+                  aria-label="Background workers"
+                  checked={backgroundWorkers}
+                  onCheckedChange={setBackgroundWorkers}
+                />
+              }
+            />
+          </Fieldset>
+        </CollapsibleCard>
       </div>
     );
   },
