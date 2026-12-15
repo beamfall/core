@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { RotateCcw, X } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   EmptyLine,
   ErrorLine,
@@ -23,7 +24,9 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -38,19 +41,33 @@ import { ApiError } from "@/lib/api";
 import { fetchFolderTree, fetchLibraries } from "@/lib/graphql";
 import type { FolderEntryInfo, LibraryInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
-import type { StringKey } from "@/strings";
+import { cn } from "@/lib/utils";
 import { batchRenameManagedPaths, undoBatchRename } from "../lib/powertools";
 import {
+  type CaseTransform,
   changedRenames,
   DEFAULT_PATTERN,
+  diffFilename,
+  isPatternNonDefault,
   previewRenames,
+  RENAME_PRESETS,
   type RenamePattern,
   type RenameSource,
+  validatePatternRegex,
 } from "../lib/renamePattern";
 
 // Number widths for the sequence number (CORE-2445): a few named choices
 // instead of a free 0–6 field. 0 is no padding; the default stays 2.
 const DIGIT_PRESETS = [2, 3, 4];
+
+type PreviewFilter = "all" | "changed" | "collisions";
+
+export interface RenamePageProps {
+  /** Optional initial folder path (used by Storybook workbench story). */
+  initialFolder?: string;
+  /** Automatically load `initialFolder` once libraries resolve. */
+  autoLoad?: boolean;
+}
 
 // RENAME (apple ADR-0003 §2): journaled, reversible batch rename over managed
 // files (POWERTOOLS-2). The operator picks a folder with the host-aware picker,
@@ -58,13 +75,25 @@ const DIGIT_PRESETS = [2, 3, 4];
 // client-side pattern preview shows old→new, APPLY drives the journaled batch and
 // keeps its id, and UNDO rolls that journal back. The server is the authority on
 // every name; the preview is only an affordance.
-export function RenamePage() {
+export function RenamePage({ initialFolder = "", autoLoad = false }: RenamePageProps = {}) {
   const t = useT();
+  const findId = useId();
+  const replaceId = useId();
+  const caseId = useId();
+  const prefixId = useId();
+  const suffixId = useId();
+  const startAtId = useId();
+  const regexErrorId = useId();
+  const searchFilterId = useId();
+
   const [libraries, setLibraries] = useState<LibraryInfo[]>([]);
   const [libraryID, setLibraryID] = useState("");
-  const [folder, setFolder] = useState("");
+  const [folder, setFolder] = useState(initialFolder);
   const [sources, setSources] = useState<RenameSource[]>([]);
   const [pattern, setPattern] = useState<RenamePattern>(DEFAULT_PATTERN);
+  const [excludedPaths, setExcludedPaths] = useState<Set<string>>(() => new Set());
+  const [previewFilter, setPreviewFilter] = useState<PreviewFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -77,6 +106,7 @@ export function RenamePage() {
   // the post-change reload always target this loaded set, never the fields.
   const [loadedFrom, setLoadedFrom] = useState<{ libraryID: string; folder: string } | null>(null);
   const loadGenerationRef = useRef(0);
+  const didAutoLoadRef = useRef(false);
   const selectionMatches =
     loadedFrom !== null &&
     loadedFrom.libraryID === libraryID &&
@@ -98,56 +128,140 @@ export function RenamePage() {
     })();
   }, [libsTry]);
 
+  const loadFolder = useCallback(
+    async (targetLibraryID: string, targetFolder: string) => {
+      const trimmed = targetFolder.trim();
+      if (!targetLibraryID || !trimmed) {
+        setLoadError(t("renameChooseLibraryAndFolder"));
+        return;
+      }
+      setLoadError("");
+      setError("");
+      setNotice("");
+      setLoadingFiles(true);
+      const selection = { libraryID: targetLibraryID, folder: trimmed };
+      const generation = ++loadGenerationRef.current;
+      try {
+        const tree = await fetchFolderTree(selection.libraryID, selection.folder, 1);
+        if (generation !== loadGenerationRef.current) return;
+        const files = (tree.children ?? []).filter((c) => c.kind === "file");
+        setSources(files.map((f: FolderEntryInfo) => ({ path: f.path, name: f.name })));
+        setExcludedPaths(new Set());
+        setLoadedFrom(selection);
+        if (files.length === 0) setNotice(t("renameNoFiles"));
+      } catch {
+        if (generation !== loadGenerationRef.current) return;
+        setLoadError(t("renameListFolderFailed"));
+        setSources([]);
+        setExcludedPaths(new Set());
+        setLoadedFrom(null);
+      } finally {
+        if (generation === loadGenerationRef.current) setLoadingFiles(false);
+      }
+    },
+    [t],
+  );
+
+  useEffect(() => {
+    if (!autoLoad || didAutoLoadRef.current) return;
+    if (!libraryID || !initialFolder.trim()) return;
+    didAutoLoadRef.current = true;
+    void loadFolder(libraryID, initialFolder);
+  }, [autoLoad, initialFolder, libraryID, loadFolder]);
+
+  const regexError = useMemo(() => validatePatternRegex(pattern), [pattern]);
   const previews = useMemo(() => previewRenames(sources, pattern), [sources, pattern]);
-  const changeCount = useMemo(() => previews.filter((p) => p.changed).length, [previews]);
-  const collidingNames = useMemo(() => {
+  const changedCount = useMemo(() => previews.filter((p) => p.changed).length, [previews]);
+  const selectedPreviews = useMemo(
+    () => previews.filter((p) => !excludedPaths.has(p.path)),
+    [previews, excludedPaths],
+  );
+  const selectedCount = selectedPreviews.length;
+  const renamesToApply = useMemo(() => changedRenames(selectedPreviews), [selectedPreviews]);
+  const applyCount = renamesToApply.length;
+
+  // Count target names across the effective folder state (included rows use their
+  // newName; excluded/unchanged rows keep their current oldName on disk).
+  const effectiveCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const p of previews) {
-      counts.set(p.newName, (counts.get(p.newName) ?? 0) + 1);
+      const target = p.changed && !excludedPaths.has(p.path) ? p.newName : p.oldName;
+      counts.set(target, (counts.get(target) ?? 0) + 1);
     }
-    const dupes = new Set<string>();
-    for (const [name, count] of counts) {
-      if (count > 1) dupes.add(name);
-    }
-    return dupes;
-  }, [previews]);
-  const hasCollisions = collidingNames.size > 0;
+    return counts;
+  }, [previews, excludedPaths]);
+
+  const rowStates = useMemo(
+    () =>
+      previews.map((p) => {
+        const selected = !excludedPaths.has(p.path);
+        const effectiveName = p.changed && selected ? p.newName : p.oldName;
+        const collision = (effectiveCounts.get(effectiveName) ?? 0) > 1;
+        return { preview: p, selected, collision };
+      }),
+    [previews, excludedPaths, effectiveCounts],
+  );
+
+  const collisionCount = useMemo(() => rowStates.filter((r) => r.collision).length, [rowStates]);
+  const hasCollisions = collisionCount > 0;
+
+  const filteredRows = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase();
+    return rowStates.filter((row) => {
+      if (previewFilter === "changed" && !row.preview.changed) return false;
+      if (previewFilter === "collisions" && !row.collision) return false;
+      if (
+        q &&
+        !row.preview.oldName.toLocaleLowerCase().includes(q) &&
+        !row.preview.newName.toLocaleLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [rowStates, previewFilter, searchQuery]);
+
+  const visibleSelectedCount = filteredRows.filter((r) => r.selected).length;
+  const allVisibleSelected =
+    filteredRows.length > 0 && visibleSelectedCount === filteredRows.length;
+  const someVisibleSelected =
+    visibleSelectedCount > 0 && visibleSelectedCount < filteredRows.length;
+  const headerChecked: boolean | "indeterminate" = allVisibleSelected
+    ? true
+    : someVisibleSelected
+      ? "indeterminate"
+      : false;
+
+  const nonDefault = isPatternNonDefault(pattern);
 
   const setField = <K extends keyof RenamePattern>(key: K, value: RenamePattern[K]) =>
     setPattern((prev) => ({ ...prev, [key]: value }));
 
-  const onLoadFiles = async () => {
-    if (!libraryID || !folder.trim()) {
-      setLoadError(t("renameChooseLibraryAndFolder"));
-      return;
-    }
-    setLoadError("");
-    setError("");
-    setNotice("");
-    setLoadingFiles(true);
-    const selection = { libraryID, folder: folder.trim() };
-    const generation = ++loadGenerationRef.current;
-    try {
-      const tree = await fetchFolderTree(selection.libraryID, selection.folder, 1);
-      if (generation !== loadGenerationRef.current) return;
-      const files = (tree.children ?? []).filter((c) => c.kind === "file");
-      setSources(files.map((f: FolderEntryInfo) => ({ path: f.path, name: f.name })));
-      setLoadedFrom(selection);
-      if (files.length === 0) setNotice(t("renameNoFiles"));
-    } catch {
-      if (generation !== loadGenerationRef.current) return;
-      setLoadError(t("renameListFolderFailed"));
-      setSources([]);
-      setLoadedFrom(null);
-    } finally {
-      if (generation === loadGenerationRef.current) setLoadingFiles(false);
-    }
+  const toggleRowSelection = (path: string, checked: boolean) => {
+    setExcludedPaths((prev) => {
+      const next = new Set(prev);
+      if (checked) next.delete(path);
+      else next.add(path);
+      return next;
+    });
   };
 
+  const toggleVisibleSelection = (checked: boolean) => {
+    setExcludedPaths((prev) => {
+      const next = new Set(prev);
+      for (const row of filteredRows) {
+        if (checked) next.delete(row.preview.path);
+        else next.add(row.preview.path);
+      }
+      return next;
+    });
+  };
+
+  const onLoadFiles = () => loadFolder(libraryID, folder);
+
   const onApply = async () => {
-    const renames = changedRenames(previews);
     if (!loadedFrom || !selectionMatches) return;
-    if (renames.length === 0) {
+    if (renamesToApply.length === 0) {
       setError(t("renameNoRenames"));
       return;
     }
@@ -156,7 +270,7 @@ export function RenamePage() {
     setBusy(true);
     const generation = loadGenerationRef.current;
     try {
-      const result = await batchRenameManagedPaths(loadedFrom.libraryID, renames);
+      const result = await batchRenameManagedPaths(loadedFrom.libraryID, renamesToApply);
       setLastBatchID(result.batchID);
       setNotice(t("renameApplied").replace("{count}", String(result.affected)));
       await onReloadAfterChange(loadedFrom, generation);
@@ -198,6 +312,7 @@ export function RenamePage() {
       if (generation !== loadGenerationRef.current) return;
       const files = (tree.children ?? []).filter((c) => c.kind === "file");
       setSources(files.map((f: FolderEntryInfo) => ({ path: f.path, name: f.name })));
+      setExcludedPaths(new Set());
     } catch {
       // a reload failure is non-fatal; keep the prior list
     }
@@ -206,42 +321,48 @@ export function RenamePage() {
   return (
     <div className="space-y-4">
       <ManageSection title={t("renameBatchTitle")}>
-        <div className="manage-fieldrow space-y-3">
-          <div className="grid gap-1">
-            <Label htmlFor="rename-library">{t("library")}</Label>
-            <Select value={libraryID} onValueChange={setLibraryID}>
-              <SelectTrigger id="rename-library" className="w-64">
-                <SelectValue placeholder={t("library")} />
-              </SelectTrigger>
-              <SelectContent>
-                {libraries.map((lib) => (
-                  <SelectItem key={lib.id} value={lib.id}>
-                    {lib.title || lib.id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 items-end gap-3 lg:grid-cols-[220px_1fr_auto]">
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex min-h-5 items-center gap-1.5">
+                <Label htmlFor="rename-library">{t("library")}</Label>
+              </div>
+              <Select value={libraryID} onValueChange={setLibraryID}>
+                <SelectTrigger id="rename-library" className="w-full">
+                  <SelectValue placeholder={t("library")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {libraries.map((lib) => (
+                    <SelectItem key={lib.id} value={lib.id}>
+                      {lib.title || lib.id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <PathPickerField
+              id="rename-folder"
+              label={t("renameFolderLabel")}
+              role="incomingFolder"
+              value={folder}
+              onChange={setFolder}
+              libraryID={libraryID || undefined}
+              placeholder="/path/to/folder"
+              className="min-w-0 space-y-1.5"
+              inputClassName="min-w-0 flex-1"
+            />
+
+            <Button
+              type="button"
+              variant="default"
+              disabled={loadingFiles}
+              onClick={onLoadFiles}
+              className="w-full lg:w-auto"
+            >
+              {loadingFiles ? t("loading") : t("renameLoadFiles")}
+            </Button>
           </div>
-
-          <PathPickerField
-            id="rename-folder"
-            label={t("renameFolderLabel")}
-            role="incomingFolder"
-            value={folder}
-            onChange={setFolder}
-            libraryID={libraryID || undefined}
-            placeholder="/path/to/folder"
-          />
-
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={loadingFiles}
-            onClick={onLoadFiles}
-          >
-            {loadingFiles ? t("loading") : t("renameLoadFiles")}
-          </Button>
           {libsFailed && (
             <ErrorState
               message="convertLibrariesUnavailable"
@@ -252,48 +373,235 @@ export function RenamePage() {
         </div>
       </ManageSection>
 
-      <ManageSection title={t("renamePatternTitle")}>
-        <div className="manage-fieldrow flex flex-wrap items-end gap-3">
-          <Field
-            label={t("renameFindLabel")}
-            tip="manageRenameFindHelp"
-            setting="manage.rename.find"
-            value={pattern.find}
-            onChange={(v) => setField("find", v)}
-          />
-          <Field
-            label={t("renameReplaceLabel")}
-            value={pattern.replace}
-            onChange={(v) => setField("replace", v)}
-          />
-          <Field
-            label={t("renamePrefixLabel")}
-            tip="manageRenamePrefixHelp"
-            setting="manage.rename.prefix"
-            value={pattern.prefix}
-            onChange={(v) => setField("prefix", v)}
-          />
-          <NumField
-            label={t("renameStartAtLabel")}
-            value={pattern.startAt}
-            min={0}
-            onChange={(v) => setField("startAt", v)}
-          />
-          <div className="grid gap-1" data-setting="manage.rename.digits">
-            <span className="bf-label-with-tip">
-              <Label htmlFor="rename-digits">{t("manageRenameDigits")}</Label>
-              <HelpTip label={t("manageRenameDigits")} text="manageRenameDigitsHelp" />
+      <ManageSection
+        title={t("renamePatternTitle")}
+        actions={
+          nonDefault ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setPattern(DEFAULT_PATTERN)}
+            >
+              <RotateCcw className="size-3.5" aria-hidden />
+              {t("renameResetPattern")}
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="space-y-4">
+          <div
+            role="group"
+            aria-label={t("renamePresetsLabel")}
+            className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] pb-3"
+          >
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("renamePresetsLabel")}
             </span>
-            <PresetSelect
-              id="rename-digits"
-              value={pattern.pad}
-              presets={[
-                { value: 0, label: t("none") },
-                ...DIGIT_PRESETS.map((n) => ({ value: n, label: formatDigits(n) })),
-              ]}
-              format={formatDigits}
-              onChange={(v) => setField("pad", v)}
-              className="w-32"
+            {RENAME_PRESETS.map((preset) => {
+              const active = patternsEqual(pattern, preset.pattern);
+              return (
+                <Button
+                  key={preset.id}
+                  type="button"
+                  size="sm"
+                  variant={active ? "secondary" : "outline"}
+                  aria-pressed={active}
+                  onClick={() => setPattern(preset.pattern)}
+                  className="h-7 rounded-full px-2.5 text-xs"
+                >
+                  {t(preset.labelKey)}
+                </Button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_180px]">
+            <div className="min-w-0 space-y-1.5" data-setting="manage.rename.find">
+              <div className="flex min-h-5 items-center gap-1.5">
+                <Label htmlFor={findId}>{t("renameFindLabel")}</Label>
+                <HelpTip label={t("renameFindLabel")} text="manageRenameFindHelp" />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  id={findId}
+                  aria-label={t("renameFindLabel")}
+                  aria-invalid={regexError !== null || undefined}
+                  aria-describedby={regexError !== null ? regexErrorId : undefined}
+                  value={pattern.find}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => setField("find", e.target.value)}
+                  className="min-w-0 flex-1"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pattern.caseSensitive ? "secondary" : "outline"}
+                  aria-pressed={Boolean(pattern.caseSensitive)}
+                  aria-label={t("renameCaseSensitiveToggle")}
+                  title={t("renameCaseSensitiveToggle")}
+                  onClick={() => setField("caseSensitive", !pattern.caseSensitive)}
+                  className={cn(
+                    "h-10 shrink-0 px-2.5 font-mono text-xs",
+                    pattern.caseSensitive && "border-[var(--accent)] text-[var(--accent-fg)]",
+                  )}
+                >
+                  <span aria-hidden="true">{"Aa"}</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pattern.useRegex ? "secondary" : "outline"}
+                  aria-pressed={Boolean(pattern.useRegex)}
+                  aria-label={t("renameRegexToggle")}
+                  title={t("renameRegexToggle")}
+                  onClick={() => setField("useRegex", !pattern.useRegex)}
+                  className={cn(
+                    "h-10 shrink-0 px-2.5 font-mono text-xs",
+                    pattern.useRegex && "border-[var(--accent)] text-[var(--accent-fg)]",
+                  )}
+                >
+                  <span aria-hidden="true">{".*"}</span>
+                </Button>
+              </div>
+              {regexError !== null && (
+                <p id={regexErrorId} role="alert" className="text-xs text-destructive">
+                  {t("renameInvalidRegex", { error: regexError })}
+                </p>
+              )}
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex min-h-5 items-center gap-1.5">
+                <Label htmlFor={replaceId}>{t("renameReplaceLabel")}</Label>
+              </div>
+              <Input
+                id={replaceId}
+                aria-label={t("renameReplaceLabel")}
+                value={pattern.replace}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => setField("replace", e.target.value)}
+              />
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex min-h-5 items-center gap-1.5">
+                <Label htmlFor={caseId}>{t("renameCaseLabel")}</Label>
+              </div>
+              <Select
+                value={pattern.caseTransform ?? "keep"}
+                onValueChange={(v) => setField("caseTransform", v as CaseTransform)}
+              >
+                <SelectTrigger id={caseId} aria-label={t("renameCaseLabel")} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="keep">{t("renameCaseKeep")}</SelectItem>
+                  <SelectItem value="title">{t("renameCaseTitle")}</SelectItem>
+                  <SelectItem value="lower">{t("renameCaseLower")}</SelectItem>
+                  <SelectItem value="upper">{t("renameCaseUpper")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_110px_160px]">
+            <div className="min-w-0 space-y-1.5" data-setting="manage.rename.prefix">
+              <div className="flex min-h-5 items-center gap-1.5">
+                <Label htmlFor={prefixId}>{t("renamePrefixLabel")}</Label>
+                <HelpTip label={t("renamePrefixLabel")} text="manageRenamePrefixHelp" />
+              </div>
+              <Input
+                id={prefixId}
+                aria-label={t("renamePrefixLabel")}
+                value={pattern.prefix}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => setField("prefix", e.target.value)}
+              />
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex min-h-5 items-center gap-1.5">
+                <Label htmlFor={suffixId}>{t("renameSuffixLabel")}</Label>
+              </div>
+              <Input
+                id={suffixId}
+                aria-label={t("renameSuffixLabel")}
+                value={pattern.suffix ?? ""}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => setField("suffix", e.target.value)}
+              />
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex min-h-5 items-center gap-1.5">
+                <Label htmlFor={startAtId}>{t("renameStartAtLabel")}</Label>
+              </div>
+              <Input
+                id={startAtId}
+                type="number"
+                aria-label={t("renameStartAtLabel")}
+                min={0}
+                step={1}
+                value={pattern.startAt}
+                onChange={(e) => {
+                  const parsed = Number.parseInt(e.target.value, 10);
+                  setField("startAt", Number.isFinite(parsed) ? Math.max(0, parsed) : 0);
+                }}
+              />
+            </div>
+
+            <div className="min-w-0 space-y-1.5" data-setting="manage.rename.digits">
+              <div className="flex min-h-5 items-center gap-1.5">
+                <Label htmlFor="rename-digits">{t("manageRenameDigits")}</Label>
+                <HelpTip label={t("manageRenameDigits")} text="manageRenameDigitsHelp" />
+              </div>
+              <PresetSelect
+                id="rename-digits"
+                aria-label={t("manageRenameDigits")}
+                value={pattern.pad}
+                presets={[
+                  { value: 0, label: t("none") },
+                  ...DIGIT_PRESETS.map((n) => ({ value: n, label: formatDigits(n) })),
+                ]}
+                format={formatDigits}
+                onChange={(v) => setField("pad", v)}
+                className="w-full min-w-0"
+              />
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label={t("renameCleanupLabel")}
+            className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3"
+          >
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("renameCleanupLabel")}
+            </span>
+            <CleanupChip
+              label={t("renameToggleDotsToSpaces")}
+              active={Boolean(pattern.dotsToSpaces)}
+              onToggle={() => setField("dotsToSpaces", !pattern.dotsToSpaces)}
+            />
+            <CleanupChip
+              label={t("renameToggleUnderscoresToSpaces")}
+              active={Boolean(pattern.underscoresToSpaces)}
+              onToggle={() => setField("underscoresToSpaces", !pattern.underscoresToSpaces)}
+            />
+            <CleanupChip
+              label={t("renameToggleCollapseSpaces")}
+              active={Boolean(pattern.collapseSpaces)}
+              onToggle={() => setField("collapseSpaces", !pattern.collapseSpaces)}
+            />
+            <CleanupChip
+              label={t("renameToggleStripBrackets")}
+              active={Boolean(pattern.stripBrackets)}
+              onToggle={() => setField("stripBrackets", !pattern.stripBrackets)}
             />
           </div>
         </div>
@@ -302,29 +610,35 @@ export function RenamePage() {
       <ManageSection
         title={t("renamePreviewTitle")}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <AlertDialog>
               <AlertDialogTrigger asChild>
                 <Button
                   type="button"
                   size="sm"
-                  disabled={busy || changeCount === 0 || !selectionMatches || hasCollisions}
+                  disabled={
+                    busy ||
+                    applyCount === 0 ||
+                    !selectionMatches ||
+                    hasCollisions ||
+                    regexError !== null
+                  }
                 >
-                  {t("renameApply").replace("{count}", String(changeCount))}
+                  {t("renameApply").replace("{count}", String(applyCount))}
                 </Button>
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
                   <AlertDialogTitle>{t("renameBatchTitle")}</AlertDialogTitle>
                   <AlertDialogDescription>
-                    {t("renameApply").replace("{count}", String(changeCount))}
+                    {t("renameApply").replace("{count}", String(applyCount))}
                     {loadedFrom ? ` — ${loadedFrom.folder}` : ""}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
                   <AlertDialogAction onClick={onApply}>
-                    {t("renameApply").replace("{count}", String(changeCount))}
+                    {t("renameApply").replace("{count}", String(applyCount))}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
@@ -342,47 +656,193 @@ export function RenamePage() {
         }
       >
         {loadedFrom && !selectionMatches && (
-          <p role="status" className="mb-2 text-xs text-[var(--state-warning)]">
+          <p role="status" className="mb-3 text-xs text-[var(--state-warning)]">
             {t("manageRenameStaleFolder", { folder: loadedFrom.folder })}
           </p>
         )}
         {hasCollisions && (
-          <InlineAlert tone="danger" className="mb-2">
+          <InlineAlert tone="danger" className="mb-3">
             {t("manageRenameCollisionNotice")}
           </InlineAlert>
         )}
         {notice && (
-          <p role="status" className="mb-2 text-sm text-muted-foreground">
+          <p role="status" className="mb-3 text-sm text-muted-foreground">
             {notice}
           </p>
         )}
+
+        {sources.length > 0 && (
+          <div className="mb-3 space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="tabular-nums">
+                {t("renameKpiTotal", { count: sources.length })}
+              </Badge>
+              <Badge variant="secondary" className="tabular-nums">
+                {t("renameKpiChanged", { count: changedCount })}
+              </Badge>
+              <Badge variant="outline" className="tabular-nums">
+                {t("renameKpiSelected", { count: selectedCount })}
+              </Badge>
+              <Badge
+                variant={collisionCount > 0 ? "destructive" : "outline"}
+                className="tabular-nums"
+              >
+                {t("renameKpiCollisions", { count: collisionCount })}
+              </Badge>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={previewFilter === "all" ? "secondary" : "outline"}
+                  aria-pressed={previewFilter === "all"}
+                  onClick={() => setPreviewFilter("all")}
+                  className="h-8 rounded-full px-3 text-xs"
+                >
+                  {t("renameFilterAll", { count: previews.length })}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={previewFilter === "changed" ? "secondary" : "outline"}
+                  aria-pressed={previewFilter === "changed"}
+                  onClick={() => setPreviewFilter("changed")}
+                  className="h-8 rounded-full px-3 text-xs"
+                >
+                  {t("renameFilterChanged", { count: changedCount })}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={previewFilter === "collisions" ? "secondary" : "outline"}
+                  aria-pressed={previewFilter === "collisions"}
+                  onClick={() => setPreviewFilter("collisions")}
+                  className="h-8 rounded-full px-3 text-xs"
+                >
+                  {t("renameFilterCollisions", { count: collisionCount })}
+                </Button>
+              </div>
+
+              <div className="flex w-full items-center gap-1.5 sm:w-64">
+                <Input
+                  id={searchFilterId}
+                  type="search"
+                  aria-label={t("renameFilterFilesLabel")}
+                  placeholder={t("renameFilterFilesPlaceholder")}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="h-8 min-w-0 flex-1 text-xs"
+                />
+                {searchQuery !== "" && (
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={t("renameClearFilter")}
+                    onClick={() => setSearchQuery("")}
+                  >
+                    <X className="size-3.5" aria-hidden />
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {loadingFiles ? (
-          <ManageTable>
+          <ManageTable aria-label={t("renamePreviewTableLabel")}>
             <TableBody>
-              <TableSkeletonRows columns={3} />
+              <TableSkeletonRows columns={4} />
             </TableBody>
           </ManageTable>
         ) : sources.length === 0 ? (
           <EmptyLine message={t("renameLoadFolderNotice")} />
+        ) : filteredRows.length === 0 ? (
+          <EmptyLine message={t("renameNoFilterMatches")} />
         ) : (
-          <ManageTable>
+          <ManageTable aria-label={t("renamePreviewTableLabel")}>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-10">
+                  <Checkbox
+                    checked={headerChecked}
+                    aria-label={t("renameSelectAllLabel")}
+                    onCheckedChange={(checked) => toggleVisibleSelection(checked === true)}
+                  />
+                </TableHead>
                 <TableHead>{t("renameColCurrent")}</TableHead>
                 <TableHead>{t("renameColNew")}</TableHead>
                 <TableHead className="text-right">{t("consoleOverviewStatus")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {previews.map((p) => {
-                const collision = collidingNames.has(p.newName);
+              {filteredRows.map(({ preview: p, selected, collision }) => {
+                const diff = diffFilename(p.oldName, p.newName);
                 return (
-                  <TableRow key={p.path}>
-                    <TableCell className="manage-cell-primary break-all">{p.oldName}</TableCell>
-                    <TableCell className="break-all">{p.newName}</TableCell>
+                  <TableRow
+                    key={p.path}
+                    data-state={selected && p.changed ? "selected" : undefined}
+                  >
+                    <TableCell>
+                      <Checkbox
+                        checked={selected}
+                        aria-label={t("renameSelectFileLabel", { name: p.oldName })}
+                        onCheckedChange={(checked) => toggleRowSelection(p.path, checked === true)}
+                      />
+                    </TableCell>
+                    <TableCell className="whitespace-normal break-all">
+                      {p.changed ? (
+                        <>
+                          <span className="sr-only">{p.oldName}</span>
+                          <span
+                            aria-hidden="true"
+                            className="font-mono text-xs text-[var(--text-secondary)] break-all"
+                          >
+                            <DiffFilenameText filename={p.oldName} diff={diff} variant="old" />
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="sr-only">{p.oldName}</span>
+                          <span
+                            aria-hidden="true"
+                            className="manage-cell-primary font-mono text-xs break-all"
+                          >
+                            <PlainFilenameText filename={p.oldName} />
+                          </span>
+                        </>
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-normal break-all">
+                      {p.changed && selected ? (
+                        <>
+                          <span className="sr-only">{p.newName}</span>
+                          <span
+                            aria-hidden="true"
+                            className="font-mono text-xs text-[var(--text-primary)] break-all"
+                          >
+                            <DiffFilenameText filename={p.newName} diff={diff} variant="new" />
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="sr-only">{selected ? p.newName : p.oldName}</span>
+                          <span
+                            aria-hidden="true"
+                            className="font-mono text-xs text-muted-foreground break-all"
+                          >
+                            <PlainFilenameText filename={selected ? p.newName : p.oldName} />
+                          </span>
+                        </>
+                      )}
+                    </TableCell>
                     <TableCell className="text-right">
                       {collision ? (
                         <StatusBadge state="red">{t("manageRenameCollision")}</StatusBadge>
+                      ) : !selected ? (
+                        <StatusBadge state="neutral">{t("renameStatusExcluded")}</StatusBadge>
                       ) : p.changed ? (
                         <StatusBadge state="cyan">{t("renameStatusChanged")}</StatusBadge>
                       ) : (
@@ -401,82 +861,103 @@ export function RenamePage() {
   );
 }
 
+function splitDisplayExt(name: string): [string, string] {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return [name, ""];
+  return [name.slice(0, dot), name.slice(dot)];
+}
+
+function PlainFilenameText({ filename }: { filename: string }) {
+  const [stem, ext] = splitDisplayExt(filename);
+  if (!ext) return <>{filename}</>;
+  return (
+    <>
+      {stem}
+      <span className="text-muted-foreground">{ext}</span>
+    </>
+  );
+}
+
+function DiffFilenameText({
+  filename,
+  diff,
+  variant,
+}: {
+  filename: string;
+  diff: ReturnType<typeof diffFilename>;
+  variant: "old" | "new";
+}) {
+  const [, ext] = splitDisplayExt(filename);
+  const hasTrailingExt = ext !== "" && diff.suffix.endsWith(ext);
+  const stemSuffix = hasTrailingExt
+    ? diff.suffix.slice(0, diff.suffix.length - ext.length)
+    : diff.suffix;
+  const highlight = variant === "old" ? diff.removed : diff.added;
+
+  return (
+    <>
+      {diff.prefix}
+      {highlight &&
+        (variant === "old" ? (
+          <del className="rounded-xs bg-[var(--state-danger)]/15 px-0.5 text-[var(--state-danger)] line-through">
+            {highlight}
+          </del>
+        ) : (
+          <ins className="rounded-xs bg-[var(--state-direct)]/15 px-0.5 font-semibold text-[var(--state-direct)] no-underline">
+            {highlight}
+          </ins>
+        ))}
+      {stemSuffix}
+      {hasTrailingExt && <span className="text-muted-foreground">{ext}</span>}
+    </>
+  );
+}
+
+function CleanupChip({
+  label,
+  active,
+  onToggle,
+}: {
+  label: string;
+  active: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant={active ? "secondary" : "outline"}
+      aria-pressed={active}
+      onClick={onToggle}
+      className={cn(
+        "h-7 rounded-full px-2.5 text-xs",
+        active && "border-[var(--accent)] text-[var(--accent-fg)]",
+      )}
+    >
+      {label}
+    </Button>
+  );
+}
+
+function patternsEqual(a: RenamePattern, b: RenamePattern): boolean {
+  return (
+    a.find === b.find &&
+    a.replace === b.replace &&
+    a.prefix === b.prefix &&
+    (a.suffix ?? "") === (b.suffix ?? "") &&
+    a.startAt === b.startAt &&
+    a.pad === b.pad &&
+    Boolean(a.useRegex) === Boolean(b.useRegex) &&
+    Boolean(a.caseSensitive) === Boolean(b.caseSensitive) &&
+    (a.caseTransform ?? "keep") === (b.caseTransform ?? "keep") &&
+    Boolean(a.dotsToSpaces) === Boolean(b.dotsToSpaces) &&
+    Boolean(a.underscoresToSpaces) === Boolean(b.underscoresToSpaces) &&
+    Boolean(a.collapseSpaces) === Boolean(b.collapseSpaces) &&
+    Boolean(a.stripBrackets) === Boolean(b.stripBrackets)
+  );
+}
+
 // How a digit count reads in the dropdown: the number 1 padded to that width.
 function formatDigits(digits: number): string {
   return "1".padStart(Math.max(digits, 1), "0");
-}
-
-function Field({
-  label,
-  tip,
-  setting,
-  value,
-  onChange,
-}: {
-  label: string;
-  tip?: StringKey;
-  setting?: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="grid gap-1" data-setting={setting}>
-      {tip ? (
-        <span className="bf-label-with-tip">
-          <Label htmlFor={id}>{label}</Label>
-          <HelpTip label={label} text={tip} />
-        </span>
-      ) : (
-        <Label htmlFor={id}>{label}</Label>
-      )}
-      <Input
-        id={id}
-        aria-label={label}
-        value={value}
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-44"
-      />
-    </div>
-  );
-}
-
-function NumField({
-  label,
-  value,
-  min,
-  max,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max?: number;
-  onChange: (value: number) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="grid gap-1">
-      <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        type="number"
-        aria-label={label}
-        min={min}
-        max={max}
-        step={1}
-        value={value}
-        onChange={(e) => {
-          const parsed = Number.parseInt(e.target.value, 10);
-          const clamped = Number.isFinite(parsed)
-            ? Math.max(min, max !== undefined ? Math.min(max, parsed) : parsed)
-            : min;
-          onChange(clamped);
-        }}
-        className="w-20"
-      />
-    </div>
-  );
 }

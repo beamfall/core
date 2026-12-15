@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { expect, within } from "storybook/test";
 import { ManageSection, ManageTable } from "@/components/beamfall/workbench";
 import { TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type {
@@ -25,6 +26,7 @@ import { BulkOpsPage } from "./pages/BulkOpsPage";
 import { FeedSettingsSection } from "./pages/FeedSettingsSection";
 import { FeedSubscriptionRow } from "./pages/FeedSubscriptionRow";
 import { LibrariesPage } from "./pages/LibrariesPage";
+import { RenamePage } from "./pages/RenamePage";
 import { RestrictionsPage } from "./pages/RestrictionsPage";
 import { SeedFolderSection } from "./pages/SeedFolderSection";
 import { SourceHealthNote } from "./pages/SourceHealthNote";
@@ -692,4 +694,18 @@ export const RestrictionsStates: Story = {
       </MockManageBackend>
     </div>
   ),
+};
+
+export const BatchRenameWorkbench: Story = {
+  render: () => (
+    <div className="manage-area mx-auto max-w-5xl space-y-6">
+      <RenamePage initialFolder="/media/cinema" autoLoad />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findAllByText("the.meridian.protocol.2026.1080p.bluray.[x265].mkv"),
+    ).not.toHaveLength(0);
+  },
 };

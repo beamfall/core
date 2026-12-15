@@ -5,6 +5,7 @@ import type {
   ConsoleConfigInfo,
   DeviceInfo,
   EntityInfo,
+  FolderEntryInfo,
   GenericMediaInfo,
   HostMetricsInfo,
   ItemStateInfo,
@@ -105,7 +106,68 @@ export interface StoryMockStore {
   musicQueue: SourceItem[];
   pluginSurfaces: PluginSurfaceDescriptor[];
   pluginSurfaceData: Record<string, PluginSurfaceQueryResponse>;
+  folderTreeFiles: FolderEntryInfo[];
+  renameBatches: Record<string, { path: string; name: string }[]>;
 }
+
+const STORY_RENAME_FILES: FolderEntryInfo[] = [
+  {
+    name: "the.meridian.protocol.2026.1080p.bluray.[x265].mkv",
+    path: "/media/cinema/the.meridian.protocol.2026.1080p.bluray.[x265].mkv",
+    kind: "file",
+    size: 4_820_000_000,
+    modifiedAt: "2026-12-10T18:00:00Z",
+  },
+  {
+    name: "northern_array_s02e01_web-dl.mkv",
+    path: "/media/cinema/northern_array_s02e01_web-dl.mkv",
+    kind: "file",
+    size: 1_940_000_000,
+    modifiedAt: "2026-12-11T14:20:00Z",
+  },
+  {
+    name: "northern_array_s02e02_web-dl.[hdr10].mkv",
+    path: "/media/cinema/northern_array_s02e02_web-dl.[hdr10].mkv",
+    kind: "file",
+    size: 2_150_000_000,
+    modifiedAt: "2026-12-11T14:25:00Z",
+  },
+  {
+    name: "solstice.drift.2026.2160p.remux.[atmos].mkv",
+    path: "/media/cinema/solstice.drift.2026.2160p.remux.[atmos].mkv",
+    kind: "file",
+    size: 14_200_000_000,
+    modifiedAt: "2026-12-12T09:10:00Z",
+  },
+  {
+    name: "01_tape_loops_for_late_trains_[flac].flac",
+    path: "/media/cinema/01_tape_loops_for_late_trains_[flac].flac",
+    kind: "file",
+    size: 42_500_000,
+    modifiedAt: "2026-12-12T16:45:00Z",
+  },
+  {
+    name: "02.coastal.relay.master.[24bit].flac",
+    path: "/media/cinema/02.coastal.relay.master.[24bit].flac",
+    kind: "file",
+    size: 58_100_000,
+    modifiedAt: "2026-12-12T16:46:00Z",
+  },
+  {
+    name: "arctic_relay_raw_transfer_1080p.mp4",
+    path: "/media/cinema/arctic_relay_raw_transfer_1080p.mp4",
+    kind: "file",
+    size: 3_110_000_000,
+    modifiedAt: "2026-12-13T11:30:00Z",
+  },
+  {
+    name: "meridian.protocol.behind.the.scenes.[extras].mkv",
+    path: "/media/cinema/meridian.protocol.behind.the.scenes.[extras].mkv",
+    kind: "file",
+    size: 1_180_000_000,
+    modifiedAt: "2026-12-14T08:05:00Z",
+  },
+];
 
 export interface StoryMockHandlerContext {
   state: StoryDataState;
@@ -218,6 +280,8 @@ export function createStoryMockStore(state: StoryDataState): StoryMockStore {
     musicQueue: empty ? [] : clone(STORY_TRACKS.slice(0, 4)),
     pluginSurfaces,
     pluginSurfaceData,
+    folderTreeFiles: empty ? [] : clone(STORY_RENAME_FILES),
+    renameBatches: {},
   };
 }
 
@@ -1101,7 +1165,7 @@ function resolveGraphQL(
       return {
         pathPicker: {
           runtime: "linux",
-          roles: ["libraryRoot", "downloadDestination"],
+          roles: ["libraryRoot", "downloadDestination", "incomingFolder"],
           role,
           purposeKey: null,
           previewTimeoutMs: 2000,
@@ -1128,7 +1192,7 @@ function resolveGraphQL(
     return {
       pathPicker: {
         runtime: "linux",
-        roles: ["libraryRoot", "downloadDestination"],
+        roles: ["libraryRoot", "downloadDestination", "incomingFolder"],
         role,
         purposeKey: null,
         previewTimeoutMs: 2000,
@@ -1247,8 +1311,62 @@ function resolveGraphQL(
   if (matchesOp(op, query, "ReorderParts")) {
     return { reorderParts: { batchID: "batch-reorder-1", kind: "parts", affected: 2 } };
   }
+  if (matchesOp(op, query, "FolderTree")) {
+    const root =
+      typeof variables.root === "string" && variables.root ? variables.root : "/media/cinema";
+    const name = root.split("/").filter(Boolean).pop() ?? "cinema";
+    return {
+      folderTree: {
+        name,
+        path: root,
+        kind: "folder",
+        size: 0,
+        modifiedAt: "2026-12-15T12:00:00Z",
+        children: store.folderTreeFiles,
+      },
+    };
+  }
+  if (matchesOp(op, query, "BatchRenameManagedPaths")) {
+    const renames = Array.isArray(variables.renames)
+      ? (variables.renames as { path: string; name: string }[])
+      : [];
+    const batchID = `batch-rename-${Object.keys(store.renameBatches).length + 1}`;
+    const undoEntries: { path: string; name: string }[] = [];
+    for (const entry of renames) {
+      const target = store.folderTreeFiles.find((f) => f.path === entry.path);
+      if (!target) continue;
+      const dir = target.path.slice(0, target.path.lastIndexOf("/") + 1);
+      const nextPath = `${dir}${entry.name}`;
+      undoEntries.push({ path: nextPath, name: target.name });
+      target.name = entry.name;
+      target.path = nextPath;
+    }
+    store.renameBatches[batchID] = undoEntries;
+    return {
+      batchRenameManagedPaths: {
+        batchID,
+        kind: "rename",
+        affected: undoEntries.length,
+      },
+    };
+  }
   if (matchesOp(op, query, "UndoBatch")) {
-    return { undoBatch: true };
+    const batchID = String(variables.batchID ?? "");
+    const entries = store.renameBatches[batchID];
+    if (entries) {
+      let affected = 0;
+      for (const entry of entries) {
+        const target = store.folderTreeFiles.find((f) => f.path === entry.path);
+        if (!target) continue;
+        const dir = target.path.slice(0, target.path.lastIndexOf("/") + 1);
+        target.name = entry.name;
+        target.path = `${dir}${entry.name}`;
+        affected += 1;
+      }
+      delete store.renameBatches[batchID];
+      return { undoBatch: { batchID, kind: "rename", affected } };
+    }
+    return { undoBatch: { batchID, kind: "rename", affected: 0 } };
   }
   if (matchesOp(op, query, "DeleteLibrary")) {
     const id = String(variables.libraryID ?? variables.id ?? "");
