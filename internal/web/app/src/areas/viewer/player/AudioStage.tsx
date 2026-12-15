@@ -6,6 +6,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -426,22 +427,36 @@ function QueueProgressBar({
 
   const interactive = Boolean(items && onPick && items.length === total);
   const [available, setAvailable] = useState<number | null>(null);
+  const restoreFocus = useRef(false);
   // Both interactive views fill the same flex slot. Measuring that slot keeps
   // opening the drawer from squeezing individual controls below 24 CSS px.
   useEffect(() => {
     const bar = barRef.current;
     if (!interactive || !bar || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry?.contentRect.width) setAvailable(entry.contentRect.width);
+      if (!entry?.contentRect.width) return;
+      const willSegment = total <= MAX_QUEUE_SEGMENTS && total * 24 <= entry.contentRect.width;
+      restoreFocus.current =
+        willSegment !== (bar.getAttribute("role") === "group") &&
+        bar.contains(document.activeElement);
+      setAvailable(entry.contentRect.width);
     });
     observer.observe(bar);
     return () => observer.disconnect();
-  }, [interactive]);
+  }, [interactive, total]);
 
-  if (
-    total <= MAX_QUEUE_SEGMENTS &&
-    (!interactive || available === null || total * 24 <= available)
-  ) {
+  const segmented =
+    total <= MAX_QUEUE_SEGMENTS && (!interactive || available === null || total * 24 <= available);
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!restoreFocus.current || !bar) return;
+    restoreFocus.current = false;
+    if (document.activeElement !== document.body && document.activeElement !== bar) return;
+    const target = segmented ? bar.querySelector<HTMLButtonElement>("button:enabled") : bar;
+    target?.focus({ preventScroll: true });
+  }, [segmented]);
+
+  if (segmented) {
     const dense = total > DENSE_QUEUE_SEGMENTS_AFTER ? "true" : undefined;
     if (interactive && items && onPick) {
       return (
