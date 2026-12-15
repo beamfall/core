@@ -777,6 +777,37 @@ func TestGeneratePreviewClipHonorsLibraryToggle(t *testing.T) {
 	}
 }
 
+func TestGeneratePreviewClipSkipsWhenPluginDisallows(t *testing.T) {
+	gen := &fakeGen{}
+	svc, st, fingerprint := newTestService(t, gen)
+	// Legacy DB column stays true, but bound plugin disallows preview clips.
+	if err := st.SetLibraryPreviewClips(context.Background(), "library-local", true); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetPreviewClipsAllowed(func(_ context.Context, libraryID store.LibraryID) bool {
+		return libraryID != "library-local"
+	})
+
+	if err := svc.GeneratePreviewClip(context.Background(), "media-alpha"); err != nil {
+		t.Fatalf("GeneratePreviewClip returned error: %v", err)
+	}
+	if gen.clipCalls != 0 {
+		t.Fatalf("clipCalls = %d, want 0 when plugin disallows preview clips", gen.clipCalls)
+	}
+	if _, ok := svc.PreviewClipAsset(fingerprint); ok {
+		t.Fatal("preview clip generated despite plugin disallowing preview clips")
+	}
+
+	// Allowing via plugin enables generation when the DB toggle is on.
+	svc.SetPreviewClipsAllowed(func(context.Context, store.LibraryID) bool { return true })
+	if err := svc.GeneratePreviewClip(context.Background(), "media-alpha"); err != nil {
+		t.Fatalf("GeneratePreviewClip returned error: %v", err)
+	}
+	if gen.clipCalls != 1 {
+		t.Fatalf("clipCalls = %d, want 1 when plugin allows preview clips", gen.clipCalls)
+	}
+}
+
 func TestGenerateMarkerThumbsKeyedByTimestamp(t *testing.T) {
 	gen := &fakeGen{}
 	svc, st, fingerprint := newTestService(t, gen)

@@ -16,6 +16,7 @@ import {
 } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
 import { setManifestRefresher } from "@/lib/manifestRefresh";
+import { type SessionState, useSession } from "@/lib/session";
 import { LibrariesPage } from "./LibrariesPage";
 
 class ResizeObserverStub {
@@ -386,5 +387,78 @@ describe("LibrariesPage CORE-0060 recovery", () => {
       expect(screen.queryByText("Libraries are unavailable.")).not.toBeInTheDocument(),
     );
     expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("LibrariesPage preview clips visibility", () => {
+  it("hides Preview clips header switch when manifest supportsPreviewClips is false", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-films",
+        title: "Films",
+        pluginID: "filmtv",
+        roots: ["/media/films"],
+        previewClips: true,
+        restricted: false,
+      },
+      {
+        id: "lib-music",
+        title: "Music",
+        pluginID: "music",
+        roots: ["/media/music"],
+        previewClips: false,
+        restricted: false,
+      },
+    ]);
+    vi.mocked(fetchPlugins).mockResolvedValue([]);
+    vi.mocked(fetchFolderTree).mockResolvedValue({
+      name: "roots",
+      path: "",
+      kind: "folder",
+      size: 0,
+      modifiedAt: "",
+      children: [],
+    });
+    vi.mocked(useSession).mockReturnValue({
+      revealed: false,
+      manifest: {
+        profileID: "profile-default",
+        revealed: false,
+        generatedAt: "2026-12-15T00:00:00Z",
+        libraries: [
+          {
+            id: "lib-films",
+            title: "Films",
+            pluginID: "filmtv",
+            previewClips: true,
+            supportsPreviewClips: true,
+          },
+          {
+            id: "lib-music",
+            title: "Music",
+            pluginID: "music",
+            previewClips: false,
+            supportsPreviewClips: false,
+          },
+        ],
+        navigation: [],
+        layouts: [],
+        theme: {} as NonNullable<SessionState["manifest"]>["theme"],
+      },
+    } as unknown as SessionState);
+
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const filmsCard = (await screen.findByRole("heading", { name: "Films" })).closest("article")!;
+    const musicCard = (await screen.findByRole("heading", { name: "Music" })).closest("article")!;
+    expect(within(filmsCard).getByRole("switch", { name: "Preview clips" })).toBeInTheDocument();
+    expect(within(musicCard).queryByRole("switch", { name: "Preview clips" })).toBeNull();
+    vi.mocked(useSession).mockReturnValue({ revealed: false } as SessionState);
   });
 });

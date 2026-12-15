@@ -51,6 +51,8 @@ export interface LibrarySummary {
   title: string;
   pluginID: string | null;
   previewClips: boolean;
+  /** Whether the bound plugin declares support for Preview clips; omitted when unbound. */
+  supportsPreviewClips?: boolean;
   /** "#RRGGBB" plugin Library accent; omitted when none. */
   accent?: string;
   /** Library icon name from the fixed vocabulary (see lib/libraryIcons). */

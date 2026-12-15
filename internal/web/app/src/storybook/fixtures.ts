@@ -1124,6 +1124,7 @@ export const STORY_MANIFEST: NavigationManifest = {
     title: lib.title,
     pluginID: lib.pluginID,
     previewClips: lib.previewClips,
+    ...(lib.pluginID ? { supportsPreviewClips: lib.mediaClasses?.includes("video") ?? false } : {}),
     icon: lib.icon,
   })),
   navigation: [

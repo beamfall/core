@@ -1283,3 +1283,114 @@ func TestLibrarySummaryCalendarDeclaration(t *testing.T) {
 		t.Fatalf("disabled calendar library serialized calendar key: %s", wireOff)
 	}
 }
+
+func TestLibrarySummarySupportsPreviewClipsAndClamp(t *testing.T) {
+	st := storetest.Open(t)
+	registry, err := plugintest.Registry([]plugin.Bundle{
+		{
+			ID:                   "filmtv",
+			DisplayName:          plugin.L("Film & TV"),
+			MediaLabel:           plugin.L("Video"),
+			MediaClasses:         []string{"video"},
+			SupportsPreviewClips: true,
+			Layouts:              []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+		},
+		{
+			ID:                   "archive",
+			DisplayName:          plugin.L("Archive"),
+			MediaLabel:           plugin.L("Video"),
+			MediaClasses:         []string{"video", "image"},
+			SupportsPreviewClips: true,
+			Layouts:              []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+		},
+		{
+			ID:           "karaoke",
+			DisplayName:  plugin.L("Karaoke"),
+			MediaLabel:   plugin.L("Song"),
+			MediaClasses: []string{"video"},
+			Layouts:      []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+		},
+		{
+			ID:           "audiobook",
+			DisplayName:  plugin.L("Audiobooks"),
+			MediaLabel:   plugin.L("Book"),
+			MediaClasses: []string{"audio"},
+			Layouts:      []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+		},
+		{
+			ID:           "music",
+			DisplayName:  plugin.L("Music"),
+			MediaLabel:   plugin.L("Track"),
+			MediaClasses: []string{"audio"},
+			Layouts:      []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, entry := range []struct {
+		title  string
+		plugin string
+	}{
+		{"Films", "filmtv"},
+		{"Archive", "archive"},
+		{"Karaoke", "karaoke"},
+		{"Audiobooks", "audiobook"},
+		{"Music", "music"},
+		{"Unbound", ""},
+	} {
+		lib, err := st.CreateLibrary(ctx, entry.title, false, entry.plugin, "profile-default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetLibraryPreviewClips(ctx, lib.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := NewService(st, func() time.Time { return time.Unix(0, 0).UTC() }, registry)
+	scope, err := auth.NewService(st).Scope(ctx, "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := service.Document(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle := map[string]LibrarySummary{}
+	for _, lib := range doc.Libraries {
+		byTitle[lib.Title] = lib
+	}
+	for _, title := range []string{"Films", "Archive"} {
+		lib := byTitle[title]
+		if lib.SupportsPreviewClips == nil || !*lib.SupportsPreviewClips {
+			t.Fatalf("%s SupportsPreviewClips = %v, want true", title, lib.SupportsPreviewClips)
+		}
+		if !lib.PreviewClips {
+			t.Fatalf("%s PreviewClips = false, want true", title)
+		}
+	}
+	for _, title := range []string{"Karaoke", "Audiobooks", "Music"} {
+		lib := byTitle[title]
+		if lib.SupportsPreviewClips == nil || *lib.SupportsPreviewClips {
+			t.Fatalf("%s SupportsPreviewClips = %v, want false", title, lib.SupportsPreviewClips)
+		}
+		if lib.PreviewClips {
+			t.Fatalf("%s PreviewClips = true, want clamped false", title)
+		}
+	}
+	unbound := byTitle["Unbound"]
+	if unbound.SupportsPreviewClips != nil {
+		t.Fatalf("Unbound SupportsPreviewClips = %v, want nil", unbound.SupportsPreviewClips)
+	}
+	if !unbound.PreviewClips {
+		t.Fatalf("Unbound PreviewClips = false, want fallback true")
+	}
+	wireUnbound, err := json.Marshal(unbound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wireUnbound), `"supportsPreviewClips"`) {
+		t.Fatalf("unbound library serialized supportsPreviewClips key: %s", wireUnbound)
+	}
+}

@@ -706,6 +706,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// A completed scan re-arms the artwork sweep so new imports get posters
 	// without a restart; the sweep job dedupes while one is already queued.
 	assetService := genassets.NewService(st, ffmpegRunner, cfg.DataDir)
+	assetService.SetPreviewClipsAllowed(func(ctx context.Context, libraryID store.LibraryID) bool {
+		pid, err := st.LibraryPluginID(ctx, libraryID)
+		if err != nil || pid == "" {
+			return true
+		}
+		bundle, ok := plugins.Bundle(plugin.ID(pid))
+		if !ok {
+			return true
+		}
+		return bundle.SupportsPreviewClips
+	})
 	if analyzer := activeImageAnalyzer(executablePlugins, hooks.ImageAnalyzers, cfg, logger); analyzer != nil {
 		assetService.SetImageAnalyzer(analyzer)
 	}

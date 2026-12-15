@@ -64,6 +64,7 @@ import type {
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
+import { useSession } from "@/lib/session";
 import { SourceHealthNote } from "./SourceHealthNote";
 
 const NONE = "__none__";
@@ -86,6 +87,7 @@ function formatNodeSize(bytes: number): string {
 export function LibrariesPage({ renameEnabled }: { renameEnabled: boolean }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
+  const { manifest } = useSession();
   const [libraries, setLibraries] = useState<LibraryInfo[]>([]);
   const [plugins, setPlugins] = useState<PluginSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -170,6 +172,10 @@ export function LibrariesPage({ renameEnabled }: { renameEnabled: boolean }) {
                   <LibraryRow
                     key={lib.id}
                     library={lib}
+                    supportsPreviewClips={
+                      manifest?.libraries?.find((item) => item.id === lib.id)
+                        ?.supportsPreviewClips !== false
+                    }
                     renameEnabled={renameEnabled}
                     onTogglePreview={onTogglePreview}
                     onRootsSaved={onRootsSaved}
@@ -224,12 +230,14 @@ export function LibrariesPage({ renameEnabled }: { renameEnabled: boolean }) {
 
 function LibraryRow({
   library,
+  supportsPreviewClips,
   renameEnabled,
   onTogglePreview,
   onRootsSaved,
   onDeleted,
 }: {
   library: LibraryInfo;
+  supportsPreviewClips: boolean;
   renameEnabled: boolean;
   onTogglePreview: (lib: LibraryInfo, enabled: boolean) => Promise<void>;
   onRootsSaved: (libraryID: string, roots: string[]) => void;
@@ -489,17 +497,19 @@ function LibraryRow({
             {t("libraryFolderCount", { count: savedRoots.length })}
           </p>
         </div>
-        <span className="bf-label-with-tip" data-setting="manage.libraries.previewClips">
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Switch
-              aria-label={t("previewClips")}
-              checked={library.previewClips !== false}
-              onCheckedChange={(checked) => onTogglePreview(library, checked)}
-            />
-            {t("previewClips")}
-          </label>
-          <HelpTip label={t("previewClips")} text="manageLibPreviewClipsHelp" />
-        </span>
+        {supportsPreviewClips && (
+          <span className="bf-label-with-tip" data-setting="manage.libraries.previewClips">
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Switch
+                aria-label={t("previewClips")}
+                checked={library.previewClips !== false}
+                onCheckedChange={(checked) => onTogglePreview(library, checked)}
+              />
+              {t("previewClips")}
+            </label>
+            <HelpTip label={t("previewClips")} text="manageLibPreviewClipsHelp" />
+          </span>
+        )}
         <RescanButton libraryID={library.id} roots={savedRoots} />
       </header>
       <div className="mt-2">

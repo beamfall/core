@@ -16,3 +16,15 @@ func TestFirstPartyBundlesValidateAgainstEmbeddedSDK(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstPartyBundlesSupportsPreviewClips(t *testing.T) {
+	want := map[plugin.ID]bool{
+		"filmtv":  true,
+		"archive": true,
+	}
+	for _, bundle := range firstPartyBundles() {
+		if got, expected := bundle.SupportsPreviewClips, want[bundle.ID]; got != expected {
+			t.Errorf("first-party bundle %s SupportsPreviewClips = %v, want %v", bundle.ID, got, expected)
+		}
+	}
+}

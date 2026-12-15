@@ -236,6 +236,7 @@ function ScanTimerRows({
 function LibraryCard({
   library,
   plugins,
+  supportsPreviewClips,
   skipDetectionEnabled,
   sonicAnalysis,
   revealed,
@@ -246,6 +247,8 @@ function LibraryCard({
 }: {
   library: LibraryInfo;
   plugins: PluginSummary[];
+  /** True unless the bound plugin declares SupportsPreviewClips=false. */
+  supportsPreviewClips: boolean;
   skipDetectionEnabled: boolean;
   /** The sonic-analysis toggle; unavailable until the server reports an analyser. */
   sonicAnalysis: { enabled: boolean; available: boolean };
@@ -603,14 +606,16 @@ function LibraryCard({
                 {t("libraryOptions")}
               </h4>
               <div className="divide-y divide-[var(--border-hairline)]">
-                <SettingRow
-                  label={t("previewClips")}
-                  help={t("previewClipsHelp")}
-                  tip="previewClipsTip"
-                  setting="console.libraries.previewClips"
-                  checked={library.previewClips}
-                  onChange={(c) => void togglePreview(c)}
-                />
+                {supportsPreviewClips && (
+                  <SettingRow
+                    label={t("previewClips")}
+                    help={t("previewClipsHelp")}
+                    tip="previewClipsTip"
+                    setting="console.libraries.previewClips"
+                    checked={library.previewClips}
+                    onChange={(c) => void togglePreview(c)}
+                  />
+                )}
                 <SettingRow
                   label={t("showOnHome")}
                   help={t("showOnHomeHelp")}
@@ -710,7 +715,7 @@ type LibraryNotice =
 // deleted libraries that can still be restored (CORE-1201).
 export function Libraries() {
   const t = useT();
-  const { revealed } = useSession();
+  const { manifest, revealed } = useSession();
   const libs = useAsync(fetchLibraries);
   const plugins = useAsync(fetchPlugins);
   const skipDetection = useAsync(fetchSkipDetectionEnabled);
@@ -915,6 +920,10 @@ export function Libraries() {
                 key={library.id}
                 library={library}
                 plugins={pluginList}
+                supportsPreviewClips={
+                  manifest?.libraries?.find((item) => item.id === library.id)
+                    ?.supportsPreviewClips !== false
+                }
                 skipDetectionEnabled={skipDetectionByLibrary.get(library.id) ?? false}
                 sonicAnalysis={
                   sonicByLibrary.get(library.id) ?? { enabled: false, available: false }

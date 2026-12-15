@@ -146,16 +146,17 @@ var ErrLibrarySealed = errors.New("generated assets: library is sealed")
 // Service generates and locates Generated Asset files under dataDir/generated
 // — a parallel storage area to artwork, never mixed into it.
 type Service struct {
-	store      *store.Store
-	gen        Generator
-	dir        string
-	sealed     SealedPredicate
-	encrypted  EncryptedPredicate
-	encGen     EncryptedGenerator
-	objects    EncryptedObjects
-	trickplay  sync.Mutex
-	publish    sync.Mutex
-	publishErr error
+	store               *store.Store
+	gen                 Generator
+	dir                 string
+	sealed              SealedPredicate
+	encrypted           EncryptedPredicate
+	previewClipsAllowed PreviewClipsAllowedPredicate
+	encGen              EncryptedGenerator
+	objects             EncryptedObjects
+	trickplay           sync.Mutex
+	publish             sync.Mutex
+	publishErr          error
 	// purgedEncrypted holds the Encrypted Libraries whose assets were purged
 	// in this process; publication for them is refused under the publish
 	// lock (CORE-2193). A restart ends every in-flight generation, and a
@@ -189,6 +190,12 @@ type SealedPredicate func(libraryID store.LibraryID) bool
 // encrypted.
 type EncryptedPredicate func(libraryID store.LibraryID) bool
 
+// PreviewClipsAllowedPredicate reports whether a Library's bound plugin
+// declares support for preview clips (Bundle.SupportsPreviewClips). Nil (the
+// default) allows preview clips for all Libraries; returning false skips
+// preview clip generation even if the DB column defaulted to true.
+type PreviewClipsAllowedPredicate func(ctx context.Context, libraryID store.LibraryID) bool
+
 // NewService creates a Generated Assets service rooted at dataDir/generated.
 func NewService(st *store.Store, gen Generator, dataDir string) *Service {
 	service := &Service{store: st, gen: gen, dir: filepath.Join(dataDir, "generated")}
@@ -209,6 +216,11 @@ func (s *Service) SetSealed(sealed SealedPredicate) {
 // SetEncrypted wires the Encrypted Library predicate. Nil disables it.
 func (s *Service) SetEncrypted(encrypted EncryptedPredicate) {
 	s.encrypted = encrypted
+}
+
+// SetPreviewClipsAllowed wires the plugin preview-clip support predicate. Nil disables it.
+func (s *Service) SetPreviewClipsAllowed(allowed PreviewClipsAllowedPredicate) {
+	s.previewClipsAllowed = allowed
 }
 
 // SetEncryptedPlane wires generation for Unsealed Encrypted Libraries: gen
@@ -767,6 +779,9 @@ func (s *Service) GeneratePreviewClip(ctx context.Context, id store.MediaID) err
 	media, file, ok, err := s.videoSource(ctx, id)
 	if err != nil || !ok {
 		return err
+	}
+	if s.previewClipsAllowed != nil && !s.previewClipsAllowed(ctx, media.LibraryID) {
+		return nil
 	}
 	enabled, err := s.store.LibraryPreviewClips(ctx, media.LibraryID)
 	if err != nil {

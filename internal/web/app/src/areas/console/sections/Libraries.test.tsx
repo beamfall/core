@@ -835,6 +835,126 @@ describe("Console Libraries scan", () => {
     expect(setLibraryRestricted).not.toHaveBeenCalled();
   });
 
+  it("shows Preview clips only for plugins declaring supportsPreviewClips or pluginless libraries", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-films",
+        title: "Films",
+        pluginID: "filmtv",
+        roots: ["/media/films"],
+        previewClips: true,
+        restricted: false,
+      },
+      {
+        id: "lib-archive",
+        title: "Family Archive",
+        pluginID: "archive",
+        roots: ["/media/archive"],
+        previewClips: true,
+        restricted: false,
+      },
+      {
+        id: "lib-karaoke",
+        title: "Karaoke",
+        pluginID: "karaoke",
+        roots: ["/media/karaoke"],
+        previewClips: false,
+        restricted: false,
+      },
+      {
+        id: "lib-audiobooks",
+        title: "Audiobooks",
+        pluginID: "audiobook",
+        roots: ["/media/audiobooks"],
+        previewClips: false,
+        restricted: false,
+      },
+      {
+        id: "lib-music",
+        title: "Music",
+        pluginID: "music",
+        roots: ["/media/music"],
+        previewClips: false,
+        restricted: false,
+      },
+      {
+        id: "lib-legacy",
+        title: "Legacy",
+        pluginID: null,
+        roots: ["/media/legacy"],
+        previewClips: true,
+        restricted: false,
+      },
+    ]);
+    vi.mocked(useSession).mockReturnValue({
+      revealed: false,
+      manifest: {
+        profileID: "profile-default",
+        revealed: false,
+        generatedAt: "2026-12-15T00:00:00Z",
+        libraries: [
+          {
+            id: "lib-films",
+            title: "Films",
+            pluginID: "filmtv",
+            previewClips: true,
+            supportsPreviewClips: true,
+          },
+          {
+            id: "lib-archive",
+            title: "Family Archive",
+            pluginID: "archive",
+            previewClips: true,
+            supportsPreviewClips: true,
+          },
+          {
+            id: "lib-karaoke",
+            title: "Karaoke",
+            pluginID: "karaoke",
+            previewClips: false,
+            supportsPreviewClips: false,
+          },
+          {
+            id: "lib-audiobooks",
+            title: "Audiobooks",
+            pluginID: "audiobook",
+            previewClips: false,
+            supportsPreviewClips: false,
+          },
+          {
+            id: "lib-music",
+            title: "Music",
+            pluginID: "music",
+            previewClips: false,
+            supportsPreviewClips: false,
+          },
+          {
+            id: "lib-legacy",
+            title: "Legacy",
+            pluginID: null,
+            previewClips: true,
+          },
+        ],
+        navigation: [],
+        layouts: [],
+        theme: {} as NonNullable<SessionState["manifest"]>["theme"],
+      },
+    } as unknown as SessionState);
+
+    renderLibraries();
+
+    for (const title of ["Films", "Family Archive", "Legacy"]) {
+      const card = await screen.findByRole("article", { name: title });
+      expect(within(card).getByRole("switch", { name: "Preview clips" })).toBeInTheDocument();
+    }
+    for (const title of ["Karaoke", "Audiobooks", "Music"]) {
+      const card = await screen.findByRole("article", { name: title });
+      expect(within(card).queryByRole("switch", { name: "Preview clips" })).toBeNull();
+      expect(within(card).getByRole("switch", { name: "Show on Home" })).toBeInTheDocument();
+    }
+    vi.mocked(useSession).mockReturnValue({ revealed: false } as SessionState);
+  });
+
   it("says so when the server refuses a restriction change (CORE-2463)", async () => {
     const user = userEvent.setup();
     vi.mocked(useSession).mockReturnValue({ revealed: true } as SessionState);

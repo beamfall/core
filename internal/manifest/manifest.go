@@ -63,6 +63,10 @@ type LibrarySummary struct {
 	// official plugin (or compiled first-party builtin) supported on mobile
 	// surfaces; omitted when the Library is not bound to an activated plugin.
 	OfficialSigned *bool `json:"officialSigned,omitempty"`
+	// SupportsPreviewClips reports whether the bound plugin declares support for
+	// the Preview clips option and hover-preview clip generation; omitted when
+	// the Library is not bound to an activated plugin.
+	SupportsPreviewClips *bool `json:"supportsPreviewClips,omitempty"`
 	// Calendar forwards the bound plugin's declarative Calendar configuration;
 	// omitted when unbound or when the plugin disables Calendar.
 	Calendar *LibraryCalendarSummary `json:"calendar,omitempty"`
@@ -286,6 +290,9 @@ func (s *Service) DocumentInZone(ctx context.Context, scope auth.Scope, zone *ti
 				}
 				official := s.plugins.IsOfficialSigned(pid)
 				summary.OfficialSigned = &official
+				supports := bundle.SupportsPreviewClips
+				summary.SupportsPreviewClips = &supports
+				summary.PreviewClips = library.PreviewClips && supports
 				if bundle.Calendar != nil && bundle.Calendar.Enabled {
 					cal := &LibraryCalendarSummary{
 						Enabled:          true,
