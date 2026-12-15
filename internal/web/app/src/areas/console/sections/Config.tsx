@@ -316,13 +316,13 @@ function TranscodeConfig() {
             tip="transcodeTempDirTip"
             setting="console.playback.tempDir"
             control={
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Input
                   id="tc-temp-dir"
                   aria-label={t("transcodeTempDir")}
                   value={form.tempDir}
                   placeholder={t("transcodeServerDefault")}
-                  className="w-64 font-mono"
+                  className="w-full min-w-0 font-mono sm:w-64"
                   autoComplete="off"
                   spellCheck={false}
                   onChange={(e) => setForm((f) => ({ ...f, tempDir: e.target.value }))}

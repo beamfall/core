@@ -140,7 +140,7 @@ function EvidenceList({ evidence }: { evidence: PlaybackStallEvidence[] }) {
   const t = useT();
   const locale = useDisplayLocale();
   return (
-    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+    <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_1fr]">
       {evidence.map((e) => {
         const known = EVIDENCE[e.key];
         return (
@@ -203,7 +203,7 @@ function AnalysisBody({
       {analysis.findings.length === 0 ? (
         <EmptyState message="playbackStallsNoFindings" />
       ) : (
-        <ol className="space-y-3">
+        <ol className="m-0 list-none space-y-3 p-0">
           {analysis.findings.map((f) => (
             <li key={f.cause} className="console-card console-card-pad space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

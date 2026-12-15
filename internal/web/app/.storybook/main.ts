@@ -49,7 +49,7 @@ const config: StorybookConfig = {
         "Plugins",
         ["Plugin Surfaces"],
         "Console",
-        ["Admin Views"],
+        ["Admin Views", "System & Operations", "Access, Security & Integrations"],
         "Manage",
         ["Library Manager Views"],
         "Interactive States",
