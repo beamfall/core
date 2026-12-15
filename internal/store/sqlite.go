@@ -1742,7 +1742,8 @@ func (s *Store) sessionSQL(ctx context.Context, id SessionID) (Session, error) {
 }
 
 func readSession(ctx context.Context, q queryRower, id SessionID) (Session, error) {
-	var session Session
+	var rowID SessionID
+	var profileID ProfileID
 	var revealed, profileFixed int
 	var deviceID, kind sql.NullString
 	var expires sql.NullInt64
@@ -1750,12 +1751,22 @@ func readSession(ctx context.Context, q queryRower, id SessionID) (Session, erro
 	var integrationScopes string
 	err := q.QueryRowContext(ctx,
 		"SELECT id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes, profile_fixed FROM auth_session WHERE id = ?", id,
-	).Scan(&session.ID, &deviceID, &session.ProfileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes, &profileFixed)
+	).Scan(&rowID, &deviceID, &profileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes, &profileFixed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrSessionNotFound
 	}
 	if err != nil {
 		return Session{}, err
+	}
+	return buildSession(rowID, deviceID, profileID, revealed, profileFixed, expires, adminUntil, kind, integrationScopes)
+}
+
+func buildSession(id SessionID, deviceID sql.NullString, profileID ProfileID, revealed, profileFixed int, expires, adminUntil sql.NullInt64, kind sql.NullString, integrationScopes string) (Session, error) {
+	session := Session{
+		ID:           id,
+		ProfileID:    profileID,
+		Revealed:     revealed != 0,
+		ProfileFixed: profileFixed != 0,
 	}
 	if deviceID.Valid {
 		session.DeviceID = DeviceID(deviceID.String)
@@ -1771,6 +1782,7 @@ func readSession(ctx context.Context, q queryRower, id SessionID) (Session, erro
 			return Session{}, errors.New("invalid integration session")
 		}
 		session.Kind = SessionKindIntegration
+		var err error
 		session.IntegrationScopes, err = decodeIntegrationScopes(integrationScopes)
 		if err != nil {
 			return Session{}, err
@@ -1783,8 +1795,6 @@ func readSession(ctx context.Context, q queryRower, id SessionID) (Session, erro
 	default:
 		return Session{}, errors.New("unknown session kind")
 	}
-	session.Revealed = revealed != 0
-	session.ProfileFixed = profileFixed != 0
 	if expires.Valid {
 		session.ExpiresAt = millisToTime(expires.Int64)
 	}
@@ -1792,6 +1802,170 @@ func readSession(ctx context.Context, q queryRower, id SessionID) (Session, erro
 		session.AdminUntil = millisToTime(adminUntil.Int64)
 	}
 	return session, nil
+}
+
+// SessionAuthContext holds the Session, Device, and Profile resolved in a
+// single read-only query for auth scope construction.
+type SessionAuthContext struct {
+	Session    Session
+	Device     Device
+	HasDevice  bool
+	Profile    Profile
+	HasProfile bool
+}
+
+// SessionAuthContext loads a session together with its enrolled device and
+// profile (including library grants and certification ceilings) in one SQLite
+// query.
+func (s *Store) SessionAuthContext(ctx context.Context, id SessionID) (SessionAuthContext, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return SessionAuthContext{}, err
+	}
+	var (
+		rowID              SessionID
+		sessionDeviceID    sql.NullString
+		sessionProfileID   ProfileID
+		revealed           int
+		expires            sql.NullInt64
+		adminUntil         sql.NullInt64
+		sessionKind        sql.NullString
+		integrationScopes  string
+		profileFixed       int
+		dID                sql.NullString
+		dName              sql.NullString
+		dRole              sql.NullString
+		dDistClass         sql.NullString
+		dSurface           sql.NullString
+		dSecretHash        sql.NullString
+		dRevoked           sql.NullInt64
+		dPlayerProfileID   sql.NullString
+		dPlayerDisplayName sql.NullString
+		dPlayerBindingGen  sql.NullInt64
+		pID                sql.NullString
+		pOwnerID           sql.NullString
+		pName              sql.NullString
+		pKind              sql.NullString
+		pMaxStreams        sql.NullInt64
+		pTranscodeAllowed  sql.NullInt64
+		pDisabled          sql.NullInt64
+		pAudioLangs        sql.NullString
+		pSubLangs          sql.NullString
+		pSubMode           sql.NullString
+		pPreferSDH         sql.NullInt64
+		pCreatedAtMs       sql.NullInt64
+		pIsOwner           sql.NullInt64
+		pIntegrationSignIn sql.NullInt64
+		pRemoteMaxBitrate  sql.NullInt64
+		pWalkUpEnabled     sql.NullInt64
+		librariesJSON      string
+		ceilingsJSON       string
+	)
+	err := s.catalogR.QueryRowContext(ctx, `
+		SELECT
+			s.id, s.device_id, s.profile_id, s.revealed, s.expires_at_ms, s.admin_until_ms, s.kind, s.integration_scopes, s.profile_fixed,
+			d.id, d.name, d.role, d.distribution_class, d.device_surface, d.secret_hash, d.revoked, COALESCE(d.player_profile_id, ''), d.player_display_name, d.player_binding_generation,
+			p.id, p.owner_id, p.name, p.kind, p.max_concurrent_streams, p.transcode_allowed, p.disabled, p.audio_languages, p.subtitle_languages, p.subtitle_mode, p.prefer_sdh, p.created_at_ms, p.is_owner, p.integration_sign_in, p.remote_max_bitrate, p.walk_up_enabled,
+			COALESCE((SELECT json_group_array(library_id ORDER BY position) FROM profile_library WHERE profile_id = p.id), '[]'),
+			COALESCE((SELECT json_group_array(json_object('plugin_id', plugin_id, 'ceiling', ceiling, 'allow_unrated', allow_unrated, 'filter_visibility', filter_visibility) ORDER BY plugin_id) FROM profile_certification_ceiling WHERE profile_id = p.id), '[]')
+		FROM auth_session s
+		LEFT JOIN device d ON d.id = s.device_id
+		LEFT JOIN profile p ON p.id = s.profile_id
+		WHERE s.id = ?`, id,
+	).Scan(
+		&rowID, &sessionDeviceID, &sessionProfileID, &revealed, &expires, &adminUntil, &sessionKind, &integrationScopes, &profileFixed,
+		&dID, &dName, &dRole, &dDistClass, &dSurface, &dSecretHash, &dRevoked, &dPlayerProfileID, &dPlayerDisplayName, &dPlayerBindingGen,
+		&pID, &pOwnerID, &pName, &pKind, &pMaxStreams, &pTranscodeAllowed, &pDisabled, &pAudioLangs, &pSubLangs, &pSubMode, &pPreferSDH, &pCreatedAtMs, &pIsOwner, &pIntegrationSignIn, &pRemoteMaxBitrate, &pWalkUpEnabled,
+		&librariesJSON, &ceilingsJSON,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SessionAuthContext{}, ErrSessionNotFound
+	}
+	if err != nil {
+		return SessionAuthContext{}, err
+	}
+	session, err := buildSession(rowID, sessionDeviceID, sessionProfileID, revealed, profileFixed, expires, adminUntil, sessionKind, integrationScopes)
+	if err != nil {
+		return SessionAuthContext{}, err
+	}
+	out := SessionAuthContext{Session: session}
+	if dID.Valid {
+		out.HasDevice = true
+		out.Device = Device{
+			ID:                      DeviceID(dID.String),
+			Name:                    dName.String,
+			Role:                    DeviceRole(dRole.String),
+			DistributionClass:       DeviceDistributionClass(dDistClass.String),
+			Surface:                 DeviceSurface(dSurface.String),
+			SecretHash:              dSecretHash.String,
+			Revoked:                 dRevoked.Int64 != 0,
+			PlayerProfileID:         ProfileID(dPlayerProfileID.String),
+			PlayerDisplayName:       dPlayerDisplayName.String,
+			PlayerBindingGeneration: int(dPlayerBindingGen.Int64),
+		}
+	}
+	if pID.Valid {
+		profile := Profile{
+			ID:                ProfileID(pID.String),
+			OwnerID:           ProfileOwnerID(pOwnerID.String),
+			Name:              pName.String,
+			Kind:              ProfileKind(pKind.String),
+			TranscodeAllowed:  pTranscodeAllowed.Int64 != 0,
+			Disabled:          pDisabled.Int64 != 0,
+			SubtitleMode:      SubtitleMode(pSubMode.String),
+			PreferSDH:         pPreferSDH.Int64 != 0,
+			CreatedAtMs:       pCreatedAtMs.Int64,
+			IsOwner:           pIsOwner.Int64 != 0,
+			IntegrationSignIn: pIntegrationSignIn.Int64 != 0,
+			RemoteMaxBitrate:  int(pRemoteMaxBitrate.Int64),
+			WalkUpEnabled:     pWalkUpEnabled.Int64 != 0,
+		}
+		if pMaxStreams.Valid {
+			limit := int(pMaxStreams.Int64)
+			profile.MaxConcurrentStreams = &limit
+		}
+		if profile.AudioLanguages, err = decodeLanguages(pAudioLangs.String); err != nil {
+			return SessionAuthContext{}, err
+		}
+		if profile.SubtitleLanguages, err = decodeLanguages(pSubLangs.String); err != nil {
+			return SessionAuthContext{}, err
+		}
+		var libs []LibraryID
+		if err := json.Unmarshal([]byte(librariesJSON), &libs); err != nil {
+			return SessionAuthContext{}, err
+		}
+		if len(libs) > 0 {
+			profile.Library = libs
+		}
+		var rawCeilings []struct {
+			PluginID         string `json:"plugin_id"`
+			Ceiling          string `json:"ceiling"`
+			AllowUnrated     int    `json:"allow_unrated"`
+			FilterVisibility string `json:"filter_visibility"`
+		}
+		if err := json.Unmarshal([]byte(ceilingsJSON), &rawCeilings); err != nil {
+			return SessionAuthContext{}, err
+		}
+		if len(rawCeilings) > 0 {
+			profile.CertificationCeilings = make([]ProfileCertificationCeiling, len(rawCeilings))
+			for i, rc := range rawCeilings {
+				vis := rc.FilterVisibility
+				if vis == "" {
+					vis = "hide"
+				}
+				profile.CertificationCeilings[i] = ProfileCertificationCeiling{
+					PluginID:         rc.PluginID,
+					Ceiling:          rc.Ceiling,
+					AllowUnrated:     rc.AllowUnrated != 0,
+					FilterVisibility: vis,
+				}
+			}
+		}
+		out.HasProfile = true
+		out.Profile = profile
+	}
+	return out, nil
 }
 
 func (s *Store) profileSQL(ctx context.Context, id ProfileID) (Profile, error) {

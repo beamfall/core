@@ -60,7 +60,7 @@ func (s *Service) SealMediaArtwork(id store.MediaID, isCiphertext HeaderCheck, s
 	} else if err != nil {
 		return err
 	}
-	defer s.versions.forgetDir(dir)
+	defer s.forgetDir(dir)
 	members, err := s.sealableArtworkMembers(id)
 	if err != nil {
 		return err
@@ -101,7 +101,7 @@ func (s *Service) PurgePlaintextMediaArtwork(id store.MediaID, isCiphertext Head
 		return errors.New("artwork purge requires a header check")
 	}
 	dir := s.mediaArtworkDir(id)
-	defer s.versions.forgetDir(dir)
+	defer s.forgetDir(dir)
 	members, err := s.sealableArtworkMembers(id)
 	if err != nil {
 		return err
@@ -256,7 +256,7 @@ func (s *Service) RewrapEncryptedLibraryArtwork(ctx context.Context, files []sto
 				}
 			}
 		}
-		s.versions.forgetDir(s.mediaArtworkDir(file.MediaID))
+		s.forgetDir(s.mediaArtworkDir(file.MediaID))
 	}
 	return nil
 }

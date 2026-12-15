@@ -323,7 +323,7 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		if moveErr := holdUnverifiedPoster(dst); moveErr != nil {
 			return moveErr
 		}
-		s.versions.forget(dst)
+		s.forgetPath(dst)
 		slog.WarnContext(ctx, "deferring legacy uploaded poster repair", "media", id, "error", err)
 		return fmt.Errorf("%w: %w", errArtworkRepairDeferred, err)
 	})

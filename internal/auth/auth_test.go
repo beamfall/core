@@ -1196,3 +1196,36 @@ func TestIsEnrolledDeviceSession(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionAuthContextMatchesSeparateLookups(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	authCtx, err := st.SessionAuthContext(ctx, "session-manager")
+	if err != nil {
+		t.Fatalf("SessionAuthContext: %v", err)
+	}
+	wantSession, err := st.Session(ctx, "session-manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDevice, err := st.Device(ctx, wantSession.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProfile, err := st.Profile(ctx, wantSession.ProfileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !authCtx.HasDevice || !authCtx.HasProfile {
+		t.Fatalf("HasDevice=%v HasProfile=%v, want both true", authCtx.HasDevice, authCtx.HasProfile)
+	}
+	if authCtx.Session.ID != wantSession.ID || authCtx.Session.DeviceID != wantSession.DeviceID || authCtx.Session.ProfileID != wantSession.ProfileID {
+		t.Fatalf("session = %+v, want %+v", authCtx.Session, wantSession)
+	}
+	if authCtx.Device != wantDevice {
+		t.Fatalf("device = %+v, want %+v", authCtx.Device, wantDevice)
+	}
+	if authCtx.Profile.ID != wantProfile.ID || len(authCtx.Profile.Library) != len(wantProfile.Library) || len(authCtx.Profile.CertificationCeilings) != len(wantProfile.CertificationCeilings) {
+		t.Fatalf("profile = %+v, want %+v", authCtx.Profile, wantProfile)
+	}
+}

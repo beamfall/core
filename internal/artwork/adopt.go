@@ -161,7 +161,7 @@ func (s *Service) copyAdoptedSlot(src, dst, slot string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	defer s.versions.forget(dst)
+	defer s.forgetPath(dst)
 	inherited, err := copyAdoptedMark(inheritedMarkerPath(src), inheritedMarkerPath(dst), false)
 	if err != nil {
 		return err

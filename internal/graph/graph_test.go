@@ -6212,3 +6212,77 @@ func TestSourceItemsEntityMediaQueryFiltersByTranscriptNotTitle(t *testing.T) {
 		t.Fatalf("items = %#v, want only %s (transcript match, title does not match)", items, hitID)
 	}
 }
+
+func TestExecuteParallelReadOnlyQueryPreservesOrderAndAbort(t *testing.T) {
+	handler := newTestHandler(t)
+	viewerScope := auth.Scope{
+		SessionID:    "session-default",
+		SessionKind:  store.SessionKindEnrolled,
+		DeviceID:     "device-tv",
+		DeviceRole:   store.DeviceRoleViewer,
+		ProfileID:    "profile-default",
+		Profile:      store.ProfileAdult,
+		AllLibraries: true,
+	}
+	req := request{
+		Query: `query {
+			a: serverInfo { name }
+			b: sourceItems(kind: "recently-added", limit: 2) { id }
+			c: serverInfo { version }
+			d: sourceItems(kind: "recently-added", limit: 1) { id }
+			e: serverInfo { name }
+			f: sourceItems(kind: "continue-watching", limit: 2) { id }
+		}`,
+	}
+	plan, err := prepareOperation(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := handler.execute(context.Background(), viewerScope, req, plan)
+	if len(resp.Errors) != 0 {
+		t.Fatalf("unexpected errors: %+v", resp.Errors)
+	}
+	for _, key := range []string{"a", "b", "c", "d", "e", "f"} {
+		if _, ok := resp.Data[key]; !ok {
+			t.Fatalf("missing response key %q in %#v", key, resp.Data)
+		}
+	}
+
+	// Field errors from multiple parallel occurrences are preserved in deterministic occurrence order.
+	errReq := request{
+		Query: `query {
+			first: media(id: "") { id }
+			ok: serverInfo { name }
+			second: entity(id: "") { id }
+		}`,
+	}
+	errPlan, err := prepareOperation(errReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errResp := handler.execute(context.Background(), viewerScope, errReq, errPlan)
+	if len(errResp.Errors) != 2 || errResp.Errors[0].Path[0] != "first" || errResp.Errors[1].Path[0] != "second" {
+		t.Fatalf("errors = %+v, want deterministic [first, second] order", errResp.Errors)
+	}
+	if _, ok := errResp.Data["ok"]; !ok {
+		t.Fatalf("missing ok field in partial response: %#v", errResp.Data)
+	}
+
+	// If an unprivileged viewer invokes an admin field among multiple occurrences,
+	// pre-authorization aborts cleanly without partial data.
+	unauthReq := request{
+		Query: `query {
+			a: serverInfo { name }
+			b: serverInfo { version }
+			c: apiKeys { id }
+		}`,
+	}
+	unauthPlan, err := prepareOperation(unauthReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthResp := handler.execute(context.Background(), viewerScope, unauthReq, unauthPlan)
+	if !unauthResp.authorizationRefused || len(unauthResp.Errors) == 0 {
+		t.Fatalf("expected authorization refusal, got %+v", unauthResp)
+	}
+}

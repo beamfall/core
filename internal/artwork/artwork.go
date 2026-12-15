@@ -135,6 +135,7 @@ type Service struct {
 	entityRules    []EntityPosterRule
 	entityPosterMu sync.Mutex
 	versions       versionCache
+	colors         colorCache
 	failed         scaleFailures
 	// normalizeSlots bounds concurrent FFmpeg normalizations. Normalization
 	// runs outside every artwork lock (CORE-3748), so without it a Manager
@@ -345,6 +346,70 @@ func (s *Service) EntityArtworkVersion(id store.EntityID, slot string) (string, 
 	return s.slotVersion(s.EntityArtworkPath(id, slot))
 }
 
+// ArtworkVersions returns the cache-busting version token for every present
+// slot of a Media item in one directory read, or nil when none exist.
+func (s *Service) ArtworkVersions(id store.MediaID) map[string]string {
+	return s.dirSlotVersions(filepath.Join(s.dir, filepath.Base(string(id))))
+}
+
+// EntityArtworkVersions is ArtworkVersions for an Entity.
+func (s *Service) EntityArtworkVersions(id store.EntityID) map[string]string {
+	return s.dirSlotVersions(filepath.Join(s.dir, "entity", filepath.Base(string(id))))
+}
+
+func (s *Service) dirSlotVersions(dir string) map[string]string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var present map[string]struct{}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if present == nil {
+			present = make(map[string]struct{}, len(entries))
+		}
+		present[entry.Name()] = struct{}{}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	var versions map[string]string
+	for _, slot := range KnownSlots {
+		primary := slot + slotExt(slot)
+		var v string
+		var ok bool
+		if _, exists := present[primary]; exists {
+			v, ok = s.versions.version(filepath.Join(dir, primary))
+		}
+		if !ok {
+			if legacy := legacyOverlayPath(primary); legacy != "" {
+				if _, exists := present[legacy]; exists {
+					v, ok = s.versions.version(filepath.Join(dir, legacy))
+				}
+			}
+		}
+		if ok {
+			if versions == nil {
+				versions = make(map[string]string, len(present))
+			}
+			versions[slot] = v
+		}
+	}
+	return versions
+}
+
+func (s *Service) forgetPath(path string) {
+	s.versions.forget(path)
+	s.colors.forget(path)
+}
+
+func (s *Service) forgetDir(dir string) {
+	s.versions.forgetDir(dir)
+	s.colors.forgetDir(dir)
+}
+
 // slotFallback names the slot served in place of a requested slot whose own
 // file is absent (ADR-0014 §2: per-slot fallback resolves at the endpoint —
 // "poster → thumb → frame grab server-side" — so clients ask for a slot and
@@ -479,7 +544,7 @@ func (s *Service) PurgeMediaArtwork(id store.MediaID) error {
 // memoised version tokens.
 func (s *Service) removeArtworkDir(dir string) error {
 	err := os.RemoveAll(dir)
-	s.versions.forgetDir(dir)
+	s.forgetDir(dir)
 	return err
 }
 
@@ -1021,7 +1086,7 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 				return err
 			}
 		}
-		s.versions.forget(poster)
+		s.forgetPath(poster)
 		return writeAtomicFile(marker, []byte(stamp+"\n"))
 	})
 	if err != nil {
@@ -1844,7 +1909,7 @@ func (s *Service) publishArtwork(staged []byte, dst, slot string) error {
 	if err := writeAtomicFile(dst, staged); err != nil {
 		return err
 	}
-	s.versions.forget(dst)
+	s.forgetPath(dst)
 	for bucket := range bucketWidths {
 		_ = os.Remove(filepath.Join(filepath.Dir(dst), slot+"."+bucket+filepath.Ext(dst)))
 	}
@@ -1868,7 +1933,7 @@ func (s *Service) removeLegacyOverlay(dst, legacy, slot string) {
 	for bucket := range bucketWidths {
 		_ = os.Remove(filepath.Join(filepath.Dir(legacy), slot+"."+bucket+".jpg"))
 	}
-	s.versions.forget(legacy)
+	s.forgetPath(legacy)
 }
 
 // sourceWidth reports the pixel width of a JPEG or PNG at path from its
