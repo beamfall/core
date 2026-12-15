@@ -1,0 +1,1003 @@
+import type {
+  ClientPref,
+  ConsoleConfigInfo,
+  DeviceInfo,
+  EntityInfo,
+  GenericMediaInfo,
+  HostMetricsInfo,
+  ItemStateInfo,
+  LibraryHealthInfo,
+  LibraryInfo,
+  LiveSessionInfo,
+  MuteInfo,
+  PluginCatalogResultInfo,
+  PluginSummary,
+  PluginSurfaceActionResponse,
+  PluginSurfaceDescriptor,
+  PluginSurfaceQueryResponse,
+  SourceItem,
+  UnmatchedItemInfo,
+} from "@/lib/graphql/types";
+import {
+  buildConsoleConfig,
+  buildHostMetrics,
+  buildPluginCatalog,
+  buildPluginSurfaceQuery,
+  STORY_ADMIN_PROFILES,
+  STORY_ALBUMS,
+  STORY_BACKUP_HISTORY,
+  STORY_BACKUP_KEY_STATUS,
+  STORY_BACKUP_STATUS,
+  STORY_CLIENT_PREFS,
+  STORY_COLLECTIONS,
+  STORY_DEVICES,
+  STORY_EPISODES,
+  STORY_FILMS,
+  STORY_FIX_MATCH_CANDIDATES,
+  STORY_FIX_MATCH_CURRENT,
+  STORY_FIX_MATCH_SOURCES,
+  STORY_INITIAL_ITEM_STATES,
+  STORY_LIBRARIES,
+  STORY_LIBRARIES_DEGRADED,
+  STORY_LIBRARY_HEALTH,
+  STORY_LIBRARY_HEALTH_DEGRADED,
+  STORY_LIVE_SESSIONS,
+  STORY_MANIFEST,
+  STORY_MARKERS,
+  STORY_MEDIA_DETAILS,
+  STORY_MEDIA_FIELDS,
+  STORY_MEDIA_FILES,
+  STORY_MY_SESSIONS,
+  STORY_PEOPLE,
+  STORY_PLUGIN_DIAGNOSTICS,
+  STORY_PLUGIN_REGISTRIES,
+  STORY_PLUGIN_SURFACES,
+  STORY_PLUGINS_LIST,
+  STORY_PROFILES,
+  STORY_REMOTE_ACCESS,
+  STORY_SESSION,
+  STORY_SUBSCRIPTIONS,
+  STORY_TRACKS,
+  STORY_UNMATCHED_ITEMS,
+} from "./fixtures";
+
+export type StoryDataState = "populated" | "loading" | "empty" | "error" | "degraded";
+
+export interface StoryMockStore {
+  state: StoryDataState;
+  films: SourceItem[];
+  episodes: SourceItem[];
+  tracks: SourceItem[];
+  entities: Record<string, EntityInfo>;
+  mediaDetails: Record<string, GenericMediaInfo>;
+  itemStates: Record<string, ItemStateInfo>;
+  libraries: LibraryInfo[];
+  plugins: PluginSummary[];
+  libraryHealth: LibraryHealthInfo[];
+  hostMetrics: HostMetricsInfo;
+  liveSessions: LiveSessionInfo[];
+  devices: DeviceInfo[];
+  consoleConfig: ConsoleConfigInfo;
+  pluginCatalog: PluginCatalogResultInfo;
+  unmatchedItems: UnmatchedItemInfo[];
+  clientPrefs: ClientPref[];
+  mutes: MuteInfo[];
+  musicQueue: SourceItem[];
+  pluginSurfaces: PluginSurfaceDescriptor[];
+  pluginSurfaceData: Record<string, PluginSurfaceQueryResponse>;
+}
+
+export interface StoryMockHandlerContext {
+  state: StoryDataState;
+  store: StoryMockStore;
+  url: string;
+  method: string;
+  query?: string;
+  operationName?: string;
+  variables: Record<string, unknown>;
+  body: unknown;
+}
+
+export type StoryMockHandler = (
+  ctx: StoryMockHandlerContext,
+) => Response | unknown | Promise<Response | unknown> | undefined;
+
+export interface CreateStoryMockFetchOptions {
+  dataState?: StoryDataState;
+  mockHandlers?: Record<string, StoryMockHandler>;
+  baseFetch?: typeof fetch;
+}
+
+function clone<T>(value: T): T {
+  if (typeof structuredClone === "function") {
+    return structuredClone(value);
+  }
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function stripArtworkForDegraded(items: SourceItem[]): SourceItem[] {
+  return items.map((item, idx) =>
+    idx % 2 === 1
+      ? {
+          ...item,
+          artwork: undefined,
+          artworkSlots: undefined,
+        }
+      : item,
+  );
+}
+
+/** Build an isolated in-memory mutable store for one story mount. */
+export function createStoryMockStore(state: StoryDataState): StoryMockStore {
+  const degraded = state === "degraded";
+  const empty = state === "empty";
+
+  const films = empty
+    ? []
+    : degraded
+      ? stripArtworkForDegraded(clone(STORY_FILMS))
+      : clone(STORY_FILMS);
+  const episodes = empty ? [] : clone(STORY_EPISODES);
+  const tracks = empty
+    ? []
+    : degraded
+      ? stripArtworkForDegraded(clone(STORY_TRACKS))
+      : clone(STORY_TRACKS);
+
+  const entities: Record<string, EntityInfo> = clone({
+    ...STORY_PEOPLE,
+    ...STORY_ALBUMS,
+    ...STORY_COLLECTIONS,
+  });
+
+  const pluginSurfaces = empty
+    ? []
+    : clone(STORY_PLUGIN_SURFACES).map((surface) =>
+        degraded ? { ...surface, healthy: false } : surface,
+      );
+
+  const pluginSurfaceData: Record<string, PluginSurfaceQueryResponse> = {};
+  for (const surface of STORY_PLUGIN_SURFACES) {
+    const key = `${surface.pluginID}:${surface.surfaceID}`;
+    const response = buildPluginSurfaceQuery(surface.pluginID, surface.surfaceID, degraded);
+    pluginSurfaceData[key] = empty ? { ...response, items: [] } : response;
+  }
+
+  return {
+    state,
+    films,
+    episodes,
+    tracks,
+    entities,
+    mediaDetails: clone(STORY_MEDIA_DETAILS),
+    itemStates: clone(STORY_INITIAL_ITEM_STATES),
+    libraries: empty ? [] : clone(degraded ? STORY_LIBRARIES_DEGRADED : STORY_LIBRARIES),
+    plugins: empty ? [] : clone(STORY_PLUGINS_LIST),
+    libraryHealth: empty
+      ? []
+      : clone(degraded ? STORY_LIBRARY_HEALTH_DEGRADED : STORY_LIBRARY_HEALTH),
+    hostMetrics: empty ? { intervalSeconds: 60, samples: [] } : buildHostMetrics(degraded),
+    liveSessions: empty ? [] : clone(STORY_LIVE_SESSIONS),
+    devices: empty ? [] : clone(STORY_DEVICES),
+    consoleConfig: buildConsoleConfig(degraded),
+    pluginCatalog: empty
+      ? { stale: false, offlineMode: false, entries: [] }
+      : buildPluginCatalog(degraded),
+    unmatchedItems: empty ? [] : clone(STORY_UNMATCHED_ITEMS),
+    clientPrefs: clone(STORY_CLIENT_PREFS),
+    mutes: [],
+    musicQueue: empty ? [] : clone(STORY_TRACKS.slice(0, 4)),
+    pluginSurfaces,
+    pluginSurfaceData,
+  };
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function pendingForever(signal?: AbortSignal | null): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    const abortError = () => new DOMException("The operation was aborted.", "AbortError");
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    signal?.addEventListener(
+      "abort",
+      () => {
+        reject(abortError());
+      },
+      { once: true },
+    );
+  });
+}
+
+function createLiveEventStreamResponse(): Response {
+  let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controllerRef = controller;
+      controller.enqueue(encoder.encode(": connected\n\n"));
+    },
+    cancel() {
+      controllerRef = null;
+    },
+  });
+  void controllerRef;
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+    },
+  });
+}
+
+function extractOperationName(query: string): string | undefined {
+  const match = /\b(?:query|mutation)\s+([A-Za-z0-9_]+)/.exec(query);
+  return match?.[1];
+}
+
+function matchesOp(opName: string | undefined, query: string, needle: string): boolean {
+  if (opName?.toLowerCase() === needle.toLowerCase()) return true;
+  return query.includes(needle);
+}
+
+function allMediaSourceItems(store: StoryMockStore): SourceItem[] {
+  return [...store.films, ...store.episodes, ...store.tracks];
+}
+
+function filterSourceItemsByQuery(items: SourceItem[], queryText?: string): SourceItem[] {
+  const q = (queryText ?? "").trim().toLowerCase();
+  if (!q) return items;
+  return items.filter(
+    (item) =>
+      item.title.toLowerCase().includes(q) ||
+      (item.summary?.toLowerCase().includes(q) ?? false) ||
+      (item.byline?.some((b) => b.toLowerCase().includes(q)) ?? false),
+  );
+}
+
+function resolveGraphQL(
+  store: StoryMockStore,
+  query: string,
+  operationName: string | undefined,
+  variables: Record<string, unknown>,
+): unknown {
+  const op = operationName;
+
+  // --- Session & Plugins & Libraries -------------------------------------
+  if (matchesOp(op, query, "CurrentSession")) {
+    return { currentSession: STORY_SESSION };
+  }
+  if (matchesOp(op, query, "ProfilesAdmin") || matchesOp(op, query, "PlayerProfiles")) {
+    return { profiles: store.state === "empty" ? [] : STORY_ADMIN_PROFILES };
+  }
+  if (matchesOp(op, query, "Profiles")) {
+    return { profiles: store.state === "empty" ? [] : STORY_PROFILES };
+  }
+  if (matchesOp(op, query, "ViewerPlugins")) {
+    return {
+      plugins: store.plugins.map((p) => ({
+        id: p.id,
+        displayName: p.displayName,
+        mediaClasses:
+          p.id === "musicbrainz-flac" || p.id === "oscillux-visuals" ? ["audio"] : ["video"],
+        presentation: { resumeMedia: true, playsAlone: false, selectPlays: true },
+        capabilities: p.capabilities,
+      })),
+    };
+  }
+  if (matchesOp(op, query, "HomeLibraries")) {
+    return {
+      libraries: store.libraries.map((l) => ({
+        id: l.id,
+        title: l.title,
+        showOnHome: l.showOnHome ?? true,
+      })),
+    };
+  }
+  if (matchesOp(op, query, "Libraries")) {
+    return { libraries: store.libraries };
+  }
+  if (matchesOp(op, query, "Plugins")) {
+    return { plugins: store.plugins };
+  }
+
+  // --- Client Prefs & Mutes ----------------------------------------------
+  if (matchesOp(op, query, "ClientPrefs")) {
+    return { clientPrefs: store.clientPrefs };
+  }
+  if (matchesOp(op, query, "SetClientPref")) {
+    const key = String(variables.key ?? "");
+    const value = String(variables.value ?? "");
+    const existing = store.clientPrefs.find((p) => p.key === key);
+    if (existing) existing.value = value;
+    else store.clientPrefs.push({ key, value });
+    return { setClientPref: { key } };
+  }
+  if (matchesOp(op, query, "Mutes") || query.includes("mutes")) {
+    return { mutes: store.mutes };
+  }
+
+  // --- Viewer Catalog / Entity / Media / Player --------------------------
+  if (matchesOp(op, query, "LibraryItems")) {
+    const libraryID = String(variables.libraryID ?? "lib-films");
+    const base =
+      libraryID === "lib-music"
+        ? store.tracks
+        : libraryID === "lib-series"
+          ? store.episodes
+          : store.films;
+    let list = filterSourceItemsByQuery(base, variables.query as string | undefined);
+    const watch = String(variables.watch ?? "");
+    if (watch === "watched") {
+      list = list.filter((it) => store.itemStates[it.id]?.watched || it.engagement?.completed);
+    } else if (watch === "unwatched") {
+      list = list.filter((it) => !(store.itemStates[it.id]?.watched || it.engagement?.completed));
+    } else if (watch === "in-progress") {
+      list = list.filter((it) => (it.engagement?.positionSeconds ?? 0) > 0);
+    }
+    const sort = String(variables.sort ?? "title");
+    const direction = String(variables.direction ?? "asc");
+    const dir = direction === "desc" ? -1 : 1;
+    list = [...list].sort((a, b) => {
+      if (sort === "year") return ((a.year ?? 0) - (b.year ?? 0)) * dir;
+      if (sort === "audience-score") return ((a.audienceScore ?? 0) - (b.audienceScore ?? 0)) * dir;
+      if (sort === "duration") return ((a.durationSeconds ?? 0) - (b.durationSeconds ?? 0)) * dir;
+      return a.title.localeCompare(b.title) * dir;
+    });
+    const offset = Number(variables.offset ?? 0);
+    const limit = Number(variables.limit ?? 100);
+    const sliced = list.slice(offset, offset + limit);
+    return {
+      libraryItems: {
+        total: list.length,
+        items: sliced,
+        facets: {
+          groupings: [],
+          decades: [2020],
+          qualities: ["uhd", "hd1080"],
+          fields: [],
+        },
+        letters: [],
+        dates: [],
+      },
+    };
+  }
+
+  if (matchesOp(op, query, "SourceItems")) {
+    const kind = String(variables.kind ?? "all-items");
+    const entityID = String(variables.entityID ?? "");
+    const libraryID = String(variables.libraryID ?? "");
+    if (kind === "watchlist") {
+      const watchlisted = allMediaSourceItems(store).filter(
+        (it) => store.itemStates[it.id]?.watchlisted,
+      );
+      return { sourceItems: watchlisted };
+    }
+    if (kind === "continue-watching") {
+      return {
+        sourceItems: allMediaSourceItems(store).filter(
+          (it) => (it.engagement?.positionSeconds ?? 0) > 0,
+        ),
+      };
+    }
+    if (entityID === "album-trains" || libraryID === "lib-music") {
+      return { sourceItems: store.tracks };
+    }
+    if (entityID === "show-northern-array" || libraryID === "lib-series") {
+      return { sourceItems: store.episodes };
+    }
+    return {
+      sourceItems: filterSourceItemsByQuery(store.films, variables.query as string | undefined),
+    };
+  }
+
+  if (matchesOp(op, query, "Entity")) {
+    const id = String(variables.id ?? "col-arctic-cinema");
+    return { entity: store.entities[id] ?? store.entities["col-arctic-cinema"] ?? null };
+  }
+
+  if (matchesOp(op, query, "MediaForEntity")) {
+    const entityID = String(variables.entityID ?? "");
+    if (entityID === "album-trains") return { mediaForEntity: store.tracks };
+    if (entityID === "show-northern-array") return { mediaForEntity: store.episodes };
+    return { mediaForEntity: store.films };
+  }
+
+  if (matchesOp(op, query, "MediaFields")) {
+    const mediaID = String(variables.mediaID ?? "film-meridian");
+    return {
+      mediaFields: STORY_MEDIA_FIELDS[mediaID] ?? [
+        { name: "format", type: "text", value: "4K HEVC · Direct Play", label: "Format" },
+      ],
+    };
+  }
+
+  if (matchesOp(op, query, "MediaRelations")) {
+    return { mediaRelations: [] };
+  }
+
+  if (matchesOp(op, query, "MediaTracks")) {
+    return {
+      mediaTracks: {
+        versions: [
+          {
+            id: "ver-uhd",
+            label: "2160p HDR10+",
+            videoCodec: "hevc",
+            hdr: "HDR10+",
+            resolution: "3840x2160",
+            audioTracks: [
+              { streamIndex: 1, codec: "truehd", language: "eng", channels: 8, default: true },
+              { streamIndex: 2, codec: "aac", language: "fra", channels: 2, default: false },
+            ],
+            captionTracks: [
+              {
+                id: "cap-en",
+                format: "srt",
+                streamIndex: 3,
+                language: "eng",
+                forced: false,
+                sdh: true,
+              },
+            ],
+          },
+        ],
+      },
+    };
+  }
+
+  if (matchesOp(op, query, "MediaLyrics")) {
+    return {
+      mediaLyrics: {
+        synced: true,
+        source: "LRC",
+        lines: [
+          { startMs: 4000, text: "Sodium lamps along the harbour wall" },
+          { startMs: 11000, text: "Last freight east before the fog sets in" },
+          { startMs: 19000, text: "Carrier wave on channel fourteen" },
+        ],
+      },
+    };
+  }
+
+  if (matchesOp(op, query, "MediaFiles")) {
+    const mediaID = String(variables.mediaID ?? "");
+    return { mediaFiles: STORY_MEDIA_FILES[mediaID] ?? [] };
+  }
+
+  if (matchesOp(op, query, "Media")) {
+    const id = String(variables.id ?? "film-meridian");
+    return { media: store.mediaDetails[id] ?? null };
+  }
+
+  if (matchesOp(op, query, "ItemState")) {
+    const id = String(variables.mediaID ?? variables.entityID ?? "");
+    const existing = store.itemStates[id] ?? {
+      id,
+      kind: variables.entityID ? "entity" : "media",
+      watched: false,
+      watchlisted: false,
+      rating: 0,
+    };
+    store.itemStates[id] = existing;
+    return { itemState: existing };
+  }
+
+  if (matchesOp(op, query, "SetFavorite")) {
+    const mediaID = String(variables.mediaID ?? "");
+    const favorite = Boolean(variables.favorite);
+    if (store.mediaDetails[mediaID]) {
+      store.mediaDetails[mediaID].favorited = favorite;
+    }
+    return { setFavorite: { id: mediaID, favorited: favorite } };
+  }
+
+  if (matchesOp(op, query, "SetWatched")) {
+    const id = String(variables.mediaID ?? variables.entityID ?? "");
+    const watched = Boolean(variables.watched);
+    const current = store.itemStates[id] ?? {
+      id,
+      kind: variables.entityID ? "entity" : "media",
+      watched: false,
+      watchlisted: false,
+      rating: 0,
+    };
+    const next = { ...current, watched };
+    store.itemStates[id] = next;
+    return { setWatched: next };
+  }
+
+  if (matchesOp(op, query, "SetWatchlisted")) {
+    const id = String(variables.mediaID ?? variables.entityID ?? "");
+    const watchlisted = Boolean(variables.watchlisted);
+    const current = store.itemStates[id] ?? {
+      id,
+      kind: variables.entityID ? "entity" : "media",
+      watched: false,
+      watchlisted: false,
+      rating: 0,
+    };
+    const next = { ...current, watchlisted };
+    store.itemStates[id] = next;
+    return { setWatchlisted: next };
+  }
+
+  if (matchesOp(op, query, "SetRating")) {
+    const id = String(variables.mediaID ?? variables.entityID ?? "");
+    const rating = Number(variables.rating ?? 0);
+    const current = store.itemStates[id] ?? {
+      id,
+      kind: variables.entityID ? "entity" : "media",
+      watched: false,
+      watchlisted: false,
+      rating: 0,
+    };
+    const next = { ...current, rating };
+    store.itemStates[id] = next;
+    return { setRating: next };
+  }
+
+  if (matchesOp(op, query, "MusicQueue")) {
+    return { musicQueue: store.musicQueue };
+  }
+  if (matchesOp(op, query, "PrePlayQueue")) {
+    return {
+      prePlayQueue: store.tracks.slice(0, 5).map((trk) => ({
+        mediaID: trk.id,
+        title: trk.title,
+        durationSeconds: trk.durationSeconds ?? 210,
+        role: "track",
+        label: "Next Track",
+      })),
+    };
+  }
+  if (matchesOp(op, query, "Markers") || query.includes("markers(")) {
+    const mediaID = String(variables.mediaID ?? "ep-northern-102");
+    return { markers: STORY_MARKERS[mediaID] ?? [] };
+  }
+
+  // --- Console Operations ------------------------------------------------
+  if (matchesOp(op, query, "HostMetrics")) {
+    return { hostMetrics: store.hostMetrics };
+  }
+  if (matchesOp(op, query, "LiveSessions")) {
+    return { liveSessions: store.liveSessions };
+  }
+  if (matchesOp(op, query, "MySessions")) {
+    return {
+      mySessions: {
+        sessions: store.state === "empty" ? [] : STORY_MY_SESSIONS,
+        streamTokens: [],
+      },
+    };
+  }
+  if (matchesOp(op, query, "TerminateSession")) {
+    const sessionID = String(variables.sessionID ?? "");
+    store.liveSessions = store.liveSessions.filter((s) => s.sessionID !== sessionID);
+    return { terminateSession: { sessionID, terminated: true } };
+  }
+  if (matchesOp(op, query, "LibraryHealth")) {
+    return { libraryHealth: store.libraryHealth };
+  }
+  if (matchesOp(op, query, "ConsolePluginStanding")) {
+    return {
+      consoleConfig: {
+        plugins: store.consoleConfig.plugins.map((p) => ({
+          id: p.id,
+          provenance: "First-Party",
+          trustState: "Trusted",
+        })),
+      },
+    };
+  }
+  if (matchesOp(op, query, "ConsoleConfig")) {
+    return { consoleConfig: store.consoleConfig };
+  }
+  if (matchesOp(op, query, "SetPluginActive")) {
+    const id = String(variables.id ?? variables.pluginID ?? "");
+    const active = Boolean(variables.active);
+    store.consoleConfig = {
+      ...store.consoleConfig,
+      plugins: store.consoleConfig.plugins.map((p) => (p.id === id ? { ...p, active } : p)),
+    };
+    return { setPluginActive: store.consoleConfig };
+  }
+  if (matchesOp(op, query, "SetConsoleConfig")) {
+    const patch = (variables.input as Record<string, unknown> | undefined) ?? variables;
+    store.consoleConfig = {
+      ...store.consoleConfig,
+      ...patch,
+    } as ConsoleConfigInfo;
+    return { setConsoleConfig: store.consoleConfig };
+  }
+  if (matchesOp(op, query, "PluginCatalog")) {
+    return { pluginCatalog: store.pluginCatalog };
+  }
+  if (matchesOp(op, query, "PluginRegistries")) {
+    return { pluginRegistries: STORY_PLUGIN_REGISTRIES };
+  }
+  if (matchesOp(op, query, "FetchPluginRegistryKeys")) {
+    return { fetchPluginRegistryKeys: STORY_PLUGIN_REGISTRIES.registries[0]?.publicKeys ?? [] };
+  }
+  if (matchesOp(op, query, "PluginDiagnostics")) {
+    const pluginID = String(variables.pluginID ?? "tmdb-metadata");
+    return {
+      pluginDiagnostics:
+        STORY_PLUGIN_DIAGNOSTICS[pluginID] ?? STORY_PLUGIN_DIAGNOSTICS["tmdb-metadata"],
+    };
+  }
+  if (matchesOp(op, query, "Devices")) {
+    return { devices: store.devices };
+  }
+  if (matchesOp(op, query, "RevokeDevice")) {
+    const deviceID = String(variables.deviceID ?? "");
+    store.devices = store.devices.map((d) =>
+      d.deviceID === deviceID ? { ...d, revoked: true, signedIn: false } : d,
+    );
+    return { revokeDevice: { deviceID, revoked: true } };
+  }
+  if (matchesOp(op, query, "SetDeviceRole")) {
+    const deviceID = String(variables.deviceID ?? "");
+    const role = String(variables.role ?? "viewer");
+    store.devices = store.devices.map((d) => (d.deviceID === deviceID ? { ...d, role } : d));
+    return { setDeviceRole: { deviceID, role } };
+  }
+  if (matchesOp(op, query, "MintPairingCode")) {
+    return {
+      mintPairingCode: {
+        code: "BF-4829-KX",
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      },
+    };
+  }
+  if (matchesOp(op, query, "PairingRequests")) {
+    return { pairingRequests: [] };
+  }
+  if (matchesOp(op, query, "RemoteAccess")) {
+    return { remoteAccess: STORY_REMOTE_ACCESS };
+  }
+
+  // --- Manage Operations (Unmatched, Libraries, Subscriptions, Backups) ---
+  if (matchesOp(op, query, "UnmatchedQueue")) {
+    const offset = Number(variables.offset ?? 0);
+    const limit = Number(variables.limit ?? 200);
+    return { unmatchedQueue: store.unmatchedItems.slice(offset, offset + limit) };
+  }
+  if (matchesOp(op, query, "FixMatchSources")) {
+    return { fixMatchSources: STORY_FIX_MATCH_SOURCES };
+  }
+  if (matchesOp(op, query, "FixMatchCurrent")) {
+    const mediaID = String(variables.mediaID ?? "");
+    return { fixMatchCurrent: STORY_FIX_MATCH_CURRENT[mediaID] ?? null };
+  }
+  if (matchesOp(op, query, "FixMatchLockedFields")) {
+    return { fixMatchLockedFields: [] };
+  }
+  if (matchesOp(op, query, "IdentifySearch")) {
+    const q = String(variables.query ?? "").toLowerCase();
+    const all = Object.values(STORY_FIX_MATCH_CANDIDATES).flat();
+    const hits = q ? all.filter((c) => c.title.toLowerCase().includes(q)) : all;
+    return { identifySearch: hits.length > 0 ? hits : all.slice(0, 2) };
+  }
+  if (matchesOp(op, query, "FixMatch") && query.includes("mutation")) {
+    const mediaID = String(variables.mediaID ?? "");
+    store.unmatchedItems = store.unmatchedItems.filter((item) => item.mediaID !== mediaID);
+    return { fixMatch: { mediaID, matched: true } };
+  }
+  if (matchesOp(op, query, "DismissUnmatched")) {
+    const mediaID = String(variables.mediaID ?? "");
+    store.unmatchedItems = store.unmatchedItems.filter((item) => item.mediaID !== mediaID);
+    return { dismissUnmatched: true };
+  }
+  if (matchesOp(op, query, "RunHealthBulkOp")) {
+    const affected = store.unmatchedItems.length;
+    return { runHealthBulkOp: { affected } };
+  }
+  if (matchesOp(op, query, "SetLibraryPreviewClips")) {
+    const id = String(variables.libraryID ?? variables.id ?? "");
+    const previewClips = Boolean(variables.previewClips ?? variables.enabled);
+    store.libraries = store.libraries.map((lib) =>
+      lib.id === id ? { ...lib, previewClips } : lib,
+    );
+    return { setLibraryPreviewClips: { id, previewClips } };
+  }
+  if (matchesOp(op, query, "SetLibraryShowOnHome")) {
+    const id = String(variables.libraryID ?? variables.id ?? "");
+    const showOnHome = Boolean(variables.showOnHome);
+    store.libraries = store.libraries.map((lib) => (lib.id === id ? { ...lib, showOnHome } : lib));
+    return { setLibraryShowOnHome: { id, showOnHome } };
+  }
+  if (matchesOp(op, query, "ScanLibrary")) {
+    return { scanLibrary: { started: true } };
+  }
+  if (matchesOp(op, query, "Subscriptions")) {
+    return { subscriptions: store.state === "empty" ? [] : STORY_SUBSCRIPTIONS };
+  }
+  if (matchesOp(op, query, "BackupStatus")) {
+    return { backupStatus: STORY_BACKUP_STATUS };
+  }
+  if (matchesOp(op, query, "BackupKeyStatus")) {
+    return { backupKeyStatus: STORY_BACKUP_KEY_STATUS };
+  }
+  if (matchesOp(op, query, "BackupHistory")) {
+    return { backupHistory: store.state === "empty" ? [] : STORY_BACKUP_HISTORY };
+  }
+
+  // --- Plugin Surfaces ---------------------------------------------------
+  if (matchesOp(op, query, "PluginSurfaces")) {
+    const placement = variables.placement as string | undefined;
+    const list = placement
+      ? store.pluginSurfaces.filter((s) => s.placement === placement)
+      : store.pluginSurfaces;
+    return { pluginSurfaces: list };
+  }
+
+  if (matchesOp(op, query, "PluginSurfaceQuery")) {
+    const pluginID = String(variables.pluginID ?? "tmdb-metadata");
+    const surfaceID = String(variables.surfaceID ?? "discovery-queue");
+    const key = `${pluginID}:${surfaceID}`;
+    const base =
+      store.pluginSurfaceData[key] ??
+      buildPluginSurfaceQuery(pluginID, surfaceID, store.state === "degraded");
+    const q = String(variables.query ?? "")
+      .trim()
+      .toLowerCase();
+    const filter = String(variables.filter ?? "")
+      .trim()
+      .toLowerCase();
+    let items = base.items;
+    if (q) {
+      items = items.filter(
+        (it) =>
+          it.title.toLowerCase().includes(q) ||
+          (it.subtitle?.toLowerCase().includes(q) ?? false) ||
+          (it.description?.toLowerCase().includes(q) ?? false),
+      );
+    }
+    if (filter && filter !== "all") {
+      items = items.filter((it) => {
+        const badge = (it.badgeLabel ?? "").toLowerCase();
+        if (filter === "ready") return badge.includes("ready") || badge.includes("pending");
+        if (filter === "pinned") return badge.includes("pinned") || badge.includes("synced");
+        return badge.includes(filter);
+      });
+    }
+    return {
+      pluginSurfaceQuery: {
+        ...base,
+        items,
+      },
+    };
+  }
+
+  if (matchesOp(op, query, "InvokePluginSurfaceAction")) {
+    const pluginID = String(variables.pluginID ?? "tmdb-metadata");
+    const surfaceID = String(variables.surfaceID ?? "discovery-queue");
+    const actionID = String(variables.actionID ?? "");
+    const note = typeof variables.note === "string" ? variables.note : undefined;
+    const key = `${pluginID}:${surfaceID}`;
+    const current = store.pluginSurfaceData[key];
+
+    if (actionID === "toggle-auto-artwork" && current?.headerToggles) {
+      current.headerToggles = current.headerToggles.map((toggle) =>
+        toggle.actionID === actionID ? { ...toggle, checked: !toggle.checked } : toggle,
+      );
+      const nextChecked = current.headerToggles.find((t) => t.actionID === actionID)?.checked;
+      return {
+        invokePluginSurfaceAction: {
+          ok: true,
+          message: nextChecked ? "Auto-refresh enabled." : "Auto-refresh paused.",
+          refresh: true,
+          item: null,
+        } satisfies PluginSurfaceActionResponse,
+      };
+    }
+
+    if (actionID === "sync-all" && current) {
+      current.items = current.items.map((it) => ({
+        ...it,
+        badgeLabel: "Synced",
+        badgeTone: "success",
+      }));
+      return {
+        invokePluginSurfaceAction: {
+          ok: true,
+          message: `Synced ${current.items.length} catalog entries.`,
+          refresh: true,
+          item: null,
+        } satisfies PluginSurfaceActionResponse,
+      };
+    }
+
+    if (current) {
+      const target =
+        current.items.find((it) => it.actions?.some((a) => a.id === actionID)) ?? current.items[0];
+      if (target) {
+        const updatedItem = {
+          ...target,
+          badgeLabel: actionID === "pin-note" ? "Pinned" : "Synced",
+          badgeTone: actionID === "pin-note" ? "accent" : "success",
+          description: note ? `${target.description ?? ""} · Note: ${note}` : target.description,
+        };
+        current.items = current.items.map((it) => (it.id === target.id ? updatedItem : it));
+        return {
+          invokePluginSurfaceAction: {
+            ok: true,
+            message: note ? `Saved note "${note}" on ${target.title}.` : `Updated ${target.title}.`,
+            refresh: false,
+            item: updatedItem,
+          } satisfies PluginSurfaceActionResponse,
+        };
+      }
+    }
+
+    return {
+      invokePluginSurfaceAction: {
+        ok: true,
+        message: "Action completed.",
+        refresh: false,
+        item: null,
+      } satisfies PluginSurfaceActionResponse,
+    };
+  }
+
+  return {};
+}
+
+function resolveRestEndpoint(
+  store: StoryMockStore,
+  url: string,
+  method: string,
+): Response | undefined {
+  const path = url.split("?")[0] ?? url;
+  if (path === "/api/manifest" && method === "GET") {
+    if (store.state === "empty") {
+      return jsonResponse({ ...STORY_MANIFEST, libraries: [], navigation: [] });
+    }
+    return jsonResponse(STORY_MANIFEST);
+  }
+  if (path === "/api/compatibility") {
+    return jsonResponse({ compatible: true, messageClass: "ok", minClientVersion: "1.0.0" });
+  }
+  if (path === "/api/setup") {
+    return jsonResponse({ required: false, tokenRequired: false, securityMode: "home" });
+  }
+  if (path === "/api/web/oidc/status") {
+    return jsonResponse({ enabled: false });
+  }
+  if (path === "/api/media/upload-grants") {
+    return jsonResponse({ grants: [] });
+  }
+  if (path === "/api/events") {
+    return createLiveEventStreamResponse();
+  }
+  if (path.startsWith("/api/")) {
+    return jsonResponse({ ok: true });
+  }
+  return undefined;
+}
+
+/**
+ * Create a deterministic, stateful `fetch` implementation for Storybook stories
+ * and jsdom tests. Intercepts `/api/graphql` and `/api/*` REST calls.
+ */
+export function createStoryMockFetch(options: CreateStoryMockFetchOptions = {}): typeof fetch {
+  const state: StoryDataState = options.dataState ?? "populated";
+  const store = createStoryMockStore(state);
+  const customHandlers = options.mockHandlers ?? {};
+  const fallbackFetch = options.baseFetch;
+
+  const mockFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const rawUrl =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+
+    const parsedPath = rawUrl.startsWith("http")
+      ? new URL(rawUrl).pathname
+      : (rawUrl.split("?")[0] ?? rawUrl);
+    const isApiRequest = parsedPath === "/api/graphql" || parsedPath.startsWith("/api/");
+
+    if (!isApiRequest) {
+      if (fallbackFetch) return fallbackFetch(input, init);
+      return jsonResponse({ error: `Unmocked URL: ${rawUrl}` }, 404);
+    }
+
+    if (state === "loading") {
+      // Event stream does not need to block forever on error/loading, or can remain pending cleanly.
+      return pendingForever(signal);
+    }
+
+    let parsedBody: unknown;
+    let query = "";
+    let operationName: string | undefined;
+    let variables: Record<string, unknown> = {};
+
+    if (typeof init?.body === "string") {
+      try {
+        parsedBody = JSON.parse(init.body) as unknown;
+      } catch {
+        parsedBody = init.body;
+      }
+    }
+
+    if (parsedPath === "/api/graphql" && typeof parsedBody === "object" && parsedBody !== null) {
+      const gqlBody = parsedBody as {
+        query?: unknown;
+        operationName?: unknown;
+        variables?: unknown;
+      };
+      query = typeof gqlBody.query === "string" ? gqlBody.query : "";
+      operationName =
+        typeof gqlBody.operationName === "string"
+          ? gqlBody.operationName
+          : extractOperationName(query);
+      if (typeof gqlBody.variables === "object" && gqlBody.variables !== null) {
+        variables = gqlBody.variables as Record<string, unknown>;
+      }
+    }
+
+    const ctx: StoryMockHandlerContext = {
+      state,
+      store,
+      url: rawUrl,
+      method,
+      query,
+      operationName,
+      variables,
+      body: parsedBody,
+    };
+
+    const handlerKey =
+      (operationName && customHandlers[operationName] ? operationName : undefined) ??
+      (customHandlers[parsedPath] ? parsedPath : undefined) ??
+      (customHandlers["*"] ? "*" : undefined);
+
+    if (handlerKey) {
+      const customResult = await customHandlers[handlerKey](ctx);
+      if (customResult !== undefined) {
+        return customResult instanceof Response ? customResult : jsonResponse(customResult);
+      }
+    }
+
+    if (state === "error") {
+      if (parsedPath === "/api/graphql") {
+        return jsonResponse(
+          {
+            errors: [
+              {
+                message: `Simulated server error for ${operationName ?? "GraphQL operation"}: upstream store unavailable`,
+                extensions: { code: "UNAVAILABLE" },
+              },
+            ],
+          },
+          200,
+        );
+      }
+      return jsonResponse({ error: `Simulated HTTP 503 for ${parsedPath}` }, 503);
+    }
+
+    if (parsedPath === "/api/graphql") {
+      const data = resolveGraphQL(store, query, operationName, variables);
+      return jsonResponse({ data }, 200);
+    }
+
+    const restResponse = resolveRestEndpoint(store, rawUrl, method);
+    if (restResponse) return restResponse;
+
+    return jsonResponse({ error: "Not found" }, 404);
+  };
+
+  Object.defineProperty(mockFetch, "__isStoryMockFetch", { value: true });
+  return mockFetch as typeof fetch;
+}

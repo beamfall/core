@@ -22,6 +22,7 @@ import { DirectionProvider } from "@/components/ui/astryx-primitives";
 import * as atomStories from "@/components/ui/atoms.stories";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
+import * as interactiveStateStories from "@/storybook/interactive-states.stories";
 import { expectNoAxeViolations, expectNoPositiveTabindex } from "@/test/axe";
 
 afterEach(() => {
@@ -54,6 +55,7 @@ const composedPlayerStories = Object.entries(composeStories(playerStories));
 const composedPluginStories = Object.entries(composeStories(pluginStories));
 const composedConsoleStories = Object.entries(composeStories(consoleStories));
 const composedManageStories = Object.entries(composeStories(manageStories));
+const composedInteractiveStateStories = Object.entries(composeStories(interactiveStateStories));
 
 async function assertStoryAccessible(Story: () => ReactNode, silenceConsoleError = false) {
   if (silenceConsoleError) {
@@ -179,6 +181,15 @@ describe("Storybook accessibility (axe-core)", () => {
 
   describe("Manage / Library Manager Views (manage.stories.tsx)", () => {
     it.each(composedManageStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+
+  describe("Tier 5 / Interactive States (interactive-states.stories.tsx)", () => {
+    it.each(composedInteractiveStateStories)(
       "%s passes axe-core and tabindex checks",
       async (_name, Story) => {
         await assertStoryAccessible(Story);

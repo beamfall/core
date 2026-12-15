@@ -673,6 +673,8 @@ export function EntityMasterDetailBrowse({
                     key={item.id}
                     className="bf-card-shell bf-master-detail-item"
                     data-selected={isSelected ? "true" : undefined}
+                    aria-posinset={index + 1}
+                    aria-setsize={filteredItems.length}
                   >
                     <Link
                       to={href}
@@ -681,8 +683,6 @@ export function EntityMasterDetailBrowse({
                       className="bf-card bf-master-detail-card"
                       aria-label={accessibleName}
                       aria-current={isSelected ? "true" : undefined}
-                      aria-posinset={index + 1}
-                      aria-setsize={filteredItems.length}
                       tabIndex={isSplitActive ? (isSelected ? 0 : -1) : undefined}
                       onClick={(event) => {
                         if (isModifiedClick(event)) return;

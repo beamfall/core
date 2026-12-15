@@ -22,6 +22,8 @@ import type { ViewportMap } from "storybook/viewport";
 import { DirectionProvider } from "@/components/ui/astryx-primitives";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
+import type { StoryDataState, StoryMockHandler } from "@/storybook/mockApi";
+import { StoryDataDecorator, StorySessionProvider } from "@/storybook/StoryDataDecorator";
 
 type RegisterMode = "viewer" | "manage" | "console" | "cinema";
 type ThemeMode = "dark" | "light";
@@ -125,6 +127,21 @@ const preview: Preview = {
         dynamicTitle: true,
       },
     },
+    dataState: {
+      description: "Mock API data state (StoryDataDecorator)",
+      toolbar: {
+        title: "Data State",
+        icon: "database",
+        items: [
+          { value: "populated", title: "Populated" },
+          { value: "loading", title: "Loading" },
+          { value: "empty", title: "Empty" },
+          { value: "error", title: "Error" },
+          { value: "degraded", title: "Degraded" },
+        ],
+        dynamicTitle: true,
+      },
+    },
   },
   initialGlobals: {
     register: "auto",
@@ -148,11 +165,31 @@ const preview: Preview = {
         globalRegister && globalRegister !== "auto" ? globalRegister : (paramRegister ?? "viewer");
       const theme = (context.globals.theme as ThemeMode | undefined) ?? "dark";
       const direction = (context.globals.direction as DirectionMode | undefined) ?? "ltr";
+      const mockEnabled = context.parameters.mockApi !== false;
+      const dataState =
+        (context.globals.dataState as StoryDataState | undefined) ??
+        (context.parameters.dataState as StoryDataState | undefined) ??
+        "populated";
+      const mockHandlers = context.parameters.mockHandlers as
+        | Record<string, StoryMockHandler>
+        | undefined;
+
+      const content = (
+        <StorybookShell register={register} theme={theme} direction={direction}>
+          <StorySessionProvider>
+            <Story />
+          </StorySessionProvider>
+        </StorybookShell>
+      );
+
+      if (!mockEnabled) {
+        return content;
+      }
 
       return (
-        <StorybookShell register={register} theme={theme} direction={direction}>
-          <Story />
-        </StorybookShell>
+        <StoryDataDecorator dataState={dataState} mockHandlers={mockHandlers}>
+          {content}
+        </StoryDataDecorator>
       );
     },
   ],
