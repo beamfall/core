@@ -15,11 +15,17 @@ import {
 } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
+import { expectNoAxeViolations } from "@/test/axe";
 import { resetQueueCoordinatorForTest } from "../lib/musicQueue";
 import { resetPlayNextForTest, setActivePlayingMediaID } from "../lib/watchQueue";
 import { resetAlwaysSkipForTest } from "../player/alwaysSkip";
+import { usePlayerHost } from "../player/PlayerHost";
 import { preloadPlayer } from "../player/preload";
-import { TrackList } from "./TrackList";
+import { ContainerTracks, TrackList } from "./TrackList";
+
+vi.mock("../player/PlayerHost", () => ({
+  usePlayerHost: vi.fn(() => null),
+}));
 
 vi.mock("../player/preload", () => ({
   preloadPlayer: vi.fn(),
@@ -56,6 +62,7 @@ describe("TrackList queue actions (CORE-2845)", () => {
   beforeEach(() => {
     window.localStorage.clear();
     resetAlwaysSkipForTest();
+    vi.mocked(usePlayerHost).mockReset().mockReturnValue(null);
     vi.mocked(fetchClientPrefs).mockResolvedValue([]);
     vi.mocked(setClientPref).mockResolvedValue({ key: "player.alwaysSkipTracks" });
     vi.mocked(fetchMedia).mockResolvedValue(null);
@@ -337,5 +344,90 @@ describe("TrackList queue actions (CORE-2845)", () => {
     expect(detailOut.startsWith("/media/t1 ")).toBe(true);
     const detailState = JSON.parse(detailOut.slice("/media/t1 ".length));
     expect(detailState.queue).toEqual(albumQueue);
+  });
+
+  it("plays unlocked rows and play buttons docked in PlayerHost without leaving the page and passes axe", async () => {
+    const playDocked = vi.fn();
+    vi.mocked(usePlayerHost).mockReturnValue({
+      attach: vi.fn(),
+      playDocked,
+      detach: vi.fn(),
+      stop: vi.fn(),
+    });
+    vi.mocked(fetchClientPrefs).mockResolvedValue([
+      { key: "player.alwaysSkipTracks", value: '["t2"]' },
+    ]);
+
+    function RouteProbe({ label }: { label: string }) {
+      const location = useLocation();
+      return <output aria-label={label}>{location.pathname}</output>;
+    }
+
+    const albumQueue = [
+      { id: "t1", title: "Track One", mediaClass: "audio" },
+      { id: "t2", title: "Track Two", mediaClass: "audio" },
+    ];
+    const rows = [
+      { number: 1, item: makeTrack("t1", "Track One"), durationSeconds: 180 },
+      { number: 2, item: makeTrack("t2", "Track Two"), durationSeconds: 200 },
+      { number: 3, item: makeTrack("t3", "Locked Track", true), durationSeconds: 150 },
+    ];
+
+    const { container } = render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <ContainerTracks
+                  tracks={rows}
+                  currentID="t1"
+                  headerAction={<input type="search" aria-label="Search album" />}
+                />
+              }
+            />
+            <Route path="/watch/:id" element={<RouteProbe label="watch route" />} />
+            <Route path="/media/:id" element={<RouteProbe label="media route" />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await screen.findByRole("button", { name: "Stop skipping Track Two" });
+
+    // Row click plays docked with the full album queue and allowSkipped for skipped rows.
+    fireEvent.click(screen.getByRole("link", { name: /Track Two/ }));
+    expect(playDocked).toHaveBeenCalledTimes(1);
+    expect(playDocked.mock.calls[0]?.[0]).toMatchObject({
+      mediaId: "t2",
+      search: "",
+      state: {
+        queue: albumQueue,
+        allowSkipped: true,
+      },
+    });
+    expect(typeof playDocked.mock.calls[0]?.[0]?.titleSelectionEpoch).toBe("number");
+    expect(screen.queryByRole("status", { name: "watch route" })).toBeNull();
+
+    // Hover/focus play glyph button also plays docked.
+    fireEvent.click(screen.getByRole("button", { name: "Play Track One" }));
+    expect(playDocked).toHaveBeenCalledTimes(2);
+    expect(playDocked.mock.calls[1]?.[0]).toMatchObject({
+      mediaId: "t1",
+      search: "",
+      state: {
+        queue: albumQueue,
+      },
+    });
+    expect(screen.queryByRole("status", { name: "watch route" })).toBeNull();
+
+    await expectNoAxeViolations(container);
+
+    // Locked rows still link to /media/<id>.
+    fireEvent.click(screen.getByRole("link", { name: /Locked Track/ }));
+    expect(await screen.findByRole("status", { name: "media route" })).toHaveTextContent(
+      "/media/t3",
+    );
   });
 });

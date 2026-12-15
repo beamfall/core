@@ -18,6 +18,7 @@ import {
 } from "../lib/trackList";
 import type { PlayQueueItem } from "../lib/watchQueue";
 import { useAlwaysSkipTracks } from "../player/alwaysSkip";
+import { usePlayerHost } from "../player/PlayerHost";
 import { preloadPlayer } from "../player/preload";
 import { MediaItemCardMenu } from "./MediaItemCardMenu";
 import "./listening.css";
@@ -34,6 +35,7 @@ export function ContainerTracks({
   title,
   currentID,
   sequenced = false,
+  headerAction,
 }: {
   tracks: readonly TrackRow[];
   /** The section heading; defaults to the list label. */
@@ -42,14 +44,19 @@ export function ContainerTracks({
   currentID?: string;
   /** Each row plays alone rather than queueing the rows after it. */
   sequenced?: boolean;
+  /** Optional trailing header control (e.g. inline search). */
+  headerAction?: ReactNode;
 }) {
   const t = useT();
   const queue = sequenced ? null : audioQueue(tracks.map((track) => track.item));
   return (
     <section className="bf-section flex flex-col gap-3">
-      <h2 className="bf-section-title">
-        <span>{title ?? t("trackListLabel")}</span>
-      </h2>
+      <div className="bf-tracks-header">
+        <h2 className="bf-section-title">
+          <span>{title ?? t("trackListLabel")}</span>
+        </h2>
+        {headerAction}
+      </div>
       {trackGroups(tracks).map(({ group, rows: groupRows }) => {
         if (group === undefined)
           return (
@@ -95,6 +102,7 @@ export function TrackList({
 }) {
   const t = useT();
   const navigate = useNavigate();
+  const host = usePlayerHost();
   const identity = useViewerIdentity();
   const { isSkipped, toggleAlwaysSkip } = useAlwaysSkipTracks(identity);
 
@@ -119,13 +127,22 @@ export function TrackList({
               ...(skipped ? { allowSkipped: true } : {}),
             },
           });
-        const play = () =>
-          navigate(watchPath, {
-            state: {
-              ...playState(identity, rowQueue, item),
-              ...(skipped ? { allowSkipped: true } : {}),
-            },
-          });
+        const play = () => {
+          const nextState = {
+            ...playState(identity, rowQueue, item),
+            ...(skipped ? { allowSkipped: true } : {}),
+          };
+          if (host?.playDocked) {
+            host.playDocked({
+              mediaId: item.id,
+              state: nextState,
+              search: "",
+              titleSelectionEpoch: Date.now(),
+            });
+            return;
+          }
+          navigate(watchPath, { state: nextState });
+        };
         return (
           <li
             key={item.id}
@@ -153,13 +170,13 @@ export function TrackList({
                 <ActionTooltip label={t("trackPlay", { title: item.title })}>
                   <button
                     type="button"
-                    className="bf-row-play"
+                    className="bf-row-play bf-track-play-slot"
                     aria-label={t("trackPlay", { title: item.title })}
                     onClick={play}
                     onPointerEnter={preloadPlayer}
                     onFocus={preloadPlayer}
                   >
-                    <Play aria-hidden />
+                    <Play aria-hidden="true" fill="currentColor" />
                   </button>
                 </ActionTooltip>
                 <MediaItemCardMenu

@@ -347,3 +347,31 @@ describe("MiniPlayer gapless Web Audio playback", () => {
     expect(pauseGapless).not.toHaveBeenCalled();
   });
 });
+
+describe("MiniPlayer maximize control", () => {
+  it("exposes an accessible Open player button with title and calls onOpen", () => {
+    const videoRef = createRef<HTMLVideoElement>();
+    const onOpen = vi.fn();
+    render(
+      <I18nProvider initialLocale="en">
+        <video ref={videoRef} />
+        <MiniPlayer
+          videoRef={videoRef}
+          title="Track One"
+          credits={[]}
+          artworkURL=""
+          mediaID="m1"
+          songScale={1}
+          onOpen={onOpen}
+          onStop={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    const openBtn = screen.getByRole("button", { name: "Open player" });
+    expect(openBtn).toHaveAttribute("title", "Open player");
+    expect(openBtn).toHaveClass("bf-mini-open");
+    fireEvent.click(openBtn);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+});

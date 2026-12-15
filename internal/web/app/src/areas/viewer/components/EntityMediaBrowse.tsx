@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSourceItems } from "@/lib/graphql";
 import type { MediaRow } from "@/lib/graphql/browse";
@@ -45,6 +45,8 @@ export function EntityMediaBrowse({
   listing,
   guardContainerID,
   probe,
+  tracksSearch,
+  tracksSearchActive = false,
 }: {
   entity: EntityInfo | null;
   items: SourceItem[];
@@ -56,6 +58,10 @@ export function EntityMediaBrowse({
   listing: ListingRows;
   /** The listing relation's attributes (useRelationProbe), shared with the page's Play action. */
   probe: RelationProbe;
+  /** Optional inline search control placed inside the Tracks header row. */
+  tracksSearch?: ReactNode;
+  /** True when the container tracks view has an active search query (keeps header mounted on 0 matches). */
+  tracksSearchActive?: boolean;
 }) {
   const { wanted, rows } = listing;
   if (probe.pending || (wanted && rows === null)) {
@@ -81,7 +87,10 @@ export function EntityMediaBrowse({
     return <SequencedMedia items={items} label={label} />;
   }
   const tracks = containerTrackRows(entity, items, rows);
-  if (tracks) return <ContainerTracks tracks={tracks} />;
+  if (tracks) return <ContainerTracks tracks={tracks} headerAction={tracksSearch} />;
+  if (tracksSearch && tracksSearchActive && items.length === 0) {
+    return <ContainerTracks tracks={[]} headerAction={tracksSearch} />;
+  }
   if (entity && rows && entity.archetype === "person" && isAudioListing(items, rows))
     return <PersonListening entity={entity} items={items} rows={rows} />;
   if (usesMasterDetailBrowse(entity, items) && !(rows && isAudioListing(items, rows)))

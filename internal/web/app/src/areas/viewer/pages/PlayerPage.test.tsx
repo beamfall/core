@@ -4354,7 +4354,7 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
 
   const miniPlayer = () => screen.queryByRole("region", { name: "Now playing" });
 
-  it("starts playback from a sampled track row even when the catalog is offline", async () => {
+  it("starts docked playback from a sampled track row even when the catalog is offline", async () => {
     const sampleHash = "a371bff46385f7ded";
     const item = { id: `media-sample1-${sampleHash}`, kind: "media", title: "Sampled track" };
     vi.mocked(fetchAddressMedia).mockClear().mockRejectedValueOnce(new TypeError("offline"));
@@ -4371,13 +4371,74 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
       `/watch/sample1.${sampleHash}`,
     );
     fireEvent.click(screen.getByRole("button", { name: "Play Sampled track" }));
-    expect(pathname).toBe(`/watch/sample1.${sampleHash}`);
+    expect(pathname).toBe("/");
+    expect(await waitFor(() => miniPlayer())).toBeVisible();
     await waitFor(() =>
       expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === item.id)).toBe(true),
     );
     await waitFor(() => expect(stageVideo()).toBeInTheDocument());
     expect(fetchAddressMedia).not.toHaveBeenCalled();
     vi.mocked(fetchAddressMedia).mockReset();
+  });
+
+  it("plays docked from TrackList, switches/restarts tracks while docked, and maximizes without interrupting audio", async () => {
+    const items = [
+      { id: "media-alpha", kind: "media", title: "Track One", mediaClass: "audio" },
+      { id: "media-beta", kind: "media", title: "Track Two", mediaClass: "audio" },
+    ];
+    renderHosted(
+      { mediaClass: "audio" },
+      {},
+      "/",
+      <TrackList
+        rows={items.map((item, i) => ({ number: i + 1, item, durationSeconds: 180 }))}
+        queue={items}
+        label="Tracks"
+      />,
+    );
+
+    expect(miniPlayer()).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: /Track One/ }));
+    expect(pathname).toBe("/");
+    const region = await waitFor(() => {
+      const found = miniPlayer();
+      if (!found) throw new Error("mini player not docked");
+      return found;
+    });
+    const video = await waitFor(() => stageVideo());
+    const firstCall = vi.mocked(usePlayer).mock.calls.at(-1);
+    const firstStartID = firstCall?.[6];
+    expect(firstCall?.[0]).toBe("media-alpha");
+    expect(typeof firstStartID).toBe("string");
+    expect(firstStartID).not.toBe("");
+
+    // Clicking the same track again while docked mints a new startID to restart cleanly.
+    fireEvent.click(screen.getByRole("button", { name: "Play Track One" }));
+    await waitFor(() => {
+      const nextCall = vi.mocked(usePlayer).mock.calls.at(-1);
+      expect(nextCall?.[0]).toBe("media-alpha");
+      expect(nextCall?.[6]).not.toBe(firstStartID);
+    });
+    expect(stageVideo()).toBe(video);
+
+    // Switching to another track while docked updates the docked player cleanly.
+    fireEvent.click(screen.getByRole("link", { name: /Track Two/ }));
+    await waitFor(() => {
+      const switchCall = vi.mocked(usePlayer).mock.calls.at(-1);
+      expect(switchCall?.[0]).toBe("media-beta");
+    });
+    const betaStartID = vi.mocked(usePlayer).mock.calls.at(-1)?.[6];
+    expect(stageVideo()).toBe(video);
+    expect(pathname).toBe("/");
+
+    // Maximizing from MiniPlayer attaches to /watch/media-beta with skipPrePlay and same startID.
+    vi.mocked(fetchPrePlayQueue).mockClear();
+    fireEvent.click(within(region).getByRole("button", { name: "Open player" }));
+    await waitFor(() => expect(miniPlayer()).toBeNull());
+    expect(pathname).toBe("/watch/media-beta");
+    expect(stageVideo()).toBe(video);
+    expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[6]).toBe(betaStartID);
+    expect(fetchPrePlayQueue).not.toHaveBeenCalled();
   });
 
   it("keeps audio playing on the same media element in a docked mini player across routes", async () => {
@@ -5105,7 +5166,7 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
         await screen.findByRole("button", { name: "Start Track One from the beginning" }),
       );
       await waitFor(() => {
-        expect(miniPlayer()).toBeNull();
+        expect(miniPlayer()).toBeVisible();
         expect(fetchPlaybackInfo).toHaveBeenCalledTimes(2);
         expect(video).toHaveAttribute("src", "/stream/media-alpha");
       });

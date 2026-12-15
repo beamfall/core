@@ -1,5 +1,30 @@
 /* Listening browse (CORE-1635): track lists and playlist rows. Tokens only. */
 
+[data-register="viewer"] .bf-tracks-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+[data-register="viewer"] .bf-tracks-header .bf-section-title {
+  margin: 0;
+}
+
+[data-register="viewer"] .bf-tracks-header .bf-entity-child-search {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 260px;
+  min-width: 0;
+}
+
+[data-register="viewer"] .bf-tracks-header .bf-entity-child-search input {
+  height: 36px;
+  border-radius: var(--radius-field);
+  font-size: 13px;
+}
+
 [data-register="viewer"] .bf-track-list {
   display: flex;
   flex-direction: column;
@@ -27,20 +52,33 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  min-width: 0;
+  border-radius: 8px;
   border-bottom: 1px solid var(--border-hairline);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-track:last-child {
+  border-bottom-color: transparent;
+}
+
+[data-register="viewer"] .bf-track:hover,
+[data-register="viewer"] .bf-track:focus-within {
+  background: color-mix(in oklab, var(--text-primary) 5.5%, transparent);
 }
 
 [data-register="viewer"] .bf-track-row {
   display: grid;
-  flex: 1;
-  grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+  flex: 1 1 0;
+  min-width: 0;
+  grid-template-columns: 2.25rem minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  min-height: 48px;
-  padding: 6px 48px 6px 8px;
+  min-height: 46px;
+  padding: 6px 8px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: 8px;
   background: transparent;
   color: var(--text-primary);
   font: inherit;
@@ -48,9 +86,9 @@
   cursor: pointer;
 }
 
-[data-register="viewer"] .bf-track-row:hover,
 [data-register="viewer"] .bf-track-row:focus-visible {
-  background: color-mix(in oklab, var(--text-primary) 6%, transparent);
+  outline: var(--focus-ring-width, 2px) var(--focus-ring-style, solid) var(--focus-ring);
+  outline-offset: -2px;
 }
 
 [data-register="viewer"] a.bf-track-row {
@@ -60,7 +98,7 @@
 }
 
 /* The row for the Media whose page this is (CORE-3065). */
-[data-register="viewer"] .bf-track[data-current] .bf-track-row {
+[data-register="viewer"] .bf-track[data-current] {
   background: color-mix(in oklab, var(--accent) 12%, transparent);
 }
 
@@ -75,6 +113,21 @@
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   font-size: 13px;
+}
+
+[data-register="viewer"] .bf-track-number {
+  text-align: center;
+  color: var(--text-muted);
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-track-duration {
+  padding-inline-end: 4px;
+}
+
+[data-register="viewer"] .bf-track:has(.bf-track-play-slot):hover .bf-track-number,
+[data-register="viewer"] .bf-track:has(.bf-track-play-slot):focus-within .bf-track-number {
+  opacity: 0;
 }
 
 [data-register="viewer"] .bf-track-copy {
@@ -96,7 +149,92 @@
 }
 
 [data-register="viewer"] .bf-track .bf-child-actions {
-  padding: 0 8px 0 0;
+  gap: 2px;
+  padding: 0 6px 0 0;
+}
+
+/* Spotify/Apple Music-style hover-swap play glyph over the track number column. */
+[data-register="viewer"] .bf-track .bf-child-actions .bf-track-play-slot {
+  position: absolute;
+  inset-inline-start: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.25rem;
+  min-width: 2.25rem;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-track .bf-child-actions .bf-track-play-slot svg {
+  width: 15px;
+  height: 15px;
+}
+
+[data-register="viewer"] .bf-track:hover .bf-child-actions .bf-track-play-slot,
+[data-register="viewer"] .bf-track:focus-within .bf-child-actions .bf-track-play-slot {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  [data-register="viewer"] .bf-track .bf-child-actions .bf-track-play-slot:hover:not(:disabled) {
+    background: transparent;
+    border-color: transparent;
+    color: var(--accent-text);
+  }
+}
+
+/* Subtle borderless overflow trigger on track rows. */
+[data-register="viewer"] .bf-track .bf-child-actions .bf-card-more {
+  position: relative;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-track .bf-child-actions .bf-card-more::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  display: block;
+}
+
+[data-register="viewer"] .bf-track:hover .bf-child-actions .bf-card-more,
+[data-register="viewer"] .bf-track:focus-within .bf-child-actions .bf-card-more,
+[data-register="viewer"] .bf-track .bf-child-actions .bf-card-more[data-popup-open] {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  [data-register="viewer"] .bf-track .bf-child-actions .bf-card-more:hover,
+  [data-register="viewer"] .bf-track .bf-child-actions .bf-card-more:focus-visible {
+    background: var(--control-bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+@media (hover: none) {
+  [data-register="viewer"] .bf-track .bf-child-actions .bf-card-more {
+    opacity: 0.72;
+  }
 }
 
 [data-register="viewer"] .bf-track[data-skipped="true"] .bf-track-title {
@@ -109,11 +247,11 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -125,8 +263,8 @@
 }
 
 [data-register="viewer"] .bf-track-skip svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 [data-register="viewer"] .bf-track:hover .bf-track-skip,
@@ -164,6 +302,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  [data-register="viewer"] .bf-track,
+  [data-register="viewer"] .bf-track-number,
+  [data-register="viewer"] .bf-track .bf-child-actions .bf-track-play-slot,
+  [data-register="viewer"] .bf-track .bf-child-actions .bf-card-more,
   [data-register="viewer"] .bf-track-skip {
     transition: none;
   }
@@ -183,14 +325,36 @@
 }
 
 @media (max-width: 639px) {
+  [data-register="viewer"] .bf-tracks-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  [data-register="viewer"] .bf-tracks-header .bf-entity-child-search {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  [data-register="viewer"] .bf-tracks-header .bf-entity-child-search input {
+    height: 40px;
+    font-size: 16px;
+  }
+
   [data-register="viewer"] .bf-track {
-    gap: 4px;
+    gap: 2px;
   }
 
   [data-register="viewer"] .bf-track-row {
     grid-template-columns: 1.75rem minmax(0, 1fr) auto;
     gap: 8px;
     padding: 8px 4px 8px 6px;
+  }
+
+  [data-register="viewer"] .bf-track .bf-child-actions .bf-track-play-slot {
+    inset-inline-start: 6px;
+    width: 1.75rem;
+    min-width: 1.75rem;
   }
 
   [data-register="viewer"] .bf-track-title {
@@ -209,10 +373,9 @@
   }
 
   [data-register="viewer"] .bf-track .bf-child-actions .bf-card-more,
-  [data-register="viewer"] .bf-track .bf-row-play,
   [data-register="viewer"] .bf-track .bf-track-skip {
-    width: 34px;
-    min-width: 34px;
+    width: 32px;
+    min-width: 32px;
     height: 36px;
     min-height: 36px;
   }

@@ -18,11 +18,13 @@ import type { EntityInfo, Layout, Section, SourceItem } from "@/lib/graphql/type
 import { I18nProvider } from "@/lib/i18n";
 import { clearViewerCache, readViewerCache, writeViewerCache } from "@/lib/viewerCache";
 import type { Locale } from "@/strings";
+import { expectNoAxeViolations } from "@/test/axe";
 import { notifyEngagementChanged } from "../actions/engagementSync";
 import { sectionCacheKey } from "../components/HydratedSection";
 import { entityLinkState } from "../lib/entityPreview";
 import { resetSpoilerGuardForTest } from "../lib/spoilerGuard";
 import * as watchQueue from "../lib/watchQueue";
+import { usePlayerHost } from "../player/PlayerHost";
 import { EntityPage } from "./EntityPage";
 
 const mocks = vi.hoisted(() => ({
@@ -55,6 +57,7 @@ vi.mock("@/lib/session", () => ({
   useSession: () => ({ manifest: { layouts: mocks.layouts }, revealed: mocks.revealed }),
   useViewerIdentity: () => mocks.identity,
 }));
+vi.mock("../player/PlayerHost", () => ({ usePlayerHost: vi.fn(() => null) }));
 vi.mock("../player/preload", () => ({ preloadPlayer: vi.fn() }));
 vi.mock("@/components/chrome/AppShell", () => ({
   AppShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
@@ -156,6 +159,7 @@ function pending<T>() {
 beforeEach(() => {
   mocks.identity = identity;
   mocks.layouts = [];
+  vi.mocked(usePlayerHost).mockReset().mockReturnValue(null);
   vi.mocked(fetchEntity).mockReset();
   vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
   vi.mocked(fetchItemState).mockReset().mockResolvedValue({
@@ -1171,7 +1175,7 @@ describe("EntityPage listening over a Media-only detail Layout (CORE-2362)", () 
   });
 
   it.each([false, true])(
-    "uses listening wording for an audio container with poster %s",
+    "uses listening wording for an audio container with poster %s and hides Up next on Track 1 until started",
     async (poster) => {
       vi.mocked(fetchEntity).mockResolvedValue({
         ...record,
@@ -1181,11 +1185,110 @@ describe("EntityPage listening over a Media-only detail Layout (CORE-2362)", () 
       await act(async () => {});
 
       expect(screen.queryByText("3 unplayed")).toBeNull();
-      expect(screen.getByText("Up next", { exact: true })).toBeInTheDocument();
+      expect(screen.queryByText("Up next", { exact: true })).toBeNull();
       expect(screen.queryByText("3 unwatched")).toBeNull();
       expect(screen.queryByText("On deck")).toBeNull();
     },
   );
+
+  it("shows Up next on an album once playback has moved past Track 1 or has resume progress", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({ ...record, artworkSlots: { poster: "/a/album" } });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      {
+        ...track("t1", "First Song"),
+        index: 1,
+        durationSeconds: 125,
+        engagement: { completed: true },
+      },
+      { ...track("t2", "Second Song"), index: 2, durationSeconds: 125 },
+      { ...track("t3", "Third Song"), index: 3, durationSeconds: 125 },
+    ]);
+    renderEntity();
+    await act(async () => {});
+
+    expect(screen.getByText("Up next", { exact: true })).toBeInTheDocument();
+    expect(
+      screen.getByText("Second Song", { selector: ".bf-entity-next span:last-child" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders a compact album hero with inline metadata, inline Tracks search, docked Play/Shuffle, and zero axe violations", async () => {
+    const playDocked = vi.fn();
+    vi.mocked(usePlayerHost).mockReturnValue({
+      attach: vi.fn(),
+      playDocked,
+      detach: vi.fn(),
+      stop: vi.fn(),
+    });
+    vi.mocked(fetchEntity).mockResolvedValue({
+      ...record,
+      kind: "album",
+      kindDisplayName: { en: "Album" },
+      title: "In Rainbows",
+      artworkSlots: { poster: "/a/album" },
+      fields: [
+        { name: "year", type: "number", value: "2007", label: { en: "Year" } },
+        { name: "release-date", type: "date", value: "2007-12-04", label: { en: "Release Date" } },
+      ],
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      { ...track("t1", "15 Step"), index: 1, durationSeconds: 237, byline: ["Maker A"] },
+      { ...track("t2", "Bodysnatchers"), index: 2, durationSeconds: 242, byline: ["Maker A"] },
+      { ...track("t3", "Nude"), index: 3, durationSeconds: 255, byline: ["Maker A"] },
+    ]);
+    vi.mocked(fetchMediaRows).mockResolvedValue({
+      t1: { ...row("t1", "15 Step", 1, [maker]), durationSeconds: 237 },
+      t2: { ...row("t2", "Bodysnatchers", 2, [maker]), durationSeconds: 242 },
+      t3: { ...row("t3", "Nude", 3, [maker]), durationSeconds: 255 },
+    });
+
+    const { container } = renderEntity();
+    await act(async () => {});
+    await act(async () => {});
+
+    const stage = container.querySelector(".bf-detail-stage");
+    expect(stage).toHaveAttribute("data-album-hero", "true");
+    // Sparse Release Date definition list and boxed bf-detail-facts badge are gone.
+    expect(container.querySelector(".bf-metadata")).toBeNull();
+    expect(container.querySelector(".bf-detail-facts")).toBeNull();
+    expect(screen.queryByText("Release Date")).toBeNull();
+
+    // Crisp single-line inline metadata row below the artist.
+    const meta = within(screen.getByRole("list", { name: "About this item" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(meta).toEqual(["Album", "2007", "3 tracks", "12 min"]);
+
+    // Search sits inside the Tracks header row and stays mounted on 0 matches.
+    const tracksHeader = container.querySelector(".bf-tracks-header");
+    expect(tracksHeader).not.toBeNull();
+    const searchbox = within(tracksHeader as HTMLElement).getByRole("searchbox");
+    expect(searchbox).toBeInTheDocument();
+
+    // Primary Play and Shuffle start docked playback via host.playDocked without navigating.
+    fireEvent.click(container.querySelector(".bf-detail-play") as HTMLElement);
+    expect(playDocked).toHaveBeenCalledTimes(1);
+    expect(playDocked.mock.calls[0]?.[0]).toMatchObject({
+      mediaId: "t1",
+      search: "",
+    });
+    expect(screen.queryByRole("status", { name: "player" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Shuffle" }));
+    expect(playDocked).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("status", { name: "player" })).toBeNull();
+
+    // Zero-match search keeps the Tracks header and searchbox mounted.
+    vi.mocked(fetchSourceItems).mockResolvedValue([]);
+    await userEvent.type(searchbox, "missing-track");
+    expect(await screen.findByText(/No matches for/)).toBeInTheDocument();
+    expect(
+      within(container.querySelector(".bf-tracks-header") as HTMLElement).getByRole("searchbox"),
+    ).toBeInTheDocument();
+
+    await userEvent.clear(searchbox);
+    await expectNoAxeViolations(container);
+  });
 
   it("frames an album's cover square, not in the 2:3 poster frame (CORE-4032)", async () => {
     vi.mocked(fetchEntity).mockResolvedValue({ ...record, artworkSlots: { poster: "/a/album" } });

@@ -330,11 +330,12 @@ export function MiniPlayer({
         </span>
         <button
           type="button"
-          className="bf-mini-button"
+          className="bf-mini-button bf-mini-open"
           aria-label={t("miniPlayerOpen")}
+          title={t("miniPlayerOpen")}
           onClick={onOpen}
         >
-          <Maximize2 aria-hidden />
+          <Maximize2 aria-hidden="true" />
         </button>
         <button
           type="button"
