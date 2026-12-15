@@ -128,7 +128,7 @@ function IntegrationKeys({
       {eligible.length === 0 ? (
         <EmptyState message="jellyfinCompatKeysNoProfiles" />
       ) : (
-        <form onSubmit={onCreate} className="flex flex-wrap items-end gap-2">
+        <form onSubmit={onCreate} className="flex flex-wrap items-end gap-3">
           <div className="min-w-48 flex-1 space-y-1.5">
             <Label htmlFor="jellyfin-compat-key-name">{t("jellyfinCompatKeyName")}</Label>
             <Input
@@ -139,12 +139,12 @@ function IntegrationKeys({
               onChange={(e) => setName(e.target.value)}
             />
           </div>
-          <div className="space-y-1.5">
+          <div className="w-full space-y-1.5 sm:w-auto">
             <Label htmlFor="jellyfin-compat-key-profile">{t("jellyfinCompatKeyProfile")}</Label>
             <NativeSelect
               id="jellyfin-compat-key-profile"
               size="default"
-              className="block"
+              className="block w-full sm:w-auto"
               value={selected}
               onChange={(e) => setProfileID(e.target.value)}
             >

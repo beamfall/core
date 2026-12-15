@@ -10,7 +10,14 @@
  * adds the OKLCH status fills Tailwind utilities can't express cleanly. */
 
 .console-area {
+  min-width: 0;
+  overflow-x: clip;
   font-variant-numeric: tabular-nums;
+}
+
+.console-area [data-slot="label"],
+.console-area .bf-label-with-tip {
+  min-height: 1.25rem;
 }
 
 /* --- Layout: a sticky rail beside a content column with a readable max
@@ -432,6 +439,8 @@ a.console-task:hover .console-task-icon {
 }
 
 .console-card {
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-surface);
   background: var(--bg-surface);
@@ -485,6 +494,10 @@ a.console-task:hover .console-task-icon {
   padding: 14px 18px;
 }
 
+.console-fieldset-body > :not(.console-control-row) + :not(.console-control-row) {
+  margin-top: 12px;
+}
+
 /* A key/value control row inside a fieldset (label left, control right). */
 .console-control-row {
   display: flex;
@@ -493,6 +506,11 @@ a.console-task:hover .console-task-icon {
   gap: 16px;
   padding: 10px 0;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.console-control-row > :first-child,
+.console-control-row > :last-child {
+  min-width: 0;
 }
 
 .console-control-row:first-child {
@@ -512,6 +530,12 @@ a.console-task:hover .console-task-icon {
 
   .console-control-row > :first-child {
     flex: 1 1 12rem;
+  }
+
+  .console-control-row > :last-child {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    max-width: 100%;
   }
 }
 
@@ -706,6 +730,7 @@ a.console-task:hover .console-task-icon {
 
 .console-secret-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -1029,8 +1054,10 @@ a.console-step:hover {
 }
 .console-meter-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
 }
 .console-meter-track {
@@ -1074,7 +1101,7 @@ a.console-step:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 150px;
+  min-width: min(150px, 100%);
 }
 .console-chart-grid-wrap,
 .console-rank-grid {
@@ -1207,6 +1234,15 @@ a.console-step:hover {
   gap: 12px;
   margin-bottom: 16px;
 }
+.console-history-filters > * {
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 639px) {
+  .console-history-filters > * {
+    flex: 1 1 10rem;
+  }
+}
 .console-play-totals {
   margin: 0 0 12px;
   color: var(--text-secondary);
@@ -1214,6 +1250,7 @@ a.console-step:hover {
 }
 .console-window-toggle {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 .console-rank-list {

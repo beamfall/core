@@ -111,8 +111,8 @@ function ApiTokens() {
   return (
     <Section heading="apiTokens" lead="apiTokensLead">
       <div className="console-card console-card-pad">
-        <form onSubmit={onCreate} className="flex items-end gap-2">
-          <div className="flex-1 space-y-1.5" data-setting="console.api.tokens">
+        <form onSubmit={onCreate} className="flex flex-wrap items-end gap-3">
+          <div className="min-w-48 flex-1 space-y-1.5" data-setting="console.api.tokens">
             <span className="bf-label-with-tip">
               <Label htmlFor="api-token-name">{t("apiTokenName")}</Label>
               <HelpTip label={t("apiTokens")} text="accessHelpApiTokensTip" />

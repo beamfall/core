@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { TableCell, TableRow } from "@/components/ui/table";
 import {
   createRetentionRule,
   deleteRetentionRule,
@@ -93,6 +94,7 @@ export function Retention() {
               <Input
                 aria-label={t("retentionRuleNameLabel")}
                 placeholder={t("retentionRuleNamePlaceholder")}
+                className="w-full sm:w-56"
                 value={draft.name}
                 onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                 required
@@ -108,7 +110,10 @@ export function Retention() {
                 value={draft.targetLibraryID}
                 onValueChange={(id) => setDraft((d) => ({ ...d, targetLibraryID: id }))}
               >
-                <SelectTrigger aria-label={t("retentionRuleLibraryLabel")} className="min-w-48">
+                <SelectTrigger
+                  aria-label={t("retentionRuleLibraryLabel")}
+                  className="w-full sm:min-w-48"
+                >
                   <SelectValue placeholder={t("retentionRuleLibraryPick")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -130,7 +135,10 @@ export function Retention() {
                 value={sourceMode}
                 onValueChange={(mode) => setSourceMode(mode as SourceMode)}
               >
-                <SelectTrigger aria-label={t("retentionRuleSourceLabel")} className="min-w-48">
+                <SelectTrigger
+                  aria-label={t("retentionRuleSourceLabel")}
+                  className="w-full sm:min-w-48"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -182,33 +190,31 @@ export function Retention() {
       {!loading && !failed && data && data.length > 0 && (
         <DataTable
           columns={[
-            { key: "name" },
-            { key: "grace" },
-            { key: "enabled" },
-            { key: "actions", numeric: true },
+            { key: "name", label: t("retentionRuleNameLabel") },
+            { key: "grace", label: t("retentionRuleGraceLabel") },
+            { key: "enabled", label: t("active") },
+            { key: "actions", label: "", numeric: true },
           ]}
         >
           {data.map((rule) => (
-            <tr key={rule.id}>
-              <td className="py-2 pr-4 font-medium">{rule.name}</td>
-              <td className="py-2 pr-4 text-sm text-muted-foreground">
-                {daysLabel(rule.graceDays)}
-              </td>
-              <td className="py-2 pr-4">
+            <TableRow key={rule.id}>
+              <TableCell className="font-medium">{rule.name}</TableCell>
+              <TableCell className="text-muted-foreground">{daysLabel(rule.graceDays)}</TableCell>
+              <TableCell>
                 <Switch
                   checked={rule.enabled}
                   onCheckedChange={() => handleToggle(rule)}
                   aria-label={t("retentionRuleEnabledToggle")}
                 />
-              </td>
-              <td className="py-2 text-right">
+              </TableCell>
+              <TableCell className="text-right">
                 <ConfirmButton
                   onConfirm={() => handleDelete(rule)}
                   label={t("retentionRuleDelete")}
                   confirm="retentionRuleDeleteConfirm"
                 />
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
         </DataTable>
       )}

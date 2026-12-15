@@ -103,7 +103,7 @@ function FilterSelect({
   return (
     <ManageField id={id} label={label}>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger id={id} className="w-44">
+        <SelectTrigger id={id} className="w-full sm:w-44">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -171,7 +171,7 @@ function FilterBar({
         <Input
           id="history-from"
           type="date"
-          className="w-40"
+          className="w-full sm:w-40"
           value={value.from}
           max={value.to || undefined}
           onChange={(e) => set("from")(e.target.value)}
@@ -181,7 +181,7 @@ function FilterBar({
         <Input
           id="history-to"
           type="date"
-          className="w-40"
+          className="w-full sm:w-40"
           value={value.to}
           min={value.from || undefined}
           onChange={(e) => set("to")(e.target.value)}

@@ -243,7 +243,7 @@ export function Webhooks() {
           <form
             onSubmit={handleSave}
             aria-label={t("webhooksAdd")}
-            className="mb-4 flex flex-col gap-3 rounded-md border p-4"
+            className="console-card console-card-pad mb-4 flex flex-col gap-4"
           >
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
@@ -432,7 +432,7 @@ export function Webhooks() {
                   )}
                 </TableCell>
                 <TableCell className="text-right">
-                  <div className="flex justify-end gap-2">
+                  <div className="flex flex-wrap justify-end gap-2">
                     <Button
                       size="sm"
                       variant="outline"
@@ -456,7 +456,7 @@ export function Webhooks() {
             ))}
           </DataTable>
         )}
-        <p role="status" aria-live="polite" className="text-sm">
+        <p role="status" aria-live="polite" className="text-sm empty:hidden">
           {testMessage}
         </p>
       </Section>

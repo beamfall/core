@@ -105,7 +105,7 @@ export function PlaybackCache() {
             <StatTile label="playbackCacheStatusEvicted" value={data.evicted} />
           </div>
 
-          <div className="console-meter">
+          <div className="console-card console-card-pad console-meter">
             <div className="console-meter-head">
               <span className="console-control-label">{t("playbackCacheDiskUsed")}</span>
               <span className="console-mono">
@@ -124,40 +124,42 @@ export function PlaybackCache() {
             </div>
           </div>
 
-          <div className="console-control-row">
-            <div className="min-w-0">
-              <div className="console-control-label">{t("playbackCachePrecompute")}</div>
-              <p className="console-control-help">{t("playbackCachePrecomputeHelp")}</p>
+          <div className="console-card console-card-pad">
+            <div className="console-control-row">
+              <div className="min-w-0">
+                <div className="console-control-label">{t("playbackCachePrecompute")}</div>
+                <p className="console-control-help">{t("playbackCachePrecomputeHelp")}</p>
+              </div>
+              <div className="flex w-full min-w-0 flex-wrap items-start gap-2 sm:w-auto sm:flex-nowrap sm:shrink-0">
+                <EntityPicker
+                  value={mediaID}
+                  onChange={setMediaID}
+                  ariaLabel={t("playbackCacheMediaPlaceholder")}
+                  className="w-full min-w-0 sm:w-72"
+                />
+                <Button
+                  size="sm"
+                  disabled={mediaID.trim() === ""}
+                  onClick={() => void onPrecompute()}
+                >
+                  {t("playbackCachePrecomputeAction")}
+                </Button>
+              </div>
             </div>
-            <div className="flex shrink-0 items-start gap-2">
-              <EntityPicker
-                value={mediaID}
-                onChange={setMediaID}
-                ariaLabel={t("playbackCacheMediaPlaceholder")}
-                className="w-72"
-              />
-              <Button
-                size="sm"
-                disabled={mediaID.trim() === ""}
-                onClick={() => void onPrecompute()}
-              >
-                {t("playbackCachePrecomputeAction")}
-              </Button>
-            </div>
-          </div>
 
-          <div className="console-control-row">
-            <div className="min-w-0">
-              <div className="console-control-label">{t("playbackCacheEvict")}</div>
-              <p className="console-control-help">{t("playbackCacheEvictHelp")}</p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <ConfirmButton
-                size="sm"
-                label={t("playbackCacheEvictAction")}
-                confirm="playbackCacheEvictConfirm"
-                onConfirm={onEvict}
-              />
+            <div className="console-control-row">
+              <div className="min-w-0">
+                <div className="console-control-label">{t("playbackCacheEvict")}</div>
+                <p className="console-control-help">{t("playbackCacheEvictHelp")}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <ConfirmButton
+                  size="sm"
+                  label={t("playbackCacheEvictAction")}
+                  confirm="playbackCacheEvictConfirm"
+                  onConfirm={onEvict}
+                />
+              </div>
             </div>
           </div>
         </div>

@@ -293,7 +293,7 @@ function CeilingRow({
 
   return (
     <div
-      className="console-card console-card-pad flex items-center justify-between gap-4"
+      className="console-card console-card-pad flex flex-wrap items-center justify-between gap-3"
       data-setting="console.schedules.ratingLimit"
     >
       <span className="bf-label-with-tip">
@@ -307,7 +307,7 @@ function CeilingRow({
       </span>
       <Select value={current || NO_CEILING} onValueChange={(v) => void onChange(v)}>
         <SelectTrigger
-          className="w-48"
+          className="w-full sm:w-48"
           aria-label={displayString(plugin.displayName, displayLocale)}
         >
           <SelectValue />
@@ -617,7 +617,7 @@ function ManagedPolicyControls({
 
         {managed && (
           <div
-            className="flex items-start justify-between gap-4"
+            className="flex flex-wrap items-start justify-between gap-4"
             data-setting="console.schedules.extraTimeAutoApprove"
           >
             <div className="space-y-1">
@@ -688,7 +688,7 @@ function AccessGrantList({ profileID, version }: { profileID: string; version: n
         data.map((grant) => (
           <div
             key={grant.mediaID}
-            className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
           >
             <span className="truncate font-mono text-xs">{grant.mediaID}</span>
             <ConfirmButton
@@ -778,7 +778,7 @@ function AccessRequestList({
       {rows.map((request) => (
         <div
           key={request.id}
-          className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
+          className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
         >
           <MediaTitle mediaID={request.mediaID} />
           <span className="flex gap-2">
