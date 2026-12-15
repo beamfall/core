@@ -11,6 +11,7 @@ import {
   buildStoryPartyStage,
   createBackdropSvgDataUri,
   STORY_KARAOKE_RANGES,
+  STORY_STAGE_WEBM_DATA_URI,
 } from "@/storybook/fixtures";
 import { WatchTogetherButton } from "../components/WatchTogetherButton";
 import { resetHomeNetworkProbeForTest } from "../lib/watchTogether";
@@ -343,6 +344,33 @@ export const PartyStageActive: Story = {
   parameters: {
     register: "cinema",
     initialEntries: ["/party/stage/party-1"],
+    mockHandlers: {
+      PartyStage: () => {
+        const stage = buildStoryPartyStage();
+        return {
+          partyStage: {
+            ...stage,
+            playback: stage.playback
+              ? {
+                  ...stage.playback,
+                  state: "paused",
+                  positionMS: 0,
+                }
+              : null,
+          },
+        };
+      },
+      "/api/playback-info": () => ({
+        mediaID: "kar-sodium-lamps",
+        mediaClass: "video",
+        decision: "direct-play",
+        streams: [{ kind: "direct-play", url: STORY_STAGE_WEBM_DATA_URI }],
+        durationSeconds: 251,
+        audioTracks: [],
+        captionTracks: [],
+        adjustment: { pitchShiftSemitones: 1, tempo: 1 },
+      }),
+    },
   },
   render: () => (
     <div className="min-h-[680px] overflow-hidden rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-scrim">
@@ -357,6 +385,7 @@ export const PartyStageActive: Story = {
       expect(canvas.getByText("Sodium Lamps")).toBeInTheDocument();
       expect(canvas.getByText("K7M4P2")).toBeInTheDocument();
     });
+    expect(canvasElement.textContent).not.toContain("This can't play right now");
   },
 };
 

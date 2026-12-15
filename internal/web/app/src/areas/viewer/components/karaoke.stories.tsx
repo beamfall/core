@@ -156,6 +156,10 @@ export const KaraokeSongbookPopulated: Story = {
       expect(canvas.getByText("Sodium Lamps")).toBeInTheDocument();
     });
 
+    const letterC = canvas.getByRole("button", { name: "C, 2 titles" });
+    expect(letterC).toBeInTheDocument();
+    expect(canvasElement.innerHTML).not.toContain("NaN titles");
+
     const duetFilter = canvas.getByRole("button", { name: /Duet/ });
     await userEvent.click(duetFilter);
     await waitFor(() => {
