@@ -30,8 +30,13 @@ async function capture(page: Page, testInfo: TestInfo, name: string): Promise<vo
     Promise.all(
       document
         .getAnimations()
-        // A skeleton's pulse loops forever; only finite transitions settle.
-        .filter((a) => a.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY)
+        // A skeleton's pulse loops forever and scroll-driven animations never
+        // settle without scrolling; only finite document-timeline transitions settle.
+        .filter(
+          (a) =>
+            a.timeline === document.timeline &&
+            a.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
+        )
         .map((a) => a.finished.catch(() => undefined)),
     ),
   );
