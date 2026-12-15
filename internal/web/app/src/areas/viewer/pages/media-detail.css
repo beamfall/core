@@ -1062,3 +1062,38 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes bf-detail-backdrop-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.35;
+  }
+}
+
+@keyframes bf-detail-backdrop-parallax {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.1);
+  }
+  to {
+    transform: translate3d(0, 24px, 0) scale(1.1);
+  }
+}
+
+@supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-register="viewer"] .bf-detail-backdrop {
+      animation: bf-detail-backdrop-fade linear both;
+      animation-timeline: scroll(block root);
+      animation-range: 0px 320px;
+    }
+
+    [data-register="viewer"] .bf-detail-backdrop img {
+      transform-origin: center bottom;
+      animation: bf-detail-backdrop-parallax linear both;
+      animation-timeline: scroll(block root);
+      animation-range: 0px 320px;
+    }
+  }
+}

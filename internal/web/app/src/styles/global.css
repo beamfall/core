@@ -169,15 +169,110 @@ form.console-card .space-y-1 > [data-slot="select-trigger"] {
   margin-block-end: 4px !important;
 }
 
+::view-transition-group(bf-topbar),
+::view-transition-old(bf-topbar),
+::view-transition-new(bf-topbar),
+::view-transition-group(bf-sidebar),
+::view-transition-old(bf-sidebar),
+::view-transition-new(bf-sidebar),
+::view-transition-group(bf-mini-player),
+::view-transition-old(bf-mini-player),
+::view-transition-new(bf-mini-player) {
+  animation: none;
+}
+
+::view-transition-group(bf-topbar),
+::view-transition-group(bf-sidebar),
+::view-transition-group(bf-mini-player) {
+  z-index: 20;
+}
+
+::view-transition-group(bf-hero-poster) {
+  z-index: 10;
+}
+
+:root[data-bf-hero-poster="1"] .bf-detail-poster {
+  view-transition-name: bf-hero-poster;
+}
+
+::view-transition-old(bf-hero-poster),
+::view-transition-new(bf-hero-poster) {
+  height: 100%;
+  object-fit: cover;
+}
+
+@keyframes bf-vt-fade-out-left {
+  to {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+
+@keyframes bf-vt-fade-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+
+@keyframes bf-vt-fade-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+
+@keyframes bf-vt-fade-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   ::view-transition-old(root),
-  ::view-transition-new(root) {
+  ::view-transition-new(root),
+  ::view-transition-group(bf-hero-poster) {
     animation-duration: 180ms;
     animation-timing-function: var(--ease-standard);
+  }
+
+  :root:active-view-transition-type(forward)::view-transition-old(root) {
+    animation-name: bf-vt-fade-out-left;
+    animation-duration: 180ms;
+    animation-timing-function: var(--ease-standard);
+    animation-fill-mode: both;
+  }
+
+  :root:active-view-transition-type(forward)::view-transition-new(root) {
+    animation-name: bf-vt-fade-in-right;
+    animation-duration: 180ms;
+    animation-timing-function: var(--ease-standard);
+    animation-fill-mode: both;
+  }
+
+  :root:active-view-transition-type(backward)::view-transition-old(root) {
+    animation-name: bf-vt-fade-out-right;
+    animation-duration: 180ms;
+    animation-timing-function: var(--ease-standard);
+    animation-fill-mode: both;
+  }
+
+  :root:active-view-transition-type(backward)::view-transition-new(root) {
+    animation-name: bf-vt-fade-in-left;
+    animation-duration: 180ms;
+    animation-timing-function: var(--ease-standard);
+    animation-fill-mode: both;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+
   *,
   *::before,
   *::after {

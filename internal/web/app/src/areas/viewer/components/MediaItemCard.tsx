@@ -212,6 +212,7 @@ export function MediaItemCard({
   const setCachedSrc = (src: string | undefined) => setCachedSrcState({ key: cacheKey, src });
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const posterRef = useRef<HTMLDivElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewRequestRef = useRef(0);
 
@@ -317,12 +318,15 @@ export function MediaItemCard({
     return { ...navTitleState(identity, item.title), ...queueState() };
   }
 
+  const opensDetail = !isMedia || (!playOnActivate && !opensViewer);
+
   function play() {
-    withViewTransition(() =>
-      navigate(opensViewer ? mediaPath("view", item.id) : mediaPath("watch", item.id), {
-        state: playState(),
-        viewTransition,
-      }),
+    withViewTransition(
+      () =>
+        navigate(opensViewer ? mediaPath("view", item.id) : mediaPath("watch", item.id), {
+          state: playState(),
+        }),
+      { direction: "forward" },
     );
   }
 
@@ -337,11 +341,15 @@ export function MediaItemCard({
   }
 
   function open() {
-    withViewTransition(() =>
-      navigate(path, {
-        state: linkState(),
-        viewTransition,
-      }),
+    withViewTransition(
+      () =>
+        navigate(path, {
+          state: linkState(),
+        }),
+      {
+        direction: "forward",
+        heroPoster: opensDetail ? posterRef.current : null,
+      },
     );
   }
 
@@ -447,12 +455,19 @@ export function MediaItemCard({
       onDetails={
         isMedia
           ? () =>
-              navigate(mediaPath("media", item.id), {
-                state: {
-                  ...mediaLinkState(item, identity, focusAnchor?.section),
-                  ...queueState(),
+              withViewTransition(
+                () =>
+                  navigate(mediaPath("media", item.id), {
+                    state: {
+                      ...mediaLinkState(item, identity, focusAnchor?.section),
+                      ...queueState(),
+                    },
+                  }),
+                {
+                  direction: "forward",
+                  heroPoster: posterRef.current,
                 },
-              })
+              )
           : undefined
       }
       onReveal={spoilerHidden ? () => revealItem(item.id) : undefined}
@@ -468,7 +483,6 @@ export function MediaItemCard({
       <Link
         to={path}
         state={showPlayButton ? undefined : linkState()}
-        viewTransition={viewTransition}
         onClick={
           showPlayButton || viewTransition ? (event) => activateLink(event, open) : undefined
         }
@@ -491,6 +505,7 @@ export function MediaItemCard({
         )}
         {!isTable && (
           <div
+            ref={posterRef}
             className={
               intrinsicArtwork && showArtwork ? `${frameClass} bf-poster-intrinsic` : frameClass
             }

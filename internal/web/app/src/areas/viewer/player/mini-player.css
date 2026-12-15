@@ -29,6 +29,7 @@ body:has(.bf-mini-player) .bf-sidebar:not(.is-drawer) {
   background: color-mix(in oklab, var(--scrim) 96%, transparent);
   color: var(--on-scrim);
   backdrop-filter: blur(12px);
+  view-transition-name: bf-mini-player;
 }
 
 /* A short fade lifts the bar off the page content scrolling behind it. */

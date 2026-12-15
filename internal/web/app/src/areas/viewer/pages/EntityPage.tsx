@@ -33,6 +33,7 @@ import {
   readViewerCache,
   writeViewerCache,
 } from "@/lib/viewerCache";
+import { withViewTransition } from "@/lib/viewTransitions";
 import { ItemActions } from "../actions";
 import { useEngagementEpoch } from "../actions/engagementSync";
 import { CastRow } from "../components/CastRow";
@@ -178,7 +179,8 @@ export function EntityPage() {
   const [childMedia, setChildMedia] = useState<{ id: string; items: SourceItem[] } | null>(null);
 
   const navPreview = readEntityPreview(location.state, identity, entityId);
-  const previewTitle = navPreview?.title ?? findCachedSectionItem(identity, entityId)?.title ?? "";
+  const cachedSectionItem = findCachedSectionItem(identity, entityId);
+  const previewTitle = navPreview?.title ?? cachedSectionItem?.title ?? "";
   const kindHint = entity?.kind ?? navPreview?.kind;
   const kindLabel = displayString(entity?.kindDisplayName, displayLocale) || kindHint;
   // The hero (CORE-2441): backdrop, poster, facts, overview and the fields
@@ -191,7 +193,7 @@ export function EntityPage() {
   );
   const backdrop = entity?.artworkSlots?.backdrop ?? "";
   // A person's headshot is its poster (CORE-2406).
-  const photo = entity?.artworkSlots?.poster ?? "";
+  const photo = entity?.artworkSlots?.poster ?? cachedSectionItem?.artworkSlots?.poster ?? "";
   const heroGrouped = heroGroups(entity?.relatedEntities);
   const layouts = manifest?.layouts || [];
   const detailLayout: Layout | null =
@@ -662,9 +664,14 @@ export function EntityPage() {
 
   // The same way back the media detail page offers (CORE-2322).
   function goBack() {
-    // "default" is the entry the app was loaded on: nothing in-app to return to.
-    if (location.key !== "default") navigate(-1);
-    else navigate("/");
+    withViewTransition(
+      () => {
+        // "default" is the entry the app was loaded on: nothing in-app to return to.
+        if (location.key !== "default") navigate(-1);
+        else navigate("/");
+      },
+      { direction: "backward" },
+    );
   }
 
   function buildSeeAll(section: Section): SeeAllTarget {

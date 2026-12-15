@@ -32,6 +32,7 @@ import {
   readViewerCache,
   writeViewerCache,
 } from "@/lib/viewerCache";
+import { withViewTransition } from "@/lib/viewTransitions";
 import { ItemActions } from "../actions";
 import { useEngagementEpoch } from "../actions/engagementSync";
 import { AccessRequestControl } from "../components/AccessRequestControl";
@@ -326,9 +327,14 @@ export function MediaDetailPage() {
   const canEditArtwork = isManager && session?.profile === "adult";
 
   function goBack() {
-    // "default" is the entry the app was loaded on: nothing in-app to return to.
-    if (location.key !== "default") navigate(-1);
-    else navigate("/");
+    withViewTransition(
+      () => {
+        // "default" is the entry the app was loaded on: nothing in-app to return to.
+        if (location.key !== "default") navigate(-1);
+        else navigate("/");
+      },
+      { direction: "backward" },
+    );
   }
 
   const title = media?.title || card?.title || "";
