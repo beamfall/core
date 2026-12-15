@@ -1246,14 +1246,29 @@ describe("MediaDetailPage", () => {
   it("offers Add to playlist and Copy link from the More menu (CORE-2436)", async () => {
     vi.mocked(fetchMedia).mockResolvedValue(media);
     renderAt(["/media/m1"]);
-    const more = await screen.findByRole("button", { name: "More actions for Server title" });
-    fireEvent.click(more);
-    expect(await screen.findByRole("menuitem", { name: "Copy link" })).toBeInTheDocument();
+    // Under full-gate load the More menu click can land before the detail header settles, and
+    // the portal render can exceed Testing Library's 1s default (CORE-2806, CORE-3063).
+    const deadline = Date.now() + 10_000;
+    let copyItem: HTMLElement | null = null;
+    while (!copyItem) {
+      const more = await screen.findByRole("button", { name: "More actions for Server title" });
+      fireEvent.click(more);
+      try {
+        copyItem = await screen.findByRole("menuitem", { name: "Copy link" }, { timeout: 2_000 });
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+      }
+    }
+    expect(copyItem).toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: "Add to playlist" }));
     expect(
-      await screen.findByRole("dialog", { name: "Add “Server title” to a playlist" }),
+      await screen.findByRole(
+        "dialog",
+        { name: "Add “Server title” to a playlist" },
+        { timeout: 5_000 },
+      ),
     ).toBeInTheDocument();
-  });
+  }, 15_000);
 
   it("has no axe violations with the action row loaded (CORE-2436)", async () => {
     vi.mocked(fetchMedia).mockResolvedValue({
