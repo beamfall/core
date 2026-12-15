@@ -1343,6 +1343,10 @@ function FeaturePlayer({
     issuedNext,
     skippedIDs,
   ]);
+  const endedAdvanceRef = useRef<(() => void) | null>(null);
+  const handleGaplessSegmentEnded = useCallback((endedID: string) => {
+    if (endedID === mediaIdRef.current) endedAdvanceRef.current?.();
+  }, []);
   // Decode early, then let the ended read authorize both the sound and the route.
   const confirmGaplessAdvance = useGaplessAudio({
     videoRef,
@@ -1361,6 +1365,7 @@ function FeaturePlayer({
       state.mediaID === (mediaId || "") &&
       (serverQueueRun ? !!issuedNext : !!(nextInQueue || issuedNext?.streams)),
     waitForAdvance: serverQueueRun || queueEditPending,
+    onSegmentEnded: handleGaplessSegmentEnded,
   });
   // "pick" plays an Up Next item the fresh read still holds as playable.
   type QueueAction = "start" | "next" | "previous" | "ended" | "pick";
@@ -2193,8 +2198,12 @@ function FeaturePlayer({
         playNext?.();
       }
     };
+    endedAdvanceRef.current = advance;
     video.addEventListener("ended", advance);
-    return () => video.removeEventListener("ended", advance);
+    return () => {
+      if (endedAdvanceRef.current === advance) endedAdvanceRef.current = null;
+      video.removeEventListener("ended", advance);
+    };
   }, [
     isAudio,
     playing,

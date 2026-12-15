@@ -263,13 +263,25 @@ interface Props {
   stream?: PlaybackStream;
   enabled?: boolean;
   waitForAdvance?: boolean;
+  onSegmentEnded?: (mediaID: string) => void;
 }
 
-function render(element: HTMLVideoElement, waitForAdvance = false) {
+function render(
+  element: HTMLVideoElement,
+  waitForAdvance = false,
+  onSegmentEnded?: (mediaID: string) => void,
+) {
   // Stable, as the player's own ref is.
   const videoRef = { current: element };
   return renderHook(
-    ({ mediaID, next, stream, enabled = true, waitForAdvance }: Props) =>
+    ({
+      mediaID,
+      next,
+      stream,
+      enabled = true,
+      waitForAdvance,
+      onSegmentEnded: propsOnSegmentEnded,
+    }: Props) =>
       useGaplessAudio({
         videoRef,
         mediaID,
@@ -278,6 +290,7 @@ function render(element: HTMLVideoElement, waitForAdvance = false) {
         advanceID: next.mediaID,
         enabled,
         waitForAdvance,
+        onSegmentEnded: propsOnSegmentEnded ?? onSegmentEnded,
       }),
     { initialProps: { mediaID: "m1", next: nextItem("m2"), waitForAdvance } as Props },
   );
@@ -837,5 +850,38 @@ describe("useGaplessAudio", () => {
       element.dispatchEvent(new Event("timeupdate"));
     });
     expect(element.currentTime).toBe(0);
+  });
+
+  it("notifies onSegmentEnded when a segment ends with a chained successor and !video.ended", async () => {
+    const element = playing();
+    let ended = false;
+    Object.defineProperty(element, "ended", { configurable: true, get: () => ended });
+    const onSegmentEnded = vi.fn();
+    const hook = render(element, false, onSegmentEnded);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    await vi.waitFor(() => expect(sources).toHaveLength(2));
+
+    // m2 ends on Web Audio while m3 is already chained and the video has not ended yet.
+    act(() => sources[0].onended?.());
+    expect(onSegmentEnded).toHaveBeenCalledTimes(1);
+    expect(onSegmentEnded).toHaveBeenCalledWith("m2");
+
+    // m3 ends with no chained successor left in bridge.segments: must not notify.
+    act(() => sources[1].onended?.());
+    expect(onSegmentEnded).toHaveBeenCalledTimes(1);
+
+    // When video.ended is already true, ending a segment with a chained successor must not notify.
+    const element2 = playing();
+    let ended2 = false;
+    Object.defineProperty(element2, "ended", { configurable: true, get: () => ended2 });
+    const onSegmentEnded2 = vi.fn();
+    const hook2 = render(element2, false, onSegmentEnded2);
+    await vi.waitFor(() => expect(sources).toHaveLength(3));
+    hook2.rerender({ mediaID: "m2", next: nextItem("m3") });
+    await vi.waitFor(() => expect(sources).toHaveLength(4));
+    ended2 = true;
+    act(() => sources[2].onended?.());
+    expect(onSegmentEnded2).not.toHaveBeenCalled();
   });
 });
