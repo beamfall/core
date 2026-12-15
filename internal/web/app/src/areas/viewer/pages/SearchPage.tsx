@@ -1,5 +1,13 @@
 import { Search } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  startTransition,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
@@ -124,15 +132,18 @@ export function SearchPage() {
     inputRef.current?.focus();
   }
 
+  const deferredItems = useDeferredValue(live.items);
+  const deferredResultTerm = useDeferredValue(live.resultTerm);
   const scopedItems = useMemo(
-    () => (live.items ? live.items.filter((item) => itemMatchesLens(item, activeLens)) : null),
-    [live.items, activeLens],
+    () =>
+      deferredItems ? deferredItems.filter((item) => itemMatchesLens(item, activeLens)) : null,
+    [deferredItems, activeLens],
   );
 
   // Rows found only through a container that is itself a result fold under it (CORE-2525).
   const { rows, nested } = useMemo(
-    () => nestUnderContainers(scopedItems ?? [], live.resultTerm, displayLocale),
-    [scopedItems, live.resultTerm, displayLocale],
+    () => nestUnderContainers(scopedItems ?? [], deferredResultTerm, displayLocale),
+    [scopedItems, deferredResultTerm, displayLocale],
   );
   const groups = useMemo(
     () => groupSearchRows(rows, t, [displayLocale, locale]),
@@ -175,7 +186,7 @@ export function SearchPage() {
             <button
               type="button"
               className="underline hover:text-[var(--text-primary)]"
-              onClick={() => setLensMode("all")}
+              onClick={() => startTransition(() => setLensMode("all"))}
             >
               {t("lensSearchAllLibraries")}
             </button>
@@ -194,7 +205,10 @@ export function SearchPage() {
             className="min-w-48 flex-1"
           />
           {modes.length > 1 && (
-            <Select value={mode} onValueChange={(v) => setMode(v as SearchMode)}>
+            <Select
+              value={mode}
+              onValueChange={(v) => startTransition(() => setMode(v as SearchMode))}
+            >
               <SelectTrigger className="w-40" aria-label={t("searchModeLabel")}>
                 <SelectValue />
               </SelectTrigger>
@@ -248,7 +262,7 @@ export function SearchPage() {
               </p>
             </div>
             {live.moreFailed && <p role="alert">{t("searchUnavailable")}</p>}
-            {groups.map((group) => (
+            {groups.map((group, groupIndex) => (
               <section key={group.key} aria-label={group.label} className="flex flex-col gap-2">
                 <h3 className="text-base font-semibold text-[var(--text-primary)]">
                   {group.label}
@@ -266,6 +280,7 @@ export function SearchPage() {
                       posInSet={index + 1}
                       setSize={group.rows.length}
                       queue={queue}
+                      priority={groupIndex === 0 && index < 6}
                     />
                   ))}
                 </ul>

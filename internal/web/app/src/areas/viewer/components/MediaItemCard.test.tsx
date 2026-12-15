@@ -1051,3 +1051,63 @@ describe("MediaItemCard artwork cache", () => {
     }
   });
 });
+
+describe("MediaItemCard image priority and view transitions", () => {
+  it("sets fetchPriority='high', loading='eager', and decoding='async' when priority is true, and lazy otherwise", () => {
+    const { container: priorityContainer } = render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <MediaItemCard item={baseItem()} priority />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    const priorityImg = priorityContainer.querySelector(".bf-poster img");
+    expect(priorityImg).toHaveAttribute("loading", "eager");
+    expect(priorityImg).toHaveAttribute("fetchpriority", "high");
+    expect(priorityImg).toHaveAttribute("decoding", "async");
+
+    cleanup();
+    const { container: lazyContainer } = render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <MediaItemCard item={baseItem()} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    const lazyImg = lazyContainer.querySelector(".bf-poster img");
+    expect(lazyImg).toHaveAttribute("loading", "lazy");
+    expect(lazyImg).not.toHaveAttribute("fetchpriority");
+    expect(lazyImg).toHaveAttribute("decoding", "async");
+  });
+
+  it("wraps card navigation in startViewTransition when supported and motion is allowed", () => {
+    const original = document.startViewTransition;
+    const startViewTransition = vi.fn((cb: () => void) => {
+      cb();
+      return {} as ViewTransition;
+    });
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      writable: true,
+      value: startViewTransition,
+    });
+    installMatchMedia({ reducedMotion: false });
+    try {
+      render(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/"]}>
+            <MediaItemCard item={baseItem()} />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+      fireEvent.click(screen.getByRole("link", { name: /Alpha/ }));
+      expect(startViewTransition).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(document, "startViewTransition", {
+        configurable: true,
+        writable: true,
+        value: original,
+      });
+    }
+  });
+});

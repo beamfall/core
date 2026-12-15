@@ -1,5 +1,13 @@
 import { ArrowLeft, Play, Shuffle } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  startTransition,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { buttonVariants } from "@/components/ui/button";
@@ -161,6 +169,11 @@ export function EntityPage() {
   // playable Media of its own (a container of containers).
   // Matches of the in-container search; null while the search box is empty.
   const [searchResults, setSearchResults] = useState<SourceItem[] | null>(null);
+  const deferredSearchResults = useDeferredValue(searchResults);
+  const handleSearchResults = useCallback(
+    (items: SourceItem[] | null) => startTransition(() => setSearchResults(items)),
+    [],
+  );
   useEffect(() => setSearchResults(null), [entityId]);
   const [childMedia, setChildMedia] = useState<{ id: string; items: SourceItem[] } | null>(null);
 
@@ -1091,7 +1104,7 @@ export function EntityPage() {
                   <EntityChildSearch
                     entityId={entityId}
                     title={entity.title}
-                    onResults={setSearchResults}
+                    onResults={handleSearchResults}
                   />
                 )}
                 {!probe.pending &&
@@ -1101,18 +1114,18 @@ export function EntityPage() {
                 !isAudio &&
                 usesMasterDetailBrowse(
                   entity,
-                  searchResults ?? withoutShownCards(fallback, groups.containers),
+                  deferredSearchResults ?? withoutShownCards(fallback, groups.containers),
                 ) ? (
                   <EntityMasterDetailBrowse
                     entity={entity}
-                    items={searchResults ?? withoutShownCards(fallback, groups.containers)}
+                    items={deferredSearchResults ?? withoutShownCards(fallback, groups.containers)}
                     label={t("entityDetailChildrenLabel", { title: entity?.title ?? previewTitle })}
                   />
                 ) : (
                   <EntityMediaBrowse
                     entity={entity}
                     guardContainerID={guardContainerID}
-                    items={searchResults ?? withoutShownCards(fallback, groups.containers)}
+                    items={deferredSearchResults ?? withoutShownCards(fallback, groups.containers)}
                     listing={listing}
                     probe={probe}
                     label={t("entityDetailChildrenLabel", { title: entity?.title ?? previewTitle })}

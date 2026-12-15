@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
@@ -40,6 +40,8 @@ export function SectionView({
   headingLevel = "h2",
   controls,
   gridStatus,
+  sectionRef,
+  priorityCount = 0,
 }: {
   section: Section;
   items: SourceItem[];
@@ -56,6 +58,9 @@ export function SectionView({
   headingLevel?: "h2" | "h3";
   controls?: ReactNode;
   gridStatus?: string;
+  sectionRef?: Ref<HTMLElement>;
+  /** Number of leading cards in this section to mark high-priority (`fetchPriority="high"` + `loading="eager"`). */
+  priorityCount?: number;
 }) {
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
@@ -94,7 +99,7 @@ export function SectionView({
   const title = displayString(section.title, displayLocale);
 
   return (
-    <section className="bf-section flex flex-col gap-3">
+    <section ref={sectionRef} className="bf-section flex flex-col gap-3">
       <SectionHeading
         title={title}
         level={headingLevel}
@@ -131,6 +136,7 @@ export function SectionView({
                 intrinsicArtwork={intrinsicArtwork}
                 quickPlay={containerClass !== "bf-stack"}
                 continueWatching={section.source?.kind === "continue-watching"}
+                priority={index < priorityCount}
                 focusAnchor={
                   navigationID
                     ? {

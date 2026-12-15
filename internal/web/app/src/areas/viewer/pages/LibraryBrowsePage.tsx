@@ -1,5 +1,14 @@
 import { Play, Shuffle } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  startTransition,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
@@ -351,7 +360,7 @@ function LibraryBrowse({
     const params = browseStateParams({ ...state, ...patch }, defaults);
     const view = searchParams.get(LIBRARY_VIEW_PARAM);
     if (view) params.set(LIBRARY_VIEW_PARAM, view);
-    setSearchParams(params, { replace: true });
+    startTransition(() => setSearchParams(params, { replace: true }));
   }
 
   // Leaving the page, or changing library, drops a Play all still loading:
@@ -403,8 +412,13 @@ function LibraryBrowse({
   };
 
   // Titles repeated across the loaded pages show their year (CORE-2320).
-  const loadedItems = [...pagesRef.current.values()].flat();
-  const repeated = repeatedTitles(loadedItems);
+  const deferredLoadedTick = useDeferredValue(loadedTick);
+  const loadedItems = useMemo(
+    () => [...pagesRef.current.values()].flat(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [deferredLoadedTick],
+  );
+  const repeated = useMemo(() => repeatedTitles(loadedItems), [loadedItems]);
   const cells = [];
   for (let index = start; index < end; index += 1) {
     const pageIndex = Math.floor(index / LIBRARY_BROWSE_PAGE);
@@ -421,6 +435,7 @@ function LibraryBrowse({
           playOnActivate={viewMode === "list"}
           showYear={showsYear(item, repeated)}
           display={viewMode}
+          priority={index < 6}
         />
       ) : (
         <PendingCard key={`pending-${index}`} display={viewMode} square={audioOnly === true} />
@@ -474,7 +489,10 @@ function LibraryBrowse({
             <>
               {/* App-wide (CORE-2893), so offered in every view mode; List sizes its thumbnails by it too. */}
               <PosterSizeControl />
-              <LibraryDisplayToggle mode={viewMode} onChange={chooseViewMode} />
+              <LibraryDisplayToggle
+                mode={viewMode}
+                onChange={(next) => startTransition(() => chooseViewMode(next))}
+              />
               <HideWatchedToggle />
             </>
           }

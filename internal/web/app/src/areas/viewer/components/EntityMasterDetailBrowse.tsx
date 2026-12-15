@@ -2,8 +2,10 @@ import { Bookmark, Check, PanelRight, Play, Search, X } from "lucide-react";
 import {
   type KeyboardEvent,
   type MouseEvent,
+  startTransition,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useId,
   useMemo,
@@ -369,7 +371,8 @@ export function EntityMasterDetailBrowse({
     };
   }, [filter, watchlistRequested, watchlistLoadKey]);
 
-  const normalizedQuery = search.trim().toLocaleLowerCase();
+  const deferredSearch = useDeferredValue(search);
+  const normalizedQuery = deferredSearch.trim().toLocaleLowerCase();
   const isPerson = entity?.archetype === "person";
 
   const filteredItems = useMemo(() => {
@@ -564,7 +567,7 @@ export function EntityMasterDetailBrowse({
                 type="button"
                 className="bf-chip"
                 aria-pressed={filter === key}
-                onClick={() => setFilter(key)}
+                onClick={() => startTransition(() => setFilter(key))}
               >
                 {key === "watchlist" && <Bookmark aria-hidden className="size-3.5" />}
                 {text}
@@ -585,7 +588,7 @@ export function EntityMasterDetailBrowse({
               aria-label={t("entityBrowseSortLabel")}
               className="bf-master-detail-sort"
               value={sort}
-              onValueChange={(value) => setSort(value as EntityBrowseSort)}
+              onValueChange={(value) => startTransition(() => setSort(value as EntityBrowseSort))}
             >
               <option value="default">{t("entityBrowseSortDefault")}</option>
               <option value="title">{t("entityBrowseSortTitle")}</option>
@@ -598,7 +601,7 @@ export function EntityMasterDetailBrowse({
               type="button"
               className="bf-chip bf-master-detail-split-toggle"
               aria-pressed={splitView}
-              onClick={() => setSplitView((prev) => !prev)}
+              onClick={() => startTransition(() => setSplitView((prev) => !prev))}
             >
               <PanelRight aria-hidden className="size-4" />
               {t("entityBrowseSplitView")}
@@ -622,7 +625,7 @@ export function EntityMasterDetailBrowse({
                   className="bf-chip"
                   onClick={() => {
                     setSearch("");
-                    setFilter("all");
+                    startTransition(() => setFilter("all"));
                   }}
                 >
                   {t("libraryBrowseClearAll")}
@@ -705,7 +708,9 @@ export function EntityMasterDetailBrowse({
                             srcSet={artworkSrcSet(poster, CARD_BUCKETS)}
                             sizes={cardImageSizes}
                             alt=""
-                            loading="lazy"
+                            loading={index < 6 ? "eager" : "lazy"}
+                            fetchPriority={index < 6 ? "high" : undefined}
+                            decoding="async"
                             onError={() =>
                               setFailedPosters((prev) =>
                                 prev[poster] ? prev : { ...prev, [poster]: true },

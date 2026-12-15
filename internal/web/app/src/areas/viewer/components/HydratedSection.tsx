@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type Ref, useEffect, useMemo, useRef, useState } from "react";
 import { itemMatchesLens, useExperienceLens } from "@/components/chrome/experienceLens";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isAuthRejection } from "@/lib/api";
@@ -111,6 +111,7 @@ export function HydratedSection({
   onConnectionLost,
   onHydrationStateChange,
   navigationID,
+  eager = false,
 }: {
   section: Section;
   gridLayoutID?: string;
@@ -129,6 +130,8 @@ export function HydratedSection({
   onConnectionLost?: () => void;
   onHydrationStateChange?: (state: SectionHydrationState) => void;
   navigationID?: string;
+  /** Fetch immediately instead of waiting for viewport intersection (first 2 above-the-fold sections). */
+  eager?: boolean;
 }) {
   const identity = useViewerIdentity();
   const t = useT();
@@ -162,6 +165,29 @@ export function HydratedSection({
   // (CORE-2017).
   const continueRow = section.source?.kind === "continue-watching";
   const removed = useContinueWatchingRemoved();
+  const [inView, setInView] = useState(() => eager || typeof IntersectionObserver === "undefined");
+  const sectionRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (eager || inView) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const element = sectionRef.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "400px 0px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [eager, inView]);
 
   useEffect(() => {
     let alive = true;
@@ -170,6 +196,10 @@ export function HydratedSection({
     const setItems = (items: SourceItem[] | null, failed = false) =>
       setResult({ cacheKey, identity, items, failed });
     setItems(cached ?? null);
+    if (!eager && !inView) {
+      onHydrationStateChange?.(cached?.length ? "visible" : "loading");
+      return;
+    }
     const readSeq = continueWatchingReadSeq();
     const cachedMeta = cached ? itemsCacheMeta.get(cached) : undefined;
     if (
@@ -254,7 +284,7 @@ export function HydratedSection({
     // The Section object stays a dependency so a reloaded Layout gets a fresh
     // hydration report as its cached content is revalidated.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [identity, section, cacheKey, engagementEpoch]);
+  }, [identity, section, cacheKey, engagementEpoch, eager, inView]);
 
   // Discovery shelves fold multi-item containers (CORE-2524); a container's own
   // page lists its items as they are.
@@ -287,7 +317,12 @@ export function HydratedSection({
   }, [continueRow, removedAll]);
 
   if (shown === null && !grid) {
-    return <SectionSkeleton hero={section.kind === "hero"} />;
+    return (
+      <SectionSkeleton
+        sectionRef={sectionRef as Ref<HTMLDivElement>}
+        hero={section.kind === "hero"}
+      />
+    );
   }
   if (!shown?.length && (!grid || (resultInScope && result.failed))) {
     return null; // empty sections are hidden (ADR-0014)
@@ -304,6 +339,8 @@ export function HydratedSection({
       showPlayButton={Boolean(entityID) && section.source?.kind === "entity-media"}
       nameContainer={!entityID}
       intrinsicArtwork={home}
+      sectionRef={sectionRef}
+      priorityCount={eager ? 6 : 0}
       controls={grid && <GridControls section={section} choices={choices} onChange={setChoices} />}
       gridStatus={
         grid && !shown?.length
@@ -319,16 +356,22 @@ export function HydratedSection({
 // matching the design system's "skeletons fade to content, never focusable"
 // rule. It reuses the real hero and shelf classes, so the frame, card width,
 // gap and copy height match and the layout does not shift when content arrives.
-export function SectionSkeleton({ hero }: { hero: boolean }) {
+export function SectionSkeleton({
+  hero,
+  sectionRef,
+}: {
+  hero: boolean;
+  sectionRef?: Ref<HTMLDivElement>;
+}) {
   if (hero) {
     return (
-      <div aria-hidden className="bf-section">
+      <div ref={sectionRef} aria-hidden className="bf-section">
         <Skeleton className="bf-hero bf-shimmer" />
       </div>
     );
   }
   return (
-    <div aria-hidden className="bf-section flex flex-col gap-3">
+    <div ref={sectionRef} aria-hidden className="bf-section flex flex-col gap-3">
       <Skeleton className="bf-shimmer mb-1 h-7 w-44" />
       <div className="bf-shelf overflow-hidden">
         {Array.from({ length: 7 }).map((_, i) => (

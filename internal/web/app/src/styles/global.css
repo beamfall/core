@@ -169,6 +169,14 @@ form.console-card .space-y-1 > [data-slot="select-trigger"] {
   margin-block-end: 4px !important;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 180ms;
+    animation-timing-function: var(--ease-standard);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

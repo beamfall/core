@@ -8,6 +8,7 @@ import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { useManifest } from "@/lib/sessionContext";
+import { supportsViewTransitions, withViewTransition } from "@/lib/viewTransitions";
 import { itemTargetFor } from "../actions";
 import { activateLink } from "../lib/activateLink";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
@@ -79,6 +80,7 @@ export function MediaItemCard({
   intrinsicArtwork = false,
   quickPlay = true,
   continueWatching = false,
+  priority = false,
 }: {
   item: SourceItem;
   /** 1-based aria-posinset for grid a11y; omit outside a grid. */
@@ -116,6 +118,8 @@ export function MediaItemCard({
   quickPlay?: boolean;
   /** The card is on the Continue Watching row: its menu offers to leave it (CORE-2017). */
   continueWatching?: boolean;
+  /** Prioritize above-the-fold poster loading with `fetchPriority="high"` and `loading="eager"`. */
+  priority?: boolean;
 }) {
   const navigate = useNavigate();
   const cardImageSizes = useCardImageSizes();
@@ -182,7 +186,7 @@ export function MediaItemCard({
           : "");
   const frameClass = wide ? "bf-poster bf-poster-wide" : artFrameClass(item);
   const showArtwork = poster && failedPoster !== poster;
-  const isHomePoster = focusAnchor?.navigation === "home";
+  const viewTransition = supportsViewTransitions();
   const targetBucket =
     typeof window !== "undefined" && window.devicePixelRatio > 1 ? "w640" : "w320";
   const cacheableArtworkURL = poster ? artworkBucketURL(poster, targetBucket) : "";
@@ -314,9 +318,12 @@ export function MediaItemCard({
   }
 
   function play() {
-    navigate(opensViewer ? mediaPath("view", item.id) : mediaPath("watch", item.id), {
-      state: playState(),
-    });
+    withViewTransition(() =>
+      navigate(opensViewer ? mediaPath("view", item.id) : mediaPath("watch", item.id), {
+        state: playState(),
+        viewTransition,
+      }),
+    );
   }
 
   // The navigation state the card's link carries to the page it opens.
@@ -330,7 +337,12 @@ export function MediaItemCard({
   }
 
   function open() {
-    navigate(path, { state: linkState() });
+    withViewTransition(() =>
+      navigate(path, {
+        state: linkState(),
+        viewTransition,
+      }),
+    );
   }
 
   function beginPreviewDwell() {
@@ -456,7 +468,10 @@ export function MediaItemCard({
       <Link
         to={path}
         state={showPlayButton ? undefined : linkState()}
-        onClick={showPlayButton ? (event) => activateLink(event, open) : undefined}
+        viewTransition={viewTransition}
+        onClick={
+          showPlayButton || viewTransition ? (event) => activateLink(event, open) : undefined
+        }
         aria-label={cardAccessibleName({ ...item, title: labelTitle }, state, rating)}
         onBlur={stopPreview}
         onPointerCancel={stopPreview}
@@ -485,7 +500,8 @@ export function MediaItemCard({
               <img
                 key={poster}
                 alt=""
-                loading={isHomePoster ? "eager" : "lazy"}
+                loading={priority ? "eager" : "lazy"}
+                fetchPriority={priority ? "high" : undefined}
                 decoding="async"
                 src={cachedSrc ?? artworkBucketURL(poster, "w320")}
                 srcSet={cachedSrc ? undefined : artworkSrcSet(poster, CARD_BUCKETS)}

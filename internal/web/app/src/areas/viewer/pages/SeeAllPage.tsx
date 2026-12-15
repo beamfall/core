@@ -1,5 +1,13 @@
 import { ArrowLeft, LayoutGrid } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLocation, useNavigate } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
@@ -108,7 +116,11 @@ export function SeeAllPage() {
       mediaView={mediaView}
       controls={
         ctx?.layoutID && (
-          <GridControls section={ctx.section} choices={choices} onChange={setChoices} />
+          <GridControls
+            section={ctx.section}
+            choices={choices}
+            onChange={(next) => startTransition(() => setChoices(next))}
+          />
         )
       }
     />
@@ -399,6 +411,7 @@ function SeeAllResults({
                 queue={queue ?? playQueueOf([item])}
                 showYear={showsYear(item, repeated)}
                 intrinsicArtwork={ctx.home}
+                priority={index < 6}
               />
             );
           })}

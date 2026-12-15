@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigationType } from "react-router";
 import { ErrorState } from "@/components/beamfall/workbench";
 import { sectionMatchesLens, useExperienceLens } from "@/components/chrome/experienceLens";
@@ -197,6 +197,11 @@ export function LayoutView({
     const state = stateFor(section);
     return state !== undefined && state !== "loading";
   });
+  const eagerHydrated = hydratable.slice(0, 2).every((section) => {
+    const state = stateFor(section);
+    return state !== undefined && state !== "loading";
+  });
+  const focusReady = allHydrated || eagerHydrated;
   const hasVisibleSection = hydratable.some((section) => stateFor(section) === "visible");
   const aggregateEmpty = hydratable.length === 0 || (allHydrated && !hasVisibleSection);
   // Nothing visible and at least one Section could not be reached: the page is
@@ -264,7 +269,7 @@ export function LayoutView({
     if (
       focusAppliedRef.current ||
       !navigationID ||
-      !allHydrated ||
+      !focusReady ||
       waitToFocus ||
       !hasVisibleSection ||
       !rootRef.current
@@ -290,7 +295,7 @@ export function LayoutView({
         preventScroll: navigationType === "POP",
       }),
     );
-  }, [allHydrated, hasVisibleSection, navigationID, navigationType, waitToFocus]);
+  }, [focusReady, hasVisibleSection, navigationID, navigationType, waitToFocus]);
 
   // The library accent (validated literal #RRGGBB) tints the fallback gradients.
   const accentVar = useMemo<Record<string, string>>(() => {
@@ -300,15 +305,17 @@ export function LayoutView({
   }, [manifest, libraryID]);
 
   function toggleFilter(barID: string, field: string, value: string) {
-    setFilterState((prev) => {
-      const base = prev.scope === filterScope ? prev.selections : {};
-      const current = { ...(base[barID] || {}) };
-      if (current[field] === value) {
-        delete current[field];
-      } else {
-        current[field] = value;
-      }
-      return { scope: filterScope, selections: { ...base, [barID]: current } };
+    startTransition(() => {
+      setFilterState((prev) => {
+        const base = prev.scope === filterScope ? prev.selections : {};
+        const current = { ...(base[barID] || {}) };
+        if (current[field] === value) {
+          delete current[field];
+        } else {
+          current[field] = value;
+        }
+        return { scope: filterScope, selections: { ...base, [barID]: current } };
+      });
     });
   }
 
@@ -383,76 +390,85 @@ export function LayoutView({
           />
         )
       ) : (
-        renderOrder.map(({ section, index }) => {
-          if (section.kind === "filter-bar") {
-            // A filter-bar with no options or no adjacent target collapses (ADR-0014).
-            const target = filterTargets.get(index);
-            if (!(section.filters || []).length || target === undefined) {
-              return null;
+        (() => {
+          let hydratableIndex = 0;
+          return renderOrder.map(({ section, index }) => {
+            if (section.kind === "filter-bar") {
+              // A filter-bar with no options or no adjacent target collapses (ADR-0014).
+              const target = filterTargets.get(index);
+              if (!(section.filters || []).length || target === undefined) {
+                return null;
+              }
+              return (
+                <FilterBar
+                  key={section.id}
+                  section={section}
+                  libraryID={libraryID}
+                  selected={filterSelections[section.id] || {}}
+                  onToggle={(field, value) => toggleFilter(section.id, field, value)}
+                />
+              );
             }
+            const isEager = hydratableIndex < 2;
+            hydratableIndex += 1;
+            if (section === homeRecent) {
+              return (
+                <HomeRecentShelves
+                  key={recentFeed.epoch}
+                  section={section}
+                  libraries={recentFeed.libraries}
+                  shelves={recentFeed.shelves}
+                  fallbackItems={recentFeed.fallbackItems}
+                  pending={recentFeed.pending}
+                  maxShelves={maxRecentShelves}
+                  prioritizeFirst={isEager}
+                  buildSeeAll={(shelf, libraryID) =>
+                    buildSeeAll?.(
+                      !libraryID && recentFilters && shelf.source
+                        ? {
+                            ...shelf,
+                            source: {
+                              ...shelf.source,
+                              fieldFilters: { ...shelf.source.fieldFilters, ...recentFilters },
+                            },
+                          }
+                        : shelf,
+                      libraryID,
+                    )
+                  }
+                  navigationID={navigationID}
+                />
+              );
+            }
+            const addressedLayoutID = home
+              ? undefined
+              : gridLayoutID(section, layout.id, libraryID);
+            const target = section.kind === "hero" ? undefined : buildSeeAll?.(section);
+            const seeAll =
+              addressedLayoutID && target?.state && "section" in target.state
+                ? { ...target, state: { ...target.state, layoutID: addressedLayoutID } }
+                : target;
             return (
-              <FilterBar
-                key={section.id}
+              <HydratedSection
+                key={`${section.id}:${attempt}:${mediaView}`}
                 section={section}
+                gridLayoutID={addressedLayoutID}
+                heroLayoutID={!home && libraryID && section.kind === "hero" ? layout.id : undefined}
                 libraryID={libraryID}
-                selected={filterSelections[section.id] || {}}
-                onToggle={(field, value) => toggleFilter(section.id, field, value)}
-              />
-            );
-          }
-          if (section === homeRecent) {
-            return (
-              <HomeRecentShelves
-                key={recentFeed.epoch}
-                section={section}
-                libraries={recentFeed.libraries}
-                shelves={recentFeed.shelves}
-                fallbackItems={recentFeed.fallbackItems}
-                pending={recentFeed.pending}
-                maxShelves={maxRecentShelves}
-                buildSeeAll={(shelf, libraryID) =>
-                  buildSeeAll?.(
-                    !libraryID && recentFilters && shelf.source
-                      ? {
-                          ...shelf,
-                          source: {
-                            ...shelf.source,
-                            fieldFilters: { ...shelf.source.fieldFilters, ...recentFilters },
-                          },
-                        }
-                      : shelf,
-                    libraryID,
-                  )
-                }
+                libraryIDs={homeLensLibraryIDs}
+                entityID={entityID}
+                home={home}
+                mediaView={mediaView}
+                extraFilters={extraFiltersForIndex(index)}
+                seeAll={seeAll}
+                onConnectionLost={reportConnectionLost}
+                onHydrationStateChange={(state) => updateHydrationState(section.id, state)}
                 navigationID={navigationID}
+                eager={isEager}
               />
             );
-          }
-          const addressedLayoutID = home ? undefined : gridLayoutID(section, layout.id, libraryID);
-          const target = section.kind === "hero" ? undefined : buildSeeAll?.(section);
-          const seeAll =
-            addressedLayoutID && target?.state && "section" in target.state
-              ? { ...target, state: { ...target.state, layoutID: addressedLayoutID } }
-              : target;
-          return (
-            <HydratedSection
-              key={`${section.id}:${attempt}:${mediaView}`}
-              section={section}
-              gridLayoutID={addressedLayoutID}
-              heroLayoutID={!home && libraryID && section.kind === "hero" ? layout.id : undefined}
-              libraryID={libraryID}
-              libraryIDs={homeLensLibraryIDs}
-              entityID={entityID}
-              home={home}
-              mediaView={mediaView}
-              extraFilters={extraFiltersForIndex(index)}
-              seeAll={seeAll}
-              onConnectionLost={reportConnectionLost}
-              onHydrationStateChange={(state) => updateHydrationState(section.id, state)}
-              navigationID={navigationID}
-            />
-          );
-        })
+          });
+        })()
       )}
     </div>
   );
