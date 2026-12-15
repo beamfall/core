@@ -6,7 +6,10 @@ import { act, cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as consoleStories from "@/areas/console/console.stories";
+import * as manageStories from "@/areas/manage/manage.stories";
 import * as browseStories from "@/areas/viewer/components/browse.stories";
+import * as pluginStories from "@/areas/viewer/components/plugins.stories";
 import * as viewerElementStories from "@/areas/viewer/components/viewer-elements.stories";
 import * as playerStories from "@/areas/viewer/player/player.stories";
 import * as domainStories from "@/components/beamfall/domain.stories";
@@ -48,6 +51,9 @@ const composedDomainStories = Object.entries(composeStories(domainStories));
 const composedViewerElementStories = Object.entries(composeStories(viewerElementStories));
 const composedBrowseStories = Object.entries(composeStories(browseStories));
 const composedPlayerStories = Object.entries(composeStories(playerStories));
+const composedPluginStories = Object.entries(composeStories(pluginStories));
+const composedConsoleStories = Object.entries(composeStories(consoleStories));
+const composedManageStories = Object.entries(composeStories(manageStories));
 
 async function assertStoryAccessible(Story: () => ReactNode, silenceConsoleError = false) {
   if (silenceConsoleError) {
@@ -146,6 +152,33 @@ describe("Storybook accessibility (axe-core)", () => {
 
   describe("Tier 4 / Player & Audio (player.stories.tsx)", () => {
     it.each(composedPlayerStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+
+  describe("Plugins / Plugin Surfaces (plugins.stories.tsx)", () => {
+    it.each(composedPluginStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+
+  describe("Console / Admin Views (console.stories.tsx)", () => {
+    it.each(composedConsoleStories)(
+      "%s passes axe-core and tabindex checks",
+      async (_name, Story) => {
+        await assertStoryAccessible(Story);
+      },
+    );
+  });
+
+  describe("Manage / Library Manager Views (manage.stories.tsx)", () => {
+    it.each(composedManageStories)(
       "%s passes axe-core and tabindex checks",
       async (_name, Story) => {
         await assertStoryAccessible(Story);

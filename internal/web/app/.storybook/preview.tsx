@@ -11,6 +11,9 @@ import "../src/areas/viewer/pages/entity-detail.css";
 import "../src/areas/viewer/pages/collection-grid.css";
 import "../src/areas/viewer/player/player-deferred.css";
 import "../src/areas/viewer/player/mini-player.css";
+import "../src/areas/console/console.css";
+import "../src/areas/console/AdminSessionBadge.css";
+import "../src/areas/manage/manage.css";
 
 import type { Preview } from "@storybook/react-vite";
 import { type ReactNode, useEffect } from "react";
@@ -89,6 +92,7 @@ const preview: Preview = {
         title: "Register",
         icon: "browser",
         items: [
+          { value: "auto", title: "Story Default" },
           { value: "viewer", title: "Viewer" },
           { value: "manage", title: "Manage" },
           { value: "console", title: "Console" },
@@ -123,7 +127,7 @@ const preview: Preview = {
     },
   },
   initialGlobals: {
-    register: "viewer",
+    register: "auto",
     theme: "dark",
     direction: "ltr",
   },
@@ -138,7 +142,10 @@ const preview: Preview = {
   },
   decorators: [
     (Story, context) => {
-      const register = (context.globals.register as RegisterMode | undefined) ?? "viewer";
+      const globalRegister = context.globals.register as RegisterMode | "auto" | undefined;
+      const paramRegister = context.parameters.register as RegisterMode | undefined;
+      const register: RegisterMode =
+        globalRegister && globalRegister !== "auto" ? globalRegister : (paramRegister ?? "viewer");
       const theme = (context.globals.theme as ThemeMode | undefined) ?? "dark";
       const direction = (context.globals.direction as DirectionMode | undefined) ?? "ltr";
 
