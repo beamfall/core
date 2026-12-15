@@ -210,7 +210,7 @@ func (h *Handler) pluginWorkerInfo(ctx context.Context, pluginID string) (Plugin
 // pluginWorkerField is the read resolver: the server-declared worker surface for
 // one plugin named by the pluginID variable. Manager-gated in execute().
 func (h *Handler) pluginWorkerField(ctx context.Context, req request) (PluginWorkerInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID == "" {
 		return PluginWorkerInfo{}, clientError("pluginID is required")
 	}
@@ -225,7 +225,7 @@ func (h *Handler) pluginWorkerField(ctx context.Context, req request) (PluginWor
 // human gate ADR-0058 requires. Mutually-exclusive scope flags are rejected by
 // the store (ErrGrantScopeConflict) and the DB CHECK. Manager-gated; audited.
 func (h *Handler) approvePluginPermission(ctx context.Context, scope auth.Scope, req request) (PluginWorkerInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	kind := trimmedVariable(req, "kind")
 	if pluginID == "" || kind == "" {
 		return PluginWorkerInfo{}, clientError("pluginID and kind are required")
@@ -291,7 +291,7 @@ func (h *Handler) approvePluginPermission(ctx context.Context, scope auth.Scope,
 // setPluginOutboundOrigin approves or revokes one manifest-declared outbound
 // origin for an Integration Worker. Manager-gated; audited by Lifecycle.
 func (h *Handler) setPluginOutboundOrigin(ctx context.Context, _ auth.Scope, req request) (PluginWorkerInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	origin := trimmedVariable(req, "origin")
 	if pluginID == "" || origin == "" {
 		return PluginWorkerInfo{}, clientError("pluginID and origin are required")
@@ -326,7 +326,7 @@ func (h *Handler) setPluginOutboundOrigin(ctx context.Context, _ auth.Scope, req
 // setPluginLocalOutboundOrigin approves or revokes one operator-configured
 // local/LAN origin for an Integration Worker. Manager-gated; audited by Lifecycle.
 func (h *Handler) setPluginLocalOutboundOrigin(ctx context.Context, _ auth.Scope, req request) (PluginWorkerInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	origin := trimmedVariable(req, "origin")
 	if pluginID == "" || origin == "" {
 		return PluginWorkerInfo{}, clientError("pluginID and origin are required")
@@ -363,7 +363,7 @@ func (h *Handler) setPluginLocalOutboundOrigin(ctx context.Context, _ auth.Scope
 // pruned on App Store binaries by the existing ADR-0050 firewall (the descriptor
 // read path runs server-side). Manager-gated; audited.
 func (h *Handler) setPluginUpdateSource(ctx context.Context, scope auth.Scope, req request) (PluginWorkerInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID == "" {
 		return PluginWorkerInfo{}, clientError("pluginID is required")
 	}
@@ -410,7 +410,7 @@ func (h *Handler) setPluginUpdateSource(ctx context.Context, scope auth.Scope, r
 // requests, the server acts). An action outside the closed vocabulary is
 // rejected — Managers cannot invent server actions. Manager-gated; audited.
 func (h *Handler) runPluginLifecycleAction(ctx context.Context, scope auth.Scope, req request) (PluginWorkerInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	action := trimmedVariable(req, "action")
 	if pluginID == "" || action == "" {
 		return PluginWorkerInfo{}, clientError("pluginID and action are required")

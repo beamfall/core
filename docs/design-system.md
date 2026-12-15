@@ -970,7 +970,7 @@ Avoid:
 
 Use real content artwork in product screens. Marketing imagery can use cinematic room/light
 photography or generated beam/screen imagery, but should not obscure the product. Public examples
-should use movies, TV, and family archive.
+should use movies, TV, and archive.
 
 ## Design governance
 

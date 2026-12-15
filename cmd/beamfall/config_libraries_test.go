@@ -307,3 +307,32 @@ func TestApplyConfigRemoteBackendLeavesRootOverlapToTheServer(t *testing.T) {
 		t.Fatalf("remote apply wrote %v, want the create left to the server's own check", backend.writes)
 	}
 }
+
+func TestApplyConfigOfflineNormalizesLegacyFamilyArchiveAlias(t *testing.T) {
+	dataDir := offlineConfigDataDir(t)
+	root := filepath.Join(t.TempDir(), "archive")
+	doc := `{"version":1,"backgroundWorkers":2,"plugins":[{"id":"familyarchive","active":false}],"libraries":[` + libraryEntry("Archive", "familyarchive", root) + `]}`
+
+	if _, err := applyOffline(t, dataDir, doc); err != nil {
+		t.Fatalf("applyOffline(familyarchive): %v", err)
+	}
+	exported := exportOffline(t, dataDir)
+	if len(exported.Libraries) != 1 || exported.Libraries[0].Plugin != "archive" {
+		t.Fatalf("exported libraries = %#v, want single library bound to archive", exported.Libraries)
+	}
+	var found bool
+	for _, p := range exported.Plugins {
+		if p.ID == "archive" {
+			found = true
+			if p.Active {
+				t.Fatalf("exported archive plugin active = true, want false")
+			}
+		}
+		if p.ID == "familyarchive" {
+			t.Fatalf("exported plugins still contain legacy familyarchive id: %#v", exported.Plugins)
+		}
+	}
+	if !found {
+		t.Fatalf("exported plugins missing archive: %#v", exported.Plugins)
+	}
+}

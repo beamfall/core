@@ -564,6 +564,7 @@ func (b *storeConfigBackend) setBackgroundWorkers(ctx context.Context, n int) er
 }
 
 func (b *storeConfigBackend) setPluginActive(ctx context.Context, pluginID string, active bool) error {
+	pluginID = string(plugin.CanonicalID(plugin.ID(pluginID)))
 	return b.st.SetPluginActivation(ctx, pluginID, active, time.Now().UTC())
 }
 
@@ -573,9 +574,10 @@ func (b *storeConfigBackend) setPluginActive(ctx context.Context, pluginID strin
 // the admin creating it. Before first-run setup there is no Profile; the
 // Library is created ungranted and first-run grants it to the new owner.
 func (b *storeConfigBackend) createLibrary(ctx context.Context, lib configLibraryDocItem) error {
+	libPlugin := string(plugin.CanonicalID(plugin.ID(lib.Plugin)))
 	restricted := false
 	for _, bundle := range b.bundles {
-		if string(bundle.ID) == lib.Plugin && bundle.LibraryDefaults.Restricted {
+		if string(bundle.ID) == libPlugin && bundle.LibraryDefaults.Restricted {
 			restricted = true
 		}
 	}
@@ -584,10 +586,10 @@ func (b *storeConfigBackend) createLibrary(ctx context.Context, lib configLibrar
 		return err
 	}
 	if grantTo == "" {
-		_, err = b.st.CreateUngrantedLibraryWithRoots(ctx, lib.Title, restricted, lib.Plugin, lib.Roots, "")
+		_, err = b.st.CreateUngrantedLibraryWithRoots(ctx, lib.Title, restricted, libPlugin, lib.Roots, "")
 		return err
 	}
-	_, err = b.st.CreateLibraryWithRoots(ctx, lib.Title, restricted, lib.Plugin, grantTo, lib.Roots, "")
+	_, err = b.st.CreateLibraryWithRoots(ctx, lib.Title, restricted, libPlugin, grantTo, lib.Roots, "")
 	return err
 }
 
@@ -661,10 +663,12 @@ func parseConfigDocument(raw []byte) (configDocument, error) {
 		return configDocument{}, fmt.Errorf("backgroundWorkers must be at least 1, got %d", doc.BackgroundWorkers)
 	}
 	seen := make(map[string]bool, len(doc.Plugins))
-	for _, p := range doc.Plugins {
+	for i := range doc.Plugins {
+		p := &doc.Plugins[i]
 		if p.ID == "" {
 			return configDocument{}, errors.New("plugin id must not be empty")
 		}
+		p.ID = string(plugin.CanonicalID(plugin.ID(p.ID)))
 		if seen[p.ID] {
 			return configDocument{}, fmt.Errorf("duplicate plugin id %q in config document", p.ID)
 		}
@@ -683,6 +687,7 @@ func validateConfigLibraries(libraries []configLibraryDocItem) error {
 	seen := make(map[configLibraryKey]bool, len(libraries))
 	for i := range libraries {
 		lib := &libraries[i]
+		lib.Plugin = string(plugin.CanonicalID(plugin.ID(lib.Plugin)))
 		if strings.TrimSpace(lib.Title) == "" || lib.Title != strings.TrimSpace(lib.Title) {
 			return fmt.Errorf("library %d: title must be non-empty with no surrounding whitespace", i)
 		}

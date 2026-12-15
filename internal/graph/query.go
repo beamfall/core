@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/graphquery"
+	"github.com/beamfall/core/internal/plugin"
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
@@ -244,6 +245,12 @@ func stringVar(req request, name string) string {
 // every ID-carrying mutation argument uses.
 func trimmedVariable(req request, name string) string {
 	return strings.TrimSpace(stringVar(req, name))
+}
+
+// pluginIDVariable reads the trimmed pluginID variable and resolves any legacy
+// upgrade alias (such as "familyarchive" -> "archive").
+func pluginIDVariable(req request) string {
+	return string(plugin.CanonicalID(plugin.ID(trimmedVariable(req, "pluginID"))))
 }
 
 // sourceValueVar reads sourceItems' value variable, trimmed. A value of only

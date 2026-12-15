@@ -47,7 +47,7 @@ direction promises.
   and macOS share tokens, behavior, and terminology. They do not share one copied layout.
 - **Fictional media in public assets.** Marketing, demos, store screenshots, docs, and
   test fixtures use fictional movies, fictional TV shows, fictional podcasts, fictional
-  albums, and family-archive examples unless a licensed or user-supplied asset is being
+  albums, and archive examples unless a licensed or user-supplied asset is being
   inspected privately.
 - **No generated art as shipped-UI evidence.** Generated images may express direction.
   They cannot be labeled or treated as real client screenshots, store screenshots, or

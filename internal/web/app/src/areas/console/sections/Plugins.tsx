@@ -186,7 +186,8 @@ const BUNDLED_OFFICIAL_PLUGIN_IDS = new Set([
   "podcasts",
   "photos",
   "audiobook",
-  "familyarchive",
+  "archive",
+  "familyarchive", // legacy upgrade alias
   "karaoke",
 ]);
 

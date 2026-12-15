@@ -3509,7 +3509,7 @@ func (h *Handler) setProfileLibraries(ctx context.Context, scope auth.Scope, req
 // fail-closed unrated-blocked default.
 func (h *Handler) setCertificationCeiling(ctx context.Context, scope auth.Scope, req request) (ProfileInfo, error) {
 	profileID := trimmedVariable(req, "profileID")
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if profileID == "" || pluginID == "" {
 		return ProfileInfo{}, clientError("profileID and pluginID are required")
 	}
@@ -3661,7 +3661,7 @@ type LibraryInfo struct {
 func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req request) (CreatedLibraryInfo, error) {
 	title := stringVar(req, "title")
 	restricted := boolVar(req, "restricted")
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	familyScope := trimmedVariable(req, "familyScope")
 	libraryType := trimmedVariable(req, "libraryType")
 	var bundle plugin.Bundle
@@ -6865,7 +6865,7 @@ func (h *Handler) setFavorite(ctx context.Context, scope auth.Scope, req request
 // fingerprints must not leak into outbound queries. With a mediaID the query
 // may be empty (fingerprint-driven search).
 func (h *Handler) identifySearch(ctx context.Context, scope auth.Scope, req request) ([]IdentifyCandidate, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	scraperID := trimmedVariable(req, "scraperID")
 	text, err := boundedSearchQuery(stringVar(req, "query"))
 	if err != nil {
@@ -6905,7 +6905,7 @@ func (h *Handler) identifySearch(ctx context.Context, scope auth.Scope, req requ
 // same way the read is (the store write itself is server-internal).
 func (h *Handler) identifyApply(ctx context.Context, scope auth.Scope, req request) (MediaInfo, error) {
 	mediaID := trimmedVariable(req, "mediaID")
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	scraperID := trimmedVariable(req, "scraperID")
 	candidateID := trimmedVariable(req, "candidateID")
 	if mediaID == "" || pluginID == "" || scraperID == "" || candidateID == "" {

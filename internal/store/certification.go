@@ -208,7 +208,8 @@ func (s *Store) SetProfileCertificationCeiling(ctx context.Context, id ProfileID
 	if id == "" {
 		return Profile{}, ValidationError("profile ID is required")
 	}
-	if strings.TrimSpace(ceiling.PluginID) == "" {
+	ceiling.PluginID = CanonicalPluginID(strings.TrimSpace(ceiling.PluginID))
+	if ceiling.PluginID == "" {
 		return Profile{}, ValidationError("plugin ID is required")
 	}
 	if strings.TrimSpace(ceiling.Ceiling) == "" {
@@ -245,7 +246,8 @@ func (s *Store) ClearProfileCertificationCeiling(ctx context.Context, id Profile
 	if id == "" {
 		return Profile{}, ValidationError("profile ID is required")
 	}
-	if strings.TrimSpace(pluginID) == "" {
+	pluginID = CanonicalPluginID(strings.TrimSpace(pluginID))
+	if pluginID == "" {
 		return Profile{}, ValidationError("plugin ID is required")
 	}
 	s.mu.RLock()

@@ -3,9 +3,9 @@ module github.com/beamfall/core
 go 1.27.5
 
 require (
+	github.com/beamfall/plugin-archive v0.2.0
 	github.com/beamfall/plugin-audiobook v0.1.28
 	github.com/beamfall/plugin-enrichment v0.1.0
-	github.com/beamfall/plugin-familyarchive v0.1.21
 	github.com/beamfall/plugin-filmtv v0.1.38
 	github.com/beamfall/plugin-karaoke v0.1.18
 	github.com/beamfall/plugin-livetv v0.0.8

@@ -2589,7 +2589,7 @@ func (s *Store) LibraryPluginID(ctx context.Context, id LibraryID) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return pluginID.String, nil
+	return CanonicalPluginID(pluginID.String), nil
 }
 
 // LibraryFamilyScope returns the plugin-declared family scope a Library was
@@ -5571,6 +5571,7 @@ func (s *Store) createLibraryWithRoots(ctx context.Context, title string, restri
 	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
 		return Library{}, err
 	}
+	pluginID = CanonicalPluginID(pluginID)
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return Library{}, ValidationError("library title is required")

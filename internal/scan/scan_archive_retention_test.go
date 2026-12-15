@@ -7,7 +7,7 @@ import (
 
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
-	familyarchive "github.com/beamfall/plugin-familyarchive"
+	archive "github.com/beamfall/plugin-archive"
 )
 
 // CORE-2364 restores recoverable, non-destructive rescan semantics for photos
@@ -21,7 +21,7 @@ func TestRescanPreservesArchivePhotos(t *testing.T) {
 			photo := writeScanFile(t, root, "Trip/portrait.jpg", jpegBytes("archive-photo"))
 			writeScanFile(t, root, "Trip/clip.mp4", []byte("archive-video"))
 			st := storetest.Open(t)
-			bundle := familyarchive.Bundle()
+			bundle := archive.Bundle()
 			library, err := st.CreateLibrary(ctx, "Archive", false, string(bundle.ID), "profile-default")
 			if err != nil {
 				t.Fatal(err)

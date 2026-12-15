@@ -14,7 +14,7 @@ beamfall-cloud	../beamfall-cloud	make gate	yes	050afd203e1553cb3b90f375dcce9ba38
 beamfall-design-system	../beamfall-design-system	make gate	yes	11bcac1cab2557564d79984d0d65f3820cd4bab3
 beamfall-plugin-audiobook	../beamfall-plugin-audiobook	go test ./...	no	70f4b28cd4d5a2adfcd0ce08408b34696572387e
 beamfall-plugin-enrichment	../beamfall-plugin-enrichment	go test ./...	no	72261bfaf4c8aa8ecc726ff4a9716ddcd1710480
-beamfall-plugin-familyarchive	../beamfall-plugin-familyarchive	go test ./...	no	eeef2e97a08c4ff627941d5d8877fedc3483dadd
+beamfall-plugin-archive	../beamfall-plugin-archive	go test ./...	no	dcda6b75fc296bb43a34c5743038e15bc769c0c4
 beamfall-plugin-filmtv	../beamfall-plugin-filmtv	go test ./...	no	6becb0191add241c625a74556654f1c15ef79e72
 beamfall-plugin-music	../beamfall-plugin-music	go test ./...	no	7f35df71776cd063b5ea68c84d842580e6a139f8
 beamfall-plugin-photos	../beamfall-plugin-photos	go test ./...	no	20df8d7d65281651b23fee8f280f83ee082acf42

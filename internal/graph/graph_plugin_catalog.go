@@ -316,7 +316,7 @@ func (h *Handler) installPluginFromCatalog(ctx context.Context, scope auth.Scope
 	if err != nil {
 		return PluginInstallResultInfo{}, err
 	}
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID == "" {
 		return PluginInstallResultInfo{}, clientError("pluginID is required")
 	}
@@ -415,7 +415,7 @@ func (h *Handler) removeInstalledPlugin(ctx context.Context, scope auth.Scope, r
 	if err != nil {
 		return PluginInstallResultInfo{}, err
 	}
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID == "" {
 		return PluginInstallResultInfo{}, clientError("pluginID is required")
 	}
@@ -492,7 +492,7 @@ func (h *Handler) pluginDiagnostics(ctx context.Context, req request) ([]PluginD
 	if h.pluginDiagnosticsProvider == nil {
 		return []PluginDiagnosticsInfo{}, nil
 	}
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID != "" && h.pluginSuppressed(plugin.ID(pluginID)) {
 		return []PluginDiagnosticsInfo{}, nil
 	}
