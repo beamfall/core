@@ -1918,13 +1918,21 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   background: var(--accent-text);
 }
 
+.bf-audio-queue-segments[role="group"] {
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 0;
+  height: 28px;
+}
+
 .bf-audio-queue-segment-btn {
   position: relative;
   display: flex;
   flex: 1 1 0%;
   align-items: center;
   min-width: 0;
-  padding: 6px 0;
+  height: 28px;
+  padding: 0 2px;
   margin: 0;
   border: 0;
   background: transparent;
@@ -1933,7 +1941,6 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   appearance: none;
 }
 
-.bf-audio-queue-segments[data-dense="true"] .bf-audio-queue-segment-btn,
 .bf-audio-queue-segments[data-dense="true"] > .bf-audio-queue-segment {
   flex: 1 1 0;
   min-width: 3px;
@@ -2013,8 +2020,9 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   position: relative;
   display: flex;
   align-items: center;
-  width: min(220px, 100%);
-  padding: 8px 0;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 12px 0;
   cursor: pointer;
   pointer-events: auto;
   touch-action: none;
@@ -3380,7 +3388,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 }
 
 .bf-queue-drawer-row[data-state="before"] {
-  opacity: 0.45;
+  opacity: 0.76;
 }
 
 .bf-queue-drawer-row[data-state="before"]:hover,
@@ -3588,7 +3596,6 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
     border-radius: 0;
     background: var(--scrim-raised);
     box-shadow: none;
-    animation: bf-queue-drawer-in 240ms var(--ease-standard);
   }
 
   .bf-player-stage.is-audio.has-upnext-docked > .bf-queue-drawer .bf-queue-drawer-head {
@@ -3618,6 +3625,12 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
     background: var(--scrim-raised);
     animation-name: bf-queue-drawer-sheet-in;
   }
+}
+
+/* Queue changes move the active pill only, including across drawer breakpoints. */
+.bf-player-stage.is-audio.has-upnext-docked > .bf-queue-drawer {
+  animation: none;
+  will-change: auto;
 }
 
 /* Inline player preview shell (used in Storybook / embedded audio previews):
@@ -4240,10 +4253,9 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   height: 16px;
 }
 
-.bf-transport .bf-control.is-playlist-toggle[aria-pressed="true"],
-.bf-transport .bf-control.is-playlist-toggle.is-open {
+.bf-transport .bf-control.is-playlist-toggle[aria-pressed="true"] {
   border-color: color-mix(in oklab, var(--accent) 45%, transparent);
-  background: color-mix(in oklab, var(--accent) 16%, var(--scrim-raised));
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
   color: var(--accent);
 }
 
@@ -4267,13 +4279,25 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
     display: none;
   }
 
+  .bf-controls.is-audio
+    .bf-transport-zone
+    .bf-control.is-icon:not(
+      :hover,
+      :focus-visible,
+      [aria-pressed="true"],
+      [data-repeat="one"],
+      [data-repeat="all"]
+    ) {
+    color: var(--on-scrim-muted);
+  }
+
   .bf-controls.is-audio .bf-transport-zone-left {
     justify-self: start;
   }
 
   .bf-controls.is-audio .bf-primary-controls {
     justify-self: center;
-    gap: 6px;
+    gap: 10px;
     margin-right: 0;
   }
 

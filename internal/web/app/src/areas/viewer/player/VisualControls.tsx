@@ -45,7 +45,7 @@ export const VisualControls = memo(function VisualControls() {
         className="bf-control bf-visual-toggle"
       >
         <Sparkles aria-hidden="true" />
-        <span className="bf-visual-name">{name}</span>
+        <span className="bf-visual-name">{off ? t("visualCurrent", { name }) : name}</span>
       </button>
       <button
         type="button"

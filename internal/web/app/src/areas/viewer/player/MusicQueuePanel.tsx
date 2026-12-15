@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ListMusic, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ListEnd, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/ui/astryx-primitives";
 import { Button } from "@/components/ui/button";
@@ -414,8 +414,12 @@ export function MusicQueuePanel({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange} modal={false}>
       <div ref={anchorRef} className="relative">
-        <Dialog.Trigger aria-label={t("musicQueueTitle")} className="bf-control is-icon">
-          <ListMusic aria-hidden />
+        <Dialog.Trigger
+          aria-label={t("musicQueueTitle")}
+          title={t("musicQueueTitle")}
+          className="bf-control is-icon"
+        >
+          <ListEnd aria-hidden />
         </Dialog.Trigger>
         <Dialog.Portal container={anchorRef}>
           <Dialog.Popup className="bf-player-dialog bf-music-queue-dialog">

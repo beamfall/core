@@ -424,12 +424,29 @@ function QueueProgressBar({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
 
-  if (total <= MAX_QUEUE_SEGMENTS) {
+  const interactive = Boolean(items && onPick && items.length === total);
+  const [available, setAvailable] = useState<number | null>(null);
+  // Both interactive views fill the same flex slot. Measuring that slot keeps
+  // opening the drawer from squeezing individual controls below 24 CSS px.
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!interactive || !bar || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry?.contentRect.width) setAvailable(entry.contentRect.width);
+    });
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [interactive]);
+
+  if (
+    total <= MAX_QUEUE_SEGMENTS &&
+    (!interactive || available === null || total * 24 <= available)
+  ) {
     const dense = total > DENSE_QUEUE_SEGMENTS_AFTER ? "true" : undefined;
-    const interactive = Boolean(items && onPick && items.length === total);
     if (interactive && items && onPick) {
       return (
         <div
+          ref={barRef}
           className="bf-audio-queue-segments"
           data-dense={dense}
           role="group"
@@ -475,7 +492,6 @@ function QueueProgressBar({
   }
 
   const pct = ((index + 1) / total) * 100;
-  const interactive = Boolean(items && onPick && items.length === total);
   if (!interactive || !items || !onPick) {
     return (
       <div className="bf-audio-queue-bar" aria-hidden="true">
