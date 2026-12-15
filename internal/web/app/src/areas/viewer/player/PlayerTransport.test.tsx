@@ -1411,6 +1411,39 @@ describe("PlayerTransport skip interval hover selector, movie chapters, drag tri
     expect(screen.getByRole("button", { name: "Forward 10s" })).toBeInTheDocument();
   });
 
+  it("keeps Tab moving between primary transport buttons and opens skip interval options via ArrowUp", async () => {
+    const user = userEvent.setup();
+    render(<Harness extra={{ profileID: "profile-tab" }} />);
+
+    const play = screen.getByRole("button", { name: "Play" });
+    const back = screen.getByRole("button", { name: "Back 10s" });
+    const forward = screen.getByRole("button", { name: "Forward 10s" });
+
+    play.focus();
+    expect(play).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(back).toHaveFocus();
+
+    // Tabbing back forward must return straight to Play, not enter the pill options.
+    await user.tab();
+    expect(play).toHaveFocus();
+
+    await user.tab();
+    expect(forward).toHaveFocus();
+
+    // ArrowUp enters the interval pill and Enter applies the choice and returns focus.
+    await user.keyboard("{ArrowUp}");
+    const forwardPill = forward
+      .closest(".bf-skip-wrap")
+      ?.querySelector(".bf-skip-pill") as HTMLElement;
+    expect(within(forwardPill).getByRole("button", { name: "10s" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(within(forwardPill).getByRole("button", { name: "15s" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Forward 15s" })).toHaveFocus();
+  });
+
   it("wires Previous and Next transport buttons to chapter navigation for standalone movies with chapters", () => {
     const markers = [
       { title: "Opening", startSeconds: 0, endSeconds: 300, segmentKind: "" },

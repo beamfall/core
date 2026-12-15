@@ -418,8 +418,21 @@ export function PlayerTransport({
   const skipTouchRef = useRef(false);
   const skipBackButtonRef = useRef<HTMLButtonElement | null>(null);
   const skipForwardButtonRef = useRef<HTMLButtonElement | null>(null);
+  const skipBackPillRef = useRef<HTMLDivElement | null>(null);
+  const skipForwardPillRef = useRef<HTMLDivElement | null>(null);
+  const pendingSkipPillFocusRef = useRef<SkipDirection | null>(null);
+  useEffect(() => {
+    const dir = pendingSkipPillFocusRef.current;
+    if (!dir || openSkipMenu !== dir) return;
+    pendingSkipPillFocusRef.current = null;
+    const pill = dir === "back" ? skipBackPillRef.current : skipForwardPillRef.current;
+    const target =
+      pill?.querySelector<HTMLButtonElement>(".bf-skip-pill-option.is-active") ??
+      pill?.querySelector<HTMLButtonElement>(".bf-skip-pill-option");
+    target?.focus();
+  }, [openSkipMenu]);
   const selectSkipInterval = useCallback(
-    (direction: SkipDirection, interval: SkipInterval) => {
+    (direction: SkipDirection, interval: SkipInterval, returnFocus = false) => {
       saveStoredSkipInterval(effectiveProfileID, direction, interval);
       if (direction === "back") {
         if (onSkipBackChange) onSkipBackChange(interval);
@@ -429,6 +442,10 @@ export function PlayerTransport({
         else setLocalSkipForward(interval);
       }
       setOpenSkipMenu(null);
+      if (returnFocus) {
+        const buttonRef = direction === "back" ? skipBackButtonRef : skipForwardButtonRef;
+        buttonRef.current?.focus();
+      }
     },
     [effectiveProfileID, onSkipBackChange, onSkipForwardChange],
   );
@@ -437,6 +454,7 @@ export function PlayerTransport({
     const seconds = isBack ? activeSkipBack : activeSkipForward;
     const label = isBack ? skipBackLabel : skipForwardLabel;
     const buttonRef = isBack ? skipBackButtonRef : skipForwardButtonRef;
+    const pillRef = isBack ? skipBackPillRef : skipForwardPillRef;
     const Icon = isBack ? RotateCcw : RotateCw;
     const isOpen = openSkipMenu === direction;
     return (
@@ -446,24 +464,66 @@ export function PlayerTransport({
           skipTouchRef.current = e.pointerType === "touch";
         }}
         onMouseEnter={() => {
-          if (skipTouchRef.current) {
-            skipTouchRef.current = false;
-            return;
-          }
+          if (skipTouchRef.current) return;
           setOpenSkipMenu(direction);
         }}
         onMouseLeave={() => setOpenSkipMenu((prev) => (prev === direction ? null : prev))}
-        onFocus={() => setOpenSkipMenu(direction)}
+        onFocus={() => {
+          if (!skipTouchRef.current) setOpenSkipMenu(direction);
+        }}
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget)) {
+            skipTouchRef.current = false;
             setOpenSkipMenu((prev) => (prev === direction ? null : prev));
           }
         }}
         onKeyDown={(e) => {
           if (e.key === "Escape" && isOpen) {
+            e.preventDefault();
             e.stopPropagation();
             setOpenSkipMenu(null);
             buttonRef.current?.focus();
+            return;
+          }
+          const options = Array.from(
+            pillRef.current?.querySelectorAll<HTMLButtonElement>(".bf-skip-pill-option") ?? [],
+          );
+          if (options.length === 0) return;
+          const activeEl = document.activeElement;
+          const currentIndex = options.indexOf(activeEl as HTMLButtonElement);
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (currentIndex === -1) {
+              const activeOptionIndex = Math.max(
+                0,
+                options.findIndex((opt) => opt.classList.contains("is-active")),
+              );
+              if (isOpen) {
+                options[activeOptionIndex]?.focus();
+              } else {
+                pendingSkipPillFocusRef.current = direction;
+                setOpenSkipMenu(direction);
+              }
+            } else {
+              options[Math.min(options.length - 1, currentIndex + 1)]?.focus();
+            }
+          } else if (e.key === "ArrowDown" && currentIndex >= 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (currentIndex === 0) {
+              buttonRef.current?.focus();
+            } else {
+              options[currentIndex - 1]?.focus();
+            }
+          } else if (e.key === "Home" && currentIndex >= 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            options[0]?.focus();
+          } else if (e.key === "End" && currentIndex >= 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            options[options.length - 1]?.focus();
           }
         }}
       >
@@ -484,6 +544,7 @@ export function PlayerTransport({
           <span className="sr-only">{label}</span>
         </button>
         <div
+          ref={pillRef}
           role="group"
           aria-label={t(isBack ? "skipBackIntervalSelect" : "skipForwardIntervalSelect")}
           hidden={!isOpen}
@@ -495,9 +556,16 @@ export function PlayerTransport({
               <button
                 key={interval}
                 type="button"
+                tabIndex={-1}
                 aria-pressed={active}
                 aria-label={t("secondsShort", { seconds: interval })}
-                onClick={() => selectSkipInterval(direction, interval)}
+                onClick={() =>
+                  selectSkipInterval(
+                    direction,
+                    interval,
+                    Boolean(pillRef.current?.contains(document.activeElement)),
+                  )
+                }
                 className={`bf-skip-pill-option${active ? " is-active" : ""}`}
               >
                 {interval}
