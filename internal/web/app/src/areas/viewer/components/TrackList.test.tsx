@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
 import { setExpectedProfile } from "@/lib/api";
@@ -18,7 +18,12 @@ import { I18nProvider } from "@/lib/i18n";
 import { resetQueueCoordinatorForTest } from "../lib/musicQueue";
 import { resetPlayNextForTest, setActivePlayingMediaID } from "../lib/watchQueue";
 import { resetAlwaysSkipForTest } from "../player/alwaysSkip";
+import { preloadPlayer } from "../player/preload";
 import { TrackList } from "./TrackList";
+
+vi.mock("../player/preload", () => ({
+  preloadPlayer: vi.fn(),
+}));
 
 vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
@@ -195,5 +200,142 @@ describe("TrackList queue actions (CORE-2845)", () => {
     await vi.waitFor(() =>
       expect(setClientPref).toHaveBeenCalledWith("player.alwaysSkipTracks", '["t1","t2"]'),
     );
+  });
+
+  it("plays unlocked rows directly with the full album queue while keeping locked rows and menu Details on /media", async () => {
+    vi.mocked(fetchClientPrefs).mockResolvedValue([
+      { key: "player.alwaysSkipTracks", value: '["t2"]' },
+    ]);
+    vi.mocked(preloadPlayer).mockClear();
+
+    function RouteProbe({ label }: { label: string }) {
+      const location = useLocation();
+      return (
+        <output aria-label={label}>
+          {`${location.pathname} ${JSON.stringify(location.state)}`}
+        </output>
+      );
+    }
+
+    const albumQueue = [
+      { id: "t1", title: "Track One", mediaClass: "audio" },
+      { id: "t2", title: "Track Two", mediaClass: "audio" },
+    ];
+
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <TrackList
+                  label="Album tracks"
+                  queue={albumQueue}
+                  rows={[
+                    { number: 1, item: makeTrack("t1", "Track One"), durationSeconds: 180 },
+                    { number: 2, item: makeTrack("t2", "Track Two"), durationSeconds: 200 },
+                    {
+                      number: 3,
+                      item: makeTrack("t3", "Locked Track", true),
+                      durationSeconds: 150,
+                    },
+                  ]}
+                />
+              }
+            />
+            <Route path="/watch/:id" element={<RouteProbe label="watch route" />} />
+            <Route path="/media/:id" element={<RouteProbe label="media route" />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const unlockedOne = screen.getByRole("link", { name: /Track One/ });
+    const unlockedTwo = screen.getByRole("link", { name: /Track Two/ });
+    const lockedThree = screen.getByRole("link", { name: /Locked Track/ });
+    expect(unlockedOne).toHaveAttribute("href", "/watch/t1");
+    expect(unlockedTwo).toHaveAttribute("href", "/watch/t2");
+    expect(lockedThree).toHaveAttribute("href", "/media/t3");
+
+    // Preloading triggers on pointer enter / focus for unlocked rows only.
+    fireEvent.pointerEnter(lockedThree);
+    fireEvent.focus(lockedThree);
+    expect(preloadPlayer).not.toHaveBeenCalled();
+    fireEvent.pointerEnter(unlockedOne);
+    fireEvent.focus(unlockedOne);
+    expect(preloadPlayer).toHaveBeenCalledTimes(2);
+
+    // Wait for always-skip prefs to hydrate so t2 carries allowSkipped: true.
+    await screen.findByRole("button", { name: "Stop skipping Track Two" });
+
+    // Clicking an unlocked skipped row navigates straight to /watch/t2 with the full album queue.
+    fireEvent.click(unlockedTwo);
+    const watchOut = (await screen.findByRole("status", { name: "watch route" })).textContent ?? "";
+    expect(watchOut.startsWith("/watch/t2 ")).toBe(true);
+    const watchState = JSON.parse(watchOut.slice("/watch/t2 ".length));
+    expect(watchState.queue).toEqual(albumQueue);
+    expect(watchState.allowSkipped).toBe(true);
+  });
+
+  it("opens /media details for locked rows and via the overflow menu Details action", async () => {
+    function RouteProbe({ label }: { label: string }) {
+      const location = useLocation();
+      return (
+        <output aria-label={label}>
+          {`${location.pathname} ${JSON.stringify(location.state)}`}
+        </output>
+      );
+    }
+
+    const albumQueue = [{ id: "t1", title: "Track One", mediaClass: "audio" }];
+    const rows = [
+      { number: 1, item: makeTrack("t1", "Track One"), durationSeconds: 180 },
+      { number: 2, item: makeTrack("t2", "Locked Track", true), durationSeconds: 150 },
+    ];
+
+    const first = render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route
+              path="/"
+              element={<TrackList label="Album tracks" queue={albumQueue} rows={rows} />}
+            />
+            <Route path="/watch/:id" element={<RouteProbe label="watch route" />} />
+            <Route path="/media/:id" element={<RouteProbe label="media route" />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: /Locked Track/ }));
+    const lockedOut =
+      (await screen.findByRole("status", { name: "media route" })).textContent ?? "";
+    expect(lockedOut.startsWith("/media/t2 ")).toBe(true);
+    first.unmount();
+
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route
+              path="/"
+              element={<TrackList label="Album tracks" queue={albumQueue} rows={rows} />}
+            />
+            <Route path="/watch/:id" element={<RouteProbe label="watch route" />} />
+            <Route path="/media/:id" element={<RouteProbe label="media route" />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Track One" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Details" }));
+    const detailOut =
+      (await screen.findByRole("status", { name: "media route" })).textContent ?? "";
+    expect(detailOut.startsWith("/media/t1 ")).toBe(true);
+    const detailState = JSON.parse(detailOut.slice("/media/t1 ".length));
+    expect(detailState.queue).toEqual(albumQueue);
   });
 });
