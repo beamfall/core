@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -52,10 +51,9 @@ func TestLadderMatchesEncodedSegment(t *testing.T) {
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "source.mp4")
-			cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("color=s=%dx%d:r=2:d=4", tc.w, tc.h), "-vf", "setsar="+strings.ReplaceAll(tc.sar, ":", "/"), "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", src)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("fixture %v %s", err, out)
-			}
+			runFFmpeg(t, "-f", "lavfi", "-i", fmt.Sprintf("color=s=%dx%d:r=2:d=4", tc.w, tc.h),
+				"-vf", "setsar="+strings.ReplaceAll(tc.sar, ":", "/"),
+				"-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", src)
 			s := newTestSessions(t, ffmpeg.New(), t.TempDir(), nil)
 			defer s.Close()
 			key := SessionKey{SessionID: "geometry", MediaID: "fixture"}
@@ -64,11 +62,7 @@ func TestLadderMatchesEncodedSegment(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				data, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return data
+				return mustRead(t, path)
 			}
 			master := string(get(masterPlaylistName))
 			if !strings.Contains(master, "RESOLUTION="+tc.want+",") {
