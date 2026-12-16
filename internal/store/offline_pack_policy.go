@@ -47,32 +47,6 @@ func (s *Store) CreateAuthorizedOfflinePack(ctx context.Context, pack OfflinePac
 	if publication.Now == nil {
 		publication.Now = time.Now
 	}
-	var firstRevealUntil time.Time
-	var err error
-	for attempt := range offlinePackAuthorizationAttempts {
-		var created OfflinePack
-		created, err = s.createAuthorizedOfflinePackOnce(ctx, pack, items, now, publication, func() (string, time.Time, error) {
-			manifest, revealUntil, err := authorize()
-			if attempt == 0 {
-				firstRevealUntil = revealUntil
-				return manifest, revealUntil, err
-			}
-			if err != nil {
-				return "", time.Time{}, fmt.Errorf("%w: %w", ErrOfflinePackAuthorizationChanged, err)
-			}
-			if !revealUntil.Equal(firstRevealUntil) {
-				return "", time.Time{}, fmt.Errorf("%w: Reveal expiry moved", ErrOfflinePackAuthorizationChanged)
-			}
-			return manifest, revealUntil, nil
-		})
-		if !errors.Is(err, errOfflinePackPolicyWritten) {
-			return created, err
-		}
-	}
-	return OfflinePack{}, err
-}
-
-func (s *Store) createAuthorizedOfflinePackOnce(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, publication OfflinePackPublication, authorize func() (string, time.Time, error)) (OfflinePack, error) {
 	snapshot, err := s.offlinePackPolicySnapshot(ctx, pack.LibraryIDs)
 	for _, read := range snapshot {
 		defer read.db.Close()
@@ -81,14 +55,31 @@ func (s *Store) createAuthorizedOfflinePackOnce(ctx context.Context, pack Offlin
 	if err != nil {
 		return OfflinePack{}, err
 	}
-	manifest, revealUntil, err := authorize()
-	if err != nil {
-		return OfflinePack{}, err
+	// Keep the original connections and plane identities for all attempts.
+	// Only data versions may advance when a competing write forces a retry.
+	var firstRevealUntil time.Time
+	for attempt := range offlinePackAuthorizationAttempts {
+		manifest, revealUntil, err := authorize()
+		if err != nil {
+			if attempt > 0 {
+				return OfflinePack{}, fmt.Errorf("%w: %w", ErrOfflinePackAuthorizationChanged, err)
+			}
+			return OfflinePack{}, err
+		}
+		if attempt == 0 {
+			firstRevealUntil = revealUntil
+		} else if !revealUntil.Equal(firstRevealUntil) {
+			return OfflinePack{}, ErrOfflinePackAuthorizationChanged
+		}
+		pack.Manifest = manifest
+		created, err := s.createOfflinePack(ctx, pack, items, now, &offlinePackAuthorization{
+			snapshot: snapshot, publication: publication, revealUntil: revealUntil,
+		})
+		if !errors.Is(err, errOfflinePackPolicyWritten) {
+			return created, err
+		}
 	}
-	pack.Manifest = manifest
-	return s.createOfflinePack(ctx, pack, items, now, &offlinePackAuthorization{
-		snapshot: snapshot, publication: publication, revealUntil: revealUntil,
-	})
+	return OfflinePack{}, errOfflinePackPolicyWritten
 }
 
 type offlinePackAuthorization struct {
@@ -194,13 +185,18 @@ func (s *Store) checkOfflinePackPolicyLocked(ctx context.Context, snapshot []off
 				return ErrOfflinePackAuthorizationChanged
 			}
 		}
+	}
+	// A changed plane is final even if the public catalog changed first.
+	var changed error
+	for i, read := range snapshot {
 		var version int64
 		if err := read.conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
 			return err
 		}
 		if version != read.version {
-			return errOfflinePackPolicyWritten
+			snapshot[i].version = version
+			changed = errOfflinePackPolicyWritten
 		}
 	}
-	return nil
+	return changed
 }

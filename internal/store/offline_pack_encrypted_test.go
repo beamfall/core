@@ -257,3 +257,35 @@ func TestAuthorizedOfflinePackRetryFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthorizedOfflinePackProgressCannotMaskReplacedPlane(t *testing.T) {
+	st, library, _, _, media := openEncryptedPackLibrary(t)
+	ctx := context.Background()
+	write := otherBuildProgress(t, st)
+	expiry := time.Now().Add(time.Hour)
+	publication := OfflinePackPublication{Guard: func(commit func() error) error { return commit() }}
+	calls := 0
+	_, err := st.CreateAuthorizedOfflinePack(ctx, OfflinePack{
+		ProfileID: "profile-default", TargetKind: "media", TargetRef: string(media), State: OfflinePackReady,
+		LibraryIDs: []LibraryID{library},
+	}, []OfflinePackItem{{MediaID: media, PlaintextSize: 7, SHA256: "digest"}}, time.Now().UTC(), publication, func() (string, time.Time, error) {
+		calls++
+		if calls == 1 {
+			write()
+			if err := st.SealEncryptedLibraryDB(ctx, library, copyEncryptedLibraryDBCipher{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UnsealEncryptedLibraryDB(ctx, library, copyEncryptedLibraryDBCipher{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return "test manifest", expiry, nil
+	})
+	if calls != 1 || !errors.Is(err, ErrOfflinePackAuthorizationChanged) {
+		t.Errorf("authorize calls = %d, error = %v, want refusal without retry", calls, err)
+	}
+	packs, err := st.OfflinePacksForProfile(ctx, "profile-default")
+	if err != nil || len(packs) != 0 {
+		t.Fatalf("published %d packs, error = %v, want none", len(packs), err)
+	}
+}
