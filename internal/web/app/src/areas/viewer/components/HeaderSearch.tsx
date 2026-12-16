@@ -119,7 +119,7 @@ export function HeaderSearch() {
   const groups = [
     ...sharedGroups,
     ...localGroups.map((g) =>
-      sharedGroups.length ? { ...g, label: "Development · " + g.label } : g,
+      sharedGroups.length ? { ...g, label: t("circleDevelopment") + " · " + g.label } : g,
     ),
   ];
   const total = scopedItems.length + remote.hits.length;

@@ -204,7 +204,9 @@ export function SharedResults({
       )}
       {results.failed.map((m) => (
         <InlineAlert key={m.source + m.id} tone="danger">
-          {m.source} unavailable.{" "}
+          {t("circleUnavailable", {
+            source: m.source === local ? t("circleDevelopment") : m.source,
+          })}{" "}
           <Button variant="ghost" disabled={results.pending} onClick={results.retry}>
             {t("circleRetry")}
           </Button>
@@ -256,12 +258,10 @@ export function SharedResults({
                   variant="outline"
                   className="h-auto w-full justify-start whitespace-normal"
                   key={JSON.stringify([hit.source, hit.item.libraryID])}
-                  aria-label={
-                    (hit.mode === "browse" ? "Browse " : "Play ") +
-                    hit.item.title +
-                    " from " +
-                    hit.source
-                  }
+                  aria-label={t(hit.mode === "browse" ? "circleBrowseFrom" : "circlePlayFrom", {
+                    title: hit.item.title,
+                    source: hit.source === local ? t("circleDevelopment") : hit.source,
+                  })}
                   disabled={results.stale || hit.mode === "browse"}
                   onClick={() => {
                     setPlaying(hit);
@@ -273,8 +273,8 @@ export function SharedResults({
                     image={localStorage.getItem(avatarKey(hit.source)) ?? undefined}
                   />
                   <span className="wrap-anywhere">
-                    {hit.source}
-                    {hit.mode === "browse" ? " · Browse only" : ""}
+                    {hit.source === local ? t("circleDevelopment") : hit.source}
+                    {hit.mode === "browse" ? " · " + t("circleBrowseOnly") : ""}
                   </span>
                 </Button>
               ))}
@@ -284,7 +284,7 @@ export function SharedResults({
       </div>
       {compact && !expanded && rows.length > 10 ? (
         <Button variant="outline" onClick={() => setExpanded(true)}>
-          Show all {rows.length}
+          {t("circleShowAll", { count: rows.length })}
         </Button>
       ) : (
         results.more && (
@@ -297,6 +297,7 @@ export function SharedResults({
   );
 }
 export function SharedLibraryPage() {
+  const t = useT();
   const params = useParams();
   const { bindings, members, loading, offline, refresh } = useDirectory();
   const group = bindings.find((b) => b.id === params.group);
@@ -309,7 +310,7 @@ export function SharedLibraryPage() {
     <Collection
       key={JSON.stringify(params)}
       members={selected}
-      title={group?.name ?? selected[0]?.title ?? "Shared library"}
+      title={group?.name ?? selected[0]?.title ?? t("circleSharedLibrary")}
       missing={(group?.keys.length ?? 1) > selected.length && !loading}
       loading={loading}
       refresh={refresh}
@@ -345,13 +346,15 @@ function Collection({
       <PageContainer>
         <PageHeader
           title={title}
-          subtitle={members.map((m) => m.source + " · " + m.title).join("   /   ")}
+          subtitle={members
+            .map((m) => (m.source === local ? t("circleDevelopment") : m.source) + " · " + m.title)
+            .join("   /   ")}
         />
         {missing && (
           <InlineAlert tone="danger">
             {offline.length
-              ? offline.join(", ") + " unavailable."
-              : "A library is no longer shared."}
+              ? t("circleUnavailable", { source: offline.join(", ") })
+              : t("circleUnshared")}
             <Button variant="ghost" onClick={refresh}>
               {t("circleRefresh")}
             </Button>
@@ -373,16 +376,16 @@ function Collection({
                       variant={active === memberKey(m) ? "default" : "outline"}
                       onClick={() => setActive(memberKey(m))}
                     >
-                      {m.source} · {m.title}
+                      {m.source === local ? t("circleDevelopment") : m.source} · {m.title}
                     </Button>
                   ))}
                 </>
               )}
               <Input
                 type="search"
-                aria-label={"Search " + title}
+                aria-label={t("circleSearchLibrary", { title })}
                 className="min-w-48 flex-1"
-                placeholder={"Search " + title}
+                placeholder={t("circleSearchLibrary", { title })}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />

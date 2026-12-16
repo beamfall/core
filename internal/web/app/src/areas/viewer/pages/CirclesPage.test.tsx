@@ -168,3 +168,34 @@ it("hands local selections to the watch route without opening another stream", a
     vi.unstubAllGlobals();
   }
 });
+
+it("retries the same peer title after a failed request", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ directPath: "/api/media/direct/recovered" }))
+    .mockResolvedValueOnce(new Response(null, { status: 206 }));
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.stubGlobal("fetch", request);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const { container, findByRole, unmount } = render(
+    <I18nProvider>
+      <Player choice={{ source: "Production", item }} close={() => {}} />
+    </I18nProvider>,
+  );
+  try {
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(container.querySelector("video")).toBeNull());
+    fireEvent.click(await findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[1][0]).toBe("/circles/play/" + item.id);
+    expect(container.querySelector("video")?.src).toBe(
+      "http://127.0.0.1:18800/api/media/direct/recovered",
+    );
+  } finally {
+    unmount();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

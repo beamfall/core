@@ -1,9 +1,14 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getExpectedProfile, graphql } from "@/lib/api";
 import { setClientPref } from "@/lib/graphql/viewer";
-import { changeBinding, encodeBinding, loadBindings } from "./circleBindings";
+import { changeBinding, encodeBinding, loadBindings, useProfileBindings } from "./circleBindings";
 
-vi.mock("@/lib/api", () => ({ getExpectedProfile: vi.fn(), graphql: vi.fn() }));
+vi.mock("@/lib/api", () => ({
+  getExpectedProfile: vi.fn(),
+  getIdentityEpochSignal: () => undefined,
+  graphql: vi.fn(),
+}));
 vi.mock("@/lib/graphql/viewer", () => ({ setClientPref: vi.fn() }));
 const server = new Map<string, string>();
 const ids = new Map([
@@ -141,4 +146,25 @@ describe("merged library profile preferences", () => {
       }),
     ).toThrow(RangeError);
   });
+});
+
+it("shares a pending legacy import with overlapping refreshes and allows later reads", async () => {
+  const { result, unmount } = renderHook(() => useProfileBindings("p", ids));
+  try {
+    expect(graphql).toHaveBeenCalledTimes(1);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      void result.current.reloadBindings();
+    });
+    await waitFor(() => expect(result.current.bindingState).toBe("ready"));
+    expect(result.current.bindings).toEqual([film]);
+    expect(setClientPref).toHaveBeenCalledTimes(1);
+    const reads = vi.mocked(graphql).mock.calls.length;
+    await act(async () => {
+      await result.current.reloadBindings();
+    });
+    expect(graphql).toHaveBeenCalledTimes(reads + 1);
+  } finally {
+    unmount();
+  }
 });

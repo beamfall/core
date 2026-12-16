@@ -131,7 +131,7 @@ function Pairing({ source, refresh }: { source: Source; refresh: () => void }) {
     <div className="space-y-2">
       {code ? (
         <p>
-          Check code <strong>{code}</strong> in the{" "}
+          {t("circleCode")} <strong>{code}</strong>{" "}
           <a
             href={
               peer(source).console ??
@@ -141,18 +141,18 @@ function Pairing({ source, refresh }: { source: Source; refresh: () => void }) {
             rel="noreferrer"
             className="underline"
           >
-            {source} Console
-          </a>
-          . Approve as Viewer to share the selected profile’s permitted libraries.{" "}
+            {t("circleConsole", { source })}
+          </a>{" "}
+          {t("circleApprove")}{" "}
           <Button variant="outline" onClick={refresh}>
             {t("circleCheckConnection")}
           </Button>
         </p>
       ) : null}
       <Button variant="outline" disabled={busy} onClick={request}>
-        {code ? "Request another code" : "Request pairing"}
+        {t(code ? "circleAnother" : "circlePair")}
       </Button>
-      {error && <p>Could not start pairing. Check the connection to {source}.</p>}
+      {error && <p>{t("circlePairError", { source })}</p>}
     </div>
   );
 }
@@ -186,10 +186,13 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
   useEffect(() => {
     stopDocked.current?.();
   }, []);
-  const [route, setRoute] = useState("Connecting");
+  const [route, setRoute] = useState<"circleConnecting" | "circleRelay" | "circleDirect">(
+    "circleConnecting",
+  );
   const ref = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
+    if (error) return;
     const el = ref.current;
     if (!el) return;
     const abort = new AbortController();
@@ -272,7 +275,7 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
       const fallback = stream.url?.replace(/^\/circles\//, peer(source).prefix + "/");
       const path = await chooseRoute(stream.directPath, fallback, source, abort.signal);
       if (abort.signal.aborted) return;
-      setRoute(path.startsWith("/") ? "Relay fallback" : "Direct");
+      setRoute(path.startsWith("/") ? "circleRelay" : "circleDirect");
       video.crossOrigin = "anonymous";
       if (
         (stream.kind === "hls" || path.includes(".m3u8")) &&
@@ -295,13 +298,13 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
     }
     start(el).catch(fail);
     return stop;
-  }, [source, item.id]);
+  }, [source, item.id, error]);
   return (
     <section className="sticky top-0 z-10 space-y-2 rounded-xl border bg-background p-3 shadow-lg">
       <div className="flex items-center gap-2">
         <Avatar source={source} image={image} />
         <span>
-          {source} · {route}
+          {source} · {t(route)}
         </span>
         <strong className="flex-1 wrap-anywhere">{item.title}</strong>
         <Button variant="ghost" aria-label={t("circleClosePlayer")} onClick={close}>
@@ -310,7 +313,16 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
       </div>
       {error ? (
         <InlineAlert tone="danger">
-          Playback unavailable on {source}. Try another source.
+          {t("circlePlaybackError", { source })}{" "}
+          <Button
+            variant="outline"
+            onClick={() => {
+              setRoute("circleConnecting");
+              setError(false);
+            }}
+          >
+            {t("circleRetry")}
+          </Button>
         </InlineAlert>
       ) : (
         <video
@@ -464,9 +476,9 @@ export function CirclesPage() {
     <AppShell actions={<ViewerActions />}>
       <PageContainer>
         <PageHeader
-          title="Circles"
+          title={t("circleTitle")}
           subtitle={t("circleManageServerPicturesAnd")}
-          back={{ to: "/", label: "Home" }}
+          back={{ to: "/", label: t("circleHome") }}
         />
         <div className="flex flex-wrap items-center gap-2">
           {(["All servers", ...sources] as const).map((s) => (
@@ -480,7 +492,12 @@ export function CirclesPage() {
                 setPage(0);
               }}
             >
-              {s !== "All servers" && <Avatar source={s} image={pictures[s]} />} {s}
+              {s !== "All servers" && <Avatar source={s} image={pictures[s]} />}{" "}
+              {s === "All servers"
+                ? t("circleAllServers")
+                : s === local
+                  ? t("circleDevelopment")
+                  : s}
             </Button>
           ))}
         </div>
@@ -492,7 +509,7 @@ export function CirclesPage() {
             <div key={s} className="mt-3 flex flex-wrap items-center gap-2">
               <Avatar source={s} image={pictures[s]} />
               <label>
-                {s}
+                {s === local ? t("circleDevelopment") : s}
                 <Input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
@@ -508,9 +525,7 @@ export function CirclesPage() {
               </Button>
             </div>
           ))}
-          {imageError && (
-            <InlineAlert tone="danger">Choose a JPEG, PNG or WebP up to 5 MB.</InlineAlert>
-          )}
+          {imageError && <InlineAlert tone="danger">{t("circlePictureError")}</InlineAlert>}
         </details>
         <div className="flex flex-wrap gap-2">
           <Input
@@ -525,7 +540,7 @@ export function CirclesPage() {
             }}
           />
           <NativeSelect
-            aria-label="Library"
+            aria-label={t("library")}
             value={library}
             onValueChange={(v) => {
               setLibrary(v);
@@ -553,16 +568,16 @@ export function CirclesPage() {
         )}
         {failed.map((s) => (
           <InlineAlert key={s} tone="danger">
-            {s} unavailable. Check the connection and pairing, then refresh.
+            {t("circleServerError", { source: s === local ? t("circleDevelopment") : s })}
             {s !== local && <Pairing source={s} refresh={() => setRetry((n) => n + 1)} />}
           </InlineAlert>
         ))}
         <div role="status" className="text-sm text-muted-foreground">
           {pending
-            ? "Loading libraries…"
+            ? t("circleLoadingLibraries")
             : rows.length
-              ? rows.length + " titles on this page"
-              : "No matching titles"}
+              ? t("circleCount", { count: rows.length })
+              : t("circleNoMatchingTitles")}
         </div>
         <ul aria-busy={pending > 0} className="divide-y">
           {rows.map((row) => {
@@ -583,27 +598,27 @@ export function CirclesPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {row.map((c) => (
-                    <Button
-                      key={c.source}
-                      disabled={
-                        stale ||
-                        data[c.source]?.libraries[c.item.libraryID ?? ""]?.mode === "browse"
-                      }
-                      variant="outline"
-                      aria-label={"Play " + c.item.title + " from " + c.source}
-                      onClick={() => setChoice(c)}
-                    >
-                      <Avatar source={c.source} image={pictures[c.source]} />
-                      {c.source}
-                      {stale ||
-                      data[c.source]?.libraries[c.item.libraryID ?? ""]?.mode === "browse" ? (
-                        "Browse only"
-                      ) : (
-                        <CirclePlay size={16} />
-                      )}
-                    </Button>
-                  ))}
+                  {row.map((c) => {
+                    const browseOnly =
+                      data[c.source]?.libraries[c.item.libraryID ?? ""]?.mode === "browse";
+                    const source = c.source === local ? t("circleDevelopment") : c.source;
+                    return (
+                      <Button
+                        key={c.source}
+                        disabled={stale || browseOnly}
+                        variant="outline"
+                        aria-label={t(browseOnly ? "circleBrowseFrom" : "circlePlayFrom", {
+                          title: c.item.title,
+                          source,
+                        })}
+                        onClick={() => setChoice(c)}
+                      >
+                        <Avatar source={c.source} image={pictures[c.source]} />
+                        {source}
+                        {browseOnly ? " · " + t("circleBrowseOnly") : <CirclePlay size={16} />}
+                      </Button>
+                    );
+                  })}
                 </div>
               </li>
             );
@@ -613,7 +628,7 @@ export function CirclesPage() {
           <Button variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
             {t("circlePrevious")}
           </Button>
-          Page {page + 1}
+          {t("circlePage", { page: page + 1 })}
           <Button
             variant="outline"
             disabled={!!pending || !Object.values(data).some((d) => d?.more)}

@@ -60,10 +60,7 @@ function EditBindings({ close }: { close: () => void }) {
     <DialogContent className="max-h-[85vh] overflow-auto">
       <DialogHeader>
         <DialogTitle>{t("circleMergeLibraries")}</DialogTitle>
-        <DialogDescription>
-          Choose libraries using the same plugin. Changes follow your profile on devices that
-          support Circles.
-        </DialogDescription>
+        <DialogDescription>{t("circleMergeHelp")}</DialogDescription>
       </DialogHeader>
       <fieldset disabled={saving} className="min-w-0 space-y-4">
         <div className="flex flex-wrap gap-2">
@@ -86,15 +83,15 @@ function EditBindings({ close }: { close: () => void }) {
             value={name}
             maxLength={64}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Movies"
+            placeholder={t("circleExample")}
           />
         </label>
-        {keys.length !== selected.length && (
-          <p role="status">Some members are unavailable. Reconnect before editing this group.</p>
-        )}
+        {keys.length !== selected.length && <p role="status">{t("circleReconnect")}</p>}
         {[local, ...peers.map((p) => p.name)].map((source) => (
           <fieldset key={source}>
-            <legend className="font-semibold">{source}</legend>
+            <legend className="font-semibold">
+              {source === local ? t("circleDevelopment") : source}
+            </legend>
             {members
               .filter((m) => m.source === source && m.pluginID)
               .map((m) => {
@@ -149,7 +146,7 @@ function EditBindings({ close }: { close: () => void }) {
               })
             }
           >
-            {saving ? "Saving…" : "Save library"}
+            {t(saving ? "circleSaving" : "circleSave")}
           </Button>
         </div>
       </fieldset>
@@ -213,7 +210,7 @@ export function SharedSidebar({
       </div>
       {bindingState === "failed" && (
         <div role="alert" className="px-2 text-sm">
-          Profile sync unavailable.{" "}
+          {t("circleSyncFailed")}{" "}
           <Button variant="ghost" onClick={reloadBindings}>
             {t("circleRetry")}
           </Button>

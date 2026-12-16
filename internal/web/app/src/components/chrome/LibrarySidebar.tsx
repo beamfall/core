@@ -455,7 +455,7 @@ export function LibrarySidebar({
         {allLibraryNodes.length > 0 && (
           <div id={sidebarGroupId(id, "libraries")}>
             <div className="bf-side-heading-row">
-              <h2 className="bf-side-heading">{enabled ? "Development" : t("libraries")}</h2>
+              <h2 className="bf-side-heading">{t(enabled ? "circleDevelopment" : "libraries")}</h2>
               {canEdit &&
                 !editing &&
                 editButton("libraries", t("sidebarEdit"), () =>

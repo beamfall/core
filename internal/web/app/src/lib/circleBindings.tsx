@@ -148,22 +148,34 @@ export function useProfileBindings(profile: string, legacyIDs: Map<string, strin
   const generation = useRef(0);
   const busy = useRef(false);
   const lifetime = useRef<AbortController | null>(null);
+  const reading = useRef<{ generation: number; request: Promise<void> } | null>(null);
   const refresh = useCallback(async () => {
     const controller = lifetime.current;
     if (!controller || busy.current) return;
+    // Loading can migrate preferences. Join the current read unless a save
+    // or a profile change invalidated it.
+    if (reading.current?.generation === generation.current) return reading.current.request;
     const signal = AbortSignal.any([
       controller.signal,
       getIdentityEpochSignal() ?? controller.signal,
     ]);
     const n = ++generation.current;
-    try {
-      const next = await loadBindings(profile, signal, legacyIDs);
-      if (n === generation.current && !signal.aborted) {
-        setBindings(next);
-        setState("ready");
+    const request = (async () => {
+      try {
+        const next = await loadBindings(profile, signal, legacyIDs);
+        if (n === generation.current && !signal.aborted) {
+          setBindings(next);
+          setState("ready");
+        }
+      } catch {
+        if (n === generation.current && !signal.aborted) setState("failed");
       }
-    } catch {
-      if (n === generation.current && !signal.aborted) setState("failed");
+    })();
+    reading.current = { generation: n, request };
+    try {
+      await request;
+    } finally {
+      if (reading.current?.generation === n) reading.current = null;
     }
   }, [profile, legacyIDs]);
   useEffect(() => {
@@ -177,6 +189,7 @@ export function useProfileBindings(profile: string, legacyIDs: Map<string, strin
     document.addEventListener("visibilitychange", tick);
     const timer = setInterval(tick, 60000);
     return () => {
+      generation.current++;
       controller.abort();
       lifetime.current = null;
       clearInterval(timer);
