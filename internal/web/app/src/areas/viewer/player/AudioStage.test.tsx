@@ -1005,3 +1005,35 @@ describe("AudioStage track-change styles (CORE-2331, CORE-2332)", () => {
     ).toEqual([["/e.jpg", "in"]]);
   });
 });
+
+describe("AudioStage lyrics view layout", () => {
+  it("uses a bounded left column without inline-size containment and collapses dimmed secondary slots", () => {
+    const css = readFileSync(join(__dirname, "player-deferred.css"), "utf8");
+    const cardStart = css.indexOf(".bf-audio-card.has-lyrics {");
+    expect(cardStart).toBeGreaterThan(-1);
+    const cardRule = css.slice(cardStart, css.indexOf("}", cardStart) + 1);
+    expect(cardRule).toContain("grid-template-columns: clamp(220px, 26vw, 320px) minmax(0, 1fr);");
+    expect(cardRule).toContain("grid-template-rows: auto auto;");
+    expect(cardRule).toContain("align-content: center;");
+
+    const artStart = css.indexOf(".bf-audio-card.has-lyrics .bf-audio-artwork {");
+    const artRule = css.slice(artStart, css.indexOf("}", artStart) + 1);
+    expect(artRule).toContain("align-self: start;");
+    expect(artRule).toContain("max-width: min(300px, 36dvh);");
+
+    const metaStart = css.indexOf(".bf-audio-card.has-lyrics .bf-audio-meta {");
+    const metaRule = css.slice(metaStart, css.indexOf("}", metaStart) + 1);
+    expect(metaRule).toContain("contain: none;");
+    expect(css).not.toMatch(/\.bf-audio-card\.has-lyrics[^}]*contain:\s*inline-size/);
+
+    const infoStart = css.indexOf(".bf-audio-card.has-lyrics .bf-audio-info {");
+    const infoRule = css.slice(infoStart, css.indexOf("}", infoStart) + 1);
+    expect(infoRule).toContain("grid-column: 1;");
+    expect(infoRule).toContain("grid-row: 2;");
+
+    expect(css).toContain("--bf-idle-secondary-height: 0px;");
+    expect(css).toContain(
+      ".bf-player-stage.is-chrome-dim\n  .bf-audio-card.has-lyrics\n  .bf-audio-slot:has(.bf-audio-collections, .bf-audio-others)",
+    );
+  });
+});

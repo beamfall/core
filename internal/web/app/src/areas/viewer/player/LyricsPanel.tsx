@@ -1,5 +1,8 @@
+import { MicVocal } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useT } from "@/lib/i18n";
+import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import { fetchMediaLyrics, type MediaLyrics } from "../lib/mediaDetail";
 import { usePrefersReducedMotion } from "./trackChangeMotion";
 import {
@@ -50,11 +53,29 @@ export function LyricsPanel({
   const active = useActiveLine(synced ? lines : null, videoRef, mediaID, songScale);
   const listRef = useFollowActiveLine(active);
 
-  if (lyrics === undefined) return <div className="bf-lyrics" aria-busy="true" />;
+  const showSkeleton = useDelayedLoading(lyrics === undefined);
+  if (lyrics === undefined) {
+    return (
+      <div className="bf-lyrics is-loading" aria-busy="true" aria-label={t("lyrics")}>
+        {showSkeleton && (
+          <div className="bf-lyrics-skeleton" aria-hidden="true">
+            <Skeleton className="bf-lyrics-skeleton-line" />
+            <Skeleton className="bf-lyrics-skeleton-line" />
+            <Skeleton className="bf-lyrics-skeleton-line" />
+            <Skeleton className="bf-lyrics-skeleton-line" />
+            <Skeleton className="bf-lyrics-skeleton-line" />
+          </div>
+        )}
+      </div>
+    );
+  }
   if (!lines.some((line) => line.text.trim())) {
     return (
       <div className="bf-lyrics is-empty">
-        <p className="bf-lyrics-none">{t("lyricsNone")}</p>
+        <div className="bf-lyrics-empty">
+          <MicVocal aria-hidden="true" strokeWidth={1.5} className="bf-lyrics-empty-icon" />
+          <p className="bf-lyrics-none">{t("lyricsNone")}</p>
+        </div>
       </div>
     );
   }
