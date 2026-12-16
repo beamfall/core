@@ -331,8 +331,8 @@ export function CirclesPage() {
   const [page, setPage] = useState(0);
   const [retry, setRetry] = useState(0);
   const scope = JSON.stringify([filter, library, q, page, retry]);
-  const [loadedScope, setLoadedScope] = useState("");
-  const stale = scope !== loadedScope;
+  const [loaded, setLoaded] = useState<{ scope: string; manifest: typeof manifest }>();
+  const stale = scope !== loaded?.scope || manifest !== loaded.manifest;
   const [data, setData] = useState<Partial<Record<Source, Catalog>>>({});
   const [failed, setFailed] = useState<Source[]>([]);
   const [pending, setPending] = useState(0);
@@ -387,7 +387,7 @@ export function CirclesPage() {
           }
           if (ac.signal.aborted) return;
           setData({ ...next });
-          setLoadedScope(scope);
+          setLoaded({ scope, manifest });
           setFailed([...unavailable]);
           setPending((count) => count - 1);
         }),
