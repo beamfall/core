@@ -278,4 +278,6 @@ package store
 // off the entity-query hot path.
 // 0196_media_document_lyrics widens media_document.kind CHECK to permit
 // 'lyrics' rows for cached online lyrics lookups, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 187
+// CORE-4642 adds 0197_origin_library for per-library node authorization,
+// outside entity queries. The ADR-0011 latency and scale benchmarks passed.
+const schemaFreezeCatalogMigrations = 188
