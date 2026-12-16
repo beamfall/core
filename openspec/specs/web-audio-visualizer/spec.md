@@ -82,67 +82,82 @@ the full canvas size.
 
 ### Requirement: The viewer can switch the visualizer off
 
-The Web Viewer visualizer choice SHALL include Off. With Off the audio stage SHALL mount no
-visualizer, so no WebGL context is created and the playing audio is neither decoded nor analysed for
-it, and the stage SHALL show the artwork backdrop and card as it does where the browser cannot
-visualize. The choice SHALL be kept per browser like the other visualizer choices.
+The web player SHALL offer Artwork, Ambient and Visualizer. Artwork SHALL be the default for absent or invalid choices and existing Off choices. It SHALL show the artwork stage without mounting Oscillux or analysing audio for it. Ambient SHALL use only Cover Drift. Visualizer SHALL offer Waveform, Ribbons, Filament, Drift, Spectrum, Seismograph and Photo Veil. The browser SHALL retain compatible choices. Automatic picks SHALL exclude image-dependent effects.
 
 #### Scenario: Off chosen
 
-- **WHEN** the viewer chooses Off while an audio item plays
-- **THEN** the visualizer is removed and the artwork backdrop and card show without it
+- **WHEN** Artwork is selected
+- **THEN** the artwork backdrop replaces the visual
 
 #### Scenario: Off kept
 
-- **WHEN** the viewer reloads the page after choosing Off
-- **THEN** the audio stage still shows no visualizer
+- **WHEN** a browser with Off saved reloads
+- **THEN** Artwork remains selected
+
+#### Scenario: First play
+
+- **WHEN** a listener plays audio without a stored choice
+- **THEN** Artwork is selected without a visualizer canvas
+
+#### Scenario: Ambient
+
+- **WHEN** a listener chooses Ambient with available artwork and motion enabled
+- **THEN** Cover Drift stays selected across tracks without rotation
+
+#### Scenario: Motion or artwork unavailable
+
+- **WHEN** reduced motion or the OLED override is active, or an image effect lacks artwork
+- **THEN** the stage omits the animated visual without discarding the preference
 
 ### Requirement: The viewer can step to the next or previous visual
 
-The Web Viewer audio player SHALL offer next and previous visual. Each SHALL pin the visual after
-or before the visual on screen in the Oscillux catalog order, wrapping at the ends; when the viewer
-prefers reduced motion it SHALL step only to calm visuals. From Off, next or previous SHALL turn the
-visualizer on with the visual shown last, or the first visual when none was shown.
+The player SHALL step through the curated Visualizer list with wrapping and pin the result. From Artwork or Ambient a step SHALL enter Visualizer at the last eligible selection or Waveform.
 
 #### Scenario: Next visual
 
-- **WHEN** a visual shows and the viewer steps to the next visual
-- **THEN** the next visual in catalog order is pinned and shown, and after the last visual comes the first
+- **WHEN** stepping forward from Waveform
+- **THEN** Ribbons is pinned
 
 #### Scenario: Previous visual
 
-- **WHEN** a visual shows and the viewer steps to the previous visual
-- **THEN** the previous visual in catalog order is pinned and shown, and before the first visual comes the last
+- **WHEN** stepping back from Waveform
+- **THEN** Photo Veil is pinned
 
 #### Scenario: Reduced motion
 
-- **WHEN** the viewer prefers reduced motion and steps to the next visual
-- **THEN** visuals that are not calm are skipped
+- **WHEN** reduced motion is enabled
+- **THEN** the stage stays static
 
 #### Scenario: Turning the visualizer back on
 
-- **WHEN** the visualizer is Off and the viewer steps to the next or previous visual
-- **THEN** the visualizer turns on with the visual shown last, or the first visual
+- **WHEN** stepping from Artwork for the first time
+- **THEN** Waveform is selected
+
+#### Scenario: Wrap
+
+- **WHEN** the user steps forward from Photo Veil
+- **THEN** Waveform is pinned
 
 ### Requirement: The audio transport carries a visualizer control and shortcuts
 
-The audio transport SHALL show a visualizer control with previous visual, an on/off toggle naming
-the visual on screen, and next visual, only for audio items where the browser can visualize, and it
-SHALL NOT cover the artwork, title or waveform. `V` SHALL step to the next visual and `Shift+V` to
-the previous one, except while focus is in a field or a control, and both SHALL be listed in the
-player's shortcut sheet.
+The audio transport SHALL offer a mode chooser on capable browsers and previous and next controls in Visualizer. V and Shift+V SHALL continue to step outside fields and controls.
 
 #### Scenario: Control on an audio item
 
-- **WHEN** an audio item plays in a browser that can visualize
-- **THEN** the transport shows previous visual, the toggle with the visual's name, and next visual
+- **WHEN** an audio item plays on a capable browser
+- **THEN** the mode chooser is available
 
 #### Scenario: Shortcut
 
-- **WHEN** a visual shows and the viewer presses `V`
-- **THEN** the next visual is shown
+- **WHEN** V is pressed outside controls
+- **THEN** the next visual is selected
 
 #### Scenario: Typing
 
-- **WHEN** focus is in a text field and the viewer types `v`
-- **THEN** the visual does not change
+- **WHEN** v is typed in a field
+- **THEN** the choice is unchanged
+
+#### Scenario: Changing modes
+
+- **WHEN** the listener selects Artwork while a visual plays
+- **THEN** the effect stops without interrupting playback
