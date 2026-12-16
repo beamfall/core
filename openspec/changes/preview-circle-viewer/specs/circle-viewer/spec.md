@@ -33,3 +33,15 @@ The Viewer SHALL expose authorized peer libraries in the sidebar and include the
 #### Scenario: One peer unavailable
 - **WHEN** a member cannot be fetched
 - **THEN** the other members remain usable and unavailable sources are identified
+
+### Requirement: Profile-scoped bindings
+Circles clients SHALL store merged views through Core clientPrefs on the browsing Profile. Each group uses circles.library.v1.<group-id> with a JSON object containing name, pluginID and members (serverID and libraryID). The local server uses "local". Remote IDs are stable peer identifiers configured for the browsing server, independent of client-specific display names or routes. A binding grants no access.
+#### Scenario: First upgrade
+- **WHEN** a Profile has no initialized binding set
+- **THEN** the client imports valid existing browser groups once, retains the source on failure and writes circles.library.v1.initialized last
+#### Scenario: Multiple clients
+- **WHEN** one client saves or removes a group
+- **THEN** another client reading that Profile sees the change without copying local storage, including when no groups remain
+#### Scenario: Profile switch
+- **WHEN** the active Profile changes during a read
+- **THEN** the new Profile never receives the previous Profile's results or queued writes
