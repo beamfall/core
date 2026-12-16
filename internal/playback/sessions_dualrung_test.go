@@ -111,8 +111,9 @@ func TestHLSOnDemandSwitchesWithoutPairing(t *testing.T) {
 		if !strings.Contains(string(master), id+"/") {
 			t.Fatalf("missing %s in %s", id, master)
 		}
-		path := get(fmt.Sprintf("%s/seg%05d.m4s", id, i))
-		requireSegment(t, filepath.Join(filepath.Dir(path), "init.mp4"))
+		// Initialization and media uploads can complete independently.
+		get(id + "/" + initSegmentName)
+		get(fmt.Sprintf("%s/seg%05d.m4s", id, i))
 		proc, current, pair := liveProc(sessions, key)
 		if proc == nil || proc == previous || current != id || pair != "" {
 			t.Fatalf("wanted new %s encoder alone, got current=%q pair=%q replaced=%v", id, current, pair, proc != previous)
