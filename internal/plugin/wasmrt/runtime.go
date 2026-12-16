@@ -122,6 +122,7 @@ type Host struct {
 	mu      sync.RWMutex
 	closed  bool
 	modules map[sdk.ID]loadedModule
+	actions map[sdk.ID]chan struct{}
 }
 
 // NewHost initializes a sandboxed wazero runtime with memory caps, context
@@ -164,6 +165,7 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		sem:       make(chan struct{}, opts.MaxConcurrentCalls),
 		telemetry: newTelemetryStore(),
 		modules:   map[sdk.ID]loadedModule{},
+		actions:   make(map[sdk.ID]chan struct{}),
 	}, nil
 }
 
@@ -425,6 +427,35 @@ func (h *Host) Invoke(
 	return h.invokeWithOutputLimit(ctx, pluginID, operation, libraryID, payload, out, 0)
 }
 
+// acquireAction coordinates fresh guest instances sharing one plugin state
+// namespace. Keep the lock on the host so module replacement cannot split it.
+func (h *Host) acquireAction(ctx context.Context, id sdk.ID) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		h.mu.Lock()
+		done := h.actions[id]
+		if done == nil {
+			done = make(chan struct{})
+			h.actions[id] = done
+			h.mu.Unlock()
+			return func() {
+				h.mu.Lock()
+				delete(h.actions, id)
+				close(done)
+				h.mu.Unlock()
+			}, nil
+		}
+		h.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 func (h *Host) invokeWithOutputLimit(
 	ctx context.Context,
 	pluginID sdk.ID,
@@ -468,6 +499,18 @@ func (h *Host) invokeWithOutputLimit(
 
 	callCtx, cancel := context.WithTimeout(ctx, h.opts.Timeout)
 	defer cancel()
+
+	// Wait before taking a global slot so unrelated plugins can still run.
+	if entry.caps["state"] && (operation == OpSurfaceAction || operation == OpRunAction) {
+		release, err := h.acquireAction(callCtx, pluginID)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
+			}
+			return err
+		}
+		defer release()
+	}
 
 	// Top-level invocations acquire from h.sem; nested depth-1 child extension
 	// invocations already run inside an admitted parent invocation slot.
