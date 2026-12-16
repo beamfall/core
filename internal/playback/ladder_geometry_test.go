@@ -42,14 +42,17 @@ func TestLadderMatchesEncodedSegment(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		w, h, limit int
-		id, want    string
+		w, h, limit   int
+		id, want, sar string
 	}{
-		{1920, 1080, 0, "480p", "854x480"}, {3840, 1600, 0, "1080p", "1920x800"}, {1920, 1080, 479, "478p", "850x478"},
+		{1920, 1080, 0, "480p", "854x480", "1:1"},
+		{3840, 1600, 0, "1080p", "1920x800", "1:1"},
+		{1920, 1080, 479, "478p", "850x478", "1:1"},
+		{720, 480, 0, "480p", "852x480", "32:27"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "source.mp4")
-			cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("color=s=%dx%d:r=2:d=4", tc.w, tc.h), "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", src)
+			cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("color=s=%dx%d:r=2:d=4", tc.w, tc.h), "-vf", "setsar="+strings.ReplaceAll(tc.sar, ":", "/"), "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", src)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("fixture %v %s", err, out)
 			}
@@ -57,7 +60,7 @@ func TestLadderMatchesEncodedSegment(t *testing.T) {
 			defer s.Close()
 			key := SessionKey{SessionID: "geometry", MediaID: "fixture"}
 			get := func(name string) []byte {
-				path, err := s.FilePathPriorityWithBurnSubtitleAudioLadder(context.Background(), key, src, 4, tc.w, tc.h, false, false, ladderCaps{ClientMaxHeight: tc.limit}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, PriorityNormal, name)
+				path, err := s.FilePathPriorityWithBurnSubtitleAudioLadder(context.Background(), key, src, 4, tc.w, tc.h, false, false, ladderCaps{ClientMaxHeight: tc.limit}, VideoSignal{SampleAspectRatio: tc.sar}, -1, ffmpeg.AudioProfile{}, PriorityNormal, name)
 				if err != nil {
 					t.Fatal(err)
 				}

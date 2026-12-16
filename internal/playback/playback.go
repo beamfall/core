@@ -1750,6 +1750,8 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	transcodeRefusal := s.transcodeRefusal(ctx, scope, media.ID, profile, policy, priority)
 
 	sourceVideo := VideoSignalFromStreams(streams)
+	hlsMedia := media
+	hlsMedia.VideoWidth = sourceVideo.squareWidth(media.VideoWidth)
 	sourceHasAudio := hasAudioStream(streams)
 	// A pitch shift or tempo change forces a transcode that encodes it: the
 	// live composed picture when one applies, otherwise an audio-only stream.
@@ -1798,7 +1800,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		var adjusted StreamChoice
 		var err error
 		if media.Class == store.MediaClassVideo {
-			adjusted, err = s.hlsChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
+			adjusted, err = s.hlsChoice(ctx, grant, suffix, hlsMedia, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
 		} else {
 			adjusted, err = s.adjustedAudioChoice(ctx, grant, suffix, hlsAudio, audioSource, expiresAt)
 		}
@@ -1853,7 +1855,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		// files too (the weak-WiFi case) — but only when the transcode could
 		// actually start right now.
 		if transcodeRefusal == "" && sourceVideo.fullTranscodeRefusal(ctx) == "" && policyRefusal == "" {
-			hls, err := s.hlsChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
+			hls, err := s.hlsChoice(ctx, grant, suffix, hlsMedia, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
 			if err != nil && !errors.Is(err, errNoLegalVideoRung) {
 				return decision{}, err
 			}
@@ -1884,7 +1886,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	}
 
 	if grant.BurnSubtitleIndex == 0 && !audio.overridesDefault() {
-		if cached, ok, err := s.cachedRenditionChoice(ctx, scope, grant, suffix, media.ID, file.ContentFingerprint, profile, sourceVideo, sourceHasAudio, hlsAudio, expiresAt, ov); err != nil {
+		if cached, ok, err := s.cachedRenditionChoice(ctx, scope, grant, suffix, hlsMedia, file.ContentFingerprint, profile, sourceVideo, sourceHasAudio, hlsAudio, expiresAt, ov); err != nil {
 			return decision{}, err
 		} else if s.cacheStats.RecordLookup(ok); ok {
 			reason := "cached-rendition"
@@ -1896,7 +1898,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			}
 			streams := []StreamChoice{cached}
 			if transcodeRefusal == "" && sourceVideo.fullTranscodeRefusal(ctx) == "" && policyRefusal == "" {
-				hls, err := s.hlsChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
+				hls, err := s.hlsChoice(ctx, grant, suffix, hlsMedia, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
 				if err != nil && !errors.Is(err, errNoLegalVideoRung) {
 					return decision{}, err
 				}
@@ -1931,7 +1933,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			var hls StreamChoice
 			var err error
 			if s.sessions != nil && s.sessions.HasSharedEncoder(media.ID, file.ContentFingerprint) {
-				hls, err = s.hlsChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
+				hls, err = s.hlsChoice(ctx, grant, suffix, hlsMedia, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
 				if err != nil {
 					return decision{}, err
 				}
@@ -1959,7 +1961,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 				if reason := cmp.Or(sourceVideo.fullTranscodeRefusal(ctx), policyRefusal); reason != "" {
 					return decision{media: media, verdict: "unavailable", reason: reason, streams: []StreamChoice{}, timeline: timeline, parts: parts, assets: assets, captionTracks: captionTracks, overlayApplied: true}, nil
 				}
-				hls, err = s.degradedHLSChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
+				hls, err = s.degradedHLSChoice(ctx, grant, suffix, hlsMedia, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
 			}
 			if err != nil {
 				return decision{}, err
@@ -2019,7 +2021,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 
 	// Fall to the server HLS transcode rung: the session starts
 	// lazily on the first segment request.
-	hls, err := s.hlsChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
+	hls, err := s.hlsChoice(ctx, grant, suffix, hlsMedia, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
 	if err != nil {
 		return decision{}, err
 	}
@@ -2280,12 +2282,18 @@ func (s *Service) hlsChoice(ctx context.Context, grant streamtoken.Grant, suffix
 	}, nil
 }
 
-func (s *Service) cachedRenditionChoice(ctx context.Context, scope auth.Scope, grant streamtoken.Grant, suffix string, mediaID store.MediaID, contentFingerprint string, profile CapabilityProfile, sourceVideo VideoSignal, sourceHasAudio bool, wantedAudio ffmpeg.AudioProfile, expiresAt time.Time, ov quirkOverlay) (StreamChoice, bool, error) {
-	renditions, err := s.store.ReadyPlaybackRenditions(ctx, mediaID, scope.LibraryFilter())
+func (s *Service) cachedRenditionChoice(ctx context.Context, scope auth.Scope, grant streamtoken.Grant, suffix string, media store.Media, contentFingerprint string, profile CapabilityProfile, sourceVideo VideoSignal, sourceHasAudio bool, wantedAudio ffmpeg.AudioProfile, expiresAt time.Time, ov quirkOverlay) (StreamChoice, bool, error) {
+	renditions, err := s.store.ReadyPlaybackRenditions(ctx, media.ID, scope.LibraryFilter())
 	if err != nil {
 		return StreamChoice{}, false, err
 	}
+	current := rungsFor(media.VideoWidth, media.VideoHeight)
 	for _, rendition := range renditions {
+		// Previous recipes could exceed a tier's bounding box. Retain
+		// compatible cached bytes without invalidating the entire library.
+		if media.VideoHeight > 0 && !slices.ContainsFunc(current, func(r Rung) bool { return r.ID == rendition.RungID && r.Height == rendition.Height }) {
+			continue
+		}
 		if rendition.ContentFingerprint != contentFingerprint {
 			continue
 		}

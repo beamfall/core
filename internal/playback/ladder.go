@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/beamfall/core/internal/ffmpeg"
@@ -452,6 +453,27 @@ func cleanRungSegment(id string) bool {
 		return false
 	}
 	return !strings.ContainsAny(id, `/\`)
+}
+
+// Match FFmpeg's squarePixelsFilter before fitting the bounding box.
+func (v VideoSignal) squareWidth(width int) int {
+	if width <= 0 || v.SampleAspectRatio == "" || v.SampleAspectRatio == "1:1" {
+		return width
+	}
+	a, b, ok := strings.Cut(v.SampleAspectRatio, ":")
+	if !ok {
+		return width
+	}
+	n, errN := strconv.ParseUint(a, 10, 31)
+	d, errD := strconv.ParseUint(b, 10, 31)
+	if errN != nil || errD != nil || n == 0 || d == 0 || uint64(width) > math.MaxInt32 {
+		return width
+	}
+	result := uint64(width) * n / d &^ 1
+	if result < 2 || result > math.MaxInt32 {
+		return width
+	}
+	return int(result)
 }
 
 // rungWidth scales the source width to the rung height, rounded to the even
