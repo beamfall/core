@@ -56,7 +56,7 @@ export function LyricsPanel({
   const showSkeleton = useDelayedLoading(lyrics === undefined);
   if (lyrics === undefined) {
     return (
-      <div className="bf-lyrics is-loading" aria-busy="true" aria-label={t("lyrics")}>
+      <section className="bf-lyrics is-loading" aria-busy="true" aria-label={t("lyrics")}>
         {showSkeleton && (
           <div className="bf-lyrics-skeleton" aria-hidden="true">
             <Skeleton className="bf-lyrics-skeleton-line" />
@@ -66,7 +66,7 @@ export function LyricsPanel({
             <Skeleton className="bf-lyrics-skeleton-line" />
           </div>
         )}
-      </div>
+      </section>
     );
   }
   if (!lines.some((line) => line.text.trim())) {

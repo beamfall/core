@@ -120,7 +120,7 @@ describe("LyricsPanel", () => {
         <LyricsPanel mediaID="media-loading" />
       </I18nProvider>,
     );
-    const loading = container.querySelector(".bf-lyrics.is-loading");
+    const loading = screen.getByRole("region", { name: "Lyrics" });
     expect(loading).toHaveAttribute("aria-busy", "true");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(119);

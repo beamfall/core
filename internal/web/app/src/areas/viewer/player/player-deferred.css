@@ -2615,9 +2615,11 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   min-width: 0;
 }
 
-.bf-audio-card.has-lyrics:not(:has(.bf-audio-artwork)) .bf-audio-info {
-  grid-row: 1 / span 2;
-  align-self: center;
+@media (min-width: 641px) {
+  .bf-audio-card.has-lyrics:not(:has(.bf-audio-artwork)) .bf-audio-info {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
 }
 
 .bf-audio-card.has-lyrics .bf-audio-meta {

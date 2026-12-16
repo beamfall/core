@@ -1031,6 +1031,9 @@ describe("AudioStage lyrics view layout", () => {
     expect(infoRule).toContain("grid-column: 1;");
     expect(infoRule).toContain("grid-row: 2;");
 
+    expect(css).toContain(
+      "@media (min-width: 641px) {\n  .bf-audio-card.has-lyrics:not(:has(.bf-audio-artwork)) .bf-audio-info {",
+    );
     expect(css).toContain("--bf-idle-secondary-height: 0px;");
     expect(css).toContain(
       ".bf-player-stage.is-chrome-dim\n  .bf-audio-card.has-lyrics\n  .bf-audio-slot:has(.bf-audio-collections, .bf-audio-others)",
