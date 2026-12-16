@@ -20,6 +20,7 @@ import { PhoneTabBar } from "./PhoneTabBar";
 import { RouteProgressBar } from "./RouteProgressBar";
 import { SectionMenu } from "./SectionMenu";
 import { RevealSetting, SettingsMenuIntro } from "./SettingsMenuIntro";
+import { SharedSidebar } from "./SharedSidebar";
 import { SidebarResizer } from "./SidebarResizer";
 import { MAIN_CONTENT_ID, SkipLink } from "./SkipLink";
 
@@ -405,5 +406,13 @@ export const AppShellFrameStory: Story = {
         </div>
       </ExperienceLensProvider>
     </RegisterProvider>
+  ),
+};
+
+export const SharedLibrariesLoading: Story = {
+  render: () => (
+    <aside className="bf-side w-64">
+      <SharedSidebar pathname="/circles" onNavigate={() => {}} />
+    </aside>
   ),
 };

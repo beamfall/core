@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -849,15 +860,15 @@ vec3 cySpec(CyPal P, float x) {
 
 struct CyM { vec2 nm; float sg; };
 
-CyM cyMode(float s, float ord, float t) {
+CyM cyMode(float s, float ord, float t, float kick) {
     float k = mod(s, 8.0);
     vec2 m = k < 0.5 ? vec2(1.0, 4.0) : k < 1.5 ? vec2(3.0, 5.0)
            : k < 2.5 ? vec2(2.0, 7.0) : k < 3.5 ? vec2(1.0, 6.0)
            : k < 4.5 ? vec2(4.0, 7.0) : k < 5.5 ? vec2(3.0, 8.0)
            : k < 6.5 ? vec2(2.0, 5.0) :            vec2(5.0, 8.0);
     m += floor(ord * 2.0 + 0.5);
-    // a slight detune breathes the figure while the mode holds
-    m += vec2(0.24, -0.18) * sin(0.47 * t + s * 1.7);
+    // a slight detune breathes the figure while the mode holds, nudged by the beat
+    m += vec2(0.24, -0.18) * sin(0.47 * t + s * 1.7) + vec2(0.10, -0.08) * kick;
     return CyM(m, mod(s, 3.0) < 1.0 ? -1.0 : 1.0);
 }
 
@@ -923,12 +934,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     CyPal C = CyPal(cyPal(0.0, u), cyPal(0.25, u), cyPal(0.5, u),
                     cyPal(0.75, u), cyPal(0.98, u));
     float bp = saturate(u.beatPhase);
-    float kick = (1.0 - bp) * (1.0 - bp);
+    float kick = osCalmBeat(u);
     float bc = u.beatCount + bp;
     float sec = floor(bc / 8.0);
     float ph8 = fract(bc / 8.0);
     float shot = sec - 1.0 + step(0.4, ph8);
-    // the edge light swaps warm and cool at each cut, never on the beat
+    // the edge light swaps warm and cool at each cut, and shifts hue on the beat
     bool even = mod(shot, 2.0) < 0.5;
     vec4 sbA = vec4(bandAt(u, 0.05), bandAt(u, 0.18), bandAt(u, 0.32), bandAt(u, 0.46));
     vec4 sbB = vec4(bandAt(u, 0.58), bandAt(u, 0.70), bandAt(u, 0.82), bandAt(u, 0.94));
@@ -936,11 +947,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
     // the sand: the old figure blurs out as the new one gathers and sharpens
     CyS S;
-    S.mA = cyMode(sec - 1.0, u.param0, t);
-    S.mB = cyMode(sec, u.param0, t);
+    S.mA = cyMode(sec - 1.0, u.param0, t, kick);
+    S.mB = cyMode(sec, u.param0, t, kick);
     S.e = smoothstep(0.04, 0.7, ph8);
-    S.wA = mix(0.022, 0.16, smoothstep(0.0, 0.45, ph8));
-    S.wB = mix(0.16, 0.024, smoothstep(0.1, 0.8, ph8));
+    S.wA = mix(0.022, 0.16, smoothstep(0.0, 0.45, ph8)) + 0.004 * u.bassImpact;
+    S.wB = mix(0.16, 0.024, smoothstep(0.1, 0.8, ph8)) + 0.004 * u.bassImpact;
     S.amt = mix(0.55, 1.35, u.param1);
     // the haze swells and fades inside the section, so it never steps at the cut
     S.haze = (0.025 + 0.04 * smoothstep(0.0, 0.2, ph8) * (1.0 - smoothstep(0.2, 0.8, ph8))) * mix(0.6, 1.3, u.param1);
@@ -963,8 +974,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 Lperp = normalize(vec2(-Ld.z, Ld.x));
     float fan = mix(0.6, 1.25, u.param2);
     float disp = 0.12 * sin(0.11 * t);
-    vec3 accent = even ? mix(C.c1, C.c0, 0.25) : mix(C.c3, C.c2, 0.3);
-    float accK = 0.75 + 0.03 * kick + 0.12 * saturate(u.level);
+    vec3 accA = even ? mix(C.c1, C.c0, 0.25) : mix(C.c3, C.c2, 0.3);
+    vec3 accB = even ? mix(C.c3, C.c2, 0.3) : mix(C.c1, C.c0, 0.25);
+    vec3 accent = mix(accA, atLuma(accB, max(luma(accA), 1e-4)), 0.65 * u.bassImpact);
+    float accK = 0.75 + 0.45 * kick + 0.12 * saturate(u.level);
     vec3 Ra = normalize(vec3(-Ld.x, 0.55, -Ld.z));
 
     // studio: near black, a violet cast low and the split shaft in the haze
@@ -987,7 +1000,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float rad = length(off) / bw;
         float on = step(0.0, -s0) * smoothstep(0.0, 0.05, sn) * (1.0 - smoothstep(1.0, 1.3, sn));
         col += cySpec(C, 0.5 + 0.5 * lat * fan + disp) * exp(-rad * rad * 1.6) * on
-             * (0.13 / (0.3 + sn)) * mix(0.3, 1.2, u.param2);
+             * (0.13 / (0.3 + sn)) * mix(0.3, 1.2, u.param2) * (1.0 + 0.15 * kick);
         // the prism's own glint where the beam is split
         float pg = max(dot(rd, safeNorm(Lp - ro)), 0.0);
         col += mix(vec3(1.0), C.c1, 0.4) * safePow(pg, 40000.0) * 6.0 * mix(0.4, 1.0, u.param2);
@@ -1009,7 +1022,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             float edge = max(abs(q.x), abs(q.y));
             // the beam's colour and strength over the plate
             float lat = dot(q, Lperp);
-            vec3 Lc = cySpec(C, 0.5 + 0.42 * lat * fan + disp) * 2.6;
+            vec3 Lc = cySpec(C, 0.5 + 0.42 * lat * fan + disp) * 2.6 * (1.0 + 0.12 * kick);
             Lc *= 0.55 + 0.45 * (1.0 - smoothstep(0.4, 1.6, abs(lat)));
             float r = length(q);
 
@@ -1056,8 +1069,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             vec2 g = q / CY_CELL;
             vec2 ci = floor(g);
             float rg = CY_CELL * 0.34;
-            // a small hop: grains are under a pixel, so a big one shimmers the field
-            float hopK = 0.2 * bp * (1.0 - bp);
+            // grains off the nodal lines hop on the beat
+            float hopK = 0.35 * kick;
             vec3 hv = safeNorm(Ld - rd);
             // low detail keeps only the home cell
             int gr = detail > 0.5 ? 1 : 0;
@@ -1104,7 +1117,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             vec3 nE = tn.x > tn.z ? vec3(-sign(rd.x), 0.0, 0.0) : vec3(0.0, 0.0, -sign(rd.z));
             vec3 R = reflect(rd, nE);
             float lat = dot(hp.xz, Lperp);
-            vec3 Lc = cySpec(C, 0.5 + 0.42 * lat * fan + disp) * 2.6;
+            vec3 Lc = cySpec(C, 0.5 + 0.42 * lat * fan + disp) * 2.6 * (1.0 + 0.12 * kick);
             col = vec3(0.004) + Lc * 0.25 * pow(max(dot(R, Ld), 0.0), 8.0);
             col += (Lc * 0.4 + accent * accK * 0.15) * smoothstep(-0.25, 0.0, y);
         }

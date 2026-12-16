@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -979,10 +990,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // ---- flow: the swirl surges and brakes with the beat ----
     vec2 ff = osFlight(u, 0.12, -0.03);
     float flow = mod(ff.x, 600.0);
-    float burst = 1.0 + 0.5 * u.level * mix(0.01, 0.06, saturate(u.param1));
-    float pulse = 1.0;
+    float burst = 1.0 + (0.5 * u.level + 0.45 * u.bassImpact) * mix(0.04, 0.12, saturate(u.param1));
+    float pulse = 1.0 + 0.12 * u.beat;
     float dens = mix(0.35, 0.85, saturate(u.param0));
-    float spark = 1.0 + 0.03 * u.onset;
+    float spark = 1.0 + 0.22 * u.onset;
     float lag = mix(0.05, 0.6, saturate(u.param2)) * (0.5 + 0.5 * ff.y);
     // every beat an ignition front races up the vortex from the floor
     float bp = saturate(u.beatPhase);
@@ -1013,6 +1024,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         // inner shells run hotter; every shell cools toward the top
         vec3 c0 = palVisual(0.02 + 0.22 * fk + 0.05 * u.spectralCentroid, u);
         vec3 c1 = palVisual(0.50 + 0.26 * fk, u);
+        c0 = mix(c0, atLuma(c1, max(luma(c0), 1e-4)), 0.35 * u.beat);
         vec4 geo = vec4(r0, 0.14, 0.17 + 0.02 * float(k), dens * (1.0 - 0.12 * float(k)));
         vec4 mot = vec4(1.05 - 0.15 * float(k), 0.32 + 0.04 * float(k), flow, float(k) * 17.3);
         col += ptShell(ro, rd, fw, geo, mot, vec4(focus, apW, e, 1.0), c0, c1, lag, wave, cHot);

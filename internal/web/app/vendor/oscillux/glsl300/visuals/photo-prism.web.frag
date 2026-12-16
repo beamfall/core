@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -978,14 +989,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float dw = mod(fl.x, PP_TAU * 20.0);
     float rush = saturate((fl.y - 1.0) / 3.5);
     float spin = dw * 0.07;
-    // the iris opens on builds and breathes with the bass
+    // the iris opens on builds and breathes with the level
     float irisR = PP_R0 + 0.02 * rush + 0.03 * u.level;
     // the palette walks round the wheel with the music and jumps ahead on builds
     float bc = u.beatCount + saturate(u.beatPhase);
     float hueOff = mod(bc, 256.0) * (0.137 / 16.0) + 0.02 * rush;
     // a light chase runs round the ring, a prism and a half per beat
     float cpos = mod(bc * 0.25, PP_K);
-    float kick = 0.0;
+    float kick = osCalmBeat(u);
     vec3 pc0 = ppPalSteady(0.02, u);
     vec3 pc1 = ppPalSteady(0.34, u);
     vec3 pc2 = ppPalSteady(0.62, u);
@@ -1099,7 +1110,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         col = trans * (1.0 - fres) * (0.70 + 0.30 * abs(cos(bTh))) + refl * fres * 0.55;
 
         vec3 rim = mix(PPAL(bId / PP_K + hueOff + 0.5 + 0.2 * bS), accent * 1.4, 0.45 + 0.45 * chase);
-        float lit = 0.3 + 0.15 * u.level + 0.1 * bnd + 0.1 * chase;
+        float lit = 0.3 + 0.15 * u.level + 0.1 * bnd + 0.1 * chase + 0.08 * kick;
         if (side) {
             // the slab's thickness: a lit, rainbow-split glass edge
             col = col * 0.35 + rim * glow * min(lit, 1.4);
@@ -1167,24 +1178,24 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float fan = smoothstep(irisR, irisR + 0.6, r0) * exp(-max(r0 - irisR, 0.0) * 0.35);
         vec3 spec = mix(hsv2rgb(vec3(0.78 * saturate(g * 5.0 + 0.5), 0.80, 1.0)), accent, 0.45);
         col += spec * rays * rays * fan * exp(-g * g * 70.0) * glow * refr
-             * (0.12 + 0.08 * u.level + 0.04 * gb);
+             * (0.12 + 0.08 * u.level + 0.04 * gb + 0.04 * kick);
     }
 
     // ---- the circular waveform ring round the ball ----
     float tw = abs(fract((ang - spin * 0.5) / PP_TAU + 0.25) * 2.0 - 1.0);
     float b = (bandAt(u, tw) * 2.0 + bandAt(u, tw + 0.03) + bandAt(u, tw - 0.03)) * 0.25;
-    float ringR = PP_RB + 0.10 + 0.22 * b;
+    float ringR = PP_RB + 0.10 + 0.22 * b + 0.015 * kick;
     float occl = (bestT < 1e8 || tBall > 0.0) ? 0.0 : 1.0;
     float rd0 = r0 - ringR;
     vec3 ringCol = peakWhite(mix(PPAL(tw * 0.8 + 0.1 + hueOff), accent, 0.6) * 1.6, 0.05 * u.onset);
-    col += ringCol * occl * glow * (aaLine(rd0, 0.005 + 0.004 * b) * (1.0 + 0.8 * b)
-                                  + exp(-abs(rd0) * 24.0) * (0.10 + 0.15 * b));
+    col += ringCol * occl * glow * (aaLine(rd0, 0.005 + 0.004 * b) * (1.0 + 0.8 * b + 0.18 * kick)
+                                  + exp(-abs(rd0) * 24.0) * (0.10 + 0.15 * b + 0.07 * kick));
 
     // ---- on each beat a dispersed shock ring leaves the lens and runs out
     // across the glass: red, accent and violet edges slightly apart ----
     float bp = saturate(u.beatPhase);
-    float rs = PP_RB + 0.2 + 6.5 * bp;
-    float sw = smoothstep(0.0, 0.2, bp) * (1.0 - bp) * (1.0 - bp) * glow * 0.07;
+    float rs = PP_RB + 0.2 + 4.0 * bp;
+    float sw = exp(-bp * 3.5) * glow * (0.06 + 0.06 * kick);
     float sx = (r0 - rs) * (16.0 - 9.0 * bp);
     vec3 shock = vec3(1.0, 0.2, 0.05) * 0.45 * exp(-(sx - 0.9) * (sx - 0.9) * 4.0)
                + accent * 1.5 * exp(-sx * sx * 3.0)

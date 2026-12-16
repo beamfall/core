@@ -32,6 +32,10 @@ variable "FIRST_PARTY_BUILDS_CATALOG" {
   default = ""
 }
 
+variable "BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY" {
+  default = ""
+}
+
 group "default" {
   targets = ["beamfall-core"]
 }
@@ -51,6 +55,7 @@ target "beamfall-core" {
   # labels carry the release version and commit. Left empty, the Dockerfile
   # labels the build development+src.<source digest>, never a release.
   args = {
+    BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY = BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY
     BEAMFALL_VERSION            = VERSION
     BEAMFALL_COMMIT             = COMMIT != "" ? COMMIT : GITHUB_SHA
     BEAMFALL_FIRST_PARTY_BUILDS = FIRST_PARTY_BUILDS_CATALOG

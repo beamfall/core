@@ -95,13 +95,13 @@ describe("PlayerTransport neighbours and Now Playing toggles (CORE-3216)", () =>
     expect(document.querySelector(".bf-neighbour-tip")).toBeNull();
   });
 
-  it("toggles Ambient mode and the Up next list as pressed buttons", async () => {
+  it("toggles OLED mode and the Up next list as pressed buttons", async () => {
     const onAmbientChange = vi.fn();
     const onUpNextToggle = vi.fn();
     render(
       <Harness extra={{ ambient: false, onAmbientChange, upNextOpen: true, onUpNextToggle }} />,
     );
-    const ambient = screen.getByRole("button", { name: "Ambient mode" });
+    const ambient = screen.getByRole("button", { name: "OLED mode" });
     expect(ambient).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(ambient);
     expect(onAmbientChange).toHaveBeenCalledWith(true);
@@ -113,8 +113,54 @@ describe("PlayerTransport neighbours and Now Playing toggles (CORE-3216)", () =>
 
   it("hides both toggles when the page offers neither", () => {
     render(<Harness />);
-    expect(screen.queryByRole("button", { name: "Ambient mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "OLED mode" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Up next list" })).toBeNull();
+  });
+
+  it("arranges audio sessions into the 3-zone Studio transport layout with active Playlist state", () => {
+    const { container } = render(
+      <Harness
+        playerState={{ ...state, info: { mediaClass: "audio", assets: {}, streams: [] } as never }}
+        extra={{
+          audioStage: true,
+          shuffle: { on: false, onToggle: vi.fn() },
+          repeat: { mode: "off", onCycle: vi.fn() },
+          onPreviousInQueue: vi.fn(),
+          onNextInQueue: vi.fn(),
+          onAmbientChange: vi.fn(),
+          onLyricsOpenChange: vi.fn(),
+          upNextOpen: true,
+          onUpNextToggle: vi.fn(),
+        }}
+      />,
+    );
+
+    const row = container.querySelector<HTMLElement>(".bf-controls.bf-transport-row");
+    expect(row).toHaveClass("is-audio");
+
+    const leftZone = row?.querySelector<HTMLElement>(".bf-transport-zone-left");
+    const centerZone = row?.querySelector<HTMLElement>(".bf-primary-controls");
+    const rightZone = row?.querySelector<HTMLElement>(".bf-transport-zone-right");
+    expect(leftZone).not.toBeNull();
+    expect(centerZone).not.toBeNull();
+    expect(rightZone).not.toBeNull();
+
+    expect(leftZone).toContainElement(screen.getByRole("button", { name: "Shuffle" }));
+    expect(leftZone).toContainElement(screen.getByRole("button", { name: "Repeat off" }));
+    expect(leftZone).toContainElement(screen.getByRole("button", { name: "OLED mode" }));
+    expect(leftZone).toContainElement(screen.getByRole("button", { name: "Lyrics" }));
+
+    expect(centerZone).toContainElement(screen.getByRole("button", { name: "Previous" }));
+    expect(centerZone).toContainElement(screen.getByRole("button", { name: "Play" }));
+    expect(centerZone).toContainElement(screen.getByRole("button", { name: "Next" }));
+
+    const playlistBtn = screen.getByRole("button", { name: "Playlist" });
+    expect(rightZone).toContainElement(screen.getByRole("slider", { name: "Volume" }));
+    expect(rightZone).toContainElement(playlistBtn);
+    expect(rightZone).toContainElement(screen.getByRole("button", { name: "Settings" }));
+    expect(playlistBtn).toHaveClass("is-playlist-toggle");
+    expect(playlistBtn).toHaveAttribute("aria-pressed", "true");
+    expect(playlistBtn).toHaveAttribute("aria-pressed", "true");
   });
 });
 

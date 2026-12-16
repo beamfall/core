@@ -31,9 +31,9 @@ def validate(document: Any) -> list[str]:
 
     image = proxy.get("image")
     if not isinstance(image, str) or re.fullmatch(
-        r"caddy:2(?:[.-][^@\s]+)?@sha256:[0-9a-f]{64}", image
+        r"caddy:2\.[1-9][0-9]+\.[0-9]+(?:-alpine)?@sha256:[0-9a-f]{64}", image
     ) is None:
-        errors.append("public proxy image must be a digest-pinned Caddy 2 image")
+        errors.append("public proxy image must be a digest-pinned Caddy 2.10 or newer 2.x image")
 
     exact("profiles", ["public-bind"], "public proxy must require only the public-bind profile")
     exact("read_only", True, "public proxy root filesystem must be read-only")

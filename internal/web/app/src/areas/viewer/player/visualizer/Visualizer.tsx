@@ -24,6 +24,7 @@ import {
   nextInRotation,
   ROTATE_GRACE_SECONDS,
   ROTATE_SECONDS,
+  requiresArtwork,
   type Visual,
   visualFor,
 } from "./visuals";
@@ -242,7 +243,12 @@ export function Visualizer({
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const imageRef = useRef<ImageBitmap | null>(null);
-  const enabled = !!url && !failed && canVisualize();
+  const retryArtwork = useRef<(() => void) | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const playable = !!url && !failed && canVisualize();
+  const imageKey = playable && artworkURL ? visualKey : null;
+  const imageReady = imageKey !== null && loadedKey === imageKey;
+  const enabled = playable && (!requiresArtwork(choice) || imageReady);
 
   // The slot shows wherever the canvas shows no judged pixel: past its edge, through its clip
   // (viewClip) and with no frame on screen. There the limiter's trackers hold black, so the slot
@@ -751,37 +757,62 @@ export function Visualizer({
     rendererRef.current?.setSwitch(switchStyleIndex(prefs.style), prefs.seconds);
   }, [prefs.style, prefs.seconds]);
 
-  // The track's artwork as the visual's image input, applied now or once the renderer is ready.
-  // The previous image stays until the next one has loaded, so a change never shows the neutral
-  // stand-in for a few frames (CORE-2218); without usable artwork the stand-in returns.
-  useEffect(() => {
-    if (!enabled) return;
+  // Keep a decoded cover across same-album URLs. Drop an old tint before the
+  // next paint: Drift can draw with a neutral texture while its cover loads.
+  useLayoutEffect(() => {
+    if (imageReady) return;
+    if (imageRef.current) {
+      const renderer = rendererRef.current;
+      try {
+        renderer?.setImage(null);
+      } catch (error) {
+        // A loss can precede its event. Keep the canvas for restoration in that case.
+        if (!renderer?.contextLost) {
+          console.warn("visualizer: off", error);
+          setFailed(true);
+          return;
+        }
+      } finally {
+        imageRef.current.close();
+        imageRef.current = null;
+        setLoadedKey(null);
+      }
+    }
+    if (imageKey === null) return;
     const abort = new AbortController();
-    const swap = (bitmap: ImageBitmap | null) => {
-      const old = imageRef.current;
-      imageRef.current = bitmap;
-      rendererRef.current?.setImage(bitmap);
-      if (old !== bitmap) old?.close();
+    const load = () => {
+      retryArtwork.current = null;
+      loadArtwork(artworkURL, abort.signal)
+        .then((bitmap) => {
+          if (!bitmap) return;
+          if (abort.signal.aborted) return bitmap.close();
+          try {
+            rendererRef.current?.setImage(bitmap);
+          } catch (error) {
+            bitmap.close();
+            throw error;
+          }
+          imageRef.current = bitmap;
+          setLoadedKey(imageKey);
+        })
+        .catch((err) => {
+          if (abort.signal.aborted) return;
+          console.warn("visualizer: no artwork", err);
+          retryArtwork.current = load;
+        });
     };
-    loadArtwork(artworkURL, abort.signal)
-      .then((bitmap) => {
-        if (abort.signal.aborted) return bitmap?.close();
-        swap(bitmap);
-      })
-      .catch((err) => {
-        if (abort.signal.aborted) return;
-        console.warn("visualizer: no artwork", err);
-        swap(null);
-      });
-    return () => abort.abort();
-  }, [enabled, artworkURL]);
+    load();
+    return () => {
+      abort.abort();
+      retryArtwork.current = null;
+    };
+  }, [imageReady, imageKey, artworkURL]);
 
-  // The last image goes with the slot.
-  useEffect(() => {
-    if (enabled) return;
-    imageRef.current?.close();
-    imageRef.current = null;
-  }, [enabled]);
+  // Retry only a failed request, never interrupt an in-flight decode on a mode change.
+  useLayoutEffect(() => {
+    if (requiresArtwork(choice)) retryArtwork.current?.();
+  }, [choice]);
+
   useEffect(
     () => () => {
       imageRef.current?.close();

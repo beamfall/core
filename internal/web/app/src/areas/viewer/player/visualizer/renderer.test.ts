@@ -15,6 +15,47 @@ import {
   switchAction,
 } from "./renderer";
 
+describe("visual feedback precision", () => {
+  it.each([
+    ["cover-drift", 0x8058, false, 0],
+    ["cover-drift", 0x881a, false, 0.4],
+    ["cover-drift", 0x881a, true, 0],
+    ["ribbons", 0x8058, false, 0.4],
+    ["ribbons", 0x8058, true, 0],
+  ] as const)(
+    "sets %s decay for format %i and reduced motion %s",
+    (id, internal, reduced, expected) => {
+      const gl = {
+        RGBA8: 0x8058,
+        getUniformLocation: (_: unknown, name: string) => name,
+        uniform1f: vi.fn(),
+        uniform1i: vi.fn(),
+        uniform2f: vi.fn(),
+        uniform4f: vi.fn(),
+        uniform4fv: vi.fn(),
+      };
+      const renderer = Object.assign(Object.create(Renderer.prototype), {
+        gl,
+        feedbackFormat: { internal },
+        osc: { paletteTour: () => 0 },
+        level: 0,
+        time: 0,
+        presentBlock: new Float32Array(8),
+      });
+      const visual = { id, params: [0, 0, 0], paletteOffset: 0, trailDecay: 0.4 };
+      renderer.setVisualUniforms(
+        { visual, locations: new Map() },
+        64,
+        36,
+        1 / 60,
+        silentFrame(),
+        reduced,
+      );
+      expect(gl.uniform1f).toHaveBeenCalledWith("u.trailDecay", expected);
+    },
+  );
+});
+
 describe("switchAction (CORE-2219)", () => {
   it("blends from one visual to another", () => {
     expect(switchAction("aurora", false, "nebula", false)).toBe("blend");

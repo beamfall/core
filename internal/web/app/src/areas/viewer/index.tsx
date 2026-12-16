@@ -17,6 +17,7 @@ import { LaunchLensOverlay } from "@/components/chrome/LaunchLensOverlay";
 import { RouteProgressBar } from "@/components/chrome/RouteProgressBar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSetupRequired } from "@/lib/api";
+import { CircleDirectory, enabled } from "@/lib/circleDirectory";
 import { useT } from "@/lib/i18n";
 import { lazyRoute } from "@/lib/lazyRoute";
 import { useRegister } from "@/lib/register";
@@ -168,6 +169,14 @@ const ProfileSettingsPage = lazyRoute(() =>
 const RemotePage = lazyRoute(() =>
   import("./pages/RemotePage").then((m) => ({
     default: m.RemotePage as ComponentType<never>,
+  })),
+);
+const CirclesPage = lazyRoute(() =>
+  import("./pages/CirclesPage").then((m) => ({ default: m.CirclesPage as ComponentType<never> })),
+);
+const SharedLibraryPage = lazyRoute(() =>
+  import("./pages/SharedLibraryPage").then((m) => ({
+    default: m.SharedLibraryPage as ComponentType<never>,
   })),
 );
 const SearchPage = lazyRoute(() =>
@@ -508,75 +517,85 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
   // a Profile switch ends playback.
   return (
     <PlayerHost key={profileID}>
-      <ExperienceLensProvider>
-        <Suspense fallback={<ViewerRouteFallback />}>
-          <Routes key={profileID}>
-            <Route element={<ViewerShellLayout />}>
-              <Route path="/" element={<BrowsePage />} />
-              <Route path="/n/:nodeId" element={<BrowsePage />} />
-              <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+      <CircleDirectory profile={profileID}>
+        <ExperienceLensProvider>
+          <Suspense fallback={<ViewerRouteFallback />}>
+            <Routes key={profileID}>
+              <Route element={<ViewerShellLayout />}>
+                <Route path="/" element={<BrowsePage />} />
+                <Route path="/n/:nodeId" element={<BrowsePage />} />
+                <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+                <Route
+                  path="/n/:nodeId/collections"
+                  element={<LibraryPivotPage pivot="collections" />}
+                />
+                <Route
+                  path="/n/:nodeId/categories"
+                  element={<LibraryPivotPage pivot="categories" />}
+                />
+                <Route path="/n/:nodeId/feeds" element={<LibraryFeedsPage />} />
+                <Route
+                  path="/n/:nodeId/favorites"
+                  element={<LibraryPivotPage pivot="favorites" />}
+                />
+                <Route path="/n/:nodeId/places" element={<LibraryPivotPage pivot="places" />} />
+                <Route path="/n/:nodeId/feeds/:subscriptionId" element={<FeedCataloguePage />} />
+                <Route path="/entity/:entityId" element={<EntityPage />} />
+                <Route path="/media/*" element={<MediaDetailPage />} />
+                <Route path="/credits/*" element={<CastCrewPage />} />
+                <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
+                <Route path="/collections" element={<CollectionListPage />} />
+                <Route path="/collections/:libraryId/:collectionId" element={<CollectionPage />} />
+                {enabled && (
+                  <Route path="/shared/:source/:library" element={<SharedLibraryPage />} />
+                )}
+                {enabled && <Route path="/merged/:group" element={<SharedLibraryPage />} />}
+                {enabled && <Route path="/circles" element={<CirclesPage />} />}
+                <Route path="/search" element={<SearchPage />} />
+                <Route path="/plugin/:pluginID/:surfaceID" element={<PluginSurfacePage />} />
+                <Route path="/mydata" element={<MyDataPage />} />
+                <Route path="/favorites" element={<FavoritesPage />} />
+                <Route path="/history" element={<HistoryPage />} />
+                <Route path="/about" element={<HelpAboutPage />} />
+                <Route path="/playlists" element={<PlaylistsPage />} />
+                <Route path="/playlists/smart/:smartId" element={<SmartPlaylistPage />} />
+                <Route path="/playlists/:playlistId" element={<PlaylistPage />} />
+                <Route path="/notifications" element={<NotificationsPage />} />
+                <Route path="/remote" element={<RemotePage />} />
+                <Route path="/play-on" element={<PlayOnDisplayPage />} />
+                <Route path="/settings" element={<ProfileSettingsPage />} />
+                <Route path="/settings/themes" element={<ThemeStudioPage />} />
+                <Route path="/party" element={<PartyHostPage />} />
+              </Route>
+              <Route path="/profiles" element={<ProfilePickerPage />} />
+              <Route path="/view/*" element={<ImageViewerPage />} />
+              <Route path="/slideshow" element={<SlideshowPage />} />
+              <Route path="/ambient-remote" element={<AmbientRemotePage />} />
+              <Route path="/party/stage/:sessionID" element={<PartyStagePage />} />
               <Route
-                path="/n/:nodeId/collections"
-                element={<LibraryPivotPage pivot="collections" />}
+                path="/watch/*"
+                element={
+                  <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
+                    <LazyPlayerPage />
+                  </Suspense>
+                }
               />
               <Route
-                path="/n/:nodeId/categories"
-                element={<LibraryPivotPage pivot="categories" />}
+                path="/live/:libraryId/:sourceId"
+                element={
+                  <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
+                    <LazyLivePlayerPage />
+                  </Suspense>
+                }
               />
-              <Route path="/n/:nodeId/feeds" element={<LibraryFeedsPage />} />
-              <Route path="/n/:nodeId/favorites" element={<LibraryPivotPage pivot="favorites" />} />
-              <Route path="/n/:nodeId/places" element={<LibraryPivotPage pivot="places" />} />
-              <Route path="/n/:nodeId/feeds/:subscriptionId" element={<FeedCataloguePage />} />
-              <Route path="/entity/:entityId" element={<EntityPage />} />
-              <Route path="/media/*" element={<MediaDetailPage />} />
-              <Route path="/credits/*" element={<CastCrewPage />} />
-              <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
-              <Route path="/collections" element={<CollectionListPage />} />
-              <Route path="/collections/:libraryId/:collectionId" element={<CollectionPage />} />
-              <Route path="/search" element={<SearchPage />} />
-              <Route path="/plugin/:pluginID/:surfaceID" element={<PluginSurfacePage />} />
-              <Route path="/mydata" element={<MyDataPage />} />
-              <Route path="/favorites" element={<FavoritesPage />} />
-              <Route path="/history" element={<HistoryPage />} />
-              <Route path="/about" element={<HelpAboutPage />} />
-              <Route path="/playlists" element={<PlaylistsPage />} />
-              <Route path="/playlists/smart/:smartId" element={<SmartPlaylistPage />} />
-              <Route path="/playlists/:playlistId" element={<PlaylistPage />} />
-              <Route path="/notifications" element={<NotificationsPage />} />
-              <Route path="/remote" element={<RemotePage />} />
-              <Route path="/play-on" element={<PlayOnDisplayPage />} />
-              <Route path="/settings" element={<ProfileSettingsPage />} />
-              <Route path="/settings/themes" element={<ThemeStudioPage />} />
-              <Route path="/party" element={<PartyHostPage />} />
-            </Route>
-            <Route path="/profiles" element={<ProfilePickerPage />} />
-            <Route path="/view/*" element={<ImageViewerPage />} />
-            <Route path="/slideshow" element={<SlideshowPage />} />
-            <Route path="/ambient-remote" element={<AmbientRemotePage />} />
-            <Route path="/party/stage/:sessionID" element={<PartyStagePage />} />
-            <Route
-              path="/watch/*"
-              element={
-                <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
-                  <LazyPlayerPage />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/live/:libraryId/:sourceId"
-              element={
-                <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
-                  <LazyLivePlayerPage />
-                </Suspense>
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
-        <LaunchLensOverlay />
-        <RemoteMessage message={remote.message} onDismiss={remote.dismissMessage} />
-        <HiddenUndoNotice profileID={profileID} />
-      </ExperienceLensProvider>
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+          <LaunchLensOverlay />
+          <RemoteMessage message={remote.message} onDismiss={remote.dismissMessage} />
+          <HiddenUndoNotice profileID={profileID} />
+        </ExperienceLensProvider>
+      </CircleDirectory>
     </PlayerHost>
   );
 }

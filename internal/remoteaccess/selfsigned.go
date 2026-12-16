@@ -2,8 +2,10 @@ package remoteaccess
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -188,8 +190,8 @@ func recoverSelfSignedCert(certPath, keyPath string) (*SelfSignedIdentity, error
 	return newSelfSignedIdentity(cert)
 }
 
-// parseSelfSignedKey decodes the persisted EC private key PEM.
-func parseSelfSignedKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
+// parseSelfSignedKey decodes the persisted EC or provisioned ML-DSA-65 key.
+func parseSelfSignedKey(keyPEM []byte) (crypto.Signer, error) {
 	block, _ := pem.Decode(keyPEM)
 	if block == nil {
 		return nil, errors.New("no PEM block")
@@ -201,6 +203,9 @@ func parseSelfSignedKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	if key, ok := parsed.(*mldsa.PrivateKey); ok && key.PublicKey().Parameters() == mldsa.MLDSA65() {
+		return key, nil
+	}
 	key, ok := parsed.(*ecdsa.PrivateKey)
 	if !ok {
 		return nil, fmt.Errorf("unsupported key type %T", parsed)
@@ -209,7 +214,7 @@ func parseSelfSignedKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
 }
 
 // selfSignedCertPEM issues the self-signed leaf for key.
-func selfSignedCertPEM(key *ecdsa.PrivateKey) ([]byte, error) {
+func selfSignedCertPEM(key crypto.Signer) ([]byte, error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
 		return nil, fmt.Errorf("generating self-signed serial: %w", err)
@@ -224,7 +229,10 @@ func selfSignedCertPEM(key *ecdsa.PrivateKey) ([]byte, error) {
 		BasicConstraintsValid: true,
 		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if _, ok := key.(*mldsa.PrivateKey); ok {
+		tmpl.KeyUsage = x509.KeyUsageDigitalSignature
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {
 		return nil, fmt.Errorf("creating self-signed certificate: %w", err)
 	}

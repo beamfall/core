@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -1101,7 +1112,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             vec3 hue = pglPal(P, 0.45 + 0.5 * fract((twHit.x + 6.0) / 12.0 + 0.37 * hk));
             // rims alternate between the palette and the photo's complementary accent
             vec3 rimC = hk > 0.6 ? P.accent : peakWhite(hue, 0.15);
-            col += thr * rimC * rim * (1.5 + 0.25 * u.level + 0.08 * b);
+            col += rimC * rim * (1.5 + 0.25 * u.level + 0.15 * b + 0.55 * osCalmBeat(u));
             if (nHit.y < 0.5) {
                 // etched rings up the glass, antialiased to the pixel footprint:
                 // they glow toward the top with the band, and a lit ring climbs
@@ -1118,7 +1129,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
                 // rings fade out before they crowd below a few pixels apart
                 ring *= 1.0 - smoothstep(0.02, 0.045, px);
                 vec3 ringC = mix(hue, rimC, 0.25) * 1.2;
-                col += thr * ringC * ring * (0.015 + (0.6 + 0.2 * u.level) * nearTop + pulse) * (0.4 + 0.6 * ndv);
+                col += thr * ringC * ring * (0.015 + (0.6 + 0.2 * u.level + 0.35 * osCalmBeat(u)) * nearTop + pulse) * (0.4 + 0.6 * ndv);
             }
             // into the glass and out the far side
             vec3 d1 = refract(d, nHit, 1.0 / PG2_IOR);
@@ -1141,7 +1152,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             glassPath += tx;
             // light trapped in the glass: each tower glows in its own hue with its band
             float lowGlow = 1.0 - 0.6 * saturate(0.5 * (hp.y + xp.y) / twHit.w);
-            col += thr * (1.0 - fres) * hue * tx * lowGlow * (0.75 + 0.1 * u.level);
+            col += thr * (1.0 - fres) * mix(hue, atLuma(P.accent, max(luma(hue), 1e-4)), 0.45 * osCalmBeat(u)) * tx * lowGlow * (0.75 + 0.1 * u.level + 0.25 * osCalmBeat(u));
             // dense glass: it absorbs toward its own colour, so thick towers read deep and jewel-like
             vec3 tint = mix(vec3(1.0), hue, 0.1 + 0.14 * hk);
             thr *= (1.0 - fres) * tint * exp(-tx * 0.12);
@@ -1155,7 +1166,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             float fres = 0.05 + 0.95 * pow(1.0 - saturate(-d.y), 5.0);
             col += thr * P.fogLow * 0.006;
             if (abs(fp.x) < 7.5 && fp.z > PG2_Z0 - 3.0 && fp.z < PG2_Z1) {
-                col += thr * pglCaustic(fp.xz, u, density, hAmt, detail > 0.5 ? 2 : 1, causticLight) * 0.35;
+                col += thr * pglCaustic(fp.xz, u, density, hAmt, detail > 0.5 ? 2 : 1, causticLight) * (0.35 + 0.28 * osCalmBeat(u));
             }
             thr *= reflAmt * (0.1 + 0.7 * fres);
             d = normalize(reflect(d, vec3(0.0, 1.0, 0.0)) + vec3(rip.x, 0.0, rip.y) * 0.008);

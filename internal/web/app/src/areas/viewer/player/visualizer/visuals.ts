@@ -1,4 +1,4 @@
-// The visuals the Web Viewer draws: every visual of the pinned Oscillux release, in its catalog
+// The web player uses a subset of the pinned Oscillux release, in listening mode
 // order, with the default tuning Oscillux's preset tool derives from each one's manifest entry
 // (tools/shader/preset.mjs at the pinned rev). Which one shows is host selection policy.
 import manifest from "../../../../../vendor/oscillux/visuals.json";
@@ -9,6 +9,7 @@ export interface Visual {
   name: string;
   /** Oscillux marks it calm: suitable when the viewer prefers reduced motion. */
   calm: boolean;
+  imageInput: boolean;
   /** Uniform values a default preset writes. */
   params: [number, number, number];
   /** Where the visual starts in Oscillux's vivid palette tour: its manifest palette index. */
@@ -16,27 +17,48 @@ export interface Visual {
   trailDecay: number;
 }
 
-export const VISUALS: readonly Visual[] = manifest.visuals.map((v) => {
+export const AMBIENT = "cover-drift";
+const shortlist = [
+  "waveform",
+  "ribbons",
+  "filament",
+  "drift",
+  "spectrum",
+  "seismograph",
+  "photo-veil",
+];
+
+function fromRelease(id: string): Visual {
+  const v = manifest.visuals.find((entry) => entry.id === id);
+  if (!v) throw new Error(`Missing Oscillux visual ${id}`);
   const params: [number, number, number] = [0, 0, 0];
   for (const p of v.params ?? []) params[Number(p.uniform.slice("param".length))] = p.default;
   return {
     id: v.id,
     name: v.name,
     calm: v.calm,
+    imageInput: v.imageInput,
     params,
     paletteOffset: v.palette[0],
     trailDecay: v.trailDecay,
   };
-});
-
-const BY_ID = new Map(VISUALS.map((v) => [v.id, v]));
+}
+export const VISUALS = shortlist.map(fromRelease);
+const automatic = VISUALS.filter((v) => !v.imageInput);
+const BY_ID = new Map([...VISUALS, fromRelease(AMBIENT)].map((v) => [v.id, v]));
 
 /** The visual with this id, if the release has it. */
 export function visualById(id: string): Visual | undefined {
   return BY_ID.get(id);
 }
 
-const CALM = VISUALS.filter((v) => v.calm);
+/** Drift can tint with a cover, but only the two artwork effects require one.
+ * Automatic choices still exclude every image input, including optional tint. */
+export function requiresArtwork(id: string): boolean {
+  return id === AMBIENT || id === "photo-veil";
+}
+
+const CALM = automatic.filter((v) => v.calm);
 
 /**
  * The visual for a key: stable per key, so returning to it shows the same visual. With reduced
@@ -45,7 +67,7 @@ const CALM = VISUALS.filter((v) => v.calm);
 export function visualFor(key: string, reducedMotion = false): Visual {
   let h = 2166136261;
   for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
-  const pool = reducedMotion && CALM.length > 0 ? CALM : VISUALS;
+  const pool = reducedMotion && CALM.length > 0 ? CALM : automatic;
   return pool[(h >>> 0) % pool.length];
 }
 
@@ -73,7 +95,7 @@ export function nextInRotation(
   reducedMotion: boolean,
   random: () => number = Math.random,
 ): Visual {
-  const pool = VISUALS.filter((v) => v.id !== currentId && (!reducedMotion || v.calm));
+  const pool = automatic.filter((v) => v.id !== currentId && (!reducedMotion || v.calm));
   if (pool.length === 0) return VISUALS[0];
   return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
 }

@@ -582,7 +582,7 @@ func TestHWAccelProbeArgsLowPowerAndAV1(t *testing.T) {
 	// The probe uses the production rate control, so a low-power encoder that
 	// cannot do VBR (no HuC firmware) fails the probe instead of every encode.
 	for encoder, want := range map[string]string{
-		"hevc_vaapi": "-c:v hevc_vaapi -rc_mode VBR -b:v 1000k -maxrate 1000k -bufsize 2000k -f null -",
+		"hevc_vaapi": "-c:v hevc_vaapi -profile:v main -rc_mode VBR -b:v 1000k -maxrate 1000k -bufsize 2000k -f null -",
 		"av1_nvenc":  "-c:v av1_nvenc -preset p4 -forced-idr 1 -spatial-aq 1 -rc vbr -cq 23 -b:v 0 -maxrate 1000k -bufsize 2000k -f null -",
 		"h264_amf":   "-c:v h264_amf -quality speed -forced_idr 1 -vbaq 1 -rc vbr_peak -b:v 1000k -maxrate 1000k -bufsize 2000k -f null -",
 	} {

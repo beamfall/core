@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -882,21 +893,20 @@ float blFbm(vec2 p, int oct) {
     return v;
 }
 
-// A soft swell that rises just after each beat and fades before the next.
+// A soft swell that answers each beat and decays cleanly.
 float blSwell(VisualUniforms u) {
-    float bp = saturate(u.beatPhase);
-    return smoothstep(0.0, 0.3, bp) * (1.0 - bp) * (1.0 - bp) * 0.6;
+    return u.bassImpact;
 }
 
 // Bass light: the level, with a soft swell on the beat.
 float blBass(VisualUniforms u) {
-    return 0.3 * u.level + 0.02 * blSwell(u);
+    return 0.3 * u.level + 0.32 * u.bassImpact;
 }
 
 // A spectrum band, held close to the overall level so single bands glow
 // rather than flicker.
 float blBand(VisualUniforms u, int i) {
-    return mix(u.level, band(u, i), 0.12);
+    return mix(u.level, band(u, i), 0.25);
 }
 
 // Precomputed whorl colours and light, so the per-petal work stays small.
@@ -943,10 +953,10 @@ vec3 blWhorl(vec3 col, vec2 p, float r, float a0, VisualUniforms u, BlLook lk, f
         float base = exp(-yv * 3.0) * (0.7 + 0.15 * blBass(u));
         vec3 pc = pig * pig * cup * crease * (0.7 + 0.4 * vein * yv) * 0.75;
         pc += pig * base * 0.9;
-        pc += mix(body, lk.warm, 0.55) * thin * (0.3 + 0.35 * side + 0.04 * blSwell(u)) * (0.55 + 0.45 * ring);
-        // each beat sends a ring of light out along the petals
-        float wv = (r / len - saturate(u.beatPhase) * 1.3) * 7.0;
-        pc *= 1.0 + 0.03 * blSwell(u) * exp(-wv * wv);
+        pc += mix(body, lk.warm, 0.55) * thin * (0.3 + 0.35 * side + 0.10 * blSwell(u)) * (0.55 + 0.45 * ring);
+        // each beat shifts petal hue at fixed luminance and gives a gentle breath
+        pc = mix(pc, atLuma(lk.warm, max(luma(pc), 1e-4)), 0.35 * u.beat);
+        pc *= 1.0 + 0.05 * u.beat;
         // the next whorl in casts a soft contact shadow on this one
         col *= 1.0 - 0.45 * cov * smoothstep(len * 0.55, len * 0.1, r) * (1.0 - ring);
         col = mix(col, pc, cov * 0.96);
@@ -962,7 +972,7 @@ vec3 blSource(vec2 p, VisualUniforms u, float T, float spread, float detail, flo
     float fore = 0.84 + 0.16 * cos(0.13 * T);
     vec2 fp = p + ax * dot(p, ax) * (1.0 / fore - 1.0);
     float r = length(fp);
-    float open = 0.68 + 0.08 * sin(T * 0.12) + 0.015 * u.level;
+    float open = 0.68 + 0.08 * sin(T * 0.12) + 0.015 * u.level + 0.03 * u.beat;
 
 
     // cool night sky: a veil of the palette's far end, slow and structured
@@ -1142,6 +1152,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
 
         // atmospheric depth: far petals sink into the cool night, near ones fade at the lens
+        pc = mix(pc, atLuma(warm, max(luma(pc), 1e-4)), 0.3 * u.beat);
         pc = mix(pc, fogCol, z * z * 0.8);
         // the big near petals thin out gradually as they pass the lens
         a *= smoothstep(0.0, 0.3, t) * (1.0 - smoothstep(0.72, 1.0, t)) * 0.95;

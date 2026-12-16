@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -160,5 +162,35 @@ func TestPluginServerCommandHelpAndInvalidKey(t *testing.T) {
 	)
 	if err == nil {
 		t.Fatal("expected error for invalid BEAMFALL_PLUGIN_SERVER_TRUSTED_KEYS")
+	}
+}
+
+func TestPluginServerRejectsCLIOnlyAliasOfPairedRegistry(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	path := filepath.Join(t.TempDir(), "roots.json")
+	doc := fmt.Sprintf(`{"registries":{"paired":{"publicKey":"%s","checksVersions":["v1"]}},"mlDsa65":{"registry:paired":"%s"}}`, encode(pub), encode(pq.PublicKey().Bytes()))
+	if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEAMFALL_PLUGIN_TRUST_ROOTS_FILE", path)
+	// The matching identity reaches catalog validation. A CLI-only alias
+	// of the same key must be rejected before the server opens any catalog.
+	for _, id := range []string{"paired", "alias"} {
+		err := runPluginServer(t.Context(), []string{"--trusted-key", id + "=" + encode(pub)}, func(string) string { return "" }, io.Discard, slog.Default(), nil)
+		want := "catalog"
+		if id == "alias" {
+			want = "unpaired alias"
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: got %v, want %s", id, err, want)
+		}
 	}
 }

@@ -244,3 +244,55 @@ func TestBookmarkPrefsAreScopedPerProfile(t *testing.T) {
 		t.Fatalf("other profile prefs = %+v, %v", other, err)
 	}
 }
+
+func TestSaveCircleBindingsConcurrent(t *testing.T) {
+	s := openSeeded(t)
+	ctx := t.Context()
+	const profile = "profile-default"
+	const key = "circles.library.v1.group"
+	const marker = "circles.library.v1.initialized"
+	now := time.Now()
+	if err := s.SetClientPref(ctx, profile, "web.theme", "dark", now); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, value := range []string{"one", "two"} {
+		go func() {
+			<-start
+			results <- s.SaveCircleBindings(ctx, profile, map[string]string{}, map[string]string{key: value}, now)
+		}()
+	}
+	close(start)
+	winners := 0
+	for range 2 {
+		err := <-results
+		if err != nil && !strings.Contains(err.Error(), "circle_bindings_changed") {
+			t.Fatal(err)
+		}
+		if err == nil {
+			winners++
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("got %d winners, want one", winners)
+	}
+	prefs, err := s.ClientPrefs(ctx, profile)
+	if err != nil || len(prefs) != 3 || prefs[0].Key != key || prefs[1].Key != marker || prefs[1].Value != "1" || prefs[2].Value != "dark" {
+		t.Fatalf("unexpected saved preferences %v, %v", prefs, err)
+	}
+	expected := map[string]string{key: prefs[0].Value, marker: "1"}
+	if err := s.SaveCircleBindings(ctx, profile, expected, map[string]string{"web.theme": "light"}, now); err == nil {
+		t.Fatal("accepted unrelated preference")
+	}
+	if err := s.SaveCircleBindings(ctx, profile, expected, map[string]string{key: ""}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCircleBindings(ctx, profile, map[string]string{}, map[string]string{key: "stale"}, now); err == nil {
+		t.Fatal("accepted stale migration after deletion")
+	}
+	prefs, err = s.ClientPrefs(ctx, profile)
+	if err != nil || len(prefs) != 2 || prefs[0].Key != marker || prefs[1].Value != "dark" {
+		t.Fatalf("unexpected preferences after removal %v, %v", prefs, err)
+	}
+}

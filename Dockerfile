@@ -38,6 +38,7 @@ ARG TARGETARCH
 # platform) before it is linked, so a malformed one fails the image build
 # instead of panicking the server at boot (CORE-1395).
 ARG BEAMFALL_FIRST_PARTY_BUILDS=""
+ARG BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY=""
 # Build identity (CORE-1096, CORE-3055): BEAMFALL_VERSION, BEAMFALL_COMMIT and
 # BEAMFALL_BUILD_DATE (RFC3339 UTC) stamp `beamfall version` and /health.
 # The date defaults to SOURCE_DATE_EPOCH or the UTC build time.
@@ -72,7 +73,7 @@ RUN --mount=type=secret,id=beamfall_bundled_credentials,required=false set -eu; 
 		fi; \
 	fi; \
 	CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-	go build -trimpath -ldflags="-s -w -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${version} -X github.com/beamfall/core/internal/capabilities.ReleaseCommit=${BEAMFALL_COMMIT} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${build_date} -X github.com/beamfall/core/internal/capabilities.FirstPartyBuildManifest=${BEAMFALL_FIRST_PARTY_BUILDS} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled}" -o /out/beamfall ./cmd/beamfall
+	go build -trimpath -ldflags="-s -w -X github.com/beamfall/core/internal/release.pinnedMLDSA65B64=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY} -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${version} -X github.com/beamfall/core/internal/capabilities.ReleaseCommit=${BEAMFALL_COMMIT} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${build_date} -X github.com/beamfall/core/internal/capabilities.FirstPartyBuildManifest=${BEAMFALL_FIRST_PARTY_BUILDS} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled}" -o /out/beamfall ./cmd/beamfall
 
 # ffmpeg (CORE-2497): jellyfin-ffmpeg's locked source release, patched and
 # built against the Debian snapshot named in ffmpeg.lock, GPL-3.0-or-later with

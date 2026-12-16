@@ -145,7 +145,7 @@ func Verify(pub ed25519.PublicKey, m Manifest) error {
 	if !ed25519.Verify(pub, msg, sig) {
 		return fmt.Errorf("release: refused — signature does not verify against the pinned key")
 	}
-	return nil
+	return m.verifyCompanion(msg)
 }
 
 // VerifyArtifact refuses unless name is listed in m and its recorded digest
