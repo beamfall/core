@@ -1,11 +1,11 @@
 import { CirclePlay, FlaskConical, Server, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Navigate } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
-import { getExpectedProfile } from "@/lib/api";
 import { local, peer, sources } from "@/lib/circleDirectory";
 import type { SourceItem } from "@/lib/graphql/types";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
@@ -13,8 +13,7 @@ import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { ViewerActions } from "../components/ViewerActions";
 import { probeCapabilityProfile } from "../lib/capabilityProfile";
-import { finishPlayback } from "../lib/playback";
-import { fetchPrePlayStream } from "../lib/prePlay";
+import { mediaPath } from "../lib/mediaAddress";
 
 type Source = (typeof sources)[number];
 type Entry = Pick<SourceItem, "id" | "title" | "libraryID" | "mediaClass" | "byline" | "year">;
@@ -156,9 +155,6 @@ function Pairing({ source, refresh }: { source: Source; refresh: () => void }) {
     </div>
   );
 }
-// The local Core session is shared by players of the same title. Count
-// pending starts too, so a late response cannot stop a replacement player.
-const localPlayers = new Map<string, number>();
 // Core detaches transcodes by session and title. Let in-flight stops finish
 // before reusing that session, including on single-stream servers.
 const stopping = new Map<string, Set<Promise<unknown>>>();
@@ -172,15 +168,17 @@ function trackStop(source: string, request: Promise<unknown>) {
   });
 }
 
-export function Player({
-  choice,
-  close,
-  image,
-}: {
-  choice: Selection;
-  close: () => void;
-  image?: string;
-}) {
+type PlayerProps = { choice: Selection; close: () => void; image?: string };
+
+export function Player(props: PlayerProps) {
+  // Only PlayerHost should own local playback, including an existing docked title.
+  if (props.choice.source === local) {
+    return <Navigate to={mediaPath("watch", props.choice.item.id)} />;
+  }
+  return <PeerPlayer {...props} />;
+}
+
+function PeerPlayer({ choice, close, image }: PlayerProps) {
   const t = useT();
   const { source, item } = choice;
   const [route, setRoute] = useState("Connecting");
@@ -190,30 +188,27 @@ export function Player({
     const el = ref.current;
     if (!el) return;
     const abort = new AbortController();
-    const profile = getExpectedProfile() ?? null;
+
     let release = () => {};
     let destroy = () => {};
     // A direct stream bypasses the guest byte path. Keep checking both
     // profiles while the player is open and stop on loss of authorization.
-    const renewal =
-      source !== local
-        ? window.setInterval(async () => {
-            try {
-              const response = await fetch(
-                peer(source).prefix + "/access/" + encodeURIComponent(item.id),
-                {
-                  cache: "no-store",
-                  signal: AbortSignal.any([abort.signal, AbortSignal.timeout(12000)]),
-                },
-              );
-              if (response.ok) return;
-            } catch {
-              if (abort.signal.aborted) return;
-            }
-            if (abort.signal.aborted) return;
-            fail();
-          }, 55000)
-        : undefined;
+    const renewal = window.setInterval(async () => {
+      try {
+        const response = await fetch(
+          peer(source).prefix + "/access/" + encodeURIComponent(item.id),
+          {
+            cache: "no-store",
+            signal: AbortSignal.any([abort.signal, AbortSignal.timeout(12000)]),
+          },
+        );
+        if (response.ok) return;
+      } catch {
+        if (abort.signal.aborted) return;
+      }
+      if (abort.signal.aborted) return;
+      fail();
+    }, 55000);
     const stop = () => {
       if (abort.signal.aborted) return;
       abort.abort();
@@ -234,50 +229,31 @@ export function Player({
     el.addEventListener("error", fail);
     window.addEventListener("pagehide", stop);
     async function start(video: HTMLVideoElement) {
-      const caps = source === local ? undefined : await probeCapabilityProfile();
+      const caps = await probeCapabilityProfile();
       // Late grants can add stops while an earlier batch is draining.
       while (!abort.signal.aborted && stopping.has(source)) {
         await Promise.all(stopping.get(source) ?? []);
       }
       if (abort.signal.aborted) return;
-      let stream;
-      if (source === local) {
-        const key = JSON.stringify([profile, item.id]);
-        localPlayers.set(key, (localPlayers.get(key) ?? 0) + 1);
-        try {
-          stream = await fetchPrePlayStream(item.id);
-        } finally {
-          release = () => {
-            const remaining = (localPlayers.get(key) ?? 1) - 1;
-            if (remaining) localPlayers.set(key, remaining);
-            else {
-              localPlayers.delete(key);
-              trackStop(source, finishPlayback(item.id, profile));
-            }
-          };
-          if (abort.signal.aborted) release();
-        }
-        if (abort.signal.aborted) return;
-      } else {
-        stream = await fetch(peer(source).prefix + "/play/" + encodeURIComponent(item.id), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(caps),
-          // A late grant still needs its stop key after the player closes.
-          signal: AbortSignal.timeout(30000),
-        }).then(async (r) => {
-          if (!r.ok) throw Error();
-          return r.json();
-        });
-      }
+      const stream = await fetch(peer(source).prefix + "/play/" + encodeURIComponent(item.id), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(caps),
+        // A late grant still needs its stop key after the player closes.
+        signal: AbortSignal.timeout(30000),
+      }).then(async (r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      });
       if (!stream) throw Error();
-      if (source !== local && stream.stopKey) {
+      if (stream.stopKey) {
         release = () => {
           trackStop(
             source,
             fetch(peer(source).prefix + "/stop/" + encodeURIComponent(item.id), {
               method: "POST",
               keepalive: true,
+              signal: AbortSignal.timeout(30000),
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ key: stream.stopKey }),
             }).catch(() => {}),
@@ -288,12 +264,8 @@ export function Player({
         release();
         return;
       }
-      const directPath = source !== local ? stream.directPath : stream.url;
-      const fallback =
-        source !== local
-          ? stream.url?.replace(/^\/circles\//, peer(source).prefix + "/")
-          : undefined;
-      const path = await chooseRoute(directPath, fallback, source, abort.signal);
+      const fallback = stream.url?.replace(/^\/circles\//, peer(source).prefix + "/");
+      const path = await chooseRoute(stream.directPath, fallback, source, abort.signal);
       if (abort.signal.aborted) return;
       setRoute(path.startsWith("/") ? "Relay fallback" : "Direct");
       video.crossOrigin = "anonymous";

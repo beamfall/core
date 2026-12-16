@@ -1,6 +1,8 @@
 import { fireEvent, render, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
+import { mediaPath } from "../lib/mediaAddress";
 import { CircleCover, chooseRoute, combine, Player } from "./CirclesPage";
 
 const item = { id: "media-sha256-123", title: "Sample" };
@@ -141,54 +143,25 @@ it("releases a remote grant even when it arrives after close", async () => {
   }
 });
 
-const playback = vi.hoisted(() => ({ start: vi.fn(), end: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("../lib/prePlay", () => ({ fetchPrePlayStream: playback.start }));
-vi.mock("../lib/playback", async (original) => ({
-  ...(await original<typeof import("../lib/playback")>()),
-  finishPlayback: playback.end,
-}));
-
-it("does not release the replacement local player when the first start resolves late", async () => {
-  let first!: (response: unknown) => void;
-  let second!: (response: unknown) => void;
-  const a = new Promise((resolve) => {
-    first = resolve;
-  });
-  const b = new Promise((resolve) => {
-    second = resolve;
-  });
-  let stopped!: () => void;
-  playback.end.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      stopped = resolve;
-    }),
-  );
-  playback.start.mockReturnValueOnce(a).mockReturnValueOnce(b).mockResolvedValueOnce(null);
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
-  const open = () =>
-    render(
-      <I18nProvider>
-        <Player choice={{ source: "Development", item }} close={() => {}} />
-      </I18nProvider>,
-    );
+it("hands local selections to the watch route without opening another stream", async () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
   try {
-    open().unmount();
-    const current = open();
-    expect(playback.start).toHaveBeenCalledTimes(2);
-    first({ url: "/api/media/direct/first" });
-    await a;
-    expect(playback.end).not.toHaveBeenCalled();
-    current.unmount();
-    second({ url: "/api/media/direct/second" });
-    await waitFor(() => expect(playback.end).toHaveBeenCalledTimes(1));
-    expect(playback.end.mock.calls[0][0]).toBe(item.id);
-    const reopened = open();
-    expect(playback.start).toHaveBeenCalledTimes(2);
-    stopped();
-    await waitFor(() => expect(playback.start).toHaveBeenCalledTimes(3));
-    reopened.unmount();
+    const { findByText, unmount } = render(
+      <MemoryRouter initialEntries={["/circles"]}>
+        <Routes>
+          <Route
+            path="/circles"
+            element={<Player choice={{ source: "Development", item }} close={() => {}} />}
+          />
+          <Route path={mediaPath("watch", item.id)} element={<span>Hosted player</span>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await findByText("Hosted player");
+    expect(request).not.toHaveBeenCalled();
+    unmount();
   } finally {
-    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   }
 });
