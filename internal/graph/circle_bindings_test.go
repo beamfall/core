@@ -20,7 +20,7 @@ func TestCircleBindingPreferenceBatch(t *testing.T) {
 	if body := save(batch); !strings.Contains(body, `"key":"circles-library-v1"`) {
 		t.Fatalf("batch save: %s", body)
 	}
-	if body := save(batch); !strings.Contains(body, "changed on another device") {
+	if body := save(batch); !strings.Contains(body, "circle_bindings_changed") {
 		t.Fatalf("stale save: %s", body)
 	}
 	prefs, err := st.ClientPrefs(t.Context(), "profile-default")

@@ -267,7 +267,7 @@ func TestSaveCircleBindingsConcurrent(t *testing.T) {
 	winners := 0
 	for range 2 {
 		err := <-results
-		if err != nil && !strings.Contains(err.Error(), "changed on another device") {
+		if err != nil && !strings.Contains(err.Error(), "circle_bindings_changed") {
 			t.Fatal(err)
 		}
 		if err == nil {

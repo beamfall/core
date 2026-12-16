@@ -38,7 +38,7 @@ beforeEach(() => {
       [...server].filter(([k]) => k.startsWith("circles.library.v1.")),
     );
     if (JSON.stringify(expected) !== JSON.stringify(current))
-      throw Error("changed on another device");
+      throw Error("circle_bindings_changed");
     for (const [k, v] of Object.entries(changes)) {
       if (v) server.set(k, v);
       else server.delete(k);

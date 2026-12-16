@@ -134,8 +134,7 @@ export async function changeBinding(
     throw Error("Invalid group");
   const { groups, expected } = await read(profile, signal);
   const current = groups.find((g) => g.id === id);
-  if (JSON.stringify(current) !== JSON.stringify(previous))
-    throw Error("This library changed on another device. Reopen the editor to review it.");
+  if (JSON.stringify(current) !== JSON.stringify(previous)) throw Error("circle_bindings_changed");
   if (next && groups.some((g) => g.id !== id && g.name.toLowerCase() === next.name.toLowerCase()))
     throw Error("That library name is already in use.");
   await write(profile, signal, expected, { [prefix + id]: next ? encodeBinding(next) : "" });

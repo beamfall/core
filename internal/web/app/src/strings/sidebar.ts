@@ -2,6 +2,8 @@
 // its "Your stuff" group and the phone tab bar (CORE-2827).
 export const sidebarStrings = {
   en: {
+    circleBindingsChanged:
+      "Merged libraries changed on another device. Reopen the editor to review them.",
     circleAllLibraries: "All libraries",
     circleClosePlayer: "Close player",
     circleManageServerPicturesAnd: "Manage server pictures and check connections.",
@@ -70,6 +72,8 @@ export const sidebarStrings = {
     tabHome: "Home",
   },
   fr: {
+    circleBindingsChanged:
+      "Les bibliothèques fusionnées ont changé sur un autre appareil. Rouvrez l’éditeur pour les vérifier.",
     circleAllLibraries: "Toutes les bibliothèques",
     circleClosePlayer: "Fermer le lecteur",
     circleManageServerPicturesAnd: "Gérez les images des serveurs et vérifiez les connexions.",
@@ -138,6 +142,8 @@ export const sidebarStrings = {
     tabHome: "Accueil",
   },
   de: {
+    circleBindingsChanged:
+      "Die zusammengeführten Bibliotheken wurden auf einem anderen Gerät geändert. Öffne den Editor erneut, um sie zu prüfen.",
     circleAllLibraries: "Alle Bibliotheken",
     circleClosePlayer: "Player schließen",
     circleManageServerPicturesAnd: "Serverbilder verwalten und Verbindungen prüfen.",
@@ -206,6 +212,8 @@ export const sidebarStrings = {
     tabHome: "Start",
   },
   es: {
+    circleBindingsChanged:
+      "Las bibliotecas combinadas han cambiado en otro dispositivo. Vuelve a abrir el editor para revisarlas.",
     circleAllLibraries: "Todas las bibliotecas",
     circleClosePlayer: "Cerrar reproductor",
     circleManageServerPicturesAnd:
@@ -274,6 +282,8 @@ export const sidebarStrings = {
     tabHome: "Inicio",
   },
   pt: {
+    circleBindingsChanged:
+      "As bibliotecas combinadas foram alteradas noutro dispositivo. Volte a abrir o editor para as rever.",
     circleAllLibraries: "Todas as bibliotecas",
     circleClosePlayer: "Fechar leitor",
     circleManageServerPicturesAnd: "Gerir imagens dos servidores e verificar ligações.",

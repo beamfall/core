@@ -42,8 +42,8 @@ function EditBindings({ close }: { close: () => void }) {
       await save(original, next);
       close();
     } catch (e) {
-      if (e instanceof Error && e.message.includes("changed on another device")) {
-        setError("Merged libraries changed on another device. Reopen the editor to review them.");
+      if (e instanceof Error && e.message.includes("circle_bindings_changed")) {
+        setError(t("circleBindingsChanged"));
       } else if (e instanceof Error && e.message.includes("preference key must be namespaced")) {
         setError("Update the development server to save merged libraries.");
       } else if (

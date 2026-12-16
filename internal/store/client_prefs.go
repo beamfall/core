@@ -146,7 +146,7 @@ func (s *Store) SaveCircleBindings(ctx context.Context, profileID ProfileID, exp
 		return err
 	}
 	if !maps.Equal(current, expected) {
-		return ValidationError("This library changed on another device. Reopen the editor to review them.")
+		return ValidationError("circle_bindings_changed")
 	}
 	for key, value := range changes {
 		if err := writeClientPref(ctx, tx, profileID, key, value, now); err != nil {
