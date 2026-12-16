@@ -62,6 +62,8 @@ type Config struct {
 	// TranscodeCap is the per-server concurrent-transcode cap (ADR-0010 §6
 	// admission control; ADR-0013 resource governance).
 	TranscodeCap int
+	// HLSOnDemand skips encoding an adjacent quality until requested.
+	HLSOnDemand bool
 	// ProcessCap bounds every FFmpeg-holding playback session, including
 	// copied-video and audio-only ones that cost no transcode slot (0 = unbounded).
 	ProcessCap int
@@ -575,6 +577,13 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		cfg.CoreOnly = coreOnly
 	}
 
+	if value, ok := lookupEnv("BEAMFALL_HLS_ON_DEMAND"); ok && value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid BEAMFALL_HLS_ON_DEMAND: %w", err)
+		}
+		cfg.HLSOnDemand = enabled
+	}
 	if value, ok := lookupEnv("BEAMFALL_TRANSCODE_CAP"); ok && value != "" {
 		limit, err := strconv.Atoi(value)
 		if err != nil || limit < 1 {
@@ -809,6 +818,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.BoolVar(&cfg.AllowTestSeed, "allow-test-seed", cfg.AllowTestSeed, "permit the test/dev-only acceptance seed profile and --seed-development-data (plants known credentials; never a production serve)")
 	fs.BoolVar(&cfg.AllowNetworkDataDir, "allow-network-data-dir", cfg.AllowNetworkDataDir, "allow SQLite data directory on a network filesystem")
 	fs.BoolVar(&cfg.CoreOnly, "core-only", cfg.CoreOnly, "disable compiled first-party plugin bundles and hooks (load dynamic addons only)")
+	fs.BoolVar(&cfg.HLSOnDemand, "hls-on-demand", cfg.HLSOnDemand, "encode only the requested HLS quality to save CPU (uncached quality switches may restart FFmpeg)")
 	fs.IntVar(&cfg.TranscodeCap, "transcode-cap", cfg.TranscodeCap, "maximum concurrent transcode sessions")
 	fs.IntVar(&cfg.ProcessCap, "process-cap", cfg.ProcessCap, "maximum concurrent FFmpeg playback processes, copied-video and audio-only included (0 = unbounded)")
 	fs.IntVar(&cfg.EgressBudgetKbps, "egress-budget-kbps", cfg.EgressBudgetKbps, "playback egress budget in kbit/s; sessions may reserve 80% of it (0 = unbounded)")
