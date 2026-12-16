@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/beamfall/core/internal/ffmpeg"
@@ -244,8 +245,9 @@ func rungsForLadderAudio(sourceWidth, sourceHeight int, caps ladderCaps, audio f
 		if !ok {
 			return nil
 		}
-		if sourceHeight < ceiling {
-			ceiling = sourceHeight
+		ceiling = boundedHeight(sourceWidth, sourceHeight, floor.MaxWidth, ceiling)
+		if ceiling == 0 {
+			return nil
 		}
 		floor.Height = ceiling
 		floor.Width = rungWidth(sourceWidth, sourceHeight, ceiling)
@@ -263,34 +265,26 @@ func rungsForLadderAudio(sourceWidth, sourceHeight int, caps ladderCaps, audio f
 // qualifies for a tier by MaxWidth as well as Height, with Height clamped so
 // the source is never upscaled and width never exceeds MaxWidth.
 func fittedRungHeight(sourceWidth, sourceHeight int, rung Rung, ceiling int) int {
-	if sourceHeight >= rung.Height {
-		if rung.Height > ceiling {
-			return 0
-		}
-		return rung.Height
+	if rung.Height > ceiling && ceiling < sourceHeight {
+		return 0
 	}
-	if sourceWidth > 0 && rung.MaxWidth > 0 && sourceWidth >= rung.MaxWidth && rung.Height <= ceiling*2 {
-		// Fit inside (rung.MaxWidth, min(rung.Height, ceiling)) without upscaling.
-		h := (sourceHeight*rung.MaxWidth + sourceWidth/2) / sourceWidth
-		if h > sourceHeight {
-			h = sourceHeight
-		}
-		if h > ceiling {
-			h = ceiling
-		}
-		h &^= 1
-		if h <= 0 {
-			return 0
-		}
-		// Only qualify if the client ceiling itself isn't strictly below the tier's
-		// standard height when the source is 16:9; for scope sources, ceiling == sourceHeight
-		// or clientMaxHeight >= rung.Height.
-		if ceiling < sourceHeight && rung.Height > ceiling {
-			return 0
-		}
-		return h
+	if sourceHeight < rung.Height && (rung.MaxWidth <= 0 || sourceWidth < rung.MaxWidth || rung.Height > ceiling*2) {
+		return 0
 	}
-	return 0
+	return boundedHeight(sourceWidth, sourceHeight, rung.MaxWidth, min(ceiling, rung.Height))
+}
+
+// ADR-0010 §8. FFmpeg scale=-2 rounds to the nearest even width. The
+// midpoint at maxWidth+1 rounds up, so the height must stay strictly below it.
+func boundedHeight(w, h, maxWidth, ceiling int) int {
+	height := min(h, ceiling) &^ 1
+	if w > 0 && maxWidth > 0 && rungWidth(w, h, height) > maxWidth {
+		height = ((h*(maxWidth+1) - 1) / w) &^ 1
+	}
+	if w > 0 && rungWidth(w, h, height) == 0 {
+		return 0
+	}
+	return height
 }
 
 // unknownDimensionRung is the single rung offered when the source dimensions
@@ -370,6 +364,10 @@ func capFittingFloor(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) 
 		candidates = append(candidates, candidate{rung: lowestHEVC, ceiling: minPositive(lowestHEVC.Height, caps.HEVCMaxHeight), cap: caps.HEVCMaxBitrate})
 	}
 	for _, candidate := range candidates {
+		candidate.ceiling &^= 1
+		if candidate.ceiling == 0 {
+			continue
+		}
 		videoKbps := candidate.rung.VideoKbps
 		if candidate.cap > 0 {
 			audioAndMux := bandwidthForAudio(0, audio, adjusted)
@@ -457,12 +455,32 @@ func cleanRungSegment(id string) bool {
 	return !strings.ContainsAny(id, `/\`)
 }
 
+// Match FFmpeg's squarePixelsFilter before fitting the bounding box.
+func (v VideoSignal) squareWidth(width int) int {
+	if width <= 0 || v.SampleAspectRatio == "" || v.SampleAspectRatio == "1:1" {
+		return width
+	}
+	a, b, ok := strings.Cut(v.SampleAspectRatio, ":")
+	if !ok {
+		return width
+	}
+	n, errN := strconv.ParseUint(a, 10, 31)
+	d, errD := strconv.ParseUint(b, 10, 31)
+	if errN != nil || errD != nil || n == 0 || d == 0 || uint64(width) > math.MaxInt32 {
+		return width
+	}
+	result := uint64(width) * n / d &^ 1
+	if result < 2 || result > math.MaxInt32 {
+		return width
+	}
+	return int(result)
+}
+
 // rungWidth scales the source width to the rung height, rounded to the even
 // pixel the encoder's scale=-2 produces; 0 when the source width is unknown.
 func rungWidth(sourceWidth, sourceHeight, rungHeight int) int {
 	if sourceWidth <= 0 || sourceHeight <= 0 {
 		return 0
 	}
-	width := (sourceWidth*rungHeight + sourceHeight/2) / sourceHeight
-	return width &^ 1
+	return ((sourceWidth*rungHeight + sourceHeight) / (2 * sourceHeight)) * 2
 }
