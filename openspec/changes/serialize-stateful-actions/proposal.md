@@ -4,8 +4,8 @@ CORE-4585. Two concurrent WASM guest instances can read the same plugin state an
 
 ## What Changes
 
-Serialize stateful surface and direct actions per plugin on a single host. Use the existing invocation deadline while waiting, before taking a global execution slot. Preserve concurrency for other plugins and nested extension calls.
+Serialize operations per state-capable plugin on a single host. Queries, events and extension calls can also mutate state. Respect the existing invocation deadline, release global slots while waiting for a busy plugin and allow nested calls to use their parent slot.
 
 ## Impact
 
-No wire or store changes. A slow action can delay another action for the same plugin. This does not make unrelated queries, other operations or separate servers transactional.
+No wire or store changes. A slow operation can delay other calls for the same plugin. Separate hosts still require store-level coordination.
