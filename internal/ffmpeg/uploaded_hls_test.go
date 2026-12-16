@@ -271,6 +271,35 @@ func TestStartUploadedComposedHLSSegmentsRealEncode(t *testing.T) {
 	}
 }
 
+func TestOnDemandMotionSearch(t *testing.T) {
+	r := Rendition{Height: 720, VideoKbps: 4000, SourceVideoCodec: "h264", SourceVideoBitDepth: 8}
+	check := func(want bool) {
+		t.Helper()
+		io := uploadedSegmentIO(segmentIO{outputArgs: []string{"sink"}}, r, "darwin", "arm64")
+		expected := "sink"
+		if want {
+			expected = "-x264-params subme=1:me=dia sink"
+		}
+		if got := strings.Join(io.outputArgs, " "); got != expected {
+			t.Fatalf("got %q, want %q", got, expected)
+		}
+	}
+	check(false)
+	r.PreferThroughput = true
+	check(true)
+	r.quality = QualityHigh
+	check(false)
+	r.quality = QualityLow
+	check(false)
+	r.quality = QualityBalanced
+	check(true)
+	r.VideoKbps = 1800
+	check(false)
+	r.VideoKbps = 4000
+	r.hwAccel = HWAccelVideoToolbox
+	check(false)
+}
+
 func TestSingleScaleArgs(t *testing.T) {
 	base := Rendition{Height: 720, SourceVideoCodec: "h264", SourceVideoBitDepth: 8}
 	for _, codec := range []string{"", "h264"} {

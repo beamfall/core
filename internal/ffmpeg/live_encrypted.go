@@ -78,6 +78,20 @@ func singleScaleArgs(r Rendition, goos, arch string) []string {
 	return []string{"-filter_threads", "2"}
 }
 
+// uploadedSegmentIO keeps faster motion search opt-in. On the balanced
+// software 720p rung this saves CPU at the cost of larger segments.
+func uploadedSegmentIO(io segmentIO, r Rendition, goos, arch string) segmentIO {
+	filters := singleScaleArgs(r, goos, arch)
+	if len(filters) == 0 {
+		return io
+	}
+	io.inputOptions = append(io.inputOptions, filters...)
+	if r.PreferThroughput && r.VideoKbps == 4000 && (r.quality == "" || r.quality == QualityBalanced) {
+		io.outputArgs = append([]string{"-x264-params", "subme=1:me=dia"}, io.outputArgs...)
+	}
+	return io
+}
+
 // StartUploadedHLSSegments is StartHLSSegments with an upload output sink.
 // The source remains a confined file, while no scratch path is writable by
 // the child process itself.
@@ -86,7 +100,7 @@ func (r *Runner) StartUploadedHLSSegments(ctx context.Context, src string, ep Up
 		return nil, fmt.Errorf("ffmpeg: invalid segment start %d of %ds", startSegment, segmentSeconds)
 	}
 	return r.startUploadedHLSProcess(ctx, src, ep, rendition, func(io segmentIO, rendition Rendition) []string {
-		io.inputOptions = append(io.inputOptions, singleScaleArgs(rendition, runtime.GOOS, runtime.GOARCH)...)
+		io = uploadedSegmentIO(io, rendition, runtime.GOOS, runtime.GOARCH)
 		return segmentArgsFor(io, startSegment, segmentSeconds, rendition)
 	})
 }

@@ -1713,13 +1713,16 @@ func bitmapSubtitleFamily(codec string) string {
 // when it is the zero value of a fresh Rendition; callers opt in explicitly by
 // setting it to a real subtitle index via WithBurnSubtitle.
 type Rendition struct {
-	Height        int
-	VideoCodec    string
-	VideoKbps     int
-	CopyVideo     bool
-	AudioCodec    string
-	AudioChannels int
-	AudioGainDB   *float64
+	// PreferThroughput allows on-demand playback to trade compression efficiency
+	// for speed within the existing quality and bitrate limits.
+	PreferThroughput bool
+	Height           int
+	VideoCodec       string
+	VideoKbps        int
+	CopyVideo        bool
+	AudioCodec       string
+	AudioChannels    int
+	AudioGainDB      *float64
 	// AudioTruePeakDBTP, when set with AudioGainDB, is the source's true peak:
 	// the volume filter's gain is then bounded so the peak stays at or under
 	// PeakCeilingDBTP (CORE-1629). Nil leaves the gain as given.
