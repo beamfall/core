@@ -5,6 +5,8 @@ import { I18nProvider } from "@/lib/i18n";
 import { mediaPath } from "../lib/mediaAddress";
 import { CircleCover, chooseRoute, combine, Player } from "./CirclesPage";
 
+const stopDocked = vi.hoisted(() => vi.fn());
+vi.mock("../player/PlayerHost", () => ({ usePlayerHost: () => ({ stop: stopDocked }) }));
 const item = { id: "media-sha256-123", title: "Sample" };
 const catalog = { items: [item], libraries: {}, more: false };
 const select = () =>
@@ -86,6 +88,7 @@ it("stops access checks and unloads the stream on a video error", () => {
       </I18nProvider>,
     );
     const video = container.querySelector("video")!;
+    expect(stopDocked).toHaveBeenCalled();
     const check = interval.mock.calls.findIndex(([, ms]) => ms === 55000);
     expect(check).toBeGreaterThanOrEqual(0);
     fireEvent.error(video);

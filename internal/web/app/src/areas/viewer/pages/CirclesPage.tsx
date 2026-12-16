@@ -14,6 +14,7 @@ import { useSession } from "@/lib/session";
 import { ViewerActions } from "../components/ViewerActions";
 import { probeCapabilityProfile } from "../lib/capabilityProfile";
 import { mediaPath } from "../lib/mediaAddress";
+import { usePlayerHost } from "../player/PlayerHost";
 
 type Source = (typeof sources)[number];
 type Entry = Pick<SourceItem, "id" | "title" | "libraryID" | "mediaClass" | "byline" | "year">;
@@ -181,6 +182,10 @@ export function Player(props: PlayerProps) {
 function PeerPlayer({ choice, close, image }: PlayerProps) {
   const t = useT();
   const { source, item } = choice;
+  const stopDocked = useRef(usePlayerHost()?.stop);
+  useEffect(() => {
+    stopDocked.current?.();
+  }, []);
   const [route, setRoute] = useState("Connecting");
   const ref = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState(false);

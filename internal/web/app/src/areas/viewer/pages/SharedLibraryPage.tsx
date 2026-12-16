@@ -140,6 +140,7 @@ function usePages(targets: Target[], term: string) {
   const failed = targets.filter((m) => pages[JSON.stringify([m.source, m.id])]?.at(-1)?.failed);
   return {
     hits,
+    targets,
     failed,
     // Appending another page does not invalidate the current playback choice.
     stale: result.scope !== scope,
@@ -167,8 +168,16 @@ export function SharedResults({
   const [playing, setPlaying] = useState<Hit>();
   const [expanded, setExpanded] = useState(false);
   const rows = useMemo(() => grouped(results.hits, !compact), [results.hits, compact]);
+  const available =
+    playing &&
+    results.targets.some(
+      (m) => m.source === playing.source && (!m.id || m.id === playing.item.libraryID),
+    );
+  useEffect(() => {
+    if (playing && !available) setPlaying(undefined);
+  }, [playing, available]);
   const choice =
-    playing ??
+    (available ? playing : undefined) ??
     (initial && !results.stale
       ? results.hits.find(
           (h) => JSON.stringify([h.source, h.item.id]) === initial && h.mode !== "browse",
@@ -378,10 +387,7 @@ function Collection({
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
-            <SharedResults
-              key={JSON.stringify([query, active, members.map(memberKey)])}
-              results={results}
-            />
+            <SharedResults key={JSON.stringify([query, active])} results={results} />
           </>
         )}
       </PageContainer>

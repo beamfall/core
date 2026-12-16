@@ -34,6 +34,7 @@ export function memberKey(m: Member) {
 export function memberPath(m: Member) {
   return "/shared/" + encodeURIComponent(m.source) + "/" + encodeURIComponent(m.id);
 }
+class PeerRefused extends Error {}
 export async function readPeer(
   source: string,
   library: string,
@@ -45,6 +46,7 @@ export async function readPeer(
     peer(source).prefix + "/catalog?" + new URLSearchParams({ library, q, offset: String(offset) }),
     { signal, cache: "no-store" },
   );
+  if (r.status === 401 || r.status === 403) throw new PeerRefused("Library unavailable");
   if (!r.ok) throw Error("Library unavailable");
   return r.json();
 }
@@ -105,17 +107,41 @@ function DirectoryProvider({ profile, children }: { profile: string; children: R
       if (!document.hidden) refresh();
     }, 90000);
     window.addEventListener("online", refresh);
-    Promise.allSettled(
+    void Promise.all(
       peers.map(async ({ name }) => {
-        const data = await readPeer(name, "__directory__", "", 0, ac.signal);
-        return Object.values(data.libraries).map((m) => ({ ...m, source: name }));
+        let entries: Member[] = [];
+        let failed = false;
+        try {
+          const data = await readPeer(name, "__directory__", "", 0, ac.signal);
+          entries = Object.values(data.libraries).map((m) => ({ ...m, source: name }));
+        } catch (error) {
+          failed = true;
+          // A transport failure tells us nothing about membership. Playback
+          // authorization is checked independently by the player.
+          if (!(error instanceof PeerRefused)) {
+            if (!ac.signal.aborted)
+              setOffline((old) => (old.includes(name) ? old : [...old, name]));
+            return;
+          }
+        }
+        if (ac.signal.aborted) return;
+        // Keep the configured order and retain other peers during refresh.
+        setRemote((old) => {
+          const next = peers.flatMap((p) =>
+            p.name === name ? entries : old.filter((m) => m.source === p.name),
+          );
+          return JSON.stringify(old) === JSON.stringify(next) ? old : next;
+        });
+        setOffline((old) =>
+          failed === old.includes(name)
+            ? old
+            : failed
+              ? [...old, name]
+              : old.filter((n) => n !== name),
+        );
       }),
-    ).then((result) => {
-      if (ac.signal.aborted) return;
-      const next = result.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-      setRemote((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
-      setOffline(result.flatMap((r, i) => (r.status === "rejected" ? [peers[i].name] : [])));
-      setLoading(false);
+    ).then(() => {
+      if (!ac.signal.aborted) setLoading(false);
     });
     return () => {
       ac.abort();
