@@ -136,9 +136,10 @@ describe("WaveformBars playhead bulge and glow", () => {
     vi.unstubAllGlobals();
   });
 
-  it("computes smooth Gaussian enlargement near the playhead", () => {
+  it("enlarges only the played side of the playhead", () => {
     const atHead = bulgeBar(0.4, 80, 80);
-    const nearby = bulgeBar(0.4, 83, 80);
+    const nearby = bulgeBar(0.4, 77, 80);
+    expect(bulgeBar(0.4, 81, 80)).toEqual({ height: 0.4, width: 0.6 });
     const distant = bulgeBar(0.4, 120, 80);
     expect(atHead.height).toBeCloseTo(0.4 * 1.36 + 0.04, 5);
     expect(atHead.width).toBeCloseTo(0.74, 5);
@@ -161,7 +162,7 @@ describe("WaveformBars playhead bulge and glow", () => {
 
     const barHeights = heights();
     expect(barHeights[79]).toBeGreaterThan(barHeights[0]);
-    expect(barHeights[80]).toBeGreaterThan(barHeights[159]);
+    expect(barHeights[80]).toBe(barHeights[159]);
     expect(barHeights[0]).toBe(0.4);
     expect(barHeights[159]).toBe(0.4);
 
@@ -170,6 +171,7 @@ describe("WaveformBars playhead bulge and glow", () => {
     expect(root.style.getPropertyValue("--bf-wave-pos")).toBe("25.000%");
     const updatedHeights = heights();
     expect(updatedHeights[39]).toBeGreaterThan(updatedHeights[79]);
+    expect(updatedHeights[40]).toBe(0.4);
     expect(glow?.querySelector("path")?.getAttribute("d")).toBe(
       root.querySelector(".bf-waveform-layer.is-played path")?.getAttribute("d"),
     );
