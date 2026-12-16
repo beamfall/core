@@ -109,8 +109,11 @@ func (c *CatalogConsumer) verifyCatalog(raw []byte) (catalogindex.Index, error) 
 }
 
 func (c *CatalogConsumer) checkIndex(ctx context.Context) (catalogindex.Index, bool, error) {
-	floor, cached, cacheErr := c.loadCache()
 	candidateRaw, err := c.fetch(ctx)
+	lock := registryCacheLock(c.cachePath)
+	lock.Lock()
+	defer lock.Unlock()
+	floor, cached, cacheErr := c.loadCache()
 	if err != nil {
 		return cached, cached.Sequence != 0, errors.Join(cacheErr, err)
 	}

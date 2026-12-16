@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/signatureagility"
 )
@@ -205,4 +207,103 @@ func TestPairedRegistryMigrationKeepsRollbackFloor(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+
+	t.Run("implicit 404 with legacy cache", func(t *testing.T) {
+		m := NewAddonManager(t.TempDir(), nil, roots)
+		cfg := DefaultRegistryConfig(roots)
+		cfg.Registries[0].RevocationsURL = ""
+		if _, err := m.SaveConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		path := m.cachePath(cfg.Registries[0].ID, "revocations")
+		c, err := NewRevocationConsumer(CatalogURL, path, legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.client = catalogClient(t, signedRevocationJSON(t, priv, "test", 8, []string{"revoked"}), nil)
+		if got, err := c.Check(t.Context()); err != nil || got.List.Version != 8 {
+			t.Fatalf("seed: %v %v", got, err)
+		}
+		catalog := wrap("catalog", signedCatalog(t, priv, 8, "music"))
+		fetched, downloaded := false, false
+		m.SetHTTPClient(&http.Client{Transport: catalogRoundTripper(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.String() {
+			case CatalogURL:
+				return catalogResponse(catalog), nil
+			case RevocationsURL:
+				fetched = true
+			default:
+				downloaded = true
+			}
+			resp := catalogResponse(nil)
+			resp.StatusCode = http.StatusNotFound
+			return resp, nil
+		})})
+		_, err = m.InstallFromCatalog(t.Context(), cfg.Registries[0].ID, "music", "")
+		if !fetched || !errors.Is(err, ErrRevocationCorrupt) || !errors.Is(err, ErrRevocationUnavailable) {
+			t.Fatalf("404 with legacy cache: %v, fetched=%t", err, fetched)
+		}
+		if downloaded {
+			t.Fatal("download attempted without current revocations")
+		}
+	})
+	for _, kind := range []string{"catalog", "revocations"} {
+		t.Run(kind+" reversed responses", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), kind)
+			raw := signedRevocationJSON(t, priv, "test", 8, nil)
+			newer := signedRevocationJSON(t, priv, "test", 9, []string{"revoked"})
+			rollback := ErrRevocationRollback
+			if kind == "catalog" {
+				raw = signedCatalog(t, priv, 8, "music")
+				newer = signedCatalog(t, priv, 9, "filmtv")
+				rollback = ErrCatalogRollback
+			}
+			check := func(r PluginTrustRoots, client *http.Client) error {
+				if kind == "catalog" {
+					c := NewCatalogConsumer(path, r)
+					c.client = client
+					_, err := c.CheckAll(t.Context())
+					return err
+				}
+				c, err := NewRevocationConsumer(CatalogURL, path, r)
+				if err != nil {
+					return err
+				}
+				c.client = client
+				_, err = c.Check(t.Context())
+				return err
+			}
+			if err := check(legacy, catalogClient(t, raw, nil)); err != nil {
+				t.Fatal(err)
+			}
+			slow, fast := wrap(kind, raw), wrap(kind, newer)
+			started, release := make(chan struct{}), make(chan struct{})
+			delayed := &http.Client{Transport: catalogRoundTripper(func(*http.Request) (*http.Response, error) {
+				close(started)
+				select {
+				case <-release:
+					return catalogResponse(slow), nil
+				case <-time.After(10 * time.Second):
+					return nil, errors.New("timed out waiting for newer refresh")
+				}
+			})}
+			result := make(chan error, 1)
+			go func() { result <- check(roots, delayed) }()
+			select {
+			case <-started:
+			case err := <-result:
+				t.Fatalf("fetch not reached: %v", err)
+			}
+			fastErr := check(roots, catalogClient(t, fast, nil))
+			close(release)
+			slowErr := <-result
+			if fastErr != nil || !errors.Is(slowErr, rollback) {
+				t.Fatalf("newer: %v, delayed: %v", fastErr, slowErr)
+			}
+			b, err := os.ReadFile(path) // #nosec G304 -- fixed filename under t.TempDir().
+			if err != nil || !bytes.Equal(b, fast) {
+				t.Fatalf("newer cache replaced: %v", err)
+			}
+		})
+	}
 }

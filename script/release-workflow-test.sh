@@ -138,6 +138,22 @@ PROBE
 }
 proves build_hides_signing_keys "$ROOT/script/release.sh" '/^export -n BEAMFALL_RELEASE_SIGNING_KEY/d' \
   "only release attest may inherit the signing keys"
+isolated_signer() {
+  awk '
+    /^  [a-z-]+:$/ { job = $1 }
+    /^      - / { signing = /name: Sign release manifest/ }
+    /script\/release.sh --prepare-for-attestation/ { prepared = (job == "build:") }
+    /needs: build$/ && job == "attest:" { separate = 1 }
+    /secrets.BEAMFALL_RELEASE_/ {
+      if (!signing || job != "attest:") exit 1
+      keys++
+    }
+    /exec \/tmp\/beamfall release attest/ && signing { signed = 1 }
+    END { if (!prepared || !separate || keys != 2 || !signed) exit 1 }
+  ' "$1"
+}
+proves isolated_signer "$RELEASE" 's/^    needs: build$/    needs: other/' \
+  "the signer must run on a separate runner after the unsigned build"
 assert "$RELEASE" "the release must still fail closed without a signing key" \
   -F 'BEAMFALL_RELEASE_SIGNING_KEY secret is not set'
 assert "$RELEASE" "the tampered-artifact rejection must still run" \

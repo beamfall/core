@@ -23,6 +23,7 @@ const (
 var (
 	ErrRevocationUnavailable = errors.New("plugin revocation list unavailable")
 	ErrRevocationCorrupt     = errors.New("plugin revocation list integrity failure")
+	errRevocationNotFound    = fmt.Errorf("%w: HTTP status 404", ErrRevocationUnavailable)
 	ErrRevocationRollback    = errors.New("plugin revocation list version rollback")
 )
 
@@ -152,9 +153,15 @@ func (c *RevocationConsumer) URL() string {
 // advance, and falls back to the verified cache (marked Stale) on offline,
 // corrupt, or rollback responses.
 func (c *RevocationConsumer) Check(ctx context.Context) (RevocationStatus, error) {
-	floor, cached, cacheErr := c.loadCache()
 	candidateRaw, err := c.fetch(ctx)
+	lock := registryCacheLock(c.cachePath)
+	lock.Lock()
+	defer lock.Unlock()
+	floor, cached, cacheErr := c.loadCache()
 	if err != nil {
+		if cacheErr == nil && cached.Version == 0 {
+			return RevocationStatus{}, err
+		}
 		return RevocationStatus{List: cached, Stale: cached.Version != 0}, errors.Join(cacheErr, err)
 	}
 	candidate, err := ParseAndVerifyRevocationList(candidateRaw, c.roots)
@@ -218,6 +225,9 @@ func (c *RevocationConsumer) fetch(ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %v", ErrRevocationUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errRevocationNotFound
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: HTTP status %d", ErrRevocationUnavailable, resp.StatusCode)
 	}

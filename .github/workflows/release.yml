@@ -37,10 +37,12 @@ permissions:
   actions: read # fetch the exact green release-gate evidence for this commit
 
 jobs:
-  attest:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      release_pin: ${{ steps.sign.outputs.release_pin }}
       first_party_builds_catalog: ${{ steps.first_party_builds.outputs.catalog }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
@@ -109,35 +111,67 @@ jobs:
           catalog="$(go run ./cmd/beamfall release build-catalog --manifest /tmp/first-party-builds.json)"
           echo "catalog=${catalog}" >>"${GITHUB_OUTPUT}"
 
-      - name: build + sign + SBOM + provenance
-        id: sign
+      - name: Prepare archives without signing credentials
         env:
           FIRST_PARTY_BUILDS: /tmp/first-party-builds.json
-          BEAMFALL_RELEASE_SIGNING_KEY: ${{ secrets.BEAMFALL_RELEASE_SIGNING_KEY }}
-          BEAMFALL_RELEASE_MLDSA65_SEED: ${{ secrets.BEAMFALL_RELEASE_MLDSA65_SEED }}
           BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY: ${{ vars.BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY }}
           VERSION: ${{ github.ref_name }}
           CHANNEL: stable
-          INVOCATION_ID: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           RELEASE_GATE_EVIDENCE_ARCHIVE: /tmp/release-gate-evidence.tar.gz
+        run: script/release.sh --prepare-for-attestation
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-archives
+          path: script/dist/
+          if-no-files-found: error
+
+  # Never run the web dependency tree on the runner holding the signing keys.
+  attest:
+    needs: build
+    runs-on: ubuntu-latest
+    outputs:
+      release_pin: ${{ steps.prepare.outputs.release_pin }}
+      first_party_builds_catalog: ${{ needs.build.outputs.first_party_builds_catalog }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build attestation tool from the tagged source
+        id: prepare
+        env:
+          PIN: ${{ vars.BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY }}
         run: |
-          if [ -z "${BEAMFALL_RELEASE_SIGNING_KEY}" ]; then
-            echo "BEAMFALL_RELEASE_SIGNING_KEY secret is not set — cannot sign the release" >&2
-            exit 1
-          fi
-          : "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:?Set the authenticated ML-DSA-65 public key}"
-          : "${BEAMFALL_RELEASE_MLDSA65_SEED:?Provision the independent ML-DSA-65 signing seed}"
-          script/release.sh
-          unset BEAMFALL_RELEASE_SIGNING_KEY BEAMFALL_RELEASE_MLDSA65_SEED
-          echo "release_pin=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY}" >>"${GITHUB_OUTPUT}"
+          [[ "$PIN" =~ ^[A-Za-z0-9+/]+=$ && ${#PIN} -eq 2604 ]] || exit 1
+          go build -ldflags="-X github.com/beamfall/core/internal/release.pinnedMLDSA65B64=$PIN" -o /tmp/beamfall ./cmd/beamfall
+          echo "release_pin=$PIN" >>"$GITHUB_OUTPUT"
+          echo "timestamp=$(date -u -d "@$(git log -1 --format=%ct)" +%FT%TZ)" >>"$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-archives
+          path: script/dist
+      - name: Recheck the exact inputs on the signing runner
+        run: |
+          script/release-gate-evidence.sh verify-archive script/dist/release-gate-evidence.tar.gz --expect-commit "$GITHUB_SHA"
           script/source-artifact-check.sh script/dist
+          script/release-sums-check.sh script/dist
+      - name: Sign release manifest and generate SBOM and provenance
+        env:
+          BEAMFALL_RELEASE_SIGNING_KEY: ${{ secrets.BEAMFALL_RELEASE_SIGNING_KEY }}
+          BEAMFALL_RELEASE_MLDSA65_SEED: ${{ secrets.BEAMFALL_RELEASE_MLDSA65_SEED }}
+          TIMESTAMP: ${{ steps.prepare.outputs.timestamp }}
+          INVOCATION_ID: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          : "${BEAMFALL_RELEASE_SIGNING_KEY:?BEAMFALL_RELEASE_SIGNING_KEY secret is not set}"
+          : "${BEAMFALL_RELEASE_MLDSA65_SEED:?Provision the independent ML-DSA-65 signing seed}"
+          exec /tmp/beamfall release attest --dist script/dist --version "$GITHUB_REF_NAME" --channel stable \
+            --commit "$GITHUB_SHA" --timestamp "$TIMESTAMP" --invocation-id "$INVOCATION_ID"
 
       - name: verify the signed dist rejects tampering (fail-closed gate)
-        env:
-          BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY: ${{ steps.sign.outputs.release_pin }}
         run: |
-          : "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:?Missing release pin}"
-          go build -ldflags="-X github.com/beamfall/core/internal/release.pinnedMLDSA65B64=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY}" -o /tmp/beamfall ./cmd/beamfall
           # A clean dist must verify…
           /tmp/beamfall release verify --dist script/dist
           # …and a tampered copy must be rejected without mutating publication bytes.

@@ -5,9 +5,18 @@ set -euo pipefail
 export -n BEAMFALL_RELEASE_SIGNING_KEY BEAMFALL_RELEASE_MLDSA65_SEED
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+prepare=false
+if [[ ${1:-} == --prepare-for-attestation ]]; then
+  prepare=true
+  : "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:?Missing release pin}"
+  if [[ -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} || -n ${BEAMFALL_RELEASE_MLDSA65_SEED:-} ]]; then
+    echo "Prepare release archives without signing credentials" >&2
+    exit 2
+  fi
+fi
 pq_ldflag=""
 if [[ -n "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:-}" || -n "${BEAMFALL_RELEASE_MLDSA65_SEED:-}" ]]; then
-  if [[ ! "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:-}" =~ ^[A-Za-z0-9+/]+=$ || ${#BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY} -ne 2604 || -z "${BEAMFALL_RELEASE_MLDSA65_SEED:-}" ]]; then
+  if [[ ! "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:-}" =~ ^[A-Za-z0-9+/]+=$ || ${#BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY} -ne 2604 || ( $prepare == false && -z "${BEAMFALL_RELEASE_MLDSA65_SEED:-}" ) ]]; then
     echo "Release requires both a base64 ML-DSA-65 public key and signing seed" >&2
     exit 1
   fi
@@ -54,7 +63,7 @@ esac
 # signed release cannot.
 if [ -n "${FIRST_PARTY_BUILDS:-}" ]; then
   [ -f "${FIRST_PARTY_BUILDS}" ] || { echo "first-party build manifest not found: ${FIRST_PARTY_BUILDS}" >&2; exit 2; }
-elif [ "${BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS:-}" = 1 ] && [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
+elif [[ ${BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS:-} == 1 && ( $prepare == true || -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} ) ]]; then
   echo "FIRST_PARTY_BUILDS is required: a signed release cannot opt out with BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS=1" >&2
   exit 2
 elif [ "${BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS:-}" = 1 ]; then
@@ -64,7 +73,7 @@ else
   exit 2
 fi
 
-if [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
+if [[ $prepare == true || -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} ]]; then
   [ -n "${INVOCATION_ID}" ] || { echo "signed releases require INVOCATION_ID" >&2; exit 2; }
   [ -n "${RELEASE_GATE_EVIDENCE_ARCHIVE:-}" ] || { echo "signed releases require RELEASE_GATE_EVIDENCE_ARCHIVE" >&2; exit 2; }
   [ -f "${RELEASE_GATE_EVIDENCE_ARCHIVE}" ] || { echo "release evidence archive not found: ${RELEASE_GATE_EVIDENCE_ARCHIVE}" >&2; exit 2; }
@@ -171,6 +180,10 @@ fi
 )
 
 echo "release archives written to ${DIST}"
+
+if [[ $prepare == true ]]; then
+  exit 0
+fi
 
 # Supply-chain attestation (PANEL-11, ADR-0013 §A): sign the release manifest and
 # emit an SBOM + SLSA provenance alongside the archives. Fail-closed — without a
