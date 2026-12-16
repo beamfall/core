@@ -177,7 +177,7 @@ for target in "${targets[@]}"; do
   rm -rf "${work}"
 done
 
-"${ROOT}/script/source-artifact-check.sh" "${DIST}"
+python3 "${ROOT}/script/source-artifact.py" check "${DIST}" --expect-release "${COMMIT}" "${VERSION}" "${CHANNEL}" "${BUILD_DATE}"
 
 go run ./tools/wire-contract --version "${VERSION}" >"${DIST}/wire-contract.json"
 if [ -n "${RELEASE_GATE_EVIDENCE_ARCHIVE:-}" ]; then

@@ -63,6 +63,15 @@ def test_write_and_check_roundtrip():
         assert doc["sourceSnapshot"]["goMod"]["contents"]
         assert "goWork" not in doc["sourceSnapshot"]
         assert doc["sourceSnapshot"]["requirements"]
+        # Keep both records identical and the tag correct to isolate version.
+        doc["version"] = "v2"
+        out.write_text(json.dumps(doc), encoding="utf-8")
+        shutil.copy(out, sidecar)
+        with tarfile.open(dist / f"{work.name}.tar.gz", "w:gz") as tar:
+            tar.add(work, arcname=work.name)
+        run("check", str(dist))
+        proc = subprocess.run([str(SCRIPT), *check, *identity], text=True, stderr=subprocess.PIPE)
+        assert proc.returncode != 0 and "release version mismatch" in proc.stderr
 
 
 def test_check_rejects_missing_offer():
