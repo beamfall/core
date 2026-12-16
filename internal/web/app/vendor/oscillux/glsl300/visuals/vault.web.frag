@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -1215,15 +1226,15 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     S.seedOld = mod(k2 - 1.0, 97.0);
     vec3 warm = vtVivid(vtPal(P, mix(0.62, 0.68, chorus)));
     vec3 cool = vtVivid(vtComp(warm) + 0.02);
-    // every pattern keeps the same two colours, so a new pattern changes the
-    // shapes of the light, never the colour of whole walls at once
-    S.cA = warm;
-    S.cB = cool;
-    S.cOA = warm;
-    S.cOB = cool;
-    // steady projectors and a faint outline, lifted a little by the level
-    S.proj = 0.85 + 0.03 * u.level;
-    S.outline = 0.2 + 0.03 * u.level;
+    // every beat trades hue toward the complement at fixed luminance
+    float cBeat = osCalmBeat(u);
+    S.cA = mix(warm, atLuma(cool, max(luma(warm), 1e-4)), 0.55 * cBeat);
+    S.cB = mix(cool, atLuma(warm, max(luma(cool), 1e-4)), 0.55 * cBeat);
+    S.cOA = S.cA;
+    S.cOB = S.cB;
+    // steady projectors with a subtle breath and bright neon edge outlines on the beat
+    S.proj = 0.85 + 0.03 * u.level + 0.04 * cBeat;
+    S.outline = 0.2 + 0.03 * u.level + 0.55 * cBeat;
 
     // camera: slow sway, level horizon; audio never moves it
     float tw = mod(u.time, 600.0);

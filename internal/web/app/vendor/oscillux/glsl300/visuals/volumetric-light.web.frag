@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -1158,18 +1169,20 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     lt.paneA = palVisual(0.04 + 0.08 * rush, u) * boost;
     lt.paneB = palVisual(0.62 - 0.1 * rush, u) * boost;
     lt.paneC = palVisual(0.86 - 0.06 * rush, u) * boost;
-    lt.cool = palVisual(0.84 + 0.05 * sin(tw * 0.03) - 0.08 * rush, u) * 1.1;
+    float cBeat = osCalmBeat(u);
+    vec3 cool0 = palVisual(0.84 + 0.05 * sin(tw * 0.03) - 0.08 * rush, u) * 1.1;
+    lt.cool = mix(cool0, atLuma(lt.paneA, max(luma(cool0), 1e-4)), 0.35 * cBeat);
     float lev = saturate(u.level);
-    lt.eA = 0.6 * lev + 0.4 * vec4(bandAt(u, 0.04), bandAt(u, 0.30), bandAt(u, 0.12), bandAt(u, 0.46));
-    lt.eB = 0.6 * lev + 0.4 * vec4(bandAt(u, 0.21), bandAt(u, 0.55), bandAt(u, 0.08), bandAt(u, 0.38));
+    lt.eA = 0.6 * lev + 0.4 * vec4(bandAt(u, 0.04), bandAt(u, 0.30), bandAt(u, 0.12), bandAt(u, 0.46)) + 0.22 * cBeat;
+    lt.eB = 0.6 * lev + 0.4 * vec4(bandAt(u, 0.21), bandAt(u, 0.55), bandAt(u, 0.08), bandAt(u, 0.38)) + 0.22 * cBeat;
     // sunlight direction (travel), swinging slowly over minutes
     lt.L = normalize(vec3(0.7, -0.6 + 0.05 * sin(tw * 0.011), -0.15 + 0.2 * sin(tw * 0.013)));
     lt.L2 = normalize(vec3(-0.55, -0.78, 0.22 + 0.12 * sin(tw * 0.017 + 1.0)));
     lt.cols = floor(mix(2.0, 4.0, u.param1) + 0.5);
     lt.tw = tw;
     lt.wave = ro.z - 6.0 + saturate(u.beatPhase) * 40.0;
-    lt.bass = 0.15 + 0.15 * lev;
-    lt.flare = 0.12 * lev + 0.05 * bandAt(u, 0.7);
+    lt.bass = 0.15 + 0.15 * lev + 0.50 * u.bassImpact;
+    lt.flare = 0.12 * lev + 0.12 * bandAt(u, 0.7) + 0.38 * cBeat;
     lt.pen = 0.012;
     lt.avgT = (lt.sun * 0.49 + (lt.paneA * 0.4 + lt.paneB * 0.35 + lt.paneC * 0.25) * 0.75) * 1.03;
     vec3 L = lt.L;

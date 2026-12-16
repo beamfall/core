@@ -189,6 +189,52 @@ bool limiterRecent(uint s, int unit, float deltaMs) {
     return s > 0u && deltaMs <= COVERAGE_MS && (unit - (int(s) - 1) + 15) % 15 <= 5;
 }
 
+// The direction each channel last changed in (limiter-model.mjs, latestDirections), at most one
+// per channel: a channel firing now in bits 0..3 as limiterFires, else its newest recent stamp in w
+// in bits 4..7 (two of the same unit cancel). The two classes are netted apart (CORE-3327).
+uint limiterLatest(uint now, uint w, int unit, float deltaMs) {
+    uint outBits = 0u;
+    for (int c = 0; c < 4; c += 2) {
+        uint n = (now >> uint(c)) & 3u;
+        if (n != 0u) {
+            outBits |= n << uint(c);
+            continue;
+        }
+        uint su = (w >> uint(4 * c)) & 15u;
+        uint sd = (w >> uint(4 * c + 4)) & 15u;
+        bool ru = limiterRecent(su, unit, deltaMs);
+        bool rd = limiterRecent(sd, unit, deltaMs);
+        if (ru && rd) {
+            int au = (unit - (int(su) - 1) + 15) % 15;
+            int ad = (unit - (int(sd) - 1) + 15) % 15;
+            outBits |= (au < ad ? 1u : au > ad ? 2u : 0u) << uint(c + 4);
+        } else {
+            outBits |= (ru ? 1u : rd ? 2u : 0u) << uint(c + 4);
+        }
+    }
+    return outBits;
+}
+
+// Whether stamp s is at most REVERSAL_UNITS (4) old at unit: within the coverage interval
+// (limiter-model.mjs, reverses).
+bool limiterNear(uint s, int unit, float deltaMs) {
+    return s > 0u && deltaMs <= COVERAGE_MS && (unit - (int(s) - 1) + 15) % 15 <= 4;
+}
+
+// Whether a pixel reversed a channel within the coverage interval (limiter-model.mjs, reverses): it
+// fires one direction now and has a near stamp in w of the other, or has near stamps of both.
+// Moving detail passes a pixel and moves on; a pixel that changes back is flashing itself
+// (CORE-3327 r3).
+bool limiterReverses(uint now, uint w, int unit, float deltaMs) {
+    for (int c = 0; c < 4; c += 2) {
+        uint n = (now >> uint(c)) & 3u;
+        bool ru = limiterNear((w >> uint(4 * c)) & 15u, unit, deltaMs);
+        bool rd = limiterNear((w >> uint(4 * c + 4)) & 15u, unit, deltaMs);
+        if (n == 1u ? rd : n == 2u ? ru : n == 0u && ru && rd) return true;
+    }
+    return false;
+}
+
 // The audit counter's step on a tracker (extreme, distance, rising) for value v: returns
 // (extreme', distance', rising', change), change 1 rising, -1 falling, 0 none. A change of at least
 // stepSize whose darker side is below dark is a transition: against the direction from the extreme
@@ -213,6 +259,13 @@ ivec4 limiterTrackStep(int ext, int dist, int up, int v, int stepSize, int dark)
     // step: it becomes a transition when the trough goes on below dark (Codex round 18).
     if (ext >= dark) return ivec4(ext, stepSize - 1, 0, 0);
     return ivec4(ext, 0, 0, -1);
+}
+
+// The size of the change limiterTrackStep fires on, when it fires (limiter-model.mjs, trackSize):
+// from the extreme for a reversal, else from the reference to the new extreme (CORE-3327).
+int limiterTrackSize(int ext, int dist, int up, int v, int stepSize, int dark) {
+    if (up != 0) return ext - v >= stepSize && v < dark ? ext - v : max(ext, v) - min(ext - dist, v);
+    return v - ext >= stepSize && ext < dark ? v - ext : max(ext + dist, v) - min(ext, v);
 }
 
 // The luma tracker's step on tracker t for luma code v.
@@ -476,6 +529,21 @@ uint limiterFires(uvec4 t, ivec3 c, ivec3 h) {
     return (fl > 0 ? 1u : 0u) | (fl < 0 ? 2u : 0u) | (fr > 0 ? 4u : 0u) | (fr < 0 ? 8u : 0u);
 }
 
+// The sizes of the changes a texel written at 32 bits fires on now (limiter-model.mjs, texelSizes):
+// the luma tracker's, and the red tracker's, or -1 when the red direction is the chromaticity
+// step's or the saturation memory's. Only a channel that fires has a size (CORE-3327).
+ivec2 limiterSizes(uvec4 t, ivec3 c, ivec3 h) {
+    int ls = limiterTrackSize(int(t.x & LUMA_MASK), int(t.y & 4095u), (t.y & LUMA_UP) != 0u ? 1 : 0, limiterLuma(c), LUMA_STEP, LUMA_DARK);
+    int re = int(t.z & 255u);
+    int rd = int((t.z >> 8u) & 15u);
+    int ru = (t.z & RED_UP) != 0u ? 1 : 0;
+    int rv = limiterRed(c);
+    uvec4 hv;
+    uint kb;
+    bool sized = limiterUvStep(t, c, h, hv, kb) == 0 && limiterTrackStep(re, rd, ru, rv, RED_STEP, NO_DARK).w != 0;
+    return ivec2(ls, sized ? limiterTrackSize(re, rd, ru, rv, RED_STEP, NO_DARK) : -1);
+}
+
 // Whether tracker t fires on display values c after the previous output h in no direction outside
 // `allowed`.
 bool limiterSafe(uvec4 t, uint allowed, ivec3 c, ivec3 h) {
@@ -600,34 +668,204 @@ ivec3 limiterBytes(vec3 c) {
 // Pass 1, rows: one fragment per sub-block column and frame row (64 x frame height). Over the
 // row's pixels inside the sub-block column [floor(i W / 64), floor((i + 1) W / 64)), counts the
 // pixels whose tracker this frame would fire in any direction or that fired in any direction within
-// the coverage interval, and ORs the directions firing now, so the reduce pass can finish the
-// sub-block over few texels, and the directions with a recent stamp in bits 4..7: a channel that
-// changed recently is part of the area, so it is charged with the frame (Codex round 14). One
-// count across channels and directions: pixels rising, falling, changing luminance and changing
-// red at once flash together, and per-channel counts let two adjacent patches each stay under the
-// limit while their union is over it (Codex rounds 12, 13).
+// the coverage interval (the union), and ORs the directions firing now, so the reduce pass can
+// finish the sub-block over few texels, and the directions with a recent stamp in bits 4..7: a
+// channel that changed recently is part of the area, so it is charged with the frame (Codex round
+// 14). Of the union it also counts, per channel, the pixels whose latest change rose and fell,
+// firing now and recently apart (limiterLatest), so the reduce pass can net them: moving detail
+// rises and falls in the same area at once and does not change its area luminance (CORE-3327).
+// Rows inside a regular pattern are not netted: a pattern finer than a sub-block that reverses in
+// place nets to nothing, and one moving a period a frame looks the same, so when the row's window,
+// REGULAR_REACH sub-blocks either side across and down through its centre column, is regular
+// (limiter-model.mjs, regularScan and regularPattern) its union is counted pixel by pixel, the
+// floor. So is a row one boundary straddles, two larger areas changing apart across it, whose
+// coarse pattern escapes that window (limiter-model.mjs, edgeOnly; CORE-3327 r4): in a channel every
+// pixel fires, the direction changes once, and each end's direction continues past the row. So is
+// every pixel firing both directions of a channel now (an invalid texel), every pixel
+// that reversed a channel within the coverage interval (limiterReverses: moving detail passes a
+// pixel, a pixel that changes back is flashing itself) and every pixel whose red fires now in a
+// direction no tracker sizes (CORE-3327 r3). Of the netted pixels firing now it also sums the
+// signed sizes of their changes (limiterSizes), so the reduce pass can tell counts that net from
+// light that does not.
 // Inputs uFrame (RGBA8), uTrack (RGBA32UI, the tracker state after the previous frame), uHist (the
 // previous output, RGBA8: the chromaticity step fires only on a changed colour); output
-// oR (RGBA32UI) = (count, directions firing now | recent directions << 4, 0, 0).
+// oR (RGBA32UI) = (union | luma size sum << 8, directions firing now | recent directions << 4 |
+// floor << 8 | red size sum << 16, luma counts, red counts), each count byte k of z and w the
+// netted pixels with bit k of limiterLatest for that channel: now rose, now fell, recently rose,
+// recently fell. A row of a sub-block column holds at most 8192 / 64 = 128 pixels, so a byte does
+// not carry, and the size sums, two's complement, fit 24 bits (128 x 32767) and 16 bits
+// (128 x 255).
+
+const int REGULAR_SPACINGS = 3;
+const int REGULAR_REACH = 2;
+
+// Whether a pixel's change cannot be netted (limiter-model.mjs, ambiguous): it fires both directions
+// of a channel now, reversed a channel (bit 9) or has an unsized red change (bit 10).
+bool rowsAmbiguous(uint last) {
+    return (last & 3u) == 3u || (last & 12u) == 12u || (last & 1536u) != 0u;
+}
+
+// Pixel q's latest directions (limiterLatest), bit 8 set for a union pixel, bit 9 when it reversed a
+// channel (limiterReverses) and bit 10 when its red fires now in a direction no tracker sizes, 0
+// outside the union; ORs its directions firing now and recent directions << 4 into bits. With
+// sized, d is the signed luma and red sizes (limiterSizes) of a pixel firing now that can be
+// netted, else 0.
+uint rowsLast(ivec2 q, int unit, float deltaMs, bool sized, inout uint bits, out ivec2 d) {
+    uvec4 t = LIM_U(uTrack, q);
+    ivec3 c = limiterBytes(LIM_F(uFrame, q).rgb);
+    ivec3 h = limiterBytes(LIM_F(uHist, q).rgb);
+    uint now = limiterFires(t, c, h);
+    uint recent = 0u;
+    for (int k = 0; k < 4; k++) recent |= limiterRecent((t.w >> uint(4 * k)) & 15u, unit, deltaMs) ? 1u << uint(k) : 0u;
+    bits |= now | recent << 4u;
+    d = ivec2(0);
+    if (now == 0u && recent == 0u) return 0u;
+    uint last = 256u | limiterLatest(now, t.w, unit, deltaMs) | (limiterReverses(now, t.w, unit, deltaMs) ? 512u : 0u);
+    if (sized && now != 0u && !rowsAmbiguous(last)) {
+        ivec2 s = limiterSizes(t, c, h);
+        if ((now & 3u) != 0u) d.x = (now & 1u) != 0u ? s.x : -s.x;
+        if ((now & 12u) != 0u) {
+            if (s.y < 0) last |= 1024u;
+            else d.y = (now & 4u) != 0u ? s.y : -s.y;
+        }
+    }
+    return last;
+}
+
+// One channel of regularScan: the run it is in, the previous run's direction, the last start of
+// each direction's run (-1 none or cut by the window), the spacings' range and number.
+struct ScanChannel {
+    uint cur;
+    uint prev;
+    int up;
+    int down;
+    int lo;
+    int hi;
+    int n;
+    bool bad;
+    bool solid;
+};
+
+ScanChannel scanStart() {
+    return ScanChannel(0u, 0u, -1, -1, 1 << 30, -1, 0, false, true);
+}
+
+void scanStep(inout ScanChannel s, uint last, uint c, int i, int a) {
+    uint v = (last >> c) & 3u;
+    if (v == 0u) v = (last >> (c + 4u)) & 3u;
+    if (v == 3u) v = 0u;
+    if (v == 0u || (i > a && v != s.cur)) s.solid = false;
+    if (v != 0u && v != s.cur && !s.bad) {
+        if (s.prev == v) s.bad = true;
+        s.prev = v;
+        int prior = v == 1u ? s.up : s.down;
+        if (prior >= 0) {
+            int d = i - prior;
+            s.lo = min(s.lo, d);
+            s.hi = max(s.hi, d);
+            if (s.hi - s.lo > 1) s.bad = true;
+            s.n += 1;
+        }
+        int start = i > a ? i : -1;
+        if (v == 1u) s.up = start; else s.down = start;
+    }
+    s.cur = v;
+}
+
+uint scanResult(ScanChannel s, uint k) {
+    return (!s.bad && s.n >= REGULAR_SPACINGS ? 1u << k : 0u) | (s.solid ? 4u << k : 0u);
+}
+
+// A channel's direction in a pixel's latest directions as regularScan reads it (limiter-model.mjs,
+// edgeDir): now, else recent, 0 for none or both.
+uint edgeDir(uint last, uint c) {
+    uint v = (last >> c) & 3u;
+    if (v == 0u) v = (last >> (c + 4u)) & 3u;
+    return v == 3u ? 0u : v;
+}
+
+// One pixel of the edge floor for one channel (limiter-model.mjs, edgeOnly; CORE-3327 r4): the row's
+// first direction, its latest, and the changes between directions, 2 once a pixel has none.
+void edgeStep(inout uint first, inout uint prev, inout int turns, uint v) {
+    if (v == 0u) turns = 2;
+    else if (prev == 0u) first = v;
+    else if (v != prev) turns = min(turns + 1, 2);
+    prev = v;
+}
+
+// regularScan over positions a..b-1 of row `at` (across) or column `at` (down).
+uint rowsScan(bool down, int at, int a, int b, int unit, float deltaMs) {
+    ScanChannel l = scanStart();
+    ScanChannel r = scanStart();
+    uint unused = 0u;
+    ivec2 none;
+    for (int i = a; i < b; i++) {
+        uint last = rowsLast(down ? ivec2(at, i) : ivec2(i, at), unit, deltaMs, false, unused, none);
+        scanStep(l, last, 0u, i, a);
+        scanStep(r, last, 2u, i, a);
+        if (l.bad && r.bad && !l.solid && !r.solid) return 0u;
+    }
+    return scanResult(l, 0u) | scanResult(r, 1u);
+}
 
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
-    int width = LIM_SIZE(uFrame).x;
-    int x0 = p.x * width / BLOCKS_X;
-    int x1 = (p.x + 1) * width / BLOCKS_X;
+    ivec2 size = LIM_SIZE(uFrame);
+    int x0 = p.x * size.x / BLOCKS_X;
+    int x1 = (p.x + 1) * size.x / BLOCKS_X;
     int unit = int(lu.limiter1.x) >> 4;
     float deltaMs = lu.limiter1.y;
     uint count = 0u;
+    uint ambiguous = 0u;
     uint bits = 0u;
+    uint luma = 0u;
+    uint red = 0u;
+    ivec2 sizes = ivec2(0);
+    uint firstL = 0u, prevL = 0u, firstR = 0u, prevR = 0u;
+    int turnsL = 0, turnsR = 0;
     for (int x = x0; x < x1; x++) {
-        ivec2 q = ivec2(x, p.y);
-        uvec4 t = LIM_U(uTrack, q);
-        uint now = limiterFires(t, limiterBytes(LIM_F(uFrame, q).rgb), limiterBytes(LIM_F(uHist, q).rgb));
-        bits |= now;
-        uint recent = 0u;
-        for (int d = 0; d < 4; d++) recent |= limiterRecent((t.w >> uint(4 * d)) & 15u, unit, deltaMs) ? 1u << uint(d) : 0u;
-        bits |= recent << 4u;
-        count += now != 0u || recent != 0u ? 1u : 0u;
+        ivec2 d;
+        uint last = rowsLast(ivec2(x, p.y), unit, deltaMs, true, bits, d);
+        edgeStep(firstL, prevL, turnsL, edgeDir(last, 0u));
+        edgeStep(firstR, prevR, turnsR, edgeDir(last, 2u));
+        if (last == 0u) continue;
+        count += 1u;
+        if (rowsAmbiguous(last)) {
+            ambiguous += 1u;
+            continue;
+        }
+        luma += (last & 1u) + (((last >> 1u) & 1u) << 8u) + (((last >> 4u) & 1u) << 16u) + (((last >> 5u) & 1u) << 24u);
+        red += ((last >> 2u) & 1u) + (((last >> 3u) & 1u) << 8u) + (((last >> 6u) & 1u) << 16u) + (((last >> 7u) & 1u) << 24u);
+        sizes += d;
     }
-    oR = uvec4(count, bits, 0u, 0u);
+    uint floorCount = ambiguous;
+    bool whole = false;
+    if (count > ambiguous && (turnsL == 1 || turnsR == 1)) {
+        uint unused = 0u;
+        ivec2 none;
+        uint before = x0 > 0 ? rowsLast(ivec2(x0 - 1, p.y), unit, deltaMs, false, unused, none) : 0u;
+        uint after = x1 < size.x ? rowsLast(ivec2(x1, p.y), unit, deltaMs, false, unused, none) : 0u;
+        whole = (turnsL == 1 && (x0 == 0 || edgeDir(before, 0u) == firstL) && (x1 >= size.x || edgeDir(after, 0u) == prevL))
+            || (turnsR == 1 && (x0 == 0 || edgeDir(before, 2u) == firstR) && (x1 >= size.x || edgeDir(after, 2u) == prevR));
+    }
+    if (whole) {
+        floorCount = count;
+        luma = 0u;
+        red = 0u;
+        sizes = ivec2(0);
+    } else if (count > ambiguous) {
+        int reachX = REGULAR_REACH * (x1 - x0);
+        uint across = rowsScan(false, p.y, max(0, x0 - reachX), min(size.x, x1 + reachX), unit, deltaMs);
+        if (across != 0u) {
+            int reachY = REGULAR_REACH * (size.y / BLOCKS_Y);
+            uint down = rowsScan(true, (x0 + x1) >> 1, max(0, p.y - reachY), min(size.y, p.y + reachY + 1), unit, deltaMs);
+            if ((((across & (down | down >> 2u)) | (down & across >> 2u)) & 3u) != 0u) {
+                floorCount = count;
+                luma = 0u;
+                red = 0u;
+                sizes = ivec2(0);
+            }
+        }
+    }
+    oR = uvec4(count | uint(sizes.x) << 8u, bits | floorCount << 8u | uint(sizes.y) << 16u, luma, red);
 }

@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -966,12 +977,13 @@ vec3 lmHeddles(vec3 ro, vec3 rd, float side, float tmax, VisualUniforms u, float
     float wire = 0.5 - 0.5 * cos(6.2831853 * wz);
     float fw = smoothstep(0.06, 0.3, fwidth(wz));
     wire = mix(pow(wire, 10.0), 0.176, fw);
-    float lvl = saturate(0.45 + 0.1 * u.level + 0.02 * lmBayBand(u, cz));
+    float lvl = saturate(0.45 + 0.1 * u.level + 0.18 * lmBayBand(u, cz) + 0.12 * u.beat);
     float h01 = q.y / LM_H;
     float lit = 1.0 - smoothstep(lvl - 0.03, lvl + 0.01, h01);
     float head = exp(-abs(h01 - lvl) * 60.0);
-    vec3 c = lmPal(0.12 + 0.6 * h01 + 0.05 * 0.35, u);
-    c = accentize(c, u.accent, 0.12);
+    vec3 c0 = lmPal(0.12 + 0.6 * h01 + 0.05 * 0.35, u);
+    c0 = accentize(c0, u.accent, 0.12);
+    vec3 c = mix(c0, atLuma(lmRim(0.6, u), max(luma(c0), 1e-4)), 0.45 * u.beat);
     // the eyes of the heddles: a bright bead at mid height on every wire
     float eye = exp(-abs(h01 - 0.5) * 90.0) * wire * 1.5;
     vec3 col = c * inBay * (wire * (0.15 + 1.1 * lit) + head * (0.3 + 0.9 * wire)) + lmRim(0.6, u) * eye * inBay * 0.4;
@@ -988,7 +1000,7 @@ vec3 lmHaze(vec3 rd, VisualUniforms u, float withShafts) {
     float band = exp(-abs(rd.y + 0.01) * 30.0);
     vec3 glow = lmPeak(0.34 + 0.06 * 0.35, u);
     vec3 col = lmFog(0.8, u) * (0.002 + 0.05 * wide * band);
-    col += glow * (1.5 * vp + 0.32 * near + 0.18 * wide * band) * (0.95 + 0.05 * u.level);
+    col += glow * ((1.5 * vp + 0.32 * near) * (1.0 + 0.22 * u.beat) + 0.18 * wide * band) * (0.95 + 0.05 * u.level);
     if (withShafts > 0.5 && rd.y > -0.01) {
         float ang = atan2_(rd.y + 0.02, rd.x);
         float shafts = vnoise(vec2(ang * 9.0, mod(u.time * 0.15, 400.0))) * vnoise(vec2(ang * 23.0 + 5.0, 1.0));
@@ -1035,7 +1047,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 Ls = vec3(xS, 0.35, zS);
     // the shuttle burns in the palette's far hue (amber in deepSea) so it stands apart
     vec3 shCol = mix(lmPal(0.93, u), vec3(1.0), 0.2);
-    float shPow = 0.85;
+    float shPow = 0.85 + 0.35 * u.beat;
     // each reversal at a selvedge (every four seconds) beats up the pick: a soft glow
     // of light at that edge that dies away over the next beat
     float rev = floor(sb * 0.125 + 0.5) * 8.0;
@@ -1085,9 +1097,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float fsr = max(fs, fr);
         float twill = mix(step(mod(sid + rid, 4.0), 1.5), 0.5, fsr);
 
-        vec3 warpCol = lmPal(0.05 + 0.55 * acr + 0.06 * 0.35, u);
-        warpCol = accentize(warpCol, u.accent, 0.12);
-        float warpE = 0.7 + 0.12 * u.level + 0.04 * bnd;
+        vec3 warpCol0 = lmPal(0.05 + 0.55 * acr + 0.06 * 0.35, u);
+        warpCol0 = accentize(warpCol0, u.accent, 0.12);
+        vec3 warpCol = mix(warpCol0, atLuma(shCol, max(luma(warpCol0), 1e-4)), 0.45 * u.beat);
+        float warpE = 0.7 + 0.12 * u.level + 0.18 * bnd + 0.18 * u.beat;
 
         // weft: dark dyed stripes with a diamond motif, hot where freshly laid
         float grp = floor(mod(rid, 10500.0) / 14.0);
@@ -1118,7 +1131,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
         // satin sheen of the vanishing-point glow, rippled by the bass
         float ph = mod(u.time * 0.8, 6.2831853);
-        float rip = sin((hp.z - z) * 1.1 - ph) * (0.12 + 0.04 * u.level) * rippleAmt * exp(-(hp.z - z) * 0.03);
+        float rip = sin((hp.z - z) * 1.1 - ph) * (0.12 + 0.04 * u.level + 0.18 * u.bassImpact) * rippleAmt * exp(-(hp.z - z) * 0.03);
         float graze = pow(1.0 - saturate(-rd.y), 6.0);
         vec3 sheenC = lmHaze(vec3(rd.x, -rd.y, rd.z), u, 0.0);
         cloth += sheenC * graze * (0.22 + 0.5 * max(rip, -0.4)) * (0.5 + 0.5 * wovenM * weftP);

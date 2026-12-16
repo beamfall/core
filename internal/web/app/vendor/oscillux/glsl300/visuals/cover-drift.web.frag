@@ -600,6 +600,10 @@ vec3 feedbackTrail(vec3 col, vec2 uv, float decay, float zoom, float rotAmt) {
 // colour fields that slowly drift and turn on a dark backdrop. Designed as a
 // calm background behind white player typography: no sharp detail, no beat
 // pulse, and only a gentle breath from the smoothed level.
+// A new cover (track change) eases in: the result is blended with the previous
+// frame, time constant 2 * u.trailDecay seconds, so the colours glide to the new
+// artwork instead of swapping in one frame. trailDecay 0 (Reduce Motion, where
+// hosts and presets force it to 0) disables the ease.
 // param0 = Speed ; param1 = Softness ; param2 = Glow
 
 vec3 cdSampleField(vec2 center, VisualUniforms u) {
@@ -662,6 +666,15 @@ vec3 visual(vec2 uv, VisualUniforms u) {
 
     // Slight vignette to keep edges settled behind overlay typography.
     col *= mix(1.0, 0.70, smoothstep(0.35, 1.85, length(p)));
+
+    // Cover ease: exponential approach from the previous frame (frame-rate independent;
+    // no frame clock applies one 60 Hz step). The drift is far slower than the time
+    // constant, so steady state matches the un-eased frame to within rounding.
+    float tau = 2.0 * saturate(u.trailDecay);
+    if (tau > 0.0) {
+        float dt = u.dt > 0.0 ? min(u.dt, 0.25) : 1.0 / 60.0;
+        col = mix(max(PREV(uv).rgb, vec3(0.0)), col, 1.0 - exp(-dt / tau));
+    }
     return col; // LINEAR HDR — post chain tonemaps
 }
 

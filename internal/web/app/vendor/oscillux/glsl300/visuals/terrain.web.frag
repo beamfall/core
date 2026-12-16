@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -880,7 +891,7 @@ float trHeight(vec2 c, vec4 sa, vec4 sb, vec4 sc, vec4 sd, float tb, float lev, 
                 + 1.1 * sin(c.y * 0.083 + c.x * 0.061) + 0.6 * sin((c.x - c.y) * 0.21);
     float wall = smoothstep(3.5, 15.0, dx);
     float jit = hash21(c);
-    s = 0.26 + 0.08 * lev + 0.04 * trSpec(dx / 22.0 + 0.04 * jit, sa, sb, sc, sd);
+    s = 0.26 + 0.08 * lev + 0.16 * trSpec(dx / 22.0 + 0.04 * jit, sa, sb, sc, sd);
     float row = 0.65 + 0.35 * sin(c.y * 0.55 + c.x * 0.17);
     // the swell: a long diagonal wave rolling outward through the walls
     float sw = 0.5 + 0.5 * sin(c.y * 0.19 + dx * 0.23 - tb * 0.2);
@@ -953,7 +964,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 sp = vec2(dot(rd, srt), dot(rd, sup));
     // the corona's spectrum: bass at the crown, treble down the flanks
     float cf = saturate(abs(atan2_(sp.x, sp.y + 1e-5)) * 0.53);
-    float clv = 0.42 + 0.06 * saturate(u.level) + 0.04 * trSpec(cf, spA, spB, spC, spD);
+    float clv = 0.42 + 0.06 * saturate(u.level) + 0.16 * trSpec(cf, spA, spB, spC, spD) + 0.22 * u.beat;
     float pix = 2.0 / (u.resolution.y * (1.3 - 0.04 * rush));
     float bp = saturate(u.beatPhase);
     float lev = saturate(u.level);
@@ -1026,7 +1037,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 eLo = trPalSteady(0.02, u), eHi = trPalSteady(0.3, u), eAlt = trPalSteady(0.47, u);
         float hh = saturate(hn + 0.14 * hash21(cell + 3.1));
         vec3 ember = mix(eLo, eHi, smoothstep(0.0, 1.0, hh));
-        ember = mix(ember, eAlt * (0.6 + 0.6 * hh), 0.25 * rush * rush);
+        ember = mix(mix(ember, eAlt * (0.6 + 0.6 * hh), 0.25 * rush * rush), atLuma(cool, max(luma(ember), 1e-4)), 0.35 * u.beat);
         // the survey: on every beat a laser sheet leaves the craft and runs
         // ahead, cutting a bright profile line through the land and leaving
         // the contours it has crossed glowing behind it
@@ -1038,11 +1049,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float halo = 0.08 * exp(-abs(dzs) * 2.0);
         float trail = dzs < 0.0 ? exp(dzs * 0.22) : 0.0;
         float sEnv = sin(3.14159265 * sp2);
-        float sAmp = (0.1 + 0.04 * lev) * sEnv * sEnv * (1.0 - smoothstep(30.0, 70.0, t)) * smoothstep(3.0, 10.0, t);
+        float sAmp = (0.1 + 0.04 * lev + 0.45 * u.beat) * (0.25 + 0.75 * sEnv * sEnv) * (1.0 - smoothstep(30.0, 70.0, t)) * smoothstep(3.0, 10.0, t);
         vec3 scanCol = cool * 1.6;
         vec3 leadCol = peakWhite(cool, 0.25) * 1.6;
         float g = smoothstep(0.1, 0.75, sc);
-        float lvl = 0.015 + 0.7 * g * g;
+        float lvl = 0.015 + 0.7 * g * g + 0.08 * u.beat;
         vec3 rr = reflect(rd, n);
         if (n.y > 0.5) {
             vec2 f = fract(pos.xz) - 0.5;

@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -1263,8 +1274,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // the shared speed profile: drift pace, and the rush that brightens the fan
     vec2 fl = osFlight(u, mix(0.1, 0.32, u.param1), mix(0.01, 0.04, u.param1));
 
+    float cBeat = osCalmBeat(u);
     float rush = saturate((fl.y - 1.0) / 3.5);
-    sc.edgeGlow = mix(0.5, 2.0, u.param2);
+    sc.edgeGlow = mix(0.5, 2.0, u.param2) * (1.0 + 0.28 * cBeat);
     sc.chase = tw * mix(0.01, 0.05, u.param1);
     // the beam enters through a slot high on wall 0 and strikes the central
     // prism; the fan leaves turned away by the glass
@@ -1279,12 +1291,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // the central prism turns a step on every beat, so the spectrum sweeps
     // across the walls in time
     float kb = u.beatCount + smoothstep(0.0, 1.0, saturate(u.beatPhase));
-    float dev = 0.7 + 0.12 * sin(tw * 0.023) + 0.01 * sin(kb * 2.39996);
+    float dev = 0.7 + 0.12 * sin(tw * 0.023) + 0.03 * sin(kb * 2.39996) + 0.045 * cBeat;
     sc.fanDir = vec2(inc.x * cos(dev) - inc.y * sin(dev), inc.x * sin(dev) + inc.y * cos(dev));
-    sc.fanE = (0.8 + 0.1 * u.level) * (1.0 + 0.15 * rush);
+    sc.fanE = (0.8 + 0.1 * u.level + 0.28 * cBeat) * (1.0 + 0.15 * rush);
     float bp = saturate(u.beatPhase);
     sc.ringR = 0.5 + 3.2 * safePow(bp, 0.6);
-    sc.ringA = smoothstep(0.0, 0.3, bp) * (1.0 - bp) * 0.05;
+    sc.ringA = exp(-bp * 3.0) * (0.14 + 0.32 * cBeat);
 
 
 
@@ -1301,7 +1313,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 rd = osCamera(ro, ta, roll, fov, p);
     sc.pix = 2.0 / (u.resolution.y * fov);
 
-    sc.cornerC = peakWhite(prDeep(palVisual(0.55, u)), 0.4);
+    vec3 corner0 = peakWhite(prDeep(palVisual(0.55, u)), 0.4);
+    sc.cornerC = mix(corner0, atLuma(prDeep(palVisual(0.15, u)), max(luma(corner0), 1e-4)), 0.45 * cBeat);
     sc.tint0 = mix(vec3(0.44), prDeep(palVisual(0.5, u)) * 0.44, 0.16);
     sc.tint1 = mix(vec3(0.44), prDeep(palVisual(0.7, u)) * 0.44, 0.16);
     sc.tint2 = mix(vec3(0.44), prDeep(palVisual(0.9, u)) * 0.44, 0.16);

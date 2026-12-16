@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -917,9 +928,10 @@ vec3 loScene(vec2 s, VisualUniforms u, float drift, float tt, float glow, vec4 r
     float ang = abs(atan2_(rc.y, rc.x)) / 3.14159265;
     float R = 0.60 + 0.025 * glow;
     float dr = abs(rr - R);
-    float sb = mix(saturate(u.level), bandAt(u, 0.45 + 0.5 * ang), 0.2);
-    vec3 rcCol = loOffRed(mix(loPalSteady(0.98, u), loPalSteady(0.52, u), smoothstep(0.1, 0.9, ang)));
-    col += rcCol * (2.4 + 0.5 * sb) * 1.3 * (exp(-dr * dr * 9000.0) * 3.5 + exp(-dr * 18.0) * 0.12);
+    float sb = mix(saturate(u.level), bandAt(u, 0.45 + 0.5 * ang), 0.35);
+    vec3 rcCol0 = loOffRed(mix(loPalSteady(0.98, u), loPalSteady(0.52, u), smoothstep(0.1, 0.9, ang)));
+    vec3 rcCol = mix(rcCol0, atLuma(loPalSteady(0.22, u), max(luma(rcCol0), 1e-4)), 0.5 * u.beat);
+    col += rcCol * (2.4 + 0.5 * sb + 0.5 * u.beat) * 1.3 * (exp(-dr * dr * 9000.0) * 3.5 + exp(-dr * 18.0) * 0.12);
     return col;
 }
 
@@ -991,10 +1003,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // lensed neon only wavers as they spread.
     float bc = mod(floor(u.beatCount), 512.0);
     float age = saturate(u.beatPhase);
-    vec4 rip = vec4(bc, age, 0.0006, 0.0006);
-    // A faint pulse runs along one ribbon per beat, left to right.
-    vec3 pulse = vec3(-1.5 + 3.7 * age, mod(floor(u.beatCount), 4.0), 0.05);
-    float micro = 0.0004 + 0.0001 * saturate(u.level);
+    vec4 rip = vec4(bc, age, 0.004 * (0.3 + 0.7 * u.beat), 0.0018);
+    // A pulse runs along one ribbon per beat, left to right.
+    vec3 pulse = vec3(-1.5 + 3.7 * age, mod(floor(u.beatCount), 4.0), 0.15 + 0.35 * u.beat);
+    float micro = 0.0004 + 0.0001 * saturate(u.level) + 0.0003 * u.beat;
 
     // Five taps: slope for refraction and highlights, curvature for caustics.
     float e = 0.012;
@@ -1032,10 +1044,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float lam = 2.3 * inversesqrt(max(1.0 - dq * dq, 0.0) + 0.06);
 
     // Transmitted scene with dispersion: red bends least, blue most.
-    float glow = saturate(0.24 + 0.4 * u.level);
+    float glow = saturate(0.24 + 0.4 * u.level + 0.25 * u.beat);
     vec2 off = mix(-grad * refr, -dd * lam, inDrop);
     float rl = saturate(u.level);
-    vec4 rib = mix(vec4(rl), vec4(bandAt(u, 0.5), bandAt(u, 0.62), bandAt(u, 0.74), bandAt(u, 0.86)), 0.2);
+    vec4 rib = mix(vec4(rl), vec4(bandAt(u, 0.5), bandAt(u, 0.62), bandAt(u, 0.74), bandAt(u, 0.86)), 0.4);
     vec3 col;
     col.r = loScene(p + off * 0.90, u, drift, tt, glow, rib, pulse).r;
     col.g = loScene(p + off * 1.00, u, drift, tt, glow, rib, pulse).g;

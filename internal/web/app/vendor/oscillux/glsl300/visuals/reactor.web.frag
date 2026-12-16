@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -971,7 +982,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 ph = p;
 
     // ---- heat shimmer: the air near the core bends the view ----
-    float coreR = mix(0.85, 1.3, u.param0) * (1.0 + 0.0 * u.bassImpact);
+    float coreR = mix(0.85, 1.3, u.param0) * (1.0 + 0.06 * u.bassImpact);
     float heatAmt = 0.006 + 0.002 * u.level;
     vec2 hw = vec2(vnoise(p * 9.0 + vec2(0.0, -tm * 0.9)), vnoise(p * 9.0 + vec2(5.2, -tm * 1.1))) - 0.5;
     float nearCore = exp(-dot(p, p) * 2.2);
@@ -1001,13 +1012,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // that sweeps out through the rings and across the floor; alternate beats
     // alternate its colour ----
     float bp = saturate(u.beatPhase);
-    // a swell that rises and falls within the beat: zero on the kick
-    float swell = sin(3.14159265 * bp);
-    swell *= swell;
+    float swell = u.beat;
     float sp = saturate((mod(floor(u.beatCount), 2.0) + bp) * 0.5);
     float shR = coreR + sp * (3.4 + 0.6 * u.bass);
     float shW = 0.07 + 0.20 * sp;
-    float shA = (0.2 + 0.1 * u.level) * pow(1.0 - sp, 1.3) * smoothstep(0.0, 0.25, sp);
+    float shA = (0.2 + 0.1 * u.level + 0.28 * swell) * pow(1.0 - sp, 1.3) * smoothstep(0.0, 0.25, sp);
     // where the shell lands on the floor it runs on as a ground wave
     float gwR = sp * (8.0 + 1.5 * u.bass);
     vec3 shA0 = palVisual(0.74, u), shB0 = palVisual(0.52, u);
@@ -1091,13 +1100,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float lvl = bandAt(u, fb);
         float flow = 0.55 + 0.45 * sin(turn * 6.2831853 * 6.0 - tm * (0.6 + 0.2 * float(hid)));
         vec3 arcCol = palRoleTrace(0.12 + 0.18 * float(hid) + 0.25 * turn + 0.1 * u.spectralCentroid, u);
-        col += arcCol * inGroove * (2.5 + 2.5 * lvl) * flow;
+        arcCol = mix(arcCol, atLuma(shCol, max(luma(arcCol), 1e-4)), 0.45 * swell);
+        col += arcCol * inGroove * (2.5 + 2.5 * lvl + 0.9 * swell) * flow;
         // the shockwave washes over the metal as it passes
         col += shCol * shA * exp(-sq((r - shR) / (shW * 0.6))) * (0.1 + 1.2 * fres) * 0.7;
         // light strips on the magnet blocks
         if (hid == nRing - 1) {
             float tag = (1.0 - smoothstep(0.02, 0.035, abs(q.y - s.z - 0.04))) * step(s.x + 0.1, rq);
-            col += palRoleBass(0.3, u) * tag * (0.9 + 0.15 * u.level + 0.1 * swell * u.level);
+            col += palRoleBass(0.3, u) * tag * (0.9 + 0.15 * u.level + 0.35 * swell);
         }
     } else if (tCore < 1e3) {
         tSurf = tCore;
@@ -1150,7 +1160,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             // a glowing guide ring set in the floor under the core
             float fr = length(pos.xz);
             float guide = exp(-sq((fr - 5.2) * 10.0)) + 0.5 * exp(-sq((fr - 6.0) * 16.0));
-            col += palRoleTrace(0.4 + 0.05 * sin(atan2_(pos.z, pos.x) * 3.0), u) * guide * (0.6 + 0.1 * u.level + 0.05 * swell);
+            col += palRoleTrace(0.4 + 0.05 * sin(atan2_(pos.z, pos.x) * 3.0), u) * guide * (0.6 + 0.1 * u.level + 0.45 * swell);
             // the shockwave's footprint racing out over the wet floor, and its mirror
             float fq = length(pos.xz) - gwR;
             float shF = exp(-fq * fq * 18.0) + 0.18 * exp(-max(-fq, 0.0) * 1.2) * step(fq, 0.0);
@@ -1179,7 +1189,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         if (tb > 0.0 && tb < tSurf && abs(yb) > coreR * 0.9) {
             float pulse = 0.55 + 0.45 * sin(abs(yb) * 3.0 + tm * 2.0);
             float beam = exp(-db * db * 900.0) * 1.6 + exp(-db * db * 40.0) * 0.12;
-            col += palRoleTrace(0.62 + 0.1 * u.spectralCentroid, u) * beam * pulse * (1.0 + 0.15 * u.level + 0.05 * swell)
+            col += palRoleTrace(0.62 + 0.1 * u.spectralCentroid, u) * beam * pulse * (1.0 + 0.15 * u.level + 0.35 * swell)
                    * (1.0 - smoothstep(2.0, 9.0, abs(yb)));
         }
     }
@@ -1237,7 +1247,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // centre. Each layer splits the circle into sectors holding one spark;
     // a pixel checks its own sector and the nearer neighbour.
     float sparkAmt = mix(0.3, 1.6, u.param2);
-    float burst = 0.6 + 0.0 * u.onset + 0.0 * u.flux + 0.1 * u.level;
+    float burst = 0.6 + 0.45 * u.onset + 0.25 * u.flux + 0.1 * u.level;
     float coreScr = coreR * fov / camR;
     float pr = length(p);
     float pa = atan2_(p.y, p.x) / 6.2831853 + 0.5;

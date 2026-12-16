@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -1024,10 +1035,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 c1 = orbit * vec2(0.92 * sin(ph * 0.7 + 2.6), 0.42 * sin(ph * 1.1 + 4.0));
     vec2 c2 = orbit * vec2(0.70 * sin(ph * 1.2 + 4.4), 0.46 * sin(ph * 0.8 + 2.2));
     // Einstein radii: the level, mids and treble give each body its mass
-    // (shape, not camera).
-    float t0 = grav * 0.30 * (0.97 + 0.03 * level);
-    float t1 = grav * 0.23 * (0.97 + 0.03 * level);
-    float t2 = grav * 0.17 * (0.97 + 0.03 * level);
+    // (shape, not camera), with a gentle pulse on the beat.
+    float cBeat = osCalmBeat(u);
+    float t0 = grav * 0.30 * (0.97 + 0.03 * level + 0.025 * cBeat);
+    float t1 = grav * 0.23 * (0.97 + 0.03 * level + 0.025 * cBeat);
+    float t2 = grav * 0.17 * (0.97 + 0.03 * level + 0.025 * cBeat);
 
     // Deflection and its analytic Jacobian; shadows and photon rings.
     vec2 a = vec2(0.0);
@@ -1037,8 +1049,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 cm = vec2(0.0);
     float m2 = 0.0;
     float bp = saturate(u.beatPhase);
-    float bell = sin(3.14159265 * bp);
-    bell *= bell;
+    float bell = cBeat;
     for (int i = 0; i < 3; ++i) {
         vec2 c = i == 0 ? c0 : i == 1 ? c1 : c2;
         float te = i == 0 ? t0 : i == 1 ? t1 : t2;
@@ -1084,12 +1095,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 gd = p - gc;
     float gr = length(gd) + 1e-4;
     float gx = (gr - 0.12 - 1.9 * bp) / 0.07;
-    float genv = bell * (0.02 + 0.01 * level) * (1.0 + 0.5 * fuse);
+    float genv = (0.02 + 0.01 * level + 0.06 * bell) * (1.0 + 0.5 * fuse);
     float gw = genv * exp(-gx * gx);
     a += gd / gr * (0.006 * gw * sin(gx * 2.6));
     float gmag = 1.0 + 0.08 * gw * cos(gx * 2.6);
 
-    float glow = 0.4 + 0.15 * level;
+    float glow = 0.4 + 0.15 * level + 0.08 * u.bassImpact;
     // Nebula (nearest of the sources, bends least).
     vec2 sN = p - a * 0.78 + head * dist * 0.045;
     int octN = foot > 0.02 ? 2 : oct;
@@ -1124,8 +1135,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
     // The bodies: black shadows rimmed by a thin photon ring.
     col *= shadow;
-    vec3 ringCol = mix(lnPalSteady(0.30, u), vec3(1.0, 0.92, 0.8), 0.45);
-    col += ringCol * ring * (0.7 + 0.2 * level + 0.05 * bell);
+    vec3 ringCol0 = mix(lnPalSteady(0.30, u), vec3(1.0, 0.92, 0.8), 0.45);
+    vec3 ringCol = mix(ringCol0, atLuma(lnPalSteady(0.75, u), max(luma(ringCol0), 1e-4)), 0.4 * bell);
+    col += ringCol * ring * (0.7 + 0.2 * level + 0.45 * bell);
 
     // Accretion discs, nearly edge on. The near half crosses in front of the
     // shadow; the far half is hidden behind it, but its light, bent over the
@@ -1133,7 +1145,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // fuse, their discs settle into one disc around the merged body, which
     // flares as it forms.
     vec3 hotC = mix(lnPalSteady(0.25, u), vec3(1.0, 0.95, 0.85), 0.45);
-    vec3 warmC = lnPalSteady(0.06, u);
+    vec3 warmC = mix(lnPalSteady(0.06, u), atLuma(hotC, max(luma(lnPalSteady(0.06, u)), 1e-4)), 0.4 * bell);
     float flare = 0.5 * fuse * (1.0 - fuse) + 0.2 * fuse;
     vec3 discs = vec3(0.0);
     for (int i = 0; i < 3; ++i) {
@@ -1142,7 +1154,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float te = mix(i == 0 ? t0 : i == 1 ? t1 : t2, tm, fuse);
         float ci = mix(0.17 + 0.05 * fi, 0.19, fuse);
         float psi = mix(0.22 - 0.31 * fi + 0.05 * sin(tt * 0.0157080 + fi), 0.08, fuse);
-        float gain = 1.0 * (0.9 + 0.1 * level) * mix(1.0, 0.3333, fuse) * (1.0 + 1.6 * flare);
+        float gain = 1.0 * (0.9 + 0.1 * level + 0.22 * u.bassImpact) * mix(1.0, 0.3333, fuse) * (1.0 + 1.6 * flare);
         vec2 dl = rot2(-psi) * (p - c) / te;
         dl.y = -dl.y; // the image's y runs down; the far side is up on screen
         float rho = length(dl) + 1e-4;

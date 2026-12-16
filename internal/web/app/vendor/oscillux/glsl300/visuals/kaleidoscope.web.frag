@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -965,14 +976,16 @@ vec3 kaEnv(vec3 d, VisualUniforms u, float T, vec3 ec, KaPalette P, vec3 warm, f
     float fil = 1.0 - abs(2.0 * n2 - 1.0);
     fil *= fil; fil *= fil; fil *= fil;
     vec3 hc = kaPal(P, 0.1 + 1.3 * n1 + 0.012 * T);
+    float cBeat = osCalmBeat(u);
+    vec3 warmB = mix(warm, atLuma(ec, max(luma(warm), 1e-4)), 0.5 * cBeat);
     float back = (0.0015 + 0.022 * exp(-ax * 2.0)) * (0.85 + 0.15 * u.level);
     // the ink in the cool palette, the filaments where two inks meet in the
     // warm complement, so the backdrop of every cell holds two hue families
-    vec3 col = (hc * hc * ink * 1.2 + warm * fil * 0.5) * back;
+    vec3 col = (hc * hc * ink * 1.2 + warmB * fil * 0.5) * back;
     // the lamp behind the frosted end: a small white-hot heart in the warm
     // colour inside a tighter cool halo, so each cell centre reads as a
     // light source rather than a haze
-    col += (peakWhite(warm, 0.5) * exp(-ax * 500.0) * 1.1 + ec * (exp(-ax * 60.0) * 0.16 + exp(-ax * 14.0) * 0.008)) * (0.8 + 0.15 * u.level);
+    col += (peakWhite(warmB, 0.5) * exp(-ax * 500.0) * 1.1 + ec * (exp(-ax * 60.0) * 0.16 + exp(-ax * 14.0) * 0.008)) * (0.8 + 0.15 * u.level + 0.08 * cBeat);
     col *= smoothstep(-0.1, 0.4, d.z);
     // glitter sand lying on the frosted glass, twinkling with the treble
     vec2 gq = g * 14.0;
@@ -1021,8 +1034,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 warm = kaWarm(P);
 
 
-    // slow eased turn of the whole tube, never driven by audio
-    p = rot2(0.006 * spin * T) * p;
+    // slow eased turn of the whole tube, with a subtle pulse on the beat
+    float cBeat = osCalmBeat(u);
+    p = rot2(0.006 * spin * T + 0.004 * cBeat) * p;
+    p *= 1.0 - 0.004 * cBeat;
     float r = length(p);
     p *= 1.0 + 0.04 * r * r;                            // a touch of lens barrel
     p = rot2(vortex * 0.5 * log(1.0 + 1.6 * r)) * p;    // the vortex twist
@@ -1052,7 +1067,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     int nh = 0;
     float t0 = 9.0, t1 = 0.0;
     vec3 glow = vec3(0.0);
-    float rodLvl = 0.6 + 0.3 * u.level;
+    float rodLvl = 0.6 + 0.3 * u.level + 0.15 * cBeat;
     float cr = spin * 0.03 * T;
     for (int i = 0; i < KA_N; i++) {
         float fi = float(i);
@@ -1234,9 +1249,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // the frame as a whole never flashes.
     float bp = saturate(u.beatPhase);
     float front = 0.1 + 2.0 * sqrt(bp);
-    float wave = exp(-(r - front) * (r - front) * 40.0) * (1.0 - bp) * (1.0 - bp) * (0.3 + 0.05 * u.level);
+    float wave = exp(-(r - front) * (r - front) * 40.0) * (1.0 - bp) * (1.0 - bp) * (0.3 + 0.05 * u.level) + 0.15 * u.beat;
     float line = exp(-seam / (pix * 1.2 + 1e-4)) + 0.15 * exp(-seam * 60.0);
-    col += warm * line * (0.008 + 0.006 * u.level + 0.06 * wave);
+    col += warm * line * (0.008 + 0.006 * u.level + 0.08 * wave);
 
 
     col *= 1.0 - 0.4 * smoothstep(0.7, 1.8, r);
