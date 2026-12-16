@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/beamfall/core/internal/plugin"
@@ -58,19 +59,33 @@ func TestStatefulActionAdmission(t *testing.T) {
 	}
 	release := sync.OnceFunc(func() { close(resume) })
 	defer release()
-	// A direct action and a surface action access the same plugin state.
-	wait, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	if _, err := h.RunAction(wait, "first", "state-list", nil); !errors.Is(err, ErrExecutionTimeout) {
-		t.Fatalf("waiting action: %v", err)
+	// Even a surface query can mutate this state via hostcalls.
+	for _, op := range []string{OpRunAction, OpSurfaceQuery} {
+		wait, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		var out any
+		err := h.Invoke(wait, "first", op, "", nil, &out)
+		cancel()
+		if !errors.Is(err, ErrExecutionTimeout) {
+			t.Fatalf("waiting %s: %v", op, err)
+		}
 	}
 	if calls.Load() != 1 {
 		t.Fatal("second guest started before first returned")
 	}
+	waiting := make(chan error, 1)
+	go func() { _, err := h.RunAction(ctx, "first", "state-list", nil); waiting <- err }()
 	if _, err := h.RunAction(ctx, "other", "state-list", nil); err != nil {
 		t.Fatalf("independent plugin: %v", err)
 	}
+	select {
+	case err := <-waiting:
+		t.Fatalf("second guest overtook first: %v", err)
+	default:
+	}
 	release()
+	if err := <-waiting; err != nil {
+		t.Fatalf("live waiter: %v", err)
+	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -78,4 +93,41 @@ func TestStatefulActionAdmission(t *testing.T) {
 	if _, err := h.RunAction(ctx, "first", "state-list", nil); err != nil {
 		t.Fatalf("subsequent action: %v", err)
 	}
+}
+
+func TestStatefulWaiterReturnsSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &Host{sem: make(chan struct{}, 2), stateUsers: make(map[sdk.ID]chan struct{})}
+		ctx := t.Context()
+		first, err := h.admit(ctx, "first", true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiter := make(chan func(), 1)
+		go func() { release, _ := h.admit(ctx, "first", true, false); waiter <- release }()
+		synctest.Wait()
+		if len(h.sem) != 1 || len(waiter) != 0 {
+			t.Fatal("blocked invocation consumed capacity or entered early")
+		}
+		other, err := h.admit(ctx, "other", true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// At capacity, a nested child still runs within its parent slot.
+		child, err := h.admit(ctx, "child", true, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		child()
+		other()
+		first()
+		release := <-waiter
+		if release == nil {
+			t.Fatal("waiter was not admitted")
+		}
+		release()
+		if len(h.sem) != 0 || len(h.stateUsers) != 0 {
+			t.Fatal("admission leaked resources")
+		}
+	})
 }

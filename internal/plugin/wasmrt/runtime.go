@@ -119,10 +119,10 @@ type Host struct {
 	sem       chan struct{}
 	telemetry *telemetryStore
 
-	mu      sync.RWMutex
-	closed  bool
-	modules map[sdk.ID]loadedModule
-	actions map[sdk.ID]chan struct{}
+	mu         sync.RWMutex
+	closed     bool
+	modules    map[sdk.ID]loadedModule
+	stateUsers map[sdk.ID]chan struct{}
 }
 
 // NewHost initializes a sandboxed wazero runtime with memory caps, context
@@ -160,12 +160,12 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		return nil, fmt.Errorf("instantiate beamfall_host for addon sandbox: %w", err)
 	}
 	return &Host{
-		rt:        rt,
-		opts:      opts,
-		sem:       make(chan struct{}, opts.MaxConcurrentCalls),
-		telemetry: newTelemetryStore(),
-		modules:   map[sdk.ID]loadedModule{},
-		actions:   make(map[sdk.ID]chan struct{}),
+		rt:         rt,
+		opts:       opts,
+		sem:        make(chan struct{}, opts.MaxConcurrentCalls),
+		telemetry:  newTelemetryStore(),
+		modules:    map[sdk.ID]loadedModule{},
+		stateUsers: make(map[sdk.ID]chan struct{}),
 	}, nil
 }
 
@@ -427,29 +427,49 @@ func (h *Host) Invoke(
 	return h.invokeWithOutputLimit(ctx, pluginID, operation, libraryID, payload, out, 0)
 }
 
-// acquireAction coordinates fresh guest instances sharing one plugin state
-// namespace. Keep the lock on the host so module replacement cannot split it.
-func (h *Host) acquireAction(ctx context.Context, id sdk.ID) (func(), error) {
+// admit coordinates fresh guest instances sharing a plugin's state. Any
+// operation can use the state hostcalls, including a query or an event.
+// Acquire a global slot before reserving the plugin: an admitted parent
+// may need to invoke that same child using its own slot.
+func (h *Host) admit(ctx context.Context, id sdk.ID, stateful, nested bool) (func(), error) {
+	releaseSlot := func() {
+		if !nested {
+			<-h.sem
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if !nested {
+			select {
+			case h.sem <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if !stateful {
+			return releaseSlot, nil
+		}
 		h.mu.Lock()
-		done := h.actions[id]
-		if done == nil {
-			done = make(chan struct{})
-			h.actions[id] = done
+		busy := h.stateUsers[id]
+		if busy == nil {
+			done := make(chan struct{})
+			h.stateUsers[id] = done
 			h.mu.Unlock()
 			return func() {
 				h.mu.Lock()
-				delete(h.actions, id)
+				delete(h.stateUsers, id)
 				close(done)
 				h.mu.Unlock()
+				releaseSlot()
 			}, nil
 		}
 		h.mu.Unlock()
+		// A busy plugin must not starve other plugins of execution slots.
+		releaseSlot()
 		select {
-		case <-done:
+		case <-busy:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -500,32 +520,15 @@ func (h *Host) invokeWithOutputLimit(
 	callCtx, cancel := context.WithTimeout(ctx, h.opts.Timeout)
 	defer cancel()
 
-	// Wait before taking a global slot so unrelated plugins can still run.
-	if entry.caps["state"] && (operation == OpSurfaceAction || operation == OpRunAction) {
-		release, err := h.acquireAction(callCtx, pluginID)
-		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
-				return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
-			}
-			return err
-		}
-		defer release()
-	}
-
-	// Top-level invocations acquire from h.sem; nested depth-1 child extension
-	// invocations already run inside an admitted parent invocation slot.
 	extDepth := extensionDepthFromContext(ctx)
-	if extDepth == 0 {
-		select {
-		case h.sem <- struct{}{}:
-			defer func() { <-h.sem }()
-		case <-callCtx.Done():
-			if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-				return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
-			}
-			return callCtx.Err()
+	release, err := h.admit(callCtx, pluginID, entry.caps["state"], extDepth > 0)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
 		}
+		return err
 	}
+	defer release()
 
 	var configVals map[string]string
 	if h.opts.ConfigLookup != nil {
