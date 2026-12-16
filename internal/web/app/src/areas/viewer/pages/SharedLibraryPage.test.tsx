@@ -97,3 +97,31 @@ it("keeps the last search visible until a new result arrives", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("makes a healthy server usable before a slow peer responds", async () => {
+  const { peers } = await import("@/lib/circleDirectory");
+  peers.push({ ...peers[0], name: "Slow", prefix: "/slow" });
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          more: false,
+          libraries: { a: { id: "a", title: "Ready" } },
+          items: [{ id: "one", libraryID: "a", title: "Ready" }],
+        }),
+      )
+      .mockReturnValueOnce(new Promise(() => {})),
+  );
+  const { result, unmount } = renderHook(() => usePeerSearch("ready"));
+  try {
+    await waitFor(() => expect(result.current.hits[0]?.item.title).toBe("Ready"));
+    expect(result.current.pending).toBe(true);
+    expect(result.current.stale).toBe(false);
+  } finally {
+    unmount();
+    peers.pop();
+    vi.unstubAllGlobals();
+  }
+});

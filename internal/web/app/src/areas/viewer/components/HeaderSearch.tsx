@@ -124,9 +124,9 @@ export function HeaderSearch() {
   ];
   const total = scopedItems.length + remote.hits.length;
   const settled = live.items !== null && !live.loading && !remote.pending;
-  // Until a new query settles the rows on show answer the previous one, so they
-  // cannot be picked.
-  const stale = live.loading || remote.pending;
+  function isStale(cell: Cell) {
+    return cell.shared ? remote.stale : live.loading;
+  }
 
   // Leaving the page (a result was opened, or the user navigated) closes the panel.
   useEffect(() => {
@@ -146,6 +146,7 @@ export function HeaderSearch() {
   );
 
   function activate(cell: Cell) {
+    if (isStale(cell)) return;
     const { item } = cell;
     if (cell.shared) {
       navigate(
@@ -177,7 +178,11 @@ export function HeaderSearch() {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter" && live.term && (stale || !highlighted.current)) {
+    if (
+      event.key === "Enter" &&
+      live.term &&
+      (!highlighted.current || isStale(highlighted.current))
+    ) {
       event.preventDefault();
       navigate(withExperienceModeParam(searchPagePath(live.term), lensMode));
     } else if (event.key === "Escape" && !panelOpen && query) {
@@ -252,9 +257,9 @@ export function HeaderSearch() {
             <Autocomplete.Popup className="w-[min(26rem,calc(100vw-2rem))] rounded-[var(--radius-card)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xl outline-none">
               <Autocomplete.List
                 aria-label={t("searchResults")}
-                aria-busy={stale}
+                aria-busy={live.loading || remote.pending}
                 hidden={!hasRows}
-                className={`max-h-[min(28rem,70vh)] overflow-y-auto py-1 ${stale ? "opacity-60" : ""}`}
+                className="max-h-[min(28rem,70vh)] overflow-y-auto py-1"
               >
                 {(group: CellGroup) => (
                   <Autocomplete.Group key={group.key} items={group.items}>
@@ -270,7 +275,7 @@ export function HeaderSearch() {
                           play={group.items.find((other) => other.play && other.item === cell.item)}
                           typeLabel={group.label}
                           playLabel={t("searchPlayItem", { title: cell.item.title })}
-                          disabled={stale}
+                          disabled={isStale(cell)}
                           onActivate={activate}
                         />
                       ))}

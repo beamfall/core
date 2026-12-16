@@ -1,6 +1,7 @@
 import { fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CircleCover, chooseRoute, combine } from "./CirclesPage";
+import { I18nProvider } from "@/lib/i18n";
+import { CircleCover, chooseRoute, combine, Player } from "./CirclesPage";
 
 const item = { id: "media-sha256-123", title: "Sample" };
 const catalog = { items: [item], libraries: {}, more: false };
@@ -67,5 +68,33 @@ it("reveals cached artwork on mount", () => {
   } finally {
     complete.mockRestore();
     width.mockRestore();
+  }
+});
+
+it("stops access checks and unloads the stream on a video error", () => {
+  vi.useFakeTimers();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const clear = vi.spyOn(window, "clearInterval");
+  const interval = vi.spyOn(window, "setInterval");
+  try {
+    const { container, unmount } = render(
+      <I18nProvider>
+        <Player choice={{ source: "Production", item }} close={() => {}} />
+      </I18nProvider>,
+    );
+    const video = container.querySelector("video")!;
+    const check = interval.mock.calls.findIndex(([, ms]) => ms === 55000);
+    expect(check).toBeGreaterThanOrEqual(0);
+    fireEvent.error(video);
+    expect(clear).toHaveBeenCalledWith(interval.mock.results[check].value);
+    expect(pause).toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("video")).toBeNull();
+    unmount();
+    expect(load).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   }
 });

@@ -191,18 +191,25 @@ export function Player({
               if (abort.signal.aborted) return;
             }
             if (abort.signal.aborted) return;
-            window.clearInterval(renewal);
-            el.pause();
-            destroy();
-            el.removeAttribute("src");
-            el.load();
-            setError(true);
-            abort.abort();
+            fail();
           }, 55000)
         : undefined;
-    const fail = () => {
-      if (!abort.signal.aborted) setError(true);
+    const stop = () => {
+      if (abort.signal.aborted) return;
+      abort.abort();
+      window.clearInterval(renewal);
+      el.removeEventListener("error", fail);
+      destroy();
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
     };
+    const fail = () => {
+      if (abort.signal.aborted) return;
+      stop();
+      setError(true);
+    };
+    el.addEventListener("error", fail);
     async function start(video: HTMLVideoElement) {
       const stream =
         source === "Development"
@@ -247,14 +254,7 @@ export function Player({
       });
     }
     start(el).catch(fail);
-    return () => {
-      window.clearInterval(renewal);
-      abort.abort();
-      destroy();
-      el.pause();
-      el.removeAttribute("src");
-      el.load();
-    };
+    return stop;
   }, [source, item.id]);
   return (
     <section className="sticky top-0 z-10 space-y-2 rounded-xl border bg-background p-3 shadow-lg">
@@ -279,7 +279,6 @@ export function Player({
           controls
           autoPlay
           className={item.mediaClass === "audio" ? "h-14 w-full" : "max-h-[45vh] w-full bg-scrim"}
-          onError={() => setError(true)}
         >
           <track kind="captions" />
         </video>
@@ -331,6 +330,9 @@ export function CirclesPage() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
   const [retry, setRetry] = useState(0);
+  const scope = JSON.stringify([filter, library, q, page, retry]);
+  const [loadedScope, setLoadedScope] = useState("");
+  const stale = scope !== loadedScope;
   const [data, setData] = useState<Partial<Record<Source, Catalog>>>({});
   const [failed, setFailed] = useState<Source[]>([]);
   const [pending, setPending] = useState(0);
@@ -383,18 +385,19 @@ export function CirclesPage() {
           } catch {
             unavailable.push(source);
           }
+          if (ac.signal.aborted) return;
+          setData({ ...next });
+          setLoadedScope(scope);
+          setFailed([...unavailable]);
+          setPending((count) => count - 1);
         }),
       );
-      if (ac.signal.aborted) return;
-      setData(next);
-      setFailed(unavailable);
-      setPending(0);
     }, 220);
     return () => {
       clearTimeout(timer);
       ac.abort();
     };
-  }, [filter, library, q, page, manifest, retry]);
+  }, [filter, library, q, page, manifest, retry, scope]);
   const rows = combine(data)
     .map((row) =>
       row.filter(
@@ -544,7 +547,7 @@ export function CirclesPage() {
                     <Button
                       key={c.source}
                       disabled={
-                        pending > 0 ||
+                        stale ||
                         data[c.source]?.libraries[c.item.libraryID ?? ""]?.mode === "browse"
                       }
                       variant="outline"
@@ -553,7 +556,7 @@ export function CirclesPage() {
                     >
                       <Avatar source={c.source} image={pictures[c.source]} />
                       {c.source}
-                      {pending > 0 ||
+                      {stale ||
                       data[c.source]?.libraries[c.item.libraryID ?? ""]?.mode === "browse" ? (
                         "Browse only"
                       ) : (

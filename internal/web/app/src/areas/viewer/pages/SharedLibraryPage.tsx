@@ -120,10 +120,10 @@ function usePages(targets: Target[], term: string) {
           }
           if (ac.signal.aborted) return;
           next[key] = [...previous.slice(0, count), page];
+          setResult({ scope, pages: { ...next } });
         }),
       );
       if (ac.signal.aborted) return;
-      setResult({ scope, pages: next });
       setPending(false);
     }, 160);
     return () => {
