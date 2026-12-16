@@ -113,7 +113,7 @@ func TestMasterPlaylistAdvertisesOnlySustainableRungs(t *testing.T) {
 	for _, want := range []string{
 		"#EXTM3U",
 		"#EXT-X-STREAM-INF:BANDWIDTH=4320000,RESOLUTION=1280x720,CLOSED-CAPTIONS=NONE\n720p/index.m3u8",
-		"#EXT-X-STREAM-INF:BANDWIDTH=1820000,RESOLUTION=852x480,CLOSED-CAPTIONS=NONE\n480p/index.m3u8",
+		"#EXT-X-STREAM-INF:BANDWIDTH=1820000,RESOLUTION=854x480,CLOSED-CAPTIONS=NONE\n480p/index.m3u8",
 	} {
 		if !strings.Contains(master, want) {
 			t.Fatalf("master playlist missing %q:\n%s", want, master)
