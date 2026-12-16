@@ -243,6 +243,7 @@ export function Visualizer({
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const imageRef = useRef<ImageBitmap | null>(null);
+  const retryArtwork = useRef<(() => void) | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const playable = !!url && !failed && canVisualize();
   const imageKey = playable && artworkURL ? visualKey : null;
@@ -761,31 +762,56 @@ export function Visualizer({
   useLayoutEffect(() => {
     if (imageReady) return;
     if (imageRef.current) {
-      rendererRef.current?.setImage(null);
-      imageRef.current.close();
-      imageRef.current = null;
-      setLoadedKey(null);
+      const renderer = rendererRef.current;
+      try {
+        renderer?.setImage(null);
+      } catch (error) {
+        // A loss can precede its event. Keep the canvas for restoration in that case.
+        if (!renderer?.contextLost) {
+          console.warn("visualizer: off", error);
+          setFailed(true);
+          return;
+        }
+      } finally {
+        imageRef.current.close();
+        imageRef.current = null;
+        setLoadedKey(null);
+      }
     }
     if (imageKey === null) return;
     const abort = new AbortController();
-    loadArtwork(artworkURL, abort.signal)
-      .then((bitmap) => {
-        if (!bitmap) return;
-        if (abort.signal.aborted) return bitmap.close();
-        try {
-          rendererRef.current?.setImage(bitmap);
-        } catch (error) {
-          bitmap.close();
-          throw error;
-        }
-        imageRef.current = bitmap;
-        setLoadedKey(imageKey);
-      })
-      .catch((err) => {
-        if (!abort.signal.aborted) console.warn("visualizer: no artwork", err);
-      });
-    return () => abort.abort();
+    const load = () => {
+      retryArtwork.current = null;
+      loadArtwork(artworkURL, abort.signal)
+        .then((bitmap) => {
+          if (!bitmap) return;
+          if (abort.signal.aborted) return bitmap.close();
+          try {
+            rendererRef.current?.setImage(bitmap);
+          } catch (error) {
+            bitmap.close();
+            throw error;
+          }
+          imageRef.current = bitmap;
+          setLoadedKey(imageKey);
+        })
+        .catch((err) => {
+          if (abort.signal.aborted) return;
+          console.warn("visualizer: no artwork", err);
+          retryArtwork.current = load;
+        });
+    };
+    load();
+    return () => {
+      abort.abort();
+      retryArtwork.current = null;
+    };
   }, [imageReady, imageKey, artworkURL]);
+
+  // Retry only a failed request, never interrupt an in-flight decode on a mode change.
+  useLayoutEffect(() => {
+    if (requiresArtwork(choice)) retryArtwork.current?.();
+  }, [choice]);
 
   useEffect(
     () => () => {
