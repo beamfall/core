@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/beamfall/core/internal/signatureagility"
 )
 
 const (
@@ -30,6 +33,7 @@ const (
 var officialTrustRootsJSON string
 
 type trustRootsDocument struct {
+	MLDSA65                map[string]string           `json:"mlDsa65"`
 	Authors                map[string]string           `json:"authors"`
 	Registries             map[string]registryTrustDoc `json:"registries"`
 	FirstPartyAuthorKeyIDs []string                    `json:"firstPartyAuthorKeyIDs"`
@@ -116,6 +120,32 @@ func ParseTrustRootsJSON(raw []byte) (PluginTrustRoots, error) {
 		}
 	}
 
+	if doc.MLDSA65 != nil {
+		out.MLDSA65 = make(map[string]*mldsa.PublicKey, len(doc.MLDSA65))
+		for name, encoded := range doc.MLDSA65 {
+			role, id, _ := strings.Cut(name, ":")
+			if !(role == "author" && out.Authors[id] != nil || role == "registry" && out.Registries[id].PublicKey != nil) {
+				return PluginTrustRoots{}, fmt.Errorf("unpaired ML-DSA-65 key %q", name)
+			}
+			// Reserve space for the longer revocation signing role.
+			checkID := name
+			if role == "registry" {
+				checkID = "revocations:" + id
+			}
+			if _, err := signatureagility.SigningInput(signatureagility.DomainPluginArtifact, signatureagility.AlgorithmMLDSA65, checkID, nil); err != nil {
+				return PluginTrustRoots{}, err
+			}
+			raw, err := base64.RawURLEncoding.DecodeString(encoded)
+			if err != nil || base64.RawURLEncoding.EncodeToString(raw) != encoded {
+				return PluginTrustRoots{}, fmt.Errorf("invalid ML-DSA-65 encoding for %q", name)
+			}
+			key, err := mldsa.NewPublicKey(mldsa.MLDSA65(), raw)
+			if err != nil {
+				return PluginTrustRoots{}, fmt.Errorf("invalid ML-DSA-65 key %q: %w", name, err)
+			}
+			out.MLDSA65[name] = key
+		}
+	}
 	if len(doc.FirstPartyAuthorKeyIDs) > 0 {
 		out.FirstPartyAuthorKeyIDs = make(map[string]struct{}, len(doc.FirstPartyAuthorKeyIDs))
 		for _, kid := range doc.FirstPartyAuthorKeyIDs {
@@ -140,7 +170,12 @@ func rejectNullTrustRootFields(raw []byte) error {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return fmt.Errorf("decode plugin trust roots: %w", err)
 	}
-	for _, field := range []string{"authors", "registries", "firstPartyAuthorKeyIDs"} {
+	for field := range top {
+		if strings.EqualFold(field, "mlDsa65") && field != "mlDsa65" {
+			return errors.New("plugin trust roots require exact mlDsa65 spelling")
+		}
+	}
+	for _, field := range []string{"authors", "registries", "firstPartyAuthorKeyIDs", "mlDsa65"} {
 		if val, ok := top[field]; ok && bytes.Equal(bytes.TrimSpace(val), []byte("null")) {
 			return fmt.Errorf("plugin trust roots field %q must not be null", field)
 		}

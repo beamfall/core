@@ -56,6 +56,10 @@ type RevocationStatus struct {
 // keys, unknown fields, and trailing data) and verifies its Ed25519 signature
 // against roots.Registries.
 func ParseAndVerifyRevocationList(raw []byte, roots PluginTrustRoots) (RevocationList, error) {
+	raw, err := roots.RegistryDocument("revocations", raw)
+	if err != nil {
+		return RevocationList{}, fmt.Errorf("%w: %w", ErrRevocationCorrupt, err)
+	}
 	if err := rejectDuplicateJSONKeys(raw); err != nil {
 		return RevocationList{}, fmt.Errorf("%w: %w", ErrRevocationCorrupt, err)
 	}

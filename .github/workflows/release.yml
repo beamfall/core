@@ -40,6 +40,7 @@ jobs:
   attest:
     runs-on: ubuntu-latest
     outputs:
+      release_pin: ${{ steps.sign.outputs.release_pin }}
       first_party_builds_catalog: ${{ steps.first_party_builds.outputs.catalog }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
@@ -109,9 +110,12 @@ jobs:
           echo "catalog=${catalog}" >>"${GITHUB_OUTPUT}"
 
       - name: build + sign + SBOM + provenance
+        id: sign
         env:
           FIRST_PARTY_BUILDS: /tmp/first-party-builds.json
           BEAMFALL_RELEASE_SIGNING_KEY: ${{ secrets.BEAMFALL_RELEASE_SIGNING_KEY }}
+          BEAMFALL_RELEASE_MLDSA65_SEED: ${{ secrets.BEAMFALL_RELEASE_MLDSA65_SEED }}
+          BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY: ${{ vars.BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY }}
           VERSION: ${{ github.ref_name }}
           CHANNEL: stable
           INVOCATION_ID: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
@@ -121,12 +125,18 @@ jobs:
             echo "BEAMFALL_RELEASE_SIGNING_KEY secret is not set — cannot sign the release" >&2
             exit 1
           fi
+          : "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:?Set the authenticated ML-DSA-65 public key}"
+          : "${BEAMFALL_RELEASE_MLDSA65_SEED:?Provision the independent ML-DSA-65 signing seed}"
           script/release.sh
+          echo "release_pin=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY}" >>"${GITHUB_OUTPUT}"
           script/source-artifact-check.sh script/dist
 
       - name: verify the signed dist rejects tampering (fail-closed gate)
+        env:
+          BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY: ${{ steps.sign.outputs.release_pin }}
         run: |
-          go build -o /tmp/beamfall ./cmd/beamfall
+          : "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:?Missing release pin}"
+          go build -ldflags="-X github.com/beamfall/core/internal/release.pinnedMLDSA65B64=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY}" -o /tmp/beamfall ./cmd/beamfall
           # A clean dist must verify…
           /tmp/beamfall release verify --dist script/dist
           # …and a tampered copy must be rejected without mutating publication bytes.
@@ -179,7 +189,9 @@ jobs:
       - name: require first-party build catalog
         env:
           FIRST_PARTY_BUILDS_CATALOG: ${{ needs.attest.outputs.first_party_builds_catalog }}
+          RELEASE_PIN: ${{ needs.attest.outputs.release_pin }}
         run: |
+          : "${RELEASE_PIN:?Missing release pin}"
           if [ -z "${FIRST_PARTY_BUILDS_CATALOG}" ]; then
             echo "attest produced no first-party build catalog — refusing to publish an image that refuses every native client" >&2
             exit 1
@@ -192,6 +204,7 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
           CHANNEL: stable
+          BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY: ${{ needs.attest.outputs.release_pin }}
           FIRST_PARTY_BUILDS_CATALOG: ${{ needs.attest.outputs.first_party_builds_catalog }}
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:

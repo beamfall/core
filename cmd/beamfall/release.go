@@ -211,6 +211,10 @@ func releaseAttest(args []string, stdout io.Writer) error {
 		*timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
 
+	pqSeed, err := release.DecodeSeed(os.Getenv("BEAMFALL_RELEASE_MLDSA65_SEED"))
+	if err != nil {
+		return fmt.Errorf("ML-DSA-65: %w", err)
+	}
 	written, err := release.Attest(release.AttestOptions{
 		Dir:                 *dir,
 		Version:             *version,
@@ -220,6 +224,7 @@ func releaseAttest(args []string, stdout io.Writer) error {
 		InvocationID:        *invocationID,
 		AdditionalArtifacts: additionalArtifacts,
 		SigningSeed:         seed,
+		MLDSASeed:           pqSeed,
 		AllowUnsigned:       *allowUnsigned,
 	})
 	if err != nil {

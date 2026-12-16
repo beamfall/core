@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -1011,6 +1012,7 @@ func decodeEd25519PublicKey(encoded string) (ed25519.PublicKey, error) {
 
 func cloneTrustRoots(roots PluginTrustRoots) PluginTrustRoots {
 	out := PluginTrustRoots{
+		MLDSA65:                maps.Clone(roots.MLDSA65),
 		Authors:                make(map[string]ed25519.PublicKey, len(roots.Authors)),
 		Registries:             make(map[string]RegistryTrustRoot, len(roots.Registries)),
 		ChecksVersions:         cloneStringSet(roots.ChecksVersions),

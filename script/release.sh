@@ -2,6 +2,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+pq_ldflag=""
+if [[ -n "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:-}" || -n "${BEAMFALL_RELEASE_MLDSA65_SEED:-}" ]]; then
+  if [[ ! "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:-}" =~ ^[A-Za-z0-9+/]+=$ || ${#BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY} -ne 2604 || -z "${BEAMFALL_RELEASE_MLDSA65_SEED:-}" ]]; then
+    echo "Release requires both a base64 ML-DSA-65 public key and signing seed" >&2
+    exit 1
+  fi
+  pq_ldflag="-X github.com/beamfall/core/internal/release.pinnedMLDSA65B64=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY}"
+fi
 DIST="${ROOT}/script/dist"
 VERSION="${VERSION:-$(git -C "${ROOT}" describe --tags --always --dirty)}"
 CHANNEL="${CHANNEL:-stable}"
@@ -114,7 +122,7 @@ for target in "${targets[@]}"; do
   # owners register their own.
   CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
     go build -trimpath \
-      -ldflags="-s -w -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${VERSION} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${BUILD_DATE} -X github.com/beamfall/core/internal/capabilities.SourceOfferURL=${offer_url}${first_party_ldflag} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled_credentials}" \
+      -ldflags="-s -w ${pq_ldflag} -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${VERSION} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${BUILD_DATE} -X github.com/beamfall/core/internal/capabilities.SourceOfferURL=${offer_url}${first_party_ldflag} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled_credentials}" \
       -o "${work}/beamfall" ./cmd/beamfall
 
   python3 "${ROOT}/script/source-artifact.py" write \
@@ -169,7 +177,7 @@ echo "release archives written to ${DIST}"
 #                                 `beamfall release verify` will reject
 TOOL="${TMPDIR:-/tmp}/beamfall-attest-tool.$$"
 trap 'rm -f "${TOOL}"' EXIT
-CGO_ENABLED=0 go build -o "${TOOL}" ./cmd/beamfall
+CGO_ENABLED=0 go build -ldflags="${pq_ldflag}" -o "${TOOL}" ./cmd/beamfall
 
 attest_args=(
   release attest

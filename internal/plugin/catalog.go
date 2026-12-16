@@ -100,13 +100,21 @@ func (c *CatalogConsumer) CachedOnly() (CatalogAvailability, error) {
 	return CatalogAvailability{Entries: entries, Stale: cachedRaw != nil}, cacheErr
 }
 
+func (c *CatalogConsumer) verifyCatalog(raw []byte) (catalogindex.Index, error) {
+	data, err := c.roots.RegistryDocument("catalog", raw)
+	if err != nil {
+		return catalogindex.Index{}, err
+	}
+	return catalogindex.ParseAndVerifyWithOptions(data, c.registryKeys(), 0, c.verifyOpts)
+}
+
 func (c *CatalogConsumer) checkIndex(ctx context.Context) (catalogindex.Index, bool, error) {
 	cachedRaw, cached, cacheErr := c.loadCache()
 	candidateRaw, err := c.fetch(ctx)
 	if err != nil {
 		return cached, cachedRaw != nil, errors.Join(cacheErr, err)
 	}
-	candidate, err := catalogindex.ParseAndVerifyWithOptions(candidateRaw, c.registryKeys(), 0, c.verifyOpts)
+	candidate, err := c.verifyCatalog(candidateRaw)
 	if err != nil {
 		return cached, cachedRaw != nil, errors.Join(cacheErr, fmt.Errorf("%w: %w", ErrCatalogCorrupt, err))
 	}
@@ -130,7 +138,7 @@ func (c *CatalogConsumer) loadCache() ([]byte, catalogindex.Index, error) {
 	if err != nil {
 		return nil, catalogindex.Index{}, fmt.Errorf("read plugin catalog cache: %w", err)
 	}
-	index, err := catalogindex.ParseAndVerifyWithOptions(raw, c.registryKeys(), 0, c.verifyOpts)
+	index, err := c.verifyCatalog(raw)
 	if errors.Is(err, catalogindex.ErrLegacySchema) {
 		// A schema 1 cache from before the schema 2 upgrade is not corrupt,
 		// only superseded: treat it as absent so the next fetch replaces it.
