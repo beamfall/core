@@ -50,6 +50,7 @@ import {
 } from "../lib/searchRows";
 import { useLiveSearch, useSearchShortcut } from "../lib/useLiveSearch";
 import { playQueueOf } from "../lib/watchQueue";
+import { SharedResults, usePeerSearch } from "./SharedLibraryPage";
 
 const MODE_LABEL: Record<SearchMode, StringKey> = {
   keyword: "searchModeKeyword",
@@ -123,6 +124,7 @@ export function SearchPage() {
     // Replace, so Back leaves the search instead of undoing it a letter at a time,
     // while keeping active `?mode=` lens parameters intact.
     const nextParams = new URLSearchParams(params);
+    nextParams.delete("shared");
     if (next) nextParams.set("q", next);
     else nextParams.delete("q");
     setParams(nextParams, { replace: true });
@@ -166,7 +168,9 @@ export function SearchPage() {
   // is absent or the index is empty; say so without failing.
   // Only once the current query and mode have been answered, not while they load.
   const fellBack = answered && !live.loading && mode !== "keyword" && live.servedMode === "keyword";
-  const noResults = Boolean(live.term) && answered && total === 0;
+  const remote = usePeerSearch(mode === "keyword" && lensMode === "all" ? live.term : "");
+  const noResults =
+    Boolean(live.term) && answered && total === 0 && !remote.pending && !remote.hits.length;
 
   return (
     <AppShell actions={<ViewerActions />}>
@@ -230,6 +234,20 @@ export function SearchPage() {
             </Button>
           )}
         </form>
+        {(remote.hits.length > 0 || remote.pending || remote.failed.length > 0) && (
+          <section className="space-y-3">
+            <h2 className="text-lg font-semibold">Shared libraries</h2>
+            <SharedResults
+              compact
+              key={live.term + params.get("shared")}
+              results={remote}
+              initial={params.get("shared") ?? undefined}
+            />
+          </section>
+        )}
+        {remote.hits.length > 0 && total > 0 && (
+          <h2 className="text-lg font-semibold">Development</h2>
+        )}
         {live.failed && <InlineAlert tone="danger">{t("searchUnavailable")}</InlineAlert>}
         {fellBack && (
           <p className="text-sm text-[var(--text-secondary)]" role="status">

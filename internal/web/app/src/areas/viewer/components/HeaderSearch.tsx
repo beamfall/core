@@ -7,6 +7,7 @@ import {
   withExperienceModeParam,
 } from "@/components/chrome/experienceLens";
 import { Autocomplete } from "@/components/ui/astryx-primitives";
+import { peer, peers } from "@/lib/circleDirectory";
 import type { SearchResultItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useI18n } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
@@ -31,10 +32,12 @@ import {
   queueWindow,
   rememberFullCatalogQueue,
 } from "../lib/watchQueue";
+import { usePeerSearch } from "../pages/SharedLibraryPage";
 import { preloadPlayer } from "../player/preload";
 
 /** One action on a result row: open the item, or play it. */
 interface Cell {
+  shared?: string;
   item: SearchResultItem;
   play: boolean;
 }
@@ -69,7 +72,8 @@ export function HeaderSearch() {
     [live.items, activeLens],
   );
 
-  const groups = useMemo<CellGroup[]>(
+  const remote = usePeerSearch(lensMode === "all" ? live.term : "");
+  const localGroups = useMemo<CellGroup[]>(
     () =>
       groupSearchRows(scopedItems.slice(0, HEADER_SEARCH_ROWS), t, [displayLocale, locale]).map(
         (group) => ({
@@ -87,8 +91,39 @@ export function HeaderSearch() {
       ),
     [scopedItems, t, displayLocale, locale],
   );
-  const total = scopedItems.length;
-  const settled = live.items !== null && !live.loading;
+  const sharedGroups: CellGroup[] = peers.flatMap(({ name }) => {
+    const hits = remote.hits.filter((h) => h.source === name).slice(0, 4);
+    return hits.length
+      ? [
+          {
+            key: "peer-" + name,
+            label: name,
+            items: hits.map((h) => ({
+              play: false,
+              shared: name,
+              item: {
+                ...h.item,
+                kind: "media" as const,
+                mode: "keyword" as const,
+                score: 0,
+                libraryTitle: h.libraryTitle,
+                artworkSlots: {
+                  poster: peer(name).prefix + "/art/" + encodeURIComponent(h.item.id),
+                },
+              },
+            })),
+          },
+        ]
+      : [];
+  });
+  const groups = [
+    ...sharedGroups,
+    ...localGroups.map((g) =>
+      sharedGroups.length ? { ...g, label: "Development · " + g.label } : g,
+    ),
+  ];
+  const total = scopedItems.length + remote.hits.length;
+  const settled = live.items !== null && !live.loading && !remote.pending;
   // Until a new query settles the rows on show answer the previous one, so they
   // cannot be picked.
   const stale = live.loading;
@@ -104,12 +139,22 @@ export function HeaderSearch() {
   // Playable rows are the player's queue in the order they are listed (CORE-1143).
   const queue = useMemo(
     () =>
-      playQueueOf(groups.flatMap((group) => group.items.filter((c) => !c.play).map((c) => c.item))),
-    [groups],
+      playQueueOf(
+        localGroups.flatMap((group) => group.items.filter((c) => !c.play).map((c) => c.item)),
+      ),
+    [localGroups],
   );
 
   function activate(cell: Cell) {
     const { item } = cell;
+    if (cell.shared) {
+      navigate(
+        searchPagePath(live.term) +
+          "&shared=" +
+          encodeURIComponent(JSON.stringify([cell.shared, item.id])),
+      );
+      return;
+    }
     if (cell.play) {
       const state: PlayerNavState = { ...navTitleState(identity, item.title) };
       // A one-item queue still goes, so it ends an earlier Play all queue.

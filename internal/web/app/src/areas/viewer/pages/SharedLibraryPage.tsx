@@ -1,0 +1,395 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useParams } from "react-router";
+import { AppShell } from "@/components/chrome/AppShell";
+import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  type Catalog,
+  type Entry,
+  enabled,
+  local,
+  type Member,
+  memberKey,
+  peer,
+  peers,
+  readPeer,
+  resolveBinding,
+  useDirectory,
+} from "@/lib/circleDirectory";
+import { fetchSourceItems } from "@/lib/graphql/viewer";
+import { ViewerActions } from "../components/ViewerActions";
+import { Avatar, avatarKey, Player } from "./CirclesPage";
+
+type Hit = { item: Entry; source: string; mode?: string; libraryTitle: string };
+type Page = { items: Hit[]; more: boolean; failed?: boolean };
+type Target = { source: string; id: string; title: string; pluginID?: string | null };
+const limit = 36;
+async function pageFor(m: Target, q: string, offset: number, signal: AbortSignal): Promise<Page> {
+  if (m.source === local) {
+    const items = await fetchSourceItems(
+      {
+        kind: "all-items",
+        query: q,
+        libraryID: m.id,
+        entityID: "",
+        fieldFilters: null,
+        limit: limit + 1,
+        offset,
+      },
+      signal,
+    );
+    return {
+      items: items
+        .slice(0, limit)
+        .filter((i) => !i.locked && i.libraryID === m.id)
+        .map((item) => ({ item, source: local, libraryTitle: m.title })),
+      more: items.length > limit,
+    };
+  }
+  const data: Catalog = await readPeer(m.source, m.id, q, offset, signal);
+  if (m.id && (!data.libraries[m.id] || data.libraries[m.id].pluginID !== m.pluginID))
+    throw Error();
+  return {
+    items: data.items.flatMap((item) => {
+      const l = data.libraries[item.libraryID ?? ""];
+      if (!l || (m.id && l.id !== m.id)) return [];
+      return [{ item, source: m.source, mode: l.mode, libraryTitle: l.title }];
+    }),
+    more: data.more,
+  };
+}
+export function grouped(hits: Hit[], sorted = true) {
+  const map = new Map<string, Hit[]>();
+  for (const hit of hits) {
+    const key = hit.item.id.startsWith("media-sha256-")
+      ? hit.item.id
+      : JSON.stringify([hit.source, hit.item.libraryID, hit.item.id]);
+    const row = map.get(key) ?? [];
+    if (!row.some((h) => h.source === hit.source && h.item.libraryID === hit.item.libraryID))
+      row.push(hit);
+    map.set(key, row);
+  }
+  if (!sorted) return [...map.values()];
+  return [...map.values()].sort(([a], [b]) =>
+    a.item.title.localeCompare(b.item.title, undefined, { numeric: true }),
+  );
+}
+export function nextPage(previous: Page[], action: "first" | "load" | "retry") {
+  if (action === "first") return 0;
+  const last = previous.at(-1);
+  if (action === "retry") return last?.failed ? previous.length - 1 : null;
+  return last?.more ? previous.length : null;
+}
+function usePages(targets: Target[], term: string) {
+  const scope = JSON.stringify([targets, term]);
+  const [request, dispatch] = useState<{ scope: string; action: "load" | "retry" }>();
+  const [result, setResult] = useState<{ scope: string; pages: Record<string, Page[]> }>({
+    scope: "",
+    pages: {},
+  });
+  const pages = result.scope === scope ? result.pages : {};
+
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    const action = request?.scope === scope ? request.action : "first";
+    if (request && request.scope !== scope) {
+      dispatch(undefined);
+      return;
+    }
+    if (!targets.length) {
+      setPending(false);
+      setResult({ scope, pages: {} });
+      return;
+    }
+    const ac = new AbortController();
+    setPending(true);
+    const timer = setTimeout(async () => {
+      await Promise.all(
+        targets.map(async (m) => {
+          const key = JSON.stringify([m.source, m.id]);
+          const previous = pages[key] ?? [];
+          const count = nextPage(previous, action);
+          if (count === null) return;
+          let page: Page;
+          try {
+            page = await pageFor(m, term, count * limit, ac.signal);
+          } catch {
+            page = { items: [], more: false, failed: true };
+          }
+          if (ac.signal.aborted) return;
+          setResult((old) => ({
+            scope,
+            pages: {
+              ...(old.scope === scope ? old.pages : {}),
+              [key]: [...previous.slice(0, count), page],
+            },
+          }));
+        }),
+      );
+      if (!ac.signal.aborted) setPending(false);
+    }, 160);
+    return () => {
+      ac.abort();
+      clearTimeout(timer);
+    };
+    // The serialized scope includes all source identities and the term. Results
+    // arriving independently must not restart other in-flight reads.
+  }, [scope, request]);
+  const groups = Object.values(pages);
+  const hits = groups.flatMap((g) => g.flatMap((p) => p.items));
+  const failed = targets.filter((m) => pages[JSON.stringify([m.source, m.id])]?.at(-1)?.failed);
+  return {
+    hits,
+    failed,
+    pending: !!targets.length && (pending || result.scope !== scope),
+    more: groups.some((g) => g.at(-1)?.more),
+    load: () => dispatch({ scope, action: "load" }),
+    retry: () => dispatch({ scope, action: "retry" }),
+  };
+}
+export function usePeerSearch(term: string) {
+  const targets =
+    enabled && term ? peers.map(({ name }) => ({ source: name, id: "", title: name })) : [];
+  return usePages(targets, term);
+}
+export function SharedResults({
+  results,
+  compact = false,
+  initial,
+}: {
+  results: ReturnType<typeof usePages>;
+  compact?: boolean;
+  initial?: string;
+}) {
+  const [playing, setPlaying] = useState<Hit>();
+  const [expanded, setExpanded] = useState(false);
+  const rows = useMemo(() => grouped(results.hits, !compact), [results.hits, compact]);
+  const choice =
+    playing ??
+    (initial
+      ? results.hits.find(
+          (h) => JSON.stringify([h.source, h.item.id]) === initial && h.mode !== "browse",
+        )
+      : undefined);
+  const [closed, setClosed] = useState(false);
+  const top = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (playing && !closed && top.current && top.current.getBoundingClientRect().top < 0)
+      top.current.scrollIntoView({ block: "start" });
+  }, [playing, closed]);
+  return (
+    <section ref={top} className="scroll-mt-20 space-y-4">
+      {choice && !closed && (
+        <Player
+          key={choice.source + choice.item.id}
+          choice={choice}
+          image={localStorage.getItem(avatarKey(choice.source)) ?? undefined}
+          close={() => {
+            setPlaying(undefined);
+            setClosed(true);
+          }}
+        />
+      )}
+      {results.failed.map((m) => (
+        <InlineAlert key={m.source + m.id} tone="danger">
+          {m.source} unavailable.{" "}
+          <Button variant="ghost" disabled={results.pending} onClick={results.retry}>
+            Retry
+          </Button>
+        </InlineAlert>
+      ))}
+      {results.pending && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Searching libraries…
+        </p>
+      )}
+      {!compact && !rows.length && !results.pending && !results.failed.length && (
+        <p>No matching titles</p>
+      )}
+      <div
+        className={
+          compact
+            ? "flex gap-4 overflow-x-auto pb-3"
+            : "grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] gap-5"
+        }
+      >
+        {(compact && !expanded ? rows.slice(0, 10) : rows).map((row) => {
+          const { source, item, libraryTitle } = row[0];
+          return (
+            <article
+              key={JSON.stringify([source, item.id, item.libraryID])}
+              className={compact ? "w-44 shrink-0 space-y-2" : "min-w-0 space-y-2"}
+            >
+              <div className="relative overflow-hidden rounded-lg bg-muted">
+                <img
+                  loading="lazy"
+                  alt=""
+                  className={
+                    (compact
+                      ? "aspect-video"
+                      : item.mediaClass === "audio"
+                        ? "aspect-square"
+                        : "aspect-[2/3]") + " w-full object-cover"
+                  }
+                  src={
+                    (source === local ? "/api/media/artwork/" : peer(source).prefix + "/art/") +
+                    encodeURIComponent(item.id) +
+                    (source === local ? "/poster" : "")
+                  }
+                  onError={(e) => {
+                    e.currentTarget.style.visibility = "hidden";
+                  }}
+                />
+              </div>
+              <h3 className="truncate font-semibold" title={item.title}>
+                {item.title}
+              </h3>
+              <p className="truncate text-sm text-muted-foreground">
+                {[item.byline?.join(", "), item.year, libraryTitle].filter(Boolean).join(" · ")}
+              </p>
+              {row.map((hit) => (
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  key={JSON.stringify([hit.source, hit.item.libraryID])}
+                  aria-label={
+                    (hit.mode === "browse" ? "Browse " : "Play ") +
+                    hit.item.title +
+                    " from " +
+                    hit.source
+                  }
+                  disabled={hit.mode === "browse"}
+                  onClick={() => {
+                    setPlaying(hit);
+                    setClosed(false);
+                  }}
+                >
+                  <Avatar
+                    source={hit.source}
+                    image={localStorage.getItem(avatarKey(hit.source)) ?? undefined}
+                  />
+                  <span className="truncate">
+                    {hit.source}
+                    {hit.mode === "browse" ? " · Browse only" : ""}
+                  </span>
+                </Button>
+              ))}
+            </article>
+          );
+        })}
+      </div>
+      {compact && !expanded && rows.length > 10 ? (
+        <Button variant="outline" onClick={() => setExpanded(true)}>
+          Show all {rows.length}
+        </Button>
+      ) : (
+        results.more && (
+          <Button variant="outline" disabled={results.pending} onClick={results.load}>
+            Load more
+          </Button>
+        )
+      )}
+    </section>
+  );
+}
+export function SharedLibraryPage() {
+  const params = useParams();
+  const { bindings, members, loading, offline, refresh } = useDirectory();
+  const group = bindings.find((b) => b.id === params.group);
+  const selected = group
+    ? resolveBinding(group, members)
+    : members.filter(
+        (m) => m.source === params.source && m.id === params.library && m.source !== local,
+      );
+  return (
+    <Collection
+      key={JSON.stringify(params)}
+      members={selected}
+      title={group?.name ?? selected[0]?.title ?? "Shared library"}
+      missing={(group?.keys.length ?? 1) > selected.length && !loading}
+      loading={loading}
+      refresh={refresh}
+      offline={offline}
+    />
+  );
+}
+function Collection({
+  members,
+  title,
+  missing,
+  loading,
+  refresh,
+  offline,
+}: {
+  members: Member[];
+  title: string;
+  missing: boolean;
+  loading: boolean;
+  refresh: () => void;
+  offline: string[];
+}) {
+  const [query, setQuery] = useState("");
+  const [filter, setActive] = useState("");
+  const active = members.some((m) => memberKey(m) === filter) ? filter : "";
+  const results = usePages(
+    active ? members.filter((m) => memberKey(m) === active) : members,
+    query.trim(),
+  );
+  return (
+    <AppShell actions={<ViewerActions />}>
+      <PageContainer>
+        <PageHeader
+          title={title}
+          subtitle={members.map((m) => m.source + " · " + m.title).join("   /   ")}
+        />
+        {missing && (
+          <InlineAlert tone="danger">
+            {offline.length
+              ? offline.join(", ") + " unavailable."
+              : "A library is no longer shared."}
+            <Button variant="ghost" onClick={refresh}>
+              Refresh
+            </Button>
+          </InlineAlert>
+        )}
+        {loading && !members.length ? (
+          <p role="status">Loading libraries…</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              {members.length > 1 && (
+                <>
+                  <Button variant={!active ? "default" : "outline"} onClick={() => setActive("")}>
+                    All servers
+                  </Button>
+                  {members.map((m) => (
+                    <Button
+                      key={memberKey(m)}
+                      variant={active === memberKey(m) ? "default" : "outline"}
+                      onClick={() => setActive(memberKey(m))}
+                    >
+                      {m.source} · {m.title}
+                    </Button>
+                  ))}
+                </>
+              )}
+              <Input
+                type="search"
+                aria-label={"Search " + title}
+                className="min-w-48 flex-1"
+                placeholder={"Search " + title}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <SharedResults
+              key={JSON.stringify([query, active, members.map(memberKey)])}
+              results={results}
+            />
+          </>
+        )}
+      </PageContainer>
+    </AppShell>
+  );
+}

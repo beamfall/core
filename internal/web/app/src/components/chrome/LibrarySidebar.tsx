@@ -28,6 +28,7 @@ import {
 import { Link } from "react-router";
 import { timelineField } from "@/areas/viewer/lib/timeline";
 import { Input } from "@/components/ui/input";
+import { enabled } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import type { LibrarySummary, NavigationNode, PluginSurfaceDescriptor } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -41,6 +42,7 @@ import {
   withExperienceModeParam,
 } from "./experienceLens";
 import { ModeLensPill } from "./ModeLensPill";
+import { SharedSidebar } from "./SharedSidebar";
 import {
   applySidebarPrefs,
   EMPTY_SIDEBAR_PREFS,
@@ -447,10 +449,13 @@ export function LibrarySidebar({
       <nav aria-label={t("navLabel")}>
         <ModeLensPill variant="sidebar" collapsed={collapsed && !drawer} />
         <ul className="bf-side-list">{aggregates.map(item)}</ul>
+        {enabled && lensMode === "all" && (
+          <SharedSidebar pathname={pathname} onNavigate={onNavigate} />
+        )}
         {allLibraryNodes.length > 0 && (
           <div id={sidebarGroupId(id, "libraries")}>
             <div className="bf-side-heading-row">
-              <h2 className="bf-side-heading">{t("libraries")}</h2>
+              <h2 className="bf-side-heading">{enabled ? "Development" : t("libraries")}</h2>
               {canEdit &&
                 !editing &&
                 editButton("libraries", t("sidebarEdit"), () =>

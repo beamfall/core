@@ -1,0 +1,98 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	st "github.com/beamfall/core/internal/streamtoken"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestOwnerPolicy(t *testing.T) {
+	t.Chdir(t.TempDir())
+	enabled := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/manifest":
+			_, _ = w.Write([]byte(`{"libraries":[{"id":"a","pluginID":"demo"},{"id":"b","pluginID":"other"}]}`))
+		case "/api/graphql":
+			var q struct{ Query string }
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+				t.Error(err)
+				return
+			}
+			if !enabled {
+				w.WriteHeader(403)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"currentSession":{"profileID":"owner","deviceRole":"viewer"},"media":{"id":"media-1","libraryID":"a"}}}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	o := owner{client: srv.Client(), endpoint: srv.URL, pin: "pinned", profile: "owner", guest: "visitor", session: "one"}
+	o.tokens = st.NewService([]byte(random()), time.Now)
+	o.tokens.SetCircleLeaseResolver(&o)
+	ctx := context.Background()
+	policy := func(mode string) {
+		b, e := json.Marshal(map[string]any{"peer": "pinned", "libraries": map[string]share{"a": {Plugin: "demo", Mode: mode}, "b": {Plugin: "demo", Mode: "direct"}}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile("libraries.json", b, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	policy("direct")
+	token, e := o.issue(ctx, "one", "media-1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = o.tokens.VerifyCircle(ctx, token, o.binding("one", "media-1")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = o.tokens.VerifyCircle(ctx, token, o.binding("one", "other")); e == nil {
+		t.Fatal("accepted different media")
+	}
+	if _, e = o.tokens.VerifyCircle(ctx, token, o.binding("one", "")); e == nil {
+		t.Fatal("accepted stream lease as catalog")
+	}
+	o.session = "two"
+	if _, e = o.tokens.VerifyCircle(ctx, token, o.binding("one", "media-1")); e == nil {
+		t.Fatal("old session accepted")
+	}
+	for _, mode := range []string{"private", "unknown", "browse", "direct", "fallback"} {
+		policy(mode)
+		libs, e := o.libraries(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, ok := libs["b"]; ok {
+			t.Fatal("plugin changed")
+		}
+		if _, ok := libs["a"]; ok != (mode == "direct" || mode == "fallback" || mode == "browse") {
+			t.Fatal(mode)
+		}
+		_, e = o.issue(ctx, "two", "media-1")
+		if (e == nil) != (mode == "direct" || mode == "fallback") {
+			t.Fatal(mode, e)
+		}
+	}
+	enabled = false
+	if _, e = o.issue(ctx, "two", ""); e == nil {
+		t.Fatal("refused Viewer still active")
+	}
+}
+
+func TestRejectUntrustedMediaTargets(t *testing.T) {
+	o := owner{endpoint: "https://owner.invalid"}
+	for _, path := range []string{"//other.invalid/steal", "http://owner.invalid/api/media/direct/x", "../outside", "%2e%2e/outside", "/admin"} {
+		if _, err := o.call(t.Context(), path, nil, ""); err != errDenied {
+			t.Errorf("accepted %q", path)
+		}
+	}
+}
