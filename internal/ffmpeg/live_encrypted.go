@@ -64,6 +64,20 @@ func uploadedHLSOutputArgs(output string, out uploadOutput) []string {
 	)
 }
 
+// singleScaleArgs bounds the simple 720p filter graph on Apple silicon
+// (CORE-4668). A host-wide worker pool per stream competes with x264
+// during concurrent playback. Leave decoder and encoder budgets unchanged.
+func singleScaleArgs(r Rendition, goos, arch string) []string {
+	if goos != "darwin" || arch != "arm64" || r.Height != 720 || r.hwAccel != "" || !multiRungShape(r) {
+		return nil
+	}
+	if r.SourceVideoCodec != "h264" || r.SourceVideoBitDepth != 8 || (r.VideoCodec != "" && r.VideoCodec != "h264") ||
+		r.needsToneMap() || interlacedFieldOrder(r.FieldOrder) || nonSquareSampleAspect(r.SampleAspectRatio) {
+		return nil
+	}
+	return []string{"-filter_threads", "2"}
+}
+
 // StartUploadedHLSSegments is StartHLSSegments with an upload output sink.
 // The source remains a confined file, while no scratch path is writable by
 // the child process itself.
@@ -72,6 +86,7 @@ func (r *Runner) StartUploadedHLSSegments(ctx context.Context, src string, ep Up
 		return nil, fmt.Errorf("ffmpeg: invalid segment start %d of %ds", startSegment, segmentSeconds)
 	}
 	return r.startUploadedHLSProcess(ctx, src, ep, rendition, func(io segmentIO, rendition Rendition) []string {
+		io.inputOptions = append(io.inputOptions, singleScaleArgs(rendition, runtime.GOOS, runtime.GOARCH)...)
 		return segmentArgsFor(io, startSegment, segmentSeconds, rendition)
 	})
 }
