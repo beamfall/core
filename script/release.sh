@@ -12,9 +12,6 @@ if [[ ${1:-} == --sign-prepared ]]; then
   sign_prepared=true
   : "${BEAMFALL_RELEASE_SIGNING_KEY:?Missing signing key}"
   : "${BEAMFALL_ATTEST_TOOL:?Set the path to a trusted pinned beamfall executable}"
-elif [[ -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} || -n ${BEAMFALL_RELEASE_MLDSA65_SEED:-} ]]; then
-  echo "Build without credentials using --prepare-for-attestation, then use --sign-prepared on a clean signer" >&2
-  exit 2
 fi
 prepare=false
 if [[ ${1:-} == --prepare-for-attestation ]]; then
@@ -77,6 +74,11 @@ elif [ "${BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS:-}" = 1 ]; then
   echo "WARNING: FIRST_PARTY_BUILDS unset (allowed by BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS=1): this build carries no first-party native build catalog and refuses every native client (unknown-build)" >&2
 else
   echo "FIRST_PARTY_BUILDS is required: a release without the first-party native build catalog refuses every native client (unknown-build). Point it at the release's beamfall.first-party-builds/v1 manifest, or set BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS=1 for a local build." >&2
+  exit 2
+fi
+
+if [[ $sign_prepared == false && ( -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} || -n ${BEAMFALL_RELEASE_MLDSA65_SEED:-} ) ]]; then
+  echo "Build without credentials using --prepare-for-attestation, then use --sign-prepared on a clean signer" >&2
   exit 2
 fi
 
