@@ -1,16 +1,16 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
-import manifest from "../../../../../vendor/oscillux/visuals.json";
+
 import { VisualControls } from "../VisualControls";
 import { VisualSettings } from "../VisualSettings";
 import {
   getVisualChoice,
   resetVisualChoiceForTest,
+  setListeningMode,
   setShownVisual,
   setVisualChoice,
   stepVisual,
-  toggleVisualizer,
   useVisualChoice,
 } from "./visualChoice";
 import {
@@ -23,7 +23,14 @@ import {
   setVisualPrefs,
   switchStyleIndex,
 } from "./visualPrefs";
-import { nextInRotation, ROTATE_SECONDS, steppedVisual, VISUALS, visualById } from "./visuals";
+import {
+  nextInRotation,
+  ROTATE_SECONDS,
+  steppedVisual,
+  VISUALS,
+  visualById,
+  visualFor,
+} from "./visuals";
 
 const KEY = "beamfall.visualChoice";
 
@@ -36,15 +43,24 @@ describe("visual choice and rotation (CORE-2368)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("offers every visual the pinned Oscillux release ships for web", () => {
-    expect(VISUALS).toHaveLength(63);
-    expect(VISUALS.map((v) => v.id)).toEqual(manifest.visuals.map((v) => v.id));
+  it("offers only the curated list and reserves Cover Drift for Ambient", () => {
+    expect(VISUALS.map((v) => v.id)).toEqual([
+      "waveform",
+      "ribbons",
+      "filament",
+      "drift",
+      "spectrum",
+      "seismograph",
+      "photo-veil",
+    ]);
+    expect(visualById("cover-drift")?.imageInput).toBe(true);
+    expect(visualById("drift")?.imageInput).toBe(true);
     expect(new Set(VISUALS.map((v) => v.id)).size).toBe(VISUALS.length);
     expect(VISUALS.some((v) => v.calm)).toBe(true);
   });
 
-  it("defaults to rotate and keeps a choice in this browser", () => {
-    expect(getVisualChoice()).toBe("rotate");
+  it("defaults to Artwork and keeps a choice in this browser", () => {
+    expect(getVisualChoice()).toBe("off");
     const id = VISUALS[3].id;
     setVisualChoice(id);
     expect(window.localStorage.getItem(KEY)).toBe(id);
@@ -53,12 +69,12 @@ describe("visual choice and rotation (CORE-2368)", () => {
     setVisualChoice("album");
     expect(window.localStorage.getItem(KEY)).toBe("album");
     setVisualChoice("rotate");
-    expect(window.localStorage.getItem(KEY)).toBeNull();
+    expect(window.localStorage.getItem(KEY)).toBe("rotate");
   });
 
-  it("reads an unknown stored visual as rotate", () => {
+  it("reads an unknown stored visual as Artwork", () => {
     window.localStorage.setItem(KEY, "not-a-visual");
-    expect(getVisualChoice()).toBe("rotate");
+    expect(getVisualChoice()).toBe("off");
   });
 
   it("re-renders hook users when the choice changes", () => {
@@ -70,14 +86,16 @@ describe("visual choice and rotation (CORE-2368)", () => {
   it("rotates to a different visual, and only calm ones under reduced motion", () => {
     for (let i = 0; i < 20; i++) {
       const r = i / 20;
+      expect(visualFor(String(i)).imageInput).toBe(false);
+      expect(nextInRotation(null, false, () => r).imageInput).toBe(false);
       expect(nextInRotation(VISUALS[0].id, false, () => r).id).not.toBe(VISUALS[0].id);
       const calm = nextInRotation(null, true, () => r);
       expect(visualById(calm.id)?.calm).toBe(true);
     }
-    expect(nextInRotation(null, false, () => 0.999999).id).toBe(VISUALS[VISUALS.length - 1].id);
+    expect(nextInRotation(null, false, () => 0.999999).imageInput).toBe(false);
   });
 
-  it("shows a select with rotate, album, off and every visual by name", () => {
+  it("shows three modes and only exposes the shortlist in Visualizer", () => {
     vi.stubGlobal("WebGL2RenderingContext", class {});
     vi.stubGlobal("AudioContext", class {});
     vi.stubGlobal("ResizeObserver", class {});
@@ -86,12 +104,23 @@ describe("visual choice and rotation (CORE-2368)", () => {
         <VisualSettings />
       </I18nProvider>,
     );
+    const mode = screen.getByRole("combobox", { name: "Listening mode" });
+    expect(Array.from(mode.querySelectorAll("option"), (o) => o.textContent)).toEqual([
+      "Artwork",
+      "Ambient",
+      "Visualizer",
+    ]);
+    expect(screen.queryByRole("combobox", { name: "Visualizer" })).toBeNull();
+    fireEvent.change(mode, { target: { value: "ambient" } });
+    expect(getVisualChoice()).toBe("cover-drift");
+    expect(screen.queryByRole("combobox", { name: "Transition" })).toBeNull();
+    fireEvent.change(mode, { target: { value: "visualizer" } });
     const select = screen.getByRole("combobox", { name: "Visualizer" });
-    const options = Array.from(select.querySelectorAll("option"));
-    expect(options).toHaveLength(VISUALS.length + 3);
-    expect(options.map((o) => o.value).slice(0, 3)).toEqual(["rotate", "album", "off"]);
-    expect(options[2].textContent).toBe("Off");
-    expect(options[3].textContent).toBe(VISUALS[0].name);
+    expect(Array.from(select.querySelectorAll("option"), (o) => o.value)).toEqual([
+      "rotate",
+      "album",
+      ...VISUALS.map((v) => v.id),
+    ]);
   });
 
   it("renders nothing where the browser cannot draw a visual", () => {
@@ -117,20 +146,25 @@ describe("visualizer off and stepping (CORE-2814)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps off in this browser and turns back on to the choice before it", () => {
+  it("restores the previous visual choice and persists Artwork on reload", () => {
     setVisualChoice("album");
-    toggleVisualizer();
-    expect(getVisualChoice()).toBe("off");
-    expect(window.localStorage.getItem(KEY)).toBe("off");
+    setListeningMode("ambient");
+    setListeningMode("visualizer");
+    expect(getVisualChoice()).toBe("album");
+    setListeningMode("artwork");
     resetVisualChoiceForTest();
     expect(getVisualChoice()).toBe("off");
-    // A reload forgets the choice before off, so on means rotate.
-    toggleVisualizer();
-    expect(getVisualChoice()).toBe("rotate");
-    setVisualChoice(VISUALS[5].id);
-    toggleVisualizer();
-    toggleVisualizer();
-    expect(getVisualChoice()).toBe(VISUALS[5].id);
+    setListeningMode("visualizer");
+    expect(getVisualChoice()).toBe("waveform");
+  });
+
+  it.each(["rotate", "album"])("restores the last %s effect when stepping from Ambient", (mode) => {
+    setVisualChoice(mode);
+    setShownVisual("ribbons");
+    setListeningMode("ambient");
+    setShownVisual("cover-drift");
+    stepVisual(1, false);
+    expect(getVisualChoice()).toBe("ribbons");
   });
 
   it("steps through the catalog in order and wraps at both ends", () => {
@@ -152,59 +186,35 @@ describe("visualizer off and stepping (CORE-2814)", () => {
   });
 
   it("pins the visual next to the one on screen, whatever the choice", () => {
-    setShownVisual(VISUALS[7].id);
+    setVisualChoice("rotate");
+    setShownVisual(VISUALS[2].id);
     stepVisual(1, false);
-    expect(getVisualChoice()).toBe(VISUALS[8].id);
-    setShownVisual(VISUALS[8].id);
+    expect(getVisualChoice()).toBe(VISUALS[3].id);
     stepVisual(-1, false);
-    stepVisual(-1, false);
-    // Without a newer report from the Visualizer, a step moves from the pinned choice.
-    expect(getVisualChoice()).toBe(VISUALS[7].id);
+    expect(getVisualChoice()).toBe(VISUALS[2].id);
+    setListeningMode("artwork");
+    stepVisual(1, false);
+    expect(getVisualChoice()).toBe(VISUALS[2].id);
   });
 
-  it("turns back on from off to the visual shown last, or the first", () => {
-    setVisualChoice("off");
-    stepVisual(1, false);
-    expect(getVisualChoice()).toBe(VISUALS[0].id);
-    setShownVisual(VISUALS[9].id);
-    setVisualChoice("off");
-    stepVisual(-1, false);
-    expect(getVisualChoice()).toBe(VISUALS[9].id);
-    const busy = VISUALS.find((v) => !v.calm);
-    setShownVisual(busy?.id ?? "");
-    setVisualChoice("off");
-    stepVisual(1, true);
-    expect(visualById(getVisualChoice())?.calm).toBe(true);
-  });
-
-  it("names the visual on screen and steps and toggles from the transport control", () => {
+  it("changes modes and steps from the transport", () => {
     vi.stubGlobal("WebGL2RenderingContext", class {});
     vi.stubGlobal("AudioContext", class {});
     vi.stubGlobal("ResizeObserver", class {});
-    vi.stubGlobal("matchMedia", () => ({ matches: false }));
-    setShownVisual(VISUALS[2].id);
     render(
       <I18nProvider initialLocale="en">
         <VisualControls />
       </I18nProvider>,
     );
-    const group = screen.getByRole("group", { name: "Visualizer" });
-    const buttons = Array.from(group.querySelectorAll("button"));
-    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Previous visual",
-      `Visualizer: ${VISUALS[2].name}`,
-      "Next visual",
-    ]);
-    const toggle = screen.getByRole("button", { name: `Visualizer: ${VISUALS[2].name}` });
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    const mode = screen.getByRole("combobox", { name: "Listening mode" });
+    expect(screen.queryByRole("button", { name: "Next visual" })).toBeNull();
+    fireEvent.change(mode, { target: { value: "visualizer" } });
     fireEvent.click(screen.getByRole("button", { name: "Next visual" }));
-    expect(getVisualChoice()).toBe(VISUALS[3].id);
-    fireEvent.click(toggle);
-    expect(getVisualChoice()).toBe("off");
-    const off = screen.getByRole("button", { name: "Visualizer: Off" });
-    expect(off.getAttribute("aria-pressed")).toBe("false");
+    expect(getVisualChoice()).toBe("ribbons");
     fireEvent.click(screen.getByRole("button", { name: "Previous visual" }));
-    expect(getVisualChoice()).toBe(VISUALS[2].id);
+    expect(getVisualChoice()).toBe("waveform");
+    fireEvent.change(mode, { target: { value: "artwork" } });
+    expect(getVisualChoice()).toBe("off");
   });
 
   it("renders no transport control where the browser cannot draw a visual", () => {
@@ -267,6 +277,7 @@ describe("visual rotation and switch settings (CORE-2234)", () => {
         <VisualSettings />
       </I18nProvider>,
     );
+    act(() => setVisualChoice("rotate"));
     const rotate = screen.getByRole("combobox", { name: "Change visual" });
     expect(Array.from(rotate.querySelectorAll("option"), (o) => o.textContent)).toEqual([
       "Every track and 40 s",

@@ -57,6 +57,10 @@ test("an audio item plays with an Oscillux visual in the stage", async ({ page }
     .toBeGreaterThan(1);
 
   const canvas = page.locator("[data-visualizer-slot] canvas");
+  const mode = page.getByRole("combobox", { name: "Listening mode" });
+  await expect(mode).toHaveValue("artwork");
+  await expect(canvas).toHaveCount(0);
+  await mode.selectOption("visualizer");
   await expect(canvas).toBeVisible();
   // The canvas's backing store follows its box (at least the limiter's 64 x 36).
   await expect

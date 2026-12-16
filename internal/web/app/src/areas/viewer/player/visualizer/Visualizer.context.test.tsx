@@ -128,6 +128,93 @@ function step(now: number) {
 }
 
 describe("Visualizer context loss (CORE-2482)", () => {
+  it.each([true, false])(
+    "cleans up a cover when clearing its texture throws (lost: %s)",
+    async (lost) => {
+      const bitmap = { close: vi.fn() };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(new Blob(["art"]))),
+      );
+      vi.stubGlobal(
+        "createImageBitmap",
+        vi.fn(async () => bitmap),
+      );
+      const videoRef = { current: document.createElement("video") };
+      const stage = (trackKey: string, artworkURL: string) => (
+        <Visualizer
+          videoRef={videoRef}
+          stream={direct}
+          trackKey={trackKey}
+          choice="drift"
+          artworkURL={artworkURL}
+        />
+      );
+      const { container, rerender, unmount } = render(stage("m1", "/one"));
+      await waitFor(() => expect(made.renderers[0]?.setImage).toHaveBeenCalledWith(bitmap));
+      const first = made.renderers[0];
+      const canvas = container.querySelector("canvas")!;
+      first.contextLost = lost;
+      first.setImage.mockImplementationOnce(() => {
+        throw new Error("texture unavailable");
+      });
+      rerender(stage("m2", ""));
+      expect(first.setImage).toHaveBeenLastCalledWith(null);
+      expect(bitmap.close).toHaveBeenCalledOnce();
+      if (lost) {
+        expect(container.querySelector("canvas")).toBe(canvas);
+        act(() => void canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true })));
+        act(() => void canvas.dispatchEvent(new Event("webglcontextrestored")));
+        await waitFor(() => expect(made.renderers[1]?.setImage).toHaveBeenCalledWith(null));
+        expect(pending.size).toBe(1);
+      } else {
+        expect(container.querySelector("canvas")).toBeNull();
+        expect(first.dispose).toHaveBeenCalledOnce();
+      }
+      unmount();
+      expect(bitmap.close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["cover-drift", "photo-veil"])(
+    "retries a failed cover once on entry to %s",
+    async (choice) => {
+      const bitmap = { close: vi.fn() };
+      const fetchArt = vi.fn(async () => new Response(new Blob(["art"])));
+      const decode = vi.fn(async () => bitmap).mockRejectedValueOnce(new Error("decode failed"));
+      vi.stubGlobal("fetch", fetchArt);
+      vi.stubGlobal("createImageBitmap", decode);
+      const videoRef = { current: document.createElement("video") };
+      const stage = (effect: string) => (
+        <Visualizer
+          videoRef={videoRef}
+          stream={direct}
+          trackKey="m1"
+          choice={effect}
+          artworkURL="/one"
+        />
+      );
+      const { container, rerender } = render(stage("waveform"));
+      await act(async () => {});
+      expect(decode).toHaveBeenCalledOnce();
+      expect(container.querySelector("canvas")).toBeTruthy();
+      rerender(stage("filament"));
+      expect(fetchArt).toHaveBeenCalledOnce();
+      rerender(stage(choice));
+      expect(container.querySelector("canvas")).toBeNull();
+      // Re-entering before the retry completes must reuse the pending request.
+      rerender(stage("waveform"));
+      rerender(stage(choice));
+      await act(async () => {});
+      expect(fetchArt).toHaveBeenCalledTimes(2);
+      expect(made.renderers.at(-1)?.setImage).toHaveBeenCalledWith(bitmap);
+      expect(container.querySelector("canvas")).toBeTruthy();
+      rerender(stage("waveform"));
+      rerender(stage(choice));
+      expect(fetchArt).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("suspends on loss, then rebuilds the renderer and resumes on restore", async () => {
     const { canvas } = mount();
     await waitFor(() => expect(pending.size).toBe(1));
