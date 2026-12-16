@@ -235,6 +235,11 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
       setError(true);
     };
     el.addEventListener("error", fail);
+    // A page-cache restore keeps React mounted after pagehide released the grant.
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted && abort.signal.aborted) setError(true);
+    };
+    window.addEventListener("pageshow", restore);
     window.addEventListener("pagehide", stop);
     async function start(video: HTMLVideoElement) {
       const caps = await probeCapabilityProfile();
@@ -297,7 +302,10 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
       });
     }
     start(el).catch(fail);
-    return stop;
+    return () => {
+      window.removeEventListener("pageshow", restore);
+      stop();
+    };
   }, [source, item.id, error]);
   return (
     <section className="sticky top-0 z-10 space-y-2 rounded-xl border bg-background p-3 shadow-lg">

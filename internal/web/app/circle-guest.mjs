@@ -30,7 +30,23 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
     "Content-Type": "application/json",
   };
   let session;
-  const leases = new Map();
+  // Late failures from an older request must not invalidate a new session.
+  function invalidate(current) {
+    if (session === current) session = undefined;
+  }
+  // A media refusal may only affect one library. A fresh session-scoped
+  // lease distinguishes that from a restarted owner and still lets the
+  // player release its original handle after a permission change.
+  async function checkSession(current, id) {
+    if (session !== current) return;
+    current.leases.delete(id);
+    current.leases.delete("");
+    try {
+      await authorize(current, "");
+    } catch {
+      invalidate(current);
+    }
+  }
   async function frame(operation, circleSessionId, payload) {
     const requestId = randomUUID();
     const data = await new Promise((resolve, reject) => {
@@ -71,12 +87,18 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
       throw Error("invalid frame");
     return reply;
   }
-  async function authorize(id) {
-    session ??= frame("circle-hello", randomUUID(), {
-      circleWireRevision: 2,
-      supported: [2, 1],
-    }).then((r) => r.circleSessionId);
-    const sid = await session;
+  function connection() {
+    session ??= {
+      hello: frame("circle-hello", randomUUID(), {
+        circleWireRevision: 2,
+        supported: [2, 1],
+      }).then((r) => r.circleSessionId),
+      leases: new Map(),
+    };
+    return session;
+  }
+  async function authorize({ hello, leases }, id) {
+    const sid = await hello;
     if (!leases.has(id) || leases.get(id).until <= Date.now()) {
       const p = { circleId: "preview", remoteProfileId: profile };
       if (id) p.mediaId = id;
@@ -145,11 +167,13 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
         try {
           if (!(await active())) return fail();
           const [, , op, id] = path.pathname.split("/");
+          const current = op === "pair" ? undefined : connection();
           if (op === "access") {
-            leases.delete(id);
+            current.leases.delete(id);
             try {
-              await authorize(id);
+              await authorize(current, id);
             } catch {
+              await checkSession(current, id);
               return fail();
             }
             res.writeHead(204);
@@ -161,12 +185,10 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
             headers =
               op === "pair"
                 ? { ...peer }
-                : await authorize(op === "stream" || op === "play" ? id : "");
+                : await authorize(current, op === "stream" || op === "play" ? id : "");
           } catch {
-            if (op === "catalog") {
-              session = undefined;
-              leases.clear();
-            }
+            if (op === "play" || op === "stream") await checkSession(current, id);
+            else invalidate(current);
             return fail(503);
           }
           if (res.destroyed) return;
@@ -174,10 +196,11 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
           const upstream = request(
             owner + path.pathname + path.search,
             { ...tls, method: req.method, headers, timeout: 25000 },
-            (reply) => {
-              if (reply.statusCode === 403 && op === "catalog") {
-                session = undefined;
-                leases.clear();
+            async (reply) => {
+              reply.on("error", () => res.destroy());
+              if (reply.statusCode === 403) {
+                if (op === "play") await checkSession(current, id);
+                else if (op === "catalog") invalidate(current);
               }
               res.statusCode = reply.statusCode;
               for (const h of [
@@ -188,7 +211,6 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
                 "x-content-type-options",
               ])
                 if (reply.headers[h]) res.setHeader(h, reply.headers[h]);
-              reply.on("error", () => res.destroy());
               reply.pipe(res);
             },
           );
