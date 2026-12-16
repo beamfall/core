@@ -23,7 +23,7 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
   };
   const host = new URL(origin).host;
   const allowed =
-    /^\/circles\/(pair|catalog|access\/[\w-]+|art\/[\w-]+|play\/[\w-]+|stream\/[\w-]+\/[a-f0-9]{64}\/[\w.-]+)$/;
+    /^\/circles\/(pair|catalog|access\/[\w-]+|art\/[\w-]+|play\/[\w-]+|stream\/[\w-]+\/[a-f0-9]{64}\/[\w-]+(?:[./][\w-]+)*)$/;
   const peer = {
     "X-Circle-Profile": profile,
     "X-Circle-Revision": "2",
@@ -114,6 +114,7 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
           (req.headers.origin && req.headers.origin !== origin) ||
           (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin") ||
           !allowed.test(path.pathname) ||
+          req.url.split("?")[0] !== prefix + path.pathname.slice("/circles".length) ||
           !req.headers.cookie ||
           req.method !==
             (path.pathname === "/circles/pair" || path.pathname.startsWith("/circles/play/")

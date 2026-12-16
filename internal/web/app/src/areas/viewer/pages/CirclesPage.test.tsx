@@ -1,5 +1,6 @@
+import { fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chooseRoute, combine } from "./CirclesPage";
+import { CircleCover, chooseRoute, combine } from "./CirclesPage";
 
 const item = { id: "media-sha256-123", title: "Sample" };
 const catalog = { items: [item], libraries: {}, more: false };
@@ -37,4 +38,26 @@ describe("Circles", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 403 })));
     await expect(select()).rejects.toThrow("refused");
   });
+});
+
+it("reveals a cover on load and resets it for another title", () => {
+  const cover = (id: string) => <CircleCover source="Development" id={id} className="size-14" />;
+  const { container, rerender } = render(cover("one"));
+  const img = container.querySelector("img")!;
+  expect(img.dataset.loaded).toBe("false");
+  fireEvent.load(img);
+  expect(img.dataset.loaded).toBe("true");
+  rerender(cover("two"));
+  expect(container.querySelector("img")?.dataset.loaded).toBe("false");
+});
+it("reveals cached artwork on mount", () => {
+  const complete = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+  const width = vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(100);
+  try {
+    const { container } = render(<CircleCover source="Development" id="one" className="size-14" />);
+    expect(container.querySelector("img")?.dataset.loaded).toBe("true");
+  } finally {
+    complete.mockRestore();
+    width.mockRestore();
+  }
 });

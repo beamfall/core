@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { compatible, memberKey, resolveBinding } from "@/lib/circleDirectory";
-import { grouped, nextPage } from "./SharedLibraryPage";
+import { grouped, nextPage, usePeerSearch } from "./SharedLibraryPage";
 
 const members = ["A", "B", "C"].map((source, i) => ({
   source,
@@ -53,4 +54,37 @@ it("keeps an independent cursor for a failed peer while other peers load more", 
   expect(nextPage([first, first, first], "retry")).toBeNull();
   expect(nextPage([first, { items: [], more: false }], "load")).toBeNull();
   expect(nextPage([first, first, first], "first")).toBe(0);
+});
+
+vi.mock("@/lib/circleDirectory", async (original) => ({
+  ...(await original<typeof import("@/lib/circleDirectory")>()),
+  enabled: true,
+}));
+
+it("keeps the last search visible until a new result arrives", async () => {
+  const response = (title: string) =>
+    Response.json({
+      more: false,
+      libraries: { a: { id: "a", title: "Library", pluginID: "demo" } },
+      items: [{ id: "one", libraryID: "a", title }],
+    });
+  const next = Promise.withResolvers<Response>();
+  const read = vi.fn().mockResolvedValueOnce(response("Before")).mockReturnValueOnce(next.promise);
+  vi.stubGlobal("fetch", read);
+  try {
+    const { result, rerender, unmount } = renderHook((term: string) => usePeerSearch(term), {
+      initialProps: "before",
+    });
+    await waitFor(() => expect(result.current.hits[0]?.item.title).toBe("Before"));
+    rerender("after");
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(result.current.pending).toBe(true);
+    expect(result.current.hits[0].item.title).toBe("Before");
+    next.resolve(response("After"));
+    await waitFor(() => expect(result.current.hits[0]?.item.title).toBe("After"));
+    expect(result.current.pending).toBe(false);
+    unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

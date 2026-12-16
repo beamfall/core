@@ -96,3 +96,16 @@ func TestRejectUntrustedMediaTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestHLSStreamChildren(t *testing.T) {
+	for _, child := range []string{"master.m3u8", "source/index.m3u8", "720p/init.mp4", "audio/en/segment-0001.m4s"} {
+		if !segment.MatchString(child) {
+			t.Errorf("refused safe child %q", child)
+		}
+	}
+	for _, child := range []string{"../other", "source/../file", "source//index.m3u8", "/absolute", "%2e%2e/file", "file?token=x", "a\\b", "source/."} {
+		if segment.MatchString(child) {
+			t.Errorf("accepted invalid child %q", child)
+		}
+	}
+}

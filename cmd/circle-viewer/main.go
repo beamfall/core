@@ -426,7 +426,9 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 	return false
 }
 
-var segment = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
+// An HLS master references rendition subdirectories. Only join complete
+// nonempty components below this stream's signed directory.
+var segment = regexp.MustCompile(`^[A-Za-z0-9_-]+([./][A-Za-z0-9_-]+)*$`)
 
 func (o *owner) serveBytes(w http.ResponseWriter, r *http.Request, id, path string) bool {
 	ctx, cancel := context.WithCancel(r.Context())
@@ -513,7 +515,7 @@ func (o *owner) route(w http.ResponseWriter, r *http.Request) bool {
 		o.mu.Lock()
 		s, ok := o.streams[key]
 		o.mu.Unlock()
-		if !ok || s.Session != session || subject != s.ID || time.Now().After(s.Until) || !segment.MatchString(name) {
+		if r.URL.RawPath != "" || !ok || s.Session != session || subject != s.ID || time.Now().After(s.Until) || !segment.MatchString(name) {
 			return false
 		}
 		if strings.HasSuffix(s.Path, "/") {

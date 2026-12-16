@@ -266,7 +266,7 @@ export function Player({
         <span>
           {source} · {route}
         </span>
-        <strong className="flex-1 truncate">{item.title}</strong>
+        <strong className="flex-1 wrap-anywhere">{item.title}</strong>
         <Button variant="ghost" aria-label={t("circleClosePlayer")} onClick={close}>
           <X />
         </Button>
@@ -290,6 +290,42 @@ export function Player({
     </section>
   );
 }
+function revealCover(img: HTMLImageElement | null) {
+  if (img?.complete && img.naturalWidth > 0) img.dataset.loaded = "true";
+}
+
+export function CircleCover({
+  source,
+  id,
+  className,
+}: {
+  source: Source;
+  id: string;
+  className: string;
+}) {
+  const src =
+    source === local
+      ? "/api/media/artwork/" + encodeURIComponent(id) + "/poster"
+      : peer(source).prefix + "/art/" + encodeURIComponent(id);
+  return (
+    <img
+      key={src}
+      src={src}
+      alt=""
+      loading="lazy"
+      ref={revealCover}
+      data-loaded="false"
+      onLoad={(event) => {
+        event.currentTarget.dataset.loaded = "true";
+      }}
+      className={
+        className +
+        " object-cover opacity-0 transition-opacity data-[loaded=true]:opacity-100 motion-reduce:transition-none"
+      }
+    />
+  );
+}
+
 export function CirclesPage() {
   const t = useT();
   const { manifest } = useSession();
@@ -311,49 +347,51 @@ export function CirclesPage() {
     const selected = sources.filter((s) => filter === "All servers" || filter === s);
     setFailed([]);
     setPending(selected.length);
-    setData({});
-    const timer = setTimeout(() => {
-      for (const source of selected) {
-        async function load(): Promise<Catalog> {
-          if (source === "Development") {
-            const items = await fetchSourceItems(
-              {
-                kind: "all-items",
-                query: q,
-                libraryID: library,
-                entityID: "",
-                fieldFilters: null,
-                limit: size + 1,
-                offset: page * size,
-              },
-              ac.signal,
+    const timer = setTimeout(async () => {
+      const next: Partial<Record<Source, Catalog>> = {};
+      const unavailable: Source[] = [];
+      await Promise.all(
+        selected.map(async (source) => {
+          async function load(): Promise<Catalog> {
+            if (source === "Development") {
+              const items = await fetchSourceItems(
+                {
+                  kind: "all-items",
+                  query: q,
+                  libraryID: library,
+                  entityID: "",
+                  fieldFilters: null,
+                  limit: size + 1,
+                  offset: page * size,
+                },
+                ac.signal,
+              );
+              return {
+                more: items.length > size,
+                items: items.slice(0, size).filter((i) => !i.locked),
+                libraries: Object.fromEntries((manifest?.libraries ?? []).map((l) => [l.id, l])),
+              };
+            }
+            const res = await fetch(
+              peer(source).prefix +
+                "/catalog?" +
+                new URLSearchParams({ q, library, offset: String(page * size) }),
+              { signal: ac.signal, cache: "no-store" },
             );
-            return {
-              more: items.length > size,
-              items: items.slice(0, size).filter((i) => !i.locked),
-              libraries: Object.fromEntries((manifest?.libraries ?? []).map((l) => [l.id, l])),
-            };
+            if (!res.ok) throw Error();
+            return res.json();
           }
-          const res = await fetch(
-            peer(source).prefix +
-              "/catalog?" +
-              new URLSearchParams({ q, library, offset: String(page * size) }),
-            { signal: ac.signal, cache: "no-store" },
-          );
-          if (!res.ok) throw Error();
-          return res.json();
-        }
-        load()
-          .then((result) => {
-            if (!ac.signal.aborted) setData((old) => ({ ...old, [source]: result }));
-          })
-          .catch(() => {
-            if (!ac.signal.aborted) setFailed((old) => [...old, source]);
-          })
-          .finally(() => {
-            if (!ac.signal.aborted) setPending((n) => n - 1);
-          });
-      }
+          try {
+            next[source] = await load();
+          } catch {
+            unavailable.push(source);
+          }
+        }),
+      );
+      if (ac.signal.aborted) return;
+      setData(next);
+      setFailed(unavailable);
+      setPending(0);
     }, 220);
     return () => {
       clearTimeout(timer);
@@ -478,30 +516,18 @@ export function CirclesPage() {
               ? rows.length + " titles on this page"
               : "No matching titles"}
         </div>
-        <ul className="divide-y">
+        <ul aria-busy={pending > 0} className="divide-y">
           {rows.map((row) => {
             const { item, source } = row[0];
             return (
               <li key={source + item.id} className="flex flex-wrap items-center gap-3 py-3">
                 <div className="flex min-w-48 flex-1 items-center gap-3">
-                  <div className="size-14 shrink-0 overflow-hidden rounded-md bg-muted">
-                    <img
-                      alt=""
-                      loading="lazy"
-                      className="size-full object-cover"
-                      src={
-                        source !== local
-                          ? peer(source).prefix + "/art/" + encodeURIComponent(item.id)
-                          : "/api/media/artwork/" + encodeURIComponent(item.id) + "/poster"
-                      }
-                      onError={(e) => {
-                        e.currentTarget.hidden = true;
-                      }}
-                    />
+                  <div className="size-14 shrink-0 rounded-md bg-muted">
+                    <CircleCover source={source} id={item.id} className="size-full rounded-md" />
                   </div>
                   <div className="min-w-0">
-                    <h2 className="truncate font-semibold">{item.title}</h2>
-                    <p className="truncate text-sm text-muted-foreground">
+                    <h2 className="wrap-anywhere font-semibold">{item.title}</h2>
+                    <p className="wrap-anywhere text-sm text-muted-foreground">
                       {[item.byline?.join(", "), item.year, libs[item.libraryID ?? ""]?.title]
                         .filter(Boolean)
                         .join(" · ")}
@@ -513,6 +539,7 @@ export function CirclesPage() {
                     <Button
                       key={c.source}
                       disabled={
+                        pending > 0 ||
                         data[c.source]?.libraries[c.item.libraryID ?? ""]?.mode === "browse"
                       }
                       variant="outline"
@@ -521,7 +548,8 @@ export function CirclesPage() {
                     >
                       <Avatar source={c.source} image={pictures[c.source]} />
                       {c.source}
-                      {data[c.source]?.libraries[c.item.libraryID ?? ""]?.mode === "browse" ? (
+                      {pending > 0 ||
+                      data[c.source]?.libraries[c.item.libraryID ?? ""]?.mode === "browse" ? (
                         "Browse only"
                       ) : (
                         <CirclePlay size={16} />

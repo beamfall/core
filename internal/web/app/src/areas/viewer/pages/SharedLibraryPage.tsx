@@ -20,7 +20,7 @@ import {
 import { fetchSourceItems } from "@/lib/graphql/viewer";
 import { useT } from "@/lib/i18n";
 import { ViewerActions } from "../components/ViewerActions";
-import { Avatar, avatarKey, Player } from "./CirclesPage";
+import { Avatar, avatarKey, CircleCover, Player } from "./CirclesPage";
 
 type Hit = { item: Entry; source: string; mode?: string; libraryTitle: string };
 type Page = { items: Hit[]; more: boolean; failed?: boolean };
@@ -89,7 +89,7 @@ function usePages(targets: Target[], term: string) {
     scope: "",
     pages: {},
   });
-  const pages = result.scope === scope ? result.pages : {};
+  const pages = result.pages;
 
   const [pending, setPending] = useState(false);
   useEffect(() => {
@@ -106,10 +106,11 @@ function usePages(targets: Target[], term: string) {
     const ac = new AbortController();
     setPending(true);
     const timer = setTimeout(async () => {
+      const next: Record<string, Page[]> = result.scope === scope ? { ...pages } : {};
       await Promise.all(
         targets.map(async (m) => {
           const key = JSON.stringify([m.source, m.id]);
-          const previous = pages[key] ?? [];
+          const previous = next[key] ?? [];
           const count = nextPage(previous, action);
           if (count === null) return;
           let page: Page;
@@ -119,16 +120,12 @@ function usePages(targets: Target[], term: string) {
             page = { items: [], more: false, failed: true };
           }
           if (ac.signal.aborted) return;
-          setResult((old) => ({
-            scope,
-            pages: {
-              ...(old.scope === scope ? old.pages : {}),
-              [key]: [...previous.slice(0, count), page],
-            },
-          }));
+          next[key] = [...previous.slice(0, count), page];
         }),
       );
-      if (!ac.signal.aborted) setPending(false);
+      if (ac.signal.aborted) return;
+      setResult({ scope, pages: next });
+      setPending(false);
     }, 160);
     return () => {
       ac.abort();
@@ -137,7 +134,7 @@ function usePages(targets: Target[], term: string) {
     // The serialized scope includes all source identities and the term. Results
     // arriving independently must not restart other in-flight reads.
   }, [scope, request]);
-  const groups = Object.values(pages);
+  const groups = targets.length ? Object.values(pages) : [];
   const hits = groups.flatMap((g) => g.flatMap((p) => p.items));
   const failed = targets.filter((m) => pages[JSON.stringify([m.source, m.id])]?.at(-1)?.failed);
   return {
@@ -223,37 +220,29 @@ export function SharedResults({
               key={JSON.stringify([source, item.id, item.libraryID])}
               className={compact ? "w-44 shrink-0 space-y-2" : "min-w-0 space-y-2"}
             >
-              <div className="relative overflow-hidden rounded-lg bg-muted">
-                <img
-                  loading="lazy"
-                  alt=""
+              <div className="relative rounded-lg bg-muted">
+                <CircleCover
+                  source={source}
+                  id={item.id}
                   className={
                     (compact
                       ? "aspect-video"
                       : item.mediaClass === "audio"
                         ? "aspect-square"
-                        : "aspect-[2/3]") + " w-full object-cover"
+                        : "aspect-[2/3]") + " w-full rounded-lg"
                   }
-                  src={
-                    (source === local ? "/api/media/artwork/" : peer(source).prefix + "/art/") +
-                    encodeURIComponent(item.id) +
-                    (source === local ? "/poster" : "")
-                  }
-                  onError={(e) => {
-                    e.currentTarget.style.visibility = "hidden";
-                  }}
                 />
               </div>
-              <h3 className="truncate font-semibold" title={item.title}>
+              <h3 className="wrap-anywhere font-semibold" title={item.title}>
                 {item.title}
               </h3>
-              <p className="truncate text-sm text-muted-foreground">
+              <p className="wrap-anywhere text-sm text-muted-foreground">
                 {[item.byline?.join(", "), item.year, libraryTitle].filter(Boolean).join(" · ")}
               </p>
               {row.map((hit) => (
                 <Button
                   variant="outline"
-                  className="w-full justify-start"
+                  className="h-auto w-full justify-start whitespace-normal"
                   key={JSON.stringify([hit.source, hit.item.libraryID])}
                   aria-label={
                     (hit.mode === "browse" ? "Browse " : "Play ") +
@@ -261,7 +250,7 @@ export function SharedResults({
                     " from " +
                     hit.source
                   }
-                  disabled={hit.mode === "browse"}
+                  disabled={results.pending || hit.mode === "browse"}
                   onClick={() => {
                     setPlaying(hit);
                     setClosed(false);
@@ -271,7 +260,7 @@ export function SharedResults({
                     source={hit.source}
                     image={localStorage.getItem(avatarKey(hit.source)) ?? undefined}
                   />
-                  <span className="truncate">
+                  <span className="wrap-anywhere">
                     {hit.source}
                     {hit.mode === "browse" ? " · Browse only" : ""}
                   </span>
