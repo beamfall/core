@@ -2088,7 +2088,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		caps.HEVC = false
 		caps.HEVCMaxHeight = 0
 	}
-	requestedRungs := rungsForSession(videoWidth, videoHeight, audioCopy, degraded, caps, audioProfile, adjust)
+	requestedRungs := rungsForSession(sourceVideo.squareWidth(videoWidth), videoHeight, audioCopy, degraded, caps, audioProfile, adjust)
 	if picture != nil {
 		rung, err := composedLiveRungForAudio(caps, audioProfile, !adjust.IsZero())
 		if err != nil {
@@ -2099,7 +2099,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		requestedRungs = []Rung{audioOnlyRung(audioOnlyPeak)}
 	} else if !adjust.IsZero() {
 		// Video-class karaoke adjustment re-encodes video so tempo/pitch stay in sync.
-		requestedRungs = rungsForSession(videoWidth, videoHeight, false, degraded, caps, audioProfile, adjust)
+		requestedRungs = rungsForSession(sourceVideo.squareWidth(videoWidth), videoHeight, false, degraded, caps, audioProfile, adjust)
 	}
 	if len(requestedRungs) == 0 {
 		return nil, nil, errNoLegalVideoRung

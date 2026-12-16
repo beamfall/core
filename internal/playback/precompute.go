@@ -343,7 +343,7 @@ func precomputeMediaRequests(ctx context.Context, st *store.Store, mediaID store
 	if reason := sourceVideo.FullTranscodeRefusal(); reason != "" {
 		return media, nil, precomputeIneligible(reason)
 	}
-	rungs := rungsFor(media.VideoWidth, media.VideoHeight)
+	rungs := rungsFor(sourceVideo.squareWidth(media.VideoWidth), media.VideoHeight)
 	out := make([]PrecomputeRequest, 0, len(rungs))
 	for _, rung := range rungs {
 		renditionID := PrecomputeRenditionID(mediaID, source.ContentFingerprint, rung.ID)
