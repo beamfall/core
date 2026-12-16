@@ -1568,46 +1568,55 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
   const lastTransportProps = () => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
   const lastPlayedID = () => vi.mocked(usePlayer).mock.calls.at(-1)?.[0];
 
-  it("recovers ordered playable siblings on a direct audio URL", async () => {
-    const alpha = {
-      id: "media-alpha",
-      title: "Alpha",
-      mediaClass: "audio",
-      favorited: false,
-      credits: [
-        {
-          entityID: "container-a",
-          relation: "member",
-          title: "Container",
-          archetype: "container",
-          kind: "group",
-        },
-      ],
-    };
-    const next = { ...alpha, id: "media-next", title: "After" };
-    vi.mocked(fetchMedia).mockResolvedValueOnce(alpha);
-    vi.mocked(fetchMediaForEntity).mockResolvedValueOnce([
-      { ...next, kind: "media", index: 3 },
-      { ...alpha, kind: "media", index: 1 },
-      { ...alpha, kind: "media", id: "locked", locked: true, index: 2 },
-    ]);
-    const readRows = vi
-      .spyOn(browse, "fetchMediaRows")
-      .mockResolvedValueOnce({ [alpha.id]: alpha, [next.id]: next });
-    try {
-      renderPlayer(playerState({ phase: "playing", info: audioInfo() }), null);
-      expect(await screen.findByText("1 of 2")).toBeInTheDocument();
-      expect(readRows).toHaveBeenCalledWith(
-        ["media-next", "media-alpha"],
-        expect.any(AbortSignal),
-        { positions: true },
-      );
-      act(() => lastTransportProps()?.onNextInQueue?.());
-      await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
-    } finally {
-      readRows.mockRestore();
-    }
-  });
+  it.each([
+    { lockedIndex: 2, position: 1 },
+    { lockedIndex: 1, position: 2 },
+  ])(
+    "recovers the displayed order on a direct audio URL with locked index $lockedIndex",
+    async ({ lockedIndex, position }) => {
+      const alpha = {
+        id: "media-alpha",
+        title: "Alpha",
+        mediaClass: "audio",
+        favorited: false,
+        credits: [
+          {
+            entityID: "container-a",
+            relation: "member",
+            title: "Container",
+            archetype: "container",
+            kind: "group",
+          },
+        ],
+      };
+      const next = { ...alpha, id: "media-next", title: "After" };
+      vi.mocked(fetchMedia).mockResolvedValueOnce(alpha);
+      vi.mocked(fetchMediaForEntity).mockResolvedValueOnce([
+        { ...next, kind: "media", index: 3 },
+        { ...alpha, kind: "media", index: 1 },
+        { ...alpha, kind: "media", id: "locked", locked: true, index: lockedIndex },
+      ]);
+      const readRows = vi
+        .spyOn(browse, "fetchMediaRows")
+        .mockResolvedValueOnce({ [alpha.id]: alpha, [next.id]: next });
+      try {
+        renderPlayer(playerState({ phase: "playing", info: audioInfo() }), null);
+        expect(await screen.findByText(`${position} of 2`)).toBeInTheDocument();
+        expect(readRows).toHaveBeenCalledWith(
+          ["media-next", "media-alpha"],
+          expect.any(AbortSignal),
+          { positions: true },
+        );
+        act(() => {
+          if (position === 1) lastTransportProps()?.onNextInQueue?.();
+          else lastTransportProps()?.onPreviousInQueue?.();
+        });
+        await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
+      } finally {
+        readRows.mockRestore();
+      }
+    },
+  );
 
   it("leaves direct standalone playback alone", async () => {
     vi.mocked(fetchMediaForEntity).mockClear();
