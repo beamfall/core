@@ -98,7 +98,7 @@ fi
 
 if [[ $sign_prepared == true ]]; then
   cmp "${RELEASE_GATE_EVIDENCE_ARCHIVE}" "${DIST}/release-gate-evidence.tar.gz"
-  "${ROOT}/script/source-artifact-check.sh" "${DIST}"
+  python3 "${ROOT}/script/source-artifact.py" check "${DIST}" --expect-release "${COMMIT}" "${VERSION}" "${CHANNEL}" "${BUILD_DATE}"
   "${ROOT}/script/release-sums-check.sh" "${DIST}"
   TOOL="${BEAMFALL_ATTEST_TOOL}"
 else

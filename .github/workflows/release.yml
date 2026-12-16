@@ -154,9 +154,11 @@ jobs:
           name: release-archives
           path: script/dist
       - name: Recheck the exact inputs on the signing runner
+        env:
+          TIMESTAMP: ${{ steps.prepare.outputs.timestamp }}
         run: |
           script/release-gate-evidence.sh verify-archive script/dist/release-gate-evidence.tar.gz --expect-commit "$GITHUB_SHA"
-          script/source-artifact-check.sh script/dist
+          python3 script/source-artifact.py check script/dist --expect-release "$GITHUB_SHA" "$GITHUB_REF_NAME" stable "$TIMESTAMP"
           script/release-sums-check.sh script/dist
       - name: Sign release manifest and generate SBOM and provenance
         env:

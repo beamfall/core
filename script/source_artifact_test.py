@@ -51,6 +51,14 @@ def test_write_and_check_roundtrip():
         with tarfile.open(dist / "release-gate-evidence.tar.gz", "w:gz"):
             pass
         run("check", str(dist))
+        identity = ["abc123", "v1", "stable", "2026-06-27T00:00:00Z"]
+        check = ["check", str(dist), "--expect-release"]
+        run(*check, *identity)
+        for i, field in enumerate(("gitCommit", "gitTag", "channel", "buildDate")):
+            wrong = identity.copy()
+            wrong[i] = "beta" if field == "channel" else "different"
+            proc = subprocess.run([str(SCRIPT), *check, *wrong], text=True, stderr=subprocess.PIPE)
+            assert proc.returncode != 0 and f"release {field} mismatch" in proc.stderr
         doc = json.loads(sidecar.read_text(encoding="utf-8"))
         assert doc["sourceSnapshot"]["goMod"]["contents"]
         assert "goWork" not in doc["sourceSnapshot"]
