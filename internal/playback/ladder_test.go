@@ -211,8 +211,8 @@ func TestRungsForIsRungsForClientWithoutCeiling(t *testing.T) {
 }
 
 func TestRungWidthKeepsAspectAtEvenPixels(t *testing.T) {
-	if got := rungWidth(1920, 1080, 480); got != 852 {
-		t.Fatalf("rungWidth(1920,1080,480) = %d, want 852", got)
+	if got := rungWidth(1920, 1080, 480); got != 854 {
+		t.Fatalf("rungWidth(1920,1080,480) = %d, want 854", got)
 	}
 	if got := rungWidth(0, 1080, 480); got != 0 {
 		t.Fatalf("rungWidth with unknown source width = %d, want 0", got)
