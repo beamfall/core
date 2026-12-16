@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { compatible, memberKey, resolveBinding } from "@/lib/circleDirectory";
 import { grouped, nextPage, usePeerSearch } from "./SharedLibraryPage";
@@ -82,10 +82,16 @@ it("keeps the last search visible until a new result arrives", async () => {
     rerender("after");
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     expect(result.current.pending).toBe(true);
+    expect(result.current.stale).toBe(true);
     expect(result.current.hits[0].item.title).toBe("Before");
     resolveNext(response("After"));
     await waitFor(() => expect(result.current.hits[0]?.item.title).toBe("After"));
     expect(result.current.pending).toBe(false);
+    expect(result.current.stale).toBe(false);
+    act(() => result.current.retry());
+    expect(result.current.pending).toBe(true);
+    expect(result.current.stale).toBe(false);
+    expect(result.current.hits[0].item.title).toBe("After");
     unmount();
   } finally {
     vi.unstubAllGlobals();

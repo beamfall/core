@@ -141,6 +141,8 @@ function usePages(targets: Target[], term: string) {
   return {
     hits,
     failed,
+    // Appending another page does not invalidate the current playback choice.
+    stale: result.scope !== scope,
     pending: !!targets.length && (pending || result.scope !== scope),
     more: groups.some((g) => g.at(-1)?.more),
     load: () => dispatch({ scope, action: "load" }),
@@ -167,7 +169,7 @@ export function SharedResults({
   const rows = useMemo(() => grouped(results.hits, !compact), [results.hits, compact]);
   const choice =
     playing ??
-    (initial && !results.pending
+    (initial && !results.stale
       ? results.hits.find(
           (h) => JSON.stringify([h.source, h.item.id]) === initial && h.mode !== "browse",
         )
@@ -251,7 +253,7 @@ export function SharedResults({
                     " from " +
                     hit.source
                   }
-                  disabled={results.pending || hit.mode === "browse"}
+                  disabled={results.stale || hit.mode === "browse"}
                   onClick={() => {
                     setPlaying(hit);
                     setClosed(false);
