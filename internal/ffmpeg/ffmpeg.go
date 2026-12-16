@@ -2088,7 +2088,7 @@ func (r Rendition) videoArgs() []string {
 	if encoder := hwAccelVideoEncoder(r.hwAccel, r.VideoCodec); encoder != "" {
 		args = append([]string{"-c:v", encoder}, r.lowPowerArgs()...)
 		if r.VideoCodec == "hevc" {
-			args = append(args, "-tag:v", "hvc1")
+			args = append(args, "-tag:v", "hvc1", "-profile:v", "main")
 		}
 		args = append(args, captionDropArgs(encoder)...)
 	} else {
@@ -2550,6 +2550,13 @@ func (r Rendition) encoderIngestFilters(chain ToneMapChain) []string {
 
 func (r Rendition) hwUploadFilters() []string {
 	switch r.hwAccel {
+	case HWAccelNVENC, HWAccelVideoToolbox:
+		// The HLS master advertises HEVC Main. Software-decoded SDR can
+		// still be 10-bit when no tone map runs to narrow it to 8-bit.
+		if r.VideoCodec == "hevc" {
+			return []string{"format=nv12"}
+		}
+		return nil
 	case HWAccelQSV:
 		return []string{"format=nv12"}
 	case HWAccelVAAPI:

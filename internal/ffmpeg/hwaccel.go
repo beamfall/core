@@ -627,6 +627,9 @@ func hwAccelProbeArgs(encode HWAccelEncode) []string {
 	// Intel's low-power path needs HuC firmware for VBR but not for CQP, so a
 	// probe without a bitrate could pass where every real encode fails.
 	probe := Rendition{hwAccel: accel, VideoCodec: encoderCodec(encoder), VideoKbps: probeVideoKbps}
+	if probe.VideoCodec == "hevc" {
+		args = append(args, "-profile:v", "main")
+	}
 	args = append(args, probe.rateControlArgs()...)
 	return append(args, "-f", "null", "-")
 }
