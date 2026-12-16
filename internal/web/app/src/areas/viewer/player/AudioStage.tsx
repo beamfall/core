@@ -26,6 +26,7 @@ import { useAmbientMotion } from "./useAmbient";
 import { type Layer, useLayers } from "./useLayers";
 import { Visualizer } from "./visualizer/Visualizer";
 import { useVisualChoice } from "./visualizer/visualChoice";
+import { requiresArtwork } from "./visualizer/visuals";
 
 // The audio surface (CORE-1143): an audio item has no picture, so the stage
 // shows its artwork, title and linked Entities instead of a black <video>.
@@ -166,13 +167,10 @@ export const AudioStage = memo(function AudioStage({
   const othersLayers = useLayers(othersKey, others, META_LEAVE_MS, undefined, 1);
   const titleLayers = useLayers(changeKey, { title, mediaID, reason }, META_LEAVE_MS, undefined, 1);
   const art = showArtwork ? artworkURL : "";
-  // Tracks of one album name the same picture by different URLs: the visual keeps the first,
-  // so it neither reloads the image nor switches visuals between them.
+  // Share successfully decoded images by album key, but pass the current URL
+  // so another track can recover from a failed request.
   const artKey = artworkKey(art);
   const visualChoice = useVisualChoice();
-  const [visualArt, setVisualArt] = useState({ key: artKey, url: art });
-  if (visualArt.key !== artKey) setVisualArt({ key: artKey, url: art });
-  const visualArtURL = visualArt.key === artKey ? visualArt.url : art;
 
   return (
     <div
@@ -192,16 +190,20 @@ export const AudioStage = memo(function AudioStage({
           from Oscillux (ADR-0228); the slot stays empty where it cannot draw,
           and when the viewer turns it off (CORE-2814). */}
       <div aria-hidden="true" className="bf-audio-visualizer" data-visualizer-slot="">
-        {videoRef && visualChoice !== "off" && !ambient && (
-          <Visualizer
-            videoRef={videoRef}
-            stream={stream}
-            trackKey={trackKey || title}
-            visualKey={artKey || trackKey || title}
-            choice={visualChoice}
-            artworkURL={visualArtURL}
-          />
-        )}
+        {videoRef &&
+          visualChoice !== "off" &&
+          !ambient &&
+          !reducedMotion &&
+          (art || !requiresArtwork(visualChoice)) && (
+            <Visualizer
+              videoRef={videoRef}
+              stream={stream}
+              trackKey={trackKey || title}
+              visualKey={artKey || trackKey || title}
+              choice={visualChoice}
+              artworkURL={art}
+            />
+          )}
       </div>
       <div ref={cardRef} className={`bf-audio-card${lyrics ? " has-lyrics" : ""}`}>
         {look.showArtwork && (
