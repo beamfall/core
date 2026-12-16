@@ -348,3 +348,34 @@ func scanJSONValue(decoder *json.Decoder) error {
 	_, err = decoder.Token()
 	return err
 }
+
+// SignMLDSA65 signs the same framed input as VerifyMLDSA65.
+func SignMLDSA65(domain, id string, payload []byte, key *mldsa.PrivateKey) (Entry, error) {
+	input, err := SigningInput(domain, AlgorithmMLDSA65, id, payload)
+	if err != nil {
+		return Entry{}, err
+	}
+	sig, err := key.Sign(nil, input, nil)
+	if err != nil {
+		return Entry{}, err
+	}
+	if len(sig) != mldsa.MLDSA65SignatureSize {
+		return Entry{}, invalid("expected ML-DSA-65 key")
+	}
+	return Entry{Algorithm: AlgorithmMLDSA65, KeyID: id, Signature: base64.RawURLEncoding.EncodeToString(sig)}, nil
+}
+
+// RequireMLDSA65 looks up a trusted identity, never a key supplied by the signer.
+func (c *Container) RequireMLDSA65(domain, id string, payload []byte, key *mldsa.PublicKey) error {
+	if c != nil {
+		if err := c.Validate(); err != nil {
+			return err
+		}
+		for _, entry := range c.Signatures {
+			if entry.Algorithm == AlgorithmMLDSA65 && entry.KeyID == id {
+				return VerifyMLDSA65(domain, payload, entry, key)
+			}
+		}
+	}
+	return invalid("missing required ML-DSA-65 signature")
+}

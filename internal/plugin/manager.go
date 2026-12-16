@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -97,6 +98,16 @@ type InstalledAddonInfo struct {
 	Executable     bool             `json:"executable"`
 	HasWASM        bool             `json:"hasWASM,omitempty"`
 	Staged         bool             `json:"staged"`
+}
+
+// Each refresh creates a new consumer. Serialize the final read, comparison
+// and replacement across consumers without keeping a lock for every past path.
+// Fetches run outside the locks, so unrelated endpoints never block on network I/O.
+var registryCacheLocks [64]sync.Mutex
+
+func registryCacheLock(path string) *sync.Mutex {
+	digest := sha256.Sum256([]byte(filepath.Clean(path)))
+	return &registryCacheLocks[int(digest[0])%len(registryCacheLocks)]
 }
 
 // AddonManager coordinates registry configuration, offline-aware catalog refresh,
@@ -665,10 +676,9 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 	if revConsumer != nil {
 		revStatus, revErr := revConsumer.Check(ctx)
 		if revErr != nil {
-			implicit404 := chosenSrc.RevocationsURL == "" &&
-				errors.Is(revErr, ErrRevocationUnavailable) &&
-				strings.Contains(revErr.Error(), "HTTP status 404") &&
-				!revStatus.Stale
+			// Only a bare 404 with no prior cache is optional. A joined cache
+			// error must block installation even for an implicit endpoint.
+			implicit404 := chosenSrc.RevocationsURL == "" && revErr == errRevocationNotFound
 			if !implicit404 && !revStatus.Stale {
 				return InventoryEntry{}, fmt.Errorf("check plugin revocations: %w", revErr)
 			}
@@ -1011,6 +1021,7 @@ func decodeEd25519PublicKey(encoded string) (ed25519.PublicKey, error) {
 
 func cloneTrustRoots(roots PluginTrustRoots) PluginTrustRoots {
 	out := PluginTrustRoots{
+		MLDSA65:                maps.Clone(roots.MLDSA65),
 		Authors:                make(map[string]ed25519.PublicKey, len(roots.Authors)),
 		Registries:             make(map[string]RegistryTrustRoot, len(roots.Registries)),
 		ChecksVersions:         cloneStringSet(roots.ChecksVersions),

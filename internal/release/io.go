@@ -20,10 +20,12 @@ func LoadManifest(path string) (Manifest, error) {
 	return m, nil
 }
 
-// Marshal renders m as pretty JSON with a trailing newline — the on-disk form
-// of release-manifest.json. (Signing always uses SigningBytes, never this
-// representation, so formatting here is cosmetic.)
+// Marshal preserves the legacy indented form for single-signature manifests.
 func (m Manifest) Marshal() ([]byte, error) {
+	// The extension parser requires canonical compact JSON.
+	if m.SignatureExtension != nil {
+		return json.Marshal(m.withSortedArtifacts())
+	}
 	b, err := json.MarshalIndent(m.withSortedArtifacts(), "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("release: marshal manifest: %w", err)
@@ -36,5 +38,6 @@ func (m Manifest) Marshal() ([]byte, error) {
 func (m Manifest) withSortedArtifacts() Manifest {
 	out := m.normalized()
 	out.Signature = m.Signature
+	out.SignatureExtension = m.SignatureExtension
 	return out
 }

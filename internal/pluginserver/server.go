@@ -49,6 +49,9 @@ type ServerConfig struct {
 	// Every served catalog and revocation document MUST verify against one of
 	// these keys before it is admitted into memory.
 	TrustedKeys map[string]ed25519.PublicKey
+	// RegistryDocument checks paired signatures before the normal Ed25519
+	// verification. The server always publishes the original envelope.
+	RegistryDocument func(kind string, raw []byte) ([]byte, error)
 	// AllowThirdParty permits catalogs served by this instance to admit
 	// non-first-party community plugin IDs (non-official plugin server mode).
 	AllowThirdParty bool
@@ -180,8 +183,15 @@ func (s *Server) Reload() error {
 	if err != nil {
 		return fmt.Errorf("pluginserver: read catalog: %w", err)
 	}
+	catalogData := catalogRaw
+	if s.cfg.RegistryDocument != nil {
+		catalogData, err = s.cfg.RegistryDocument("catalog", catalogRaw)
+		if err != nil {
+			return fmt.Errorf("pluginserver: catalog companion: %w", err)
+		}
+	}
 	parsedCatalog, err := catalogindex.ParseAndVerifyWithOptions(
-		catalogRaw,
+		catalogData,
 		s.trustedKeys,
 		0,
 		catalogindex.VerifyOptions{AllowThirdParty: s.cfg.AllowThirdParty},
@@ -213,7 +223,14 @@ func (s *Server) Reload() error {
 		if err != nil {
 			return fmt.Errorf("pluginserver: read revocations: %w", err)
 		}
-		parsedRev, err := verifySignedRevocationList(revRaw, s.trustedKeys)
+		revData := revRaw
+		if s.cfg.RegistryDocument != nil {
+			revData, err = s.cfg.RegistryDocument("revocations", revRaw)
+			if err != nil {
+				return fmt.Errorf("pluginserver: revocations companion: %w", err)
+			}
+		}
+		parsedRev, err := verifySignedRevocationList(revData, s.trustedKeys)
 		if err != nil {
 			return fmt.Errorf("pluginserver: verify revocations: %w", err)
 		}

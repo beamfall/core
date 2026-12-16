@@ -92,9 +92,17 @@ def valid_offer(url, sidecar_name):
 
 def check(args):
     dist = pathlib.Path(args.dist)
-    archives = sorted(dist.glob("*.tar.gz"))
+    # Gate evidence is verified separately and contains no distribution binary.
+    archives = sorted(p for p in dist.glob("*.tar.gz") if p.name != "release-gate-evidence.tar.gz")
     if not archives:
         raise SystemExit(f"{dist}: no release archives found")
+    if args.expect_release:
+        commit, version, channel, timestamp = args.expect_release
+        expected = {"gitCommit": commit, "gitTag": version, "version": version,
+                    "channel": channel, "buildDate": timestamp}
+        variants = {p.name.removesuffix(".tar.gz") for p in archives}
+        if {p.name.removesuffix(".source.json") for p in dist.glob("*.source.json")} != variants:
+            raise SystemExit("release archives and source records differ")
     for archive in archives:
         variant = archive.name.removesuffix(".tar.gz")
         sidecar_name = variant + ".source.json"
@@ -102,6 +110,10 @@ def check(args):
         if not sidecar.exists():
             raise SystemExit(f"{archive.name}: missing {sidecar_name}")
         sidecar_doc = json.loads(sidecar.read_text(encoding="utf-8"))
+        if args.expect_release:
+            for field, value in expected.items():
+                if not value or sidecar_doc.get(field) != value:
+                    raise SystemExit(f"{sidecar_name}: release {field} mismatch")
         with tarfile.open(archive, "r:gz") as tar:
             names = set(tar.getnames())
             source_member = f"{variant}/source.json"
@@ -145,6 +157,7 @@ def main():
     w.add_argument("--offer-url", required=True)
     c = sub.add_parser("check")
     c.add_argument("dist")
+    c.add_argument("--expect-release", nargs=4, metavar=("COMMIT", "VERSION", "CHANNEL", "TIMESTAMP"))
     args = parser.parse_args()
     if args.cmd == "write":
         write(args)

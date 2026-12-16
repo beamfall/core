@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/pluginserver"
 )
 
@@ -105,7 +106,17 @@ func runPluginServer(
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 
+	roots, err := plugin.DefaultTrustRoots()
+	if err != nil {
+		return err
+	}
+	for id, key := range trustedKeys {
+		if roots.MLDSA65["registry:"+id] != nil && !key.Equal(roots.Registries[id].PublicKey) {
+			return fmt.Errorf("trusted key %q conflicts with paired registry root", id)
+		}
+	}
 	srv, err := pluginserver.NewServer(pluginserver.ServerConfig{
+		RegistryDocument:       roots.RegistryDocument,
 		CatalogPath:            catalogPath,
 		RevocationsPath:        revocationsPath,
 		ArtifactsDir:           artifactsDir,

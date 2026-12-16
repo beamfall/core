@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -44,6 +45,8 @@ type PluginTrustAssessment struct {
 // PluginTrustRoots is the release-bundled public trust material. Keys are
 // selected only by the IDs claimed in the signed envelope.
 type PluginTrustRoots struct {
+	// MLDSA65 pairs author:<id> and registry:<id> with their classical roots.
+	MLDSA65        map[string]*mldsa.PublicKey
 	Authors        map[string]ed25519.PublicKey
 	Registries     map[string]RegistryTrustRoot
 	ChecksVersions map[string]struct{}
@@ -86,7 +89,7 @@ type ArtifactTrustEnvelope struct {
 	ChecksVersion            string
 	RegistryKeyID            string
 	RegistryCountersignature string
-	// SignatureExtension is an optional, strictly parsed future-signature seam.
+	// SignatureExtension is required for each paired signer.
 	// It cannot replace either active Ed25519 signature.
 	SignatureExtension *signatureagility.Container
 }
@@ -175,6 +178,9 @@ func AssessArtifactTrust(
 	if authorKnown && (len(authorPublic) != ed25519.PublicKeySize || !ed25519.Verify(authorPublic, canonicalManifest, authorSignature)) {
 		return trustAssessment(PluginTampered)
 	}
+	if err := roots.verifyCompanion("author:", envelope.AuthorKeyID, canonicalManifest, envelope.SignatureExtension); err != nil {
+		return trustAssessment(PluginTampered)
+	}
 	registryRoot, registryKnown := roots.Registries[envelope.RegistryKeyID]
 	_, checksKnown := roots.ChecksVersions[envelope.ChecksVersion]
 	registryChecksBound := false
@@ -189,6 +195,9 @@ func AssessArtifactTrust(
 		}
 		payload, err := canonicalArtifactSigned(canonicalManifest, envelope.AuthorSignature)
 		if err != nil || len(registryRoot.PublicKey) != ed25519.PublicKeySize || !ed25519.Verify(registryRoot.PublicKey, payload, registrySignature) {
+			return trustAssessment(PluginTampered)
+		}
+		if err := roots.verifyCompanion("registry:", envelope.RegistryKeyID, payload, envelope.SignatureExtension); err != nil {
 			return trustAssessment(PluginTampered)
 		}
 		if len(registryRoot.ChecksVersions) == 1 {

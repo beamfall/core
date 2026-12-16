@@ -1,6 +1,7 @@
 package release
 
 import (
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,7 @@ type AttestOptions struct {
 	Timestamp           string          // injected RFC-3339 time for SBOM/provenance
 	InvocationID        string          // CI workflow-run identity
 	AdditionalArtifacts []string        // pre-existing files in Dir to bind into the manifest
+	MLDSASeed           []byte          // independent 32-byte ML-DSA-65 seed
 	SigningSeed         []byte          // 32-byte ed25519 seed; empty ⇒ unsigned (dev only)
 	AllowUnsigned       bool            // permit an unsigned manifest (dev only)
 	Modules             []*debug.Module // SBOM module set; nil ⇒ CurrentModules()
@@ -32,6 +34,12 @@ func Attest(opts AttestOptions) ([]string, error) {
 	arts, err := ParseSums(filepath.Join(opts.Dir, SumsFile))
 	if err != nil {
 		return nil, err
+	}
+	if len(opts.MLDSASeed) > 0 && subtle.ConstantTimeCompare(opts.SigningSeed, opts.MLDSASeed) == 1 {
+		return nil, fmt.Errorf("release: independent signing seeds required")
+	}
+	if len(opts.SigningSeed) == 0 && len(opts.MLDSASeed) > 0 {
+		return nil, fmt.Errorf("release: ML-DSA requires Ed25519")
 	}
 	if len(opts.SigningSeed) == 0 && !opts.AllowUnsigned {
 		return nil, fmt.Errorf("release: refusing to attest without a signing key (set BEAMFALL_RELEASE_SIGNING_KEY, or pass --allow-unsigned for a dev build)")
@@ -86,6 +94,9 @@ func Attest(opts AttestOptions) ([]string, error) {
 	if len(opts.SigningSeed) > 0 {
 		m.Signature, err = Sign(opts.SigningSeed, m)
 		if err != nil {
+			return nil, err
+		}
+		if err := m.signCompanion(opts.MLDSASeed); err != nil {
 			return nil, err
 		}
 	}

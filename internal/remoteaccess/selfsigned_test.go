@@ -2,10 +2,12 @@ package remoteaccess
 
 import (
 	"context"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net"
@@ -381,5 +383,47 @@ func TestTLSMuxServesBothSchemesOnOnePort(t *testing.T) {
 	_ = resHTTPS.Body.Close()
 	if resHTTPS.StatusCode != http.StatusOK {
 		t.Fatalf("https status = %d, want 200", resHTTPS.StatusCode)
+	}
+}
+
+func TestSelfSignedProvisionedMLDSA65(t *testing.T) {
+	dir := t.TempDir()
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, selfSignedKeyFile), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := LoadOrCreateSelfSigned(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.leaf.SignatureAlgorithm != x509.MLDSA65 || !key.PublicKey().Equal(id.leaf.PublicKey) {
+		t.Fatal("provisioned identity changed")
+	}
+	restarted, err := LoadOrCreateSelfSigned(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(id.leaf)
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- tls.Server(a, restarted.TLSConfig()).HandshakeContext(ctx) }()
+	client := tls.Client(b, &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool, ServerName: "127.0.0.1"})
+	if err := client.HandshakeContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
