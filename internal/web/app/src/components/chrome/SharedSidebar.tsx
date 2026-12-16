@@ -45,14 +45,14 @@ function EditBindings({ close }: { close: () => void }) {
       if (e instanceof Error && e.message.includes("circle_bindings_changed")) {
         setError(t("circleBindingsChanged"));
       } else if (e instanceof Error && e.message.includes("preference key must be namespaced")) {
-        setError("Update the development server to save merged libraries.");
+        setError(t("circleBindingUpdate"));
       } else if (
         e instanceof RangeError ||
         (e instanceof Error && e.message === "That library name is already in use.")
       ) {
-        setError(e.message);
+        setError(t(e instanceof RangeError ? "circleBindingTooLarge" : "circleBindingDuplicate"));
       } else {
-        setError("Couldn’t save to your profile. Check the connection and retry.");
+        setError(t("circleBindingSaveFailed"));
       }
     }
   }

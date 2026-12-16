@@ -2,6 +2,10 @@
 // its "Your stuff" group and the phone tab bar (CORE-2827).
 export const sidebarStrings = {
   en: {
+    circleBindingUpdate: "Update the development server to save merged libraries.",
+    circleBindingSaveFailed: "Couldn’t save to your profile. Check the connection and retry.",
+    circleBindingDuplicate: "That library name is already in use.",
+    circleBindingTooLarge: "This merged library exceeds the profile preference size limit.",
     circleBindingsChanged:
       "Merged libraries changed on another device. Reopen the editor to review them.",
     circleAllLibraries: "All libraries",
@@ -72,6 +76,13 @@ export const sidebarStrings = {
     tabHome: "Home",
   },
   fr: {
+    circleBindingUpdate:
+      "Mettez à jour le serveur de développement pour enregistrer les bibliothèques fusionnées.",
+    circleBindingSaveFailed:
+      "Impossible d’enregistrer dans votre profil. Vérifiez votre connexion et réessayez.",
+    circleBindingDuplicate: "Ce nom de bibliothèque est déjà utilisé.",
+    circleBindingTooLarge:
+      "Cette bibliothèque fusionnée dépasse la taille maximale des préférences du profil.",
     circleBindingsChanged:
       "Les bibliothèques fusionnées ont changé sur un autre appareil. Rouvrez l’éditeur pour les vérifier.",
     circleAllLibraries: "Toutes les bibliothèques",
@@ -142,6 +153,13 @@ export const sidebarStrings = {
     tabHome: "Accueil",
   },
   de: {
+    circleBindingUpdate:
+      "Aktualisiere den Entwicklungsserver, um zusammengeführte Bibliotheken zu speichern.",
+    circleBindingSaveFailed:
+      "Speichern im Profil fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.",
+    circleBindingDuplicate: "Dieser Bibliotheksname ist bereits vergeben.",
+    circleBindingTooLarge:
+      "Diese zusammengeführte Bibliothek überschreitet das Größenlimit für Profileinstellungen.",
     circleBindingsChanged:
       "Die zusammengeführten Bibliotheken wurden auf einem anderen Gerät geändert. Öffne den Editor erneut, um sie zu prüfen.",
     circleAllLibraries: "Alle Bibliotheken",
@@ -212,6 +230,13 @@ export const sidebarStrings = {
     tabHome: "Start",
   },
   es: {
+    circleBindingUpdate:
+      "Actualiza el servidor de desarrollo para guardar las bibliotecas combinadas.",
+    circleBindingSaveFailed:
+      "No se pudo guardar en tu perfil. Comprueba la conexión e inténtalo de nuevo.",
+    circleBindingDuplicate: "Este nombre de biblioteca ya está en uso.",
+    circleBindingTooLarge:
+      "Esta biblioteca combinada supera el límite de tamaño de las preferencias del perfil.",
     circleBindingsChanged:
       "Las bibliotecas combinadas han cambiado en otro dispositivo. Vuelve a abrir el editor para revisarlas.",
     circleAllLibraries: "Todas las bibliotecas",
@@ -282,6 +307,13 @@ export const sidebarStrings = {
     tabHome: "Inicio",
   },
   pt: {
+    circleBindingUpdate:
+      "Atualize o servidor de desenvolvimento para guardar as bibliotecas combinadas.",
+    circleBindingSaveFailed:
+      "Não foi possível guardar no seu perfil. Verifique a ligação e tente novamente.",
+    circleBindingDuplicate: "Este nome de biblioteca já está a ser utilizado.",
+    circleBindingTooLarge:
+      "Esta biblioteca combinada excede o limite de tamanho das preferências do perfil.",
     circleBindingsChanged:
       "As bibliotecas combinadas foram alteradas noutro dispositivo. Volte a abrir o editor para as rever.",
     circleAllLibraries: "Todas as bibliotecas",
