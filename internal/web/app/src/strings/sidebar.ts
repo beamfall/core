@@ -1,43 +1,10 @@
+import { circlesStrings } from "./circles";
+
 // The Viewer sidebar's per-Profile library pin and order editor (CORE-2435),
 // its "Your stuff" group and the phone tab bar (CORE-2827).
 export const sidebarStrings = {
   en: {
-    circleTitle: "Circles",
-    circleHome: "Home",
-    circleMergeHelp:
-      "Choose libraries that use the same plugin. Changes follow your profile on devices that support Circles.",
-    circleExample: "Movies",
-    circleReconnect: "Some libraries are unavailable. Reconnect before editing this group.",
-    circleSaving: "Saving…",
-    circleSave: "Save library",
-    circleSyncFailed: "Profile sync unavailable.",
-    circleCode: "Pairing code",
-    circleConsole: "Open the {source} console",
-    circleApprove:
-      "Verify the code and approve as Viewer to share the libraries this profile can access.",
-    circleAnother: "Request another code",
-    circlePair: "Request pairing",
-    circlePairError: "Could not start pairing. Check the connection to {source}.",
-    circleConnecting: "Connecting…",
-    circleRelay: "Relay fallback",
-    circleDirect: "Direct",
-    circlePlaybackError: "Playback unavailable on {source}. Retry or choose another source.",
-    circlePictureError: "Choose a JPEG, PNG or WebP up to 5 MB.",
-    circleServerError: "{source} unavailable. Check the connection and pairing, then refresh.",
-    circleCount: "Titles on this page · {count}",
-    circlePlayFrom: "Play {title} from {source}",
-    circleBrowseFrom: "Browse {title} from {source}",
-    circleBrowseOnly: "Browse only",
-    circlePage: "Page {page}",
-    circleUnavailable: "{source} unavailable.",
-    circleSharedLibrary: "Shared library",
-    circleUnshared: "A library is no longer shared.",
-    circleSearchLibrary: "Search {title}",
-    circleShowAll: "Show all ({count})",
-    circleBindingUpdate: "Update the development server to save merged libraries.",
-    circleBindingSaveFailed: "Couldn’t save to your profile. Check the connection and retry.",
-    circleBindingDuplicate: "That library name is already in use.",
-    circleBindingTooLarge: "This merged library exceeds the profile preference size limit.",
+    ...circlesStrings.en,
     circleBindingsChanged:
       "Merged libraries changed on another device. Reopen the editor to review them.",
     circleAllLibraries: "All libraries",
@@ -108,48 +75,7 @@ export const sidebarStrings = {
     tabHome: "Home",
   },
   fr: {
-    circleTitle: "Circles",
-    circleHome: "Accueil",
-    circleMergeHelp:
-      "Choisissez des bibliothèques qui utilisent le même module. Les modifications suivent votre profil sur les appareils compatibles avec Circles.",
-    circleExample: "Films",
-    circleReconnect:
-      "Certaines bibliothèques sont indisponibles. Reconnectez-vous avant de modifier ce groupe.",
-    circleSaving: "Enregistrement…",
-    circleSave: "Enregistrer la bibliothèque",
-    circleSyncFailed: "Synchronisation du profil indisponible.",
-    circleCode: "Code de jumelage",
-    circleConsole: "Ouvrir la console de {source}",
-    circleApprove:
-      "Vérifiez le code et approuvez le jumelage en tant que spectateur pour partager les bibliothèques accessibles à ce profil.",
-    circleAnother: "Demander un autre code",
-    circlePair: "Demander le jumelage",
-    circlePairError: "Impossible de lancer le jumelage. Vérifiez la connexion à {source}.",
-    circleConnecting: "Connexion…",
-    circleRelay: "Relais de secours",
-    circleDirect: "Connexion directe",
-    circlePlaybackError:
-      "Lecture indisponible sur {source}. Réessayez ou choisissez une autre source.",
-    circlePictureError: "Choisissez une image JPEG, PNG ou WebP de 5 Mo maximum.",
-    circleServerError:
-      "{source} est indisponible. Vérifiez la connexion et le jumelage, puis actualisez.",
-    circleCount: "Titres sur cette page · {count}",
-    circlePlayFrom: "Lire {title} depuis {source}",
-    circleBrowseFrom: "Parcourir {title} sur {source}",
-    circleBrowseOnly: "Consultation uniquement",
-    circlePage: "Page {page}",
-    circleUnavailable: "{source} est indisponible.",
-    circleSharedLibrary: "Bibliothèque partagée",
-    circleUnshared: "Une bibliothèque n’est plus partagée.",
-    circleSearchLibrary: "Rechercher dans {title}",
-    circleShowAll: "Tout afficher ({count})",
-    circleBindingUpdate:
-      "Mettez à jour le serveur de développement pour enregistrer les bibliothèques fusionnées.",
-    circleBindingSaveFailed:
-      "Impossible d’enregistrer dans votre profil. Vérifiez votre connexion et réessayez.",
-    circleBindingDuplicate: "Ce nom de bibliothèque est déjà utilisé.",
-    circleBindingTooLarge:
-      "Cette bibliothèque fusionnée dépasse la taille maximale des préférences du profil.",
+    ...circlesStrings.fr,
     circleBindingsChanged:
       "Les bibliothèques fusionnées ont changé sur un autre appareil. Rouvrez l’éditeur pour les vérifier.",
     circleAllLibraries: "Toutes les bibliothèques",
@@ -220,48 +146,7 @@ export const sidebarStrings = {
     tabHome: "Accueil",
   },
   de: {
-    circleTitle: "Circles",
-    circleHome: "Startseite",
-    circleMergeHelp:
-      "Wähle Bibliotheken mit demselben Plugin. Änderungen gelten für dein Profil auf allen Geräten mit Circles.",
-    circleExample: "Filme",
-    circleReconnect:
-      "Einige Bibliotheken sind nicht verfügbar. Stelle die Verbindung wieder her, bevor du diese Gruppe bearbeitest.",
-    circleSaving: "Wird gespeichert…",
-    circleSave: "Bibliothek speichern",
-    circleSyncFailed: "Profilsynchronisierung nicht verfügbar.",
-    circleCode: "Kopplungscode",
-    circleConsole: "Konsole von {source} öffnen",
-    circleApprove:
-      "Prüfe den Code und bestätige die Kopplung als Zuschauer, um die für dieses Profil zugänglichen Bibliotheken zu teilen.",
-    circleAnother: "Neuen Code anfordern",
-    circlePair: "Kopplung anfordern",
-    circlePairError: "Kopplung fehlgeschlagen. Prüfe die Verbindung zu {source}.",
-    circleConnecting: "Verbindung wird hergestellt…",
-    circleRelay: "Über Relais",
-    circleDirect: "Direkt",
-    circlePlaybackError:
-      "Wiedergabe auf {source} nicht verfügbar. Versuche es erneut oder wähle eine andere Quelle.",
-    circlePictureError: "Wähle ein JPEG-, PNG- oder WebP-Bild mit höchstens 5 MB.",
-    circleServerError:
-      "{source} ist nicht verfügbar. Prüfe Verbindung und Kopplung und aktualisiere die Ansicht.",
-    circleCount: "Titel auf dieser Seite · {count}",
-    circlePlayFrom: "{title} von {source} abspielen",
-    circleBrowseFrom: "{title} auf {source} ansehen",
-    circleBrowseOnly: "Nur durchsuchen",
-    circlePage: "Seite {page}",
-    circleUnavailable: "{source} ist nicht verfügbar.",
-    circleSharedLibrary: "Geteilte Bibliothek",
-    circleUnshared: "Eine Bibliothek wird nicht mehr geteilt.",
-    circleSearchLibrary: "{title} durchsuchen",
-    circleShowAll: "Alle anzeigen ({count})",
-    circleBindingUpdate:
-      "Aktualisiere den Entwicklungsserver, um zusammengeführte Bibliotheken zu speichern.",
-    circleBindingSaveFailed:
-      "Speichern im Profil fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.",
-    circleBindingDuplicate: "Dieser Bibliotheksname ist bereits vergeben.",
-    circleBindingTooLarge:
-      "Diese zusammengeführte Bibliothek überschreitet das Größenlimit für Profileinstellungen.",
+    ...circlesStrings.de,
     circleBindingsChanged:
       "Die zusammengeführten Bibliotheken wurden auf einem anderen Gerät geändert. Öffne den Editor erneut, um sie zu prüfen.",
     circleAllLibraries: "Alle Bibliotheken",
@@ -332,48 +217,7 @@ export const sidebarStrings = {
     tabHome: "Start",
   },
   es: {
-    circleTitle: "Circles",
-    circleHome: "Inicio",
-    circleMergeHelp:
-      "Elige bibliotecas que usen el mismo complemento. Los cambios se sincronizan con tu perfil en dispositivos compatibles con Circles.",
-    circleExample: "Películas",
-    circleReconnect:
-      "Algunas bibliotecas no están disponibles. Vuelve a conectarte antes de editar este grupo.",
-    circleSaving: "Guardando…",
-    circleSave: "Guardar biblioteca",
-    circleSyncFailed: "La sincronización del perfil no está disponible.",
-    circleCode: "Código de vinculación",
-    circleConsole: "Abrir la consola de {source}",
-    circleApprove:
-      "Verifica el código y aprueba la vinculación como espectador para compartir las bibliotecas a las que tiene acceso este perfil.",
-    circleAnother: "Solicitar otro código",
-    circlePair: "Solicitar vinculación",
-    circlePairError: "No se pudo iniciar la vinculación. Comprueba la conexión con {source}.",
-    circleConnecting: "Conectando…",
-    circleRelay: "Por retransmisión",
-    circleDirect: "Conexión directa",
-    circlePlaybackError:
-      "No se puede reproducir en {source}. Inténtalo de nuevo o elige otra fuente.",
-    circlePictureError: "Elige una imagen JPEG, PNG o WebP de hasta 5 MB.",
-    circleServerError:
-      "{source} no está disponible. Comprueba la conexión y la vinculación y actualiza la página.",
-    circleCount: "Títulos en esta página · {count}",
-    circlePlayFrom: "Reproducir {title} desde {source}",
-    circleBrowseFrom: "Explorar {title} en {source}",
-    circleBrowseOnly: "Solo exploración",
-    circlePage: "Página {page}",
-    circleUnavailable: "{source} no está disponible.",
-    circleSharedLibrary: "Biblioteca compartida",
-    circleUnshared: "Se ha dejado de compartir una biblioteca.",
-    circleSearchLibrary: "Buscar en {title}",
-    circleShowAll: "Mostrar todo ({count})",
-    circleBindingUpdate:
-      "Actualiza el servidor de desarrollo para guardar las bibliotecas combinadas.",
-    circleBindingSaveFailed:
-      "No se pudo guardar en tu perfil. Comprueba la conexión e inténtalo de nuevo.",
-    circleBindingDuplicate: "Este nombre de biblioteca ya está en uso.",
-    circleBindingTooLarge:
-      "Esta biblioteca combinada supera el límite de tamaño de las preferencias del perfil.",
+    ...circlesStrings.es,
     circleBindingsChanged:
       "Las bibliotecas combinadas han cambiado en otro dispositivo. Vuelve a abrir el editor para revisarlas.",
     circleAllLibraries: "Todas las bibliotecas",
@@ -444,48 +288,7 @@ export const sidebarStrings = {
     tabHome: "Inicio",
   },
   pt: {
-    circleTitle: "Circles",
-    circleHome: "Início",
-    circleMergeHelp:
-      "Escolha bibliotecas que usem o mesmo suplemento. As alterações acompanham o seu perfil nos dispositivos compatíveis com o Circles.",
-    circleExample: "Filmes",
-    circleReconnect:
-      "Algumas bibliotecas estão indisponíveis. Volte a ligar-se antes de editar este grupo.",
-    circleSaving: "A guardar…",
-    circleSave: "Guardar biblioteca",
-    circleSyncFailed: "A sincronização do perfil está indisponível.",
-    circleCode: "Código de emparelhamento",
-    circleConsole: "Abrir a consola de {source}",
-    circleApprove:
-      "Verifique o código e aprove o emparelhamento como espetador para partilhar as bibliotecas acessíveis a este perfil.",
-    circleAnother: "Pedir outro código",
-    circlePair: "Pedir emparelhamento",
-    circlePairError: "Não foi possível iniciar o emparelhamento. Verifique a ligação a {source}.",
-    circleConnecting: "A ligar…",
-    circleRelay: "Via retransmissão",
-    circleDirect: "Ligação direta",
-    circlePlaybackError:
-      "Não é possível reproduzir em {source}. Tente novamente ou escolha outra origem.",
-    circlePictureError: "Escolha uma imagem JPEG, PNG ou WebP até 5 MB.",
-    circleServerError:
-      "{source} está indisponível. Verifique a ligação e o emparelhamento e atualize a página.",
-    circleCount: "Títulos nesta página · {count}",
-    circlePlayFrom: "Reproduzir {title} a partir de {source}",
-    circleBrowseFrom: "Explorar {title} em {source}",
-    circleBrowseOnly: "Apenas consulta",
-    circlePage: "Página {page}",
-    circleUnavailable: "{source} está indisponível.",
-    circleSharedLibrary: "Biblioteca partilhada",
-    circleUnshared: "Uma biblioteca deixou de ser partilhada.",
-    circleSearchLibrary: "Pesquisar em {title}",
-    circleShowAll: "Mostrar tudo ({count})",
-    circleBindingUpdate:
-      "Atualize o servidor de desenvolvimento para guardar as bibliotecas combinadas.",
-    circleBindingSaveFailed:
-      "Não foi possível guardar no seu perfil. Verifique a ligação e tente novamente.",
-    circleBindingDuplicate: "Este nome de biblioteca já está a ser utilizado.",
-    circleBindingTooLarge:
-      "Esta biblioteca combinada excede o limite de tamanho das preferências do perfil.",
+    ...circlesStrings.pt,
     circleBindingsChanged:
       "As bibliotecas combinadas foram alteradas noutro dispositivo. Volte a abrir o editor para as rever.",
     circleAllLibraries: "Todas as bibliotecas",
