@@ -51,7 +51,9 @@ func TestViewerReconnect(t *testing.T) {
 							}
 							if handshakes.Load() == 0 || tc.name == "still refused" {
 								w.WriteHeader(403)
-								w.Write([]byte(tc.refusal))
+								if _, err := w.Write([]byte(tc.refusal)); err != nil {
+									t.Error(err)
+								}
 								return
 							}
 						}
@@ -59,19 +61,23 @@ func TestViewerReconnect(t *testing.T) {
 						if restarted {
 							profile = tc.profile
 						}
-						json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"currentSession": map[string]string{"deviceRole": "viewer", "profileID": profile}}})
+						if err := json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"currentSession": map[string]string{"deviceRole": "viewer", "profileID": profile}}}); err != nil {
+							t.Error(err)
+						}
 					case "/api/web/session/renew":
 						if tc.name != "expired session" {
 							t.Error("unexpected renewal")
 						}
-						http.SetCookie(w, &http.Cookie{Name: "beamfall_session", Value: "renewed"})
+						http.SetCookie(w, &http.Cookie{Name: "beamfall_session", Value: "renewed", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 					case "/api/compat/handshake":
 						var contract struct{ Surface, BuildID string }
 						if json.NewDecoder(r.Body).Decode(&contract) != nil || contract.Surface != "core-web-ui" || contract.BuildID != "embedded-core-web-ui-v1" {
 							t.Error("invalid contract")
 						}
 						handshakes.Add(1)
-						json.NewEncoder(w).Encode(map[string]string{"decision": tc.decision})
+						if err := json.NewEncoder(w).Encode(map[string]string{"decision": tc.decision}); err != nil {
+							t.Error(err)
+						}
 					default:
 						t.Errorf("unexpected request %s", r.URL.Path)
 						w.WriteHeader(404)
