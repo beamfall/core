@@ -124,7 +124,9 @@ func ParseTrustRootsJSON(raw []byte) (PluginTrustRoots, error) {
 		out.MLDSA65 = make(map[string]*mldsa.PublicKey, len(doc.MLDSA65))
 		for name, encoded := range doc.MLDSA65 {
 			role, id, _ := strings.Cut(name, ":")
-			if !(role == "author" && out.Authors[id] != nil || role == "registry" && out.Registries[id].PublicKey != nil) {
+			paired := role == "author" && out.Authors[id] != nil ||
+				role == "registry" && out.Registries[id].PublicKey != nil
+			if !paired {
 				return PluginTrustRoots{}, fmt.Errorf("unpaired ML-DSA-65 key %q", name)
 			}
 			// Reserve space for the longer revocation signing role.
