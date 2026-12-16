@@ -109,3 +109,42 @@ func TestHLSStreamChildren(t *testing.T) {
 		}
 	}
 }
+
+func TestPairingRequiresPendingRequest(t *testing.T) {
+	for _, approved := range []bool{false, true} {
+		t.Run(map[bool]string{false: "pending", true: "auto-approved"}[approved], func(t *testing.T) {
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				switch r.URL.Path {
+				case "/api/pairing-requests":
+					_, _ = w.Write([]byte(`{"code":"first","requestSecret":"old"}`))
+				case "/api/pairing-requests/regenerate":
+					if approved {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					_, _ = w.Write([]byte(`{"code":"fresh","requestSecret":"new"}`))
+				case "/api/pairing-requests/cancel":
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Errorf("unexpected call %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			o := owner{client: srv.Client(), endpoint: srv.URL}
+			next, err := o.pendingViewer(t.Context())
+			if len(paths) < 2 || paths[1] != "/api/pairing-requests/regenerate" {
+				t.Fatal(paths)
+			}
+			if approved {
+				if err == nil || next.RequestSecret != "" || len(paths) != 3 || paths[2] != "/api/pairing-requests/cancel" {
+					t.Fatalf("auto-join accepted or not canceled: %v", paths)
+				}
+			} else if err != nil || next.Code != "fresh" || next.RequestSecret != "new" {
+				t.Fatalf("pending request not renewed: %v", err)
+			}
+		})
+	}
+}

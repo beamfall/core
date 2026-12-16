@@ -18,6 +18,26 @@ func (o *owner) compat(ctx context.Context) bool {
 	return o.json(ctx, "compat/handshake", json.RawMessage(`{"surface":"core-web-ui","appVersion":"embedded","buildID":"embedded-core-web-ui-v1","coreContractRevRange":[1,1],"renderingContractRevRange":[1,1],"renderingStamps":["core-web-ui-v1"],"fixedVocabularies":[],"requestedCapabilities":["player-control"],"developerAPIMajor":0}`), &d) == nil && (d.Decision == "compatible" || d.Decision == "degraded")
 }
 
+type pendingPair struct {
+	Code, RequestSecret                   string
+	ExpiresInSeconds, PollIntervalSeconds int
+}
+
+func (o *owner) pendingViewer(ctx context.Context) (pendingPair, error) {
+	var initial, pending pendingPair
+	if err := o.json(ctx, "pairing-requests", map[string]string{"deviceName": "Beamfall Circles • Development", "platform": "web", "requestedRole": "viewer"}, &initial); err != nil || initial.RequestSecret == "" {
+		return pendingPair{}, errDenied
+	}
+	// Core only regenerates pending requests. An already-approved LAN auto-join
+	// cannot pass this step. Never collect credentials with the original secret.
+	body := map[string]string{"requestSecret": initial.RequestSecret}
+	if err := o.json(ctx, "pairing-requests/regenerate", body, &pending); err != nil || pending.Code == "" || pending.RequestSecret == "" || pending.RequestSecret == initial.RequestSecret {
+		_ = o.json(ctx, "pairing-requests/cancel", body, &struct{}{})
+		return pendingPair{}, errDenied
+	}
+	return pending, nil
+}
+
 // Pairing requests can only be completed by a production administrator.
 // Never relay the request secret or the resulting device credentials.
 func (o *owner) pair(w http.ResponseWriter, r *http.Request) bool {
@@ -27,11 +47,8 @@ func (o *owner) pair(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if o.code == "" {
-		var pending struct {
-			Code, RequestSecret                   string
-			ExpiresInSeconds, PollIntervalSeconds int
-		}
-		if o.json(r.Context(), "pairing-requests", map[string]string{"deviceName": "Beamfall Circles • Development", "platform": "web", "requestedRole": "viewer"}, &pending) != nil || pending.Code == "" || pending.RequestSecret == "" {
+		pending, err := o.pendingViewer(r.Context())
+		if err != nil {
 			return false
 		}
 		o.code = pending.Code

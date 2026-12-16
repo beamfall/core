@@ -21,6 +21,14 @@ describe("Circles", () => {
     const other = { ...catalog, items: [{ ...item, id: "media-prov-1" }] };
     expect(combine({ Production: other, Development: other })).toHaveLength(2);
   });
+  it("keeps local grants on the browser's current server", async () => {
+    const get = vi.fn().mockResolvedValue(new Response("x", { status: 206 }));
+    vi.stubGlobal("fetch", get);
+    const path = "/api/media/direct/test";
+    const url = await chooseRoute(path, undefined, "Development", new AbortController().signal);
+    expect(url).toBe(window.location.origin + path);
+    expect(get.mock.calls[0][0].origin).toBe(window.location.origin);
+  });
   it("prefers the owner without browser credentials", async () => {
     const get = vi.fn().mockResolvedValue(new Response("x", { status: 206 }));
     vi.stubGlobal("fetch", get);

@@ -126,7 +126,7 @@ export function HeaderSearch() {
   const settled = live.items !== null && !live.loading && !remote.pending;
   // Until a new query settles the rows on show answer the previous one, so they
   // cannot be picked.
-  const stale = live.loading;
+  const stale = live.loading || remote.pending;
 
   // Leaving the page (a result was opened, or the user navigated) closes the panel.
   useEffect(() => {

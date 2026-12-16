@@ -133,7 +133,9 @@ function usePages(targets: Target[], term: string) {
     // The serialized scope includes all source identities and the term. Results
     // arriving independently must not restart other in-flight reads.
   }, [scope, request]);
-  const groups = targets.length ? Object.values(pages) : [];
+  // Keep previous hits while the query changes, but immediately drop any
+  // source outside the selected or currently shared libraries.
+  const groups = targets.map((m) => pages[JSON.stringify([m.source, m.id])] ?? []);
   const hits = groups.flatMap((g) => g.flatMap((p) => p.items));
   const failed = targets.filter((m) => pages[JSON.stringify([m.source, m.id])]?.at(-1)?.failed);
   return {
@@ -165,7 +167,7 @@ export function SharedResults({
   const rows = useMemo(() => grouped(results.hits, !compact), [results.hits, compact]);
   const choice =
     playing ??
-    (initial
+    (initial && !results.pending
       ? results.hits.find(
           (h) => JSON.stringify([h.source, h.item.id]) === initial && h.mode !== "browse",
         )

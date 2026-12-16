@@ -83,10 +83,7 @@ export async function chooseRoute(
   signal: AbortSignal,
 ) {
   if (!directPath?.startsWith("/api/media/")) throw Error("Invalid source");
-  const url = new URL(
-    directPath,
-    source === local ? "http://127.0.0.1:18801" : peer(source).direct,
-  );
+  const url = new URL(directPath, source === local ? window.location.origin : peer(source).direct);
   if (!/^\/api\/media\/(direct|hls)\//.test(url.pathname)) throw Error("Invalid path");
   let response: Response;
   try {
@@ -225,7 +222,7 @@ export function Player({
       const fallback =
         source !== local
           ? stream.url?.replace(/^\/circles\//, peer(source).prefix + "/")
-          : stream.url;
+          : undefined;
       const path = await chooseRoute(directPath, fallback, source, abort.signal);
       if (abort.signal.aborted) return;
       setRoute(path.startsWith("/") ? "Relay fallback" : "Direct");
@@ -398,7 +395,15 @@ export function CirclesPage() {
       ac.abort();
     };
   }, [filter, library, q, page, manifest, retry]);
-  const rows = combine(data);
+  const rows = combine(data)
+    .map((row) =>
+      row.filter(
+        ({ source, item }) =>
+          (filter === "All servers" || source === filter) &&
+          (!library || item.libraryID === library),
+      ),
+    )
+    .filter((row) => row.length > 0);
   const libs = Object.fromEntries(
     Object.values(data).flatMap((c) => Object.entries(c?.libraries ?? {})),
   );
