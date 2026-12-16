@@ -147,7 +147,7 @@ export const UpNextDrawer = memo(function UpNextDrawer({
     <aside
       className="bf-queue-drawer"
       data-pinned={pinned ? "true" : undefined}
-      aria-label={t("upNextList")}
+      aria-label={t("playlist")}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !pinned) {
           event.stopPropagation();

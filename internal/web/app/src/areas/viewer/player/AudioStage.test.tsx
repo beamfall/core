@@ -548,6 +548,49 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(container.querySelectorAll(".bf-audio-queue-segment-btn")).toHaveLength(25);
   });
 
+  it.each([12, 25, 60])("uses one keyboard slider when %i buttons cannot fit", (total) => {
+    let resize!: (width: number) => void;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
+          resize = (width) => callback([{ contentRect: { width } }]);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const items = Array.from({ length: total }, (_, i) => ({ id: String(i), title: String(i) }));
+      const pick = vi.fn();
+      const { container } = render(
+        <AudioStage
+          title="0"
+          trackKey="0"
+          queueIndex={0}
+          queueTotal={total}
+          queueItems={items}
+          onPickQueueItem={pick}
+          artworkURL=""
+          credits={[]}
+        />,
+      );
+      container.querySelector<HTMLButtonElement>(".bf-audio-queue-segment-btn:enabled")?.focus();
+      act(() => resize(250));
+      const slider = screen.getByRole("slider");
+      expect(document.activeElement).toBe(slider);
+      fireEvent.keyDown(slider, { key: "ArrowRight" });
+      expect(pick).toHaveBeenCalledWith(items[1]);
+      act(() => resize(total * 24));
+      expect(document.activeElement).toBe(
+        container.querySelector(".bf-audio-queue-segment-btn:enabled"),
+      );
+      expect(container.querySelectorAll(".bf-audio-queue-segment-btn")).toHaveLength(total);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders 46 discrete interactive dense segment buttons with visible counter, tooltip, and click pick", () => {
     const tracks = Array.from({ length: 46 }, (_, i) => ({
       id: `t${i + 1}`,

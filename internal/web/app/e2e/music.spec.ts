@@ -136,6 +136,24 @@ test("plays an album and advances to its next track (CORE-1640)", async ({ page 
   expect(errors).toEqual([]);
 });
 
+test("direct audio links keep the open playlist steady across an advance", async ({ page }) => {
+  const [first, second] = library.tracks;
+  await page.goto(`/web${mediaPath("watch", first.id)}`);
+  const toggle = page.getByRole("button", { name: "Playlist", exact: true });
+  await toggle.click();
+  const drawer = page.getByRole("complementary", { name: "Playlist" });
+  await expect(drawer).toHaveCSS("animation-name", "none");
+  const original = await drawer.elementHandle();
+  await expect(drawer.locator('[aria-current="true"]')).toHaveText(new RegExp(first.title));
+  await expect(page.locator(".bf-audio-upnext")).toHaveCount(0);
+  await expect(drawer.locator('[aria-current="true"]')).toHaveText(new RegExp(second.title), {
+    timeout: 15000,
+  });
+  expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+  await expect(drawer).toHaveCSS("opacity", "1");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+});
+
 test("elapsed clock advances (CORE-1491)", async ({ page }) => {
   test.setTimeout(60_000);
   await playAlbumFromTrackOne(page);

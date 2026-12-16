@@ -7848,6 +7848,21 @@ func (h *Handler) setClientPref(ctx context.Context, scope auth.Scope, req reque
 	key := stringVar(req, "key")
 	value := stringVar(req, "value")
 	now := time.Now().UTC()
+	// This operation key deliberately lacks a namespace separator. Older
+	// servers reject it instead of storing a batch as a regular preference.
+	if key == "circles-library-v1" {
+		var update struct {
+			Expected map[string]string `json:"expected"`
+			Changes  map[string]string `json:"changes"`
+		}
+		if err := json.Unmarshal([]byte(value), &update); err != nil {
+			return ClientPrefInfo{}, clientError("invalid library binding update")
+		}
+		if err := h.store.SaveCircleBindings(ctx, scope.ProfileID, update.Expected, update.Changes, now); err != nil {
+			return ClientPrefInfo{}, err
+		}
+		return ClientPrefInfo{Key: key, UpdatedAt: now.Format(time.RFC3339)}, nil
+	}
 	if err := h.store.SetClientPref(ctx, scope.ProfileID, key, value, now); err != nil {
 		return ClientPrefInfo{}, err
 	}

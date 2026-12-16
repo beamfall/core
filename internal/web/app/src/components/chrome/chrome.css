@@ -3868,23 +3868,16 @@
 
 .bf-waveform-layer.is-played {
   fill: var(--accent);
-  filter: drop-shadow(0 0 6px color-mix(in oklab, var(--accent) 45%, transparent));
 }
 
-.bf-waveform.is-playing .bf-waveform-layer.is-played {
-  filter: drop-shadow(0 0 7px color-mix(in oklab, var(--accent) 55%, transparent)) brightness(1.06);
-}
-
+/* A short highlight trails the playhead. The clip keeps the next bar neutral. */
 .bf-waveform-layer.is-glow {
-  fill: color-mix(in oklab, var(--accent) 42%, var(--on-scrim));
-  filter: drop-shadow(0 0 8px color-mix(in oklab, var(--accent) 85%, var(--on-scrim)))
-    brightness(1.18);
+  fill: color-mix(in oklab, var(--accent) 48%, var(--on-scrim));
+  clip-path: inset(0 calc(100% - var(--bf-wave-pos)) 0 0);
   mask-image: linear-gradient(
     90deg,
-    transparent calc(var(--bf-wave-pos) - 52px),
-    Canvas calc(var(--bf-wave-pos) - 6px),
-    Canvas calc(var(--bf-wave-pos) + 4px),
-    transparent calc(var(--bf-wave-pos) + 34px)
+    transparent calc(var(--bf-wave-pos) - 14px),
+    Canvas var(--bf-wave-pos)
   );
 }
 
@@ -3919,10 +3912,11 @@
 }
 
 .bf-scrub-wrap.has-waveform .bf-slider-thumb::after {
-  inset: 0 5px;
-  border-radius: 1px;
-  box-shadow: 0 0 10px color-mix(in oklab, var(--accent) 70%, transparent);
-  scale: 1 0.6;
+  inset: 0 4.5px;
+  border-radius: 2px;
+  background: var(--on-scrim);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--scrim) 80%, transparent);
+  scale: 1 0.9;
 }
 
 .bf-scrub-wrap.has-waveform:hover .bf-slider-thumb::after,

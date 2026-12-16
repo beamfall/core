@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,19 @@ func (s *Store) SetClientPref(ctx context.Context, profileID ProfileID, key, val
 			return err
 		}
 	}
+	if err := writeClientPref(ctx, tx, profileID, key, value, now); err != nil {
+		return err
+	}
+	if key == LegacySkipIntervalPrefKey {
+		if err := mirrorLegacySkipInterval(ctx, tx, profileID, value, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func writeClientPref(ctx context.Context, tx *sql.Tx, profileID ProfileID, key, value string, now time.Time) error {
+	var err error
 	if value == "" {
 		_, err = tx.ExecContext(ctx, `
 			DELETE FROM profile_client_prefs WHERE profile_id = ? AND key = ?
@@ -83,13 +97,65 @@ func (s *Store) SetClientPref(ctx context.Context, profileID ProfileID, key, val
 				updated_at_ms = excluded.updated_at_ms
 		`, profileID, key, value, now.UTC().UnixMilli())
 	}
+	return err
+}
+
+// SaveCircleBindings compares the entire binding namespace to prevent two
+// clients creating different groups with the same name. Other preferences
+// never participate in the comparison or the write.
+func (s *Store) SaveCircleBindings(ctx context.Context, profileID ProfileID, expected, changes map[string]string, now time.Time) error {
+	const prefix = "circles.library.v1."
+	const marker = prefix + "initialized"
+	if profileID == "" || expected == nil || changes == nil {
+		return ValidationError("invalid library binding update")
+	}
+	for key, value := range changes {
+		if !strings.HasPrefix(key, prefix) || len(key) == len(prefix) || key == marker || len(key) > maxClientPrefKeyLen || strings.TrimSpace(key) != key || len(value) > maxClientPrefValueLen {
+			return ValidationError("invalid library binding preference")
+		}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	if exists, err := s.profileExistsSQL(ctx, profileID); err != nil {
+		return err
+	} else if !exists {
+		return ValidationError("unknown profile")
+	}
+	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if key == LegacySkipIntervalPrefKey {
-		if err := mirrorLegacySkipInterval(ctx, tx, profileID, value, now); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, "SELECT key, value FROM profile_client_prefs WHERE profile_id = ? AND key GLOB ?", profileID, prefix+"*")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	current := make(map[string]string)
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
 			return err
 		}
+		current[key] = value
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !maps.Equal(current, expected) {
+		return ValidationError("circle_bindings_changed")
+	}
+	for key, value := range changes {
+		if err := writeClientPref(ctx, tx, profileID, key, value, now); err != nil {
+			return err
+		}
+	}
+	// Explicit edits, including removing the last group, end legacy migration.
+	if err := writeClientPref(ctx, tx, profileID, marker, "1", now); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

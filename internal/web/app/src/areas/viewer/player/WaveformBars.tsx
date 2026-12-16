@@ -8,9 +8,9 @@ const DEFAULT_BARS = 160;
 /** Silence still draws a hairline, so the bar never reads as empty. */
 const MIN_BAR = 0.06;
 /** Gaussian spread (in bars) of the active playhead bulge. */
-const BULGE_SIGMA = 3.2;
+const BULGE_SIGMA = 1.5;
 /** Bars beyond this radius receive no bulge. */
-const BULGE_RADIUS = 12;
+const BULGE_RADIUS = 5;
 /** How long one bar takes to reach its new height on a peaks change (CORE-4041). */
 const MORPH_BAR_MS = 320;
 /** How much later the rightmost bar starts than the leftmost. */
@@ -19,7 +19,7 @@ const MORPH_STAGGER_MS = 230;
 export const MORPH_MS = MORPH_BAR_MS + MORPH_STAGGER_MS;
 
 /**
- * Smooth Gaussian bell-curve enlargement for a bar near the active playhead.
+ * Only played bars rise as they approach the playhead.
  */
 export function bulgeBar(
   height: number,
@@ -27,6 +27,7 @@ export function bulgeBar(
   playheadBar: number,
 ): { height: number; width: number } {
   const dist = index - playheadBar;
+  if (dist > 0) return { height, width: 0.6 };
   const proximity = Math.exp(-(dist * dist) / (2 * BULGE_SIGMA * BULGE_SIGMA));
   return {
     height: height * (1 + 0.36 * proximity) + 0.04 * proximity,

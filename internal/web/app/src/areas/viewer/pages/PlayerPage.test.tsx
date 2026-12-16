@@ -27,6 +27,7 @@ import {
   decideWatchPartyRequest,
   fetchClientPrefs,
   fetchMedia,
+  fetchMediaForEntity,
   fetchNotifications,
   fetchPlaybackAdjustmentRanges,
   fetchPlaybackMarkers,
@@ -39,6 +40,7 @@ import {
   watchPartyAutoSkip,
   watchPartyTransport,
 } from "@/lib/graphql";
+import * as browse from "@/lib/graphql/browse";
 import type { GenericMediaInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { RegisterProvider } from "@/lib/register";
@@ -112,6 +114,7 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   setClientPref: vi.fn().mockResolvedValue(undefined),
   fetchItemState: vi.fn().mockResolvedValue(null),
   fetchMedia: vi.fn().mockResolvedValue(null),
+  fetchMediaForEntity: vi.fn().mockResolvedValue([]),
   fetchPlaybackAdjustmentRanges: vi.fn().mockResolvedValue(null),
   fetchPlaybackMarkers: vi.fn().mockResolvedValue([]),
   fetchPrePlayQueue: vi.fn().mockResolvedValue([]),
@@ -241,7 +244,10 @@ function renderPlayer(
             pathname: "/watch/media-alpha",
             // These cases test the title's player, so they arrive as an
             // advance does: past any pre-play queue (CORE-1701).
-            state: { skipPrePlay: true, ...((navState as object | undefined) ?? {}) },
+            state:
+              navState === null
+                ? null
+                : { skipPrePlay: true, ...((navState as object | undefined) ?? {}) },
           },
         ]}
       >
@@ -1562,6 +1568,80 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
   const lastTransportProps = () => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
   const lastPlayedID = () => vi.mocked(usePlayer).mock.calls.at(-1)?.[0];
 
+  it.each([
+    { lockedIndex: 2, position: 1 },
+    { lockedIndex: 1, position: 2 },
+  ])(
+    "recovers the displayed order on a direct audio URL with locked index $lockedIndex",
+    async ({ lockedIndex, position }) => {
+      const alpha = {
+        id: "media-alpha",
+        title: "Alpha",
+        mediaClass: "audio",
+        favorited: false,
+        credits: [
+          {
+            entityID: "container-a",
+            relation: "member",
+            title: "Container",
+            archetype: "container",
+            kind: "group",
+          },
+        ],
+      };
+      const next = { ...alpha, id: "media-next", title: "After" };
+      vi.mocked(fetchMedia).mockResolvedValueOnce(alpha);
+      vi.mocked(fetchMediaForEntity).mockResolvedValueOnce([
+        { ...next, kind: "media", index: 3 },
+        { ...alpha, kind: "media", index: 1 },
+        { ...alpha, kind: "media", id: "locked", locked: true, index: lockedIndex },
+      ]);
+      const readRows = vi
+        .spyOn(browse, "fetchMediaRows")
+        .mockResolvedValueOnce({ [alpha.id]: alpha, [next.id]: next });
+      try {
+        renderPlayer(playerState({ phase: "playing", info: audioInfo() }), null);
+        expect(await screen.findByText(`${position} of 2`)).toBeInTheDocument();
+        expect(readRows).toHaveBeenCalledWith(
+          ["media-next", "media-alpha"],
+          expect.any(AbortSignal),
+          { positions: true },
+        );
+        act(() => {
+          if (position === 1) lastTransportProps()?.onNextInQueue?.();
+          else lastTransportProps()?.onPreviousInQueue?.();
+        });
+        await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
+      } finally {
+        readRows.mockRestore();
+      }
+    },
+  );
+
+  it("leaves direct standalone playback alone", async () => {
+    vi.mocked(fetchMediaForEntity).mockClear();
+    vi.mocked(fetchMedia).mockResolvedValueOnce({
+      id: "media-alpha",
+      title: "Alpha",
+      mediaClass: "audio",
+      favorited: false,
+      playsAlone: true,
+      credits: [
+        {
+          entityID: "container-a",
+          relation: "member",
+          title: "Container",
+          archetype: "container",
+          kind: "group",
+        },
+      ],
+    });
+    renderPlayer(playerState({ phase: "playing", info: audioInfo() }), null);
+    await screen.findByRole("heading", { level: 1, name: "Alpha" });
+    expect(fetchMediaForEntity).not.toHaveBeenCalled();
+    expect(lastTransportProps()?.onNextInQueue).toBeUndefined();
+  });
+
   it("steps only through tracks of a mixed queue whose rows report their class", async () => {
     renderPlayer(playerState({ phase: "playing", info: audioInfo() }), {
       title: "Alpha",
@@ -1596,8 +1676,12 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
         queueIdentity: "viewer-1",
       });
 
-      const drawer = screen.getByRole("complementary", { name: "Up next list" });
+      const drawer = screen.getByRole("complementary", { name: "Playlist" });
       expect(drawer).toHaveAttribute("data-pinned", "true");
+      expect(document.querySelector(".bf-player-stage")).toHaveClass(
+        "is-audio",
+        "has-upnext-docked",
+      );
       expect(document.querySelector(".bf-player-stage")).toHaveAttribute(
         "data-playlist-pinned",
         "true",
@@ -1611,10 +1695,8 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
       // Remains open and pinned across track changes.
       act(() => lastTransportProps()?.onNextInQueue?.());
       await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
-      expect(screen.getByRole("complementary", { name: "Up next list" })).toHaveAttribute(
-        "data-pinned",
-        "true",
-      );
+      expect(screen.getByRole("complementary", { name: "Playlist" })).toBe(drawer);
+      expect(drawer).toHaveAttribute("data-pinned", "true");
       expect(screen.getByRole("button", { name: "After" })).toHaveAttribute("aria-current", "true");
 
       // Clicking × unpins and closes the drawer, restoring the inline Up next glance.
@@ -1623,8 +1705,10 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
         "STORAGE AFTER CLICK:",
         window.localStorage.getItem("beamfall.player.playlistPinned"),
       );
-      expect(screen.queryByRole("complementary", { name: "Up next list" })).toBeNull();
+      expect(screen.queryByRole("complementary", { name: "Playlist" })).toBeNull();
       expect(window.localStorage.getItem("beamfall.player.playlistPinned")).toBeNull();
+      expect(document.querySelector(".bf-player-stage")).toHaveClass("is-audio");
+      expect(document.querySelector(".bf-player-stage")).not.toHaveClass("has-upnext-docked");
       expect(document.querySelector(".bf-player-stage")).not.toHaveAttribute(
         "data-playlist-pinned",
       );
@@ -1632,6 +1716,38 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     } finally {
       window.localStorage.removeItem("beamfall.player.playlistPinned");
     }
+  });
+
+  it("keeps the unpinned playlist mounted without duplicate previews across a pick", async () => {
+    renderPlayer(playerState({ phase: "playing", info: audioInfo() }), {
+      title: "Alpha",
+      queue: [
+        { id: "media-prev", title: "Before", mediaClass: "audio" },
+        { id: "media-alpha", title: "Alpha", mediaClass: "audio" },
+        { id: "media-next", title: "After", mediaClass: "audio" },
+      ],
+      queueIdentity: "viewer-1",
+    });
+
+    const stage = document.querySelector(".bf-player-stage");
+    expect(stage).toHaveClass("is-audio");
+    expect(stage).not.toHaveClass("has-upnext-docked");
+
+    act(() => lastTransportProps()?.onUpNextToggle?.());
+    const drawer = screen.getByRole("complementary", { name: "Playlist" });
+    expect(document.querySelector(".bf-audio-upnext")).toBeNull();
+    fireEvent.click(within(drawer).getByRole("button", { name: "After" }));
+    await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
+    expect(screen.getByRole("complementary", { name: "Playlist" })).toBe(drawer);
+    expect(within(drawer).getByRole("button", { name: "After" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(stage).toHaveClass("is-audio", "has-upnext-docked");
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("complementary", { name: "Playlist" })).toBeNull();
+    expect(stage).not.toHaveClass("has-upnext-docked");
   });
 
   it("drops the declared next item once playback-info reports it is a video", async () => {
@@ -3659,6 +3775,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     renderAdvance();
     const stage = await advanceFromFirstTrack();
 
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Alpha");
     // Loading the next item: the same stage, the previous words and picture,
     // no spinner, and the transport still mounted.
     expect(document.querySelector(".bf-audio-stage")).toBe(stage);
@@ -3673,6 +3790,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
 
     await act(async () => releaseNext(track("media-next", "After", "Bo")));
     expect(await within(stage).findByText("Bo")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("After");
     expect(within(stage).getByText("3 of 3")).toBeInTheDocument();
     expect(document.querySelector(".bf-audio-stage")).toBe(stage);
     expect(screen.queryByRole("status")).toBeNull();
@@ -7909,7 +8027,7 @@ describe("PlayerPage always-skip tracks", () => {
 
     // Open Playlist drawer.
     act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onUpNextToggle?.());
-    const drawer = await screen.findByRole("complementary", { name: "Up next list" });
+    const drawer = await screen.findByRole("complementary", { name: "Playlist" });
 
     // Clicking skipped Track 2 in the drawer plays it on demand.
     fireEvent.click(within(drawer).getByRole("button", { name: "Track 2" }));
