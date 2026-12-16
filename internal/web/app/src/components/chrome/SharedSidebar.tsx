@@ -42,12 +42,18 @@ function EditBindings({ close }: { close: () => void }) {
       await save(original, next);
       close();
     } catch (e) {
-      setError(
+      if (e instanceof Error && e.message.includes("changed on another device")) {
+        setError("Merged libraries changed on another device. Reopen the editor to review them.");
+      } else if (e instanceof Error && e.message.includes("preference key must be namespaced")) {
+        setError("Update the development server to save merged libraries.");
+      } else if (
         e instanceof RangeError ||
-          (e instanceof Error && e.message.startsWith("This library changed"))
-          ? e.message
-          : "Couldn’t save to your profile. Check the connection and retry.",
-      );
+        (e instanceof Error && e.message === "That library name is already in use.")
+      ) {
+        setError(e.message);
+      } else {
+        setError("Couldn’t save to your profile. Check the connection and retry.");
+      }
     }
   }
   return (

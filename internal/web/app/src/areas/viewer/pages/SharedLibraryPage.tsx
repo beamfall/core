@@ -11,7 +11,6 @@ import {
   local,
   type Member,
   memberKey,
-  peer,
   peers,
   readPeer,
   resolveBinding,

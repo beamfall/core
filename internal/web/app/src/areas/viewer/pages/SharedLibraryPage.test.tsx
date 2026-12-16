@@ -68,8 +68,11 @@ it("keeps the last search visible until a new result arrives", async () => {
       libraries: { a: { id: "a", title: "Library", pluginID: "demo" } },
       items: [{ id: "one", libraryID: "a", title }],
     });
-  const next = Promise.withResolvers<Response>();
-  const read = vi.fn().mockResolvedValueOnce(response("Before")).mockReturnValueOnce(next.promise);
+  let resolveNext!: (response: Response) => void;
+  const next = new Promise<Response>((resolve) => {
+    resolveNext = resolve;
+  });
+  const read = vi.fn().mockResolvedValueOnce(response("Before")).mockReturnValueOnce(next);
   vi.stubGlobal("fetch", read);
   try {
     const { result, rerender, unmount } = renderHook((term: string) => usePeerSearch(term), {
@@ -80,7 +83,7 @@ it("keeps the last search visible until a new result arrives", async () => {
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     expect(result.current.pending).toBe(true);
     expect(result.current.hits[0].item.title).toBe("Before");
-    next.resolve(response("After"));
+    resolveNext(response("After"));
     await waitFor(() => expect(result.current.hits[0]?.item.title).toBe("After"));
     expect(result.current.pending).toBe(false);
     unmount();

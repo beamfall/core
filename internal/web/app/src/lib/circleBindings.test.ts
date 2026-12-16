@@ -29,8 +29,21 @@ beforeEach(() => {
     clientPrefs: Array.from(server, ([key, value]) => ({ key, value })),
   }));
   vi.mocked(setClientPref).mockImplementation(async (key, value) => {
-    if (value) server.set(key, value);
-    else server.delete(key);
+    expect(key).toBe("circles-library-v1");
+    const { expected, changes } = JSON.parse(value) as {
+      expected: Record<string, string>;
+      changes: Record<string, string>;
+    };
+    const current = Object.fromEntries(
+      [...server].filter(([k]) => k.startsWith("circles.library.v1.")),
+    );
+    if (JSON.stringify(expected) !== JSON.stringify(current))
+      throw Error("changed on another device");
+    for (const [k, v] of Object.entries(changes)) {
+      if (v) server.set(k, v);
+      else server.delete(k);
+    }
+    server.set(marker, "1");
     return { key };
   });
   localStorage.setItem(
@@ -59,13 +72,39 @@ describe("merged library profile preferences", () => {
     });
     localStorage.removeItem(storage);
     expect(await load()).toEqual([film]);
-    expect(setClientPref).toHaveBeenCalledTimes(2);
+    expect(setClientPref).toHaveBeenCalledTimes(1);
   });
   it("keeps an explicit empty set even with stale local settings", async () => {
     await load();
     await changeBinding("p", signal, film, undefined);
     expect(await load()).toEqual([]);
     expect(server.get(marker)).toBe("1");
+  });
+  it("ends migration when an empty browser explicitly creates and removes a group", async () => {
+    const stale = localStorage.getItem(storage)!;
+    localStorage.removeItem(storage);
+    await changeBinding("p", signal, undefined, film);
+    expect(server.get(marker)).toBe("1");
+    await changeBinding("p", signal, film, undefined);
+    localStorage.setItem(storage, stale);
+    expect(await load()).toEqual([]);
+  });
+  it("refuses overlapping changes after both devices have read the original", async () => {
+    await load();
+    const results = await Promise.allSettled(
+      ["First", "Second"].map((name) => changeBinding("p", signal, film, { ...film, name })),
+    );
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+  });
+  it("does not retry on an older server or send unrelated preferences", async () => {
+    server.set("web.theme", "private");
+    vi.mocked(setClientPref).mockRejectedValueOnce(Error("preference key must be namespaced"));
+    await expect(load()).rejects.toThrow("namespaced");
+    expect(setClientPref).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(setClientPref).mock.calls[0][1]).not.toContain("private");
+    expect(server.has(marker)).toBe(false);
+    expect(localStorage.getItem(storage)).not.toBeNull();
   });
   it("never seeds over an unreadable profile", async () => {
     vi.mocked(graphql).mockRejectedValueOnce(Error("offline"));

@@ -64,25 +64,35 @@ async function read(profile: string, signal: AbortSignal) {
   );
   guard(profile, signal);
   const groups: Binding[] = [];
+  const expected: Record<string, string> = {};
   let ready = false;
   for (const { key, value } of clientPrefs ?? []) {
+    if (!key.startsWith(prefix)) continue;
+    expected[key] = value;
     if (key === initialized) {
       ready = value === "1";
       continue;
     }
-    if (key.startsWith(prefix)) groups.push(decode(key.slice(prefix.length), JSON.parse(value)));
+    groups.push(decode(key.slice(prefix.length), JSON.parse(value)));
   }
-  return { ready, groups };
+  return { ready, groups, expected };
 }
-async function write(profile: string, signal: AbortSignal, key: string, value: string) {
+async function write(
+  profile: string,
+  signal: AbortSignal,
+  expected: Record<string, string>,
+  changes: Record<string, string>,
+) {
   guard(profile, signal);
-  const result = await setClientPref(key, value);
+  // This unnamespaced operation key fails validation on older servers.
+  // Never retry a rejected batch as unconditional preference writes.
+  const key = "circles-library-v1";
+  const result = await setClientPref(key, JSON.stringify({ expected, changes }));
   guard(profile, signal);
   if (result.key !== key) throw Error("Preference not acknowledged");
 }
 
-// The marker is committed last. Interrupted imports can resume without
-// replacing a saved group. An empty initialized profile stays empty.
+// The server commits all missing groups and the migration marker together.
 export async function loadBindings(
   profile: string,
   signal: AbortSignal,
@@ -98,6 +108,7 @@ export async function loadBindings(
   if (!Array.isArray(legacy)) throw Error("Invalid saved libraries");
   // A new browser cannot know whether another device still has groups to import.
   if (legacy.length === 0) return snapshot.groups;
+  const changes: Record<string, string> = {};
   for (const group of legacy) {
     if (snapshot.groups.some((g) => g.id === group.id)) continue;
     const keys = group.keys.map((key) => {
@@ -106,9 +117,9 @@ export async function loadBindings(
       if (!server) throw Error("Unknown server");
       return JSON.stringify([server, library]);
     });
-    await write(profile, signal, prefix + group.id, encodeBinding({ ...group, keys }));
+    changes[prefix + group.id] = encodeBinding({ ...group, keys });
   }
-  await write(profile, signal, initialized, "1");
+  await write(profile, signal, snapshot.expected, changes);
   return (await read(profile, signal)).groups;
 }
 
@@ -121,13 +132,13 @@ export async function changeBinding(
   const id = previous?.id ?? next?.id;
   if (!id || !validID.test(id) || id === "initialized" || (next && id !== next.id))
     throw Error("Invalid group");
-  const { groups } = await read(profile, signal);
+  const { groups, expected } = await read(profile, signal);
   const current = groups.find((g) => g.id === id);
   if (JSON.stringify(current) !== JSON.stringify(previous))
     throw Error("This library changed on another device. Reopen the editor to review it.");
   if (next && groups.some((g) => g.id !== id && g.name.toLowerCase() === next.name.toLowerCase()))
     throw Error("That library name is already in use.");
-  await write(profile, signal, prefix + id, next ? encodeBinding(next) : "");
+  await write(profile, signal, expected, { [prefix + id]: next ? encodeBinding(next) : "" });
   return [...groups.filter((g) => g.id !== id), ...(next ? [next] : [])];
 }
 
