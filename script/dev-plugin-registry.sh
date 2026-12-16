@@ -180,7 +180,7 @@ echo "==> building the signed repository"
 # a placeholder keeps plain-http test registries valid. The sequence must grow
 # on every build: a server ignores a catalog whose sequence it already holds.
 rm -rf "$state_dir/repo.new"
-"$bfp" repo build --dir "$packed" --out "$state_dir/repo.new" \
+"$bfp" repo build --test-only --dir "$packed" --out "$state_dir/repo.new" \
   --base-url "https://dev-plugin-registry.invalid" \
   --sign-key "$keys/registry.key" --key-id "$kid" \
   --checks-version "$checks_version" --sequence "$(date +%s)" \

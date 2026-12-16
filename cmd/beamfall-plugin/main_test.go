@@ -258,7 +258,7 @@ func TestCLIKeygenPackVerifyRunAndRepoBuildE2E(t *testing.T) {
 
 	// 6. repo build -> serve via pluginserver.NewServer -> consume via plugin.AddonManager!
 	repoDir := filepath.Join(work, "repo-out")
-	repoOut, _, err := execCLI(t, "repo", "build",
+	repoOut, _, err := execCLI(t, "repo", "build", "--test-only",
 		"--dir", artifactsIn,
 		"--out", repoDir,
 		"--base-url", "https://addons.example.invalid",
