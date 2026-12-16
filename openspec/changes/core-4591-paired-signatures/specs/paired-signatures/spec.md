@@ -17,3 +17,10 @@ The public Compose check SHALL require a digest-pinned Caddy 2 release at least 
 #### Scenario: Pinned old tag
 - **WHEN** an operator renders a Caddy 2.9 image with a digest
 - **THEN** validation fails
+
+### Requirement: Provisioned node identity
+Core SHALL issue a missing self-signed leaf from a provisioned PKCS#8 ML-DSA-65 key without changing existing enrollment pins or the default key type.
+
+#### Scenario: Compatible client
+- **WHEN** a node starts with only a private ML-DSA-65 identity key
+- **THEN** the self-signed leaf supports a TLS 1.3 handshake and retains the same SPKI after restart
