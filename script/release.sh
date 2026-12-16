@@ -5,14 +5,21 @@ set -euo pipefail
 export -n BEAMFALL_RELEASE_SIGNING_KEY BEAMFALL_RELEASE_MLDSA65_SEED
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Use --prepare-for-attestation on the build host, then --sign-prepared
+# on a clean signer with the tagged, pinned CLI and the prepared script/dist.
+sign_prepared=false
+if [[ ${1:-} == --sign-prepared ]]; then
+  sign_prepared=true
+  : "${BEAMFALL_RELEASE_SIGNING_KEY:?Missing signing key}"
+  : "${BEAMFALL_ATTEST_TOOL:?Set the path to a trusted pinned beamfall executable}"
+elif [[ -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} || -n ${BEAMFALL_RELEASE_MLDSA65_SEED:-} ]]; then
+  echo "Build without credentials using --prepare-for-attestation, then use --sign-prepared on a clean signer" >&2
+  exit 2
+fi
 prepare=false
 if [[ ${1:-} == --prepare-for-attestation ]]; then
   prepare=true
   : "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:?Missing release pin}"
-  if [[ -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} || -n ${BEAMFALL_RELEASE_MLDSA65_SEED:-} ]]; then
-    echo "Prepare release archives without signing credentials" >&2
-    exit 2
-  fi
 fi
 pq_ldflag=""
 if [[ -n "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:-}" || -n "${BEAMFALL_RELEASE_MLDSA65_SEED:-}" ]]; then
@@ -89,6 +96,12 @@ if [[ $prepare == true || -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} ]]; then
   "${ROOT}/script/release-gate-evidence.sh" verify-archive "${RELEASE_GATE_EVIDENCE_ARCHIVE}" --expect-commit "${COMMIT}" || { echo "release evidence archive failed verification; refusing to sign" >&2; exit 2; }
 fi
 
+if [[ $sign_prepared == true ]]; then
+  cmp "${RELEASE_GATE_EVIDENCE_ARCHIVE}" "${DIST}/release-gate-evidence.tar.gz"
+  "${ROOT}/script/source-artifact-check.sh" "${DIST}"
+  "${ROOT}/script/release-sums-check.sh" "${DIST}"
+  TOOL="${BEAMFALL_ATTEST_TOOL}"
+else
 # Launch artifact matrix. Windows is
 # intentionally absent: internal/store still uses unguarded unix syscalls
 # (syscall.Statfs_t, O_NOFOLLOW), so windows/* does not compile — it is deferred
@@ -194,6 +207,7 @@ fi
 TOOL="${TMPDIR:-/tmp}/beamfall-attest-tool.$$"
 trap 'rm -f "${TOOL}"' EXIT
 CGO_ENABLED=0 go build -ldflags="${pq_ldflag}" -o "${TOOL}" ./cmd/beamfall
+fi
 
 attest_args=(
   release attest
@@ -215,8 +229,7 @@ if [ -z "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
     attest_args+=(--allow-unsigned)
   else
     echo "ERROR: BEAMFALL_RELEASE_SIGNING_KEY is unset — refusing to produce a release without a signature." >&2
-    echo "       Set the signing key, or RELEASE_ALLOW_UNSIGNED=1 for an explicit local dev build." >&2
-    rm -f "${TOOL}"
+    echo "       Use --prepare-for-attestation, or RELEASE_ALLOW_UNSIGNED=1 for an explicit local dev build." >&2
     exit 3
   fi
 fi
@@ -229,8 +242,6 @@ BEAMFALL_RELEASE_SIGNING_KEY="${BEAMFALL_RELEASE_SIGNING_KEY:-}" \
 if [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
   "${TOOL}" release verify --dist "${DIST}"
 fi
-
-rm -f "${TOOL}"
 
 "${ROOT}/script/release-sums-check.sh" "${DIST}"
 

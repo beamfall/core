@@ -48,6 +48,9 @@ def test_write_and_check_roundtrip():
         with tarfile.open(dist / "beamfall-core_v1_stable_linux_amd64.tar.gz", "w:gz") as tar:
             tar.add(work, arcname=work.name)
         run("check", str(dist))
+        with tarfile.open(dist / "release-gate-evidence.tar.gz", "w:gz"):
+            pass
+        run("check", str(dist))
         doc = json.loads(sidecar.read_text(encoding="utf-8"))
         assert doc["sourceSnapshot"]["goMod"]["contents"]
         assert "goWork" not in doc["sourceSnapshot"]

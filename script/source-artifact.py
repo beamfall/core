@@ -92,7 +92,8 @@ def valid_offer(url, sidecar_name):
 
 def check(args):
     dist = pathlib.Path(args.dist)
-    archives = sorted(dist.glob("*.tar.gz"))
+    # Gate evidence is verified separately and contains no distribution binary.
+    archives = sorted(p for p in dist.glob("*.tar.gz") if p.name != "release-gate-evidence.tar.gz")
     if not archives:
         raise SystemExit(f"{dist}: no release archives found")
     for archive in archives:
