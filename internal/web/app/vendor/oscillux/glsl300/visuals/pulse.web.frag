@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -940,9 +951,10 @@ void puOrb(vec2 c, PuField F, out float h, out vec3 e) {
     float jit = hash21(mod(c, 251.0));
     vec3 base = mix(F.baseLo, F.baseHi, smoothstep(-0.6, 0.8, s));
     float s01 = saturate(0.5 + 0.5 * s);
-    // the pulse recolours the orbs it passes rather than just brightening them
-    e = base * F.energy * (0.12 + 0.45 * s01 * s01 + 0.08 * bnd) * (0.8 + 0.4 * jit) * (1.0 - 0.3 * saturate(ring))
-      + (F.acc0 * r0 * 0.15 + F.acc1 * r1 * 0.12 + F.acc2 * r2 * 0.1) * (0.6 + 0.4 * F.energy);
+    // the pulse recolours the orbs it passes at steady luminance
+    base = mix(base, atLuma(F.acc0, max(luma(base), 1e-4)), saturate(0.55 * r0 + 0.35 * (F.energy > 0.0 ? r0 : 0.0)));
+    e = base * F.energy * (0.12 + 0.45 * s01 * s01 + 0.12 * bnd) * (0.8 + 0.4 * jit)
+      + (F.acc0 * r0 * 0.35 + F.acc1 * r1 * 0.18 + F.acc2 * r2 * 0.10) * (0.6 + 0.4 * F.energy);
 }
 
 // March the grid cell by cell. Returns the light gathered along the ray (orb
@@ -1069,10 +1081,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     F.k = 0.55 * waves;
     F.ph = tw * 0.25;
     F.amp = (0.8 + 0.1 * u.level) * (1.0 - 0.1 * lull);
-    F.lift = impact * 0.08;
+    F.lift = impact * (0.18 + 0.45 * u.beat);
     F.ringV = 3.0;
     // breakdown: the field dims to a glimmer; burst: it blazes
-    F.energy = (0.75 + 0.15 * u.level + 0.1 * smoothstep(0.5, 1.1, fl.y)) * glow;
+    F.energy = (0.75 + 0.15 * u.level + 0.1 * smoothstep(0.5, 1.1, fl.y) + 0.16 * u.beat) * glow;
     F.b0 = bandAt(u, 0.03);
     F.b1 = bandAt(u, 0.10);
     F.b2 = bandAt(u, 0.20);

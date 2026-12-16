@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -914,7 +925,7 @@ vec3 rpEnv(vec3 d, RpLight L) {
         float br = length(bq);
         float disc = (1.0 - smoothstep(0.026, 0.031, br)) * (0.5 + 0.5 * smoothstep(0.01, 0.028, br));
         vec3 bc = mod(bj, 2.0) < 1.0 ? L.warm : L.cool;
-        col += mix(bc, vec3(1.0), 0.25) * disc * (0.3 + 0.35 * rpBand(L, bj));
+        col += mix(bc, vec3(1.0), 0.25) * disc * (0.3 + 0.35 * rpBand(L, bj) + 0.25 * L.accA);
     }
     // the overhead softbox: two panels with a seam
     vec2 sb = vec2(ax / 0.42, (e - 0.74) / 0.24);
@@ -1108,12 +1119,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // ---- the lights ----
     float chorus = step(2.0, mod(floor(u.beatCount / 16.0), 4.0));
     RpLight L;
-    L.warm = rpVivid(rpPal(P, mix(0.93, 0.99, chorus)) * vec3(1.0, 0.62, 0.34), 1.6);
-    L.cool = rpVivid(rpPal(P, mix(0.48, 0.4, chorus)) * vec3(0.7, 0.9, 1.0), 1.3);
+    float cBeat = osCalmBeat(u);
+    vec3 warm0 = rpVivid(rpPal(P, mix(0.93, 0.99, chorus)) * vec3(1.0, 0.62, 0.34), 1.6);
+    vec3 cool0 = rpVivid(rpPal(P, mix(0.48, 0.4, chorus)) * vec3(0.7, 0.9, 1.0), 1.3);
+    L.warm = mix(warm0, atLuma(cool0, max(luma(warm0), 1e-4)), 0.35 * cBeat);
+    L.cool = mix(cool0, atLuma(warm0, max(luma(cool0), 1e-4)), 0.35 * cBeat);
     L.soft = mix(vec3(1.0, 0.97, 0.92), L.warm, 0.1);
     L.acc = mod(n, 2.0) < 1.0 ? L.warm : L.cool;
-    // the strobe swells in just after the beat and fades out by the next, never a hard flash
-    L.accA = smoothstep(0.0, 0.2, ph) * (1.0 - ph) * (1.0 - ph) * 0.35;
+    L.accA = exp(-ph * 4.0) * (0.2 + 0.65 * cBeat);
     L.gx = 0.48 + 0.12 * sin(tw * 0.11);
     L.gel = 0.22 + 0.12 * u.level;
     vec3 lv3 = vec3(saturate(u.level));
@@ -1181,13 +1194,13 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             float wb = s < 0.0 ? w * 2.4 : w;
             if (abs(s) < wb * 3.5) {
                 float env = exp(-s * s / (wb * wb));
-                float amp = 0.0065 * c.z * exp(-age * persist) / (1.0 + 1.5 * r) * smoothstep(0.0, 0.1, age);
+                float amp = 0.0065 * c.z * exp(-age * persist) / (1.0 + 1.5 * r) * smoothstep(0.0, 0.1, age) * (1.0 + 0.55 * cBeat);
                 float cs = cos(kf * s), sn = sin(kf * s);
                 float dh = amp * (-2.0 * s / (wb * wb) * cs * exp(-pfw * pfw / (wb * wb)) - kf * sn * aaR) * env;
                 grad += dh * dir;
             }
             // the strobe flash glows through the water at the impact
-            glow += L.acc * exp(-r * r * 30.0) * exp(-age * 6.0) * smoothstep(0.0, 0.15, age) * 0.2;
+            glow += L.acc * exp(-r * r * 22.0) * exp(-age * 4.5) * 0.5 * L.accA;
         }
     }
     float swell = 0.0016 + 0.0015 * u.level;

@@ -95,13 +95,13 @@ describe("PlayerTransport neighbours and Now Playing toggles (CORE-3216)", () =>
     expect(document.querySelector(".bf-neighbour-tip")).toBeNull();
   });
 
-  it("toggles Ambient mode and the Up next list as pressed buttons", async () => {
+  it("toggles OLED mode and the Up next list as pressed buttons", async () => {
     const onAmbientChange = vi.fn();
     const onUpNextToggle = vi.fn();
     render(
       <Harness extra={{ ambient: false, onAmbientChange, upNextOpen: true, onUpNextToggle }} />,
     );
-    const ambient = screen.getByRole("button", { name: "Ambient mode" });
+    const ambient = screen.getByRole("button", { name: "OLED mode" });
     expect(ambient).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(ambient);
     expect(onAmbientChange).toHaveBeenCalledWith(true);
@@ -113,7 +113,7 @@ describe("PlayerTransport neighbours and Now Playing toggles (CORE-3216)", () =>
 
   it("hides both toggles when the page offers neither", () => {
     render(<Harness />);
-    expect(screen.queryByRole("button", { name: "Ambient mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "OLED mode" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Up next list" })).toBeNull();
   });
 
@@ -147,7 +147,7 @@ describe("PlayerTransport neighbours and Now Playing toggles (CORE-3216)", () =>
 
     expect(leftZone).toContainElement(screen.getByRole("button", { name: "Shuffle" }));
     expect(leftZone).toContainElement(screen.getByRole("button", { name: "Repeat off" }));
-    expect(leftZone).toContainElement(screen.getByRole("button", { name: "Ambient mode" }));
+    expect(leftZone).toContainElement(screen.getByRole("button", { name: "OLED mode" }));
     expect(leftZone).toContainElement(screen.getByRole("button", { name: "Lyrics" }));
 
     expect(centerZone).toContainElement(screen.getByRole("button", { name: "Previous" }));

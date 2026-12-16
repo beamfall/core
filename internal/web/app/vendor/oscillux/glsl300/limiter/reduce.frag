@@ -80,6 +80,52 @@ bool limiterRecent(uint s, int unit, float deltaMs) {
     return s > 0u && deltaMs <= COVERAGE_MS && (unit - (int(s) - 1) + 15) % 15 <= 5;
 }
 
+// The direction each channel last changed in (limiter-model.mjs, latestDirections), at most one
+// per channel: a channel firing now in bits 0..3 as limiterFires, else its newest recent stamp in w
+// in bits 4..7 (two of the same unit cancel). The two classes are netted apart (CORE-3327).
+uint limiterLatest(uint now, uint w, int unit, float deltaMs) {
+    uint outBits = 0u;
+    for (int c = 0; c < 4; c += 2) {
+        uint n = (now >> uint(c)) & 3u;
+        if (n != 0u) {
+            outBits |= n << uint(c);
+            continue;
+        }
+        uint su = (w >> uint(4 * c)) & 15u;
+        uint sd = (w >> uint(4 * c + 4)) & 15u;
+        bool ru = limiterRecent(su, unit, deltaMs);
+        bool rd = limiterRecent(sd, unit, deltaMs);
+        if (ru && rd) {
+            int au = (unit - (int(su) - 1) + 15) % 15;
+            int ad = (unit - (int(sd) - 1) + 15) % 15;
+            outBits |= (au < ad ? 1u : au > ad ? 2u : 0u) << uint(c + 4);
+        } else {
+            outBits |= (ru ? 1u : rd ? 2u : 0u) << uint(c + 4);
+        }
+    }
+    return outBits;
+}
+
+// Whether stamp s is at most REVERSAL_UNITS (4) old at unit: within the coverage interval
+// (limiter-model.mjs, reverses).
+bool limiterNear(uint s, int unit, float deltaMs) {
+    return s > 0u && deltaMs <= COVERAGE_MS && (unit - (int(s) - 1) + 15) % 15 <= 4;
+}
+
+// Whether a pixel reversed a channel within the coverage interval (limiter-model.mjs, reverses): it
+// fires one direction now and has a near stamp in w of the other, or has near stamps of both.
+// Moving detail passes a pixel and moves on; a pixel that changes back is flashing itself
+// (CORE-3327 r3).
+bool limiterReverses(uint now, uint w, int unit, float deltaMs) {
+    for (int c = 0; c < 4; c += 2) {
+        uint n = (now >> uint(c)) & 3u;
+        bool ru = limiterNear((w >> uint(4 * c)) & 15u, unit, deltaMs);
+        bool rd = limiterNear((w >> uint(4 * c + 4)) & 15u, unit, deltaMs);
+        if (n == 1u ? rd : n == 2u ? ru : n == 0u && ru && rd) return true;
+    }
+    return false;
+}
+
 // The audit counter's step on a tracker (extreme, distance, rising) for value v: returns
 // (extreme', distance', rising', change), change 1 rising, -1 falling, 0 none. A change of at least
 // stepSize whose darker side is below dark is a transition: against the direction from the extreme
@@ -104,6 +150,13 @@ ivec4 limiterTrackStep(int ext, int dist, int up, int v, int stepSize, int dark)
     // step: it becomes a transition when the trough goes on below dark (Codex round 18).
     if (ext >= dark) return ivec4(ext, stepSize - 1, 0, 0);
     return ivec4(ext, 0, 0, -1);
+}
+
+// The size of the change limiterTrackStep fires on, when it fires (limiter-model.mjs, trackSize):
+// from the extreme for a reversal, else from the reference to the new extreme (CORE-3327).
+int limiterTrackSize(int ext, int dist, int up, int v, int stepSize, int dark) {
+    if (up != 0) return ext - v >= stepSize && v < dark ? ext - v : max(ext, v) - min(ext - dist, v);
+    return v - ext >= stepSize && ext < dark ? v - ext : max(ext + dist, v) - min(ext, v);
 }
 
 // The luma tracker's step on tracker t for luma code v.
@@ -367,6 +420,21 @@ uint limiterFires(uvec4 t, ivec3 c, ivec3 h) {
     return (fl > 0 ? 1u : 0u) | (fl < 0 ? 2u : 0u) | (fr > 0 ? 4u : 0u) | (fr < 0 ? 8u : 0u);
 }
 
+// The sizes of the changes a texel written at 32 bits fires on now (limiter-model.mjs, texelSizes):
+// the luma tracker's, and the red tracker's, or -1 when the red direction is the chromaticity
+// step's or the saturation memory's. Only a channel that fires has a size (CORE-3327).
+ivec2 limiterSizes(uvec4 t, ivec3 c, ivec3 h) {
+    int ls = limiterTrackSize(int(t.x & LUMA_MASK), int(t.y & 4095u), (t.y & LUMA_UP) != 0u ? 1 : 0, limiterLuma(c), LUMA_STEP, LUMA_DARK);
+    int re = int(t.z & 255u);
+    int rd = int((t.z >> 8u) & 15u);
+    int ru = (t.z & RED_UP) != 0u ? 1 : 0;
+    int rv = limiterRed(c);
+    uvec4 hv;
+    uint kb;
+    bool sized = limiterUvStep(t, c, h, hv, kb) == 0 && limiterTrackStep(re, rd, ru, rv, RED_STEP, NO_DARK).w != 0;
+    return ivec2(ls, sized ? limiterTrackSize(re, rd, ru, rv, RED_STEP, NO_DARK) : -1);
+}
+
 // Whether tracker t fires on display values c after the previous output h in no direction outside
 // `allowed`.
 bool limiterSafe(uvec4 t, uint allowed, ivec3 c, ivec3 h) {
@@ -490,8 +558,24 @@ ivec3 limiterBytes(vec3 c) {
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pass 2, reduce: one fragment per sub-block (64 x 36). Sums the rows pass's counts over the
 // sub-block's rows [floor(j H / 36), floor((j + 1) H / 36)) and ORs its directions firing now:
-// the sub-block requests each direction one of its pixels fires in. Input uRows (RGBA32UI, 64 x
-// frame height); output oS (RGBA32UI) in the rows pass's layout.
+// the sub-block requests each direction one of its pixels fires in. Its count is the net change of
+// its area luminance and red, |rose - fell| summed over the channels and over pixels firing now and
+// recently apart, plus its floor (rows inside a regular pattern and ambiguous pixels, counted pixel
+// by pixel), at most the union of its changing pixels (CORE-3327). The net holds only while the
+// netted pixels firing now change the light no more than their net count can: the signed sum of
+// their sizes under a step past |rose - fell| times full scale, per channel (limiter-model.mjs,
+// lightNets); a few large rises against many small falls net in count, not in light, and the
+// sub-block counts its whole union. Its pixels firing now in each direction, the netted ones and
+// all of its floor, go to the cells pass apart: however they net, those firing the same way at
+// once flash together, and the windows sum them (CORE-3327 r3). Input uRows (RGBA32UI, 64 x frame
+// height, the rows pass's counts); output oS (RGBA32UI) = (count, directions, luma up | luma down
+// << 16, red up | red down << 16). A sub-block holds at most 128 x 228 pixels, under 2^16.
+
+// A two's complement field of `bits` bits.
+int reduceSigned(uint v, int bits) {
+    int s = int(v);
+    return s >= 1 << (bits - 1) ? s - (1 << bits) : s;
+}
 
 void main() {
     ivec2 b = ivec2(gl_FragCoord.xy);
@@ -500,10 +584,27 @@ void main() {
     int y1 = (b.y + 1) * height / BLOCKS_Y;
     uint count = 0u;
     uint bits = 0u;
+    uint floorCount = 0u;
+    int dl = 0;
+    int dr = 0;
+    uvec4 luma = uvec4(0u);
+    uvec4 red = uvec4(0u);
     for (int y = y0; y < y1; y++) {
         uvec4 r = LIM_U(uRows, ivec2(b.x, y));
-        count += r.x;
-        bits |= r.y;
+        count += r.x & 255u;
+        dl += reduceSigned(r.x >> 8u, 24);
+        bits |= r.y & 255u;
+        floorCount += (r.y >> 8u) & 255u;
+        dr += reduceSigned(r.y >> 16u, 16);
+        luma += (uvec4(r.z) >> uvec4(0u, 8u, 16u, 24u)) & 255u;
+        red += (uvec4(r.w) >> uvec4(0u, 8u, 16u, 24u)) & 255u;
     }
-    oS = uvec4(count, bits, 0u, 0u);
+    ivec4 l = ivec4(luma);
+    ivec4 c = ivec4(red);
+    uint area = count;
+    if (abs(dl) < abs(l.x - l.y) * LUMA_MAX + LUMA_STEP && abs(dr) < abs(c.x - c.y) * RED_MAX + RED_STEP) {
+        int net = int(floorCount) + abs(l.x - l.y) + abs(l.z - l.w) + abs(c.x - c.y) + abs(c.z - c.w);
+        area = min(count, uint(net));
+    }
+    oS = uvec4(area, bits, (floorCount + luma.x) | (floorCount + luma.y) << 16u, (floorCount + red.x) | (floorCount + red.y) << 16u);
 }

@@ -24,7 +24,9 @@ let library: SeededAudioLibrary;
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  library = await seedAudioLibrary(harnessState().baseURL, TEST_ALBUM, 60_000);
+  // Opening the dock and observing the clock can outlast a two-second track
+  // on a busy runner. Keep real playback and a natural end within the 15s advance checks.
+  library = await seedAudioLibrary(harnessState().baseURL, { ...TEST_ALBUM, seconds: 8 }, 60_000);
 });
 
 test.afterAll(async () => {
@@ -104,15 +106,17 @@ test("plays an album and advances to its next track (CORE-1640)", async ({ page 
   const [first, second] = library.tracks;
   await playAlbumFromTrackOne(page);
 
-  await expect(page.locator(AUDIO_TITLE)).toHaveText(first.title);
-  await expectPlaying(page);
+  await Promise.all([
+    expect(page.locator(AUDIO_TITLE)).toHaveText(first.title),
+    expect
+      .poll(() => sessionMetadata(page))
+      .toEqual({ title: first.title, artist: TEST_ALBUM.artist, album: TEST_ALBUM.album }),
+    expectPlaying(page),
+  ]);
   const started = (await mediaState(page))?.currentTime ?? 0;
   await expectPlaying(page, started);
-  await expect
-    .poll(() => sessionMetadata(page))
-    .toEqual({ title: first.title, artist: TEST_ALBUM.artist, album: TEST_ALBUM.album });
 
-  // The track ends after TEST_ALBUM.seconds; the queue moves on without a click.
+  // The queue moves on without a click.
   expect(`/web${mediaPath("watch", second.id)}`).toMatch(watchAddress(second.id));
   const sampledID = "media-sample1-0123456789abcdef0";
   for (const [readable, expected] of [

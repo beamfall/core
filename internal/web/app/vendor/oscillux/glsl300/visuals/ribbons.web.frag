@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -914,8 +925,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float bp = saturate(u.beatPhase);
     float lvl = saturate(u.level);
     // the level, not the kick, warms and opens the ring
-    float rush = 0.3 * lvl;
-    float bassG = 0.55 * lvl;
+    float rush = 0.3 * lvl + 0.35 * u.bassImpact;
+    float bassG = 0.55 * lvl + 0.35 * u.beat;
     float cyc = fract((u.beatCount + bp) / 32.0);
 
     // gentle diagonal composition
@@ -951,17 +962,17 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
     // the back half of the ring, behind the ribbons
     vec2 ring = rbRing(rd, ringRx, ringR);
-    float ringPulse = 0.55 + 0.35 * lvl;
+    float ringPulse = 0.55 + 0.35 * lvl + 0.30 * u.beat;
     // a bright bead runs round the ring with the flow, so the hoop reads as metal
     float ang = atan2_(rd.y / ringR, rd.x / ringRx);
     float bd = mod(ang - base * 2.0 + 3.14159265, RB_TAU) - 3.14159265;
     float bead = 1.0 + 1.2 * exp(-bd * bd * 6.0);
     float ringLine = (exp(-ring.x / (px * 2.2)) + 0.3 * exp(-ring.x * 70.0)) * bead;
-    // each beat a faint echo of the ring ripples outward, fading in and out
-    float bell = sin(3.14159265 * bp) * sin(3.14159265 * bp);   // zero at both ends of the beat
+    // each beat an echo of the ring ripples outward
+    float bell = u.beat;
     vec2 echo = rbRing(rd, ringRx * (1.0 + 0.5 * bp), ringR * (1.0 + 0.9 * bp));
     float echoLine = (exp(-echo.x / (px * 1.6)) + 0.2 * exp(-echo.x * 60.0)) * bell
-                   * (0.03 + 0.03 * lvl);
+                   * (0.06 + 0.06 * lvl);
     col += ringCol * (ringLine * ringPulse + echoLine) * (1.0 - ring.y) * 0.9;
 
     // teal rim light from the lower right; the key comes from the ring
@@ -974,7 +985,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float keyI = 0.35 + 1.1 / (1.0 + rDist * 5.0);
     float thread = exp(-rd.x * rd.x * 60.0);   // ribbons glow where they pass through
 
-    float flare = bell * 0.1;
+    float flare = bell * 0.5;
     // The ring sends light packets outward along some of the ribbons, each
     // ribbon on its own two-beat clock so they leave one after another: small
     // heads glide away from the ring in both directions, fading in and out.

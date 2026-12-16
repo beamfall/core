@@ -114,6 +114,15 @@ func runPluginServer(
 		if roots.MLDSA65["registry:"+id] != nil && !key.Equal(roots.Registries[id].PublicKey) {
 			return fmt.Errorf("trusted key %q conflicts with paired registry root", id)
 		}
+		// CLI-only IDs are absent from the document verifier's root map.
+		// Refuse an unpaired alias before it can bypass the paired policy.
+		if roots.MLDSA65["registry:"+id] == nil {
+			for pairedID, root := range roots.Registries {
+				if roots.MLDSA65["registry:"+pairedID] != nil && key.Equal(root.PublicKey) {
+					return fmt.Errorf("trusted key %q is an unpaired alias of registry %q", id, pairedID)
+				}
+			}
+		}
 	}
 	srv, err := pluginserver.NewServer(pluginserver.ServerConfig{
 		RegistryDocument:       roots.RegistryDocument,

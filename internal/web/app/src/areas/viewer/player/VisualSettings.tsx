@@ -1,7 +1,8 @@
 import { Blend, Repeat, Sparkles, Timer } from "lucide-react";
 import { NativeSelect } from "@/components/ui/select";
 import { useT } from "@/lib/i18n";
-import { canVisualize, setVisualChoice, useVisualChoice } from "./visualizer/visualChoice";
+import { ListeningModeSelect } from "./VisualControls";
+import { canVisualize, modeFor, setVisualChoice, useVisualChoice } from "./visualizer/visualChoice";
 import {
   ROTATE_EVERY,
   type RotateEvery,
@@ -21,13 +22,6 @@ const SWITCH_LABELS = {
   beatIris: "visualSwitchBeatIris",
 } as const satisfies Record<SwitchStyle, string>;
 
-/**
- * The visualizer rows of the player settings sheet (CORE-2368): which Oscillux visual the audio
- * player shows. "Rotate" moves through them all, "One per album" keeps one per album, and each
- * visual can be pinned by its Oscillux catalog name; "Off" shows none (CORE-2814). With a visual
- * shown, the viewer also picks when a rotation moves on and which of Oscillux's switch
- * transitions plays, over how long (CORE-2234). The choices belong to this browser.
- */
 export function VisualSettings() {
   const t = useT();
   const choice = useVisualChoice();
@@ -40,23 +34,32 @@ export function VisualSettings() {
         <span aria-hidden="true" className="bf-settings-tile">
           <Sparkles />
         </span>
-        <span className="bf-settings-label">{t("visualChoice")}</span>
-        <NativeSelect
-          aria-label={t("visualChoice")}
-          className="bf-settings-select"
-          value={choice}
-          onValueChange={setVisualChoice}
-        >
-          <option value="rotate">{t("visualChoiceRotate")}</option>
-          <option value="album">{t("visualChoiceAlbum")}</option>
-          <option value="off">{t("visualChoiceOff")}</option>
-          {VISUALS.map((visual) => (
-            <option key={visual.id} value={visual.id}>
-              {visual.name}
-            </option>
-          ))}
-        </NativeSelect>
+        <span className="bf-settings-label">{t("listeningMode")}</span>
+        <ListeningModeSelect className="bf-settings-select" />
       </label>
+      {modeFor(choice) === "visualizer" && (
+        <label className="bf-settings-row">
+          <span aria-hidden="true" className="bf-settings-tile">
+            <Sparkles />
+          </span>
+          <span className="bf-settings-label">{t("visualChoice")}</span>
+          <NativeSelect
+            aria-label={t("visualChoice")}
+            className="bf-settings-select"
+            value={choice}
+            onValueChange={setVisualChoice}
+          >
+            <option value="rotate">{t("visualChoiceRotate")}</option>
+            <option value="album">{t("visualChoiceAlbum")}</option>
+
+            {VISUALS.map((visual) => (
+              <option key={visual.id} value={visual.id}>
+                {visual.name}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+      )}
       {choice === "rotate" && (
         <label className="bf-settings-row">
           <span aria-hidden="true" className="bf-settings-tile">
@@ -81,7 +84,7 @@ export function VisualSettings() {
           </NativeSelect>
         </label>
       )}
-      {choice !== "off" && (
+      {modeFor(choice) === "visualizer" && (
         <>
           <label className="bf-settings-row">
             <span aria-hidden="true" className="bf-settings-tile">

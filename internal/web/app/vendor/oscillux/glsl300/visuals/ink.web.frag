@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -928,13 +939,13 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 q = uv * asp * 2.8;
     q = rot2(0.07 * sin(t * 0.05)) * q + vec2(0.0, t * 0.025);
     int oct = osSteps(2.0, 4.0, detail);
-    vec2 vel = inkCurl(q, oct, 0.9) * (0.00045 + 0.0002 * u.level) * flow;
+    vec2 vel = inkCurl(q, oct, 0.9) * (0.00045 + 0.0002 * u.level + 0.0030 * u.beat) * flow;
 
     // fresh dye is grainy, so the flow stretches it into filaments
     float grain = 0.45 + 0.55 * smoothstep(0.2, 0.9, vnoise(rot2(0.6) * uv * asp * 17.0 + vec2(t * 0.2, 0.0)));
 
     // warm water rises: a slow buoyant drift carries old ink upward
-    vel.y -= (0.0005 + 0.0002 * u.level) * buoy;
+    vel.y -= (0.0005 + 0.0002 * u.level + 0.0022 * u.beat) * buoy;
 
     // kick plumes: a vortex pair per plume, rising from the floor
     vec3 warmA = palVisual(0.22 + 0.08 * u.spectralCentroid, u);
@@ -984,7 +995,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         // cool pens (red-coral on the default palette)
         vec3 dc = j == 0 ? palVisual(0.975 + 0.02 * h.y, u)
                          : palVisual(0.05 + 0.2 * u.spectralCentroid + h.y * 0.08, u);
-        dye += dc * g * smoothstep(0.0, 0.5, kAge) * (1.0 - kAge) * (0.015 + 0.02 * u.level) * budget * 0.35 * grain;
+        dye += dc * g * (exp(-kAge * 4.0) * 0.65 * u.beat + smoothstep(0.0, 0.5, kAge) * (1.0 - kAge)) * (0.015 + 0.02 * u.level) * budget * 0.5 * grain;
     }
 
     // treble pens: a second, cool ink in thin drawn wisps
@@ -995,7 +1006,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
                         0.48 + 0.28 * sin(t * 0.08 + fj * 1.9 + 1.0));
         vec2 d = (uv - pen) * asp;
         float g = exp(-dot(d, d) / 0.00022);
-        float tr = 0.02 + 0.03 * u.level + 0.005 * u.treble;
+        float tr = 0.02 + 0.03 * u.level + 0.005 * u.treble + 0.14 * u.beat;
         dye += mix(cool, vec3(0.9, 1.0, 1.0), 0.1) * g * tr * budget * 1.3;
     }
 
@@ -1038,12 +1049,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float sh = vnoise(vec2((wp.x + wp.y * 0.35) * 7.0 + t * 0.06, t * 0.05));
     sh = sh * sh * sh * (1.0 - uv.y) * (1.0 - uv.y);
     vec3 deep = palVisual(0.5, u);
-    vec3 water = deep * (0.010 + 0.012 * (1.0 - uv.y)) + palRoleFog(0.55, u) * sh * 0.08 * (0.8 + 0.1 * u.level);
+    vec3 water = deep * (0.010 + 0.012 * (1.0 - uv.y)) + palRoleFog(0.55, u) * sh * 0.08 * (0.8 + 0.1 * u.level + 0.35 * u.beat);
     // light the ink, keep the water behind mostly out of the caustics, and
     // float the motes in front; the next frame removes the light and motes
     float light = inkLight(uv, asp, t);
     col = max(col * light, water * (0.55 + 0.25 * light));
-    return col + inkMotes(uv, asp, t, moteA, moteB); // LINEAR HDR fluid state
+    return col + inkMotes(uv, asp, t, moteA, moteB) * (1.0 + 0.35 * u.beat); // LINEAR HDR fluid state
 }
 
 // Reds stay off saturated red through the vivid present (common.glsl).

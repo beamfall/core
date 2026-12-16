@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -937,7 +948,7 @@ vec3 hxDraw(vec2 p, vec3 ro, vec3 rt, vec3 cu, vec3 fw, vec4 look, vec2 o, float
     // it swells and fades within the beat, so no light jumps on the kick
     float bp = saturate(u.beatPhase);
     float front = 1.0 + 26.0 * bp;
-    float wAmp = smoothstep(0.0, 0.35, bp) * (1.0 - bp) * (0.1 + 0.06 * saturate(u.level));
+    float wAmp = 0.25 * u.beat + 0.12 * u.bassImpact;
     float lev = saturate(u.level);
     // The path's three sine terms and the strand angle are stepped by
     // rotation, so the loop needs no trigonometry. Each backbone segment bends
@@ -1046,7 +1057,8 @@ vec3 hxDraw(vec2 p, vec3 ro, vec3 rt, vec3 cu, vec3 fw, vec4 look, vec2 o, float
             float gap = smoothstep(0.015, 0.05, abs(sR.y - 0.5));
             float ft = saturate(f + (sR.y > 0.5 ? 0.12 : -0.06));
             vec3 rc = ft < 0.5 ? mix(c0, c1, ft * 2.0) : mix(c1, c2, ft * 2.0 - 1.0);
-            float e = (0.35 + 0.5 * lev + 0.6 * lv * lv + 1.5 * ig + 1.0 * wave) * dots * gap;
+            rc = mix(rc, atLuma(c2, max(luma(rc), 1e-4)), 0.45 * u.beat);
+            float e = (0.35 + 0.5 * lev + 0.6 * lv * lv + 0.8 * ig + 0.9 * wave + 0.35 * u.beat) * dots * gap;
             // far turns keep only their backbones; rungs beside the camera fade out
             float detailFade = (1.0 - smoothstep(9.0, 26.0, zs)) * smoothstep(1.8, 4.0, zs);
             col += rc * hxGlow(sR.x, w, fl) * e * dimW * detailFade;
@@ -1055,7 +1067,7 @@ vec3 hxDraw(vec2 p, vec3 ro, vec3 rt, vec3 cu, vec3 fw, vec4 look, vec2 o, float
             float wb = w * 1.7;
             float bead = hxGlow(length(p - am.xy), wb, fl) + hxGlow(length(p - bm.xy), wb, fl);
             float glint = 0.05 * u.onset * sparkle * step(0.7, hash21(vec2(idx, beatKey + 9.0)));
-            col += mix(mix(rc, c2, saturate(wave)), vec3(1.0), 0.25) * bead * (0.18 + 0.2 * lev + 0.15 * lv + 0.6 * ig + 0.6 * glint + 0.6 * wave) * dimW * detailFade;
+            col += mix(mix(rc, c2, saturate(wave)), vec3(1.0), 0.25) * bead * (0.18 + 0.2 * lev + 0.15 * lv + 0.4 * ig + 0.6 * glint + 0.6 * wave + 0.25 * u.beat) * dimW * detailFade;
             }
         }
         }
@@ -1094,8 +1106,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 rd = normalize(p.x * rt + p.y * cu + fov * fw);
 
     float bp = saturate(u.beatPhase);
-    float we = sin(3.14159265 * bp);
-    float flare = we * we * (0.08 + 0.06 * saturate(u.level));
+    float flare = u.beat * (0.28 + 0.12 * saturate(u.level));
     float beatKey = mod(floor(u.beatCount), 64.0);
 
     // background: deep haze, gas walls along the avenue and the light at the

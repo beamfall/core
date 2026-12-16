@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -1103,7 +1114,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float lowm = (S.b0.z + S.b0.w) * 0.5;
     float midb = (S.b1.x + S.b1.y) * 0.5;
     float treb = (S.b1.z + S.b1.w) * 0.5;
-    float lift = 1.0 + 0.05 * saturate(u.level);
+    float cBeat = osCalmBeat(u);
+    float lift = 1.0 + 0.05 * saturate(u.level) + 0.20 * cBeat;
     float lv = saturate(u.level);
     bass = mix(lv, bass, 0.1);
     lowm = mix(lv, lowm, 0.1);
@@ -1115,7 +1127,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     S.ph = vec4(0.9, 1.6, 2.5, 3.7) * 0.12 * t + vec4(0.0, 1.3, 2.9, 4.4);
     float bp = fract(u.beatPhase);
     S.kick = bp * 22.0;
-    S.kickA = 0.01 * exp(-2.2 * bp);
+    S.kickA = (0.05 + 0.35 * cBeat) * exp(-2.2 * bp);
     float seg = floor(u.beatCount / 16.0);
     S.fA = int(mod(seg, 3.0));
     S.fB = int(mod(seg + 1.0, 3.0));
@@ -1137,8 +1149,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // it row by row with the morph) and drifts slowly
     float hue0 = fract(0.008 * t + 0.15 * seg);
     vec4 look = vec4(mix(0.25, 1.08, energy), hue0, bp * 26.0,
-                     (1.5 + 0.15 * surge + 0.15 * u.level) * mix(0.9, 1.2, u.param0));
-    float sweepA = exp(-1.6 * bp) * 0.1;
+                     (1.5 + 0.15 * surge + 0.15 * u.level + 0.30 * cBeat) * mix(0.9, 1.2, u.param0));
+    float sweepA = exp(-1.6 * bp) * (0.15 + 0.65 * cBeat);
     float size = 0.07 * mix(0.6, 1.7, u.param0);
     vec3 C = vec3(0.0, WV_HC, 0.0);
     // the air glow fills the sky and the lake, so its hue glides with the

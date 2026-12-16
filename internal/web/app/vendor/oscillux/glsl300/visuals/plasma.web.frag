@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -926,7 +937,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // nearly stalls in a brake, and the whole sheet drifts past along a slowly
     // turning heading. Audio never moves the view.
     PlzPalette P = plzPalLoad(u);
-    vec2 fl = plzFlight(u, 0.7, 0.1);
+    vec2 fl = plzFlight(u, 0.45, 0.02);
     float t = fl.x * 0.028;
     float rush = saturate((fl.y - 1.0) / 3.5);
     float heading = 0.6 + 0.05 * u.time * 0.1 + osBank(u, 0.5);
@@ -978,10 +989,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // The opposite of the hot body is the ionisation colour: sheath, field
     // lines and the discharge front glow in it, so every frame carries a
     // complementary pair against black.
-    vec3 ion = plzOpposite(mix(warm, vivid, 0.35));
+    vec3 ion0 = plzOpposite(mix(warm, vivid, 0.35));
+    vec3 ion = mix(ion0, atLuma(vivid, max(luma(ion0), 1e-4)), 0.55 * u.beat);
     float shift = 0.22 * (r.x - 0.5);
-    vec3 tint = mix(deep, vivid, smoothstep(0.05, 0.45, dens + shift));
-    tint = mix(tint, warm, smoothstep(0.58, 1.0, dens - shift) * 0.8);
+    vec3 tint0 = mix(deep, vivid, smoothstep(0.05, 0.45, dens + shift));
+    tint0 = mix(tint0, warm, smoothstep(0.58, 1.0, dens - shift) * 0.8);
+    vec3 tint = mix(tint0, atLuma(warm, max(luma(tint0), 1e-4)), 0.45 * u.beat);
     // Shadowed folds where the first warp is strongest.
     float shadow = clamp(length(q) * 1.3 - 0.55, 0.0, 0.75);
 
@@ -994,7 +1007,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float ndl = saturate(dot(n, L));
     float diffuse = mix(0.55, 1.25, ndl);
     float nh = saturate(dot(n, H));
-    float spec = pow(nh, 64.0) * 1.1 + pow(nh, 12.0) * 0.06;
+    float spec = pow(nh, 28.0) * 0.42 + pow(nh, 10.0) * 0.08;
     float rim = sq(1.0 - saturate(n.z));
 
     vec3 col = tint * (0.004 + 0.2 * dens + 0.45 * dens * dens * dens) * (1.0 - shadow) * diffuse;
@@ -1041,20 +1054,20 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float stream = 0.5 + 0.5 * sin(dot(fp, vec2(3.1, -2.3)) * 2.2 + r.x * 9.0 - fl.x * 0.9);
     stream *= stream;
     stream *= stream * stream;
-    float lineGain = (0.2 + 1.3 * stream * (0.4 + 0.6 * level) + 1.0 * wave + 0.1 * wake) * filGain;
+    float lineGain = (0.2 + 1.3 * stream * (0.4 + 0.6 * level) + 1.0 * wave + 0.1 * wake + 0.20 * u.beat) * filGain;
     col += mix(ion, vec3(1.0), 0.18 * stream) * lines * body * lineGain * (1.0 - 0.6 * shadow);
 
     float crest = smoothstep(0.74, 0.92, fd);
     // Hot crest colour: palette warm end, only slightly lifted toward white so
     // it stays saturated.
     vec3 hot = mix(plzPal(P, 0.30 + 0.08 * r.y + hs), vec3(1.0, 0.94, 0.86), 0.12);
-    float heat = 0.65 + 0.25 * level + 0.1 * accent + 0.25 * wave / (0.15 + luma(hot));
+    float heat = 0.65 + 0.25 * level + 0.1 * accent + 0.10 * u.beat + 0.25 * wave / (0.15 + luma(hot));
     col += hot * crest * crest * crest * heat * filGain * mix(0.8, 1.2, ndl);
 
     // Specular sheen in the hot colour, strongest on the dense body.
     vec3 specCol = mix(hot, vec3(1.0, 0.97, 0.92), 0.08);
     float wet = smoothstep(0.3, 0.8, dens) * (1.0 - 0.6 * shadow);
-    col += specCol * spec * wet * (0.22 + 0.18 * level + 0.25 * rush + 0.15 * wave);
+    col += specCol * spec * wet * (0.22 + 0.18 * level + 0.20 * rush + 0.15 * wave + 0.12 * u.beat);
     // Rim: the steep flanks of each lobe catch the ion-coloured back light.
     col += ion * rim * rim * smoothstep(0.05, 0.5, dens) * (0.06 + 0.08 * mid) * (1.0 - shadow);
 
