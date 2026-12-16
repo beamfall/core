@@ -8,6 +8,7 @@ import { NativeSelect } from "@/components/ui/select";
 import { local, peer, sources } from "@/lib/circleDirectory";
 import type { SourceItem } from "@/lib/graphql/types";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
+import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { ViewerActions } from "../components/ViewerActions";
 import { probeCapabilityProfile } from "../lib/capabilityProfile";
@@ -106,6 +107,7 @@ export async function chooseRoute(
   return url.href;
 }
 function Pairing({ source, refresh }: { source: Source; refresh: () => void }) {
+  const t = useT();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -144,7 +146,7 @@ function Pairing({ source, refresh }: { source: Source; refresh: () => void }) {
           </a>
           . Approve as Viewer to share the selected profile’s permitted libraries.{" "}
           <Button variant="outline" onClick={refresh}>
-            Check connection
+            {t("circleCheckConnection")}
           </Button>
         </p>
       ) : null}
@@ -164,6 +166,7 @@ export function Player({
   close: () => void;
   image?: string;
 }) {
+  const t = useT();
   const { source, item } = choice;
   const [route, setRoute] = useState("Connecting");
   const ref = useRef<HTMLVideoElement>(null);
@@ -264,7 +267,7 @@ export function Player({
           {source} · {route}
         </span>
         <strong className="flex-1 truncate">{item.title}</strong>
-        <Button variant="ghost" aria-label="Close player" onClick={close}>
+        <Button variant="ghost" aria-label={t("circleClosePlayer")} onClick={close}>
           <X />
         </Button>
       </div>
@@ -288,6 +291,7 @@ export function Player({
   );
 }
 export function CirclesPage() {
+  const t = useT();
   const { manifest } = useSession();
   const [filter, setFilter] = useState<Source | "All servers">("All servers");
   const [library, setLibrary] = useState("");
@@ -375,7 +379,7 @@ export function CirclesPage() {
       <PageContainer>
         <PageHeader
           title="Circles"
-          subtitle="Manage server pictures and check connections."
+          subtitle={t("circleManageServerPicturesAnd")}
           back={{ to: "/", label: "Home" }}
         />
         <div className="flex flex-wrap items-center gap-2">
@@ -396,7 +400,7 @@ export function CirclesPage() {
         </div>
         <details>
           <summary className="cursor-pointer text-sm text-muted-foreground">
-            Server pictures on this browser
+            {t("circleServerPicturesOnThis")}
           </summary>
           {sources.map((s) => (
             <div key={s} className="mt-3 flex flex-wrap items-center gap-2">
@@ -414,7 +418,7 @@ export function CirclesPage() {
                 />
               </label>
               <Button variant="outline" onClick={() => picture(s)}>
-                Reset
+                {t("circleReset")}
               </Button>
             </div>
           ))}
@@ -427,8 +431,8 @@ export function CirclesPage() {
             className="min-w-48 flex-1"
             type="search"
             value={q}
-            aria-label="Search Circles"
-            placeholder="Search titles and artists"
+            aria-label={t("circleSearchCircles")}
+            placeholder={t("circleSearchTitlesAndArtists")}
             onChange={(e) => {
               setQ(e.target.value);
               setPage(0);
@@ -442,7 +446,7 @@ export function CirclesPage() {
               setPage(0);
             }}
           >
-            <option value="">All libraries</option>
+            <option value="">{t("circleAllLibraries")}</option>
             {Object.values(libs).map((l) => (
               <option key={l.id} value={l.id}>
                 {l.title}
@@ -450,7 +454,7 @@ export function CirclesPage() {
             ))}
           </NativeSelect>
           <Button variant="outline" onClick={() => setRetry((n) => n + 1)}>
-            Refresh
+            {t("circleRefresh")}
           </Button>
         </div>
         {choice && (
@@ -531,7 +535,7 @@ export function CirclesPage() {
         </ul>
         <div className="flex items-center justify-center gap-3">
           <Button variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
-            Previous
+            {t("circlePrevious")}
           </Button>
           Page {page + 1}
           <Button
@@ -539,7 +543,7 @@ export function CirclesPage() {
             disabled={!!pending || !Object.values(data).some((d) => d?.more)}
             onClick={() => setPage(page + 1)}
           >
-            Next
+            {t("circleNext")}
           </Button>
         </div>
       </PageContainer>

@@ -236,7 +236,7 @@ export function SearchPage() {
         </form>
         {(remote.hits.length > 0 || remote.pending || remote.failed.length > 0) && (
           <section className="space-y-3">
-            <h2 className="text-lg font-semibold">Shared libraries</h2>
+            <h2 className="text-lg font-semibold">{t("circleSharedLibraries")}</h2>
             <SharedResults
               compact
               key={live.term + params.get("shared")}
@@ -246,7 +246,7 @@ export function SearchPage() {
           </section>
         )}
         {remote.hits.length > 0 && total > 0 && (
-          <h2 className="text-lg font-semibold">Development</h2>
+          <h2 className="text-lg font-semibold">{t("circleDevelopment")}</h2>
         )}
         {live.failed && <InlineAlert tone="danger">{t("searchUnavailable")}</InlineAlert>}
         {fellBack && (

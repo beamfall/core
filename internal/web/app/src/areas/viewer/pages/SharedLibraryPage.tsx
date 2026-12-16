@@ -18,6 +18,7 @@ import {
   useDirectory,
 } from "@/lib/circleDirectory";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
+import { useT } from "@/lib/i18n";
 import { ViewerActions } from "../components/ViewerActions";
 import { Avatar, avatarKey, Player } from "./CirclesPage";
 
@@ -162,6 +163,7 @@ export function SharedResults({
   compact?: boolean;
   initial?: string;
 }) {
+  const t = useT();
   const [playing, setPlaying] = useState<Hit>();
   const [expanded, setExpanded] = useState(false);
   const rows = useMemo(() => grouped(results.hits, !compact), [results.hits, compact]);
@@ -195,17 +197,17 @@ export function SharedResults({
         <InlineAlert key={m.source + m.id} tone="danger">
           {m.source} unavailable.{" "}
           <Button variant="ghost" disabled={results.pending} onClick={results.retry}>
-            Retry
+            {t("circleRetry")}
           </Button>
         </InlineAlert>
       ))}
       {results.pending && (
         <p role="status" className="text-sm text-muted-foreground">
-          Searching libraries…
+          {t("circleSearchingLibraries")}
         </p>
       )}
       {!compact && !rows.length && !results.pending && !results.failed.length && (
-        <p>No matching titles</p>
+        <p>{t("circleNoMatchingTitles")}</p>
       )}
       <div
         className={
@@ -286,7 +288,7 @@ export function SharedResults({
       ) : (
         results.more && (
           <Button variant="outline" disabled={results.pending} onClick={results.load}>
-            Load more
+            {t("circleLoadMore")}
           </Button>
         )
       )}
@@ -329,6 +331,7 @@ function Collection({
   refresh: () => void;
   offline: string[];
 }) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [filter, setActive] = useState("");
   const active = members.some((m) => memberKey(m) === filter) ? filter : "";
@@ -349,19 +352,19 @@ function Collection({
               ? offline.join(", ") + " unavailable."
               : "A library is no longer shared."}
             <Button variant="ghost" onClick={refresh}>
-              Refresh
+              {t("circleRefresh")}
             </Button>
           </InlineAlert>
         )}
         {loading && !members.length ? (
-          <p role="status">Loading libraries…</p>
+          <p role="status">{t("circleLoadingLibraries")}</p>
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
               {members.length > 1 && (
                 <>
                   <Button variant={!active ? "default" : "outline"} onClick={() => setActive("")}>
-                    All servers
+                    {t("circleAllServers")}
                   </Button>
                   {members.map((m) => (
                     <Button
