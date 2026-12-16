@@ -18,3 +18,10 @@ SHALL override the environment. Invalid nonempty boolean values SHALL fail start
 - **GIVEN** the environment enables on-demand mode
 - **WHEN** the operator supplies `--hls-on-demand=false`
 - **THEN** eligible sessions SHALL continue to emit the neighbouring rendition
+
+#### Scenario: Limit faster motion search to eligible on-demand streams
+
+- **GIVEN** an operator enables on-demand mode on Apple silicon
+- **WHEN** the server encodes a simple progressive 8-bit SDR H.264 source at the balanced 720p 4000 kbps software H.264 rung
+- **THEN** it MAY use faster motion search while retaining the configured rate limits
+- **AND** other quality profiles and hardware encoders SHALL retain their existing motion search settings
