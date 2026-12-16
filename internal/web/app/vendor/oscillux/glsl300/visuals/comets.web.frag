@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -882,12 +893,14 @@ vec3 cmLayer(vec2 q, float layer, float travel, float vel, VisualUniforms u,
         float c = floor(x / CM_CELL);
         float f = fract(hh.y * 7.3 + layer * 0.21);
         float b = bandAt(u, f);
-        float heat = 0.8 + 0.15 * u.level + 0.25 * b;
-        float flare = 0.05 * phasePulse(u, hh.x, 0.1);
+        float heat = 0.8 + 0.15 * u.level + 0.25 * b + 0.18 * u.beat;
+        float flare = 0.05 * phasePulse(u, hh.x, 0.1) + 0.15 * u.beat;
         // warm coma and dust, cool ion tail: gold/orange heads against cyan/magenta trails
-        vec3 comaC = cmComa(P, hh.y);
-        vec3 tailC = cmTail(P, saturate((0.36 * hh.x + 0.08 * u.spectralCentroid) / 0.44));
-        tailC = accentize(tailC, u.accent, 0.15);
+        vec3 comaC0 = cmComa(P, hh.y);
+        vec3 tailC0 = cmTail(P, saturate((0.36 * hh.x + 0.08 * u.spectralCentroid) / 0.44));
+        tailC0 = accentize(tailC0, u.accent, 0.15);
+        vec3 comaC = mix(comaC0, atLuma(tailC0, max(luma(comaC0), 1e-4)), 0.45 * u.beat);
+        vec3 tailC = mix(tailC0, atLuma(comaC0, max(luma(tailC0), 1e-4)), 0.45 * u.beat);
         vec3 hotC = peakWhite(comaC, 0.55);
         for (int k = 0; k < 2; k++) {
             float cc = c + float(k);
@@ -964,7 +977,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 sunP = pc + toSun * pr;                    // where the sun breaks the limb
     float d = length(p - pc) - pr;
     float sunD = length(p - sunP);
-    float bass = 0.0;
+    float bass = u.bassImpact;
 
     // deep sky: an emission nebula with dark dust lanes, drifting with the storm
     vec3 col = vec3(0.0004, 0.0005, 0.0016);
@@ -980,8 +993,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float hueK = smoothstep(-0.35, 0.35, sin(p.x * 1.1 - p.y * 0.6 + n1 * 5.0 + mod(travel * 0.02, 6.2831853)));
     vec3 gasC = mix(palVisual(0.76, u), palVisual(0.5, u) * vec3(0.8, 0.7, 1.15), hueK);
     gasC = mix(gasC, palVisual(0.16, u), 0.7 * exp(-sunD * 1.1));
+    gasC = mix(gasC, atLuma(palVisual(0.36, u), max(luma(gasC), 1e-4)), 0.45 * u.beat);
     float glowSky = gas * (0.006 + 0.07 * fil) * (1.0 - 0.9 * dust);
-    col += gasC * glowSky * (0.95 + 0.08 * u.level);
+    col += gasC * glowSky * (0.95 + 0.08 * u.level + 0.14 * u.beat);
     col += mix(gasC, vec3(1.0), 0.25) * fil * fil * gas * gas * 0.06 * (1.0 - dust) * mix(0.5, 1.0, detail);
 
     // star dust in two parallax depths, drifting with the storm
@@ -1024,11 +1038,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float dOut = max(d, 0.0);
     float rimIn = exp(-dOut * 26.0) * (1.0 - body) + exp(-max(-d, 0.0) * 50.0) * body;
     float rimOut = exp(-dOut * 7.0) * (1.0 - body);
-    float swell = 1.0 + 0.1 * bass;
+    float swell = 1.0 + 0.25 * bass;
     col += mix(atmo, sunC, 0.7 * exp(-sunD * 2.2)) * rimIn * (0.35 + 1.6 * lit) * swell;
     col += atmoOut * rimOut * 0.12 * (0.25 + lit) * swell;
     // sunrise: a hot point on the limb, a wide glow and an anamorphic streak
-    float sunUp = 0.85 + 0.1 * bass;
+    float sunUp = 0.85 + 0.35 * u.beat;
     col += peakWhite(sunC, 0.7) * exp(-sunD * 38.0) * 2.2 * sunUp;
     col += sunC * exp(-sunD * 4.0) * 0.08 * sunUp;
     vec2 sq2 = p - sunP;

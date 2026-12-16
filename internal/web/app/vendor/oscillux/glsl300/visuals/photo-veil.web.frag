@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -857,8 +868,7 @@ vec2 pvFlight(VisualUniforms u, float cruise, float surge) {
 // A swell that rises and falls within each beat: zero on the kick, so the
 // bass lifts the rims and the haze without a jump on the beat.
 float pvSwell(VisualUniforms u) {
-    float s = sin(3.14159265 * saturate(u.beatPhase));
-    return s * s;
+    return osCalmBeat(u);
 }
 
 vec2 pvMirror(vec2 x) { return 1.0 - abs(1.0 - mod(x, 2.0)); }
@@ -978,12 +988,13 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     PvPal Q = PvPal(palVisual(0.1, u), palVisual(0.3, u), palVisual(0.5, u), palVisual(0.7, u), palVisual(0.9, u), vec3(0.0));
     Q.accent = mix(Q.d, (vec3(1.0) - keyHue) * 1.25, smoothstep(0.08, 0.3, kSat));
     float rimMix = 0.4 + 0.1 * saturate(u.level);
-    float rimPk = 0.04 * pvSwell(u) * saturate(u.level);
+    float beat = pvSwell(u);
+    float rimPk = 0.18 * beat;
     float lv = saturate(u.level);
 
     // beat sweep: a soft diagonal band of light crosses the silk each beat
     float sweepPos = -3.2 + 6.4 * smoothstep(0.0, 1.0, u.beatPhase);
-    float sweepAmt = sin(3.14159 * saturate(u.beatPhase)) * 0.1;
+    float sweepAmt = sin(3.14159 * saturate(u.beatPhase)) * 0.1 * osBeatGate(u);
 
     // ---- the dark beyond: a faint aurora haze ----
     vec3 col = Q.a * 0.012 + vec3(0.0, 0.0, 0.004);
@@ -1008,8 +1019,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 hue = pvPal(Q, 0.30 + 0.38 * fk + 0.06 * P.y + 0.05 * g.x);
         // the near veil leans toward the photo's complementary accent
         hue = mix(hue, Q.accent, 0.3 * (1.0 - fk));
+        hue = mix(hue, atLuma(Q.accent, max(luma(hue), 1e-4)), 0.4 * beat);
         float back = pow(saturate(dot(-nr, Lb) * 0.5 + 0.5), 3.0);
-        vec3 c = hue * (0.03 + flank * (0.75 + 0.8 * bnd) * curtain + back * 0.10);
+        vec3 c = hue * (0.03 + flank * (0.75 + 0.8 * bnd + 0.35 * beat) * curtain + back * 0.10);
         c += hue * pow(saturate(dot(nr, hv)), 30.0) * 0.30;
         float sw = P.x * 0.55 + P.y * 0.35 - sweepPos;
         c += hue * flank * exp(-sw * sw * 9.0) * sweepAmt * 1.6;
@@ -1039,7 +1051,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float rt = 0.55 + 0.1 * P.y;
     vec3 rim = mix(mix(pvPal(Q, rt), peakWhite(pvPal(Q, rt + 0.18), rimPk), rimMix), film, 0.45);
     rim = mix(rim, Q.accent, 0.3);
-    c += rim * flank * (0.2 + 0.5 * bnd);
+    rim = mix(rim, atLuma(Q.accent, max(luma(rim), 1e-4)), 0.45 * beat);
+    c += rim * flank * (0.2 + 0.5 * bnd + 0.45 * beat);
     // silk specular and the beat sweep
     // silk satin: a crisp highlight held off the bright print so it never glares
     float hiL = smoothstep(0.15, 0.8, lp);
@@ -1059,8 +1072,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float ht = 0.62 + 0.06 * P.x;
     vec3 hemC = mix(mix(pvPal(Q, ht), peakWhite(pvPal(Q, ht + 0.18), rimPk), rimMix), Q.accent, 0.35);
     col += mix(hemC, film, 0.35)
-         * (exp(-abs(hd) * 60.0) * (0.35 + 0.7 * flank + 0.7 * hemB)
-            + exp(-abs(hd) * 10.0) * (0.06 + 0.1 * hemB));
+         * (exp(-abs(hd) * 60.0) * (0.35 + 0.7 * flank + 0.7 * hemB + 0.45 * beat)
+            + exp(-abs(hd) * 10.0) * (0.06 + 0.1 * hemB + 0.12 * beat));
 
 
     col *= 0.45 + 0.55 * (1.0 - smoothstep(0.7, 2.3, length(p)));

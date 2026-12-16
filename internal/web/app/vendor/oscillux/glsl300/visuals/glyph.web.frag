@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -889,7 +900,7 @@ float gyDepth(float k, float j, float n, VisualUniforms u) {
     int bi = int(clamp(30.0 + f * 27.0 + k, 0.0, 63.0));
     float b = mix(saturate(u.level), band(u, bi), 0.5);
 
-    return 0.32 + 0.045 * saturate(u.level) + 0.015 * b;
+    return 0.32 + 0.045 * saturate(u.level) + 0.015 * b + 0.07 * osCalmBeat(u);
 
 }
 
@@ -1065,12 +1076,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 cool = gyPal(P, 0.78);
     vec3 deep = gyPal(P, 0.97);
     // the beat ring: a front that runs out through the rings on every beat
-    float bw = saturate(u.beatPhase) * (rings + 1.5) - 0.5;
-    float bwAmp = 0.06 * (1.0 - smoothstep(0.6, 1.0, saturate(u.beatPhase)));
+    float cBeat = osCalmBeat(u), bw = saturate(u.beatPhase) * (rings + 1.5) - 0.5;
+    float bwAmp = 0.25 * cBeat + 0.15 * u.bassImpact;
     vec3 coreCol = peakWhite(warm, 0.37);
     float lv = saturate(u.level);
-    float corePow = 1.3 + 0.05 * lv;
-    float lensPow = 1.2 + 0.05 * lv;
+    float corePow = 1.3 + 0.05 * lv + 0.35 * cBeat;
+    float lensPow = 1.2 + 0.05 * lv + 0.35 * cBeat;
     // the light that fills the frame only breathes with the smoothed level
     float fillPow = 1.25 + 0.04 * lv;
 
@@ -1161,11 +1172,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
             vec3 ec = gySat(gyPal(P, clamp(eh, 0.4, 0.86)), 1.3);
             // the beat front lights each ring as it passes and warms it to gold
-            float wv = bwAmp * exp(-2.5 * (l.w - bw) * (l.w - bw));
-            ec = mix(ec, gySat(gyPal(P, 0.22 + 0.03 * l.w), 1.5), 0.35 * wv);
+            float wv = bwAmp * (0.4 + 0.6 * exp(-2.5 * (l.w - bw) * (l.w - bw)));
+            ec = mix(ec, atLuma(gySat(gyPal(P, 0.22 + 0.03 * l.w), 1.5), max(luma(ec), 1e-4)), saturate(0.65 * wv));
             // the tallest segments run white hot
             vec3 eh2 = peakWhite(ec, smoothstep(0.7, 1.0, depth) * 0.45);
-            col += eh2 * face * ins * (0.55 + 1.1 * depth + 0.05 * wv);
+            col += eh2 * face * ins * (0.55 + 1.1 * depth + 0.35 * wv);
             // the sides: dark coloured film, the inlay's light spilling down
             // from the face and the core's warm light on the inner walls
             float side = 1.0 - face;
@@ -1184,14 +1195,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         } else if (m < 1.5) {
             // crown: engraved glowing channel along its face
             float groove = aaLine(pr - GY_ROUT + 0.02, 0.01) * step(0.15, pos.z);
-            col += gySat(gyPal(P, 0.72 + inHue * 0.5), 1.2) * groove * (1.6 + 0.1 * lv);
+            col += gySat(gyPal(P, 0.72 + inHue * 0.5), 1.2) * groove * (1.6 + 0.1 * lv + 0.45 * u.beat);
         } else if (m < 2.5) {
             // halo: a dark band with a thin emissive line that runs round it
             float a01 = atan2_(pos.y, pos.x) / 6.2831853 + 0.5;
             float run = 0.5 + 0.5 * sin(a01 * 37.699112 - u.time * 0.12);
             col *= 0.4;
             col += mix(cool, warm, run) * smoothstep(0.85, 1.0, nor.z)
-                 * (0.12 + (0.4 + 0.1 * lv) * run * run);
+                 * (0.12 + (0.4 + 0.1 * lv + 0.3 * u.beat) * run * run);
         } else {
             // core lens: hot centre, coloured iris rings
             float c = saturate(dot(nor, v));

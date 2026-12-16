@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -959,7 +970,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 avgC = vec3(0.0);
     for (int k = 0; k < 4; k++) {
         float fk = float(k);
-        float th = (fk + 0.5) * 6.2831853 / TU_NS + twist * pos.z + 0.04 * tt + 0.2 * sin(tt * 0.12 + fk * 1.7);
+        float th = (fk + 0.5) * 6.2831853 / TU_NS + twist * pos.z + 0.04 * tt + 0.2 * sin(tt * 0.12 + fk * 1.7) + 0.025 * u.beat;
         vec2 sxy = vec2(cos(th), sin(th)) * (TU_R + 0.9);
         vec3 Ls = vec3(sxy - q, 0.0);
         float dl = length(Ls);
@@ -969,8 +980,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         // strip level: its spectrum band and slow packets travelling along it
         float bk = bandAt(u, 0.08 + 0.24 * fk);
         float pk = pow(0.5 + 0.5 * sin(pos.z * 0.22 - tt * (0.2 + 0.05 * fk) + fk * 2.1), 8.0);
-        float lvl = 0.66 + 0.05 * u.level + 0.02 * bk + pk * (0.2 + 0.03 * u.treble);
-        vec3 sc = tuCyc(hue + fk * 0.31, cA, cB, cC, cD);
+        float lvl = 0.66 + 0.05 * u.level + 0.08 * bk + pk * (0.2 + 0.03 * u.treble) + 0.03 * u.beat;
+        vec3 sc0 = tuCyc(hue + fk * 0.31, cA, cB, cC, cD);
+        vec3 sc = mix(sc0, atLuma(tuCyc(hue + 0.5 + fk * 0.31, cA, cB, cC, cD), max(luma(sc0), 1e-4)), 0.55 * u.beat);
         back += sc * tr * lvl;
         avgC += sc * lvl;
     }
@@ -978,7 +990,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // each pleat column brightens with its own spectrum band
     float col01 = fract((floor(uu) + 0.5) / np);
     float colB = bandAt(u, abs(col01 * 2.0 - 1.0));
-    back *= 0.98 + 0.03 * colB * fine + 0.015 * (1.0 - fine);
+    back *= 0.98 + 0.08 * colB * fine + 0.02 * u.beat + 0.015 * (1.0 - fine);
 
     // lantern frame behind the paper: rings and battens in soft silhouette
     float rz = (fract(pos.z / TU_RIB) - 0.5) * TU_RIB;

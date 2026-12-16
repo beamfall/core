@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -863,13 +874,17 @@ vec2 sgTrace(float x, float kk, float zr, vec4 q, vec4 amp, int oct, float t) {
     float a = 1.0;
     vec2 p = vec2(x * 0.32, kk * 0.11);
     for (int i = 0; i < 4; i++) {
-        if (i >= oct) break;
+        // In the valley both side and its derivative are zero. Only the
+        // jitter and quake below contribute to the trace there.
+        if (i >= oct || ax <= 2.5) break;
+        // Fine octaves fade out with distance. Once one contributes zero,
+        // every finer octave has already faded out too.
+        float lod = i < 2 ? 1.0 : saturate((62.0 - 18.0 * float(i) - t) / 10.0);
+        if (lod == 0.0) break;
         vec2 n = sgNoise(p);
         // Ridged: sharp spikes like a seismogram's peaks.
         float s = 1.0 - abs(2.0 * n.x - 1.0);
         float ds = -sign(2.0 * n.x - 1.0) * 2.0 * n.y;
-        // Fine octaves fade out with distance, so far crests do not alias.
-        float lod = i < 2 ? 1.0 : saturate((62.0 - 18.0 * float(i) - t) / 10.0);
         h += a * lod * vec2(s * s, 2.0 * s * ds * 0.32 * pow(2.1, float(i)));
         p = p * 2.1 + vec2(1.7, 3.1);
         a *= 0.48;
@@ -984,8 +999,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // Quake: epicentre 22 ahead of the camera; the ring runs out with the beat,
     // swelling in and dying away so no line jumps when the next one starts.
     float age = saturate(u.beatPhase);
-    float qe = smoothstep(0.0, 0.25, age) * (1.0 - age) * (1.0 - age) * 1.75;
-    float qa = (0.005 + 0.002 * lev) * qe;
+    float qe = exp(-age * 3.5) * (0.5 + 0.9 * u.beat);
+    float qa = (0.04 + 0.06 * u.bassImpact) * qe;
     vec4 q = vec4(1.0 + 9.0 * age, qa, 0.0, 0.0);
     float zEpi = z + 22.0;
 
@@ -1049,12 +1064,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float qlit = exp(-qr * qr * 0.25) * qe;
         // the ring recolours the line it passes at about the line's own
         // brightness, so the wave reads as a hue sweep rather than a flash
-        vec3 qc = quakeCol * (dot(lc, vec3(0.2126, 0.7152, 0.0722)) / max(dot(quakeCol, vec3(0.2126, 0.7152, 0.0722)), 1e-3));
-        lc = mix(lc, qc, 0.25 * smoothstep(0.15, 0.7, qlit));
+        vec3 qc = atLuma(quakeCol, max(luma(lc), 1e-4));
+        lc = mix(lc, qc, saturate(0.25 * smoothstep(0.15, 0.7, qlit) + 0.4 * u.beat));
         // Pen heads: ink pulses creep outward along every line, slow and
         // soft enough that a field of them never blinks.
         float pen = pow(0.5 + 0.5 * sin(abs(x) * 0.7 - tm * 0.3 + hash11(kk) * 6.28), 6.0);
-        lc *= 1.0 + 0.08 * pen * (1.0 - 0.5 * heat);
+        lc *= 1.0 + 0.08 * pen * (1.0 - 0.5 * heat) + 0.22 * u.beat;
         float halo = exp(-abs(d) * (14.0 / bleed)) * 0.035 * bleed;
         acc += lc * vis * fog * (line * 2.2 + halo);
         if (d < 0.0) {

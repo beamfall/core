@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -954,16 +965,19 @@ CiK ciKMake(VisualUniforms u) {
     // alternate between the two
     k.cool = mix(vec3(0.16, 0.55, 1.0), k.pB, 0.3);
     k.par = mod(floor(u.beatCount), 2.0);
-    // band levels ride on the smoothed level; the spectrum only tints them
+    // band levels ride on the smoothed level; the spectrum and beat shape them
     float lv = 0.22 * saturate(u.level);
-    k.bA = lv + 0.05 * vec4(band(u, 2), band(u, 6), band(u, 10), band(u, 16));
-    k.bB = lv + 0.05 * vec4(band(u, 24), band(u, 32), band(u, 42), band(u, 54));
+    k.bA = lv + 0.14 * vec4(band(u, 2), band(u, 6), band(u, 10), band(u, 16));
+    k.bB = lv + 0.14 * vec4(band(u, 24), band(u, 32), band(u, 42), band(u, 54));
     k.wPh = saturate(u.beatPhase);
-    k.wAmp = 0.005;
+    k.wAmp = 0.045 * (0.4 + 0.6 * u.bassImpact);
     k.pulse = mix(0.4, 1.2, u.param1);
     k.tm = mod(u.time, 600.0);
-    k.bassE = 0.0;
-    k.beat = 0.0;
+    k.bassE = 0.45 * u.bassImpact;
+    k.beat = u.beat;
+    vec3 beatCol = mix(k.hot, k.cool, k.par);
+    k.tA = mix(k.tA, atLuma(beatCol, max(luma(k.tA), 1e-4)), 0.5 * k.beat);
+    k.pA = mix(k.pA, atLuma(beatCol, max(luma(k.pA), 1e-4)), 0.45 * k.beat);
     return k;
 }
 

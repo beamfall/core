@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -1007,9 +1018,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     MbFig figA = mbFigure(kCur);
     MbFig figB = mbFigure(kNext);
     float bph = saturate(u.beatPhase);
+    float cBeat = osCalmBeat(u);
     float warmBeat = mod(floor(u.beatCount), 2.0) < 0.5 ? 1.0 : 0.0;
-    float bloomR = mix(1.3, 2.0, u.param0) * (0.99 + 0.01 * u.level);
-    float tiltGain = mix(0.25, 0.6, u.param1);
+    float bloomR = mix(1.3, 2.0, u.param0) * (0.99 + 0.01 * u.level + 0.02 * cBeat);
+    float tiltGain = mix(0.25, 0.6, u.param1) * (1.0 + 0.06 * cBeat);
     float flutter = mix(0.3, 1.6, u.param2) * (0.8 + 0.03 * u.level);
     // the beat's colour wave: a ring rolling out of the heart that recolours
     // the discs it crosses in the beat's accent without brightening them
@@ -1034,7 +1046,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 cWarm = mix(P.c0, P.c1, hueW) * 1.35;
     vec3 cWarm2 = mix(P.c0, P.c1, 1.0 - hueW);
     vec3 cCool = mix(P.c2, P.c3, saturate(0.5 + 0.4 * cos(t * 0.09))) * 1.35;
-    vec3 cKey = P.c4 * (0.95 + 0.1 * u.level);
+    vec3 cKey = P.c4 * (0.95 + 0.1 * u.level + 0.25 * cBeat);
 
 
     MbRig L;
@@ -1047,10 +1059,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     L.cWarm2 = cWarm2 * (0.95 + 0.1 * u.level);
     L.cCool = cCool;
     L.cKey = cKey;
-    L.cRing = mix(P.c2, P.c1, 0.5);
+    vec3 ring0 = mix(P.c2, P.c1, 0.5);
+    L.cRing = mix(ring0, atLuma(P.c4, max(luma(ring0), 1e-4)), 0.5 * cBeat);
     L.box = vec2(0.5 + 0.4 * aim.y + 0.05 * sin(sw * 0.7), 0.065);
     L.bar = 0.42 + 0.18 * aim.x;
-    L.ringRho = 0.16 + 0.12 * u.param1 + 0.05 * sin(t * 0.31);
+    L.ringRho = 0.16 + 0.12 * u.param1 + 0.05 * sin(t * 0.31) + 0.035 * cBeat;
     L.ringA = 1.0;
 
     // ---- the facade: discs stand a little in front of the black felt ----

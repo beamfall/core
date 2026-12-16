@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -898,7 +909,7 @@ vec3 dnSky(vec3 rd, vec3 sunDir, VisualUniforms u, float tm) {
     float ray = vnoise(vec2(fan * 44.0, tm * 0.08));
     ray = smoothstep(0.4, 0.95, ray);
     float rb = bandAt(u, abs(fract(fan * 2.0) * 2.0 - 1.0));
-    col += hot * ray * (0.12 + 0.12 * u.level + 0.08 * rb) * pow(sd, 7.0) * smoothstep(-0.02, 0.06, h);
+    col += hot * ray * (0.12 + 0.12 * u.level + 0.08 * rb + 0.08 * u.beat) * pow(sd, 7.0) * smoothstep(-0.02, 0.06, h);
     // torn cloud bands: dark bellies with burning edges toward the sun
     // high cirrus: long thin wind-combed streaks, dark undersides and
     // hairline silver-gold edges, instead of soft painted cloud
@@ -1020,8 +1031,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float crest = exp(-(s - 0.72) * (s - 0.72) * 30000.0 / (1.0 + t * 0.05));
         crest *= 0.35 + 0.65 * hash11(mod(floor(ridge), 512.0) + 0.37);
         float xb = saturate(0.5 + 0.35 * p.x);
-        float drive = 0.75 + 0.15 * u.level + 0.12 * bandAt(u, 0.05 + 0.8 * xb);
-        vec3 crestCol = mix(sunCol * 1.3, dnPalStill(0.8, u), 0.35);
+        float cBeat = osCalmBeat(u);
+        float drive = 0.75 + 0.15 * u.level + 0.12 * bandAt(u, 0.05 + 0.8 * xb) + 0.16 * cBeat;
+        vec3 crestCol0 = mix(sunCol * 1.3, dnPalStill(0.8, u), 0.35);
+        vec3 crestCol = mix(crestCol0, atLuma(dnPalStill(0.18, u), max(luma(crestCol0), 1e-4)), 0.6 * cBeat);
         // far crests break into lit segments and fade, so the rows near the
         // horizon never stack into even bands
         float brk = smoothstep(0.3, 0.7, vnoise(vec2(dot(pos.xz, vec2(0.866, 0.5)) * 0.06, floor(ridge) * 3.7)));
@@ -1031,11 +1044,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         // crests, steady and soft
         float rim = pow(1.0 - saturate(dot(n, -rd)), 5.0) * saturate(0.2 - 2.0 * dot(n, sunDir)) * sh;
         vec3 cool = mix(vec3(0.2, 0.32, 1.0), dnPalStill(0.3, u), 0.25);
-        lit += cool * rim * (0.12 + 0.03 * u.level) * exp(-t * 0.01);
+        lit += cool * rim * (0.12 + 0.03 * u.level + 0.06 * cBeat) * exp(-t * 0.01);
         // treble glints in the sand near the camera
         vec2 gc = floor(pos.xz * 26.0);
         float g = step(0.992, hash21(gc + floor(mod(tm * 1.5, 100.0)))) * rf * sh * (0.15 + 4.0 * spec + dif);
-        lit += vec3(4.5, 3.6, 2.4) * g * (0.35 + 0.1 * u.level);
+        lit += vec3(4.5, 3.6, 2.4) * g * (0.35 + 0.1 * u.level + 0.2 * u.onset);
 
         // dusty aerial perspective, warm toward the sun
         float fog = 1.0 - exp(-t * 0.0055);
@@ -1051,11 +1064,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         col = dnSky(rd, sunDir, u, tm);
     }
     // blown sand glowing in the low sun, streaked by the wind
-    float sw = 0.3 + 1.2 * vnoise(vec2(p.x * 7.0 - tm * 2.5, p.y * 4.0 + tm * 0.5));
-    col += dnPalStill(0.62, u) * vec3(1.3, 0.8, 0.5) * spray * sw * (0.12 + 0.06 * u.level + 0.04 * u.bass)
+    float cBeatOut = osCalmBeat(u);
+    float sw = 0.3 + 1.2 * vnoise(vec2(p.x * 7.0 - tm * 2.5 - 0.06 * cBeatOut, p.y * 4.0 + tm * 0.5));
+    vec3 sprayBase = dnPalStill(0.62, u) * vec3(1.3, 0.8, 0.5);
+    vec3 sprayCol = mix(sprayBase, atLuma(dnPalStill(0.85, u), max(luma(sprayBase), 1e-4)), 0.5 * cBeatOut);
+    col += sprayCol * spray * sw * (0.12 + 0.06 * u.level + 0.12 * u.bassImpact)
          * (0.4 + 1.2 * sq(saturate(dot(rd, sunDir))));
     // the low sun's glare spills softly over the dunes
-    col += dnPalStill(0.6, u) * pow(saturate(dot(rd, sunDir)), 40.0) * (0.2 + 0.03 * u.level);
+    col += dnPalStill(0.6, u) * pow(saturate(dot(rd, sunDir)), 40.0) * (0.2 + 0.03 * u.level + 0.08 * cBeatOut);
     return col; // LINEAR HDR — post chain tonemaps
 }
 

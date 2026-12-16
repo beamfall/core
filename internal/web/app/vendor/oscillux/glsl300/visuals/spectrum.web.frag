@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -863,8 +874,8 @@ vec3 spPal(float t, VisualUniforms u) {
 // Column height and its band level for cell c.
 vec2 spColumn(VisualUniforms u, float c) {
     float bin = spBin(c);
-    float b = saturate(mix(u.level * (1.0 - 0.25 * bin / 63.0), band(u, int(bin)), 0.05) * (1.0 + bin * 0.014));
-    return vec2(1.24 + 0.12 * safePow(b, 0.8), b);
+    float b = saturate(mix(u.level * (1.0 - 0.25 * bin / 63.0), band(u, int(bin)), 0.45) * (1.0 + bin * 0.014));
+    return vec2(1.24 + 0.22 * safePow(b, 0.8) + 0.12 * osCalmBeat(u), b);
 
 
 
@@ -927,6 +938,7 @@ vec3 spTrace(vec3 ro, vec3 rd, float tmax, int ncell, bool full, bool caps, floa
         // hue, warm over cool, like the red zone of an analyser
         vec3 cHot = (vec3(max(cBody.r, max(cBody.g, cBody.b)) + min(cBody.r, min(cBody.g, cBody.b))) - cBody)
                   * vec3(1.0, 0.85, 0.7) * 1.3;
+        cBody = mix(cBody, atLuma(cHot, max(luma(cBody), 1e-4)), 0.35 * osCalmBeat(u));
         // the beat runs down the row as a wave of light
         float wv = wave.y * exp(-abs(c - wave.x) * 0.9);
 
@@ -1029,12 +1041,11 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 Ldir = normalize(vec3(0.7 * lead / camDist + 0.12 * sin(t * 0.013), 0.06, 1.0));
     vec3 Lk = normalize(vec3(-0.5, 0.8, -0.4));
     float bp = saturate(u.beatPhase);
-    // a smooth swell over the beat: rises over its first third, settles by its end
-    float bSw = smoothstep(0.0, 0.3, bp) * (1.0 - bp) * (1.0 - bp) * 1.0;
-    float capLift = bSw * 0.02;
+    float bSw = u.beat;
+    float capLift = bSw * 0.15;
 
     // the beat wave starts at the camera and runs ahead along the row
-    vec2 wave = vec2(cx + 0.5 + 16.0 * bp, bSw * 0.03);
+    vec2 wave = vec2(cx + 0.5 + 16.0 * bp, 0.28 * bSw + 0.15 * u.bassImpact);
 
     int ncell = osSteps(6.0, 18.0, detail);
     int ncellM = osSteps(3.0, 9.0, detail);

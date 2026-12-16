@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -1120,11 +1131,13 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec2 dd = floor(qd);
         vec3 hd = vec3(hash22(dd + key * 0.37), hash21(dd * 1.37 + key));
         vec2 sd = dd + 0.25 + 0.5 * hd.xy;
-        float rd = max(0.0016 / z + 0.0009, px * 0.55);
+        float rd0 = 0.0016 / z + 0.0009;
+        float rd = max(rd0, px * 0.55);
         float bd = hd.z * hd.z * hd.z * (0.6 + 1.6 * cnPick(bq, hd.x)) * (1.0 + 1.5 * sweep);
         vec2 dqd = (qd - sd) * sc / CN_DUST;
         vec3 dTint = fract(hd.x * 13.0) < 0.18 ? mix(cGold, white, 0.4) : mix(white, cBlue, 0.35);
-        light += dTint * cnGlow(dqd, rd, blur * 0.8) * bd * 2.2;
+        float tinyFade = min(1.0, (2.0 / 270.0) / max(px, 1e-4));
+        light += dTint * cnGlow(dqd, rd, blur * 0.8) * bd * 2.2 * tinyFade;
 
         col += light * fog;
     }

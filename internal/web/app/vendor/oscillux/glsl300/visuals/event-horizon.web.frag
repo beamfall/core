@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -898,8 +909,7 @@ float ehFbmP(vec2 p, float per, int oct) {
 // a soft swell that rises and falls inside each beat and is zero on the kick,
 // so audio light never jumps over large areas
 float ehSwellOf(VisualUniforms u) {
-    float s = sin(3.14159265 * saturate(u.beatPhase));
-    return s * s * u.level;
+    return 0.25 * u.level + 0.75 * u.bassImpact;
 }
 #define ehSwell ehSwellOf(u)
 
@@ -940,7 +950,7 @@ vec4 ehDisc(vec3 hit, vec3 v, float t, float spotClock, int oct, EhPal P, Visual
         float al = da * 6.2831853 * rr;                       // arc length
         float tail = al < 0.0 ? 2.6 : 0.7;                    // longer behind
         float dr = rr - ri;
-        float pump = 0.75 + 0.6 * bandAt(u, 0.08 + 0.2 * fi) + 0.08 * ehSwell;
+        float pump = 0.75 + 0.6 * bandAt(u, 0.08 + 0.2 * fi) + 0.30 * u.beat;
         spots += exp(-dr * dr * 6.0 - al * al / (tail * tail)) * pump * (1.4 - 0.18 * fi);
     }
 
@@ -990,7 +1000,7 @@ vec4 ehDisc(vec3 hit, vec3 v, float t, float spotClock, int oct, EhPal P, Visual
     // the wave recolours the gas it passes at the light it already has, so it
     // reads as a travelling azure band rather than a flash of the whole disc
     vec3 cool = vec3(0.3, 0.85, 1.7);
-    rgb = mix(rgb, cool * (luma(rgb) / luma(cool)), saturate(rippleC * 0.7));
+    rgb = mix(rgb, atLuma(cool, max(luma(rgb), 1e-4)), saturate(rippleC * 0.7 + 0.55 * u.beat * exp(-(rr - EH_ISCO) * 0.3)));
     float alpha = saturate(prof * (0.55 + 0.45 * streak));
     return vec4(rgb, alpha);
 }
@@ -1140,14 +1150,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float knots = 0.5 + 0.5 * sin(jy * 0.85 - mod(clock * 2.2, 6.2831853));
     knots = 0.35 + 0.65 * knots * knots * knots;
     float jetI = jetLine * smoothstep(2.7, 4.6, jy) * exp(-jy * 0.12) * knots;
-    jetI *= (0.55 + 0.1 * ehSwell + 0.2 * u.level) * (0.8 + 0.25 * saturate(fl.y - 1.0));
+    jetI *= (0.55 + 0.35 * u.beat + 0.2 * u.level) * (0.8 + 0.25 * saturate(fl.y - 1.0));
     vec3 jetCol = mix(vec3(0.3, 0.6, 1.7), vec3(0.8, 0.35, 1.7), smoothstep(4.0, 12.0, jy));
     jetCol = mix(jetCol, vec3(1.2, 1.6, 2.4), exp(-dm2 / (jc * jc)) * 0.5);
     col += jetCol * jetI * 0.22 * (cp.y < 0.0 ? trans * trans : 1.0);
 
     // photon ring: a thin hot line just outside the shadow edge plus a soft halo,
     // both closed-form in the impact parameter; the front of the disc hides it
-    float ringHeat = 1.0 + 0.1 * ehSwell + 0.15 * u.level;
+    float ringHeat = 1.0 + 0.35 * u.beat + 0.15 * u.level;
     vec3 ringCol = peakWhite(ringBase, 0.5);
     float db = bImp - EH_BC;
     float rw = max(0.03, 1.1 * pxB);
