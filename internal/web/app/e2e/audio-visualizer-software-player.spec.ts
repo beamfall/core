@@ -24,6 +24,7 @@ test("an audio item plays with an empty stage on software WebGL", async ({ page 
   });
   page.on("pageerror", (error) => problems.push(error.message));
   await routeSyntheticAlbum(page, [TRACK]);
+  await page.addInitScript(() => localStorage.setItem("beamfall.visualChoice", "waveform"));
   await page.goto(`/web/watch/${TRACK.id}`);
   await expect(page.getByRole("heading", { name: TRACK.title, level: 2 })).toBeVisible();
   const video = page.locator("video");

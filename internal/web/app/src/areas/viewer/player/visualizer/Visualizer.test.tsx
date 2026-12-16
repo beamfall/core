@@ -66,6 +66,7 @@ afterEach(() => {
 describe("Visualizer (CORE-1309)", () => {
   it("mounts a canvas in the audio stage's slot for a track it can hear", () => {
     withWebGL2();
+    setVisualChoice("waveform");
     const { container } = render(
       <AudioStage
         title="Song"
@@ -84,7 +85,6 @@ describe("Visualizer (CORE-1309)", () => {
   it("mounts no visualizer while it is off, and mounts it again when it comes back (CORE-2814)", () => {
     withWebGL2();
     const shown = renderHook(() => useShownVisual());
-    setVisualChoice("off");
     const { container } = render(
       <AudioStage
         title="Song"
@@ -98,6 +98,10 @@ describe("Visualizer (CORE-1309)", () => {
     const slot = container.querySelector("[data-visualizer-slot]");
     expect(slot?.querySelector("canvas")).toBeNull();
     expect(shown.result.current).toBeNull();
+    act(() => setVisualChoice("cover-drift"));
+    expect(slot?.querySelector("canvas")).toBeNull();
+    act(() => setVisualChoice("photo-veil"));
+    expect(slot?.querySelector("canvas")).toBeNull();
     act(() => setVisualChoice(VISUALS[4].id));
     expect(slot?.querySelector("canvas.bf-audio-visualizer-canvas")).toBeTruthy();
     // The Visualizer reports what it shows, for the transport's control.
@@ -106,10 +110,130 @@ describe("Visualizer (CORE-1309)", () => {
     expect(slot?.querySelector("canvas")).toBeNull();
   });
 
+  it.each(["", "/api/media/m1/artwork/poster"])(
+    "keeps pinned Drift active when artwork is missing or fails to load (%s)",
+    async (artworkURL) => {
+      withWebGL2();
+      const fetchArt = vi.fn(async () => new Response("", { status: 404 }));
+      vi.stubGlobal("fetch", fetchArt);
+      vi.stubGlobal("createImageBitmap", vi.fn());
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+      setVisualChoice("drift");
+      const { container } = render(
+        <AudioStage
+          title="Song"
+          artworkURL={artworkURL}
+          credits={[]}
+          videoRef={createRef<HTMLVideoElement>()}
+          stream={direct}
+          trackKey="m1"
+        />,
+      );
+      await act(async () => {});
+      if (artworkURL) {
+        expect(fetchArt).toHaveBeenCalledWith(artworkURL, expect.anything());
+        expect(warning).toHaveBeenCalledWith("visualizer: no artwork", expect.any(Error));
+      } else {
+        expect(fetchArt).not.toHaveBeenCalled();
+      }
+      expect(container.querySelector("[data-visualizer-slot] canvas")).toBeTruthy();
+    },
+  );
+
+  it("stays on artwork with reduced motion even with an explicit visual", () => {
+    withWebGL2();
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    setVisualChoice("waveform");
+    const { container } = render(
+      <AudioStage
+        title="Song"
+        artworkURL=""
+        credits={[]}
+        videoRef={createRef<HTMLVideoElement>()}
+        stream={direct}
+        trackKey="m1"
+      />,
+    );
+    expect(container.querySelector("[data-visualizer-slot] canvas")).toBeNull();
+  });
+
+  it.each(["cover-drift", "photo-veil"])(
+    "waits for current artwork and retries failed URLs for %s",
+    async (choice) => {
+      withWebGL2();
+      setVisualChoice(choice);
+      const bitmap = { close: vi.fn() };
+      const fetchArt = vi.fn(async () => new Response(new Blob(["art"])));
+      const decode = vi.fn(async () => bitmap);
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.stubGlobal("fetch", fetchArt);
+      vi.stubGlobal("createImageBitmap", decode);
+      const videoRef = createRef<HTMLVideoElement>();
+      const stage = (id: string, version: string) => (
+        <AudioStage
+          title={id}
+          artworkURL={`/api/media/artwork/${id}/poster?v=${version}`}
+          credits={[]}
+          videoRef={videoRef}
+          stream={direct}
+          trackKey={id}
+        />
+      );
+      const { container, rerender } = render(stage("a", "one"));
+      const canvas = () => container.querySelector("[data-visualizer-slot] canvas");
+      expect(canvas()).toBeNull();
+      await act(async () => {});
+      expect(canvas()).toBeTruthy();
+      expect(decode).toHaveBeenCalledOnce();
+      const original = canvas();
+      rerender(stage("b", "one"));
+      expect(canvas()).toBe(original);
+      expect(fetchArt).toHaveBeenCalledOnce();
+
+      fetchArt.mockResolvedValueOnce(new Response("", { status: 404 }));
+      rerender(stage("c", "two"));
+      expect(canvas()).toBeNull();
+      await act(async () => {});
+      expect(warning).toHaveBeenCalledWith("visualizer: no artwork", expect.any(Error));
+      expect(canvas()).toBeNull();
+      expect(bitmap.close).toHaveBeenCalledOnce();
+
+      decode.mockResolvedValueOnce({ close: vi.fn() });
+      rerender(stage("d", "two"));
+      expect(canvas()).toBeNull();
+      await act(async () => {});
+      expect(fetchArt).toHaveBeenLastCalledWith(
+        "/api/media/artwork/d/poster?v=two",
+        expect.anything(),
+      );
+      expect(canvas()).toBeTruthy();
+    },
+  );
+
+  it("falls back from Ambient if the image cannot be used by WebGL", async () => {
+    withWebGL2();
+    setVisualChoice("cover-drift");
+    const { container } = render(
+      <AudioStage
+        title="Song"
+        artworkURL="https://example.invalid/art"
+        credits={[]}
+        videoRef={createRef<HTMLVideoElement>()}
+        stream={direct}
+        trackKey="m1"
+      />,
+    );
+    await act(async () => {});
+    expect(container.querySelector("[data-visualizer-slot] canvas")).toBeNull();
+    act(() => setVisualChoice("waveform"));
+    expect(container.querySelector("[data-visualizer-slot] canvas")).toBeTruthy();
+  });
+
   // Codex round 25: the slot showed the theme's scrim behind the canvas, so a strip that came
   // into view rose from a level its tracker, which starts at black, did not hold.
   it("paints the slot black behind the canvas, and not once the canvas is gone", () => {
     withWebGL2();
+    setVisualChoice("waveform");
     const stage = (stream: typeof direct) => (
       <AudioStage
         title="Song"
@@ -242,7 +366,7 @@ describe("easeFrame", () => {
 });
 
 describe("visuals", () => {
-  it("lists every visual in the pinned release with its default tuning", () => {
+  it("lists each curated visual with its default tuning", () => {
     expect(VISUALS.length).toBeGreaterThan(0);
     for (const v of VISUALS) {
       expect(v.id).toMatch(/^[a-z0-9-]+$/);

@@ -95153,6 +95153,20 @@
           }
         },
         {
+          "name": "hlsHD1080Codec",
+          "shape": {
+            "type": "string",
+            "optional": true
+          }
+        },
+        {
+          "name": "hlsHD720Codec",
+          "shape": {
+            "type": "string",
+            "optional": true
+          }
+        },
+        {
           "name": "hlsHEVC",
           "shape": {
             "type": "boolean",

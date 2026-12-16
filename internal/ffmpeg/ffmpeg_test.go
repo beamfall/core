@@ -797,22 +797,39 @@ func TestRenditionHardwareVideoArgs(t *testing.T) {
 }
 
 func TestRenditionHEVCHardwareVideoArgs(t *testing.T) {
-	tests := []struct {
-		name  string
-		accel HWAccel
-		want  []string
-	}{
-		{"qsv", HWAccelQSV, []string{"-c:v", "hevc_qsv", "-tag:v", "hvc1"}},
-		{"vaapi", HWAccelVAAPI, []string{"-c:v", "hevc_vaapi", "-tag:v", "hvc1"}},
-		{"nvenc", HWAccelNVENC, []string{"-c:v", "hevc_nvenc", "-tag:v", "hvc1"}},
-		{"videotoolbox", HWAccelVideoToolbox, []string{"-c:v", "hevc_videotoolbox", "-tag:v", "hvc1"}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := (Rendition{VideoCodec: "hevc", hwAccel: tc.accel}).videoArgs(); !equalArgs(got, tc.want) {
-				t.Fatalf("videoArgs = %v, want %v", got, tc.want)
+	for accel, encoder := range map[HWAccel]string{
+		HWAccelAMF: "hevc_amf", HWAccelQSV: "hevc_qsv", HWAccelVAAPI: "hevc_vaapi",
+		HWAccelNVENC: "hevc_nvenc", HWAccelVideoToolbox: "hevc_videotoolbox",
+	} {
+		t.Run(encoder, func(t *testing.T) {
+			// A 10-bit SDR source bypasses device decode and HDR tone mapping.
+			// The master still promises 8-bit HEVC Main on every encoded rung.
+			r := Rendition{VideoCodec: "hevc", hwAccel: accel, Height: 720,
+				SourceVideoCodec: "hevc", SourceVideoBitDepth: 10, sdrDeviceDecode: true}
+			want := []string{"-c:v", encoder, "-tag:v", "hvc1", "-profile:v", "main"}
+			if got := r.videoArgs(); !equalArgs(got, want) {
+				t.Errorf("videoArgs = %v, want %v", got, want)
+			}
+			if got := r.videoFilters(); !slices.Contains(got, "format=nv12") {
+				t.Errorf("missing 8-bit conversion in %v", got)
+			}
+			probe := hwAccelProbeArgs(HWAccelEncode{Encoder: encoder})
+			if !strings.Contains(strings.Join(probe, " "), "-profile:v main ") {
+				t.Errorf("probe does not verify HEVC Main: %v", probe)
 			}
 		})
+	}
+}
+
+func TestVideoToolboxHEVCMainRequiresKnownEightBitForDeviceDecode(t *testing.T) {
+	r := Rendition{VideoCodec: "hevc", hwAccel: HWAccelVideoToolbox, Height: 720,
+		SourceVideoCodec: "hevc", SourceVideoProfile: "Main 10", sdrDeviceDecode: true}
+	if r.usesSDRDeviceDecode() || !slices.Contains(r.videoFilters(), "format=nv12") {
+		t.Fatalf("unknown source depth bypassed conversion: %v", r.videoFilters())
+	}
+	r.SourceVideoProfile, r.SourceVideoBitDepth = "Main", 8
+	if !r.usesSDRDeviceDecode() {
+		t.Fatal("known 8-bit source should retain device decode")
 	}
 }
 

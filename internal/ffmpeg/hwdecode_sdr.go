@@ -59,6 +59,11 @@ func (r Rendition) sdrDeviceDecodeEligible() bool {
 	if _, composed := r.Picture(); composed {
 		return false
 	}
+	// scale_vt preserves the input depth. A missing bits_per_raw_sample
+	// can hide Main 10, so only keep known 8-bit HEVC output on device.
+	if r.hwAccel == HWAccelVideoToolbox && r.VideoCodec == "hevc" && r.SourceVideoBitDepth != 8 {
+		return false
+	}
 	if r.SourceVideoBitDepth > 8 {
 		return false
 	}

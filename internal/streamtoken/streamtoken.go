@@ -199,11 +199,15 @@ type Grant struct {
 	// Bitrate values are whole-variant peaks in bits/s. HEVC is additive and only
 	// minted when the client declared HEVC and the server has a verified hardware
 	// encoder; omitted fields preserve the legacy H.264 ladder.
-	HLSClientMaxHeight int  `json:"hlsClientMaxHeight,omitempty"`
-	HLSH264MaxBitrate  int  `json:"hlsH264MaxBitrate,omitempty"`
-	HLSHEVC            bool `json:"hlsHEVC,omitempty"`
-	HLSHEVCMaxHeight   int  `json:"hlsHEVCMaxHeight,omitempty"`
-	HLSHEVCMaxBitrate  int  `json:"hlsHEVCMaxBitrate,omitempty"`
+	HLSClientMaxHeight int `json:"hlsClientMaxHeight,omitempty"`
+	HLSH264MaxBitrate  int `json:"hlsH264MaxBitrate,omitempty"`
+	// The two optional HD alternatives are resolved under the client's
+	// streaming cap before signing. Empty retains the legacy ladder.
+	HLSHD1080Codec    string `json:"hlsHD1080Codec,omitempty"`
+	HLSHD720Codec     string `json:"hlsHD720Codec,omitempty"`
+	HLSHEVC           bool   `json:"hlsHEVC,omitempty"`
+	HLSHEVCMaxHeight  int    `json:"hlsHEVCMaxHeight,omitempty"`
+	HLSHEVCMaxBitrate int    `json:"hlsHEVCMaxBitrate,omitempty"`
 	// HLSCopyPeakBPS and HLSCopyPeakAlgorithm carry the measured copy-video
 	// segment-peak evidence (CORE-3878, #220) that every layer derives the
 	// audio-copy rung from. Raw evidence rides in the grant so playbackInfo,

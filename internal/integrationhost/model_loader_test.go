@@ -3,6 +3,7 @@ package integrationhost
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/signatureagility"
 )
 
 func TestModelLoaderActivatesSignedCachedArtifactOffline(t *testing.T) {
@@ -39,6 +41,58 @@ func TestModelLoaderActivatesSignedCachedArtifactOffline(t *testing.T) {
 	if !ok || !reflect.DeepEqual(active, projection) {
 		t.Fatalf("active = %+v, %v", active, ok)
 	}
+}
+
+func TestModelLoaderPairedTrustSidecar(t *testing.T) {
+	weights := testPodcastAdWeights()
+	manifest := testModelManifest(weights)
+	roots, trust := signedModelTrust(t, manifest, weights)
+	var sidecar map[string]any
+	if err := json.Unmarshal(trust, &sidecar); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want ModelTrustLabel) {
+		t.Helper()
+		root := writeModelArtifact(t, manifest, weights, mustJSON(t, sidecar), false)
+		got, err := newTestModelLoader(t, roots).ActivateCached(root)
+		if err != nil || got.Trust != want {
+			t.Fatalf("trust = %q, %v, want %q", got.Trust, err, want)
+		}
+	}
+	check(ModelTrustTrusted)
+	roots.MLDSA65 = make(map[string]*mldsa.PublicKey)
+	sign := func(id string, payload []byte) signatureagility.Entry {
+		t.Helper()
+		key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots.MLDSA65[id] = key.PublicKey()
+		entry, err := signatureagility.SignMLDSA65(signatureagility.DomainPluginArtifact, id, payload, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	var fields map[string]any
+	canonical := mustJSON(t, manifest)
+	if err := json.Unmarshal(canonical, &fields); err != nil {
+		t.Fatal(err)
+	}
+	author := sign("author:"+manifest.AuthorKeyID, canonical)
+	registry := sign("registry:registry-model-1", mustJSON(t, map[string]any{
+		"manifest": fields, "author_signature": sidecar["author_signature"],
+	}))
+	extension := &signatureagility.Container{Version: 1, Signatures: []signatureagility.Entry{author, registry}}
+	sidecar["signature_extension"] = extension
+	check(ModelTrustTrusted)
+	extension.Signatures = extension.Signatures[:1]
+	check(ModelTrustTampered)
+	delete(sidecar, "signature_extension")
+	check(ModelTrustTampered)
+	roots.MLDSA65 = nil
+	sidecar["signature_extension"] = nil
+	check(ModelTrustTampered)
 }
 
 func TestModelLoaderUnsignedSideloadIsUnsupported(t *testing.T) {

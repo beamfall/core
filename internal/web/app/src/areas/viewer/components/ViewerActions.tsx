@@ -13,7 +13,7 @@ export function ViewerActions() {
   const { pathname } = useLocation();
   return (
     <>
-      {pathname !== "/search" && <HeaderSearch />}
+      {pathname !== "/search" && pathname !== "/circles" && <HeaderSearch />}
       <RevealControls />
     </>
   );

@@ -548,6 +548,49 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(container.querySelectorAll(".bf-audio-queue-segment-btn")).toHaveLength(25);
   });
 
+  it.each([12, 25, 60])("uses one keyboard slider when %i buttons cannot fit", (total) => {
+    let resize!: (width: number) => void;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
+          resize = (width) => callback([{ contentRect: { width } }]);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const items = Array.from({ length: total }, (_, i) => ({ id: String(i), title: String(i) }));
+      const pick = vi.fn();
+      const { container } = render(
+        <AudioStage
+          title="0"
+          trackKey="0"
+          queueIndex={0}
+          queueTotal={total}
+          queueItems={items}
+          onPickQueueItem={pick}
+          artworkURL=""
+          credits={[]}
+        />,
+      );
+      container.querySelector<HTMLButtonElement>(".bf-audio-queue-segment-btn:enabled")?.focus();
+      act(() => resize(250));
+      const slider = screen.getByRole("slider");
+      expect(document.activeElement).toBe(slider);
+      fireEvent.keyDown(slider, { key: "ArrowRight" });
+      expect(pick).toHaveBeenCalledWith(items[1]);
+      act(() => resize(total * 24));
+      expect(document.activeElement).toBe(
+        container.querySelector(".bf-audio-queue-segment-btn:enabled"),
+      );
+      expect(container.querySelectorAll(".bf-audio-queue-segment-btn")).toHaveLength(total);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders 46 discrete interactive dense segment buttons with visible counter, tooltip, and click pick", () => {
     const tracks = Array.from({ length: 46 }, (_, i) => ({
       id: `t${i + 1}`,
@@ -960,5 +1003,40 @@ describe("AudioStage track-change styles (CORE-2331, CORE-2332)", () => {
         i.dataset.state,
       ]),
     ).toEqual([["/e.jpg", "in"]]);
+  });
+});
+
+describe("AudioStage lyrics view layout", () => {
+  it("uses a bounded left column without inline-size containment and collapses dimmed secondary slots", () => {
+    const css = readFileSync(join(__dirname, "player-deferred.css"), "utf8");
+    const cardStart = css.indexOf(".bf-audio-card.has-lyrics {");
+    expect(cardStart).toBeGreaterThan(-1);
+    const cardRule = css.slice(cardStart, css.indexOf("}", cardStart) + 1);
+    expect(cardRule).toContain("grid-template-columns: clamp(220px, 26vw, 320px) minmax(0, 1fr);");
+    expect(cardRule).toContain("grid-template-rows: auto auto;");
+    expect(cardRule).toContain("align-content: center;");
+
+    const artStart = css.indexOf(".bf-audio-card.has-lyrics .bf-audio-artwork {");
+    const artRule = css.slice(artStart, css.indexOf("}", artStart) + 1);
+    expect(artRule).toContain("align-self: start;");
+    expect(artRule).toContain("max-width: min(300px, 36dvh);");
+
+    const metaStart = css.indexOf(".bf-audio-card.has-lyrics .bf-audio-meta {");
+    const metaRule = css.slice(metaStart, css.indexOf("}", metaStart) + 1);
+    expect(metaRule).toContain("contain: none;");
+    expect(css).not.toMatch(/\.bf-audio-card\.has-lyrics[^}]*contain:\s*inline-size/);
+
+    const infoStart = css.indexOf(".bf-audio-card.has-lyrics .bf-audio-info {");
+    const infoRule = css.slice(infoStart, css.indexOf("}", infoStart) + 1);
+    expect(infoRule).toContain("grid-column: 1;");
+    expect(infoRule).toContain("grid-row: 2;");
+
+    expect(css).toContain(
+      "@media (min-width: 641px) {\n  .bf-audio-card.has-lyrics:not(:has(.bf-audio-artwork)) .bf-audio-info {",
+    );
+    expect(css).toContain("--bf-idle-secondary-height: 0px;");
+    expect(css).toContain(
+      ".bf-player-stage.is-chrome-dim\n  .bf-audio-card.has-lyrics\n  .bf-audio-slot:has(.bf-audio-collections, .bf-audio-others)",
+    );
   });
 });

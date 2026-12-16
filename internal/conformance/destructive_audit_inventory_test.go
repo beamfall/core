@@ -334,6 +334,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SessionHasApprovedExtension":             {},
 	"SessionIDsByDevice":                      {},
 	"SetCapabilityEnabled":                    {},
+	"SaveCircleBindings":                      {}, // Atomic profile preferences only. No library, media or file mutation (CORE-4565).
 	"SetClientPref":                           {},
 	"SetConsoleConfig":                        {},
 	"SetDevicePlayerBinding":                  {},

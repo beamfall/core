@@ -27,7 +27,7 @@ import {
 } from "./limiter";
 import type { Oscillux } from "./oscillux";
 import { shaderSource } from "./oscillux";
-import type { Visual } from "./visuals";
+import { AMBIENT, type Visual } from "./visuals";
 
 export { BLACK_S, FADE_S, type LimiterWindow, limiterWindow } from "./limiter";
 
@@ -1159,7 +1159,9 @@ export class Renderer {
     gl.uniform1f(at("u.param0"), t.params[0]);
     gl.uniform1f(at("u.param1"), t.params[1]);
     gl.uniform1f(at("u.param2"), t.params[2]);
-    gl.uniform1f(at("u.trailDecay"), reducedMotion ? 0 : t.trailDecay);
+    // On RGBA8 the cover's small per-frame steps can round back to black indefinitely.
+    const skipCoverEase = t.id === AMBIENT && this.feedbackFormat.internal === gl.RGBA8;
+    gl.uniform1f(at("u.trailDecay"), reducedMotion || skipCoverEase ? 0 : t.trailDecay);
     gl.uniform4fv(at("u.accent"), ACCENT);
     gl.uniform4fv(at("u.motion"), MOTION);
     // Oscillux's palette tour: the visual cross-fades through the vivid palettes (CORE-2369).

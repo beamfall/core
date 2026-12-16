@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -874,7 +885,7 @@ vec3 rnWall(vec2 w, float side, float blur, float zb, VisualUniforms u) {
     float cz = floor(qz);
     float lz = (qz - cz - 0.5) * RN_BAR;
     float f = rnBarF(cz, side);
-    float lv = 0.45 * saturate(u.level) + 0.3 * bandAt(u, 0.03 + 0.9 * f);
+    float lv = 0.45 * saturate(u.level) + 0.45 * bandAt(u, 0.03 + 0.9 * f) + 0.12 * u.beat;
     float top = 0.9 + 1.6 * lv;
     float dxb = max(abs(lz) - 0.04, 0.0);
     float dyb = max(max(0.15 - w.y, w.y - top), 0.0) / bs;
@@ -896,7 +907,7 @@ vec3 rnWall(vec2 w, float side, float blur, float zb, VisualUniforms u) {
     float dzs = max(abs(ls - 3.5) - sl, 0.0);
     float dys = length(vec2(dzs, (w.y - hy) / bs));
     vec3 sc = palVisual(fract(0.3 + 0.55 * h1 + 0.25 * side), u);
-    float drive = 0.85 + 0.1 * u.level + 0.08 * rnPulse(w.x, zb, u);
+    float drive = 0.85 + 0.1 * u.level + 0.25 * u.beat + 0.15 * rnPulse(w.x, zb, u);
     e += sc * ((1.0 - smoothstep(0.0, 0.02 + 0.06 * blur, dys)) * 2.2 + exp(-dys * 8.0) * 0.3) * drive;
     if (h2 > 0.35) {
         vec2 sd = vec2(max(abs(ls - 3.5) - 2.2, 0.0), max(abs(w.y - 1.05) - 0.8, 0.0) / bs);
@@ -963,7 +974,7 @@ vec3 rnGates(vec3 ro, vec3 rd, float tmax, float blur, VisualUniforms u, float z
     vec3 e = vec3(0.0);
     if (rd.z < 0.02) return e;
     float g0 = floor(ro.z / RN_GATE) + 1.0;
-    float drive = 0.95 + 0.1 * u.level;
+    float drive = 0.95 + 0.1 * u.level + 0.25 * u.beat;
     vec3 acc = mod(floor(u.beatCount), 2.0) < 0.5 ? vec3(1.0, 0.5, 0.12) : vec3(0.1, 0.65, 1.0);
     for (int k = 0; k < 4; k++) {
         float gi = g0 + float(k);
@@ -975,7 +986,7 @@ vec3 rnGates(vec3 ro, vec3 rd, float tmax, float blur, VisualUniforms u, float z
         float d = length(vec2(dx, dy)) / (1.0 + 0.004 * t);
         vec3 gc = palVisual(0.55 + 0.4 * rnHash(vec2(gi, 2.0)), u);
         float pls = rnPulse(gi * RN_GATE, zb, u);
-        gc = mix(gc, acc, 0.15 * pls);
+        gc = mix(gc, atLuma(acc, max(luma(gc), 1e-4)), saturate(0.15 * pls + 0.4 * u.beat));
         float pz = 1.0 + 0.15 * pls;
         e += gc * ((1.0 - smoothstep(0.0, 0.035 + 0.08 * blur, d)) * 3.0 + exp(-d * 4.5) * 0.35)
              * drive * pz * exp(-t * RN_FOG);
@@ -1042,7 +1053,7 @@ vec3 rnSky(vec3 rd, vec3 ha, vec3 hb, float blur, float open, VisualUniforms u) 
         vec3 acc = par < 0.5 ? vec3(1.0, 0.5, 0.12) : vec3(0.1, 0.65, 1.0);
         float sp = exp(-az * az * 90000.0 / (1.0 + blur * 6.0));
         float pulse = exp(-abs(e - ttop * saturate(u.beatPhase)) * 40.0) * (1.0 - saturate(u.beatPhase));
-        c += acc * sp * (0.6 + 0.2 * pulse);
+        c += acc * sp * (0.6 + 0.2 * pulse + 0.5 * u.beat);
     }
     // the crown of the tower and its slow warning beacon
     float bd = length(vec2(az, (e - ttop - 0.012) * 0.6));

@@ -51,7 +51,18 @@ var hevcLadderRungs = []Rung{
 	{ID: "1440p-hevc", Codec: "hevc", Height: 1440, MaxWidth: 2560, VideoKbps: 16000},
 }
 
+// Only replace HD tiers that cannot fit at the H.264 target. Rates are
+// video-only. Admission always includes the selected audio and mux allowance.
+var efficientHD = []Rung{
+	{ID: "1080p-hevc", Codec: "hevc", Height: 1080, MaxWidth: 1920, VideoKbps: 5000},
+	{ID: "1080p-av1", Codec: "av1", Height: 1080, MaxWidth: 1920, VideoKbps: 4000},
+	{ID: "720p-hevc", Codec: "hevc", Height: 720, MaxWidth: 1280, VideoKbps: 2500},
+	{ID: "720p-av1", Codec: "av1", Height: 720, MaxWidth: 1280, VideoKbps: 2000},
+}
+
 type ladderCaps struct {
+	HD1080Codec     string
+	HD720Codec      string
 	ClientMaxHeight int
 	H264MaxBitrate  int
 	HEVC            bool
@@ -215,6 +226,23 @@ func rungsForLadderAudio(sourceWidth, sourceHeight int, caps ladderCaps, audio f
 		return []Rung{rung}
 	}
 	var rungs []Rung
+	for _, rung := range efficientHD {
+		codec := caps.HD720Codec
+		if rung.Height == 1080 {
+			codec = caps.HD1080Codec
+		}
+		if codec != rung.Codec {
+			continue
+		}
+		height := fittedRungHeight(sourceWidth, sourceHeight, rung, sourceHeight)
+		if height == 0 {
+			continue
+		}
+		rung.Height = height
+		rung.Width = rungWidth(sourceWidth, sourceHeight, height)
+		rung.Bandwidth = bandwidthForAudio(rung.VideoKbps, audio, adjusted)
+		rungs = append(rungs, rung)
+	}
 	for _, rung := range ladderVocabulary(caps.HEVC) {
 		ceiling := sourceHeight
 		switch rung.Codec {
@@ -427,6 +455,11 @@ func lowestRung(rungs []Rung) Rung {
 func validateKnownRungID(id string, height int) error {
 	if !cleanRungSegment(id) {
 		return fmt.Errorf("playback rung %q is not a clean relative segment", id)
+	}
+	for _, rung := range efficientHD {
+		if id == rung.ID {
+			return nil
+		}
 	}
 	for _, rung := range ladderVocabulary(true) {
 		if id == rung.ID {

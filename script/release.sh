@@ -1,7 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Keep signing material out of build tools, package scripts and verification.
+export -n BEAMFALL_RELEASE_SIGNING_KEY BEAMFALL_RELEASE_MLDSA65_SEED
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Use --prepare-for-attestation on the build host, then --sign-prepared
+# on a clean signer with the tagged, pinned CLI and the prepared script/dist.
+sign_prepared=false
+if [[ ${1:-} == --sign-prepared ]]; then
+  sign_prepared=true
+  : "${BEAMFALL_RELEASE_SIGNING_KEY:?Missing signing key}"
+  : "${BEAMFALL_ATTEST_TOOL:?Set the path to a trusted pinned beamfall executable}"
+fi
+prepare=false
+if [[ ${1:-} == --prepare-for-attestation ]]; then
+  prepare=true
+  : "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:?Missing release pin}"
+fi
+pq_ldflag=""
+if [[ -n "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:-}" || -n "${BEAMFALL_RELEASE_MLDSA65_SEED:-}" ]]; then
+  if [[ ! "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:-}" =~ ^[A-Za-z0-9+/]+=$ || ${#BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY} -ne 2604 || ( $prepare == false && -z "${BEAMFALL_RELEASE_MLDSA65_SEED:-}" ) ]]; then
+    echo "Release requires both a base64 ML-DSA-65 public key and signing seed" >&2
+    exit 1
+  fi
+  pq_ldflag="-X github.com/beamfall/core/internal/release.pinnedMLDSA65B64=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY}"
+fi
 DIST="${ROOT}/script/dist"
 VERSION="${VERSION:-$(git -C "${ROOT}" describe --tags --always --dirty)}"
 CHANNEL="${CHANNEL:-stable}"
@@ -43,7 +67,7 @@ esac
 # signed release cannot.
 if [ -n "${FIRST_PARTY_BUILDS:-}" ]; then
   [ -f "${FIRST_PARTY_BUILDS}" ] || { echo "first-party build manifest not found: ${FIRST_PARTY_BUILDS}" >&2; exit 2; }
-elif [ "${BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS:-}" = 1 ] && [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
+elif [[ ${BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS:-} == 1 && ( $prepare == true || -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} ) ]]; then
   echo "FIRST_PARTY_BUILDS is required: a signed release cannot opt out with BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS=1" >&2
   exit 2
 elif [ "${BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS:-}" = 1 ]; then
@@ -53,7 +77,12 @@ else
   exit 2
 fi
 
-if [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
+if [[ $sign_prepared == false && ( -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} || -n ${BEAMFALL_RELEASE_MLDSA65_SEED:-} ) ]]; then
+  echo "Build without credentials using --prepare-for-attestation, then use --sign-prepared on a clean signer" >&2
+  exit 2
+fi
+
+if [[ $prepare == true || -n ${BEAMFALL_RELEASE_SIGNING_KEY:-} ]]; then
   [ -n "${INVOCATION_ID}" ] || { echo "signed releases require INVOCATION_ID" >&2; exit 2; }
   [ -n "${RELEASE_GATE_EVIDENCE_ARCHIVE:-}" ] || { echo "signed releases require RELEASE_GATE_EVIDENCE_ARCHIVE" >&2; exit 2; }
   [ -f "${RELEASE_GATE_EVIDENCE_ARCHIVE}" ] || { echo "release evidence archive not found: ${RELEASE_GATE_EVIDENCE_ARCHIVE}" >&2; exit 2; }
@@ -69,6 +98,12 @@ if [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
   "${ROOT}/script/release-gate-evidence.sh" verify-archive "${RELEASE_GATE_EVIDENCE_ARCHIVE}" --expect-commit "${COMMIT}" || { echo "release evidence archive failed verification; refusing to sign" >&2; exit 2; }
 fi
 
+if [[ $sign_prepared == true ]]; then
+  cmp "${RELEASE_GATE_EVIDENCE_ARCHIVE}" "${DIST}/release-gate-evidence.tar.gz"
+  python3 "${ROOT}/script/source-artifact.py" check "${DIST}" --expect-release "${COMMIT}" "${VERSION}" "${CHANNEL}" "${BUILD_DATE}"
+  "${ROOT}/script/release-sums-check.sh" "${DIST}"
+  TOOL="${BEAMFALL_ATTEST_TOOL}"
+else
 # Launch artifact matrix. Windows is
 # intentionally absent: internal/store still uses unguarded unix syscalls
 # (syscall.Statfs_t, O_NOFOLLOW), so windows/* does not compile — it is deferred
@@ -114,7 +149,7 @@ for target in "${targets[@]}"; do
   # owners register their own.
   CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
     go build -trimpath \
-      -ldflags="-s -w -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${VERSION} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${BUILD_DATE} -X github.com/beamfall/core/internal/capabilities.SourceOfferURL=${offer_url}${first_party_ldflag} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled_credentials}" \
+      -ldflags="-s -w ${pq_ldflag} -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${VERSION} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${BUILD_DATE} -X github.com/beamfall/core/internal/capabilities.SourceOfferURL=${offer_url}${first_party_ldflag} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled_credentials}" \
       -o "${work}/beamfall" ./cmd/beamfall
 
   python3 "${ROOT}/script/source-artifact.py" write \
@@ -144,7 +179,7 @@ for target in "${targets[@]}"; do
   rm -rf "${work}"
 done
 
-"${ROOT}/script/source-artifact-check.sh" "${DIST}"
+python3 "${ROOT}/script/source-artifact.py" check "${DIST}" --expect-release "${COMMIT}" "${VERSION}" "${CHANNEL}" "${BUILD_DATE}"
 
 go run ./tools/wire-contract --version "${VERSION}" >"${DIST}/wire-contract.json"
 if [ -n "${RELEASE_GATE_EVIDENCE_ARCHIVE:-}" ]; then
@@ -161,6 +196,10 @@ fi
 
 echo "release archives written to ${DIST}"
 
+if [[ $prepare == true ]]; then
+  exit 0
+fi
+
 # Supply-chain attestation (PANEL-11, ADR-0013 §A): sign the release manifest and
 # emit an SBOM + SLSA provenance alongside the archives. Fail-closed — without a
 # signing key the release is refused, never silently produced unsigned.
@@ -169,7 +208,8 @@ echo "release archives written to ${DIST}"
 #                                 `beamfall release verify` will reject
 TOOL="${TMPDIR:-/tmp}/beamfall-attest-tool.$$"
 trap 'rm -f "${TOOL}"' EXIT
-CGO_ENABLED=0 go build -o "${TOOL}" ./cmd/beamfall
+CGO_ENABLED=0 go build -ldflags="${pq_ldflag}" -o "${TOOL}" ./cmd/beamfall
+fi
 
 attest_args=(
   release attest
@@ -191,20 +231,19 @@ if [ -z "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
     attest_args+=(--allow-unsigned)
   else
     echo "ERROR: BEAMFALL_RELEASE_SIGNING_KEY is unset — refusing to produce a release without a signature." >&2
-    echo "       Set the signing key, or RELEASE_ALLOW_UNSIGNED=1 for an explicit local dev build." >&2
-    rm -f "${TOOL}"
+    echo "       Use --prepare-for-attestation, or RELEASE_ALLOW_UNSIGNED=1 for an explicit local dev build." >&2
     exit 3
   fi
 fi
 
-"${TOOL}" "${attest_args[@]}"
+BEAMFALL_RELEASE_SIGNING_KEY="${BEAMFALL_RELEASE_SIGNING_KEY:-}" \
+  BEAMFALL_RELEASE_MLDSA65_SEED="${BEAMFALL_RELEASE_MLDSA65_SEED:-}" \
+  "${TOOL}" "${attest_args[@]}"
 
 # Self-verify when signed (a signed release must verify against the pinned key).
 if [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
   "${TOOL}" release verify --dist "${DIST}"
 fi
-
-rm -f "${TOOL}"
 
 "${ROOT}/script/release-sums-check.sh" "${DIST}"
 

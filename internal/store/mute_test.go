@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // TestMuteRoundTrip exercises the ADR-0054 per-Profile Mute storage reservation:
@@ -524,5 +525,49 @@ func TestAnnotateMutedFlagsEntitySearch(t *testing.T) {
 		if items[i].Muted != want {
 			t.Fatalf("entity %s Muted=%v, want %v", items[i].ID, items[i].Muted, want)
 		}
+	}
+}
+
+// TestMuteLeadingItemDoesNotEmptyLimitedPage proves paging follows the
+// Profile's unmuted sequence: with the newest Continue Watching item muted,
+// Limit 1 still returns the next unmuted item (CORE-0771).
+func TestMuteLeadingItemDoesNotEmptyLimitedPage(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	const profile ProfileID = "profile-default"
+	filter := LibraryFilter{AllLibraries: true}
+
+	older := muteMediaInLibrary(t, st, "library-local", "page-older")
+	middle := muteMediaInLibrary(t, st, "library-local", "page-middle")
+	newest := muteMediaInLibrary(t, st, "library-local", "page-newest")
+	if err := st.UpsertEntity(ctx, widgetEntity("entity-page", "library-local")); err != nil {
+		t.Fatal(err)
+	}
+	muteRelate(t, st, "entity-page", newest)
+	mustReport(t, st, profile, older, 30, 120, false)
+	time.Sleep(5 * time.Millisecond)
+	mustReport(t, st, profile, middle, 30, 120, false)
+	time.Sleep(5 * time.Millisecond)
+	mustReport(t, st, profile, newest, 30, 120, false)
+	if err := st.SetMute(ctx, profile, MuteKindEntity, "entity-page", false, true); err != nil {
+		t.Fatal(err)
+	}
+
+	page := func(limit, offset int) []MediaID {
+		items := mustSourceItems(t, st, filter, SourceQuery{Kind: "continue-watching", ProfileID: profile, Limit: limit, Offset: offset})
+		ids := make([]MediaID, 0, len(items))
+		for _, item := range items {
+			ids = append(ids, item.ID)
+		}
+		return ids
+	}
+	if got := page(1, 0); len(got) != 1 || got[0] != middle {
+		t.Fatalf("Limit 1 page 1 = %v, want [%s]", got, middle)
+	}
+	if got := page(1, 1); len(got) != 1 || got[0] != older {
+		t.Fatalf("Limit 1 page 2 = %v, want [%s]", got, older)
+	}
+	if got := page(1, 2); len(got) != 0 {
+		t.Fatalf("Limit 1 page 3 = %v, want empty", got)
 	}
 }

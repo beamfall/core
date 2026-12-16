@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -177,6 +178,26 @@ func ptrEqual(a, b *int) bool {
 	return *a == *b
 }
 
+// Paired software HLS already runs two x264 worker pools. On Apple silicon,
+// giving the shared scale graph two workers instead of FFmpeg's host-wide
+// default reduces contention (CORE-4629). Keep decoder parallelism automatic
+// for large inputs and leave other filter chains on their existing defaults.
+func pairedScaleArgs(renditions []Rendition, goos, arch string) []string {
+	if goos != "darwin" || arch != "arm64" || len(renditions) != 2 {
+		return nil
+	}
+	for _, r := range renditions {
+		if r.hwAccel != "" || (r.VideoCodec != "" && r.VideoCodec != "h264") {
+			return nil
+		}
+		if r.SourceVideoCodec != "h264" || r.SourceVideoBitDepth != 8 ||
+			r.Height <= 0 || r.needsToneMap() || interlacedFieldOrder(r.FieldOrder) || nonSquareSampleAspect(r.SampleAspectRatio) {
+			return nil
+		}
+	}
+	return []string{"-filter_complex_threads", "2"}
+}
+
 // multiSegmentArgs is the multi-rung command line: segmentArgsFor's input
 // half once, a split filter graph, then one complete output per rung (maps,
 // encoder, forced segment keyframes, rate control, audio and muxer), ending
@@ -189,6 +210,7 @@ func multiSegmentArgs(src string, renditions []Rendition, outArgs [][]string, st
 	args = append(args, "-ss", seek)
 	args = append(args, first.inputArgs()...)
 	args = append(args, inputProtocolArgs()...)
+	args = append(args, pairedScaleArgs(renditions, runtime.GOOS, runtime.GOARCH)...)
 	args = append(args, "-i", src)
 	args = append(args, "-filter_complex", multiRungGraph(renditions))
 	audioMap := "0:a:0?"

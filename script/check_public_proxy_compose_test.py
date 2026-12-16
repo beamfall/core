@@ -68,6 +68,15 @@ class PublicProxyComposeCheckTest(unittest.TestCase):
     def test_accepts_exact_proxy_contract(self) -> None:
         self.assertEqual(validate(valid_document()), [])
 
+    def test_proxy_version_floor(self) -> None:
+        for tag in ("2", "2-alpine", "2.9.9-alpine", "2.10.0-rc.1", "2.10.0"):
+            with self.subTest(tag=tag):
+                document = valid_document()
+                services = document["services"]
+                assert isinstance(services, dict)
+                services["beamfall-proxy"]["image"] = f"caddy:{tag}@sha256:" + "a" * 64
+                self.assertEqual(bool(validate(document)), tag != "2.10.0")
+
     def test_hardening_on_beamfall_cannot_cover_an_unhardened_proxy(self) -> None:
         document = valid_document()
         services = document["services"]

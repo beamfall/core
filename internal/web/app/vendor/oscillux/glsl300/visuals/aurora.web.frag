@@ -633,6 +633,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
 
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
+
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
 float osBank(VisualUniforms u, float amount) {
@@ -932,7 +943,7 @@ float auCurtain(vec2 xz, float hn, float flow, vec2 w, float folds, float sway, 
     along = q.x;
     // ripples run along the folds, quick enough to read second by second;
     // the bass deepens them
-    q.y += (0.05 + 0.04 * kick) * sin(q.x * 3.1 - shim * 1.7) + 0.03 * sin(q.x * 7.3 + shim * 2.3);
+    q.y += (0.05 + 0.12 * kick) * sin(q.x * 3.1 - shim * 1.7) + 0.03 * sin(q.x * 7.3 + shim * 2.3);
     float n = vnoise(q * vec2(0.7, 2.2) + vec2(0.0, flow * 0.012));
     float ridge = 1.0 - abs(2.0 * n - 1.0);
     float sheet = ridge * ridge;
@@ -968,16 +979,16 @@ vec3 auAurora(vec3 ro, vec3 rd, VisualUniforms u, float flow, int n, float dithe
     // one fold warp per pixel, taken at the rim height
     vec2 w = auWarp(ro.xz + rd.xz * ((60.0 - ro.y) / rdy), flow, folds);
     vec3 acc = vec3(0.0);
-    float beat = 0.05 * u.bassImpact;
+    float beat = u.bassImpact;
     float bc = floor(mod(u.beatCount, 64.0)) + saturate(u.beatPhase);
-    vec3 fringe = peakWhite(auPalStill(0.97, u), 0.18 + 0.05 * u.level) * (1.0 + 0.08 * u.level);
+    vec3 fringe = peakWhite(auPalStill(0.97, u), 0.18 + 0.22 * u.onset) * (1.0 + 0.12 * u.level + 0.25 * u.beat);
     // green rim to violet crown: three palette reads per pixel, not per layer
     vec3 cLow = auPalStill(0.72, u);
     vec3 cMid = auPalStill(0.47, u);
     vec3 cTop = auPalStill(0.02, u);
     float bp = saturate(u.beatPhase);
     float front = 1.15 * safePow(bp, 0.7);
-    float bAmp = 0.15 * smoothstep(0.0, 0.2, bp) * (1.0 - bp);
+    float bAmp = 0.15 * smoothstep(0.0, 0.2, bp) * (1.0 - bp) + 0.12 * u.beat;
     for (int i = 0; i < 56; i++) {
         if (i >= n) break;
         float hn = (float(i) + dither) / float(n);
@@ -985,7 +996,7 @@ vec3 auAurora(vec3 ro, vec3 rd, VisualUniforms u, float flow, int n, float dithe
         float t = (h - ro.y) / rdy;
         vec2 xz = ro.xz + rd.xz * t;
         float along, rim;
-        float d = auCurtain(xz, hn, flow, w, folds, sway, sa, sb, shim, 0.4 * u.level, along, rim);
+        float d = auCurtain(xz, hn, flow, w, folds, sway, sa, sb, shim, 0.4 * u.level + 0.65 * u.beat, along, rim);
         if (d < 0.002) continue;
         float fade = exp(-t * 0.0016);
         // beats run as pulses along the folds
@@ -995,8 +1006,9 @@ vec3 auAurora(vec3 ro, vec3 rd, VisualUniforms u, float flow, int n, float dithe
         // each beat sends a bright front climbing the curtains from the rim
         float fd = hs - front;
         float climb = exp(-fd * fd * 45.0) * bAmp;
-        float lit = (0.8 + 0.3 * energy) * (1.0 + 0.15 * pulse) * (1.0 + 1.5 * hn);
+        float lit = (0.8 + 0.3 * energy) * (1.0 + 0.15 * pulse + 0.08 * u.beat) * (1.0 + 1.5 * hn);
         vec3 c = mix(mix(cLow, cMid, saturate(hs * 2.2)), cTop, saturate(hs * 1.6 - 0.6));
+        c = mix(c, atLuma(cTop, max(luma(c), 1e-4)), 0.45 * beat);
         // hot magenta-white lower fringe, heated by the bass
         c += fringe * rim;
         // the climbing front glows in the crown colour, so every beat runs a
@@ -1057,7 +1069,7 @@ vec3 auRock(vec3 p, vec3 rd, float dist, VisualUniforms u, float flow, float ene
     float along, rim;
     float folds = mix(0.7, 1.6, u.param0);
     vec2 oxz = p.xz + vec2(0.0, 50.0);
-    float over = auCurtain(oxz, 0.1, flow, auWarp(oxz, flow, folds), folds, mix(0.4, 1.2, u.param1), sa, sb, shim, 0.4 * u.level, along, rim);
+    float over = auCurtain(oxz, 0.1, flow, auWarp(oxz, flow, folds), folds, mix(0.4, 1.2, u.param1), sa, sb, shim, 0.4 * u.level + 0.45 * u.beat, along, rim);
     vec3 light = mix(vec3(0.45, 0.5, 0.6), auPalStill(0.62, u), 0.6) * (0.32 + 0.25 * energy) * (0.45 + 3.2 * over) + vec3(0.02, 0.03, 0.065);
     // two-tone sky light: the curtains overhead key the upward faces in
     // green, the violet crowns and the night sky fill the rest
