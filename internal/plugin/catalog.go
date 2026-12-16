@@ -95,9 +95,9 @@ func (c *CatalogConsumer) CheckAll(ctx context.Context) (CatalogAvailability, er
 
 // CachedOnly returns verified entries from the local cache without network I/O.
 func (c *CatalogConsumer) CachedOnly() (CatalogAvailability, error) {
-	cachedRaw, cached, cacheErr := c.loadCache()
+	_, cached, cacheErr := c.loadCache()
 	entries := append([]catalogindex.Entry(nil), cached.Entries...)
-	return CatalogAvailability{Entries: entries, Stale: cachedRaw != nil}, cacheErr
+	return CatalogAvailability{Entries: entries, Stale: cached.Sequence != 0}, cacheErr
 }
 
 func (c *CatalogConsumer) verifyCatalog(raw []byte) (catalogindex.Index, error) {
@@ -109,45 +109,57 @@ func (c *CatalogConsumer) verifyCatalog(raw []byte) (catalogindex.Index, error) 
 }
 
 func (c *CatalogConsumer) checkIndex(ctx context.Context) (catalogindex.Index, bool, error) {
-	cachedRaw, cached, cacheErr := c.loadCache()
+	floor, cached, cacheErr := c.loadCache()
 	candidateRaw, err := c.fetch(ctx)
 	if err != nil {
-		return cached, cachedRaw != nil, errors.Join(cacheErr, err)
+		return cached, cached.Sequence != 0, errors.Join(cacheErr, err)
 	}
 	candidate, err := c.verifyCatalog(candidateRaw)
 	if err != nil {
-		return cached, cachedRaw != nil, errors.Join(cacheErr, fmt.Errorf("%w: %w", ErrCatalogCorrupt, err))
+		return cached, cached.Sequence != 0, errors.Join(cacheErr, fmt.Errorf("%w: %w", ErrCatalogCorrupt, err))
 	}
-	if cachedRaw != nil && candidate.Sequence < cached.Sequence {
-		return cached, true, ErrCatalogRollback
+	if candidate.Sequence < floor {
+		return cached, cached.Sequence != 0, ErrCatalogRollback
 	}
-	if cachedRaw != nil && candidate.Sequence == cached.Sequence {
+	if candidate.Sequence == cached.Sequence {
 		return cached, false, cacheErr
 	}
 	if err := writeStateFile(c.cachePath, candidateRaw); err != nil {
-		return cached, cachedRaw != nil, errors.Join(cacheErr, fmt.Errorf("cache plugin catalog: %w", err))
+		return cached, cached.Sequence != 0, errors.Join(cacheErr, fmt.Errorf("cache plugin catalog: %w", err))
+	}
+	if floor != 0 && cached.Sequence == 0 {
+		cacheErr = nil // The paired response replaced the pre-pairing cache.
 	}
 	return candidate, false, cacheErr
 }
 
-func (c *CatalogConsumer) loadCache() ([]byte, catalogindex.Index, error) {
+func (c *CatalogConsumer) loadCache() (uint64, catalogindex.Index, error) {
 	raw, err := os.ReadFile(c.cachePath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, catalogindex.Index{}, nil
+		return 0, catalogindex.Index{}, nil
 	}
 	if err != nil {
-		return nil, catalogindex.Index{}, fmt.Errorf("read plugin catalog cache: %w", err)
+		return 0, catalogindex.Index{}, fmt.Errorf("read plugin catalog cache: %w", err)
 	}
 	index, err := c.verifyCatalog(raw)
 	if errors.Is(err, catalogindex.ErrLegacySchema) {
 		// A schema 1 cache from before the schema 2 upgrade is not corrupt,
 		// only superseded: treat it as absent so the next fetch replaces it.
-		return nil, catalogindex.Index{}, nil
+		return 0, catalogindex.Index{}, nil
 	}
 	if err != nil {
-		return nil, catalogindex.Index{}, fmt.Errorf("%w: cached index: %w", ErrCatalogCorrupt, err)
+		// A pre-pairing cache can authenticate a rollback floor only.
+		// Never expose its contents as a fallback under the new policy.
+		var floor uint64
+		if len(c.roots.MLDSA65) != 0 {
+			legacy, verifyErr := catalogindex.ParseAndVerifyWithOptions(raw, c.registryKeys(), 0, c.verifyOpts)
+			if verifyErr == nil {
+				floor = legacy.Sequence
+			}
+		}
+		return floor, catalogindex.Index{}, fmt.Errorf("%w: cached index: %w", ErrCatalogCorrupt, err)
 	}
-	return raw, index, nil
+	return index.Sequence, index, nil
 }
 
 func (c *CatalogConsumer) fetch(ctx context.Context) ([]byte, error) {

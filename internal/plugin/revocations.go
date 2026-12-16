@@ -152,46 +152,60 @@ func (c *RevocationConsumer) URL() string {
 // advance, and falls back to the verified cache (marked Stale) on offline,
 // corrupt, or rollback responses.
 func (c *RevocationConsumer) Check(ctx context.Context) (RevocationStatus, error) {
-	cachedRaw, cached, cacheErr := c.loadCache()
+	floor, cached, cacheErr := c.loadCache()
 	candidateRaw, err := c.fetch(ctx)
 	if err != nil {
-		return RevocationStatus{List: cached, Stale: cachedRaw != nil}, errors.Join(cacheErr, err)
+		return RevocationStatus{List: cached, Stale: cached.Version != 0}, errors.Join(cacheErr, err)
 	}
 	candidate, err := ParseAndVerifyRevocationList(candidateRaw, c.roots)
 	if err != nil {
-		return RevocationStatus{List: cached, Stale: cachedRaw != nil}, errors.Join(cacheErr, err)
+		return RevocationStatus{List: cached, Stale: cached.Version != 0}, errors.Join(cacheErr, err)
 	}
-	if cachedRaw != nil && candidate.Version < cached.Version {
-		return RevocationStatus{List: cached, Stale: true}, ErrRevocationRollback
+	if candidate.Version < floor {
+		return RevocationStatus{List: cached, Stale: cached.Version != 0}, ErrRevocationRollback
 	}
-	if cachedRaw != nil && candidate.Version == cached.Version {
+	if candidate.Version == cached.Version {
 		return RevocationStatus{List: cached, Stale: false}, cacheErr
 	}
 	if err := writeStateFile(c.cachePath, candidateRaw); err != nil {
-		return RevocationStatus{List: cached, Stale: cachedRaw != nil}, errors.Join(cacheErr, fmt.Errorf("cache plugin revocations: %w", err))
+		return RevocationStatus{List: cached, Stale: cached.Version != 0}, errors.Join(cacheErr, fmt.Errorf("cache plugin revocations: %w", err))
+	}
+	if floor != 0 && cached.Version == 0 {
+		cacheErr = nil // The paired response replaced the pre-pairing cache.
 	}
 	return RevocationStatus{List: candidate, Stale: false}, cacheErr
 }
 
 // CachedOnly returns the locally cached verified revocation list without network I/O.
 func (c *RevocationConsumer) CachedOnly() (RevocationStatus, error) {
-	cachedRaw, cached, cacheErr := c.loadCache()
-	return RevocationStatus{List: cached, Stale: cachedRaw != nil}, cacheErr
+	_, cached, cacheErr := c.loadCache()
+	return RevocationStatus{List: cached, Stale: cached.Version != 0}, cacheErr
 }
 
-func (c *RevocationConsumer) loadCache() ([]byte, RevocationList, error) {
+func (c *RevocationConsumer) loadCache() (int, RevocationList, error) {
 	raw, err := os.ReadFile(c.cachePath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, RevocationList{}, nil
+		return 0, RevocationList{}, nil
 	}
 	if err != nil {
-		return nil, RevocationList{}, fmt.Errorf("read plugin revocation cache: %w", err)
+		return 0, RevocationList{}, fmt.Errorf("read plugin revocation cache: %w", err)
 	}
 	list, err := ParseAndVerifyRevocationList(raw, c.roots)
 	if err != nil {
-		return nil, RevocationList{}, fmt.Errorf("cached revocation list: %w", err)
+		// A pre-pairing cache can authenticate a rollback floor only.
+		// Never expose its contents as a fallback under the new policy.
+		var floor int
+		if len(c.roots.MLDSA65) != 0 {
+			roots := c.roots
+			roots.MLDSA65 = nil
+			legacy, verifyErr := ParseAndVerifyRevocationList(raw, roots)
+			if verifyErr == nil {
+				floor = legacy.Version
+			}
+		}
+		return floor, RevocationList{}, fmt.Errorf("cached revocation list: %w", err)
 	}
-	return raw, list, nil
+	return list.Version, list, nil
 }
 
 func (c *RevocationConsumer) fetch(ctx context.Context) ([]byte, error) {

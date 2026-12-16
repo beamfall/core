@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/signatureagility"
 )
 
 const (
@@ -144,7 +145,16 @@ func (l *ModelLoader) assessTrust(
 	if err != nil {
 		return ModelTrustTampered
 	}
+	var extension *signatureagility.Container
+	if sidecar.SignatureExtension != nil {
+		parsed, err := signatureagility.Parse(sidecar.SignatureExtension)
+		if err != nil {
+			return ModelTrustTampered
+		}
+		extension = &parsed
+	}
 	assessment := plugin.AssessArtifactTrust(weights, canonicalManifest, &plugin.ArtifactTrustEnvelope{
+		SignatureExtension:       extension,
 		ArtifactSHA256:           manifest.Weights.SHA256,
 		AuthorKeyID:              manifest.AuthorKeyID,
 		AuthorSignature:          sidecar.AuthorSignature,

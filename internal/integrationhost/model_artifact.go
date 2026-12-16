@@ -102,10 +102,11 @@ type ModelRuntime struct {
 }
 
 type modelTrustSidecar struct {
-	AuthorSignature          string `json:"author_signature"`
-	ChecksVersion            string `json:"checks_version"`
-	RegistryKeyID            string `json:"registry_key_id"`
-	RegistryCountersignature string `json:"registry_countersignature"`
+	SignatureExtension       json.RawMessage `json:"signature_extension,omitempty"`
+	AuthorSignature          string          `json:"author_signature"`
+	ChecksVersion            string          `json:"checks_version"`
+	RegistryKeyID            string          `json:"registry_key_id"`
+	RegistryCountersignature string          `json:"registry_countersignature"`
 }
 
 func decodeModelManifest(raw []byte) (ModelArtifactManifest, []byte, error) {

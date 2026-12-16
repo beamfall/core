@@ -127,6 +127,17 @@ proves dedicated_web_compat_lane_runs "$GATE" '/script\/web-compat-nightly.sh/d'
 
 # Signing integrity is not this ticket's to relax: the fail-closed key check and
 # the tamper-rejection step must still be present.
+build_hides_signing_keys() {
+  # Probe the environment inherited by the first build subprocess with fake keys.
+  sed '/^ROOT=/,$d' "$1" > "$tmp/probe.sh"
+  cat >> "$tmp/probe.sh" <<'PROBE'
+[[ $BEAMFALL_RELEASE_SIGNING_KEY == fake && $BEAMFALL_RELEASE_MLDSA65_SEED == fake ]] || exit 1
+bash -c '[[ -z ${BEAMFALL_RELEASE_SIGNING_KEY+x} && -z ${BEAMFALL_RELEASE_MLDSA65_SEED+x} ]]'
+PROBE
+  BEAMFALL_RELEASE_SIGNING_KEY=fake BEAMFALL_RELEASE_MLDSA65_SEED=fake bash "$tmp/probe.sh"
+}
+proves build_hides_signing_keys "$ROOT/script/release.sh" '/^export -n BEAMFALL_RELEASE_SIGNING_KEY/d' \
+  "only release attest may inherit the signing keys"
 assert "$RELEASE" "the release must still fail closed without a signing key" \
   -F 'BEAMFALL_RELEASE_SIGNING_KEY secret is not set'
 assert "$RELEASE" "the tampered-artifact rejection must still run" \

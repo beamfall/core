@@ -1,10 +1,12 @@
 package plugin
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -131,4 +133,76 @@ func TestPairedRegistry(t *testing.T) {
 			check(wrap("registry:test"), false)
 		})
 	}
+}
+
+func TestPairedRegistryMigrationKeepsRollbackFloor(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := pairedKey(t)
+	legacy := PluginTrustRoots{Registries: map[string]RegistryTrustRoot{"test": {PublicKey: pub}}}
+	roots := legacy
+	roots.MLDSA65 = map[string]*mldsa.PublicKey{"registry:test": key.PublicKey()}
+	wrap := func(name string, raw []byte) []byte {
+		ext := signatureagility.Container{Version: 1, Signatures: []signatureagility.Entry{companion(t, name+":test", raw, key)}}
+		b, err := ext.MarshalCanonical()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Appendf(nil, `{"signed_document":%s,"signature_extension":%s}`, raw, b)
+	}
+	t.Run("catalog", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "catalog")
+		raw := signedCatalog(t, priv, 8, "music")
+		old := NewCatalogConsumer(path, legacy)
+		old.client = catalogClient(t, raw, nil)
+		if got, err := old.CheckAll(t.Context()); err != nil || len(got.Entries) != 1 {
+			t.Fatalf("seed: %v %v", got, err)
+		}
+		c := NewCatalogConsumer(path, roots)
+		c.client = catalogClient(t, wrap("catalog", signedCatalog(t, priv, 7, "filmtv")), nil)
+		if got, err := c.CheckAll(t.Context()); !errors.Is(err, ErrCatalogRollback) || len(got.Entries) != 0 || got.Stale {
+			t.Fatalf("rollback: %v %v", got, err)
+		}
+		b, err := os.ReadFile(path) // #nosec G304 -- fixed filename under t.TempDir().
+		if err != nil || !bytes.Equal(b, raw) {
+			t.Fatalf("legacy cache changed: %v", err)
+		}
+		c.client = catalogClient(t, wrap("catalog", raw), nil)
+		if got, err := c.CheckAll(t.Context()); err != nil || len(got.Entries) != 1 {
+			t.Fatalf("upgrade: %v %v", got, err)
+		}
+		if _, err := c.CachedOnly(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("revocations", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "revocations")
+		raw := signedRevocationJSON(t, priv, "test", 8, []string{"revoked"})
+		c, err := NewRevocationConsumer(CatalogURL, path, legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.client = catalogClient(t, raw, nil)
+		if got, err := c.Check(t.Context()); err != nil || got.List.Version != 8 {
+			t.Fatalf("seed: %v %v", got, err)
+		}
+		c.roots = roots
+		c.client = catalogClient(t, wrap("revocations", signedRevocationJSON(t, priv, "test", 7, nil)), nil)
+		if got, err := c.Check(t.Context()); !errors.Is(err, ErrRevocationRollback) || got.List.Version != 0 || got.Stale {
+			t.Fatalf("rollback: %v %v", got, err)
+		}
+		b, err := os.ReadFile(path) // #nosec G304 -- fixed filename under t.TempDir().
+		if err != nil || !bytes.Equal(b, raw) {
+			t.Fatalf("legacy cache changed: %v", err)
+		}
+		c.client = catalogClient(t, wrap("revocations", raw), nil)
+		if got, err := c.Check(t.Context()); err != nil || got.List.Version != 8 {
+			t.Fatalf("upgrade: %v %v", got, err)
+		}
+		if _, err := c.CachedOnly(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

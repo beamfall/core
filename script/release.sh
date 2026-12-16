@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Keep signing material out of build tools, package scripts and verification.
+export -n BEAMFALL_RELEASE_SIGNING_KEY BEAMFALL_RELEASE_MLDSA65_SEED
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pq_ldflag=""
 if [[ -n "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:-}" || -n "${BEAMFALL_RELEASE_MLDSA65_SEED:-}" ]]; then
@@ -205,7 +208,9 @@ if [ -z "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
   fi
 fi
 
-"${TOOL}" "${attest_args[@]}"
+BEAMFALL_RELEASE_SIGNING_KEY="${BEAMFALL_RELEASE_SIGNING_KEY:-}" \
+  BEAMFALL_RELEASE_MLDSA65_SEED="${BEAMFALL_RELEASE_MLDSA65_SEED:-}" \
+  "${TOOL}" "${attest_args[@]}"
 
 # Self-verify when signed (a signed release must verify against the pinned key).
 if [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then

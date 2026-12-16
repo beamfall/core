@@ -128,6 +128,7 @@ jobs:
           : "${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY:?Set the authenticated ML-DSA-65 public key}"
           : "${BEAMFALL_RELEASE_MLDSA65_SEED:?Provision the independent ML-DSA-65 signing seed}"
           script/release.sh
+          unset BEAMFALL_RELEASE_SIGNING_KEY BEAMFALL_RELEASE_MLDSA65_SEED
           echo "release_pin=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY}" >>"${GITHUB_OUTPUT}"
           script/source-artifact-check.sh script/dist
 
