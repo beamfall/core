@@ -641,7 +641,9 @@ function FeaturePlayer({
         playable.some((item) => !rows[item.id] || sequencePosition(rows[item.id]))
       )
         return;
-      const ordered = albumTrackRows(playable, rows, new Set());
+      // Locked entries still affect index uniqueness and disc grouping on the
+      // container page. Let audioQueue exclude them only after ordering.
+      const ordered = albumTrackRows(items, rows, new Set());
       setDirectList({ route: queueRoute, items: audioQueue(ordered.map((track) => track.item)) });
     }
     // A failed optional listing must not interrupt playback of the linked item.
