@@ -1,4 +1,4 @@
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { CircleCover, chooseRoute, combine, Player } from "./CirclesPage";
@@ -96,5 +96,99 @@ it("stops access checks and unloads the stream on a video error", () => {
   } finally {
     vi.restoreAllMocks();
     vi.useRealTimers();
+  }
+});
+
+vi.mock("../lib/capabilityProfile", () => ({ probeCapabilityProfile: async () => ({}) }));
+
+it("releases a remote grant even when it arrives after close", async () => {
+  let grant!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    grant = resolve;
+  });
+  const request = vi
+    .fn()
+    .mockReturnValueOnce(pending)
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", request);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  try {
+    const { unmount } = render(
+      <I18nProvider>
+        <Player choice={{ source: "Production", item }} close={() => {}} />
+      </I18nProvider>,
+    );
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith("/circles/play/" + item.id, expect.anything()),
+    );
+    unmount();
+    grant(Response.json({ kind: "hls", stopKey: "handle" }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        "/circles/stop/" + item.id,
+        expect.objectContaining({
+          method: "POST",
+          keepalive: true,
+          body: JSON.stringify({ key: "handle" }),
+        }),
+      ),
+    );
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+const playback = vi.hoisted(() => ({ start: vi.fn(), end: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../lib/prePlay", () => ({ fetchPrePlayStream: playback.start }));
+vi.mock("../lib/playback", async (original) => ({
+  ...(await original<typeof import("../lib/playback")>()),
+  finishPlayback: playback.end,
+}));
+
+it("does not release the replacement local player when the first start resolves late", async () => {
+  let first!: (response: unknown) => void;
+  let second!: (response: unknown) => void;
+  const a = new Promise((resolve) => {
+    first = resolve;
+  });
+  const b = new Promise((resolve) => {
+    second = resolve;
+  });
+  let stopped!: () => void;
+  playback.end.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      stopped = resolve;
+    }),
+  );
+  playback.start.mockReturnValueOnce(a).mockReturnValueOnce(b).mockResolvedValueOnce(null);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const open = () =>
+    render(
+      <I18nProvider>
+        <Player choice={{ source: "Development", item }} close={() => {}} />
+      </I18nProvider>,
+    );
+  try {
+    open().unmount();
+    const current = open();
+    expect(playback.start).toHaveBeenCalledTimes(2);
+    first({ url: "/api/media/direct/first" });
+    await a;
+    expect(playback.end).not.toHaveBeenCalled();
+    current.unmount();
+    second({ url: "/api/media/direct/second" });
+    await waitFor(() => expect(playback.end).toHaveBeenCalledTimes(1));
+    expect(playback.end.mock.calls[0][0]).toBe(item.id);
+    const reopened = open();
+    expect(playback.start).toHaveBeenCalledTimes(2);
+    stopped();
+    await waitFor(() => expect(playback.start).toHaveBeenCalledTimes(3));
+    reopened.unmount();
+  } finally {
+    vi.restoreAllMocks();
   }
 });

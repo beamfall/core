@@ -30,15 +30,16 @@ import (
 type owner struct {
 	endpoint, pin, guest, profile string
 
-	tokens  *st.Service
-	client  *http.Client
-	pairMu  sync.Mutex
-	code    string
-	authMu  sync.Mutex
-	session string
-	mu      sync.Mutex
-	cookies map[string]string
-	streams map[string]stream
+	tokens     *st.Service
+	client     *http.Client
+	pairMu     sync.Mutex
+	code       string
+	authMu     sync.Mutex
+	session    string
+	mu         sync.Mutex
+	cookies    map[string]string
+	streams    map[string]stream
+	playbackMu sync.Mutex
 }
 type stream struct {
 	ID, Path string
@@ -146,6 +147,9 @@ func (o *owner) call(ctx context.Context, path string, body any, span string) (*
 		r.Header.Set("Range", span)
 	}
 	o.mu.Lock()
+	if (path == "graphql" || path == "playback-info") && o.profile != "" {
+		r.Header.Set("X-Beamfall-Profile", o.profile)
+	}
 	for k, v := range o.cookies {
 		r.AddCookie(&http.Cookie{Name: k, Value: v, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 	}
@@ -388,6 +392,8 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&caps) != nil {
 		return false
 	}
+	o.playbackMu.Lock()
+	defer o.playbackMu.Unlock()
 	var data struct{ Streams []struct{ Kind, URL string } }
 	if o.json(r.Context(), "playback-info", map[string]any{"mediaID": id, "capabilityProfile": caps}, &data) != nil {
 		return false
@@ -407,11 +413,13 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 		} else if !strings.HasPrefix(path, "media/direct/") {
 			continue
 		}
-		if mode == "direct" {
-			w.Header().Set("Content-Type", "application/json")
-			return json.NewEncoder(w).Encode(map[string]string{"kind": kind, "directPath": s.URL}) == nil
-		}
 		key := random()
+		result := map[string]string{"kind": kind, "directPath": s.URL, "stopKey": key}
+		if mode == "fallback" {
+			result["url"] = "/circles/stream/" + id + "/" + key + "/" + name
+		} else {
+			path = "" // A direct-only handle cannot be used for relay.
+		}
 		o.mu.Lock()
 		for k, v := range o.streams {
 			if time.Now().After(v.Until) {
@@ -421,9 +429,32 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 		o.streams[key] = stream{id, path, time.Now().Add(8 * time.Hour), r.Header.Get("X-Circle-Session")}
 		o.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(map[string]string{"kind": kind, "directPath": s.URL, "url": "/circles/stream/" + id + "/" + key + "/" + name}) == nil
+		return json.NewEncoder(w).Encode(result) == nil
 	}
 	return false
+}
+
+// Core owns one playback session per Viewer session and media ID. Only the
+// last open handle for that title can release the underlying transcode.
+func (o *owner) stop(ctx context.Context, session, id, key string) bool {
+	o.playbackMu.Lock()
+	defer o.playbackMu.Unlock()
+	o.mu.Lock()
+	s, ok := o.streams[key]
+	if !ok || s.Session != session || s.ID != id || time.Now().After(s.Until) {
+		o.mu.Unlock()
+		return false
+	}
+	delete(o.streams, key)
+	for _, other := range o.streams {
+		if other.ID == id && other.Session == session && time.Now().Before(other.Until) {
+			o.mu.Unlock()
+			return true
+		}
+	}
+	o.mu.Unlock()
+	var result json.RawMessage
+	return o.query(ctx, "mutation EndPlayback($mediaId: ID!) { endPlayback(mediaId: $mediaId) }", map[string]string{"mediaId": id}, &result) == nil
 }
 
 // An HLS master references rendition subdirectories. Only join complete
@@ -491,6 +522,8 @@ func (o *owner) route(w http.ResponseWriter, r *http.Request) bool {
 	op, id, _ := strings.Cut(path, "/")
 	if op != "stream" {
 		subject := ""
+		// Stopping needs the session lease plus the specific playback handle.
+		// A withdrawn library must not require a fresh play authorization.
 		if op == "play" {
 			subject = id
 		}
@@ -500,6 +533,14 @@ func (o *owner) route(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if r.Method == "POST" && op == "play" {
 		return o.play(w, r, id)
+	}
+	if r.Method == "POST" && op == "stop" {
+		var body struct{ Key string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&body) != nil || !o.stop(ctx, session, id, body.Key) {
+			return false
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return true
 	}
 	if r.Method != "GET" {
 		return false
@@ -515,7 +556,7 @@ func (o *owner) route(w http.ResponseWriter, r *http.Request) bool {
 		o.mu.Lock()
 		s, ok := o.streams[key]
 		o.mu.Unlock()
-		if r.URL.RawPath != "" || !ok || s.Session != session || subject != s.ID || time.Now().After(s.Until) || !segment.MatchString(name) {
+		if r.URL.RawPath != "" || !ok || s.Path == "" || s.Session != session || subject != s.ID || time.Now().After(s.Until) || !segment.MatchString(name) {
 			return false
 		}
 		if strings.HasSuffix(s.Path, "/") {

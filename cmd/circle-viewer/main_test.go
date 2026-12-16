@@ -148,3 +148,36 @@ func TestPairingRequiresPendingRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestStopOnlyReleasesLastMatchingPlayback(t *testing.T) {
+	calls := make(chan string, 3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query     string
+			Variables map[string]string
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil || r.URL.Path != "/api/graphql" || r.Header.Get("X-Beamfall-Profile") != "viewer" || body.Query != "mutation EndPlayback($mediaId: ID!) { endPlayback(mediaId: $mediaId) }" {
+			t.Error("unexpected stop request")
+			w.WriteHeader(400)
+			return
+		}
+		calls <- body.Variables["mediaId"]
+		_, _ = w.Write([]byte(`{"data":{"endPlayback":true}}`))
+	}))
+	defer srv.Close()
+	s := stream{ID: "media", Session: "one", Until: time.Now().Add(time.Hour)}
+	o := owner{profile: "viewer", endpoint: srv.URL, client: srv.Client(), streams: map[string]stream{"direct": s, "fallback": s}}
+	ctx := context.Background()
+	if o.stop(ctx, "two", "media", "direct") || o.stop(ctx, "one", "other", "direct") || o.stop(ctx, "one", "media", "unknown") {
+		t.Fatal("unbound stop accepted")
+	}
+	if !o.stop(ctx, "one", "media", "direct") || len(calls) != 0 {
+		t.Fatal("stopped active second player")
+	}
+	if !o.stop(ctx, "one", "media", "fallback") || len(calls) != 1 || <-calls != "media" {
+		t.Fatal("last stop did not end playback")
+	}
+	if o.stop(ctx, "one", "media", "fallback") || len(calls) != 0 {
+		t.Fatal("stop replay")
+	}
+}

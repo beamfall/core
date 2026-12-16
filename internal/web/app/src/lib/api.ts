@@ -505,13 +505,17 @@ export async function uploadMediaArtwork(
  * after this tab moved on passes the Profile it opened with, so it can never
  * act on the Profile the session moved to (CORE-2923); null names none.
  */
-export function postKeepalive(
+export function postKeepalive(path: string, body: unknown, profile?: string | null): void {
+  void sendKeepalive(path, body, profile);
+}
+
+export async function sendKeepalive(
   path: string,
   body: unknown,
   profile: string | null | undefined = expectedProfileID,
-): void {
+): Promise<void> {
   try {
-    void fetch(path, {
+    await fetch(path, {
       method: "POST",
       credentials: "same-origin",
       keepalive: true,

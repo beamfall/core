@@ -1,4 +1,4 @@
-import { ApiError, postJSON, postKeepalive } from "@/lib/api";
+import { ApiError, postJSON, postKeepalive, sendKeepalive } from "@/lib/api";
 import { probeCapabilityProfile } from "./capabilityProfile";
 import { leavePlayQueue, nextInPlayQueue, playQueueHandle, playQueueTitle } from "./playQueue";
 import { withQualityCeiling } from "./qualityChoice";
@@ -324,6 +324,15 @@ export const END_PLAYBACK_MUTATION =
 export function endPlayback(mediaID: string, profile?: string | null): void {
   if (!mediaID) return;
   postKeepalive(
+    "/api/graphql",
+    { query: END_PLAYBACK_MUTATION, variables: { mediaId: mediaID } },
+    profile,
+  );
+}
+
+export async function finishPlayback(mediaID: string, profile?: string | null): Promise<void> {
+  if (!mediaID) return;
+  await sendKeepalive(
     "/api/graphql",
     { query: END_PLAYBACK_MUTATION, variables: { mediaId: mediaID } },
     profile,
