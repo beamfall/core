@@ -2073,6 +2073,29 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 
 	s.mu.Unlock()
 	policy, hevcAllowed := s.sessionEncodePolicy(existing)
+	if secure != nil {
+		caps.softwareOnly()
+	}
+	for _, slot := range []*string{&caps.HD1080Codec, &caps.HD720Codec} {
+		switch *slot {
+		case "hevc":
+			if !hevcAllowed {
+				*slot = ""
+			}
+		case "av1":
+			var allowed bool
+			if policy != nil {
+				allowed = s.transcoder.(encodePolicySource).SupportsTranscodeCodecUnder(*policy, "av1")
+			} else {
+				allowed = s.SupportsTranscodeCodec("av1")
+			}
+			if !allowed {
+				*slot = ""
+			}
+		default:
+			*slot = ""
+		}
+	}
 	now := s.now()
 	s.mu.Lock()
 	if !binding.validLocked() {
@@ -2562,6 +2585,11 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 	session := start.session
 	rungDir := filepath.Join(session.dir, rung.ID)
 	s.mu.Unlock()
+	// A hardware failure can latch software for this session. libx264
+	// cannot resume an existing HEVC or AV1 bitstream under its old init.
+	if (rung.Codec == "hevc" || rung.Codec == "av1") && session.forceSoftware.Load() {
+		return nil, errNoLegalVideoRung
+	}
 	if session.secure != nil {
 		return s.startEncryptedRung(ctx, start, rung, segment)
 	}
