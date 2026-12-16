@@ -1,0 +1,5 @@
+- [ ] Require provenance inputs and isolate fixture mode.
+- [ ] Pin production public roots for releases and check registry bootstrap.
+- [ ] Verify signed metadata and rejection cases.
+- [ ] Run make gate through Corvint Tasks.
+- [ ] Archive registry-provenance after landing.
