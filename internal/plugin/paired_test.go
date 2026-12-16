@@ -68,6 +68,29 @@ func TestPairedArtifact(t *testing.T) {
 		}
 	}
 	check(PluginTrusted, a, r)
+	t.Run("unpaired author alias", func(t *testing.T) {
+		legacy := cloneTrustRoots(roots)
+		delete(legacy.MLDSA65, aid)
+		legacy.MLDSA65["author:paired"] = author.PublicKey()
+		pub, _, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy.Authors["paired"] = pub
+		rawDoc := doc
+		rawDoc.SignatureExtension = &signatureagility.Container{Version: 1, Signatures: []signatureagility.Entry{r}}
+		raw, err := json.Marshal(rawDoc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := AssessPluginTrust(artifact, raw, legacy, nil); got != trustAssessment(PluginTrusted) {
+			t.Fatalf("unrelated legacy author rejected: %v", got)
+		}
+		legacy.Authors["paired"] = legacy.Authors[doc.AuthorSigned.Manifest.AuthorKeyID]
+		if got := AssessPluginTrust(artifact, raw, legacy, nil); got != trustAssessment(PluginTampered) {
+			t.Fatalf("unpaired alias accepted: %v", got)
+		}
+	})
 	check(PluginTampered, a)
 	check(PluginTampered, r)
 	check(PluginTampered, a, companion(t, rid, signed, author))
@@ -132,6 +155,12 @@ func TestPairedRegistry(t *testing.T) {
 			}
 			check(wrap(tc.kind+":test"), true)
 			check(tc.raw, false)
+			aliasRoots := cloneTrustRoots(roots)
+			aliasRoots.Registries["paired"] = aliasRoots.Registries["test"]
+			aliasRoots.MLDSA65 = map[string]*mldsa.PublicKey{"registry:paired": key.PublicKey()}
+			if _, err := aliasRoots.RegistryDocument(tc.kind, tc.raw); err == nil {
+				t.Error("unpaired registry alias accepted")
+			}
 			check(wrap("registry:test"), false)
 		})
 	}

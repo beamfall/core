@@ -11,18 +11,36 @@ func (r PluginTrustRoots) verifyCompanion(role, id string, payload []byte, ext *
 	name := role + id
 	key, paired := r.MLDSA65[name]
 	if !paired {
-		// The classical countersignature omits the registry ID. A legacy
-		// alias of a paired key must not make its companion optional.
-		if role == "registry:" && len(r.MLDSA65) > 0 {
+		return r.checkLegacyAlias(role, id)
+	}
+	return ext.RequireMLDSA65(signatureagility.DomainPluginArtifact, name, payload, key)
+}
+
+// Pairing follows the classical key within its role, including legacy IDs.
+// An unrelated key can continue using the legacy verification path.
+func (r PluginTrustRoots) checkLegacyAlias(role, id string) error {
+	if len(r.MLDSA65) == 0 {
+		return nil
+	}
+	switch role {
+	case "author:":
+		if key := r.Authors[id]; key != nil {
+			for other, root := range r.Authors {
+				if r.MLDSA65[role+other] != nil && key.Equal(root) {
+					return errors.New("unpaired alias of paired author")
+				}
+			}
+		}
+	case "registry:":
+		if key := r.Registries[id].PublicKey; key != nil {
 			for other, root := range r.Registries {
-				if r.MLDSA65[role+other] != nil && root.PublicKey.Equal(r.Registries[id].PublicKey) {
+				if r.MLDSA65[role+other] != nil && key.Equal(root.PublicKey) {
 					return errors.New("unpaired alias of paired registry")
 				}
 			}
 		}
-		return nil
 	}
-	return ext.RequireMLDSA65(signatureagility.DomainPluginArtifact, name, payload, key)
+	return nil
 }
 
 // RegistryDocument checks the outer signature over the complete signed SDK
@@ -63,6 +81,8 @@ func (r PluginTrustRoots) RegistryDocument(kind string, raw []byte) ([]byte, err
 		if err := ext.RequireMLDSA65(signatureagility.DomainPluginArtifact, kind+":"+signer.ID, raw, key); err != nil {
 			return nil, err
 		}
+	} else if err := r.checkLegacyAlias("registry:", signer.ID); err != nil {
+		return nil, err
 	} else if ext != nil {
 		return nil, errors.New("unpaired registry signature")
 	}
