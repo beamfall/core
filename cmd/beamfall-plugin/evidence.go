@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/plugin-sdk/catalogindex"
@@ -37,7 +38,10 @@ func applyEvidence(entry *catalogindex.Entry, artifact []byte, dir string) error
 	if err := json.Unmarshal(raw, &statement); err != nil {
 		return err
 	}
-	if statement.Artifact != entry.ArtifactSHA256 || statement.Source == statement.Artifact || len(statement.Notices) == 0 {
+	provenance := fmt.Sprintf("%x", sha256.Sum256(raw))
+	if statement.Artifact != entry.ArtifactSHA256 || len(statement.Notices) == 0 ||
+		statement.Source == statement.Artifact || statement.Source == provenance ||
+		strings.HasPrefix(statement.Artifact, statement.Commit) {
 		return errors.New("missing notices, mismatched artifact or placeholder source digest")
 	}
 	source, err := root.ReadFile("source.tar")
@@ -53,7 +57,8 @@ func applyEvidence(entry *catalogindex.Entry, artifact []byte, dir string) error
 		if err != nil {
 			return err
 		}
-		if len(data) == 0 || notice.SHA256 == statement.Artifact {
+		if len(data) == 0 || notice.Path == "source.tar" || notice.Path == "provenance.json" ||
+			notice.SHA256 == statement.Artifact || notice.SHA256 == statement.Source || notice.SHA256 == provenance {
 			return fmt.Errorf("empty or placeholder notice %q", notice.Path)
 		}
 		notices[notice.Path] = data
@@ -61,7 +66,7 @@ func applyEvidence(entry *catalogindex.Entry, artifact []byte, dir string) error
 	entry.Legal.SourceRepository = statement.Repository
 	entry.Legal.SourceCommit = statement.Commit
 	entry.Legal.SourceSHA256 = statement.Source
-	entry.Legal.ProvenanceSHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+	entry.Legal.ProvenanceSHA256 = provenance
 	entry.Legal.Notices = statement.Notices
 	return catalogindex.VerifyEntryBytes(*entry, catalogindex.EntryBytes{Artifact: artifact, Source: source, Provenance: raw, Notices: notices})
 }

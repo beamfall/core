@@ -15,3 +15,18 @@ func TestPinnedRegistryRoots(t *testing.T) {
 		t.Fatal("unexpected production roots")
 	}
 }
+
+func TestReleaseTrustRoots(t *testing.T) {
+	for _, tt := range []struct{ version, override, want string }{
+		{"", "", ""},
+		{"development", "", ""},
+		{"development+src.1234", "", ""},
+		{"v1.0.0", "", releaseRoots},
+		{"v1.0.0", "{}", "{}"},
+		{"development", "{}", "{}"},
+	} {
+		if got := releaseTrustRoots(tt.version, tt.override); got != tt.want {
+			t.Errorf("releaseTrustRoots(%q, %q) = %q, want %q", tt.version, tt.override, got, tt.want)
+		}
+	}
+}

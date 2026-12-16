@@ -84,6 +84,13 @@ func TestRegistryPublicationEvidence(t *testing.T) {
 	}
 	reject("select exactly one")
 	reject("requires no artifacts", "--empty")
+	reused := strings.Replace(statement, sum("license"), sum("archive"), 1)
+	write("provenance.json", strings.Replace(reused, "LICENSE", "source.tar", 1))
+	reject("placeholder notice", "--evidence-dir", filepath.Dir(evidence))
+	write("provenance.json", reused)
+	write("LICENSE", "archive")
+	reject("placeholder notice", "--evidence-dir", filepath.Dir(evidence))
+	write("provenance.json", statement)
 	write("LICENSE", "changed")
 	reject("notice", "--evidence-dir", filepath.Dir(evidence))
 }
