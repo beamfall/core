@@ -334,7 +334,7 @@ export function MiniPlayer({
       <div className="bf-mini-controls">
         <button
           type="button"
-          className="bf-mini-button"
+          className="bf-mini-button bf-mini-primary"
           aria-label={paused ? t("play") : t("pause")}
           onClick={togglePlay}
         >

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { useExperienceLens } from "@/components/chrome/experienceLens";
+import { WorkspaceHeading } from "@/components/layout/WorkspaceHeading";
 import { Button } from "@/components/ui/button";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { displayString } from "@/lib/display";
@@ -114,32 +115,40 @@ export function BrowsePage() {
             pivots={!live && (karaoke || emptyNode !== node.id)}
           />
         </div>
-      ) : (
+      ) : home && !editingHome ? null : (
         <h1 className="sr-only">{node ? displayString(node.title, displayLocale) : t("brand")}</h1>
       )}
       {home && !editingHome && (
         // Each Profile orders and hides its own Home shelves (CORE-1972).
-        <div className="flex flex-wrap items-center justify-end gap-3 pb-4">
-          {!showModePill && (
-            <HomeMediaViewControl
-              key={`media:${manifest?.profileID}`}
-              view={layout?.focus?.mediaView ?? "all"}
-            />
-          )}
-          {layout?.focus && layout.focus.modes.length > 0 && (
-            <HomeFocusSwitcher key={manifest?.profileID} focus={layout.focus} />
-          )}
-          <ActionTooltip label={t("homeEdit")}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("homeEdit")}
-              title={t("homeEdit")}
-              onClick={() => setEditingHome(true)}
-            >
-              <Pencil aria-hidden />
-            </Button>
-          </ActionTooltip>
+        <div className="pb-5">
+          <WorkspaceHeading
+            compact
+            title={displayString(node.title, displayLocale)}
+            actions={
+              <>
+                {!showModePill && (
+                  <HomeMediaViewControl
+                    key={`media:${manifest?.profileID}`}
+                    view={layout?.focus?.mediaView ?? "all"}
+                  />
+                )}
+                {layout?.focus && layout.focus.modes.length > 0 && (
+                  <HomeFocusSwitcher key={manifest?.profileID} focus={layout.focus} />
+                )}
+                <ActionTooltip label={t("homeEdit")}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("homeEdit")}
+                    title={t("homeEdit")}
+                    onClick={() => setEditingHome(true)}
+                  >
+                    <Pencil aria-hidden />
+                  </Button>
+                </ActionTooltip>
+              </>
+            }
+          />
         </div>
       )}
       {home && editingHome ? (

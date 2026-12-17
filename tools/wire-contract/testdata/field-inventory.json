@@ -813,6 +813,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",
@@ -5609,6 +5610,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",
@@ -6109,6 +6111,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",
@@ -6129,6 +6132,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",
@@ -7119,6 +7123,7 @@
       "children": [
         "adminSessionMinutes",
         "backgroundWorkers",
+        "deviceExpiryDays",
         "eventsRetentionDays",
         "lanViewerAutoJoin",
         "observabilityEnabled",
