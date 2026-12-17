@@ -1065,13 +1065,29 @@ func TestAddonManagerDefaultSSRFHygiene(t *testing.T) {
 }
 
 func TestOfficialPackageUpdate(t *testing.T) {
-	src := RegistrySource{PublicKeys: map[string]string{"registry": "pinned"}}
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := PluginTrustRoots{Registries: map[string]RegistryTrustRoot{"registry": {PublicKey: pub}}}
 	active := InstalledAddonInfo{Version: "0.1.9", Origin: BundleOriginRegistry, TrustState: PluginTrusted, Provenance: ProvenanceFirstParty, registryKeyID: "registry"}
 	next := catalogindex.Entry{Version: "0.1.10", SDKFloor: sdk.Version, SDKCeiling: sdk.Version}
 	if !active.canUpdate(src, next) {
 		t.Fatal("expected compatible newer version")
 	}
-	if active.canUpdate(RegistrySource{PublicKeys: map[string]string{"registry": "pinned", "other": "other"}}, next) {
+	// A saved single-key configuration does not remove another bundled root.
+	other, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := cloneTrustRoots(src)
+	roots.Registries["other"] = RegistryTrustRoot{PublicKey: other}
+	manager := NewAddonManager(t.TempDir(), nil, roots)
+	effective, _, err := manager.rootsForRegistry(RegistrySource{BaseURL: DefaultOfficialRegistryBaseURL, PublicKeys: map[string]string{"registry": base64.RawURLEncoding.EncodeToString(pub)}})
+	if err != nil || len(effective.Registries) != 2 {
+		t.Fatalf("expected both registry keys, got %d: %v", len(effective.Registries), err)
+	}
+	if active.canUpdate(effective, next) {
 		t.Fatal("ambiguous registry signer")
 	}
 	for _, version := range []string{"0.1.9", "0.1.9+build", "0.1.9-rc.1", "0.1.8", "invalid"} {

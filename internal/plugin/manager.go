@@ -518,7 +518,11 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		return nil, false, err
 	}
 	registryID = strings.TrimSpace(registryID)
-	installedByID := m.installationIndex()
+	items, err := m.ListInstalled()
+	if err != nil {
+		return nil, false, err
+	}
+	installedByID := installationIndex(items)
 
 	var (
 		results  []CatalogPluginEntry
@@ -569,7 +573,7 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 				Official:         official,
 				Installed:        installed,
 				InstalledVersion: item.Version,
-				UpdateAvailable:  official && refresh && !cfg.OfflineMode && !avail.Stale && item.canUpdate(src, entry),
+				UpdateAvailable:  official && refresh && !cfg.OfflineMode && !avail.Stale && err == nil && item.canUpdate(catalogRoots, entry),
 				Staged:           item.Staged,
 				Stale:            avail.Stale,
 			})
@@ -637,7 +641,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 			continue
 		}
 		avail, checkErr := consumer.CheckAll(ctx)
-		if checkErr != nil && len(avail.Entries) == 0 {
+		if checkErr != nil && (len(avail.Entries) == 0 || m.IsOfficialRegistry(src)) {
 			lastErr = checkErr
 			continue
 		}
@@ -749,6 +753,19 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 	if m.inventory == nil {
 		return InventoryEntry{}, errors.New("plugin inventory is not initialized")
 	}
+	// Check the active package again after downloading. The Store may have
+	// refreshed before another request changed the inventory.
+	if m.IsOfficialRegistry(*chosenSrc) {
+		items, err := listInstalled(m.inventory)
+		if err != nil {
+			return InventoryEntry{}, err
+		}
+		if current, exists := installationIndex(items)[chosenEntry.PluginID]; exists {
+			if assessment.State != PluginTrusted || !current.canUpdate(catalogRoots, *chosenEntry) {
+				return InventoryEntry{}, fmt.Errorf("%w: no eligible official update", ErrArtifactRejected)
+			}
+		}
+	}
 	return m.inventory.Stage(StageBundleRequest{
 		Artifact:            artifact,
 		Envelope:            envelope,
@@ -841,8 +858,11 @@ func (m *AddonManager) HistoryCount() (int, error) {
 // ListInstalled returns executable, active dynamic, and staged dynamic bundles.
 func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
 	m.mu.Lock()
-	inv := m.inventory
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	return listInstalled(m.inventory)
+}
+
+func listInstalled(inv *Inventory) ([]InstalledAddonInfo, error) {
 	if inv == nil {
 		return nil, errors.New("plugin inventory is not initialized")
 	}
@@ -943,11 +963,7 @@ func artifactHasWASM(raw []byte) bool {
 	return err == nil && pkg.Manifest.Runtime == BFPRuntimeWasmWASIV1
 }
 
-func (m *AddonManager) installationIndex() map[string]InstalledAddonInfo {
-	items, err := m.ListInstalled()
-	if err != nil {
-		return nil
-	}
+func installationIndex(items []InstalledAddonInfo) map[string]InstalledAddonInfo {
 	index := make(map[string]InstalledAddonInfo, len(items))
 	for _, item := range items {
 		index[item.PluginID] = item
@@ -955,10 +971,12 @@ func (m *AddonManager) installationIndex() map[string]InstalledAddonInfo {
 	return index
 }
 
-func (item InstalledAddonInfo) canUpdate(src RegistrySource, entry catalogindex.Entry) bool {
+// Use the effective verification roots, not the configured subset. With more
+// than one possible countersigner the verified index alone cannot identify it.
+func (item InstalledAddonInfo) canUpdate(roots PluginTrustRoots, entry catalogindex.Entry) bool {
 	if item.Executable || item.Staged || item.Origin != BundleOriginRegistry ||
 		item.TrustState != PluginTrusted || item.Provenance != ProvenanceFirstParty ||
-		len(src.PublicKeys) != 1 || item.registryKeyID == "" || src.PublicKeys[item.registryKeyID] == "" {
+		len(roots.Registries) != 1 || item.registryKeyID == "" || roots.Registries[item.registryKeyID].PublicKey == nil {
 		return false
 	}
 	current, next := normalizeSemver(item.Version), normalizeSemver(entry.Version)
