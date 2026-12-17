@@ -142,3 +142,51 @@ func TestLocalPodcastHooks(t *testing.T) {
 		t.Fatalf("fallback = %+v", fallback)
 	}
 }
+
+type distinctEpisodeProber struct{}
+
+func (distinctEpisodeProber) Probe(_ context.Context, path string) (ffmpeg.Probe, error) {
+	track := "1"
+	if filepath.Ext(path) == ".mp3" {
+		track = "2"
+	}
+	return ffmpeg.Probe{AudioCodec: "aac", DurationSeconds: 60, Tags: map[string]string{"track": track, "title": "Intro"}}, nil
+}
+
+func TestTaggedEpisodesWithMatchingFilenamesStaySeparate(t *testing.T) {
+	// feature:scan-pipeline
+	ctx := t.Context()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Local", false, feeds.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for _, ext := range []string{".mp3", ".m4a"} {
+		path := filepath.Join(root, "S01E01 - Intro"+ext)
+		if err := os.WriteFile(path, []byte(ext), 0600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := map[string]store.MediaID{}
+	for pass := range 3 {
+		_, err := scanpkg.Scan(ctx, st, distinctEpisodeProber{}, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{Root: root, LibraryID: lib.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := st.MediaFilesForLibrary(ctx, lib.ID)
+		if err != nil || len(rows) != 2 || rows[0].MediaID == rows[1].MediaID {
+			t.Fatalf("pass %d merged episodes: %+v, %v", pass, rows, err)
+		}
+		for _, row := range rows {
+			if pass > 0 && ids[row.Path] != row.MediaID {
+				t.Fatal("episode identity changed")
+			}
+			ids[row.Path] = row.MediaID
+		}
+	}
+}

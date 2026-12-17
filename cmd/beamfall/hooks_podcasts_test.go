@@ -25,27 +25,34 @@ func TestPodcastTagsSurviveServerRestart(t *testing.T) {
 			t.Skipf("%s unavailable", tool)
 		}
 	}
-	ctx := t.Context()
-	root := t.TempDir()
-	path := filepath.Join(root, "S01E01 - Filename.mp3")
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Dawn", "-metadata", "album=Horizon", "-metadata", "track=7", path)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("audio fixture: %v %s", err, out)
-	}
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatal(err)
+	cmd := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Dawn", "-metadata", "album=Horizon", "-metadata", "track=7", "-metadata", "date=2024-01-01", "-metadata", "description=Original", "-f", "mp3", "pipe:1")
+	audio, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("audio fixture: %v", err)
 	}
 	for _, mode := range []string{"fresh", "backfill"} {
 		t.Run(mode, func(t *testing.T) {
-			checkPodcastRestart(t, root, mode == "backfill")
+			checkPodcastRestart(t, audio, mode == "backfill")
 		})
 	}
 }
 
-func checkPodcastRestart(t *testing.T, root string, backfill bool) {
+func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 	t.Helper()
 	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "S01E01 - Filename.mp3")
+	writeAudio := func(data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAudio(audio)
 	cfg := config.Default()
 	cfg.DataDir = storetest.MigratedDataDir(t)
 	cfg.SeedDevelopmentData = true
@@ -66,7 +73,23 @@ func checkPodcastRestart(t *testing.T, root string, backfill bool) {
 		}
 		id = initial.Files[0].MediaID
 	}
-	for _, jobID := range []store.JobID{"initial", "repeat"} {
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	wantTitle, wantShow, wantNumber := "Dawn", "Horizon", float64(7)
+	for _, jobID := range []store.JobID{"initial", "repeat", "retag", "repeat-retag"} {
+		if jobID == "retag" {
+			if _, err := st.SetMediaFieldLock(ctx, id, "date", true, filter); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertMediaFieldsWithSource(ctx, id, []store.MediaField{{Name: "description", Type: store.EntityFieldText, Text: "My notes"}}, store.MutationSourceManual); err != nil {
+				t.Fatal(err)
+			}
+			corrected, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Sunrise", "-metadata", "album=New Horizon", "-metadata", "track=8", "-metadata", "date=2025-01-01", "-metadata", "description=Corrected", "-f", "mp3", "pipe:1").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeAudio(corrected)
+			wantTitle, wantShow, wantNumber = "Sunrise", "New Horizon", 8
+		}
 		job, err := scanpkg.NewJob(scanpkg.JobRequest{ID: jobID, Backfill: backfill && jobID == "initial", LibraryID: lib.ID, Root: root, CreatedAt: time.Now().UTC()})
 		if err != nil {
 			t.Fatal(err)
@@ -101,9 +124,8 @@ func checkPodcastRestart(t *testing.T, root string, backfill bool) {
 			t.Fatal("rescan changed episode identity")
 		}
 		id = files[0].MediaID
-		filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
 		media, err := st.Media(ctx, id, filter)
-		if err != nil || media.Title != "Dawn" || media.Class != store.MediaClassAudio {
+		if err != nil || media.Title != wantTitle || media.Class != store.MediaClassAudio {
 			t.Fatalf("episode = %+v, %v", media, err)
 		}
 		fields, err := st.MediaFields(ctx, id, filter)
@@ -114,7 +136,7 @@ func checkPodcastRestart(t *testing.T, root string, backfill bool) {
 		for _, f := range fields {
 			got[f.Name] = f
 		}
-		if got["show"].Text != "Horizon" || got["episode-number"].Number != 7 || !got[feeds.HydratedField].Flag {
+		if got["show"].Text != wantShow || got["episode-number"].Number != wantNumber || got["date"].Date.Year() != 2024 || (wantNumber == 8 && got["description"].Text != "My notes") || !got[feeds.HydratedField].Flag {
 			t.Fatalf("episode fields = %+v", fields)
 		}
 	}

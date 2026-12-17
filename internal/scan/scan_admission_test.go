@@ -53,3 +53,45 @@ func TestScanPreservesRowOnUnsupportedReplacement(t *testing.T) {
 		})
 	}
 }
+
+func TestExcludedReplacementCannotAnchorVersions(t *testing.T) {
+	// feature:scan-pipeline
+	for _, ext := range []string{".m4a", ".mp4"} {
+		t.Run(ext, func(t *testing.T) {
+			ctx := t.Context()
+			st := storetest.Open(t)
+			lib, identifier := imageRuleLibrary(t, st, []store.MediaClass{store.MediaClassAudio})
+			root := t.TempDir()
+			const stem = "Light (2026)"
+			replaced := writeScanFile(t, root, stem+ext, []byte("original"))
+			other := ".m4a"
+			if ext == other {
+				other = ".mp4"
+			}
+			run := func(replacing bool) {
+				t.Helper()
+				prober := poolProbeFunc(func(_ context.Context, p string) (ffmpeg.Probe, error) {
+					return ffmpeg.Probe{HasVideo: replacing && p == replaced, AudioCodec: "aac", DurationSeconds: 60}, nil
+				})
+				_, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{imageRuleFixturePlugin: labelledTitleParser{}}, nil, identifier, Request{Root: root, LibraryID: lib})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			run(false)
+			original, err := st.MediaFileFingerprintInLibrary(ctx, lib, replaced)
+			if err != nil || !original.OK {
+				t.Fatal("missing original")
+			}
+			writeScanFile(t, root, stem+ext, []byte("changed bytes with video"))
+			added := writeScanFile(t, root, stem+other, []byte("distinct audio"))
+			for range 2 {
+				run(true)
+				sibling, err := st.MediaFileFingerprintInLibrary(ctx, lib, added)
+				if err != nil || !sibling.OK || sibling.MediaID == original.MediaID {
+					t.Fatalf("sibling = %+v, original = %+v, err = %v", sibling, original, err)
+				}
+			}
+		})
+	}
+}

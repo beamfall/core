@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,6 +17,8 @@ import (
 // directory. Later files the parser places on the same title join its Media
 // as Versions (ADR-0009) instead of becoming Media of their own.
 type versionAnchor struct {
+	// Only anchors seeded from the catalogue still need on-disk verification.
+	seedPath    string
 	mediaID     store.MediaID
 	fingerprint string
 	label       string
@@ -64,6 +67,16 @@ func (s *scanWalkState) attachVersion(key string, imported store.ImportMediaFile
 	}
 	if anchor.fingerprint == imported.ContentFingerprint {
 		return "", false, nil
+	}
+	if anchor.seedPath != "" {
+		ok, err := s.currentVersionCandidate(anchor.seedPath, anchor.mediaID, anchor.fingerprint)
+		if err != nil {
+			return "", false, err
+		}
+		if !ok {
+			delete(s.versionAnchors, key)
+			return "", false, nil
+		}
 	}
 	// Two files without a parsed label would contend for the default slot,
 	// so the store labels them from their file facts instead (CORE-2473).
@@ -136,12 +149,12 @@ func (s *scanWalkState) seedVersionAnchors(dir string) error {
 		return nil
 	}
 	s.versionDirsSeeded[dir] = true
-	firsts, split, err := s.directoryVersions(dir)
+	firsts, split, err := s.directoryVersions(dir, false)
 	if err != nil {
 		return err
 	}
 	for key, first := range firsts {
-		s.rememberVersionAnchor(key, first.file.MediaID, first.file.ContentFingerprint, first.parsed)
+		s.versionAnchors[key] = versionAnchor{seedPath: first.file.Path, mediaID: first.file.MediaID, fingerprint: first.file.ContentFingerprint, label: first.parsed.VersionLabel}
 		if len(split[key]) > 1 {
 			s.splitVersionDirs[dir] = true
 		}
@@ -168,7 +181,36 @@ func (s *scanWalkState) cachedStreamProbe(id store.MediaID) (ParseProbe, error) 
 	return ParseProbe{HasVideo: class == store.MediaClassVideo, HasAudio: class == store.MediaClassAudio}, nil
 }
 
-func (s *scanWalkState) directoryVersions(dir string) (map[string]directoryVersion, map[string][]store.MediaID, error) {
+// A preserved row can describe bytes replaced by a file outside the
+// library declaration. Check a prospective join even if its anchor sorts
+// later in the walk. Only actual joins and split repairs pay for the stat.
+func (s *scanWalkState) currentVersionCandidate(path string, id store.MediaID, fingerprint string) (bool, error) {
+	if len(s.mediaClasses) == 0 {
+		return true, nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false, s.ctx.Err()
+	}
+	stored, err := s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)
+	if err != nil {
+		return false, err
+	}
+	if stored.MediaID != id || stored.ContentFingerprint != fingerprint ||
+		!storedStatMatches(stored, info.Size(), info.ModTime().Truncate(time.Millisecond)) ||
+		!stored.Identity.Unchanged(fileIdentityOf(info)) {
+		return false, nil
+	}
+	class, err := s.st.MediaClass(s.ctx, id)
+	return slices.Contains(s.mediaClasses, class), err
+}
+
+func (s *scanWalkState) directoryVersions(dir string, repair bool) (map[string]directoryVersion, map[string][]store.MediaID, error) {
+	// A filename cannot reconstruct a tag-dependent grouping key. Only
+	// fresh parses from this walk may group such files.
+	if s.parserReadsTags {
+		return nil, nil, nil
+	}
 	files, err := s.st.MediaFilesInDirectory(s.ctx, s.req.LibraryID, dir)
 	if err != nil {
 		return nil, nil, err
@@ -178,6 +220,15 @@ func (s *scanWalkState) directoryVersions(dir string) (map[string]directoryVersi
 	for _, file := range files {
 		if file.PartOrdinal != 0 {
 			continue
+		}
+		if repair {
+			ok, err := s.currentVersionCandidate(file.Path, file.MediaID, file.ContentFingerprint)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !ok {
+				continue
+			}
 		}
 		probe, err := s.cachedStreamProbe(file.MediaID)
 		if err != nil {
@@ -215,7 +266,7 @@ func (s *scanWalkState) mergeSplitVersions(unverified unverifiedCopies) error {
 		return s.ctx.Err()
 	}
 	for _, dir := range pendingIDs(s.splitVersionDirs) {
-		_, split, err := s.directoryVersions(dir)
+		_, split, err := s.directoryVersions(dir, true)
 		if err != nil {
 			return err
 		}

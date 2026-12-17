@@ -12,6 +12,10 @@ func (podcastScanParser) ReadsEmbeddedTags() {}
 
 type podcastHydrationMapper struct{}
 
+// A new probe can carry corrected tags for an existing item. This mapper
+// owns no relations and needs no additional fingerprint field.
+func (podcastHydrationMapper) RefreshProbedFields() {}
+
 func (podcastHydrationMapper) MarkerField() string         { return feeds.HydratedField }
 func (podcastHydrationMapper) ExternalIDSchemes() []string { return nil }
 

@@ -394,9 +394,14 @@ func (a *hydrationAdapter) recordFingerprint(ctx context.Context, mediaID store.
 
 // decideWrite asks an opted-in mapper how to land this hydration, from the
 // hydration key recorded at the last hydration and the current one.
-// A mapper without a fingerprint field always gets the absent-only write.
+// Mappers without a fingerprint field default to absent-only writes.
+// A mapper that only supplies fields can opt into refreshing them on a
+// successful probe. The replace path respects locks and source precedence.
 func (a *hydrationAdapter) decideWrite(ctx context.Context, input scanpkg.MetadataHydrationInput, key string) (HydrationWrite, error) {
 	if a.rehydrator == nil {
+		if _, ok := a.mapper.(interface{ RefreshProbedFields() }); ok && input.MetadataProbed {
+			return HydrationWriteReplace, nil
+		}
 		return HydrationWriteFresh, nil
 	}
 	if declaredType, ok := a.declaredMediaFields[a.fingerprintField]; a.fingerprintField == "" || !ok || declaredType != string(store.EntityFieldText) {
