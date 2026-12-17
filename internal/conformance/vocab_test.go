@@ -155,6 +155,11 @@ var vocabAllowedLines = map[string][]vocabAllowed{
 	"cmd/beamfall/hooks_filmtv.go": {
 		{"season", `strconv.itoa(placed.season)`},
 	},
+	// Only the composition adapter translates the bundle's declared fields.
+	"cmd/beamfall/hooks_podcasts.go": {
+		{"show", `addtext("show", h.show)`},
+		{"season", `fields = append(fields, store.mediafield{name: "season", type: store.entityfieldnumber, number: float64(h.seasonnumber)})`},
+	},
 	"cmd/beamfall/hooks_shared.go": {
 		{"audiobook", `github.com/beamfall/plugin-audiobook`},
 		{"podcasts", `github.com/beamfall/plugin-podcasts`},
@@ -231,6 +236,11 @@ func TestVocabAllowedLinesStayNarrow(t *testing.T) {
 			if !strings.Contains(lower, item.fragment) {
 				t.Fatalf("%s allowlist fragment missing: %q", path, item.fragment)
 			}
+		}
+	}
+	for _, line := range []string{`addtext("show", "other")`, `field.name = "season"`} {
+		if _, banned := vocabLineViolation("cmd/beamfall/hooks_podcasts.go", line); !banned {
+			t.Fatalf("unrelated bundle vocabulary accepted: %s", line)
 		}
 	}
 	if vocabAllowedLine("internal/app/app.go", "podcast should fail here", "podcast") {
