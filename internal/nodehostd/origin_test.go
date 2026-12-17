@@ -29,7 +29,17 @@ func TestOriginRangeIntegrity(t *testing.T) {
 	if err = item.Commit(ctx, bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
-	var imported, revoked, corrupt, injected atomic.Bool
+	if !item.Valid() {
+		t.Fatal("invalid fixture")
+	}
+	for _, ext := range []string{"html", "xml", "svg", "js", "mp4.html", ""} {
+		bad := item
+		bad.Extension = ext
+		if bad.Valid() {
+			t.Fatalf("unexpected extension %q", ext)
+		}
+	}
+	var imported, revoked, corrupt, injected, denied atomic.Bool
 	hub := &nodehostd.Hub{
 		Authorize: func(leaf *x509.Certificate, build string) (string, error) {
 			if revoked.Load() || build != "approved" || !bytes.Equal(leaf.Raw, node.Certificate[0]) {
@@ -80,7 +90,7 @@ func TestOriginRangeIntegrity(t *testing.T) {
 		t.Fatal("missing publication")
 	}
 	open := func() (io.ReadSeekCloser, error) {
-		return hub.Open(ctx, id, item.Digest, item.Size, func() bool { return true })
+		return hub.Open(ctx, id, item.Digest, item.Size, func() bool { return !denied.Load() })
 	}
 	var files []io.ReadSeekCloser
 	for len(files) < 4 {
@@ -98,6 +108,11 @@ func TestOriginRangeIntegrity(t *testing.T) {
 	if _, err = io.ReadFull(files[0], b[:]); err != nil || !bytes.Equal(b[:], data[:32]) {
 		t.Fatal("initial read", err)
 	}
+	denied.Store(true)
+	if n, err := files[0].Read(b[:]); n != 0 || err == nil {
+		t.Fatal("cached bytes after grant loss")
+	}
+	denied.Store(false)
 	corrupt.Store(true)
 	if _, err = files[0].Seek(300000, io.SeekStart); err != nil {
 		t.Fatal(err)

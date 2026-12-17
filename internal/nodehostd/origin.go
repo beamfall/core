@@ -37,12 +37,21 @@ type Item struct {
 	Duration, Width, Height                           int
 }
 
+// MediaExtension accepts only the formats supported by the read-only node.
+func MediaExtension(ext string) bool {
+	switch ext {
+	case "mp3", "flac", "m4a", "m4b", "aac", "wav", "opus", "ogg", "mp4", "mov", "m4v", "mkv", "webm", "avi":
+		return true
+	}
+	return false
+}
+
 func (m Item) Valid() bool {
 	return fingerprint.MatchString(m.Digest) &&
 		m.Size > 0 && m.Size <= 1<<44 && m.Duration > 0 && m.Duration <= 31*86400 &&
 		m.Width >= 0 && m.Width <= 32768 && m.Height >= 0 && m.Height <= 32768 &&
 		(m.Class == "audio" || m.Class == "video") && format.MatchString(m.Container) &&
-		format.MatchString(m.Codec) && format.MatchString(m.Extension) &&
+		format.MatchString(m.Codec) && MediaExtension(m.Extension) &&
 		len(m.Title) <= 512 && strings.TrimSpace(m.Title) != "" && strings.IndexFunc(m.Title, unicode.IsControl) < 0
 }
 

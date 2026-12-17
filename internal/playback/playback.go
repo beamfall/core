@@ -1748,6 +1748,11 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// offered anywhere. An honest verdict beats a stream that the server
 	// would refuse to start (ADR-0010: never promise what cannot be served).
 	transcodeRefusal := s.transcodeRefusal(ctx, scope, media.ID, profile, policy, priority)
+	// Only the direct route has a verified reader for satellite bytes.
+	origin := strings.HasPrefix(file.Path, "origin://")
+	if origin {
+		transcodeRefusal = "media-unavailable"
+	}
 
 	sourceVideo := VideoSignalFromStreams(streams)
 	hlsMedia := media
@@ -1885,7 +1890,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		}, nil
 	}
 
-	if grant.BurnSubtitleIndex == 0 && !audio.overridesDefault() {
+	if !origin && grant.BurnSubtitleIndex == 0 && !audio.overridesDefault() {
 		if cached, ok, err := s.cachedRenditionChoice(ctx, scope, grant, suffix, hlsMedia, file.ContentFingerprint, profile, sourceVideo, sourceHasAudio, hlsAudio, expiresAt, ov); err != nil {
 			return decision{}, err
 		} else if s.cacheStats.RecordLookup(ok); ok {

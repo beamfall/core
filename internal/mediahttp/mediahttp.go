@@ -1349,7 +1349,7 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 	if ended() {
 		return
 	}
-	if err != nil {
+	if err != nil || strings.HasPrefix(file.Path, "origin://") {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
@@ -2291,7 +2291,8 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", ct)
 	}
 	if strings.HasPrefix(file.Path, "origin://") {
-		if leased || partRequest || library.Encrypted || media.Class == store.MediaClassImage || h.OpenOrigin == nil {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if leased || partRequest || library.Encrypted || media.Class == store.MediaClassImage || h.OpenOrigin == nil || directMediaContentType("", file.Path) == "" {
 			http.Error(w, "media unavailable", http.StatusNotFound)
 			return
 		}
@@ -2304,8 +2305,13 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 			defer release()
 		}
 		body, err := h.OpenOrigin(r.Context(), media.LibraryID, file, func() bool {
-			_, _, err := h.verifyMediaGrant(r.Context(), token, streamtoken.TargetMediaDirect)
-			return err == nil && (h.sealed == nil || !h.sealed(media.LibraryID))
+			_, fresh, err := h.verifyMediaGrant(r.Context(), token, streamtoken.TargetMediaDirect)
+			if err != nil || (h.sealed != nil && h.sealed(media.LibraryID)) {
+				return false
+			}
+			// An open range can outlive a Profile's Library grant.
+			current, err := h.store.Media(r.Context(), mediaID, fresh.PlaybackFilter())
+			return err == nil && current.LibraryID == media.LibraryID
 		})
 		if err != nil {
 			http.Error(w, "origin unavailable", http.StatusServiceUnavailable)

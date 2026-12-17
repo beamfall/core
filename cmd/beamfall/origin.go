@@ -142,9 +142,7 @@ func indexOrigin(ctx context.Context, root *os.Root) (map[string]localEntry, []n
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(name))
-		switch ext {
-		case ".mp3", ".flac", ".m4a", ".m4b", ".aac", ".wav", ".opus", ".ogg", ".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi":
-		default:
+		if !nodehostd.MediaExtension(strings.TrimPrefix(ext, ".")) {
 			return nil
 		}
 		info, err := d.Info()

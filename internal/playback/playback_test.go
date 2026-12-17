@@ -1709,3 +1709,28 @@ func TestDecisionDecodeRejectsUnrecognizedValues(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginDirectOnly(t *testing.T) {
+	s, scope := newTestServiceWithMediaFile(t, "session-default")
+	media, _, err := s.store.ImportMediaFile(t.Context(), store.ImportMediaFile{
+		LibraryID: "library-local", Path: "origin://" + strings.Repeat("a", 64) + ".mp4", Title: "Fixture", ContentFingerprint: "test-origin-video", Class: store.MediaClassVideo, Container: "mp4", Codec: "h264", DurationSecondsHint: 120, VideoWidthHint: 1280, VideoHeightHint: 720, SizeBytes: 100000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		container, codec, want string
+		count                  int
+	}{{"mp4", "h264", "direct-play", 1}, {"mkv", "av1", "unavailable", 0}} {
+		info, err := s.Info(t.Context(), scope, InfoRequest{MediaID: string(media.ID), CapabilityProfile: CapabilityProfile{Containers: []string{tc.container}, DirectCodecs: []string{tc.codec}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.want == "unavailable" && info.Reason != "media-unavailable" {
+			t.Errorf("unexpected recovery reason: %q", info.Reason)
+		}
+		if string(info.Decision) != tc.want || len(info.Streams) != tc.count || (tc.count == 1 && info.Streams[0].Kind != "direct-play") {
+			t.Errorf("%s: decision %s, %d streams, want %s and %d", tc.container, info.Decision, len(info.Streams), tc.want, tc.count)
+		}
+	}
+}

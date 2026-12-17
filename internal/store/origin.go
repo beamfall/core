@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/beamfall/core/internal/serverrole"
 	"time"
+
+	"github.com/beamfall/core/internal/serverrole"
 )
 
 // OriginBinding is the permanent owner of a rootless library. A disconnected
@@ -73,7 +74,7 @@ func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node string, it
 		return err
 	}
 	now := time.Now().UTC()
-	if _, err = tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms=? WHERE media_id IN (SELECT id FROM media WHERE library_id=?) AND missing_at_ms IS NULL`, timeToMillis(now), id); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms=? WHERE path GLOB 'origin://*' AND media_id IN (SELECT id FROM media WHERE library_id=?) AND missing_at_ms IS NULL`, timeToMillis(now), id); err != nil {
 		return err
 	}
 	for _, item := range items {
