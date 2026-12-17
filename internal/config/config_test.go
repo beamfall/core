@@ -1129,3 +1129,41 @@ func TestParseStallDiagnosis(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadHLSOnDemand(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, env, flag string
+		want            bool
+		invalid         string
+	}{
+		{name: "default"},
+		{name: "environment", env: "true", want: true},
+		{name: "flag", flag: "--hls-on-demand", want: true},
+		{name: "override", env: "true", flag: "--hls-on-demand=false"},
+		{name: "invalid environment", env: "maybe", invalid: "BEAMFALL_HLS_ON_DEMAND"},
+		{name: "invalid flag", flag: "--hls-on-demand=maybe", invalid: "hls-on-demand"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"--data-dir", t.TempDir()}
+			if tc.flag != "" {
+				args = append(args, tc.flag)
+			}
+			cfg, err := Load(args, func(key string) (string, bool) {
+				if key == "BEAMFALL_HLS_ON_DEMAND" && tc.env != "" {
+					return tc.env, true
+				}
+				return "", false
+			})
+			if tc.invalid != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.invalid) {
+					t.Fatalf("expected HLS on-demand error, got %v", err)
+				}
+				return
+			}
+			if err != nil || cfg.HLSOnDemand != tc.want {
+				t.Fatalf("HLSOnDemand = %t, want %t, err = %v", cfg.HLSOnDemand, tc.want, err)
+			}
+		})
+	}
+}
