@@ -3,10 +3,13 @@ package scan
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -133,5 +136,65 @@ func TestTagBackfillDefersUnverifiedBytes(t *testing.T) {
 	_, err = scanFromCheckpoint(ctx, st, prober, nil, parsers, nil, resolver, nil, map[string]MetadataHydrator{imageRuleFixturePlugin: h}, fixedGovernor(1), nil, req, jobCheckpoint{}, time.Now(), nil)
 	if err != nil || !injected || probes != 1 || len(h.calls) != 0 {
 		t.Fatalf("injected %v probes %d hydration %d err %v", injected, probes, len(h.calls), err)
+	}
+}
+
+func (tagBackfillParser) TagHydrationMarker() string { return "complete" }
+
+func TestPromotedTagCopyIsHydrated(t *testing.T) {
+	// feature:scan-pipeline
+	for _, mode := range []string{"encrypted", "ignored"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			lib, resolver := imageRuleLibrary(t, st, []store.MediaClass{store.MediaClassAudio})
+			if mode == "encrypted" {
+				if err := st.SetLibraryBacking(ctx, lib, false, true); err != nil {
+					t.Fatal(err)
+				}
+				cipher := scanCatalogCipher{libencrypt.NewManagerWithParams(scanSecrets{}, libencrypt.TestArgon2Params)}
+				if _, err := cipher.Provision(string(lib), libencrypt.UnsealModeAuto, ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.UnsealEncryptedLibraryDB(ctx, lib, cipher); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := t.TempDir()
+			primary := writeScanFile(t, root, "first.mp3", []byte("same audio"))
+			copyPath := writeScanFile(t, root, "other.mp3", []byte("same audio"))
+			h := &markingMetadataHydrator{st: st, capability: MetadataHydrationCapability{MediaClasses: []store.MediaClass{store.MediaClassAudio}, MarkerField: "complete"}}
+			run := func() {
+				t.Helper()
+				_, err := scanFromCheckpoint(ctx, st, fakeProber{probe: ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 30}}, nil, map[string]FilenameParser{imageRuleFixturePlugin: tagBackfillParser{}}, nil, resolver, nil, map[string]MetadataHydrator{imageRuleFixturePlugin: h}, fixedGovernor(1), nil, Request{LibraryID: lib, Root: root}, jobCheckpoint{}, time.Now(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			run()
+			before, err := st.MediaFileFingerprintInLibrary(ctx, lib, copyPath)
+			if err != nil || !before.FromCopy || len(h.calls) != 1 {
+				t.Fatalf("copy setup: %+v calls %v %v", before, h.calls, err)
+			}
+			if mode == "ignored" {
+				writeScanFile(t, root, ".beamfallignore", []byte("first.mp3\n"))
+			} else if err := os.Rename(primary, filepath.Join(root, ".hidden")); err != nil {
+				t.Fatal(err)
+			}
+			run()
+			after, err := st.MediaFileFingerprintInLibrary(ctx, lib, copyPath)
+			if err != nil || !after.OK || after.FromCopy || before.MediaID != after.MediaID {
+				t.Fatalf("promotion: %+v %v", after, err)
+			}
+			run()
+			run()
+			if len(h.calls) != 2 || h.calls[1] != before.MediaID {
+				t.Fatalf("hydrations after promotion: %v", h.calls)
+			}
+		})
 	}
 }

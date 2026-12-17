@@ -116,11 +116,20 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 	// write), so compare at the same granularity — a file mtime carries
 	// sub-millisecond precision that would otherwise never match.
 	modTimeMS := t.info.modTime.UTC().Truncate(time.Millisecond)
-	statMatches := storedStatMatches(stored, t.info.size, modTimeMS)
+	libStored := stored
+	if !stored.OK {
+		var err error
+		libStored, err = st.MediaFileFingerprintInLibrary(ctx, libraryID, t.path)
+		if err != nil {
+			t.err = err
+			return
+		}
+	}
+	statMatches := storedStatMatches(libStored, t.info.size, modTimeMS)
 	// The copy's own stat can be unchanged while the primary disappears.
 	// Verify and probe the new primary before committing its path-derived tags.
-	if statMatches && stored.FromCopy && refreshTags {
-		primary, err := st.LiveFingerprintPath(ctx, libraryID, stored.ContentFingerprint)
+	if statMatches && libStored.FromCopy && refreshTags {
+		primary, err := st.LiveFingerprintPath(ctx, libraryID, libStored.ContentFingerprint)
 		if err != nil {
 			t.err = err
 			return
@@ -136,18 +145,9 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 	// and ctime still match: a replacement written with the same size and
 	// mtime has another inode or ctime (CORE-0701). Without a recorded or
 	// observable identity the triple decides as before.
-	t.fastPath = statMatches && stored.Identity.Unchanged(t.info.identity)
+	t.fastPath = stored.OK && statMatches && stored.Identity.Unchanged(t.info.identity)
 	if t.fastPath {
 		return
-	}
-	libStored := stored
-	if !stored.OK {
-		var err error
-		libStored, err = st.MediaFileFingerprintInLibrary(ctx, libraryID, t.path)
-		if err != nil {
-			t.err = err
-			return
-		}
 	}
 	moved, err := t.movedFile(ctx, libraryID, st, libStored, modTimeMS)
 	if err != nil {
@@ -167,7 +167,7 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 		// stays and the scan records the new identity.
 		t.fastPath = true
 		return
-	case !t.stored.OK && fingerprint == libStored.ContentFingerprint && storedStatMatches(libStored, t.info.size, modTimeMS):
+	case !t.stored.OK && fingerprint == libStored.ContentFingerprint && statMatches:
 		// Encrypted media_file rows are intentionally omitted from the global
 		// plain path lookup so rename-over detection still re-verifies bytes;
 		// once the file's fingerprint is confirmed unchanged, promote it to the

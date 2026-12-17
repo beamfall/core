@@ -4402,7 +4402,7 @@ func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID Library
 	args = append(args, libraryID)
 	//nolint:gosec // G202: pathClause is one of two fixed clauses in this file; values stay bound.
 	rows, err := tx.QueryContext(ctx, `
-		SELECT f.content_fingerprint, c.path, c.size_bytes, c.mtime_ms, c.last_seen_at_ms
+		SELECT f.content_fingerprint, c.path, c.size_bytes, c.last_seen_at_ms
 		FROM media_file f
 		JOIN media_file_copy c ON c.path = (
 		  SELECT cc.path FROM media_file_copy cc
@@ -4416,13 +4416,13 @@ func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID Library
 		return err
 	}
 	type promotion struct {
-		fingerprint, path       string
-		size, mtime, lastSeenMS int64
+		fingerprint, path string
+		size, lastSeenMS  int64
 	}
 	var promotions []promotion
 	for rows.Next() {
 		var p promotion
-		if err := rows.Scan(&p.fingerprint, &p.path, &p.size, &p.mtime, &p.lastSeenMS); err != nil {
+		if err := rows.Scan(&p.fingerprint, &p.path, &p.size, &p.lastSeenMS); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -4453,14 +4453,14 @@ func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID Library
 		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy WHERE path = ?`, p.path); err != nil {
 			return err
 		}
-		// The copy has its own inode, so the recorded identity is cleared and
-		// the next scan matches on size and mtime.
+		// Promotion changes the canonical path after the walk. Invalidate
+		// both identity and stat cache so the next scan refreshes path hints.
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE media_file
-			SET path = ?, size_bytes = ?, mtime_ms = ?, last_seen_at_ms = ?,
+			SET path = ?, size_bytes = ?, mtime_ms = 0, last_seen_at_ms = ?,
 			  stat_device = 0, stat_inode = 0, stat_ctime_ns = 0
 			WHERE content_fingerprint = ?
-		`, p.path, p.size, p.mtime, p.lastSeenMS, p.fingerprint); err != nil {
+		`, p.path, p.size, p.lastSeenMS, p.fingerprint); err != nil {
 			return err
 		}
 	}
