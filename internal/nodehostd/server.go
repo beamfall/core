@@ -36,6 +36,7 @@ type SessionAdmitter interface {
 // a presented node leaf whose SPKI does not match the enrollment-time pin is
 // refused by nodehost.OpenSession.
 type Server struct {
+	Origins  *Hub
 	admitter SessionAdmitter
 	policy   nodehost.CompatibilityPolicy
 	tlsConf  *tls.Config
@@ -162,6 +163,10 @@ func (s *Server) handleConn(raw net.Conn) {
 	var req openSessionRequest
 	if err := readFrame(conn, &req); err != nil {
 		s.logger.Debug("nodehostd read open-session failed", "error", err)
+		return
+	}
+	if req.Type == "node-enroll" && s.Origins != nil && req.Version == protoVersion && req.Revision == int(contractRevision) {
+		s.Origins.serve(conn, leaf, req.NodeID)
 		return
 	}
 	s.respondOpenSession(conn, req, leaf)

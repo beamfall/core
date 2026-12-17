@@ -2,6 +2,7 @@ package ffmpeg
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -325,6 +326,26 @@ func TestProbeGaplessRealEncodes(t *testing.T) {
 			if want := int64(seconds * tc.rate); audio.DecodedSamples != want {
 				t.Fatalf("DecodedSamples = %d, want %d", audio.DecodedSamples, want)
 			}
+			f, err := os.OpenInRoot(filepath.Dir(src), tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			origin, err := New().ProbeOrigin(t.Context(), f, tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pos, e := f.Seek(0, 1); e != nil || pos != 0 {
+				t.Fatal("descriptor was not rewound", pos, e)
+			}
+			if len(origin.Streams) != 1 {
+				t.Fatal("unexpected stream count", len(origin.Streams))
+			}
+			got := origin.Streams[0]
+			if got.EncoderDelaySamples != audio.EncoderDelaySamples || got.EncoderPaddingSamples != audio.EncoderPaddingSamples || got.DecodedSamples != audio.DecodedSamples {
+				t.Fatalf("satellite trim mismatch %d %d %d", got.EncoderDelaySamples, got.EncoderPaddingSamples, got.DecodedSamples)
+			}
+
 		})
 	}
 }

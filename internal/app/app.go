@@ -97,8 +97,9 @@ type integrationActionRunnerHolder struct {
 }
 
 type App struct {
-	cfg   config.Config
-	store *store.Store
+	origins *nodehostd.Hub
+	cfg     config.Config
+	store   *store.Store
 	// degraded is set when the store booted with a corrupt database latched
 	// (CORE-0483); the app then serves only this handler. See degraded.go.
 	degraded   http.Handler
@@ -591,6 +592,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		selected := ffmpeg.SelectHWAccel(probe, configured)
 		startupHW = probe.HardwareEncode(selected)
 		ffmpegRunner.SetHardwareEncode(startupHW)
+		if hooks.HostEncoder != nil {
+			hooks.HostEncoder(startupHW)
+		}
 		cfg.HardwareAcceleration = hardwareAccelReport(probe)
 		cfg.HardwareAcceleration.RenderNodes = renderNodeReports(renderNodes)
 		cfg.HardwareAcceleration.RenderNode = renderNode.Path
@@ -834,6 +838,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 				logger.Warn("library health cache refresh failed", "error", cacheErr)
 			}
 			runPostScanHooks(ctx, st, executablePlugins, hooks.PostScanHooks, job, logger)
+		}
+		if hooks.HostScanResult != nil && ctx.Err() == nil && !errors.Is(err, jobs.ErrYielded) && !errors.Is(err, context.Canceled) {
+			hooks.HostScanResult(err == nil)
 		}
 		return result, err
 	})
@@ -1100,6 +1107,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	origins := &nodehostd.Hub{}
+	mediaHTTP.OpenOrigin = func(ctx context.Context, library store.LibraryID, file store.MediaFile, valid func() bool) (io.ReadSeekCloser, error) {
+		id, _, err := st.OriginBinding(ctx, library)
+		if err != nil || id == "" {
+			return nil, nodehostd.ErrOffline
+		}
+		return origins.Open(ctx, id, originDigest(file.Path), file.SizeBytes, valid)
+	}
 	mediaHTTP.SetPrewarmEnvMode(cfg.PrewarmMode)
 	mediaHTTP.SetPlayback(playbackInfo)
 	managedSubtitles.handler.Store(mediaHTTP)
@@ -2163,6 +2178,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		jobClaimSafetyInterval: jobClaimSafetyInterval,
 		directHTTPS:            directHTTPS,
 		selfSigned:             selfSigned,
+		origins:                origins,
 		relay:                  relayClient,
 		portMapping:            portMap,
 		addrReady:              make(chan struct{}),
@@ -2956,6 +2972,8 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 			mtls.ClientAuth = tls.RequireAnyClientCert
 			nodeSvc := nodehost.NewServiceWithRegistry(time.Now, a.selfSigned, nodehost.NewStoreRegistry(a.store))
 			nsrv := nodehostd.NewServer(nodeSvc, nodehostd.ProductionPolicy(), mtls, a.logger)
+			a.configureOrigins(nodeSvc)
+			nsrv.Origins = a.origins
 			a.logger.Info("node-host session listener starting", "addr", nodeLn.Addr().String())
 			jobsDone.Add(1)
 			go func() {

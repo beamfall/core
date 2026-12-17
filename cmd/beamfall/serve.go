@@ -36,6 +36,10 @@ func serve(ctx context.Context, args []string) error {
 	// empty so a test binary never re-execs itself. The hardware probes take the
 	// same shim, so they certify the confinement a transcode will run under.
 	cfg.FFmpegHardeningShimPath = ffmpeg.DefaultShimPath()
+	if cfg.Role.Attached() {
+		ffmpeg.SetProbeHardeningShim(cfg.FFmpegHardeningShimPath)
+		return runOrigin(ctx, cfg.DataDir)
+	}
 	warnIfFFmpegLandlockUnavailable(slog.Default())
 	ffmpeg.SetProbeHardeningShim(cfg.FFmpegHardeningShimPath)
 	cfg.IntegrationWorkerHardeningShimPath = integrationhost.DefaultShimPath()
@@ -70,6 +74,27 @@ func startServer(ctx context.Context, cfg config.Config) (*app.App, func(), erro
 	if cfg.CoreOnly {
 		bundles = nil
 		hooks = app.Hooks{}
+	}
+	if send := nativeEventSink(ctx, cfg.Addr); send != nil {
+		hooks.HostScanResult = func(success bool) {
+			if success {
+				send('S')
+			} else {
+				send('F')
+			}
+		}
+		hooks.HostEncoder = func(encoder ffmpeg.HardwareEncode) {
+			switch {
+			case encoder.Accel == ffmpeg.HWAccelVideoToolbox && encoder.HEVC:
+				send('H')
+			case encoder.Accel == ffmpeg.HWAccelVideoToolbox:
+				send('V')
+			case encoder.Accel == "":
+				send('W')
+			default:
+				send('A')
+			}
+		}
 	}
 	beamfall, err := app.New(ctx, cfg, slog.Default(), bundles, hooks)
 	if err != nil {

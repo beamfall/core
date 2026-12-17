@@ -560,3 +560,36 @@ func TestEvaluateCompatibilityEmptySupportedFailsClosed(t *testing.T) {
 		t.Fatalf("empty supported revisions yielded servable decision %q; must fail closed", got)
 	}
 }
+
+func TestOriginApprovedBuild(t *testing.T) {
+	s := NewService(fixedClock(time.Unix(100, 0)), staticPin{pin: "sha256-MAIN"})
+	leaf := makeLeaf(t)
+	policy := supportedPolicy()
+	old := enrollOne(t, s, leaf, compatibleContract(t, leaf), policy).Node
+	req := SessionRequest{NodeID: old.ID, PresentedLeaf: leaf, Revision: 1}
+	change := func(operator bool, main, build string) error {
+		return s.ApproveBuild(operator, req, main, build, policy)
+	}
+	policy.RevokedBuilds["blocked"] = true
+	if change(false, old.MainSPKIPin, "new") == nil || change(true, "other", "new") == nil || change(true, old.MainSPKIPin, "blocked") == nil {
+		t.Fatal("unapproved change")
+	}
+	req.PresentedLeaf = makeLeaf(t)
+	if change(true, old.MainSPKIPin, "new") == nil {
+		t.Fatal("changed key")
+	}
+	req.PresentedLeaf = leaf
+	if err := change(true, old.MainSPKIPin, "new"); err != nil {
+		t.Fatal(err)
+	}
+	node, ok, err := s.reg.Node(old.ID)
+	if err != nil || !ok || node.BuildID != "new" || node.Contract.BuildID != "new" || node.NodeCertSPKI != old.NodeCertSPKI {
+		t.Fatalf("identity changed: %v", err)
+	}
+	if err = s.Revoke(true, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if change(true, old.MainSPKIPin, "later") == nil {
+		t.Fatal("revoked node restored")
+	}
+}

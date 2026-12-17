@@ -760,6 +760,7 @@ export function SetupWizard() {
               <div className="flex items-stretch gap-2">
                 <FieldInput
                   id={rootID}
+                  data-beamfall-library-root="true"
                   value={rootPath}
                   onChange={(e) => setRootPath(e.target.value)}
                   className="min-w-0 flex-1 font-mono"

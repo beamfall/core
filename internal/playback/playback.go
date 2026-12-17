@@ -889,7 +889,7 @@ type decision struct {
 	// ADR-0005 §4), each with a Stream-Token'd WebVTT URL. Empty for unavailable
 	// items or files with no sidecars.
 	captionTracks []CaptionTrack
-	// unrenderableCaptions counts the caption sidecars withheld from
+	// unrenderableCaptions counts caption tracks withheld from
 	// captionTracks because this client declares no renderer for their format.
 	// It is the difference between "this item has no subtitles"
 	// and "this item's subtitles are ones you cannot draw", which is what the
@@ -1706,7 +1706,14 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// discovered next to the chosen Version's primary file at scan, advertised as
 	// token-bearing WebVTT URLs so the client lists them in the track menu
 	// alongside the muxed subtitle tracks it reads from the stream.
-	captionTracks, err := s.muxedCaptionTracksInfo(ctx, grant, file.ContentFingerprint, streams, suffix, ov, profile)
+	origin := strings.HasPrefix(file.Path, "origin://")
+	if origin && selectedSubtitleIndex != nil {
+		track, found := selectedSubtitleStream(streams, selectedSubtitleIndex)
+		if !found || !originCaptionSupported(track, ov, profile) {
+			return decision{media: media, verdict: DecisionUnavailable, reason: "media-unavailable", streams: []StreamChoice{}, timeline: timeline}, nil
+		}
+	}
+	captionTracks, err := s.muxedCaptionTracksInfo(ctx, grant, file.ContentFingerprint, streams, suffix, ov, profile, origin)
 	if err != nil {
 		return decision{}, err
 	}
@@ -1719,6 +1726,13 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// One deferred stamp covers every decision return below, exactly like
 	// audioLanguage: a withheld-caption count that some paths dropped would make
 	// the "never silent" notice depend on which verdict the item happened to get.
+	if origin {
+		for _, track := range streams {
+			if track.Type == "subtitle" && !originCaptionSupported(track, ov, profile) {
+				unrenderableCaptions++
+			}
+		}
+	}
 	defer func() { dec.unrenderableCaptions = unrenderableCaptions }()
 	// The audio language the viewer will hear is the mandatory audioTrackLang
 	// input to subtitle pre-selection. decide has named returns, so
@@ -1748,6 +1762,10 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// offered anywhere. An honest verdict beats a stream that the server
 	// would refuse to start (ADR-0010: never promise what cannot be served).
 	transcodeRefusal := s.transcodeRefusal(ctx, scope, media.ID, profile, policy, priority)
+	// Only the direct route has a verified reader for satellite bytes.
+	if origin {
+		transcodeRefusal = "media-unavailable"
+	}
 
 	sourceVideo := VideoSignalFromStreams(streams)
 	hlsMedia := media
@@ -1885,7 +1903,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		}, nil
 	}
 
-	if grant.BurnSubtitleIndex == 0 && !audio.overridesDefault() {
+	if !origin && grant.BurnSubtitleIndex == 0 && !audio.overridesDefault() {
 		if cached, ok, err := s.cachedRenditionChoice(ctx, scope, grant, suffix, hlsMedia, file.ContentFingerprint, profile, sourceVideo, sourceHasAudio, hlsAudio, expiresAt, ov); err != nil {
 			return decision{}, err
 		} else if s.cacheStats.RecordLookup(ok); ok {
@@ -3070,8 +3088,12 @@ func isMuxedTextSubtitleCodec(codec string) bool {
 	return false
 }
 
+func originCaptionSupported(track store.MediaFileStream, ov quirkOverlay, profile CapabilityProfile) bool {
+	return declaresSubtitleFormat(ov.subtitleFormats(profile.SubtitleFormats), track.Codec) && ov.subtitleDelivery(track.Codec, profile) != ffmpeg.SubtitleBurnIn
+}
+
 // muxedCaptionTracksInfo lists the subtitle streams muxed into the chosen file.
-// Every text track additionally carries a Stream-Token'd WebVTT URL under the
+// Each eligible local text track additionally carries a Stream-Token'd WebVTT URL under the
 // media-subtitle target (one token per track, sharing the playback grant's
 // scope and expiry), mirroring the sidecar advertisement: a client on a
 // transcoded rung cannot read the muxed track from the HLS output, so the URL
@@ -3086,10 +3108,10 @@ func isMuxedTextSubtitleCodec(codec string) bool {
 // that declares `webvtt` keeps the URL: it names itself a sidecar consumer
 // (a Cast receiver), whose sender cannot request burn-in, and the flattened
 // text is better than no subtitles.
-func (s *Service) muxedCaptionTracksInfo(ctx context.Context, grant streamtoken.Grant, fileFingerprint string, streams []store.MediaFileStream, suffix string, ov quirkOverlay, profile CapabilityProfile) ([]CaptionTrack, error) {
+func (s *Service) muxedCaptionTracksInfo(ctx context.Context, grant streamtoken.Grant, fileFingerprint string, streams []store.MediaFileStream, suffix string, ov quirkOverlay, profile CapabilityProfile, origin bool) ([]CaptionTrack, error) {
 	var tracks []CaptionTrack
 	for _, stream := range streams {
-		if stream.Type != "subtitle" {
+		if stream.Type != "subtitle" || (origin && !originCaptionSupported(stream, ov, profile)) {
 			continue
 		}
 		index := stream.Index
@@ -3103,6 +3125,11 @@ func (s *Service) muxedCaptionTracksInfo(ctx context.Context, grant streamtoken.
 			VisualImpaired: stream.VisualImpaired,
 			Commentary:     stream.Commentary,
 		})
+	}
+	// A satellite can deliver embedded tracks in the direct file, but
+	// the main cannot open an origin URI for WebVTT extraction.
+	if origin {
+		return tracks, nil
 	}
 	for i := range tracks {
 		if !isMuxedTextSubtitleCodec(tracks[i].Format) {
