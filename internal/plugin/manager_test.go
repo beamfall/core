@@ -670,6 +670,10 @@ func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
 				clone := req.Clone(req.Context())
 				clone.URL.Scheme = "http"
 				clone.URL.Host = strings.TrimPrefix(officialSrv.URL, "http://")
+				// The test pluginserver exposes only the generic schema 2 path.
+				if req.URL.String() == CatalogURL {
+					clone.URL.Path = "/catalog-index.v2.json"
+				}
 				return http.DefaultTransport.RoundTrip(clone)
 			}
 			return http.DefaultTransport.RoundTrip(req)

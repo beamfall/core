@@ -16,8 +16,8 @@ github.com/beamfall/plugin-photos v0.1.20 h1:HrKfAPw9eubYsJV0tzhknTuxoqeh/Z1iyji
 github.com/beamfall/plugin-photos v0.1.20/go.mod h1:95g2Dgpr3ohjPFEYnVX4eycsXdrjaaSuSzaXuG3rIPs=
 github.com/beamfall/plugin-podcasts v0.1.24 h1:8qW903/UX1jJjWAVMK6+Q/Fyk/eqklNWLpxFcYQXPS8=
 github.com/beamfall/plugin-podcasts v0.1.24/go.mod h1:wBdOXPA+zGWBBEemGN6Bi0EO9IoRljIiBqN2A30HFWs=
-github.com/beamfall/plugin-sdk v0.7.8 h1:zgSvX4mXudyORkHSpDvoj0RMw/KErsBWbYCcOYCpX1o=
-github.com/beamfall/plugin-sdk v0.7.8/go.mod h1:wRCC1eqKxv0TMXdH3PP7LkBmQWjt1PS7PBjqBOm+rlA=
+github.com/beamfall/plugin-sdk v0.7.11 h1:JCd5a7EUZJkyqg6gtMQgYL5RZSSjASm8ogYA9IHlXJQ=
+github.com/beamfall/plugin-sdk v0.7.11/go.mod h1:wRCC1eqKxv0TMXdH3PP7LkBmQWjt1PS7PBjqBOm+rlA=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
 github.com/brutella/dnssd v1.2.14 h1:qLpTnRTm5peo2jA30hqMIbCuWn8x3sFg3e9o9ODOobw=
