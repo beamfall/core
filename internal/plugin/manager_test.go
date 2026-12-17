@@ -1224,3 +1224,27 @@ func TestStoreRefreshDeadlineAndRetry(t *testing.T) {
 		fresh()
 	})
 }
+
+// Simulate a shared deadline whose timer callback has not yet run.
+type elapsedCatalogDeadline struct {
+	context.Context
+	at time.Time
+}
+
+func (c elapsedCatalogDeadline) Deadline() (time.Time, bool) { return c.at, true }
+
+func TestStoreRefreshElapsedDeadlineBeforeCancellation(t *testing.T) {
+	ctx := elapsedCatalogDeadline{Context: t.Context(), at: time.Now().Add(-time.Millisecond)}
+	if ctx.Err() != nil || time.Until(ctx.at) >= 0 {
+		t.Fatal("expected elapsed deadline with pending cancellation")
+	}
+	calls := 0
+	consumer := &CatalogConsumer{client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.New("unexpected request")
+	})}}
+	_, err := consumer.fetch(ctx)
+	if calls != 0 || !errors.Is(err, ErrCatalogUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("requests after deadline = %d, err = %v", calls, err)
+	}
+}

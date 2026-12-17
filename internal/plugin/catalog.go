@@ -173,6 +173,11 @@ func (c *CatalogConsumer) fetch(ctx context.Context) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCatalogUnavailable, err)
 	}
+	// The shared and per-registry timers can expire together. The
+	// deadline is binding even before the cancellation callback runs.
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 0 {
+		return nil, fmt.Errorf("%w: %w", ErrCatalogUnavailable, context.DeadlineExceeded)
+	}
 	parsedURL, err := url.Parse(c.URL())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
