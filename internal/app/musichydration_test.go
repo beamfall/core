@@ -2132,3 +2132,30 @@ func TestHydrationMapperNamingItsMediaFieldsBoundsCapability(t *testing.T) {
 		t.Fatalf("validatePlan named fields: %v", err)
 	}
 }
+
+type probeRefreshMapper struct{ testHydrationMapper }
+
+func (probeRefreshMapper) RefreshProbedFields() {}
+func (probeRefreshMapper) MapHydration(map[string]string, string) HydrationPlan {
+	return HydrationPlan{MarkComplete: true}
+}
+
+func TestHydrationRetriesProbeRefreshAfterLockError(t *testing.T) {
+	st := newFakeHydrationStore()
+	a := newTestAdapterWithMapper(st, probeRefreshMapper{})
+	input := scanpkg.MetadataHydrationInput{MediaID: testMedia, LibraryID: testLib, Class: store.MediaClassAudio, MetadataProbed: true}
+	st.lockErr = errors.New("locks unavailable")
+	if err := a.HydrateMetadata(t.Context(), input); !errors.Is(err, st.lockErr) {
+		t.Errorf("lock failure = %v", err)
+	}
+	if _, ok := st.field(testMedia, testHydrationMarkerField); ok {
+		t.Fatal("failed refresh marked complete")
+	}
+	st.lockErr = nil
+	if err := a.HydrateMetadata(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.field(testMedia, testHydrationMarkerField); !ok {
+		t.Fatal("retry did not mark complete")
+	}
+}

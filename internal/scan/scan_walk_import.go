@@ -38,7 +38,11 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	// fast-path item also needs the worker's verified probe: retrying here
 	// could read replacement bytes after an unstable sample.
 	_, stale := s.backfillStale[task.stored.MediaID]
-	needsTags := !task.fastPath && s.tagHydrationMarker != "" && (s.prober != nil || task.stored.OK)
+	if s.tagHydrationMarker != "" && !task.probe.hasAudio && !task.probe.hasVideo {
+		// Duration alone cannot authorize replacing or retracting tags.
+		task.probe = probeOutcome{}
+	}
+	needsTags := !task.fastPath && s.tagHydrationMarker != "" && (task.stored.OK || task.relinkFrom != "")
 	needsBackfill := task.fastPath && stale && s.parserReadsTags
 	if !task.probe.succeeded && !imageClassForPath(path) && (needsTags || needsBackfill) {
 		slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", path)
@@ -406,6 +410,11 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	hasAudio := task.probe.hasAudio
 	probeSucceeded := task.probe.succeeded
 	imported.KeepProbeFacts = !probeSucceeded && !isImage
+	if !probeSucceeded && !isImage && s.tagHydrationMarker != "" && len(s.mediaClasses) == 1 {
+		// A new file can use its sole declared class and filename until
+		// a verified probe fills the missing marker on a later scan.
+		imported.Class, imported.Codec = s.mediaClasses[0], "unknown"
+	}
 	var probeTags map[string]string
 	var probeChapters []ffmpeg.ProbeChapter
 	if probeSucceeded {

@@ -40,10 +40,16 @@ func TestPodcastTagsSurviveServerRestart(t *testing.T) {
 	}
 }
 
-type failingTagProbe struct{ called atomic.Bool }
+type failingTagProbe struct {
+	called       atomic.Bool
+	durationOnly bool
+}
 
 func (p *failingTagProbe) Probe(context.Context, string) (ffmpeg.Probe, error) {
 	p.called.Store(true)
+	if p.durationOnly {
+		return ffmpeg.Probe{DurationSeconds: 1}, nil
+	}
 	return ffmpeg.Probe{}, errors.New("temporary probe failure")
 }
 
@@ -83,9 +89,24 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 		}
 		id = initial.Files[0].MediaID
 	}
+	if !backfill {
+		failed := &failingTagProbe{}
+		initial, err := scanpkg.Scan(ctx, st, failed, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
+		if err != nil || !failed.called.Load() || len(initial.Files) != 1 {
+			t.Fatalf("new file fallback: %+v, %v", initial, err)
+		}
+		id = initial.Files[0].MediaID
+		if class, err := st.MediaClass(ctx, id); err != nil || class != store.MediaClassAudio {
+			t.Fatalf("fallback class %q, %v", class, err)
+		}
+	}
 	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
 	wantTitle, wantShow, wantNumber := "Dawn", "Horizon", float64(7)
-	for _, jobID := range []store.JobID{"initial", "repeat", "retag", "repeat-retag", "remove", "repeat-remove"} {
+	for _, jobID := range []store.JobID{"initial", "repeat", "retag", "repeat-retag", "remove", "repeat-remove", "restore", "repeat-restore"} {
+		if jobID == "restore" {
+			writeAudio(audio)
+			wantTitle, wantShow, wantNumber = "Dawn", "Horizon", 7
+		}
 		if jobID == "retag" && backfill {
 			if _, err := st.SetMediaFieldLock(ctx, id, "year", true, filter); err != nil {
 				t.Fatal(err)
@@ -104,14 +125,16 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 			}
 			writeAudio(corrected)
 			if !backfill {
-				probe := &failingTagProbe{}
-				_, err := scanpkg.Scan(ctx, st, probe, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
-				if err != nil || !probe.called.Load() {
-					t.Fatalf("probe failed to run: %v", err)
-				}
-				prior, err := st.Media(ctx, id, filter)
-				if err != nil || prior.Title != "Dawn" || prior.Year != 2024 {
-					t.Errorf("failed probe changed metadata: %q %d, %v", prior.Title, prior.Year, err)
+				for _, durationOnly := range []bool{false, true} {
+					probe := &failingTagProbe{durationOnly: durationOnly}
+					_, err := scanpkg.Scan(ctx, st, probe, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
+					if err != nil || !probe.called.Load() {
+						t.Fatalf("probe failed to run: %v", err)
+					}
+					prior, err := st.Media(ctx, id, filter)
+					if err != nil || prior.Title != "Dawn" || prior.Year != 2024 {
+						t.Errorf("failed probe changed metadata: %q %d, %v", prior.Title, prior.Year, err)
+					}
 				}
 			}
 			wantTitle, wantShow, wantNumber = "Sunrise", "New Horizon", 8
@@ -187,7 +210,7 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 
 		wantYear, wantDescription := 2024, "Original"
 		switch {
-		case wantNumber == 8 && backfill:
+		case backfill && jobID != "initial" && jobID != "repeat":
 			wantDescription = "My notes"
 		case jobID == "remove" || jobID == "repeat-remove":
 			if media.Year != 0 {

@@ -24,6 +24,8 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
+type probedFieldMapper interface{ RefreshProbedFields() }
+
 // hydrationStore is the write slice used by compiled hydration contributions.
 type hydrationStore interface {
 	InsertMediaFieldsIfAbsent(ctx context.Context, id store.MediaID, fields []store.MediaField) error
@@ -305,6 +307,10 @@ func (a *hydrationAdapter) writePlan(ctx context.Context, input scanpkg.Metadata
 	var locked map[string]bool
 	if replacing {
 		if locked, err = a.lockedFields(ctx, input.MediaID); err != nil {
+			if _, refresh := a.mapper.(probedFieldMapper); refresh {
+				// Absent-only writes would still mark an incomplete refresh done.
+				return fmt.Errorf("read locks for tag refresh: %w", err)
+			}
 			// Fail closed for the locks: without them a replace could clobber a
 			// locked field, so only absent fields are written and the recorded
 			// fingerprint stays, leaving the replace to a later scan.
@@ -400,7 +406,7 @@ func (a *hydrationAdapter) recordFingerprint(ctx context.Context, mediaID store.
 // successful probe. The replace path respects locks and source precedence.
 func (a *hydrationAdapter) decideWrite(ctx context.Context, input scanpkg.MetadataHydrationInput, key string) (HydrationWrite, error) {
 	if a.rehydrator == nil {
-		if _, ok := a.mapper.(interface{ RefreshProbedFields() }); ok {
+		if _, ok := a.mapper.(probedFieldMapper); ok {
 			if !input.MetadataProbed {
 				return HydrationWriteSkip, nil
 			}
@@ -649,7 +655,7 @@ func (a *hydrationAdapter) writeMediaFields(ctx context.Context, mediaID store.M
 			kept = append(kept, field)
 		}
 	}
-	if _, refresh := a.mapper.(interface{ RefreshProbedFields() }); refresh && a.rehydrator == nil {
+	if _, refresh := a.mapper.(probedFieldMapper); refresh && a.rehydrator == nil {
 		var missing []string
 		for _, name := range a.capability.MediaFields {
 			if locked[name] || slices.ContainsFunc(kept, func(f store.MediaField) bool { return f.Name == name }) {

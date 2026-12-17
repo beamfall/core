@@ -3906,6 +3906,17 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 		if err != nil {
 			return Media{}, MediaFile{}, false, nil, err
 		}
+		// Restoring earlier bytes can match a historical row before the
+		// path lookup. Only replace the same live slot, never another copy.
+		if imported.TagHydrationMarker != "" && replacedFingerprint == "" && first != "" && first != imported.ContentFingerprint && !plane.encrypted && !imported.managedAdmission {
+			current, label, ordinal, fingerprint, err := modifiedInPlaceMediaTx(ctx, tx, imported)
+			if err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
+			if current == mediaID && label == versionLabel && ordinal == partOrdinal {
+				replacedFingerprint = fingerprint
+			}
+		}
 		if first != "" && first == replacedFingerprint {
 			// New bytes in the first Version's place describe it now.
 			first = imported.ContentFingerprint
