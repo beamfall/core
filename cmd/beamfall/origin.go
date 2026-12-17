@@ -170,6 +170,13 @@ func openOriginRoot(name string) (*os.Root, error) {
 	if !filepath.IsAbs(name) {
 		return nil, nodehostd.ErrOffline
 	}
+	// Cleaning a parent component after a symlink can select a different
+	// directory than the one the operator approved.
+	for _, part := range strings.Split(filepath.ToSlash(name), "/") {
+		if part == ".." {
+			return nil, nodehostd.ErrOffline
+		}
+	}
 	name = filepath.Clean(name)
 	before, err := os.Lstat(name)
 	if err != nil || !before.IsDir() {

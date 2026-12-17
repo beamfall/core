@@ -81,7 +81,7 @@ func TestOriginReconnect(t *testing.T) {
 	if err := root.Symlink("/", "alias"); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"/", dir + "/alias"} {
+	for _, bad := range []string{"/", dir + "/alias", dir + "/alias/.."} {
 		if f, err := openOriginRoot(bad); err == nil {
 			_ = f.Close()
 			t.Fatal("accepted filesystem root")
