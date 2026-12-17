@@ -764,6 +764,9 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 		role = store.DeviceRoleViewer
 		adminUntil = time.Time{}
 	}
+	if err := s.store.DeviceConnection(ctx, device.ID, now); err != nil {
+		return Scope{}, err
+	}
 	return Scope{
 		SessionID:               session.ID,
 		SessionKind:             session.Kind,

@@ -115,6 +115,13 @@ func (s *Store) RenewDeviceSession(ctx context.Context, deviceID DeviceID, newID
 		session.ID = latest.ID
 		session.ExpiresAt = millisToTime(latest.ExpiresAtMs.Int64)
 	}
+	now := s.serverNow()
+	if err := s.refreshDeviceTx(ctx, tx, deviceID, now, true); err != nil {
+		if errors.Is(err, ErrDeviceRevoked) {
+			return Session{}, s.revokeExpiredTx(ctx, tx, deviceID, now)
+		}
+		return Session{}, err
+	}
 	var replaced []SessionID
 	for _, row := range rows {
 		if row.ID == keep {

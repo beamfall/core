@@ -13,6 +13,13 @@ import { SettingRow } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -377,6 +384,23 @@ export function Devices() {
   const t = useT();
   const devices = useAsync(fetchDevices);
   const config = useAsync(fetchConsoleConfig);
+  const [savingExpiry, setSavingExpiry] = useState(false);
+  const [expiryError, setExpiryError] = useState(false);
+  async function saveExpiry(value: string | null) {
+    if (value === null || savingExpiry) return;
+    const days = Number(value);
+    setSavingExpiry(true);
+    setExpiryError(false);
+    try {
+      const saved = await setConsoleConfig({ deviceExpiryDays: days });
+      config.setData(saved);
+      setExpiryError(saved.deviceExpiryDays !== days);
+    } catch {
+      setExpiryError(true);
+    } finally {
+      setSavingExpiry(false);
+    }
+  }
   // Player Profiles for the binding dialog (ADR-0240 D2). A failed load leaves
   // the list empty and the dialog says to create one first.
   const players = useAsync(fetchPlayerProfiles);
@@ -418,7 +442,7 @@ export function Devices() {
 
   async function onToggleRemote(enabled: boolean) {
     const next = await setConsoleConfig({ remoteEnrollmentEnabled: enabled });
-    config.setData(next);
+    config.setData({ ...next, deviceExpiryDays: config.data?.deviceExpiryDays });
   }
 
   const list = devices.data ?? [];
@@ -444,6 +468,44 @@ export function Devices() {
           ) : undefined
         }
       >
+        {config.data?.deviceExpiryDays !== undefined && (
+          <SettingRow
+            title={t("idleDeviceTitle")}
+            description={
+              <>
+                {t("idleDeviceHint")}
+                {expiryError && (
+                  <span role="alert" className="block text-destructive">
+                    {t("idleDeviceError")}
+                  </span>
+                )}
+              </>
+            }
+            control={
+              <Select
+                disabled={savingExpiry}
+                value={String(config.data.deviceExpiryDays)}
+                onValueChange={(value) => void saveExpiry(value)}
+              >
+                <SelectTrigger aria-label={t("idleDeviceTitle")} className="min-w-36">
+                  <SelectValue>
+                    {config.data.deviceExpiryDays === 0
+                      ? t("idleDeviceOff")
+                      : t("idleDeviceDays", { days: config.data.deviceExpiryDays })}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="0">{t("idleDeviceOff")}</SelectItem>
+                  {[30, 90, 180].map((days) => (
+                    <SelectItem key={days} value={String(days)}>
+                      {t("idleDeviceDays", { days })}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            }
+          />
+        )}
         {devices.loading ? (
           <Skeleton className="h-40 w-full" />
         ) : devices.failed ? (

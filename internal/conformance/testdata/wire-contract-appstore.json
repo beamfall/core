@@ -5995,6 +5995,10 @@
           "kind": "scalar"
         },
         {
+          "name": "deviceExpiryDays",
+          "kind": "scalar"
+        },
+        {
           "name": "eventsRetentionDays",
           "kind": "scalar"
         },
@@ -68838,6 +68842,10 @@
           "kind": "scalar"
         },
         {
+          "name": "deviceExpiryDays",
+          "kind": "scalar"
+        },
+        {
           "name": "eventsRetentionDays",
           "kind": "scalar"
         },
@@ -74239,6 +74247,10 @@
           "kind": "scalar"
         },
         {
+          "name": "deviceExpiryDays",
+          "kind": "scalar"
+        },
+        {
           "name": "eventsRetentionDays",
           "kind": "scalar"
         },
@@ -77368,6 +77380,10 @@
         },
         {
           "name": "backgroundWorkers",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceExpiryDays",
           "kind": "scalar"
         },
         {
@@ -84333,6 +84349,10 @@
         },
         {
           "name": "backgroundWorkers",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceExpiryDays",
           "kind": "scalar"
         },
         {

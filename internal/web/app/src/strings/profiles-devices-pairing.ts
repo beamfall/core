@@ -1,5 +1,11 @@
 export const profileDevicePairingStrings = {
   en: {
+    idleDeviceTitle: "Revoke inactive devices",
+    idleDeviceHint:
+      "After this long without connecting, a device must pair again. Active playback is protected.",
+    idleDeviceOff: "Off",
+    idleDeviceDays: "{days} days",
+    idleDeviceError: "Could not save. Try again.",
     deviceActive: "Active",
     deviceRevoked: "Revoked",
     deviceSignedOut: "Signed out",
@@ -51,6 +57,12 @@ export const profileDevicePairingStrings = {
     deviceIDDetail: "ID …{id}",
   },
   fr: {
+    idleDeviceTitle: "Révoquer les appareils inactifs",
+    idleDeviceHint:
+      "Après ce délai sans connexion, il faut associer à nouveau l’appareil. La lecture en cours est protégée.",
+    idleDeviceOff: "Désactivé",
+    idleDeviceDays: "{days} jours",
+    idleDeviceError: "Échec de l’enregistrement. Réessayez.",
     deviceActive: "Actif",
     deviceRevoked: "Révoqué",
     deviceSignedOut: "Déconnecté",
@@ -103,6 +115,12 @@ export const profileDevicePairingStrings = {
     deviceIDDetail: "ID …{id}",
   },
   de: {
+    idleDeviceTitle: "Inaktive Geräte entfernen",
+    idleDeviceHint:
+      "Nach diesem Zeitraum ohne Verbindung ist eine neue Kopplung nötig. Laufende Wiedergaben bleiben geschützt.",
+    idleDeviceOff: "Aus",
+    idleDeviceDays: "{days} Tage",
+    idleDeviceError: "Speichern fehlgeschlagen. Erneut versuchen.",
     deviceActive: "Aktiv",
     deviceRevoked: "Widerrufen",
     deviceSignedOut: "Abgemeldet",
@@ -155,6 +173,12 @@ export const profileDevicePairingStrings = {
     deviceIDDetail: "ID …{id}",
   },
   es: {
+    idleDeviceTitle: "Revocar dispositivos inactivos",
+    idleDeviceHint:
+      "Tras este tiempo sin conexión, se debe volver a vincular el dispositivo. La reproducción activa queda protegida.",
+    idleDeviceOff: "Desactivado",
+    idleDeviceDays: "{days} días",
+    idleDeviceError: "No se pudo guardar. Inténtalo de nuevo.",
     deviceActive: "Activo",
     deviceRevoked: "Revocado",
     deviceSignedOut: "Sesión cerrada",
@@ -208,6 +232,12 @@ export const profileDevicePairingStrings = {
     deviceIDDetail: "ID …{id}",
   },
   pt: {
+    idleDeviceTitle: "Revogar dispositivos inativos",
+    idleDeviceHint:
+      "Após esse tempo sem conexão, é preciso emparelhar o dispositivo novamente. A reprodução ativa fica protegida.",
+    idleDeviceOff: "Desativado",
+    idleDeviceDays: "{days} dias",
+    idleDeviceError: "Não foi possível salvar. Tente novamente.",
     deviceActive: "Ativo",
     deviceRevoked: "Revogado",
     deviceSignedOut: "Desconectado",

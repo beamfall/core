@@ -2663,6 +2663,22 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	jobsDone.Add(1)
 	go func() {
 		defer jobsDone.Done()
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			if err := a.store.ExpireIdleDevices(jobsCtx, time.Now()); err != nil && jobsCtx.Err() == nil {
+				a.logger.Error("device expiry", "error", err)
+			}
+			select {
+			case <-jobsCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	jobsDone.Add(1)
+	go func() {
+		defer jobsDone.Done()
 		a.runJobsWithClaims(jobsCtx, claimsCtx, claimsDrained)
 	}()
 	jobsDone.Add(1)
