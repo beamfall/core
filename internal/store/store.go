@@ -4531,6 +4531,12 @@ func (s *Store) MarkMediaFileMissing(ctx context.Context, libraryID LibraryID, p
 // LiveFingerprintPath returns the current primary path for these bytes
 // within one library. A move across filesystems cannot use inode identity.
 func (s *Store) LiveFingerprintPath(ctx context.Context, libraryID LibraryID, fingerprint string) (string, error) {
+	return s.RecoverableFingerprintPath(ctx, libraryID, fingerprint, "")
+}
+
+// RecoverableFingerprintPath also matches missing bytes restored at their
+// original path. A failed probe must not replace their metadata with hints.
+func (s *Store) RecoverableFingerprintPath(ctx context.Context, libraryID LibraryID, fingerprint, restoredPath string) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -4542,7 +4548,8 @@ func (s *Store) LiveFingerprintPath(ctx context.Context, libraryID LibraryID, fi
 	}
 	var path string
 	err = plane.reader.QueryRowContext(ctx, `SELECT f.path FROM media_file f JOIN media m ON m.id=f.media_id
-        WHERE f.content_fingerprint=? AND f.missing_at_ms IS NULL AND m.library_id=? AND m.trashed_at_ms IS NULL`, fingerprint, libraryID).Scan(&path)
+        WHERE f.content_fingerprint=? AND (f.missing_at_ms IS NULL OR f.path=?)
+          AND m.library_id=? AND m.trashed_at_ms IS NULL`, fingerprint, restoredPath, libraryID).Scan(&path)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

@@ -55,7 +55,7 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 	}
 	previous := task.relinkFrom
 	if (!stored.OK || stored.FromCopy) && previous == "" {
-		previous, err = s.st.LiveFingerprintPath(s.ctx, s.req.LibraryID, task.fingerprint)
+		previous, err = s.st.RecoverableFingerprintPath(s.ctx, s.req.LibraryID, task.fingerprint, task.path)
 		if err != nil {
 			s.keepPresentFailed.Store(true)
 			return false, err
@@ -65,7 +65,7 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 		return false, nil
 	}
 	slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", task.path)
-	if previous != "" {
+	if previous != "" && previous != task.path {
 		s.keepPresent(previous)
 	}
 	// The probe failed, but the sampled bytes already disprove the old

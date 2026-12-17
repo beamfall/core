@@ -110,6 +110,22 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 	}
 	for _, jobID := range jobs {
 		copyPath := filepath.Join(root, "S09E07 - Duplicate.mp3")
+		if !backfill && jobID == "repeat" {
+			if err := st.MarkMediaFileMissing(ctx, lib.ID, path); err != nil {
+				t.Fatal(err)
+			}
+			if fp, err := st.MediaFileFingerprintInLibrary(ctx, lib.ID, path); err != nil || fp.OK {
+				t.Fatalf("expected missing file before restore: %+v %v", fp, err)
+			}
+			probe := &failingTagProbe{}
+			_, err := scanpkg.Scan(ctx, st, probe, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
+			if err != nil || !probe.called.Load() {
+				t.Fatalf("restore failure not injected: %v", err)
+			}
+			if prior, err := st.Media(ctx, id, filter); err != nil || prior.Title != wantTitle {
+				t.Errorf("failed restore probe changed title: %q %v", prior.Title, err)
+			}
+		}
 		if jobID == "copy" {
 			if err := os.WriteFile(copyPath, audio, 0600); err != nil {
 				t.Fatal(err)
