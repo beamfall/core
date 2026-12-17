@@ -36,6 +36,11 @@ const gaplessTailSeconds = 5
 
 // gaplessArgs is the ffprobe command line of the gapless probe.
 func gaplessArgs(path string, durationSeconds int) []string {
+	args := append(gaplessProbeOptions(durationSeconds), inputProtocolArgs()...)
+	return append(args, "--", path)
+}
+
+func gaplessProbeOptions(durationSeconds int) []string {
 	args := []string{
 		"-v", "error",
 		"-select_streams", "a",
@@ -45,8 +50,7 @@ func gaplessArgs(path string, durationSeconds int) []string {
 	if durationSeconds > 2*gaplessTailSeconds {
 		args = append(args, "-read_intervals", "%+#"+strconv.Itoa(gaplessHeadPackets)+","+strconv.Itoa(durationSeconds-gaplessTailSeconds)+"%")
 	}
-	args = append(args, inputProtocolArgs()...)
-	return append(args, "--", path)
+	return args
 }
 
 // probeGapless runs the gapless probe and merges its facts into probe's audio

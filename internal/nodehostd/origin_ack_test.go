@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"github.com/hashicorp/yamux"
+	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -82,5 +84,48 @@ func TestOriginLostIndexAck(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("refresh stalled")
+	}
+}
+
+type observedOriginDeadline struct {
+	net.Conn
+	deadlines chan time.Time
+}
+
+func (c observedOriginDeadline) SetDeadline(v time.Time) error {
+	c.deadlines <- v
+	return c.Conn.SetDeadline(v)
+}
+func TestOriginPausedBlock(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	c := observedOriginDeadline{a, make(chan time.Time, 8)}
+	if err := b.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	go serveStream(t.Context(), c, func(_ context.Context, _ string, _ int64, p []byte) error { p[0] = 7; return nil })
+	req := message{Type: "proxy-byte-range", ID: strings.Repeat("a", 64), Length: 1}
+	for i := range 2 {
+		select {
+		case d := <-c.deadlines:
+			if d.IsZero() != (i > 0) {
+				t.Fatal("wrong idle deadline", i, d)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing request deadline")
+		}
+		req.Offset = int64(i)
+		if err := writeFrame(b, req); err != nil {
+			t.Fatal(err)
+		}
+		var reply message
+		var data [1]byte
+		if err := readFrame(b, &reply); err != nil || reply != req {
+			t.Fatal(err, reply)
+		}
+		if _, err := io.ReadFull(b, data[:]); err != nil || data[0] != 7 {
+			t.Fatal(err, data)
+		}
 	}
 }

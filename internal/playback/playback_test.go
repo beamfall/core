@@ -1713,10 +1713,26 @@ func TestDecisionDecodeRejectsUnrecognizedValues(t *testing.T) {
 func TestOriginDirectOnly(t *testing.T) {
 	s, scope := newTestServiceWithMediaFile(t, "session-default")
 	media, _, err := s.store.ImportMediaFile(t.Context(), store.ImportMediaFile{
-		LibraryID: "library-local", Path: "origin://" + strings.Repeat("a", 64) + ".mp4", Title: "Fixture", ContentFingerprint: "test-origin-video", Class: store.MediaClassVideo, Container: "mp4", Codec: "h264", DurationSecondsHint: 120, VideoWidthHint: 1280, VideoHeightHint: 720, SizeBytes: 100000,
+		Streams: []store.MediaFileStream{{Index: 0, Type: "video", Codec: "h264"}, {Index: 1, Type: "subtitle", Codec: "subrip"}}, LibraryID: "library-local", Path: "origin://" + strings.Repeat("a", 64) + ".mp4", Title: "Fixture", ContentFingerprint: "test-origin-video", Class: store.MediaClassVideo, Container: "mp4", Codec: "h264", DurationSecondsHint: 120, VideoWidthHint: 1280, VideoHeightHint: 720, SizeBytes: 100000,
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	index := 1
+	req := InfoRequest{MediaID: string(media.ID), CapabilityProfile: CapabilityProfile{Containers: []string{"mp4"}, DirectCodecs: []string{"h264"}, SubtitleFormats: []string{"webvtt"}}}
+	info, err := s.Info(t.Context(), scope, req)
+	if err != nil || info.Decision != DecisionDirectPlay || len(info.CaptionTracks) != 0 {
+		t.Errorf("satellite extraction advertised: %v %v %d", err, info.Decision, len(info.CaptionTracks))
+	}
+	req.SelectedSubtitleIndex = &index
+	info, err = s.Info(t.Context(), scope, req)
+	if err != nil || info.Decision != DecisionUnavailable || len(info.Streams) != 0 {
+		t.Errorf("accepted extraction: %v %v", err, info.Decision)
+	}
+	req.CapabilityProfile.SubtitleFormats = []string{"subrip"}
+	info, err = s.Info(t.Context(), scope, req)
+	if err != nil || info.Decision != DecisionDirectPlay || len(info.CaptionTracks) != 1 || info.CaptionTracks[0].URL != "" || info.CaptionTracks[0].StreamIndex == nil || *info.CaptionTracks[0].StreamIndex != 1 {
+		t.Errorf("missing in-band track: %v %v", err, info.Decision)
 	}
 	for _, tc := range []struct {
 		container, codec, want string

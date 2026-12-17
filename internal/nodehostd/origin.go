@@ -400,8 +400,11 @@ func pushIndex(conn net.Conn, items []Item, token string) error {
 }
 
 func serveStream(ctx context.Context, stream net.Conn, read Source) {
+	// Bound the initial request. Once streaming, a paused or slow reader
+	// may take arbitrarily long to request another verified block. The
+	// main closes the stream on request cancellation or session teardown.
+	_ = stream.SetDeadline(time.Now().Add(30 * time.Second))
 	for {
-		_ = stream.SetDeadline(time.Now().Add(30 * time.Second))
 		var req message
 		if readFrame(stream, &req) != nil || req.Type != "proxy-byte-range" || !fingerprint.MatchString(req.ID) || req.Length <= 0 || req.Length > blockSize || req.Offset < 0 {
 			return
@@ -410,12 +413,14 @@ func serveStream(ctx context.Context, stream net.Conn, read Source) {
 		if read(ctx, req.ID, req.Offset, b) != nil {
 			return
 		}
+		_ = stream.SetWriteDeadline(time.Now().Add(30 * time.Second))
 		if writeFrame(stream, req) != nil {
 			return
 		}
 		if _, err := stream.Write(b); err != nil {
 			return
 		}
+		_ = stream.SetDeadline(time.Time{})
 	}
 }
 
