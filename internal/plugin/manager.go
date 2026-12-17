@@ -530,6 +530,14 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 	}
 	installedByID := installationIndex(items)
 
+	// Leave time for verified cache fallback before the web client's 30s
+	// deadline, even when several registries stall in sequence.
+	if refresh && !cfg.OfflineMode {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+	}
+
 	var (
 		results  []CatalogPluginEntry
 		anyStale bool
@@ -558,7 +566,10 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		if cfg.OfflineMode || !refresh {
 			avail, err = consumer.CachedOnly()
 		} else {
-			avail, err = consumer.CheckAll(ctx)
+			// Keep the shared artifact client's longer timeout for downloads.
+			fetchCtx, cancel := context.WithTimeout(ctx, catalogFetchTimeout)
+			avail, err = consumer.CheckAll(fetchCtx)
+			cancel()
 		}
 		if avail.Stale {
 			anyStale = true
