@@ -57,6 +57,7 @@ type PluginCatalogEntryInfo struct {
 	License          string `json:"license"`
 	Official         bool   `json:"official"`
 	Installed        bool   `json:"installed"`
+	UpdateAvailable  bool   `json:"updateAvailable"`
 	InstalledVersion string `json:"installedVersion,omitempty"`
 	Staged           bool   `json:"staged"`
 	Stale            bool   `json:"stale"`
@@ -191,6 +192,7 @@ func (h *Handler) pluginCatalog(ctx context.Context, req request) (PluginCatalog
 			Official:         item.Official,
 			Installed:        item.Installed,
 			InstalledVersion: item.InstalledVersion,
+			UpdateAvailable:  item.UpdateAvailable,
 			Staged:           item.Staged,
 			Stale:            item.Stale,
 		})

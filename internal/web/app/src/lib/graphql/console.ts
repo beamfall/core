@@ -1824,7 +1824,7 @@ const PLUGIN_REGISTRY_CONFIG_FIELDS =
   "offlineMode historyCount pendingRestart registries { id name baseURL catalogURL revocationsURL publicKeys { kid publicKey } authorKeys { kid publicKey } checksVersion allowThirdParty allowUnsigned official enabled }";
 
 const PLUGIN_CATALOG_FIELDS =
-  "stale offlineMode entries { registryID pluginID version sdkFloor sdkCeiling deliveryRef artifactSHA256 license official installed installedVersion staged stale }";
+  "stale offlineMode entries { registryID pluginID version sdkFloor sdkCeiling deliveryRef artifactSHA256 license official installed installedVersion updateAvailable staged stale }";
 
 const PLUGIN_INSTALL_RESULT_FIELDS =
   "pluginID version artifactSHA256 origin provenance trustState pendingRestart historyCount";
