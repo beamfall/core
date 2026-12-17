@@ -157,8 +157,9 @@ var vocabAllowedLines = map[string][]vocabAllowed{
 	},
 	// Only the composition adapter translates the bundle's declared fields.
 	"cmd/beamfall/hooks_podcasts.go": {
-		{"show", `addtext("show", h.show)`},
-		{"season", `fields = append(fields, store.mediafield{name: "season", type: store.entityfieldnumber, number: float64(h.seasonnumber)})`},
+		{"show", `const feedshowfield = "show"`},
+		{"show", `addtext(feedshowfield, h.show)`},
+		{"season", `const feedseasonfield = "season"`},
 	},
 	"cmd/beamfall/hooks_shared.go": {
 		{"audiobook", `github.com/beamfall/plugin-audiobook`},

@@ -14,6 +14,9 @@ func (podcastScanParser) ReadsEmbeddedTags() {}
 // ordinals alone cannot establish that two files are alternate encodings.
 func (podcastScanParser) ImportStandalone() {}
 
+const feedShowField = "show"
+const feedSeasonField = "season"
+
 type podcastHydrationMapper struct{}
 
 // A new probe can carry corrected tags for an existing item. This mapper
@@ -21,7 +24,7 @@ type podcastHydrationMapper struct{}
 func (podcastHydrationMapper) RefreshProbedFields() {}
 
 func (podcastHydrationMapper) HydratedMediaFields() []string {
-	return []string{"title", "show", "description", "episode-number", "season", "date"}
+	return []string{"title", feedShowField, "description", "episode-number", feedSeasonField, "date"}
 }
 
 func (podcastHydrationMapper) MarkerField() string         { return feeds.HydratedField }
@@ -36,13 +39,13 @@ func (podcastHydrationMapper) MapHydration(tags map[string]string, path string) 
 		}
 	}
 	addText("title", h.Title)
-	addText("show", h.Show)
+	addText(feedShowField, h.Show)
 	addText("description", h.Description)
 	if h.EpisodeNumber > 0 {
 		fields = append(fields, store.MediaField{Name: "episode-number", Type: store.EntityFieldNumber, Number: float64(h.EpisodeNumber)})
 	}
 	if h.SeasonNumber > 0 {
-		fields = append(fields, store.MediaField{Name: "season", Type: store.EntityFieldNumber, Number: float64(h.SeasonNumber)})
+		fields = append(fields, store.MediaField{Name: feedSeasonField, Type: store.EntityFieldNumber, Number: float64(h.SeasonNumber)})
 	}
 	if !h.Published.IsZero() {
 		fields = append(fields, store.MediaField{Name: "date", Type: store.EntityFieldDate, Date: h.Published.UTC()})
