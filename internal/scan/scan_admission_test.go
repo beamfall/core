@@ -144,7 +144,7 @@ func (tagBackfillParser) TagHydrationMarker() string { return "complete" }
 
 func TestPromotedTagCopyIsHydrated(t *testing.T) {
 	// feature:scan-pipeline
-	for _, mode := range []string{"encrypted", "ignored", "probe failure"} {
+	for _, mode := range []string{"encrypted", "ignored", "probe failure", "new copy failure"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
@@ -184,7 +184,11 @@ func TestPromotedTagCopyIsHydrated(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			fail.Store(mode == "new copy failure")
 			run()
+			if fail.Load() && !injected.Swap(false) {
+				t.Fatal("new copy probe did not fail")
+			}
 			before, err := st.MediaFileFingerprintInLibrary(ctx, lib, copyPath)
 			if err != nil || !before.FromCopy || len(h.calls) != 1 {
 				t.Fatalf("copy setup: %+v calls %v %v", before, h.calls, err)
@@ -194,7 +198,7 @@ func TestPromotedTagCopyIsHydrated(t *testing.T) {
 			} else if err := os.Rename(primary, filepath.Join(root, ".hidden")); err != nil {
 				t.Fatal(err)
 			}
-			fail.Store(mode == "probe failure")
+			fail.Store(mode == "probe failure" || mode == "new copy failure")
 			run()
 			if fail.Load() && (!injected.Load() || len(h.calls) != 1) {
 				t.Fatalf("probe failed = %v, hydration = %v", injected.Load(), h.calls)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -69,6 +70,21 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 	}
 	if !stored.OK && previous == "" {
 		return false, nil
+	}
+	// A new copy beside a live primary takes the ordinary copy import
+	// path, which preserves the primary's tags and records the sibling.
+	// A missing or moved primary still needs a verified tag refresh.
+	if !stored.OK && task.relinkFrom == "" && previous != task.path {
+		live, err := s.st.LiveFingerprintPath(s.ctx, s.req.LibraryID, task.fingerprint)
+		if err != nil {
+			s.keepPresentFailed.Store(true)
+			return false, err
+		}
+		if live == previous {
+			if info, err := os.Stat(live); err == nil && info.Mode().IsRegular() {
+				return false, nil
+			}
+		}
 	}
 	slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", task.path)
 	if previous != "" && previous != task.path {
