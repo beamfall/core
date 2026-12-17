@@ -592,6 +592,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		selected := ffmpeg.SelectHWAccel(probe, configured)
 		startupHW = probe.HardwareEncode(selected)
 		ffmpegRunner.SetHardwareEncode(startupHW)
+		if hooks.HostEncoder != nil {
+			hooks.HostEncoder(startupHW)
+		}
 		cfg.HardwareAcceleration = hardwareAccelReport(probe)
 		cfg.HardwareAcceleration.RenderNodes = renderNodeReports(renderNodes)
 		cfg.HardwareAcceleration.RenderNode = renderNode.Path
@@ -835,6 +838,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 				logger.Warn("library health cache refresh failed", "error", cacheErr)
 			}
 			runPostScanHooks(ctx, st, executablePlugins, hooks.PostScanHooks, job, logger)
+		}
+		if hooks.HostScanResult != nil && ctx.Err() == nil && !errors.Is(err, jobs.ErrYielded) && !errors.Is(err, context.Canceled) {
+			hooks.HostScanResult(err == nil)
 		}
 		return result, err
 	})

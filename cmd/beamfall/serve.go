@@ -75,6 +75,27 @@ func startServer(ctx context.Context, cfg config.Config) (*app.App, func(), erro
 		bundles = nil
 		hooks = app.Hooks{}
 	}
+	if send := nativeEventSink(ctx, cfg.Addr); send != nil {
+		hooks.HostScanResult = func(success bool) {
+			if success {
+				send('S')
+			} else {
+				send('F')
+			}
+		}
+		hooks.HostEncoder = func(encoder ffmpeg.HardwareEncode) {
+			switch {
+			case encoder.Accel == ffmpeg.HWAccelVideoToolbox && encoder.HEVC:
+				send('H')
+			case encoder.Accel == ffmpeg.HWAccelVideoToolbox:
+				send('V')
+			case encoder.Accel == "":
+				send('W')
+			default:
+				send('A')
+			}
+		}
+	}
 	beamfall, err := app.New(ctx, cfg, slog.Default(), bundles, hooks)
 	if err != nil {
 		release()
