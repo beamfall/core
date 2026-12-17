@@ -25,11 +25,13 @@ type versionAnchor struct {
 }
 
 // importsStandalone reports whether imported imports on its own without
-// part-queuing or version grouping. A Library configured with local extractors
+// part-queuing or version grouping. A parser can require this when its
+// grouping identity cannot be recovered from a filename. A Library with local extractors
 // imports every file on its own regardless of probe or extractor output, so
 // fast rescans, full scans, and directory sweeps always agree (CORE-3029).
 func (s *scanWalkState) importsStandalone(imported store.ImportMediaFile) bool {
-	return imported.Class == store.MediaClassImage || len(s.localExtractors) > 0
+	_, standalone := s.parser.(interface{ ImportStandalone() })
+	return standalone || imported.Class == store.MediaClassImage || len(s.localExtractors) > 0
 }
 
 // versionGroupKey names the title a parsed file belongs to within one
@@ -206,11 +208,6 @@ func (s *scanWalkState) currentVersionCandidate(path string, id store.MediaID, f
 }
 
 func (s *scanWalkState) directoryVersions(dir string, repair bool) (map[string]directoryVersion, map[string][]store.MediaID, error) {
-	// A filename cannot reconstruct a tag-dependent grouping key. Only
-	// fresh parses from this walk may group such files.
-	if s.parserReadsTags {
-		return nil, nil, nil
-	}
 	files, err := s.st.MediaFilesInDirectory(s.ctx, s.req.LibraryID, dir)
 	if err != nil {
 		return nil, nil, err

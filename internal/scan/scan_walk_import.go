@@ -241,7 +241,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		return err
 	}
 	versionKey := ""
-	if !standalone && (!s.parserReadsTags || authoritative) {
+	if !standalone {
 		versionKey = s.versionGroupKey(imported, parsed, parsedOK)
 	}
 	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed); err != nil || attached {
@@ -462,7 +462,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		return err
 	}
 	versionKey := ""
-	if !standalone && (!s.parserReadsTags || authoritative) {
+	if !standalone {
 		versionKey = s.versionGroupKey(imported, parsed, parsedOK)
 	}
 	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed); err != nil || attached {

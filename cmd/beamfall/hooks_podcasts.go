@@ -10,6 +10,10 @@ type podcastScanParser struct{ *feeds.Parser }
 
 func (podcastScanParser) ReadsEmbeddedTags() {}
 
+// Local files have no reliable subscription identity. Matching titles and
+// ordinals alone cannot establish that two files are alternate encodings.
+func (podcastScanParser) ImportStandalone() {}
+
 type podcastHydrationMapper struct{}
 
 // A new probe can carry corrected tags for an existing item. This mapper

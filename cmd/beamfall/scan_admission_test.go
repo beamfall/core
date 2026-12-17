@@ -13,6 +13,7 @@ import (
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
+	music "github.com/beamfall/plugin-music"
 	feeds "github.com/beamfall/plugin-podcasts"
 )
 
@@ -143,17 +144,25 @@ func TestLocalPodcastHooks(t *testing.T) {
 	}
 }
 
-type distinctEpisodeProber struct{}
+type distinctEpisodeProber struct{ distinctShows bool }
 
-func (distinctEpisodeProber) Probe(_ context.Context, path string) (ffmpeg.Probe, error) {
-	track := "1"
+func (p distinctEpisodeProber) Probe(_ context.Context, path string) (ffmpeg.Probe, error) {
+	track, show := "1", "First"
 	if filepath.Ext(path) == ".mp3" {
-		track = "2"
+		if p.distinctShows {
+			show = "Second"
+		} else {
+			track = "2"
+		}
 	}
-	return ffmpeg.Probe{AudioCodec: "aac", DurationSeconds: 60, Tags: map[string]string{"track": track, "title": "Intro"}}, nil
+	return ffmpeg.Probe{AudioCodec: "aac", DurationSeconds: 60, Tags: map[string]string{"track": track, "title": "Intro", "album": show}}, nil
 }
 
 func TestTaggedEpisodesWithMatchingFilenamesStaySeparate(t *testing.T) {
+	t.Run("different numbers", func(t *testing.T) { checkDistinctEpisodes(t, distinctEpisodeProber{}) })
+	t.Run("different shows", func(t *testing.T) { checkDistinctEpisodes(t, distinctEpisodeProber{distinctShows: true}) })
+}
+func checkDistinctEpisodes(t *testing.T, prober distinctEpisodeProber) {
 	// feature:scan-pipeline
 	ctx := t.Context()
 	st := storetest.Open(t)
@@ -174,7 +183,7 @@ func TestTaggedEpisodesWithMatchingFilenamesStaySeparate(t *testing.T) {
 	}
 	ids := map[string]store.MediaID{}
 	for pass := range 3 {
-		_, err := scanpkg.Scan(ctx, st, distinctEpisodeProber{}, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{Root: root, LibraryID: lib.ID})
+		_, err := scanpkg.Scan(ctx, st, prober, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{Root: root, LibraryID: lib.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -187,6 +196,45 @@ func TestTaggedEpisodesWithMatchingFilenamesStaySeparate(t *testing.T) {
 				t.Fatal("episode identity changed")
 			}
 			ids[row.Path] = row.MediaID
+		}
+	}
+}
+
+func TestMusicAddsAlternateEncodingOnLaterScan(t *testing.T) {
+	// feature:scan-pipeline
+	ctx := t.Context()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Tracks", false, music.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	fixture := bundleScanFixture{store.MediaClassAudio}
+	var original store.MediaID
+	for i, ext := range []string{".m4a", ".mp3"} {
+		path := filepath.Join(root, "01 - Intro"+ext)
+		if err := os.WriteFile(path, []byte(ext), 0600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		_, err := scanpkg.Scan(ctx, st, fixture, nil, firstPartyHooks().Parsers, nil, fixture, scanpkg.Request{Root: root, LibraryID: lib.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := st.MediaFilesForLibrary(ctx, lib.ID)
+		if err != nil || len(rows) != i+1 {
+			t.Fatalf("pass %d: %+v %v", i, rows, err)
+		}
+		if i == 0 {
+			original = rows[0].MediaID
+		}
+		for _, row := range rows {
+			if row.MediaID != original {
+				t.Fatalf("split encoding: %+v", rows)
+			}
 		}
 	}
 }
