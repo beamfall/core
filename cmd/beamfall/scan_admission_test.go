@@ -204,11 +204,12 @@ func checkDistinctEpisodes(t *testing.T, prober distinctEpisodeProber) {
 }
 
 func TestMusicAddsAlternateEncodingOnLaterScan(t *testing.T) {
-	t.Run("unchanged", func(t *testing.T) { checkMusicEncoding(t, false) })
-	t.Run("retagged", func(t *testing.T) { checkMusicEncoding(t, true) })
+	t.Run("unchanged", func(t *testing.T) { checkMusicEncoding(t, false, false) })
+	t.Run("retagged", func(t *testing.T) { checkMusicEncoding(t, true, false) })
+	t.Run("probe outage", func(t *testing.T) { checkMusicEncoding(t, false, true) })
 }
 
-func checkMusicEncoding(t *testing.T, retag bool) {
+func checkMusicEncoding(t *testing.T, retag, outage bool) {
 	// feature:scan-pipeline
 	ctx := t.Context()
 	st := storetest.Open(t)
@@ -220,7 +221,7 @@ func checkMusicEncoding(t *testing.T, retag bool) {
 	fixture := bundleScanFixture{store.MediaClassAudio}
 	var original store.MediaID
 	order := []string{".m4a", ".mp3"}
-	if retag {
+	if retag || outage {
 		slices.Reverse(order)
 	}
 	for i, ext := range order {
@@ -242,7 +243,15 @@ func checkMusicEncoding(t *testing.T, retag bool) {
 		if err := os.Chtimes(path, old, old); err != nil {
 			t.Fatal(err)
 		}
-		_, err := scanpkg.Scan(ctx, st, fixture, nil, firstPartyHooks().Parsers, nil, fixture, scanpkg.Request{Root: root, LibraryID: lib.ID})
+		var prober scanpkg.Prober = fixture
+		failed := &failingTagProbe{}
+		if outage {
+			prober = failed
+		}
+		_, err := scanpkg.Scan(ctx, st, prober, nil, firstPartyHooks().Parsers, nil, fixture, scanpkg.Request{Root: root, LibraryID: lib.ID})
+		if outage && !failed.called.Load() {
+			t.Fatal("probe outage was not injected")
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

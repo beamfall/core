@@ -503,9 +503,9 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	hasAudio := task.probe.hasAudio
 	probeSucceeded := task.probe.succeeded
 	imported.KeepProbeFacts = !probeSucceeded && !isImage
-	if !probeSucceeded && !isImage && s.tagHydrationMarker != "" && len(s.mediaClasses) == 1 {
-		// A new file can use its sole declared class and filename until
-		// a verified probe fills the missing marker on a later scan.
+	if !hasVideo && !hasAudio && !isImage && len(s.mediaClasses) == 1 && s.mediaClasses[0] == store.MediaClassAudio {
+		// Without stream evidence, use an audio-only declaration rather
+		// than defaulting to video and splitting alternate encodings.
 		imported.Class, imported.Codec = s.mediaClasses[0], "unknown"
 	}
 	var probeTags map[string]string
