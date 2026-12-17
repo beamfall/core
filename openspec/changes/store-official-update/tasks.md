@@ -1,0 +1,2 @@
+- [x] Derive update eligibility from the active inventory and verified catalog.
+- [x] Offer Update in the Store and cover success and failure.

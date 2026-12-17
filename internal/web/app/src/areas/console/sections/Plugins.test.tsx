@@ -2237,6 +2237,49 @@ describe("Plugin store page (CORE-3966)", () => {
     expect(fetchPluginCatalog).toHaveBeenCalledWith({ refresh: true }, expect.anything());
   });
 
+  it("updates the displayed official version in place and lets the owner retry a failure", async () => {
+    const user = userEvent.setup();
+    const entry = {
+      registryID: "official",
+      pluginID: "example",
+      version: "0.1.10",
+      sdkFloor: "0.7.1",
+      sdkCeiling: "0.7.1",
+      deliveryRef: "example.bfp",
+      artifactSHA256: "cafebabe",
+      license: "MIT",
+      official: true,
+      installed: true,
+      installedVersion: "0.1.9",
+      updateAvailable: true,
+      staged: false,
+      stale: false,
+    };
+    const catalog = { stale: false, offlineMode: false, entries: [entry] };
+    vi.mocked(fetchPluginCatalog).mockResolvedValue(catalog);
+    vi.mocked(installPluginFromCatalog).mockRejectedValueOnce(new Error("verification failed"));
+    renderStore();
+    await user.click(await screen.findByRole("button", { name: "Update" }));
+    expect(await screen.findByText("That plugin action didn't work. Try again.")).toBeVisible();
+    expect(screen.getByText("Installed (0.1.9)")).toBeVisible();
+    expect(installPluginFromCatalog).toHaveBeenCalledWith("example", {
+      registryID: "official",
+      version: "0.1.10",
+    });
+    vi.mocked(fetchPluginCatalog).mockRejectedValueOnce(new Error("reload failed"));
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Update" })).toBeNull());
+    expect(installPluginFromCatalog).toHaveBeenCalledTimes(2);
+    vi.mocked(fetchPluginCatalog).mockResolvedValue({
+      ...catalog,
+      entries: [{ ...entry, staged: true, updateAvailable: false }],
+    });
+    await user.click(screen.getByRole("button", { name: "Refresh list" }));
+    expect(await screen.findByText("Waiting to apply")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    expect(removeInstalledPlugin).not.toHaveBeenCalled();
+  });
+
   it("shows the catalog, an empty state and a link back to installed plugins", async () => {
     renderStore();
 

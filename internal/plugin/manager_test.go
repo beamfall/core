@@ -1063,3 +1063,57 @@ func TestAddonManagerDefaultSSRFHygiene(t *testing.T) {
 		t.Fatalf("redirect response = (%d, %v), want (302, nil) without following redirect", status, err)
 	}
 }
+
+func TestOfficialPackageUpdate(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := PluginTrustRoots{Registries: map[string]RegistryTrustRoot{"registry": {PublicKey: pub}}}
+	active := InstalledAddonInfo{Version: "0.1.9", Origin: BundleOriginRegistry, TrustState: PluginTrusted, Provenance: ProvenanceFirstParty, registryKeyID: "registry"}
+	next := catalogindex.Entry{Version: "0.1.10", SDKFloor: sdk.Version, SDKCeiling: sdk.Version}
+	if !active.canUpdate(src, next) {
+		t.Fatal("expected compatible newer version")
+	}
+	// A saved single-key configuration does not remove another bundled root.
+	other, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := cloneTrustRoots(src)
+	roots.Registries["other"] = RegistryTrustRoot{PublicKey: other}
+	manager := NewAddonManager(t.TempDir(), nil, roots)
+	effective, _, err := manager.rootsForRegistry(RegistrySource{BaseURL: DefaultOfficialRegistryBaseURL, PublicKeys: map[string]string{"registry": base64.RawURLEncoding.EncodeToString(pub)}})
+	if err != nil || len(effective.Registries) != 2 {
+		t.Fatalf("expected both registry keys, got %d: %v", len(effective.Registries), err)
+	}
+	if active.canUpdate(effective, next) {
+		t.Fatal("ambiguous registry signer")
+	}
+	for _, version := range []string{"0.1.9", "0.1.9+build", "0.1.9-rc.1", "0.1.8", "invalid"} {
+		candidate := next
+		candidate.Version = version
+		if active.canUpdate(src, candidate) {
+			t.Errorf("unexpected update to %q", version)
+		}
+	}
+	incompatible := next
+	incompatible.SDKFloor, incompatible.SDKCeiling = "99.0.0", "99.0.0"
+	if active.canUpdate(src, incompatible) {
+		t.Fatal("incompatible SDK")
+	}
+	for name, change := range map[string]func(*InstalledAddonInfo){
+		"staged":       func(i *InstalledAddonInfo) { i.Staged = true },
+		"executable":   func(i *InstalledAddonInfo) { i.Executable = true },
+		"other signer": func(i *InstalledAddonInfo) { i.registryKeyID = "other" },
+		"untrusted":    func(i *InstalledAddonInfo) { i.TrustState = PluginRevoked },
+		"community":    func(i *InstalledAddonInfo) { i.Provenance = ProvenanceThirdParty },
+		"unknown":      func(i *InstalledAddonInfo) { i.Version = "invalid" },
+	} {
+		item := active
+		change(&item)
+		if item.canUpdate(src, next) {
+			t.Errorf("offered update for %s", name)
+		}
+	}
+}
