@@ -276,4 +276,8 @@ package store
 // CORE-3103 adds 0195_media_file_sidecar_managed, a defaulted owner column on
 // media_file_sidecar_caption read with the sidecar list by content fingerprint,
 // off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 186
+// 0196_media_document_lyrics widens media_document.kind CHECK to permit
+// 'lyrics' rows for cached online lyrics lookups, off the entity-query hot path.
+// CORE-4642 adds 0197_origin_library for per-library node authorization,
+// outside entity queries. The ADR-0011 latency and scale benchmarks passed.
+const schemaFreezeCatalogMigrations = 188

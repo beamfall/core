@@ -1,0 +1,88 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"github.com/beamfall/core/internal/serverrole"
+	"time"
+)
+
+// OriginBinding is the permanent owner of a rootless library. A disconnected
+// node never releases its library to another machine.
+func (s *Store) OriginBinding(ctx context.Context, library LibraryID) (string, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return "", "", err
+	}
+	var node, pin string
+	err := s.catalogR.QueryRowContext(ctx, "SELECT node_id,node_pin FROM origin_library WHERE library_id=?", library).Scan(&node, &pin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return node, pin, err
+}
+
+func (s *Store) BindOrigin(ctx context.Context, library LibraryID, node, pin string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	result, err := s.catalogW.ExecContext(ctx, `
+ INSERT INTO origin_library(library_id,node_id,node_pin)
+ SELECT id,?,? FROM library WHERE id=? AND encrypted=0 AND trashed_at_ms IS NULL
+ AND NOT EXISTS (SELECT 1 FROM library_roots WHERE library_id=?)
+ AND NOT EXISTS (SELECT 1 FROM media WHERE library_id=?)`, node, pin, library, library, library)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n != 1 {
+		return errors.New("origin requires an empty rootless library")
+	}
+	return nil
+}
+
+// PublishOrigin reconciles a complete index in one catalog transaction.
+// Disconnection alone is never interpreted as an empty index.
+func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node string, items []ImportMediaFile) error {
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	if plane.encrypted {
+		return errors.New("unsupported origin library")
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var one int
+	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM origin_library o JOIN library l ON l.id=o.library_id JOIN nodehost_node n ON n.id=o.node_id WHERE o.library_id=? AND o.node_id=? AND n.state='active' AND l.trashed_at_ms IS NULL AND NOT EXISTS(SELECT 1 FROM library_roots WHERE library_id=l.id)`, id, node).Scan(&one); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if _, err = tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms=? WHERE media_id IN (SELECT id FROM media WHERE library_id=?) AND missing_at_ms IS NULL`, timeToMillis(now), id); err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item.LibraryID != id || validateImportMediaFile(item) != nil {
+			return errors.New("invalid origin library")
+		}
+		if _, _, _, _, err = s.importMediaFileTx(ctx, plane, tx, item, now, 0, 0); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

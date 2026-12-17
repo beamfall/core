@@ -30,6 +30,7 @@ import (
 
 // Handler serves media-byte routes.
 type Handler struct {
+	OpenOrigin            func(context.Context, store.LibraryID, store.MediaFile, func() bool) (io.ReadSeekCloser, error)
 	store                 *store.Store
 	auth                  *auth.Service
 	tokens                *streamtoken.Service
@@ -2288,6 +2289,31 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	}
 	if ct := directMediaContentType(container, file.Path); ct != "" {
 		w.Header().Set("Content-Type", ct)
+	}
+	if strings.HasPrefix(file.Path, "origin://") {
+		if leased || partRequest || library.Encrypted || media.Class == store.MediaClassImage || h.OpenOrigin == nil {
+			http.Error(w, "media unavailable", http.StatusNotFound)
+			return
+		}
+		if h.hls != nil && media.DurationSeconds > 0 {
+			release, ok := h.hls.ReserveDirect(string(grant.SessionID)+"/"+string(mediaID), file.SizeBytes/int64(media.DurationSeconds)*8)
+			if !ok {
+				http.Error(w, "playback capacity reached", http.StatusServiceUnavailable)
+				return
+			}
+			defer release()
+		}
+		body, err := h.OpenOrigin(r.Context(), media.LibraryID, file, func() bool {
+			_, _, err := h.verifyMediaGrant(r.Context(), token, streamtoken.TargetMediaDirect)
+			return err == nil && (h.sealed == nil || !h.sealed(media.LibraryID))
+		})
+		if err != nil {
+			http.Error(w, "origin unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		defer body.Close()
+		serveOriginContent(w, r, filepath.Base(file.Path), file.ModTime, body)
+		return
 	}
 	// The cataloged file, primary or Part, is opened through a descriptor on the
 	// trusted root that holds it and bound to the regular file it resolved, so

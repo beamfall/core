@@ -3752,6 +3752,17 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	}
 	defer tx.Rollback()
 
+	media, file, created, displaced, err := s.importMediaFileTx(ctx, plane, tx, imported, now, admittedSize, admittedMtime)
+	if err != nil {
+		return Media{}, MediaFile{}, false, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Media{}, MediaFile{}, false, nil, err
+	}
+	return media, file, created, displaced, nil
+}
+
+func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *sql.Tx, imported ImportMediaFile, now time.Time, admittedSize, admittedMtime int64) (Media, MediaFile, bool, []MediaID, error) {
 	if !imported.managedAdmission {
 		_, foreign, err := importFingerprintOwnerTx(ctx, tx, imported)
 		if err != nil {
@@ -3995,9 +4006,6 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 				return Media{}, MediaFile{}, false, nil, err
 			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return Media{}, MediaFile{}, false, nil, err
 	}
 	return media, file, created, displaced, nil
 }

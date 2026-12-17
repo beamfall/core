@@ -97,8 +97,9 @@ type integrationActionRunnerHolder struct {
 }
 
 type App struct {
-	cfg   config.Config
-	store *store.Store
+	origins *nodehostd.Hub
+	cfg     config.Config
+	store   *store.Store
 	// degraded is set when the store booted with a corrupt database latched
 	// (CORE-0483); the app then serves only this handler. See degraded.go.
 	degraded   http.Handler
@@ -1100,6 +1101,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	origins := &nodehostd.Hub{}
+	mediaHTTP.OpenOrigin = func(ctx context.Context, library store.LibraryID, file store.MediaFile, valid func() bool) (io.ReadSeekCloser, error) {
+		id, _, err := st.OriginBinding(ctx, library)
+		if err != nil || id == "" {
+			return nil, nodehostd.ErrOffline
+		}
+		return origins.Open(ctx, id, originDigest(file.Path), file.SizeBytes, valid)
+	}
 	mediaHTTP.SetPrewarmEnvMode(cfg.PrewarmMode)
 	mediaHTTP.SetPlayback(playbackInfo)
 	managedSubtitles.handler.Store(mediaHTTP)
@@ -2163,6 +2172,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		jobClaimSafetyInterval: jobClaimSafetyInterval,
 		directHTTPS:            directHTTPS,
 		selfSigned:             selfSigned,
+		origins:                origins,
 		relay:                  relayClient,
 		portMapping:            portMap,
 		addrReady:              make(chan struct{}),
@@ -2956,6 +2966,8 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 			mtls.ClientAuth = tls.RequireAnyClientCert
 			nodeSvc := nodehost.NewServiceWithRegistry(time.Now, a.selfSigned, nodehost.NewStoreRegistry(a.store))
 			nsrv := nodehostd.NewServer(nodeSvc, nodehostd.ProductionPolicy(), mtls, a.logger)
+			a.configureOrigins(nodeSvc)
+			nsrv.Origins = a.origins
 			a.logger.Info("node-host session listener starting", "addr", nodeLn.Addr().String())
 			jobsDone.Add(1)
 			go func() {
