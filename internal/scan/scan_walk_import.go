@@ -53,6 +53,12 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 		s.keepPresentFailed.Store(true)
 		return false, err
 	}
+	// A verified surviving copy can take over during the missing-file
+	// sweep. Refresh only its own presence, not the absent primary's.
+	if stored.FromCopy && task.fingerprint == stored.ContentFingerprint {
+		s.keepPresent(task.path)
+		return true, s.ctx.Err()
+	}
 	previous := task.relinkFrom
 	if (!stored.OK || stored.FromCopy) && previous == "" {
 		previous, err = s.st.RecoverableFingerprintPath(s.ctx, s.req.LibraryID, task.fingerprint)
@@ -70,7 +76,7 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 	}
 	// The probe failed, but the sampled bytes already disprove the old
 	// copy association. Do not promote it in the missing-file sweep.
-	if stored.FromCopy && task.fingerprint != stored.ContentFingerprint {
+	if stored.FromCopy {
 		return true, s.skipRejectedStream(task.path)
 	}
 	s.keepPresent(task.path)

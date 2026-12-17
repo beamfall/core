@@ -144,7 +144,7 @@ func (tagBackfillParser) TagHydrationMarker() string { return "complete" }
 
 func TestPromotedTagCopyIsHydrated(t *testing.T) {
 	// feature:scan-pipeline
-	for _, mode := range []string{"encrypted", "ignored"} {
+	for _, mode := range []string{"encrypted", "ignored", "probe failure"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			st, err := store.Open(ctx, storetest.MigratedDataDir(t), store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
@@ -169,9 +169,17 @@ func TestPromotedTagCopyIsHydrated(t *testing.T) {
 			primary := writeScanFile(t, root, "first.mp3", []byte("same audio"))
 			copyPath := writeScanFile(t, root, "other.mp3", []byte("same audio"))
 			h := &markingMetadataHydrator{st: st, capability: MetadataHydrationCapability{MediaClasses: []store.MediaClass{store.MediaClassAudio}, MarkerField: "complete"}}
+			var fail, injected atomic.Bool
+			prober := poolProbeFunc(func(_ context.Context, path string) (ffmpeg.Probe, error) {
+				if fail.Load() && path == copyPath {
+					injected.Store(true)
+					return ffmpeg.Probe{}, fmt.Errorf("temporary probe failure")
+				}
+				return ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 30}, nil
+			})
 			run := func() {
 				t.Helper()
-				_, err := scanFromCheckpoint(ctx, st, fakeProber{probe: ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 30}}, nil, map[string]FilenameParser{imageRuleFixturePlugin: tagBackfillParser{}}, nil, resolver, nil, map[string]MetadataHydrator{imageRuleFixturePlugin: h}, fixedGovernor(1), nil, Request{LibraryID: lib, Root: root}, jobCheckpoint{}, time.Now(), nil)
+				_, err := scanFromCheckpoint(ctx, st, prober, nil, map[string]FilenameParser{imageRuleFixturePlugin: tagBackfillParser{}}, nil, resolver, nil, map[string]MetadataHydrator{imageRuleFixturePlugin: h}, fixedGovernor(1), nil, Request{LibraryID: lib, Root: root}, jobCheckpoint{}, time.Now(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -186,7 +194,12 @@ func TestPromotedTagCopyIsHydrated(t *testing.T) {
 			} else if err := os.Rename(primary, filepath.Join(root, ".hidden")); err != nil {
 				t.Fatal(err)
 			}
+			fail.Store(mode == "probe failure")
 			run()
+			if fail.Load() && (!injected.Load() || len(h.calls) != 1) {
+				t.Fatalf("probe failed = %v, hydration = %v", injected.Load(), h.calls)
+			}
+			fail.Store(false)
 			after, err := st.MediaFileFingerprintInLibrary(ctx, lib, copyPath)
 			if err != nil || !after.OK || after.FromCopy || before.MediaID != after.MediaID {
 				t.Fatalf("promotion: %+v %v", after, err)
