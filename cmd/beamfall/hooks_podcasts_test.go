@@ -224,10 +224,22 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 			wantTitle, wantShow, wantNumber = "Sunrise", "New Horizon", 8
 		}
 		if jobID == "unlock-remove" {
+			before, err := st.MediaFileFingerprintInLibrary(ctx, lib.ID, path)
+			if err != nil || !before.OK || before.ModTime.IsZero() {
+				t.Fatalf("missing stat before unlock: %+v %v", before, err)
+			}
 			for _, name := range []string{"year", "date", "description"} {
 				if _, err := st.SetMediaFieldLock(ctx, id, name, false, filter); err != nil {
 					t.Fatal(err)
 				}
+			}
+			after, err := st.MediaFileFingerprintInLibrary(ctx, lib.ID, path)
+			if err != nil || !after.ModTime.Equal(before.ModTime) || after.ContentFingerprint != before.ContentFingerprint {
+				t.Errorf("unlock changed file stat: %+v %v", after, err)
+			}
+			result, err := scanpkg.Scan(ctx, st, ffmpeg.New(), nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
+			if err != nil || result.FilesChanged != 0 {
+				t.Errorf("unlock counted %d changed files: %v", result.FilesChanged, err)
 			}
 			wantTitle, wantShow, wantNumber = "Sunrise", "New Horizon", 8
 		}
