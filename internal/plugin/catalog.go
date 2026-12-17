@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	// CatalogURL is the schema 2 catalog. The registry leaves the last schema 1
-	// artifact frozen at catalog-index.v1.json for older servers.
-	CatalogURL             = "https://registry.beamfall.com/catalog-index.v2.json"
+	// CatalogURL includes IDs that older SDKs reject even in a signed
+	// schema 2 document. Keep their original index independently readable.
+	CatalogURL             = DefaultOfficialRegistryBaseURL + "/catalog-index.full.v2.json"
+	legacyCatalogURL       = DefaultOfficialRegistryBaseURL + "/catalog-index.v2.json"
 	catalogResponseMaxSize = 1 << 20
 )
 
