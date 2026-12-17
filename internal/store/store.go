@@ -723,6 +723,9 @@ type ImportMediaFile struct {
 	// KeepParsedTitle preserves the title of an unchanged tagged file when
 	// this pass only has a filename fallback.
 	KeepParsedTitle bool
+	// TagHydrationMarker identifies a successful, authoritative tag parse.
+	// Replacing the bytes reopens hydration in the file import transaction.
+	TagHydrationMarker string
 	// VideoWidthHint/VideoHeightHint carry the probed frame size; 0 when the
 	// probe was unavailable (re-scans without FFmpeg keep the stored values).
 	VideoWidthHint  int

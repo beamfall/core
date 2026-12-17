@@ -3935,6 +3935,20 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
+	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle && !plane.encrypted {
+		// A crash after this transaction must leave changed bytes eligible
+		// for hydration even when the next scan takes the stat fast path.
+		if replacedFingerprint != "" {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int WHERE media_id = ? AND field = ?`, mediaID, marker); err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
+		}
+		if imported.Year == 0 {
+			if err := clearScannedYearTx(ctx, tx, mediaID); err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
+		}
+	}
 	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, imported, plane.encrypted, keepTitle, keepProbeFacts)
 	if err != nil {
 		return Media{}, MediaFile{}, false, nil, err
@@ -4232,6 +4246,24 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 		return "", ValidationError("a file with the same content is retained in a library's trash or missing files")
 	}
 	return "", ValidationError("a file with the same content is already in a library")
+}
+
+// An absent tag retracts only a previously scanned year. A filename-only
+// import or a year supplied by another source retains the usual fallback.
+func clearScannedYearTx(ctx context.Context, tx *sql.Tx, id MediaID) error {
+	source, err := fieldProvenanceTx(ctx, tx, id, "year")
+	if err != nil || source != MutationSourceScan {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE media SET year = NULL WHERE id = ? AND year_identified = 0`, id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	return deleteFieldProvenanceTx(ctx, tx, id, "year")
 }
 
 // upsertMediaRowForImportTx inserts or updates the Media row for an imported

@@ -8,7 +8,8 @@ import (
 
 type podcastScanParser struct{ *feeds.Parser }
 
-func (podcastScanParser) ReadsEmbeddedTags() {}
+func (podcastScanParser) ReadsEmbeddedTags()         {}
+func (podcastScanParser) TagHydrationMarker() string { return feeds.HydratedField }
 
 // Local files have no reliable subscription identity. Matching titles and
 // ordinals alone cannot establish that two files are alternate encodings.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
@@ -93,5 +94,44 @@ func TestExcludedReplacementCannotAnchorVersions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type tagBackfillParser struct{ probeClassParser }
+
+func (tagBackfillParser) ReadsEmbeddedTags() {}
+func (tagBackfillParser) ImportStandalone()  {}
+
+func TestTagBackfillDefersUnverifiedBytes(t *testing.T) {
+	// feature:scan-pipeline
+	ctx := t.Context()
+	st := storetest.Open(t)
+	lib, resolver := imageRuleLibrary(t, st, []store.MediaClass{store.MediaClassAudio})
+	root := t.TempDir()
+	path := writeScanFile(t, root, "item.mp3", []byte("original"))
+	req := Request{LibraryID: lib, Root: root}
+	probes := 0
+	prober := poolProbeFunc(func(context.Context, string) (ffmpeg.Probe, error) {
+		probes++
+		return ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 10}, nil
+	})
+	parsers := map[string]FilenameParser{imageRuleFixturePlugin: tagBackfillParser{}}
+	initial, err := Scan(ctx, st, prober, nil, parsers, nil, resolver, req)
+	if err != nil || len(initial.Files) != 1 || probes != 1 {
+		t.Fatalf("initial scan: %+v, probes %d, %v", initial, probes, err)
+	}
+	writeScanFile(t, root, "item.mp3", []byte("changed bytes"))
+	original := sampleScanFile
+	t.Cleanup(func() { sampleScanFile = original })
+	injected := false
+	sampleScanFile = func(_ context.Context, p string, _ store.SampleFingerprintCheck) (string, error) {
+		injected = p == path
+		return "", fmt.Errorf("unstable sample")
+	}
+	req.Backfill = true
+	h := &fakeMetadataHydrator{capability: MetadataHydrationCapability{MediaClasses: []store.MediaClass{store.MediaClassAudio}, MarkerField: "complete"}}
+	_, err = scanFromCheckpoint(ctx, st, prober, nil, parsers, nil, resolver, nil, map[string]MetadataHydrator{imageRuleFixturePlugin: h}, fixedGovernor(1), nil, req, jobCheckpoint{}, time.Now(), nil)
+	if err != nil || !injected || probes != 1 || len(h.calls) != 0 {
+		t.Fatalf("injected %v probes %d hydration %d err %v", injected, probes, len(h.calls), err)
 	}
 }

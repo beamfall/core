@@ -104,12 +104,13 @@ type scanWalkState struct {
 	localArtwork  LocalArtworkImporter
 	folderPosters bool
 	// parserReadsTags is set when the parser implements embeddedTagParser.
-	parserReadsTags   bool
-	containerArtwork  ContainerArtworkImporter
-	containerResolver ContainerEntityResolver
-	containerArt      map[store.EntityID]*containerArtChoice
-	localReleases     map[localArtSlot]bool
-	localMatched      map[localArtSlot]bool
+	parserReadsTags    bool
+	tagHydrationMarker string
+	containerArtwork   ContainerArtworkImporter
+	containerResolver  ContainerEntityResolver
+	containerArt       map[store.EntityID]*containerArtChoice
+	localReleases      map[localArtSlot]bool
+	localMatched       map[localArtSlot]bool
 	// ownerResolver, ownerCache and ownerArt carry the folder owner sidecars
 	// (CORE-4264): the resolver seam, each container's single owner ("" for
 	// none) and the per-scan choice for each owner slot.

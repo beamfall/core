@@ -400,7 +400,10 @@ func (a *hydrationAdapter) recordFingerprint(ctx context.Context, mediaID store.
 // successful probe. The replace path respects locks and source precedence.
 func (a *hydrationAdapter) decideWrite(ctx context.Context, input scanpkg.MetadataHydrationInput, key string) (HydrationWrite, error) {
 	if a.rehydrator == nil {
-		if _, ok := a.mapper.(interface{ RefreshProbedFields() }); ok && input.MetadataProbed {
+		if _, ok := a.mapper.(interface{ RefreshProbedFields() }); ok {
+			if !input.MetadataProbed {
+				return HydrationWriteSkip, nil
+			}
 			return HydrationWriteReplace, nil
 		}
 		return HydrationWriteFresh, nil

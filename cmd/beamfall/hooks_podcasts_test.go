@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +38,13 @@ func TestPodcastTagsSurviveServerRestart(t *testing.T) {
 			checkPodcastRestart(t, audio, mode == "backfill")
 		})
 	}
+}
+
+type failingTagProbe struct{ called atomic.Bool }
+
+func (p *failingTagProbe) Probe(context.Context, string) (ffmpeg.Probe, error) {
+	p.called.Store(true)
+	return ffmpeg.Probe{}, errors.New("temporary probe failure")
 }
 
 func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
@@ -77,6 +87,9 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 	wantTitle, wantShow, wantNumber := "Dawn", "Horizon", float64(7)
 	for _, jobID := range []store.JobID{"initial", "repeat", "retag", "repeat-retag", "remove", "repeat-remove"} {
 		if jobID == "retag" && backfill {
+			if _, err := st.SetMediaFieldLock(ctx, id, "year", true, filter); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := st.SetMediaFieldLock(ctx, id, "date", true, filter); err != nil {
 				t.Fatal(err)
 			}
@@ -90,6 +103,17 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 				t.Fatal(err)
 			}
 			writeAudio(corrected)
+			if !backfill {
+				probe := &failingTagProbe{}
+				_, err := scanpkg.Scan(ctx, st, probe, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
+				if err != nil || !probe.called.Load() {
+					t.Fatalf("probe failed to run: %v", err)
+				}
+				prior, err := st.Media(ctx, id, filter)
+				if err != nil || prior.Title != "Dawn" || prior.Year != 2024 {
+					t.Errorf("failed probe changed metadata: %q %d, %v", prior.Title, prior.Year, err)
+				}
+			}
 			wantTitle, wantShow, wantNumber = "Sunrise", "New Horizon", 8
 		}
 		if jobID == "remove" {
@@ -98,6 +122,18 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 				t.Fatal(err)
 			}
 			writeAudio(stripped)
+			if !backfill {
+				// Commit the new fingerprint without a hydrator, as if interrupted
+				// after import. A normal restart must finish the missing work.
+				partial, err := scanpkg.Scan(ctx, st, ffmpeg.New(), nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
+				if err != nil || len(partial.Files) != 1 || partial.Files[0].MediaID != id {
+					t.Fatalf("partial import: %+v, %v", partial, err)
+				}
+				pending, err := st.MediaLackingFieldInLibrary(ctx, lib.ID, store.MediaClassAudio, feeds.HydratedField)
+				if _, ok := pending[id]; err != nil || !ok {
+					t.Errorf("changed fingerprint kept completion marker: %v", err)
+				}
+			}
 		}
 		job, err := scanpkg.NewJob(scanpkg.JobRequest{ID: jobID, Backfill: backfill && jobID == "initial", LibraryID: lib.ID, Root: root, CreatedAt: time.Now().UTC()})
 		if err != nil {
@@ -154,6 +190,9 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 		case wantNumber == 8 && backfill:
 			wantDescription = "My notes"
 		case jobID == "remove" || jobID == "repeat-remove":
+			if media.Year != 0 {
+				t.Errorf("%s retained year %d", jobID, media.Year)
+			}
 			for _, name := range []string{"description", "date"} {
 				if field, exists := got[name]; exists {
 					t.Errorf("%s retained %s: %+v", jobID, name, field)
@@ -163,7 +202,7 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 		case wantNumber == 8:
 			wantYear, wantDescription = 2025, "Corrected"
 		}
-		if got["date"].Date.Year() != wantYear || got["description"].Text != wantDescription {
+		if media.Year != wantYear || got["date"].Date.Year() != wantYear || got["description"].Text != wantDescription {
 			t.Fatalf("%s episode fields = %+v", jobID, fields)
 		}
 	}

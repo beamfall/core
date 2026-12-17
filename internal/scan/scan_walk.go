@@ -124,13 +124,18 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			state.parser = parsers[pluginID]
 			_, state.folderPosters = state.parser.(folderPosterParser)
 			_, state.parserReadsTags = state.parser.(embeddedTagParser)
+			if tagged, ok := state.parser.(interface{ TagHydrationMarker() string }); ok {
+				state.tagHydrationMarker = tagged.TagHydrationMarker()
+			}
 			state.metadataHydrator = metadataHydrators[pluginID]
 			if state.metadataHydrator != nil {
 				state.metadataCapability = state.metadataHydrator.Capability()
 			}
 		}
 	}
-	if req.Backfill && state.metadataHydrator != nil && prober != nil {
+	// An interrupted tag refresh leaves its marker unset. Replay must finish
+	// hydration even when the ordinary scan now sees an unchanged file.
+	if (req.Backfill || state.tagHydrationMarker != "") && state.metadataHydrator != nil && prober != nil {
 		stale, err := metadataBackfillStale(ctx, st, req.LibraryID, state.metadataCapability)
 		if err != nil {
 			return Result{}, err

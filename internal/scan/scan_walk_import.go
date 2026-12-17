@@ -34,6 +34,17 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if err := s.refreshMovedRow(task); err != nil {
 		return err
 	}
+	// Never commit a changed fingerprint on a failed tag probe. A stale
+	// fast-path item also needs the worker's verified probe: retrying here
+	// could read replacement bytes after an unstable sample.
+	_, stale := s.backfillStale[task.stored.MediaID]
+	needsTags := !task.fastPath && s.tagHydrationMarker != "" && (s.prober != nil || task.stored.OK)
+	needsBackfill := task.fastPath && stale && s.parserReadsTags
+	if !task.probe.succeeded && !imageClassForPath(path) && (needsTags || needsBackfill) {
+		slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", path)
+		s.keepPresent(path)
+		return s.ctx.Err()
+	}
 	if s.excludesStreams(task.probe.hasVideo, task.probe.hasAudio) {
 		s.keepPresent(path)
 		return nil
@@ -173,6 +184,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// parser fields, or a Media without a duration) refreshes them.
 	if task.probe.succeeded {
 		applyProbeFacts(&imported, task.probe.value)
+		imported.TagHydrationMarker = s.tagHydrationMarker
 	} else {
 		imported.KeepProbeFacts = true
 	}
@@ -399,6 +411,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	if probeSucceeded {
 		probe := task.probe.value
 		applyProbeFacts(&imported, probe)
+		imported.TagHydrationMarker = s.tagHydrationMarker
 		probeTags = probe.Tags
 		probeChapters = probe.Chapters
 	}
