@@ -789,7 +789,7 @@ export function ConsoleArea() {
                 </SectionMenu>
                 <div className="console-content">
                   {adminSession && (
-                    <div className="mb-5">
+                    <div className="mb-5 hidden md:block">
                       <WorkspaceHeading title={t(routeTitle ?? "consoleHeading")} />
                     </div>
                   )}
