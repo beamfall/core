@@ -128,19 +128,20 @@ func runOrigin(ctx context.Context, data string) error {
 		if _, err = f.ReadAt(b, offset); err != nil {
 			return err
 		}
-		if !unchanged(f, e.info) {
+		if !unchanged(f, e.info) || !e.item.VerifyBlock(offset, b) {
 			return nodehostd.ErrOffline
 		}
 		return ctx.Err()
 	}
 	delay := time.Second
 	for ctx.Err() == nil {
-
-		_ = nodehostd.AttachRefreshing(ctx, cfg, build, items, read, func() { fmt.Printf("Connected %d\n", len(items)); delay = time.Second }, refresh)
-		if ctx.Err() != nil {
-			break
+		if err == nil {
+			_ = nodehostd.AttachRefreshing(ctx, cfg, build, items, read, func() { fmt.Printf("Connected %d\n", len(items)); delay = time.Second }, refresh)
+			if ctx.Err() != nil {
+				break
+			}
+			fmt.Println("Disconnected")
 		}
-		fmt.Println("Disconnected")
 		select {
 		case <-ctx.Done():
 			return nil
@@ -149,9 +150,12 @@ func runOrigin(ctx context.Context, data string) error {
 		delay = min(30*time.Second, delay*2)
 		// Rewalk even when the first connection failed. Reuse verified
 		// manifests so a long outage doesn't repeatedly hash the whole drive.
-		source, items, err = indexOrigin(ctx, root, source)
-		if err != nil {
-			return err
+		next, batch, scanErr := indexOrigin(ctx, root, source)
+		err = scanErr
+		if err == nil {
+			source, items = next, batch
+		} else {
+			fmt.Println("Refresh failed; retrying")
 		}
 	}
 	return nil
@@ -171,6 +175,27 @@ func openOrigin(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 }
 
+// WalkDir must also open directories nonblocking if an entry is swapped
+// for a FIFO between enumeration and descent. fs.ReadDir sorts the result.
+type originWalk struct{ root *os.Root }
+
+func (w originWalk) Open(name string) (fs.File, error) {
+	before, err := w.root.Lstat(name)
+	if err != nil || !before.IsDir() {
+		return nil, nodehostd.ErrOffline
+	}
+	f, err := w.root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	now, err := f.Stat()
+	if err != nil || !os.SameFile(before, now) {
+		_ = f.Close()
+		return nil, nodehostd.ErrOffline
+	}
+	return f, nil
+}
+
 func indexOrigin(ctx context.Context, root *os.Root, previous map[string]localEntry) (map[string]localEntry, []nodehostd.Item, error) {
 	byName := make(map[string]localEntry, len(previous))
 	for _, e := range previous {
@@ -181,7 +206,7 @@ func indexOrigin(ctx context.Context, root *os.Root, previous map[string]localEn
 	runner := ffmpeg.New()
 	runner.SetHardeningShim(ffmpeg.DefaultShimPath())
 	budget := nodehostd.MaxIndexBytes
-	err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(originWalk{root}, ".", func(name string, d fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -205,7 +230,10 @@ func indexOrigin(ctx context.Context, root *os.Root, previous map[string]localEn
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		if err == nil && info.Size() == 0 {
+			return nil
+		}
+		if err != nil || !info.Mode().IsRegular() {
 			return errors.New("incomplete media entry")
 		}
 		f, err := openOrigin(root, name)

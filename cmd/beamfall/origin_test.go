@@ -57,6 +57,15 @@ func TestOriginReconnect(t *testing.T) {
 	if err != nil || len(items) != 0 {
 		t.Fatal(err, items)
 	}
+	if err := root.WriteFile(name, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, items, err := indexOrigin(t.Context(), root, next); err != nil || len(items) != 0 {
+		t.Fatal("empty download blocked index", err)
+	}
+	if err := root.Remove(name); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := exec.LookPath("mkfifo"); err != nil {
 		t.Skip("mkfifo unavailable")
 	}
@@ -64,6 +73,10 @@ func TestOriginReconnect(t *testing.T) {
 	cmd.Dir = dir
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
+	}
+	if f, err := (originWalk{root}).Open(name); err == nil {
+		_ = f.Close()
+		t.Fatal("descended into FIFO")
 	}
 	result := make(chan error, 1)
 	go func() {

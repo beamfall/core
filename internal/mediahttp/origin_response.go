@@ -66,11 +66,21 @@ func (w *originResponse) Write(data []byte) (int, error) {
 func serveOriginContent(w http.ResponseWriter, r *http.Request, name string, mod time.Time, body io.ReadSeeker) {
 	// Bound multipart framing, including zero-length suffix ranges that
 	// would otherwise permit unlimited MIME parts without any media bytes.
-	if strings.Count(r.Header.Get("Range"), ",") >= 16 {
+	ranges := r.Header.Get("Range")
+	invalid := strings.Count(ranges, ",") >= 16
+	if !invalid && strings.HasPrefix(ranges, "bytes=") {
+		for _, part := range strings.Split(strings.TrimPrefix(ranges, "bytes="), ",") {
+			if suffix, ok := strings.CutPrefix(strings.TrimSpace(part), "-"); ok && strings.Trim(strings.TrimSpace(suffix), "0") == "" {
+				invalid = true
+				break
+			}
+		}
+	}
+	if invalid {
 		if size, err := body.Seek(0, io.SeekEnd); err == nil {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 		}
-		http.Error(w, "too many ranges", http.StatusRequestedRangeNotSatisfiable)
+		http.Error(w, "invalid range request", http.StatusRequestedRangeNotSatisfiable)
 		return
 	}
 	if r.Method == http.MethodHead {

@@ -447,6 +447,21 @@ func (f *remoteFile) Seek(off int64, whence int) (int64, error) {
 	f.at = off
 	return off, nil
 }
+
+// VerifyBlock checks a complete requested block against the indexed bytes.
+// Both endpoints check it so changed local bytes never leave the satellite.
+func (m Item) VerifyBlock(base int64, data []byte) bool {
+	if base < 0 || base >= m.Size || base%blockSize != 0 || int64(len(data)) != min(blockSize, m.Size-base) {
+		return false
+	}
+	offset := base / blockSize * sha256.Size
+	if offset+sha256.Size > int64(len(m.Blocks)) {
+		return false
+	}
+	sum := sha256.Sum256(data)
+	return bytes.Equal(sum[:], m.Blocks[offset:offset+sha256.Size])
+}
+
 func (f *remoteFile) Read(b []byte) (int, error) {
 	if f.ctx.Err() != nil {
 		return 0, f.ctx.Err()
@@ -476,9 +491,7 @@ func (f *remoteFile) Read(b []byte) (int, error) {
 		if _, err := io.ReadFull(f.Conn, data); err != nil {
 			return 0, err
 		}
-		sum := sha256.Sum256(data)
-		hashOffset := base / blockSize * sha256.Size
-		if !bytes.Equal(sum[:], f.m.Blocks[hashOffset:hashOffset+sha256.Size]) || !f.check() {
+		if !f.m.VerifyBlock(base, data) || !f.check() {
 			return 0, ErrOffline
 		}
 		f.block = data

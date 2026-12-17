@@ -29,6 +29,11 @@ func TestOriginRangeIntegrity(t *testing.T) {
 	if err = item.Commit(ctx, bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
+	tail := data[512<<10:]
+	if !item.VerifyBlock(512<<10, tail) || item.VerifyBlock(512<<10, make([]byte, len(tail))) || item.VerifyBlock(1, tail) || item.VerifyBlock(0, tail) {
+		t.Fatal("invalid origin block verification")
+	}
+
 	if !item.Valid() {
 		t.Fatal("invalid fixture")
 	}
