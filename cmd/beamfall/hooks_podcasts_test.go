@@ -106,7 +106,7 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 	if !backfill {
 		jobs = append(jobs, "copy", "repeat-copy", "move", "repeat-move", "new-inode")
 	} else {
-		jobs = append(jobs, "unlock-remove")
+		jobs = append(jobs[:6], "unlock-remove")
 	}
 	for _, jobID := range jobs {
 		copyPath := filepath.Join(root, "S09E07 - Duplicate.mp3")
@@ -204,7 +204,7 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 			}
 			wantTitle, wantShow, wantNumber = "Sunrise", "New Horizon", 8
 		}
-		if jobID == "remove" || jobID == "unlock-remove" {
+		if jobID == "remove" {
 			stripped, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Sunrise", "-metadata", "album=New Horizon", "-metadata", "track=8", "-f", "mp3", "pipe:1").Output()
 			if err != nil {
 				t.Fatal(err)
@@ -306,4 +306,38 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 			t.Fatalf("%s episode fields = %+v", jobID, fields)
 		}
 	}
+}
+
+func TestNumberOnlyEpisodeKeepsTaggedYear(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Listening", false, feeds.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "07.mp3")
+	for _, title := range []string{"Dawn", ""} {
+		if err := os.WriteFile(path, []byte("tags"+title), 0600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		scan, err := scanpkg.Scan(ctx, st, datedEpisodeProbe(title), nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
+		if err != nil || len(scan.Files) != 1 {
+			t.Fatalf("scan %+v %v", scan, err)
+		}
+		got, err := st.Media(ctx, scan.Files[0].MediaID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+		if err != nil || got.Year != 2024 {
+			t.Fatalf("title %q year %d %v", title, got.Year, err)
+		}
+	}
+}
+
+type datedEpisodeProbe string
+
+func (p datedEpisodeProbe) Probe(context.Context, string) (ffmpeg.Probe, error) {
+	return ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 60, Tags: map[string]string{"date": "2024-01-01", "title": string(p)}}, nil
 }

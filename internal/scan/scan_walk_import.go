@@ -176,6 +176,19 @@ func (s *scanWalkState) refreshMovedRow(task *workerTask) error {
 	return task.err
 }
 
+// Keep the fast and full paths consistent when the parser can recover a
+// publication year but cannot supply a display title.
+func (s *scanWalkState) applyParsedMetadata(imported *store.ImportMediaFile, path string, parseProbe ParseProbe, parsed ParsedMedia, parsedOK, authoritative bool) {
+	if parsedOK {
+		imported.Title = extraDisplayTitle(s.extrasRoot, path, parsedMediaTitle(s.parser, path, parseProbe, parsed.Title))
+		imported.Year = parsed.Year
+	} else if years, ok := s.parser.(interface {
+		YearWithoutTitle(string, map[string]string) int
+	}); ok && authoritative {
+		imported.Year = years.YearWithoutTitle(path, parseProbe.Tags)
+	}
+}
+
 func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	path := task.path
 	stored := task.stored
@@ -247,10 +260,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			return s.queueContextRefusal(path, parsed, contextRefusalReason(s.parser, path, parseProbe, s.directoryContext(path)))
 		}
 		parsedFields = parserMediaFields(s.parser, path, parseProbe)
-		if parsedOK {
-			imported.Title = extraDisplayTitle(s.extrasRoot, path, parsedMediaTitle(s.parser, path, parseProbe, parsed.Title))
-			imported.Year = parsed.Year
-		}
+		s.applyParsedMetadata(&imported, path, parseProbe, parsed, parsedOK, authoritative)
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
 	}
 	// Filename hints on an unchanged, unprobed file must not replace a
@@ -470,10 +480,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 			return s.queueContextRefusal(path, parsed, contextRefusalReason(s.parser, path, parseProbe, s.directoryContext(path)))
 		}
 		parsedFields = parserMediaFields(s.parser, path, parseProbe)
-		if parsedOK {
-			imported.Title = extraDisplayTitle(s.extrasRoot, path, parsedMediaTitle(s.parser, path, parseProbe, parsed.Title))
-			imported.Year = parsed.Year
-		}
+		s.applyParsedMetadata(&imported, path, parseProbe, parsed, parsedOK, authoritative)
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
 	}
 	// The fast path took every file whose size and mtime are unchanged, so a

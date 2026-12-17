@@ -462,3 +462,30 @@ func TestTagRefreshPreservesCopyYearAndLockedMarker(t *testing.T) {
 		t.Error("lost locked marker")
 	}
 }
+
+func TestEncryptedTagRefreshReopensMarkerAfterRename(t *testing.T) {
+	ctx := t.Context()
+	st, media := seededEncryptedMedia(t, "tag-refresh")
+	defer st.Close()
+	item := encryptedImport(media.LibraryID, "sha256:tag-refresh", "/enc/renamed.mkv")
+	item.TagHydrationMarker = "complete"
+	item.Year = 2024
+	if _, _, err := st.ImportMediaFile(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMediaFields(ctx, media.ID, []MediaField{{Name: "complete", Type: EntityFieldFlag, Flag: true}}); err != nil {
+		t.Fatal(err)
+	}
+	item.Path = "/enc/renamed-again.mkv"
+	item.Year = 0
+	if _, _, err := st.ImportMediaFile(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := parserFieldsByName(t, st, media.ID)["complete"]; ok {
+		t.Error("retained pre-move marker")
+	}
+	got, err := st.Media(ctx, media.ID, LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil || got.Year != 0 {
+		t.Errorf("retained year %d %v", got.Year, err)
+	}
+}

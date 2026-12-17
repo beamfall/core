@@ -11,6 +11,12 @@ type podcastScanParser struct{ *feeds.Parser }
 func (podcastScanParser) ReadsEmbeddedTags()         {}
 func (podcastScanParser) TagHydrationMarker() string { return feeds.HydratedField }
 
+// A filename containing only an ordinal has no usable title, but its
+// embedded publication date still applies to the catalogue.
+func (podcastScanParser) YearWithoutTitle(path string, tags map[string]string) int {
+	return feeds.MapHydration(tags, path).PublishedYear
+}
+
 // Local files have no reliable subscription identity. Matching titles and
 // ordinals alone cannot establish that two files are alternate encodings.
 func (podcastScanParser) ImportStandalone() {}

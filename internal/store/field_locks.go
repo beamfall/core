@@ -257,6 +257,17 @@ func setMediaFieldLockTx(ctx context.Context, tx *sql.Tx, id MediaID, field stri
 	if locked {
 		err = recordFieldProvenanceTx(ctx, tx, id, field, MutationSourceManual)
 	} else {
+		// A probe may have skipped this value while it was locked. Make
+		// the next scan revisit this item even if the file is unchanged.
+		if !fixed || field == "title" || field == "year" {
+			if _, err := tx.ExecContext(ctx, `UPDATE media_file SET mtime_ms = 0
+                WHERE media_id = ? AND missing_at_ms IS NULL AND provisional = 0
+                AND EXISTS (SELECT 1 FROM media_field_provenance
+                    WHERE media_id = ? AND field = ? AND source IN (?, ?))`,
+				id, id, field, MutationSourceManual, MutationSourceLocal); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx,
 			"DELETE FROM media_field_provenance WHERE media_id = ? AND field = ?", id, field)
 	}

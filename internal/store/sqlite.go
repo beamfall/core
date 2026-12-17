@@ -3947,7 +3947,7 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
-	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle && !plane.encrypted {
+	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle {
 		// A crash after this transaction must leave changed bytes or paths eligible
 		// for hydration even when the next scan takes the stat fast path.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int WHERE media_id = ? AND field = ?
@@ -4341,9 +4341,8 @@ func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID,
 	// keeps its recorded source and a scan write never demotes it.
 	// The title always follows the filename; summary/year record only when the
 	// import carries a value (the same empty-never-clobbers arm as the CASE). The
-	// encrypted-library plane has no provenance table (it carries no media_field
-	// side tables either) — skip it there.
-	if !encrypted {
+	// protected plane records tag provenance alongside its local fields.
+	if !encrypted || imported.TagHydrationMarker != "" {
 		if err := recordFieldProvenanceTx(ctx, tx, media.ID, "title", MutationSourceScan); err != nil {
 			return Media{}, false, err
 		}
