@@ -127,14 +127,25 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 	}
 	nonImageProbes := make(map[string]ParseProbe, len(candidates))
 	nonImageFirst := ""
+	// Only eligible siblings count towards the folder grammar. Retain all
+	// probe facts so unchanged files can also be excluded on the fast path.
+	eligible := candidates[:0]
 	for i, candidate := range candidates {
 		decision.probes[candidate] = probes[i]
+		if s.excludesStreams(probes[i].HasVideo, probes[i].HasAudio) {
+			continue
+		}
+		eligible = append(eligible, candidate)
 		if !imageClassForPath(candidate) {
 			nonImageProbes[candidate] = probes[i]
 			if nonImageFirst == "" {
 				nonImageFirst = candidate
 			}
 		}
+	}
+	candidates = eligible
+	if len(candidates) == 1 {
+		s.directoryContexts[dir] = ParseContext{FamilyScope: s.familyScope, DirectoryMediaFileCount: DirectoryMediaFileCountSingle}
 	}
 	if dirParser != nil && len(nonImageProbes) >= 2 && !hasMediaSubdirs {
 		dirParsed, dirReason, handled := dirParser.ParseDirectory(dir, nonImageProbes, hasMediaSubdirs)
@@ -170,9 +181,9 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 		if !hasContext {
 			return nil, nil
 		}
-		for i, candidate := range candidates {
+		for _, candidate := range candidates {
 			isImage := imageClassForPath(candidate)
-			parseProbe := probes[i]
+			parseProbe := decision.probes[candidate]
 			parseCtx := s.directoryContext(candidate)
 			legacy, legacyOK := s.parser.Parse(candidate, parseProbe)
 			parsed, accepted := contextual.ParseWithContext(candidate, parseProbe, parseCtx)
@@ -422,7 +433,7 @@ func (s *scanWalkState) flushPendingParts() error {
 		if err := s.hydrateMetadata(media, first.imported.Path, first.imported.ContentFingerprint, first.tags, first.probed, true); err != nil {
 			return err
 		}
-	} else if err := s.hydrateUnchanged(media, first.imported.Path, first.imported.ContentFingerprint); err != nil {
+	} else if err := s.hydrateUnchanged(media, first.imported.Path, first.imported.ContentFingerprint, probeOutcome{}); err != nil {
 		return err
 	}
 	if s.folderPosters {

@@ -68,6 +68,7 @@ func assertExactPluginDependencyModules(t *testing.T, tags string, want []string
 
 func TestFirstPartyParserHooksHaveExactPluginIdentities(t *testing.T) {
 	want := map[string]reflect.Type{
+		feeds.PluginID:   reflect.TypeOf(podcastScanParser{}),
 		books.PluginID:   reflect.TypeOf(audiobookScanParser{}),
 		archive.PluginID: reflect.TypeOf(archive.New()),
 		filmtv.PluginID:  reflect.TypeOf(filmtv.New()),

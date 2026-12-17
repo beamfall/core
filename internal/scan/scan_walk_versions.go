@@ -154,6 +154,20 @@ type directoryVersion struct {
 	parsed ParsedMedia
 }
 
+// Parsers in mixed audio/video libraries can distinguish two versions by
+// stream kind. Both a cached file and its directory anchors need that fact
+// even when the unchanged-file path intentionally skips probing.
+func (s *scanWalkState) cachedStreamProbe(id store.MediaID) (ParseProbe, error) {
+	if s.parser == nil || !slices.Contains(s.mediaClasses, store.MediaClassAudio) || !slices.Contains(s.mediaClasses, store.MediaClassVideo) {
+		return ParseProbe{}, nil
+	}
+	class, err := s.st.MediaClass(s.ctx, id)
+	if err != nil {
+		return ParseProbe{}, err
+	}
+	return ParseProbe{HasVideo: class == store.MediaClassVideo, HasAudio: class == store.MediaClassAudio}, nil
+}
+
 func (s *scanWalkState) directoryVersions(dir string) (map[string]directoryVersion, map[string][]store.MediaID, error) {
 	files, err := s.st.MediaFilesInDirectory(s.ctx, s.req.LibraryID, dir)
 	if err != nil {
@@ -165,7 +179,11 @@ func (s *scanWalkState) directoryVersions(dir string) (map[string]directoryVersi
 		if file.PartOrdinal != 0 {
 			continue
 		}
-		parsed, parsedOK, refused := s.parseFilename(file.Path, ParseProbe{})
+		probe, err := s.cachedStreamProbe(file.MediaID)
+		if err != nil {
+			return nil, nil, err
+		}
+		parsed, parsedOK, refused := s.parseFilename(file.Path, probe)
 		if refused {
 			continue
 		}

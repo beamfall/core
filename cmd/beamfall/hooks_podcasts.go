@@ -1,0 +1,39 @@
+package main
+
+import (
+	"github.com/beamfall/core/internal/app"
+	"github.com/beamfall/core/internal/store"
+	feeds "github.com/beamfall/plugin-podcasts"
+)
+
+type podcastScanParser struct{ *feeds.Parser }
+
+func (podcastScanParser) ReadsEmbeddedTags() {}
+
+type podcastHydrationMapper struct{}
+
+func (podcastHydrationMapper) MarkerField() string         { return feeds.HydratedField }
+func (podcastHydrationMapper) ExternalIDSchemes() []string { return nil }
+
+func (podcastHydrationMapper) MapHydration(tags map[string]string, path string) app.HydrationPlan {
+	h := feeds.MapHydration(tags, path)
+	var fields []store.MediaField
+	addText := func(name, value string) {
+		if value != "" {
+			fields = append(fields, store.MediaField{Name: name, Type: store.EntityFieldText, Text: value})
+		}
+	}
+	addText("title", h.Title)
+	addText("show", h.Show)
+	addText("description", h.Description)
+	if h.EpisodeNumber > 0 {
+		fields = append(fields, store.MediaField{Name: "episode-number", Type: store.EntityFieldNumber, Number: float64(h.EpisodeNumber)})
+	}
+	if h.SeasonNumber > 0 {
+		fields = append(fields, store.MediaField{Name: "season", Type: store.EntityFieldNumber, Number: float64(h.SeasonNumber)})
+	}
+	if !h.Published.IsZero() {
+		fields = append(fields, store.MediaField{Name: "date", Type: store.EntityFieldDate, Date: h.Published.UTC()})
+	}
+	return app.HydrationPlan{MediaFields: fields, MarkComplete: len(fields) > 0}
+}

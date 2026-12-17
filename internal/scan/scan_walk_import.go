@@ -13,14 +13,43 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
+// A soundtrack does not make a video an audio item. The prober already
+// excludes attached pictures from HasVideo. Keep the existing fallback for
+// unknown bundles and files without conclusive stream evidence.
+func (s *scanWalkState) excludesStreams(video, audio bool) bool {
+	if len(s.mediaClasses) == 0 {
+		return false
+	}
+	if video {
+		return !slices.Contains(s.mediaClasses, store.MediaClassVideo)
+	}
+	return audio && !slices.Contains(s.mediaClasses, store.MediaClassAudio)
+}
+
 func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if task.err != nil {
 		return task.err
 	}
 	path := task.path
-	if decision, err := s.preflightDirectory(path); err != nil {
+	if err := s.refreshMovedRow(task); err != nil {
 		return err
-	} else if decision != nil && decision.refused {
+	}
+	if s.excludesStreams(task.probe.hasVideo, task.probe.hasAudio) {
+		s.keepPresent(path)
+		return nil
+	}
+	decision, err := s.preflightDirectory(path)
+	if err != nil {
+		return err
+	}
+	if decision != nil {
+		probe := decision.probes[path]
+		if s.excludesStreams(probe.HasVideo, probe.HasAudio) {
+			s.keepPresent(path)
+			return nil
+		}
+	}
+	if decision != nil && decision.refused {
 		return s.queueContextRefusal(path, decision.refusal, decision.refusalReason)
 	} else if decision.skipsStillImage(path) {
 		// A catalogued image this scan now leaves out goes missing here
@@ -31,9 +60,6 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 			return err
 		}
 		return s.ctx.Err()
-	}
-	if err := s.refreshMovedRow(task); err != nil {
-		return err
 	}
 	if err := s.relinkMovedFile(task); err != nil {
 		return err
@@ -175,6 +201,12 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			Tags:            task.probe.value.Tags,
 		}
 		authoritative = true
+	} else if !authoritative {
+		cached, err := s.cachedStreamProbe(stored.MediaID)
+		if err != nil {
+			return err
+		}
+		parseProbe = cached
 	}
 	if s.parser != nil {
 		var refused bool
@@ -188,6 +220,12 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			imported.Year = parsed.Year
 		}
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
+	}
+	// Filename hints on an unchanged, unprobed file must not replace a
+	// title or year previously obtained from embedded tags.
+	if s.parserReadsTags && !authoritative {
+		imported.KeepParsedTitle = true
+		imported.Year = 0
 	}
 	// Files in a local-extractor Library and still images always import on their
 	// own: fast and full paths must agree regardless of transient probe or
@@ -247,7 +285,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		return err
 	}
 	s.noteVersion(versionKey, path, media.ID)
-	if err := s.hydrateUnchanged(media, path, stored.ContentFingerprint); err != nil {
+	if err := s.hydrateUnchanged(media, path, stored.ContentFingerprint, task.probe); err != nil {
 		return err
 	}
 	if err := s.queueCompletion(path, media.ID, stored.ContentFingerprint, imported.Class == store.MediaClassImage); err != nil {
@@ -538,10 +576,13 @@ func applyProbeFacts(imported *store.ImportMediaFile, probe ffmpeg.Probe) {
 // hydrateUnchanged hydrates an unchanged file again when a backfill scan owes
 // it hydration, and otherwise, or when its probe fails, refreshes its sidecar
 // alone, which needs no probe.
-func (s *scanWalkState) hydrateUnchanged(media store.Media, path, fingerprint string) error {
+func (s *scanWalkState) hydrateUnchanged(media store.Media, path, fingerprint string, cached probeOutcome) error {
 	if _, stale := s.backfillStale[media.ID]; stale && s.metadataHydrator != nil && s.prober != nil {
 		if media.Class == store.MediaClassImage {
 			return s.hydrateMetadata(media, path, fingerprint, nil, false, false)
+		}
+		if cached.succeeded {
+			return s.hydrateMetadata(media, path, fingerprint, cached.value.Tags, true, false)
 		}
 		probe, probeErr := s.prober.Probe(s.ctx, path)
 		if probeErr == nil {

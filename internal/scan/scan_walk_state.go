@@ -39,7 +39,8 @@ type scanWalkState struct {
 	familyScope string
 	// imageRule is what the walk does with still images, from the classes
 	// the Library's Plugin declares (CORE-0043, CORE-2361).
-	imageRule ImageRule
+	imageRule    ImageRule
+	mediaClasses []store.MediaClass
 	// tagHints is the Plugin's Bundle.EmbeddedTagHints: embedded tag names
 	// that fill a parse's named search hints (CORE-2333).
 	tagHints      map[string]string
@@ -273,7 +274,9 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		_, legacy := s.legacyParserPaths[task.path]
 		_, durationless := s.durationlessPaths[task.path]
 		_, localBackfill := s.localBackfillPaths[task.path]
-		if (legacy || durationless || localBackfill) && verified {
+		// Tag-aware parsers need the backfill probe before the title is written.
+		_, stale := s.backfillStale[task.stored.MediaID]
+		if (legacy || durationless || localBackfill || (stale && s.parserReadsTags)) && verified {
 			task.probeFile(ctx, s.prober)
 		}
 		if _, phashless := s.phashlessPaths[task.path]; phashless && verified && imageClassForPath(task.path) {
@@ -297,7 +300,12 @@ func (s *scanWalkState) skipOrPropagate(path string, err error) error {
 		s.keepPresent(path)
 		return nil
 	}
-	if errors.Is(err, errUnstableSample) || errors.Is(err, fs.SkipDir) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, jobs.ErrYielded) || errors.Is(err, errImageDerivation) {
+	// A rejected checkpoint can fence this worker before the lease guard
+	// cancels its context. Even keepPresent would write as the stale owner.
+	if errors.Is(err, jobs.ErrLeaseLost) || errors.Is(err, jobs.ErrYielded) {
+		return err
+	}
+	if errors.Is(err, errUnstableSample) || errors.Is(err, fs.SkipDir) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errImageDerivation) {
 		return err
 	}
 	slog.Warn("scan: skipping unreadable or invalid file", "path", path, "error", err.Error())

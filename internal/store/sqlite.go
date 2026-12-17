@@ -3910,7 +3910,7 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 			// New bytes in the first Version's place describe it now.
 			first = imported.ContentFingerprint
 		}
-		keepTitle = first != "" && first != imported.ContentFingerprint
+		keepTitle = first != "" && (first != imported.ContentFingerprint || imported.KeepParsedTitle)
 		keepProbeFacts = keepTitle || (first != "" && imported.KeepProbeFacts)
 	}
 	// A further copy of bytes already live elsewhere leaves the Media as the

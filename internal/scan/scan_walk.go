@@ -95,6 +95,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		allowsVideo := true
 		if resolver, ok := identifier.(PluginMediaClassResolver); ok && pluginID != "" {
 			classes := resolver.PluginMediaClasses(pluginID)
+			state.mediaClasses = classes
 			state.imageRule = ImageRuleFor(classes)
 			allowsVideo = slices.Contains(classes, store.MediaClassVideo)
 		}
@@ -252,11 +253,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	// pass may infer that its already catalogued items should disappear.
 	canRetire := true
 	if state.libraryPluginID != "" {
-		var classes []store.MediaClass
-		if resolver, ok := identifier.(PluginMediaClassResolver); ok {
-			classes = resolver.PluginMediaClasses(state.libraryPluginID)
-		}
-		undeclared, err := st.LibraryHasUndeclaredMedia(ctx, req.LibraryID, classes)
+		undeclared, err := st.LibraryHasUndeclaredMedia(ctx, req.LibraryID, state.mediaClasses)
 		if err != nil {
 			return Result{}, err
 		}
