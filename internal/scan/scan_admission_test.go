@@ -205,7 +205,7 @@ func TestPromotedTagCopyIsHydrated(t *testing.T) {
 			}
 			fail.Store(false)
 			after, err := st.MediaFileFingerprintInLibrary(ctx, lib, copyPath)
-			if err != nil || !after.OK || after.FromCopy || before.MediaID != after.MediaID {
+			if err != nil || !after.ModTime.Equal(before.ModTime) || !after.OK || after.FromCopy || before.MediaID != after.MediaID {
 				t.Fatalf("promotion: %+v %v", after, err)
 			}
 			run()
@@ -380,5 +380,45 @@ func TestFailedTagProbeRefreshesSidecars(t *testing.T) {
 		if got, err := st.MediaFileSidecarCaptions(ctx, "", fp); err != nil || len(got) != want {
 			t.Errorf("sidecars = %+v want %d, %v", got, want, err)
 		}
+	}
+}
+
+func TestSupersededBytesAtNewPathUseFilenameFallback(t *testing.T) {
+	// feature:scan-pipeline
+	ctx := t.Context()
+	st := storetest.Open(t)
+	lib, resolver := imageRuleLibrary(t, st, []store.MediaClass{store.MediaClassAudio})
+	root := t.TempDir()
+	run := func(prober Prober) {
+		t.Helper()
+		_, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{imageRuleFixturePlugin: tagBackfillParser{}}, nil, resolver, Request{LibraryID: lib, Root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ok := fakeProber{probe: ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 30}}
+	first := writeScanFile(t, root, "a.mp3", []byte("original"))
+	run(ok)
+	original, err := st.MediaFileFingerprintInLibrary(ctx, lib, first)
+	if err != nil || !original.OK {
+		t.Fatal("missing original")
+	}
+	writeScanFile(t, root, "a.mp3", []byte("retagged audio"))
+	run(ok)
+	updated, err := st.MediaFileFingerprintInLibrary(ctx, lib, first)
+	if err != nil || updated.MediaID != original.MediaID || updated.ContentFingerprint == original.ContentFingerprint {
+		t.Fatalf("retag setup: %+v, %v", updated, err)
+	}
+	second := writeScanFile(t, root, "b.mp3", []byte("original"))
+	var failed atomic.Bool
+	run(poolProbeFunc(func(_ context.Context, path string) (ffmpeg.Probe, error) {
+		if path == second {
+			failed.Store(true)
+		}
+		return ffmpeg.Probe{}, fmt.Errorf("probe unavailable")
+	}))
+	got, err := st.MediaFileFingerprintInLibrary(ctx, lib, second)
+	if !failed.Load() || err != nil || !got.OK || got.MediaID == updated.MediaID || got.ContentFingerprint != original.ContentFingerprint {
+		t.Fatalf("fallback: %+v, injected %v, %v", got, failed.Load(), err)
 	}
 }
