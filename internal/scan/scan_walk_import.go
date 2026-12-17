@@ -45,6 +45,38 @@ func (s *scanWalkState) skipRejectedStream(path string) error {
 	return s.ctx.Err()
 }
 
+// Only genuinely new files can use filename-only metadata. Preserve the
+// previous row on a failed probe, including moves and protected paths.
+func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
+	stored, err := s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, task.path)
+	if err != nil {
+		s.keepPresentFailed.Store(true)
+		return false, err
+	}
+	previous := task.relinkFrom
+	if (!stored.OK || stored.FromCopy) && previous == "" {
+		previous, err = s.st.LiveFingerprintPath(s.ctx, s.req.LibraryID, task.fingerprint)
+		if err != nil {
+			s.keepPresentFailed.Store(true)
+			return false, err
+		}
+	}
+	if !stored.OK && previous == "" {
+		return false, nil
+	}
+	slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", task.path)
+	if previous != "" {
+		s.keepPresent(previous)
+	}
+	// The probe failed, but the sampled bytes already disprove the old
+	// copy association. Do not promote it in the missing-file sweep.
+	if stored.FromCopy && task.fingerprint != stored.ContentFingerprint {
+		return true, s.skipRejectedStream(task.path)
+	}
+	s.keepPresent(task.path)
+	return true, s.ctx.Err()
+}
+
 func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if task.err != nil {
 		return task.err
@@ -60,25 +92,10 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 		// Duration alone cannot authorize replacing or retracting tags.
 		task.probe = probeOutcome{}
 	}
-	if !task.probe.succeeded && !imageClassForPath(path) {
-		previous := task.relinkFrom
-		if !task.fastPath && s.tagHydrationMarker != "" && (!task.stored.OK || task.stored.FromCopy) && previous == "" {
-			// A different inode with known bytes is a move or a copy, not
-			// a new file eligible for filename-only metadata.
-			var err error
-			previous, err = s.st.LiveFingerprintPath(s.ctx, s.req.LibraryID, task.fingerprint)
-			if err != nil {
-				return err
-			}
-		}
-		needsTags := !task.fastPath && s.tagHydrationMarker != "" && (task.stored.OK || previous != "")
-		if needsTags {
-			slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", path)
-			if previous != "" {
-				s.keepPresent(previous)
-			}
-			s.keepPresent(path)
-			return s.ctx.Err()
+	if !task.fastPath && s.tagHydrationMarker != "" && !task.probe.succeeded && !imageClassForPath(path) {
+		deferred, err := s.deferUnprobedTags(task)
+		if err != nil || deferred {
+			return err
 		}
 	}
 	if s.excludesStreams(task.probe.hasVideo, task.probe.hasAudio) {

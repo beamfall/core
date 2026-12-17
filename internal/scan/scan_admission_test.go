@@ -267,6 +267,11 @@ func checkLabelledRecovery(t *testing.T, unstable bool) {
 
 func TestRejectedCopyCannotReplaceMissingPrimary(t *testing.T) {
 	// feature:scan-pipeline
+	t.Run("unsupported stream", func(t *testing.T) { checkRejectedCopy(t, false) })
+	t.Run("failed probe", func(t *testing.T) { checkRejectedCopy(t, true) })
+}
+
+func checkRejectedCopy(t *testing.T, fail bool) {
 	ctx := t.Context()
 	st := storetest.Open(t)
 	lib, resolver := imageRuleLibrary(t, st, []store.MediaClass{store.MediaClassAudio})
@@ -281,10 +286,13 @@ func TestRejectedCopyCannotReplaceMissingPrimary(t *testing.T) {
 			video := replace && p == second
 			if video {
 				rejected.Store(true)
+				if fail {
+					return ffmpeg.Probe{}, fmt.Errorf("probe unavailable")
+				}
 			}
 			return ffmpeg.Probe{HasVideo: video, AudioCodec: "aac", DurationSeconds: 60}, nil
 		})
-		if _, err := Scan(ctx, st, prober, nil, nil, nil, resolver, Request{Root: root, LibraryID: lib}); err != nil {
+		if _, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{imageRuleFixturePlugin: tagBackfillParser{}}, nil, resolver, Request{Root: root, LibraryID: lib}); err != nil {
 			t.Fatal(err)
 		}
 	}
