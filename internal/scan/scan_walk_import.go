@@ -46,6 +46,10 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	needsBackfill := task.fastPath && stale && s.parserReadsTags
 	if !task.probe.succeeded && !imageClassForPath(path) && (needsTags || needsBackfill) {
 		slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", path)
+		if task.relinkFrom != "" {
+			// The row still points to the original path until relink commits.
+			s.keepPresent(task.relinkFrom)
+		}
 		s.keepPresent(path)
 		return s.ctx.Err()
 	}
@@ -103,7 +107,7 @@ func (s *scanWalkState) relinkMovedFile(task *workerTask) error {
 		return nil
 	}
 	task.relinkFrom = ""
-	relinked, err := s.st.RelinkMovedMediaFile(s.ctx, s.req.LibraryID, task.fingerprint, from, task.path, task.info.identity, now())
+	relinked, err := s.st.RelinkMovedMediaFile(s.ctx, s.req.LibraryID, task.fingerprint, from, task.path, task.info.identity, now(), s.tagHydrationMarker != "")
 	if err != nil {
 		return err
 	}
@@ -188,7 +192,9 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// parser fields, or a Media without a duration) refreshes them.
 	if task.probe.succeeded {
 		applyProbeFacts(&imported, task.probe.value)
-		imported.TagHydrationMarker = s.tagHydrationMarker
+		if _, stale := s.backfillStale[stored.MediaID]; stale {
+			imported.TagHydrationMarker = s.tagHydrationMarker
+		}
 	} else {
 		imported.KeepProbeFacts = true
 	}
@@ -282,6 +288,9 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		return skipManagedAdmissionInFlight(err, path)
 	}
 	s.rememberVersionAnchor(versionKey, media.ID, stored.ContentFingerprint, parsed)
+	if stored.FromCopy && s.tagHydrationMarker != "" {
+		return s.queueCompletion(path, media.ID, stored.ContentFingerprint, false)
+	}
 	if groupedStillVersion(imported, file) {
 		return s.completeGroupedStill(media.ID, path, stored.ContentFingerprint)
 	}
@@ -523,7 +532,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	}
 	s.noteImported(path, media.ID)
 	s.committed = path
-	if !task.stored.OK || task.stored.ContentFingerprint != fingerprint {
+	if !task.stored.OK || task.stored.FromCopy || task.stored.ContentFingerprint != fingerprint {
 		after, err := s.st.MediaFileFingerprintByPath(s.ctx, path)
 		if err != nil {
 			return err
@@ -545,6 +554,11 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 			}
 			s.copiedPaths[path] = true
 		}
+	}
+	// A second copy shares the canonical Media. Its filename and folders
+	// must not contribute their own fallback metadata.
+	if s.copiedPaths[path] && s.tagHydrationMarker != "" {
+		return s.queueCompletion(path, media.ID, fingerprint, false)
 	}
 	s.rememberVersionAnchor(versionKey, media.ID, fingerprint, parsed)
 	if groupedStillVersion(imported, file) {

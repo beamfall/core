@@ -303,7 +303,7 @@ func (s *Store) UpsertScannedMediaTag(ctx context.Context, id MediaID, name, val
 }
 
 // ReplaceProbedMediaFields applies a successful probe and retracts missing
-// tags atomically. Only scan values without parser ownership may be removed.
+// tags atomically. Unlocked values without provenance have the default scan tier.
 func (s *Store) ReplaceProbedMediaFields(ctx context.Context, id MediaID, fields []MediaField, missing []string) error {
 	return s.upsertMediaFieldsWithSource(ctx, id, fields, MutationSourceScan, false, missing)
 }
@@ -346,20 +346,29 @@ func (s *Store) upsertMediaFieldsWithSource(ctx context.Context, id MediaID, fie
 		return err
 	}
 	for _, name := range missing {
-		result, err := tx.ExecContext(ctx, `DELETE FROM media_field_provenance
-            WHERE media_id = ? AND field = ? AND source = ? AND parser_owned = ?`,
-			id, name, MutationSourceScan, parserOwnedNone)
+		// Unlocking removes provenance. As in fieldProvenanceTx, an
+		// unrecorded value belongs to the parsed tier. Keep parser-owned
+		// fields and any explicit source other than the scanner.
+		var protected bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+            SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ?
+            AND (source <> ? OR parser_owned <> ?))`, id, name, MutationSourceScan, parserOwnedNone).Scan(&protected); err != nil {
+			return err
+		}
+		if protected {
+			continue
+		}
+		exists, err := mediaFieldExistsTx(ctx, tx, id, name)
 		if err != nil {
 			return err
 		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
+		if !exists {
 			continue
 		}
 		if err := deleteMediaFieldValueTx(ctx, tx, id, name); err != nil {
+			return err
+		}
+		if err := deleteFieldProvenanceTx(ctx, tx, id, name); err != nil {
 			return err
 		}
 		wrote = true

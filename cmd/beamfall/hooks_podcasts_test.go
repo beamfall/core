@@ -102,7 +102,49 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 	}
 	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
 	wantTitle, wantShow, wantNumber := "Dawn", "Horizon", float64(7)
-	for _, jobID := range []store.JobID{"initial", "repeat", "retag", "repeat-retag", "remove", "repeat-remove", "restore", "repeat-restore"} {
+	jobs := []store.JobID{"initial", "repeat", "retag", "repeat-retag", "remove", "repeat-remove", "restore", "repeat-restore"}
+	if !backfill {
+		jobs = append(jobs, "copy", "repeat-copy", "move", "repeat-move")
+	} else {
+		jobs = append(jobs, "unlock-remove")
+	}
+	for _, jobID := range jobs {
+		copyPath := filepath.Join(root, "S09E07 - Duplicate.mp3")
+		if jobID == "copy" {
+			if err := os.WriteFile(copyPath, audio, 0600); err != nil {
+				t.Fatal(err)
+			}
+			old := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(copyPath, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if jobID == "move" {
+			if err := os.Rename(copyPath, filepath.Join(root, ".hidden-copy")); err != nil {
+				t.Fatal(err)
+			}
+			moved := filepath.Join(root, "S03E07 - Renamed.mp3")
+			if err := os.Rename(path, moved); err != nil {
+				t.Fatal(err)
+			}
+			probe := &failingTagProbe{}
+			_, err := scanpkg.Scan(ctx, st, probe, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
+			if err != nil || !probe.called.Load() {
+				t.Fatalf("move failure not injected %v", err)
+			}
+			prior, err := st.MediaFileFingerprintByPath(ctx, path)
+			if err != nil || !prior.OK || prior.MediaID != id {
+				t.Errorf("lost prior row after deferred move: %+v %v", prior, err)
+			}
+			_, err = scanpkg.Scan(ctx, st, ffmpeg.New(), nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending, err := st.MediaLackingFieldInLibrary(ctx, lib.ID, store.MediaClassAudio, feeds.HydratedField)
+			if _, ok := pending[id]; !ok || err != nil {
+				t.Errorf("interrupted move kept stale marker: %v", err)
+			}
+		}
 		if jobID == "restore" {
 			writeAudio(audio)
 			wantTitle, wantShow, wantNumber = "Dawn", "Horizon", 7
@@ -139,7 +181,15 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 			}
 			wantTitle, wantShow, wantNumber = "Sunrise", "New Horizon", 8
 		}
-		if jobID == "remove" {
+		if jobID == "unlock-remove" {
+			for _, name := range []string{"year", "date", "description"} {
+				if _, err := st.SetMediaFieldLock(ctx, id, name, false, filter); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantTitle, wantShow, wantNumber = "Sunrise", "New Horizon", 8
+		}
+		if jobID == "remove" || jobID == "unlock-remove" {
 			stripped, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Sunrise", "-metadata", "album=New Horizon", "-metadata", "track=8", "-f", "mp3", "pipe:1").Output()
 			if err != nil {
 				t.Fatal(err)
@@ -204,15 +254,24 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 		for _, f := range fields {
 			got[f.Name] = f
 		}
+		if jobID == "copy" || jobID == "repeat-copy" || jobID == "move" || jobID == "repeat-move" {
+			wantSeason := float64(3)
+			if jobID == "copy" || jobID == "repeat-copy" {
+				wantSeason = 1
+			}
+			if got["season"].Number != wantSeason {
+				t.Errorf("%s season %v want %v", jobID, got["season"].Number, wantSeason)
+			}
+		}
 		if got["show"].Text != wantShow || got["episode-number"].Number != wantNumber || !got[feeds.HydratedField].Flag {
 			t.Fatalf("episode fields = %+v", fields)
 		}
 
 		wantYear, wantDescription := 2024, "Original"
 		switch {
-		case backfill && jobID != "initial" && jobID != "repeat":
+		case backfill && jobID != "unlock-remove" && jobID != "initial" && jobID != "repeat":
 			wantDescription = "My notes"
-		case jobID == "remove" || jobID == "repeat-remove":
+		case jobID == "remove" || jobID == "repeat-remove" || jobID == "unlock-remove":
 			if media.Year != 0 {
 				t.Errorf("%s retained year %d", jobID, media.Year)
 			}

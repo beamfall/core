@@ -4103,7 +4103,7 @@ func (s *Store) MovedMediaFileByIdentity(ctx context.Context, libraryID LibraryI
 // taking its bytes. A missing row comes back live. It reports false, changing
 // nothing, when the row is gone, its Media is trashed, another live file holds
 // to, or another live file has since taken the row's slot (CORE-0701).
-func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, fingerprint, from, to string, identity FileIdentity, seenAt time.Time) (bool, error) {
+func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, fingerprint, from, to string, identity FileIdentity, seenAt time.Time, refreshTags bool) (bool, error) {
 	if libraryID == "" {
 		return false, errors.New("library ID is required")
 	}
@@ -4119,9 +4119,12 @@ func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, f
 	if err != nil {
 		return false, err
 	}
+	// Invalidate the stat fast path in the same write as a tag-aware move.
+	// If interrupted before import, the next scan must parse the new path.
 	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE media_file
 		SET path = ?, missing_at_ms = NULL, last_seen_at_ms = ?,
+		    mtime_ms = CASE WHEN ? THEN 0 ELSE mtime_ms END,
 		    stat_device = ?, stat_inode = ?, stat_ctime_ns = ?
 		WHERE content_fingerprint = ? AND path = ? AND provisional = 0
 		  AND media_id IN (SELECT id FROM media WHERE library_id = ? AND trashed_at_ms IS NULL)
@@ -4133,7 +4136,7 @@ func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, f
 		      AND (live.part_ordinal = media_file.part_ordinal
 		        OR (live.part_role = 'motion' AND media_file.part_role = 'motion'))
 		  ))
-	`, to, timeToMillis(seenAt), identity.Device, identity.Inode, identity.CtimeNS,
+	`, to, timeToMillis(seenAt), refreshTags, identity.Device, identity.Inode, identity.CtimeNS,
 		fingerprint, from, libraryID, to)
 	if err != nil {
 		return false, err

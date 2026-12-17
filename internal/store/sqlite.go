@@ -3947,12 +3947,10 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 		}
 	}
 	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle && !plane.encrypted {
-		// A crash after this transaction must leave changed bytes eligible
+		// A crash after this transaction must leave changed bytes or paths eligible
 		// for hydration even when the next scan takes the stat fast path.
-		if replacedFingerprint != "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int WHERE media_id = ? AND field = ?`, mediaID, marker); err != nil {
-				return Media{}, MediaFile{}, false, nil, err
-			}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int WHERE media_id = ? AND field = ?`, mediaID, marker); err != nil {
+			return Media{}, MediaFile{}, false, nil, err
 		}
 		if imported.Year == 0 {
 			if err := clearScannedYearTx(ctx, tx, mediaID); err != nil {
@@ -4263,10 +4261,10 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 // import or a year supplied by another source retains the usual fallback.
 func clearScannedYearTx(ctx context.Context, tx *sql.Tx, id MediaID) error {
 	source, err := fieldProvenanceTx(ctx, tx, id, "year")
-	if err != nil || source != MutationSourceScan {
+	if err != nil || (source != "" && source != MutationSourceScan) {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE media SET year = NULL WHERE id = ? AND year_identified = 0`, id)
+	result, err := tx.ExecContext(ctx, `UPDATE media SET year = NULL WHERE id = ? AND year_identified = 0 AND year IS NOT NULL`, id)
 	if err != nil {
 		return err
 	}
