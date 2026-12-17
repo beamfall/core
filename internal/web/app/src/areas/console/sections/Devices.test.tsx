@@ -385,3 +385,26 @@ it("persists the selected inactivity period", async () => {
   await waitFor(() => expect(setConsoleConfig).toHaveBeenCalledWith({ deviceExpiryDays: 30 }));
   expect(trigger).toHaveTextContent("30 days");
 });
+
+it("serializes remote enrollment and expiry saves so older responses cannot reset the period", async () => {
+  const user = userEvent.setup();
+  vi.mocked(fetchConsoleConfig).mockResolvedValue({ ...config, deviceExpiryDays: 30 });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(setConsoleConfig).mockImplementationOnce(async () => {
+    await pending;
+    return { ...config, remoteEnrollmentEnabled: false };
+  });
+  renderDevices();
+  const trigger = await screen.findByRole("combobox", { name: "Revoke inactive devices" });
+  const toggle = await screen.findByRole("switch", { name: /allow remote enrollment/i });
+  await user.click(toggle);
+  expect(trigger).toBeDisabled();
+  await user.click(trigger);
+  expect(screen.queryByRole("option", { name: "90 days" })).toBeNull();
+  release();
+  await waitFor(() => expect(trigger).toBeEnabled());
+  expect(trigger).toHaveTextContent("30 days");
+});

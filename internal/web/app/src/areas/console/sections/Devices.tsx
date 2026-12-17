@@ -384,12 +384,12 @@ export function Devices() {
   const t = useT();
   const devices = useAsync(fetchDevices);
   const config = useAsync(fetchConsoleConfig);
-  const [savingExpiry, setSavingExpiry] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
   const [expiryError, setExpiryError] = useState(false);
   async function saveExpiry(value: string | null) {
-    if (value === null || savingExpiry) return;
+    if (value === null || savingConfig) return;
     const days = Number(value);
-    setSavingExpiry(true);
+    setSavingConfig(true);
     setExpiryError(false);
     try {
       const saved = await setConsoleConfig({ deviceExpiryDays: days });
@@ -398,7 +398,7 @@ export function Devices() {
     } catch {
       setExpiryError(true);
     } finally {
-      setSavingExpiry(false);
+      setSavingConfig(false);
     }
   }
   // Player Profiles for the binding dialog (ADR-0240 D2). A failed load leaves
@@ -441,8 +441,14 @@ export function Devices() {
   }
 
   async function onToggleRemote(enabled: boolean) {
-    const next = await setConsoleConfig({ remoteEnrollmentEnabled: enabled });
-    config.setData({ ...next, deviceExpiryDays: config.data?.deviceExpiryDays });
+    if (savingConfig) return;
+    setSavingConfig(true);
+    try {
+      const next = await setConsoleConfig({ remoteEnrollmentEnabled: enabled });
+      config.setData({ ...next, deviceExpiryDays: config.data?.deviceExpiryDays });
+    } finally {
+      setSavingConfig(false);
+    }
   }
 
   const list = devices.data ?? [];
@@ -483,7 +489,7 @@ export function Devices() {
             }
             control={
               <Select
-                disabled={savingExpiry}
+                disabled={savingConfig}
                 value={String(config.data.deviceExpiryDays)}
                 onValueChange={(value) => void saveExpiry(value)}
               >
@@ -589,6 +595,7 @@ export function Devices() {
               }
               control={
                 <Switch
+                  disabled={savingConfig}
                   checked={config.data.remoteEnrollmentEnabled}
                   onCheckedChange={(v) => void onToggleRemote(v)}
                   aria-label={t("remoteEnrollToggle")}
