@@ -182,6 +182,9 @@ test.describe("console", () => {
       await gotoConsole(page, route);
       await expect(page.getByRole("switch", { name: "Show advanced settings" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Lock Console" })).toBeVisible();
+      // Keep the workspace title available to heading navigation without a second visible banner.
+      const heading = page.locator(".console-content").getByRole("heading", { level: 1 });
+      await expect(heading).toHaveAccessibleName(/\S/);
       const title = page.locator(".console-content").getByRole("heading", { level: 2 }).first();
       await expect(title).toBeVisible();
       const box = await title.boundingBox();

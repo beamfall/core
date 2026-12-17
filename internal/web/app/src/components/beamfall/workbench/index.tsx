@@ -372,7 +372,7 @@ export function IconHeading({
   lead?: string;
 }) {
   return (
-    <div className="icon-heading">
+    <div className="icon-heading" data-slot="workspace-intro">
       <span className="icon-heading-badge">
         <Icon className="icon-heading-icon" aria-hidden />
       </span>

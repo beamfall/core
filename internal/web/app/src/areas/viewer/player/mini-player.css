@@ -28,7 +28,9 @@ body:has(.bf-mini-player) .bf-sidebar:not(.is-drawer) {
   padding: 14px 12px env(safe-area-inset-bottom, 0) 20px;
   background: color-mix(in oklab, var(--scrim) 96%, transparent);
   color: var(--on-scrim);
-  backdrop-filter: blur(12px);
+  border-block-start: 1px solid var(--border-hairline);
+  box-shadow: 0 -10px 30px color-mix(in oklab, var(--scrim) 16%, transparent);
+  backdrop-filter: blur(18px);
   view-transition-name: bf-mini-player;
 }
 
@@ -279,5 +281,23 @@ a.bf-mini-artwork:hover img {
   .bf-mini-button svg {
     width: 18px;
     height: 18px;
+  }
+}
+
+.bf-mini-controls .bf-mini-primary {
+  background: var(--on-scrim);
+  color: var(--scrim);
+}
+.bf-mini-controls .bf-mini-primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--on-scrim) 84%, var(--scrim));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bf-mini-button {
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      transform var(--duration-fast) var(--ease-standard);
+  }
+  .bf-mini-button:not(:disabled):active {
+    transform: scale(0.94);
   }
 }

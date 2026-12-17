@@ -1,8 +1,7 @@
-import { LayoutGrid } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router";
-import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
+import { WorkspaceHeading } from "@/components/layout/WorkspaceHeading";
 import { Input } from "@/components/ui/input";
 import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { fetchPluginSurfaces, isPluginSurfaceAllowedForHost } from "@/lib/graphql/pluginSurfaces";
@@ -53,22 +52,29 @@ export function PluginSurfacePage() {
   return (
     <AppShell actions={<ViewerActions />}>
       <div className="bf-page flex flex-col gap-6">
-        {surface && <IconHeading icon={LayoutGrid} title={surface.title} />}
-        {surface?.searchable && (
-          <div className="max-w-md">
-            <Input
-              aria-label={surface.searchPlaceholder || t("search")}
-              placeholder={surface.searchPlaceholder || t("search")}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
+        {surface && (
+          <WorkspaceHeading
+            title={surface.title}
+            actions={
+              surface.searchable && (
+                <Input
+                  type="search"
+                  aria-label={surface.searchPlaceholder || t("search")}
+                  placeholder={surface.searchPlaceholder || t("search")}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              )
+            }
+          />
         )}
         {!loaded && <p className="text-sm text-[var(--text-secondary)]">{t("loading")}</p>}
         {loaded && !surface && (
           <p className="text-sm text-[var(--text-secondary)]">{t("pluginSurfaceUnavailable")}</p>
         )}
-        {surface && <PluginSurfaceRenderer surface={surface} query={query} />}
+        {surface && (
+          <PluginSurfaceRenderer pageHeading={surface.title} surface={surface} query={query} />
+        )}
       </div>
     </AppShell>
   );

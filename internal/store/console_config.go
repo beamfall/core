@@ -164,6 +164,8 @@ type ConsoleConfig struct {
 	// StripPhotoMetadata serves image-class Media direct bytes without
 	// location and device metadata. Default ON.
 	StripPhotoMetadata bool
+	// DeviceExpiryDays is the idle pairing lifetime. Zero disables revocation.
+	DeviceExpiryDays int
 	// SessionLifetimeDays is how long a sign-in session lasts from enrollment
 	// or renewal. Default DefaultSessionLifetimeDays; 0 means it never expires.
 	SessionLifetimeDays int
@@ -237,6 +239,7 @@ type ConsoleConfigPatch struct {
 	ObservabilityEnabled       *bool
 	RemoteMaxBitrate           *int
 	StripPhotoMetadata         *bool
+	DeviceExpiryDays           *int
 	SessionLifetimeDays        *int
 	AdminSessionMinutes        *int
 }
@@ -337,6 +340,9 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 		if n, convErr := strconv.Atoi(raw); convErr == nil && n > 0 {
 			cfg.EventsRetentionDays = n
 		}
+	}
+	if n, err := strconv.Atoi(values[expiryKey]); err == nil && validExpiry(n) {
+		cfg.DeviceExpiryDays = n
 	}
 	if raw, ok := values[configSessionLifetimeDays]; ok {
 		if n, convErr := strconv.Atoi(raw); convErr == nil && validSessionLifetimeDays(n) {
@@ -447,6 +453,12 @@ func (s *Store) SetConsoleConfig(ctx context.Context, patch ConsoleConfigPatch, 
 			return ConsoleConfig{}, err
 		}
 		writes[configRemoteMaxBitrate] = strconv.Itoa(*patch.RemoteMaxBitrate)
+	}
+	if days := patch.DeviceExpiryDays; days != nil {
+		if !validExpiry(*days) {
+			return ConsoleConfig{}, ValidationError("deviceExpiryDays must be 0, 30, 90 or 180")
+		}
+		writes[expiryKey] = strconv.Itoa(*days)
 	}
 	if patch.SessionLifetimeDays != nil {
 		if !validSessionLifetimeDays(*patch.SessionLifetimeDays) {
@@ -1142,8 +1154,9 @@ func (s *Store) setServerConfigValues(ctx context.Context, writes map[string]str
 			VALUES (?, ?, ?)
 			ON CONFLICT(key) DO UPDATE SET
 				value = excluded.value,
-				updated_at_ms = excluded.updated_at_ms`,
-			key, writes[key], timeToMillis(now)); err != nil {
+				updated_at_ms = excluded.updated_at_ms
+			WHERE excluded.key <> ? OR server_config.value <> excluded.value`,
+			key, writes[key], timeToMillis(now), expiryKey); err != nil {
 			return err
 		}
 	}
