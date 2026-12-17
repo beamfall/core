@@ -811,3 +811,39 @@ func TestOfficialStandaloneCannotHideMissingExtensionSlot(t *testing.T) {
 		t.Fatalf("unknown parent slot: %v", err)
 	}
 }
+
+func TestOfficialKindSharingSurvivesSDKChange(t *testing.T) {
+	dir := t.TempDir()
+	var entries []InventoryEntry
+	for _, id := range []string{"older", "current"} {
+		b := inventoryBundle(id)
+		b.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person"}}
+		if id == "older" {
+			b.SDKCeiling = "0.1.0"
+		}
+		req := signedRegistryRequest(t, b, true)
+		trust := AssessPluginTrust(req.Artifact, req.Envelope, req.Roots, nil)
+		if trust.State != PluginTrusted || inventoryProvenance(req, trust) != ProvenanceFirstParty {
+			t.Fatal("expected trusted registry fixture")
+		}
+		entries = append(entries, InventoryEntry{Artifact: req.Artifact, ArtifactSHA256: artifactDigest(req.Artifact), Origin: req.Origin, Envelope: req.Envelope, Catalog: req.Catalog, Trust: trust, Provenance: ProvenanceFirstParty})
+	}
+	writeLastGoodInventory(t, dir, entries...)
+	inv, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := inv.Apply()
+	if err != nil || len(got) != 1 || got[0].ID != "current" {
+		t.Fatalf("restart: %v, %v", bundleIDs(got), err)
+	}
+	next := inventoryBundle("older")
+	next.Version = "1.1.0"
+	next.EntityKinds = got[0].EntityKinds
+	if _, err := inv.Stage(signedRegistryRequest(t, next, true)); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := inv.Apply(); err != nil || !ok || len(got) != 2 {
+		t.Fatalf("replacement: %v, %v", bundleIDs(got), err)
+	}
+}

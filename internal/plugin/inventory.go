@@ -371,7 +371,7 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 }
 
 // validateInventoryAdditions preserves the executable set as composed. Only
-// independent, compatible first-party registry bundles may share a kind, and
+// independent first-party registry bundles may share a kind, and
 // only with one another. An extension and its parent must always reach the
 // SDK together, even if the claimed parent declares no extension points.
 func validateInventoryAdditions(executable, staged []Bundle, entries []InventoryEntry, executableRefs map[ID][]string) error {
@@ -403,8 +403,10 @@ func validateInventoryAdditions(executable, staged []Bundle, entries []Inventory
 		}
 		seen[b.ID] = true
 		e := entries[i]
+		// Ownership survives SDK changes. Stage checks compatibility for
+		// new artifacts and validate omits incompatible owners at load time.
 		shared := e.Origin == BundleOriginRegistry && e.Trust.State == PluginTrusted && e.Provenance == ProvenanceFirstParty &&
-			b.Extends == nil && len(b.ExtensionPoints) == 0 && !parents[b.ID] && sdk.CompatibleWithSDK(b, sdk.Version)
+			b.Extends == nil && len(b.ExtensionPoints) == 0 && !parents[b.ID]
 		if !shared {
 			strict = append(strict, b)
 		}

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Compatible official entity declarations
-Core SHALL allow trusted first-party registry bundles with distinct IDs to share an entity kind when their archetypes agree and they are compatible standalone bundles. It SHALL reject conflicting archetypes, collisions with executable or untrusted owners, duplicate IDs and invalid extension relationships.
+Core SHALL allow trusted first-party registry bundles with distinct IDs to share an entity kind when their archetypes agree and they are standalone bundles. Previously admitted owners SHALL retain their kind declarations when an SDK change prevents loading them. It SHALL reject conflicting archetypes, collisions with executable or untrusted owners, duplicate IDs and invalid extension relationships.
 
 #### Scenario: Shared official kind
 - **WHEN** two compatible official packages declare the same kind and archetype
