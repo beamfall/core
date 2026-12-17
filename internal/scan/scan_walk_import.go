@@ -44,7 +44,7 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	}
 	if !task.probe.succeeded && !imageClassForPath(path) {
 		previous := task.relinkFrom
-		if !task.fastPath && s.tagHydrationMarker != "" && !task.stored.OK && previous == "" {
+		if !task.fastPath && s.tagHydrationMarker != "" && (!task.stored.OK || task.stored.FromCopy) && previous == "" {
 			// A different inode with known bytes is a move or a copy, not
 			// a new file eligible for filename-only metadata.
 			var err error

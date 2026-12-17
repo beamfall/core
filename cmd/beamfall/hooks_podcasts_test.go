@@ -104,7 +104,7 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 	wantTitle, wantShow, wantNumber := "Dawn", "Horizon", float64(7)
 	jobs := []store.JobID{"initial", "repeat", "retag", "repeat-retag", "remove", "repeat-remove", "restore", "repeat-restore"}
 	if !backfill {
-		jobs = append(jobs, "copy", "repeat-copy", "move", "repeat-move", "new-inode")
+		jobs = append(jobs, "copy", "repeat-copy", "promote", "repeat-promote", "move", "repeat-move", "new-inode")
 	} else {
 		jobs = append(jobs[:6], "unlock-remove")
 	}
@@ -119,11 +119,14 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 				t.Fatal(err)
 			}
 		}
+		if jobID == "promote" {
+			if err := os.Rename(path, filepath.Join(root, ".old-primary")); err != nil {
+				t.Fatal(err)
+			}
+			path = copyPath
+		}
 		if jobID == "move" || jobID == "new-inode" {
 			if jobID == "move" {
-				if err := os.Rename(copyPath, filepath.Join(root, ".hidden-copy")); err != nil {
-					t.Fatal(err)
-				}
 				moved := filepath.Join(root, "S03E07 - Renamed.mp3")
 				if err := os.Rename(path, moved); err != nil {
 					t.Fatal(err)
@@ -269,14 +272,7 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 		for _, f := range fields {
 			got[f.Name] = f
 		}
-		if jobID == "copy" || jobID == "repeat-copy" || jobID == "move" || jobID == "repeat-move" || jobID == "new-inode" {
-			wantSeason := float64(3)
-			if jobID == "new-inode" {
-				wantSeason = 4
-			}
-			if jobID == "copy" || jobID == "repeat-copy" {
-				wantSeason = 1
-			}
+		if wantSeason, check := map[store.JobID]float64{"copy": 1, "repeat-copy": 1, "promote": 9, "repeat-promote": 9, "move": 3, "repeat-move": 3, "new-inode": 4}[jobID]; check {
 			if got["season"].Number != wantSeason {
 				t.Errorf("%s season %v want %v", jobID, got["season"].Number, wantSeason)
 			}

@@ -104,7 +104,7 @@ type probeOutcome struct {
 // hash. Store access here is read-only; the store serializes it internally
 // (one write connection, ADR-0011 §1), so concurrent fills are safe alongside
 // the consumer's ordered writes.
-func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *store.Store, prober Prober, grabber FrameGrabber, reservations []store.StoredFingerprint) {
+func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *store.Store, prober Prober, grabber FrameGrabber, reservations []store.StoredFingerprint, refreshTags bool) {
 	stored, err := st.MediaFileFingerprintByPath(ctx, t.path)
 	if err != nil {
 		t.err = err
@@ -117,6 +117,21 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 	// sub-millisecond precision that would otherwise never match.
 	modTimeMS := t.info.modTime.UTC().Truncate(time.Millisecond)
 	statMatches := storedStatMatches(stored, t.info.size, modTimeMS)
+	// The copy's own stat can be unchanged while the primary disappears.
+	// Verify and probe the new primary before committing its path-derived tags.
+	if statMatches && stored.FromCopy && refreshTags {
+		primary, err := st.LiveFingerprintPath(ctx, libraryID, stored.ContentFingerprint)
+		if err != nil {
+			t.err = err
+			return
+		}
+		info, err := os.Stat(primary)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.err = err
+			return
+		}
+		statMatches = err == nil && info.Mode().IsRegular()
+	}
 	// Size and mtime alone are reused only while the recorded device, inode
 	// and ctime still match: a replacement written with the same size and
 	// mtime has another inode or ctime (CORE-0701). Without a recorded or
