@@ -16,3 +16,21 @@ The main SHALL bind the index to an operator-selected library and enforce normal
 #### Scenario: Incorrect identity
 - **WHEN** either certificate does not match its confirmed pin
 - **THEN** neither index publication nor playback succeeds
+
+### Requirement: Private host status
+A supervised local Core instance SHALL report encoder capabilities and scan outcomes only to the opt-in inherited native event pipe. Sending SHALL NOT delay a scan or include content, paths, or callable identifiers.
+
+#### Scenario: Scan attempt
+- **WHEN** a local scan handler finishes or fails
+- **THEN** the host may receive a fixed outcome byte, excluding yields and cancellations
+
+#### Scenario: Standalone
+- **WHEN** the native event pipe is absent
+- **THEN** server behavior remains unchanged
+
+### Requirement: Local hardware and folder integration
+Core SHALL expose the selected VideoToolbox or software encoder result to its private Mac host. Setup and Console SHALL mark library root fields for native folder selection without changing web-only operation.
+
+#### Scenario: Local media
+- **WHEN** a user explicitly selects a folder for a local library
+- **THEN** the host can populate the library root input without submitting it or granting remote access
