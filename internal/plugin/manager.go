@@ -958,7 +958,7 @@ func (m *AddonManager) installationIndex() map[string]InstalledAddonInfo {
 func (item InstalledAddonInfo) canUpdate(src RegistrySource, entry catalogindex.Entry) bool {
 	if item.Executable || item.Staged || item.Origin != BundleOriginRegistry ||
 		item.TrustState != PluginTrusted || item.Provenance != ProvenanceFirstParty ||
-		item.registryKeyID == "" || src.PublicKeys[item.registryKeyID] == "" {
+		len(src.PublicKeys) != 1 || item.registryKeyID == "" || src.PublicKeys[item.registryKeyID] == "" {
 		return false
 	}
 	current, next := normalizeSemver(item.Version), normalizeSemver(entry.Version)

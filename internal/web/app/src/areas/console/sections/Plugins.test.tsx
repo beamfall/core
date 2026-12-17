@@ -2266,11 +2266,15 @@ describe("Plugin store page (CORE-3966)", () => {
       registryID: "official",
       version: "0.1.10",
     });
+    vi.mocked(fetchPluginCatalog).mockRejectedValueOnce(new Error("reload failed"));
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Update" })).toBeNull());
+    expect(installPluginFromCatalog).toHaveBeenCalledTimes(2);
     vi.mocked(fetchPluginCatalog).mockResolvedValue({
       ...catalog,
       entries: [{ ...entry, staged: true, updateAvailable: false }],
     });
-    await user.click(screen.getByRole("button", { name: "Update" }));
+    await user.click(screen.getByRole("button", { name: "Refresh list" }));
     expect(await screen.findByText("Waiting to apply")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
     expect(removeInstalledPlugin).not.toHaveBeenCalled();

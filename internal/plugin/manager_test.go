@@ -1071,6 +1071,9 @@ func TestOfficialPackageUpdate(t *testing.T) {
 	if !active.canUpdate(src, next) {
 		t.Fatal("expected compatible newer version")
 	}
+	if active.canUpdate(RegistrySource{PublicKeys: map[string]string{"registry": "pinned", "other": "other"}}, next) {
+		t.Fatal("ambiguous registry signer")
+	}
 	for _, version := range []string{"0.1.9", "0.1.9+build", "0.1.9-rc.1", "0.1.8", "invalid"} {
 		candidate := next
 		candidate.Version = version
