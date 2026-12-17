@@ -334,7 +334,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"status":"ready"}` + "\n"))
 		}
 		return
-	case "/catalog-index.v2.json":
+	case "/catalog-index.v2.json", "/catalog-index.full.v2.json":
 		if snap == nil {
 			http.Error(w, "catalog unavailable", http.StatusServiceUnavailable)
 			return

@@ -1047,7 +1047,7 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 	}
 
 	signedCatalog, err := catalogindex.SignIndex(catalogindex.Index{
-		SchemaVersion: catalogindex.SchemaVersion,
+		SchemaVersion: catalogindex.SchemaVersionV2, // The repository endpoint promises schema 2.
 		Sequence:      sequence,
 		IssuedAt:      now,
 		Entries:       catalogEntries,

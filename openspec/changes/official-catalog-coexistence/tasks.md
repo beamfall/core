@@ -1,3 +1,3 @@
-- [ ] Select the expanded catalog and keep schema 2 publishing compatible.
-- [ ] Validate trusted sharing and reject unsafe combinations.
-- [ ] Check combined installation, updates and restart on an isolated server.
+- [x] Select the expanded catalog and keep schema 2 publishing compatible.
+- [x] Validate trusted sharing and reject unsafe combinations.
+- [x] Check combined installation, updates and restart on an isolated server.

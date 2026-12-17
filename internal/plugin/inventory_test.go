@@ -729,3 +729,85 @@ func TestInventoryRequireStageConfirmationNonTrustedStates(t *testing.T) {
 		t.Fatalf("staged standing = (%q, %q), want (Unrecognized, Sideloaded)", staged.Trust.State, staged.Provenance)
 	}
 }
+
+func TestOfficialKindSharing(t *testing.T) {
+	first, second := inventoryBundle("first"), inventoryBundle("second")
+	first.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person"}}
+	second.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person"}}
+	dir := t.TempDir()
+	inv, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"1.0.0", "1.1.0"} {
+		for _, b := range []Bundle{first, second} {
+			b.Version = version
+			if _, err := inv.Stage(signedRegistryRequest(t, b, true)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if bundles, applied, err := inv.Apply(); err != nil || !applied || len(bundles) != 2 {
+			t.Fatalf("apply %s: %d bundles, applied=%v, err=%v", version, len(bundles), applied, err)
+		}
+		inv, err = OpenInventory(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range inv.active.Entries {
+			if e.Catalog.Version != version {
+				t.Fatalf("unexpected revision %v", e.Catalog.Version)
+			}
+		}
+	}
+	for _, tc := range []string{"different archetype", "third party", "sideload", "executable"} {
+		t.Run(tc, func(t *testing.T) {
+			candidate := inventoryBundle("other")
+			candidate.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person"}}
+			if tc == "different archetype" {
+				candidate.EntityKinds[0].Archetype = "category"
+			}
+			if tc == "executable" {
+				if _, err := OpenInventory(dir, []Bundle{candidate}); err == nil || !strings.Contains(err.Error(), "global namespace") {
+					t.Fatalf("collision: %v", err)
+				}
+				return
+			}
+			req := signedRegistryRequest(t, candidate, tc != "third party")
+			if tc == "sideload" {
+				req = sideloadRequest(t, candidate, inventoryArtifact(t, candidate))
+			}
+			if _, err := inv.Stage(req); err == nil || !strings.Contains(err.Error(), "global namespace") {
+				t.Fatalf("collision: %v", err)
+			}
+			if _, ok, err := inv.StagedEntries(); ok || err != nil {
+				t.Fatalf("unexpected staged state: %v %v", ok, err)
+			}
+			other, err := OpenInventory(t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.Stage(req); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.Stage(signedRegistryRequest(t, first, true)); err == nil || !strings.Contains(err.Error(), "global namespace") {
+				t.Fatalf("reverse collision: %v", err)
+			}
+		})
+	}
+}
+
+func TestOfficialStandaloneCannotHideMissingExtensionSlot(t *testing.T) {
+	inv, err := OpenInventory(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := inventoryBundle("parent")
+	child := inventoryBundle("child")
+	child.Extends = &sdk.ExtensionBindingSpec{ParentPluginID: parent.ID, ExtensionPointID: "missing", Interface: "example.v1", InterfaceVersion: "1.0.0"}
+	if _, err := inv.Stage(signedRegistryRequest(t, child, true)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inv.Stage(signedRegistryRequest(t, parent, true)); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("unknown parent slot: %v", err)
+	}
+}

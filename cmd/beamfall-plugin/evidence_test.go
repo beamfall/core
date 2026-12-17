@@ -67,6 +67,9 @@ func TestRegistryPublicationEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if index.SchemaVersion != 2 {
+		t.Fatalf("catalog-index.v2.json has schema %d", index.SchemaVersion)
+	}
 	legal := index.Entries[0].Legal
 	if legal.SourceCommit != commit || legal.SourceSHA256 != sum("archive") || legal.ProvenanceSHA256 != sum(statement) || legal.Notices[0].SHA256 != sum("license") {
 		t.Fatal(legal)

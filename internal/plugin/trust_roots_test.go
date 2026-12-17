@@ -261,15 +261,15 @@ func TestDefaultRegistryConfigAndOfficialSignedInstallFromFileRoots(t *testing.T
 	}
 
 	// Build a signed official plugin artifact + catalog + revocations served via pluginserver.
-	musicBundle := inventoryBundle("music")
-	musicBundle.Version = "3.0.0"
-	musicBundle.SDKFloor = sdk.Version
-	musicBundle.SDKCeiling = sdk.Version
-	artifact := inventoryArtifact(t, musicBundle)
+	bundle := inventoryBundle("archive")
+	bundle.Version = "3.0.0"
+	bundle.SDKFloor = sdk.Version
+	bundle.SDKCeiling = sdk.Version
+	artifact := inventoryArtifact(t, bundle)
 	sum := sha256.Sum256(artifact)
 	hexSum := hex.EncodeToString(sum[:])
-	delivery := "music-3.0.0.json"
-	envBytes := buildCountersignedEnvelope(t, string(musicBundle.ID), musicBundle.Version, hexSum, authKeyID, authPriv, regKeyID, regPriv, checksVersion)
+	delivery := "archive-3.0.0.json"
+	envBytes := buildCountersignedEnvelope(t, string(bundle.ID), bundle.Version, hexSum, authKeyID, authPriv, regKeyID, regPriv, checksVersion)
 
 	serverDir := t.TempDir()
 	artDir := filepath.Join(serverDir, "artifacts")
@@ -283,7 +283,7 @@ func TestDefaultRegistryConfigAndOfficialSignedInstallFromFileRoots(t *testing.T
 		t.Fatal(err)
 	}
 	catPath := filepath.Join(serverDir, "catalog-index.v2.json")
-	if err := os.WriteFile(catPath, buildManagerTestCatalog(t, regPriv, regKeyID, 1, musicBundle.ID, musicBundle.Version, delivery, hexSum, revPub, revPriv), 0o600); err != nil {
+	if err := os.WriteFile(catPath, buildManagerTestCatalog(t, regPriv, regKeyID, 1, bundle.ID, bundle.Version, delivery, hexSum, revPub, revPriv), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	revPath := filepath.Join(serverDir, "revocations.json")
@@ -351,12 +351,17 @@ func TestDefaultRegistryConfigAndOfficialSignedInstallFromFileRoots(t *testing.T
 	// so bundled file roots perform all verification against the real official URLs.
 	mgr.SetHTTPClient(&http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, ".json") && strings.Contains(req.URL.Path, "catalog-index") && req.URL.Path != "/catalog-index.full.v2.json" {
+				t.Errorf("unexpected official catalog: %s", req.URL.Path)
+			}
 			clone := req.Clone(req.Context())
 			clone.URL.Scheme = "http"
 			clone.URL.Host = strings.TrimPrefix(srv.URL, "http://")
 			return http.DefaultTransport.RoundTrip(clone)
 		}),
 	})
+	// Simulate a configuration saved by a pre-expansion server.
+	defReg.CatalogURL = legacyCatalogURL
 	if _, err := mgr.SaveConfig(RegistryConfig{
 		SchemaVersion: 1,
 		Registries:    []RegistrySource{defReg},
@@ -369,7 +374,7 @@ func TestDefaultRegistryConfigAndOfficialSignedInstallFromFileRoots(t *testing.T
 		t.Fatalf("Catalog = (%#v, %v), want 1 Official entry", entries, err)
 	}
 
-	staged, err := mgr.InstallFromCatalog(ctx, DefaultOfficialRegistryID, string(musicBundle.ID), musicBundle.Version)
+	staged, err := mgr.InstallFromCatalog(ctx, DefaultOfficialRegistryID, string(bundle.ID), bundle.Version)
 	if err != nil {
 		t.Fatalf("InstallFromCatalog: %v", err)
 	}
@@ -393,7 +398,7 @@ func TestDefaultRegistryConfigAndOfficialSignedInstallFromFileRoots(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reg.IsOfficialSigned(musicBundle.ID) {
+	if !reg.IsOfficialSigned(bundle.ID) {
 		t.Fatal("expected signed official plugin installed via DefaultTrustRoots to report Registry.IsOfficialSigned() == true")
 	}
 

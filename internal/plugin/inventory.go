@@ -353,7 +353,7 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 	}
 	// Incompatible entries still hold their plugin ID and kind names: they are
 	// part of the recorded inventory and come back once replaced.
-	if err := validateInventoryAdditions(executable, recorded, i.executableRefs); err != nil {
+	if err := validateInventoryAdditions(executable, recorded, state.Entries, i.executableRefs); err != nil {
 		return nil, nil, err
 	}
 	// The executable-owned set is compiled in, so an SDK mismatch there is a
@@ -370,37 +370,53 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 	return bundles, incompatible, nil
 }
 
-// validateInventoryAdditions enforces the SDK's cross-bundle rules over the
-// bundles the inventory ADDS: staged bundles are validated as a set, and each
-// one must not take a plugin ID or an entity-kind name the executable-owned set
-// already owns (kind names are a global namespace). The executable-owned set is
-// deliberately not re-validated as a set: it is fixed at the composition root,
-// Core has always admitted it as-is, and inventory contents cannot change it.
-// executableRefs are the executable-owned plugins' credential ref claims made
-// outside their bundles (WithExecutableCredentialRefs).
-func validateInventoryAdditions(executable, staged []Bundle, executableRefs map[ID][]string) error {
-	if err := sdk.ValidateBundles(staged); err != nil {
+// validateInventoryAdditions preserves the executable set as composed. Only
+// independent, compatible first-party registry bundles may share a kind, and
+// only with one another. An extension and its parent must always reach the
+// SDK together, even if the claimed parent declares no extension points.
+func validateInventoryAdditions(executable, staged []Bundle, entries []InventoryEntry, executableRefs map[ID][]string) error {
+	type owner struct {
+		id        ID
+		archetype string
+		shared    bool
+	}
+	seen := make(map[ID]bool)
+	kinds := make(map[string]owner)
+	for _, b := range executable {
+		seen[b.ID] = true
+		for _, k := range b.EntityKinds {
+			kinds[k.Name] = owner{id: b.ID}
+		}
+	}
+	parents := make(map[ID]bool)
+	for _, b := range staged {
+		if b.Extends != nil {
+			parents[b.Extends.ParentPluginID] = true
+		}
+	}
+	// Every artifact has already passed per-bundle validation. Keep all
+	// graph participants and ordinary bundles under SDK set validation.
+	var strict []Bundle
+	for i, b := range staged {
+		if seen[b.ID] {
+			return fmt.Errorf("plugin %s: duplicate plugin ID across bundles", b.ID)
+		}
+		seen[b.ID] = true
+		e := entries[i]
+		shared := e.Origin == BundleOriginRegistry && e.Trust.State == PluginTrusted && e.Provenance == ProvenanceFirstParty &&
+			b.Extends == nil && len(b.ExtensionPoints) == 0 && !parents[b.ID] && sdk.CompatibleWithSDK(b, sdk.Version)
+		if !shared {
+			strict = append(strict, b)
+		}
+		for _, k := range b.EntityKinds {
+			if prev, ok := kinds[k.Name]; ok && (!prev.shared || !shared || prev.archetype != k.Archetype) {
+				return fmt.Errorf("entity kind %q is declared by both plugin %s and plugin %s; kind names are a global namespace", k.Name, prev.id, b.ID)
+			}
+			kinds[k.Name] = owner{id: b.ID, archetype: k.Archetype, shared: shared}
+		}
+	}
+	if err := sdk.ValidateBundles(strict); err != nil {
 		return err
-	}
-	executableIDs := make(map[ID]bool, len(executable))
-	kindOwner := map[string]ID{}
-	for _, bundle := range executable {
-		executableIDs[bundle.ID] = true
-		for _, kind := range bundle.EntityKinds {
-			if _, taken := kindOwner[kind.Name]; !taken {
-				kindOwner[kind.Name] = bundle.ID
-			}
-		}
-	}
-	for _, bundle := range staged {
-		if executableIDs[bundle.ID] {
-			return fmt.Errorf("plugin %s: duplicate plugin ID across bundles", bundle.ID)
-		}
-		for _, kind := range bundle.EntityKinds {
-			if owner, taken := kindOwner[kind.Name]; taken {
-				return fmt.Errorf("entity kind %q is declared by both plugin %s and plugin %s; kind names are a global namespace", kind.Name, owner, bundle.ID)
-			}
-		}
 	}
 	return validateSetupCredentialRefClaims(executable, staged, executableRefs)
 }

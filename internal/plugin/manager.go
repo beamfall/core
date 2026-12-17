@@ -335,7 +335,7 @@ func matchesOfficialRegistryURLs(src RegistrySource) bool {
 	if base != "" && base != strings.TrimRight(DefaultOfficialRegistryBaseURL, "/") {
 		return false
 	}
-	if cat != "" && cat != CatalogURL {
+	if cat != "" && cat != CatalogURL && cat != legacyCatalogURL {
 		return false
 	}
 	if rev != "" && rev != RevocationsURL {
@@ -474,8 +474,14 @@ func (m *AddonManager) rootsForRegistry(src RegistrySource) (PluginTrustRoots, P
 }
 
 func (m *AddonManager) newCatalogConsumer(src RegistrySource, roots PluginTrustRoots) (*CatalogConsumer, error) {
+	endpoint := src.effectiveCatalogURL()
+	// Upgrade saved official sources without rewriting their configuration
+	// or resetting the cached sequence floor.
+	if m.IsOfficialRegistry(src) {
+		endpoint = CatalogURL
+	}
 	consumer, err := NewCatalogConsumerForURLWithOptions(
-		src.effectiveCatalogURL(),
+		endpoint,
 		m.cachePath(src.ID, "catalog.v2"),
 		roots,
 		catalogindex.VerifyOptions{AllowThirdParty: src.AllowThirdParty},
