@@ -61,7 +61,7 @@ func runOrigin(ctx context.Context, data string) error {
 	if !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) == "/" || cfg.MainSPKIPin == "" || cfg.Addr == "" {
 		return errors.New("select an absolute media folder and confirm a pinned main")
 	}
-	root, err := os.OpenRoot(rootPath)
+	root, err := openOriginRoot(rootPath)
 	if err != nil {
 		return err
 	}
@@ -164,6 +164,33 @@ func runOrigin(ctx context.Context, data string) error {
 func unchanged(f *os.File, before os.FileInfo) bool {
 	now, err := f.Stat()
 	return err == nil && now.Mode().IsRegular() && os.SameFile(before, now) && now.Size() == before.Size() && now.ModTime().Equal(before.ModTime())
+}
+
+func openOriginRoot(name string) (*os.Root, error) {
+	if !filepath.IsAbs(name) {
+		return nil, nodehostd.ErrOffline
+	}
+	name = filepath.Clean(name)
+	before, err := os.Lstat(name)
+	if err != nil || !before.IsDir() {
+		return nil, nodehostd.ErrOffline
+	}
+	volume, err := os.Stat(filepath.VolumeName(name) + string(os.PathSeparator))
+	if err != nil || os.SameFile(before, volume) {
+		return nil, nodehostd.ErrOffline
+	}
+	// Keep the trailing dot: the kernel must resolve the selection as a
+	// directory even if a FIFO is substituted after Lstat.
+	root, err := os.OpenRoot(name + string(os.PathSeparator) + ".")
+	if err != nil {
+		return nil, err
+	}
+	now, err := root.Stat(".")
+	if err != nil || !os.SameFile(before, now) {
+		_ = root.Close()
+		return nil, nodehostd.ErrOffline
+	}
+	return root, nil
 }
 
 func openOrigin(root *os.Root, name string) (*os.File, error) {

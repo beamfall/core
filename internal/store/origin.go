@@ -127,6 +127,8 @@ func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node, build str
 		return err
 	}
 	// A peer disconnect after commit must not cancel catalog notifications.
+	// As in emitImportLocked, the separate events DB is best effort. A failed
+	// push is reconciled by reading the catalog, never by rolling back the import.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	for mid := range removed {

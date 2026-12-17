@@ -62,7 +62,7 @@ func TestOriginMultipart(t *testing.T) {
 
 func TestOriginRangeLimit(t *testing.T) {
 	r := httptest.NewRequest("GET", "/fixture", nil)
-	for _, request := range []string{"bytes=" + strings.Repeat("-0,", 100) + "0-0", "bytes=-0,-0", "bytes=-00"} {
+	for _, request := range []string{"bytes=" + strings.Repeat("-0,", 100) + "0-0", "bytes=-0,-0", "bytes=-00", "bytes=-+0", "bytes=-+0,0-0"} {
 		r.Header.Set("Range", request)
 		w := httptest.NewRecorder()
 		serveOriginContent(w, r, "test.flac", time.Time{}, strings.NewReader("abcdef"))

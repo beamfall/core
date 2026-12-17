@@ -23,7 +23,7 @@ func TestOriginStreamInventory(t *testing.T) {
 
 func TestOriginReconnect(t *testing.T) {
 	dir := t.TempDir()
-	root, err := os.OpenRoot(dir)
+	root, err := openOriginRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +73,19 @@ func TestOriginReconnect(t *testing.T) {
 	cmd.Dir = dir
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
+	}
+	if f, err := openOriginRoot(dir + "/" + name); err == nil {
+		_ = f.Close()
+		t.Fatal("accepted FIFO as root")
+	}
+	if err := root.Symlink("/", "alias"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"/", dir + "/alias"} {
+		if f, err := openOriginRoot(bad); err == nil {
+			_ = f.Close()
+			t.Fatal("accepted filesystem root")
+		}
 	}
 	if f, err := (originWalk{root}).Open(name); err == nil {
 		_ = f.Close()

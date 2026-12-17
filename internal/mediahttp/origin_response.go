@@ -70,6 +70,10 @@ func serveOriginContent(w http.ResponseWriter, r *http.Request, name string, mod
 	invalid := strings.Count(ranges, ",") >= 16
 	if !invalid && strings.HasPrefix(ranges, "bytes=") {
 		for _, part := range strings.Split(strings.TrimPrefix(ranges, "bytes="), ",") {
+			if strings.Contains(part, "+") {
+				invalid = true
+				break
+			}
 			if suffix, ok := strings.CutPrefix(strings.TrimSpace(part), "-"); ok && strings.Trim(strings.TrimSpace(suffix), "0") == "" {
 				invalid = true
 				break

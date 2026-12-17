@@ -83,7 +83,9 @@ func dial(ctx context.Context, cfg DialConfig) (*tls.Conn, error) {
 		},
 	}
 	dialer := &tls.Dialer{Config: tlsConf}
-	raw, err := dialer.DialContext(ctx, "tcp", cfg.Addr)
+	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	raw, err := dialer.DialContext(dialCtx, "tcp", cfg.Addr)
 	if err != nil {
 		// Includes the pinned-main handshake failure (VerifyPeerCertificate).
 		return nil, err
