@@ -765,6 +765,9 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 		adminUntil = time.Time{}
 	}
 	if err := s.store.DeviceConnection(ctx, device.ID, now); err != nil {
+		if errors.Is(err, store.ErrDeviceRevoked) {
+			noteCredentialRefusal(ctx, RefusalDeviceRevoked)
+		}
 		return Scope{}, err
 	}
 	return Scope{

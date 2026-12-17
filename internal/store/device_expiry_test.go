@@ -121,3 +121,51 @@ func TestDeviceExpiryStuckAuditDoesNotBlockOtherDevices(t *testing.T) {
 		t.Fatal("recovered audit count", count)
 	}
 }
+
+func TestDeviceExpiryNativeIssue(t *testing.T) {
+	s := openSeeded(t)
+	ctx := t.Context()
+	start := time.Now().UTC().Truncate(time.Millisecond)
+	now := start
+	s.now = func() time.Time { return now }
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	days := 30
+	apply := func() {
+		_, err := s.SetConsoleConfig(ctx, ConsoleConfigPatch{DeviceExpiryDays: &days}, now)
+		check(err)
+	}
+	apply()
+	for _, id := range []DeviceID{"active-phone", "idle-phone"} {
+		enrollIssueDevice(t, s, id, SessionID(id), "profile-default")
+		check(s.DeviceConnection(ctx, id, now))
+	}
+	now = start.AddDate(0, 0, 25)
+	apply()
+	_, err := s.IssueDeviceSession(ctx, issueReq("active-phone", "fresh", "", "", ""))
+	check(err)
+	_, err = s.IssueDeviceSession(ctx, issueReq("idle-phone", "rejected", "wrong-session", "", ""))
+	if !errors.Is(err, ErrSessionReplaced) {
+		t.Fatalf("stale attempt: %v", err)
+	}
+	now = start.AddDate(0, 0, 31)
+	_, err = s.IssueDeviceSession(ctx, issueReq("idle-phone", "too-late", "", "", ""))
+	if !errors.Is(err, ErrDeviceRevoked) {
+		t.Fatalf("late native issue: %v", err)
+	}
+	d, err := s.Device(ctx, "idle-phone")
+	check(err)
+	if !d.Revoked {
+		t.Fatal("late issue failed to persist revocation")
+	}
+	if _, err := s.Session(ctx, "too-late"); err == nil {
+		t.Fatal("issued a session after expiry")
+	}
+	check(s.ExpireIdleDevices(ctx, now))
+	_, err = s.IssueDeviceSession(ctx, issueReq("active-phone", "again", "", "", ""))
+	check(err)
+}

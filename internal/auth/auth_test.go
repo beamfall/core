@@ -1264,3 +1264,24 @@ func TestScopeWithDeviceCredentialRejectsInvalidSecret(t *testing.T) {
 		t.Fatalf("refusal = %+v, want %+v", refusal, want)
 	}
 }
+
+func TestDeviceExpiryFirstRefusal(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := WithRefusalNote(t.Context())
+	now := time.Now().UTC()
+	days := 30
+	start := now.AddDate(0, 0, -31)
+	if _, err := st.SetConsoleConfig(ctx, store.ConsoleConfigPatch{DeviceExpiryDays: &days}, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeviceConnection(ctx, "device-tv", start); err != nil {
+		t.Fatal(err)
+	}
+	service := NewServiceWithClock(st, func() time.Time { return now })
+	if _, err := service.ScopeFromRequest(ctx, authenticatedRequest("session-default", "device-tv", "dev-tv-secret")); !errors.Is(err, store.ErrDeviceRevoked) {
+		t.Fatalf("unexpected refusal: %v", err)
+	}
+	if r, ok := RefusalFromContext(ctx); !ok || r.Reason != RefusalDeviceRevoked {
+		t.Fatalf("missing first refusal: %+v", r)
+	}
+}

@@ -1154,8 +1154,9 @@ func (s *Store) setServerConfigValues(ctx context.Context, writes map[string]str
 			VALUES (?, ?, ?)
 			ON CONFLICT(key) DO UPDATE SET
 				value = excluded.value,
-				updated_at_ms = excluded.updated_at_ms`,
-			key, writes[key], timeToMillis(now)); err != nil {
+				updated_at_ms = excluded.updated_at_ms
+			WHERE excluded.key <> ? OR server_config.value <> excluded.value`,
+			key, writes[key], timeToMillis(now), expiryKey); err != nil {
 			return err
 		}
 	}

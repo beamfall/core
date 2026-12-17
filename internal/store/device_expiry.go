@@ -83,6 +83,18 @@ func (s *Store) checkExpiry(ctx context.Context, id DeviceID, now time.Time, con
 	return s.revokeExpiredTx(ctx, tx, id, now)
 }
 
+// Check before any session changes. Expiry commits only the revocation.
+// A valid activity update commits with the new session, so a failed PIN or
+// session replacement rolls back the update as well.
+func (s *Store) checkSessionExpiryTx(ctx context.Context, tx *sql.Tx, id DeviceID) error {
+	now := s.serverNow()
+	err := s.refreshDeviceTx(ctx, tx, id, now, true)
+	if errors.Is(err, ErrDeviceRevoked) {
+		return s.revokeExpiredTx(ctx, tx, id, now)
+	}
+	return err
+}
+
 // Persist a retry marker with revocation because the audit log lives in events.db.
 func (s *Store) revokeExpiredTx(ctx context.Context, tx *sql.Tx, id DeviceID, now time.Time) error {
 	result, err := tx.ExecContext(ctx, `UPDATE device SET revoked=1 WHERE id=? AND revoked=0`, id)
