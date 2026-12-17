@@ -104,7 +104,7 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 	wantTitle, wantShow, wantNumber := "Dawn", "Horizon", float64(7)
 	jobs := []store.JobID{"initial", "repeat", "retag", "repeat-retag", "remove", "repeat-remove", "restore", "repeat-restore"}
 	if !backfill {
-		jobs = append(jobs, "copy", "repeat-copy", "move", "repeat-move")
+		jobs = append(jobs, "copy", "repeat-copy", "move", "repeat-move", "new-inode")
 	} else {
 		jobs = append(jobs, "unlock-remove")
 	}
@@ -119,13 +119,28 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 				t.Fatal(err)
 			}
 		}
-		if jobID == "move" {
-			if err := os.Rename(copyPath, filepath.Join(root, ".hidden-copy")); err != nil {
-				t.Fatal(err)
-			}
-			moved := filepath.Join(root, "S03E07 - Renamed.mp3")
-			if err := os.Rename(path, moved); err != nil {
-				t.Fatal(err)
+		if jobID == "move" || jobID == "new-inode" {
+			if jobID == "move" {
+				if err := os.Rename(copyPath, filepath.Join(root, ".hidden-copy")); err != nil {
+					t.Fatal(err)
+				}
+				moved := filepath.Join(root, "S03E07 - Renamed.mp3")
+				if err := os.Rename(path, moved); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				path = filepath.Join(root, "S03E07 - Renamed.mp3")
+				replacement := filepath.Join(root, "S04E07 - Restored.mp3")
+				if err := os.WriteFile(replacement, audio, 0600); err != nil {
+					t.Fatal(err)
+				}
+				old := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(replacement, old, old); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path, filepath.Join(root, ".old-file")); err != nil {
+					t.Fatal(err)
+				}
 			}
 			probe := &failingTagProbe{}
 			_, err := scanpkg.Scan(ctx, st, probe, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
@@ -254,8 +269,11 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 		for _, f := range fields {
 			got[f.Name] = f
 		}
-		if jobID == "copy" || jobID == "repeat-copy" || jobID == "move" || jobID == "repeat-move" {
+		if jobID == "copy" || jobID == "repeat-copy" || jobID == "move" || jobID == "repeat-move" || jobID == "new-inode" {
 			wantSeason := float64(3)
+			if jobID == "new-inode" {
+				wantSeason = 4
+			}
 			if jobID == "copy" || jobID == "repeat-copy" {
 				wantSeason = 1
 			}

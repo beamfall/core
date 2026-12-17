@@ -4528,6 +4528,27 @@ func (s *Store) MarkMediaFileMissing(ctx context.Context, libraryID LibraryID, p
 	return tx.Commit()
 }
 
+// LiveFingerprintPath returns the current primary path for these bytes
+// within one library. A move across filesystems cannot use inode identity.
+func (s *Store) LiveFingerprintPath(ctx context.Context, libraryID LibraryID, fingerprint string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return "", err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return "", err
+	}
+	var path string
+	err = plane.reader.QueryRowContext(ctx, `SELECT f.path FROM media_file f JOIN media m ON m.id=f.media_id
+        WHERE f.content_fingerprint=? AND f.missing_at_ms IS NULL AND m.library_id=? AND m.trashed_at_ms IS NULL`, fingerprint, libraryID).Scan(&path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return path, err
+}
+
 // KeepMediaFilesPresentUnder refreshes last_seen for the live files of a
 // Library at path or beneath it, so the end-of-scan missing pass leaves them
 // alone. A scan calls it for a path it could not judge this time (an

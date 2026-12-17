@@ -42,16 +42,26 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 		// Duration alone cannot authorize replacing or retracting tags.
 		task.probe = probeOutcome{}
 	}
-	needsTags := !task.fastPath && s.tagHydrationMarker != "" && (task.stored.OK || task.relinkFrom != "")
-	needsBackfill := task.fastPath && stale && s.parserReadsTags
-	if !task.probe.succeeded && !imageClassForPath(path) && (needsTags || needsBackfill) {
-		slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", path)
-		if task.relinkFrom != "" {
-			// The row still points to the original path until relink commits.
-			s.keepPresent(task.relinkFrom)
+	if !task.probe.succeeded && !imageClassForPath(path) {
+		previous := task.relinkFrom
+		if !task.fastPath && s.tagHydrationMarker != "" && !task.stored.OK && previous == "" {
+			// A different inode with known bytes is a move or a copy, not
+			// a new file eligible for filename-only metadata.
+			var err error
+			previous, err = s.st.LiveFingerprintPath(s.ctx, s.req.LibraryID, task.fingerprint)
+			if err != nil {
+				return err
+			}
 		}
-		s.keepPresent(path)
-		return s.ctx.Err()
+		needsTags := !task.fastPath && s.tagHydrationMarker != "" && (task.stored.OK || previous != "")
+		if needsTags || (task.fastPath && stale && s.parserReadsTags) {
+			slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", path)
+			if previous != "" {
+				s.keepPresent(previous)
+			}
+			s.keepPresent(path)
+			return s.ctx.Err()
+		}
 	}
 	if s.excludesStreams(task.probe.hasVideo, task.probe.hasAudio) {
 		s.keepPresent(path)
@@ -266,7 +276,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	if !standalone {
 		versionKey = s.versionGroupKey(imported, parsed, parsedOK)
 	}
-	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed); err != nil || attached {
+	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed, task.stored); err != nil || attached {
 		if err != nil {
 			return err
 		}
@@ -496,7 +506,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	if !standalone {
 		versionKey = s.versionGroupKey(imported, parsed, parsedOK)
 	}
-	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed); err != nil || attached {
+	if mediaID, attached, err := s.attachVersion(versionKey, imported, parsed, task.stored); err != nil || attached {
 		if err != nil {
 			return err
 		}

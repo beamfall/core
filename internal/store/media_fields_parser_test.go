@@ -419,3 +419,46 @@ func TestReplaceProbedMediaFieldsOnlyRetractsScanTags(t *testing.T) {
 		}
 	}
 }
+
+func TestTagRefreshPreservesCopyYearAndLockedMarker(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	lib, err := st.CreateLibrary(ctx, "Recordings", false, "audio", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	imported := ImportMediaFile{LibraryID: lib.ID, Path: filepath.Join(root, "original.mp3"), Title: "Original", Year: 2022, Class: MediaClassAudio, Container: "mp3", Codec: "mp3", ContentFingerprint: "same-bytes", TagHydrationMarker: "complete"}
+	if err := os.WriteFile(imported.Path, []byte("same bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, imported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+	if err := st.UpsertMediaFields(ctx, media.ID, []MediaField{{Name: "complete", Type: EntityFieldFlag, Flag: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetMediaFieldLock(ctx, media.ID, "complete", true, filter); err != nil {
+		t.Fatal(err)
+	}
+	duplicate := imported
+	duplicate.Path, duplicate.Year = filepath.Join(root, "2025.mp3"), 2025
+	if err := os.WriteFile(duplicate.Path, []byte("same bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ImportMediaFile(ctx, duplicate); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.Media(ctx, media.ID, filter); err != nil || got.Year != 2022 {
+		t.Errorf("copy changed year to %d, %v", got.Year, err)
+	}
+	imported.ContentFingerprint = "changed-bytes"
+	if _, _, err := st.ImportMediaFile(ctx, imported); err != nil {
+		t.Fatal(err)
+	}
+	if !parserFieldsByName(t, st, media.ID)["complete"].Flag {
+		t.Error("lost locked marker")
+	}
+}

@@ -3934,6 +3934,7 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 		keepTitle = true
 	}
 	if copied {
+		imported.Year = 0 // a secondary filename cannot date the canonical Media
 		keepProbeFacts = true
 	}
 	if boundEntry {
@@ -3949,7 +3950,10 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle && !plane.encrypted {
 		// A crash after this transaction must leave changed bytes or paths eligible
 		// for hydration even when the next scan takes the stat fast path.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int WHERE media_id = ? AND field = ?`, mediaID, marker); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int WHERE media_id = ? AND field = ?
+            AND NOT EXISTS (SELECT 1 FROM media_field_provenance
+                WHERE media_id = ? AND field = ? AND source IN (?, ?, ?))`,
+			mediaID, marker, mediaID, marker, MutationSourceManual, MutationSourceLocal, MutationSourceOperator); err != nil {
 			return Media{}, MediaFile{}, false, nil, err
 		}
 		if imported.Year == 0 {

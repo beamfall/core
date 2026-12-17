@@ -24,6 +24,9 @@ func (bundleScanFixture) AutoIdentify(context.Context, store.MediaID, string, st
 	return nil
 }
 func (bundleScanFixture) Probe(_ context.Context, path string) (ffmpeg.Probe, error) {
+	if filepath.Ext(path) == ".mp3" {
+		return ffmpeg.Probe{AudioCodec: "mp3", Container: "mp3", DurationSeconds: 90}, nil
+	}
 	// Both containers have a soundtrack. Only one has moving video.
 	return ffmpeg.Probe{AudioCodec: "aac", HasVideo: filepath.Ext(path) == ".mp4", DurationSeconds: 90}, nil
 }
@@ -201,6 +204,11 @@ func checkDistinctEpisodes(t *testing.T, prober distinctEpisodeProber) {
 }
 
 func TestMusicAddsAlternateEncodingOnLaterScan(t *testing.T) {
+	t.Run("unchanged", func(t *testing.T) { checkMusicEncoding(t, false) })
+	t.Run("retagged", func(t *testing.T) { checkMusicEncoding(t, true) })
+}
+
+func checkMusicEncoding(t *testing.T, retag bool) {
 	// feature:scan-pipeline
 	ctx := t.Context()
 	st := storetest.Open(t)
@@ -211,7 +219,21 @@ func TestMusicAddsAlternateEncodingOnLaterScan(t *testing.T) {
 	root := t.TempDir()
 	fixture := bundleScanFixture{store.MediaClassAudio}
 	var original store.MediaID
-	for i, ext := range []string{".m4a", ".mp3"} {
+	order := []string{".m4a", ".mp3"}
+	if retag {
+		slices.Reverse(order)
+	}
+	for i, ext := range order {
+		if i == 1 && retag {
+			originalPath := filepath.Join(root, "01 - Intro.mp3")
+			if err := os.WriteFile(originalPath, []byte("updated tags"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			old := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(originalPath, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
 		path := filepath.Join(root, "01 - Intro"+ext)
 		if err := os.WriteFile(path, []byte(ext), 0600); err != nil {
 			t.Fatal(err)
@@ -230,10 +252,17 @@ func TestMusicAddsAlternateEncodingOnLaterScan(t *testing.T) {
 		}
 		if i == 0 {
 			original = rows[0].MediaID
+			resume := true
+			if err := st.UpsertPlaybackProgress(ctx, store.PlaybackProgress{ProfileID: "profile-default", MediaID: original, DurationSeconds: 90, PositionSeconds: 37}, false, store.ResumePolicy{Class: store.MediaClassAudio, Override: &resume}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for _, row := range rows {
 			if row.MediaID != original {
-				t.Fatalf("split encoding: %+v", rows)
+				t.Fatalf("split encoding: %+v want %s", rows, original)
+			}
+			if progress, found, err := st.PlaybackProgressFor(ctx, "profile-default", row.MediaID); err != nil || !found || progress.PositionSeconds != 37 {
+				t.Fatalf("progress %v, found %v err %v", progress, found, err)
 			}
 		}
 	}
