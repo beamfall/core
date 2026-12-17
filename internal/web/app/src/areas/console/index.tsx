@@ -35,6 +35,7 @@ import { EmptyState, StatusChip } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { SectionMenu } from "@/components/chrome/SectionMenu";
 import { RevealSetting, SettingsMenuIntro } from "@/components/chrome/SettingsMenuIntro";
+import { WorkspaceHeading } from "@/components/layout/WorkspaceHeading";
 import { Button } from "@/components/ui/button";
 import { AdvancedSettingsSwitch, useAdvancedSettings } from "@/lib/advancedSettings";
 import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
@@ -768,7 +769,7 @@ export function ConsoleArea() {
     >
       <div className="console-area">
         {/* The route's one h1 (also while the AdminGate is locked); each Section title is an h2. */}
-        <h1 className="sr-only">{t(routeTitle ?? "consoleHeading")}</h1>
+        {!adminSession && <h1 className="sr-only">{t(routeTitle ?? "consoleHeading")}</h1>}
         <AdminGate onSessionChange={setAdminSession}>
           {(lock) => (
             <PairingRequestsProvider>
@@ -787,6 +788,11 @@ export function ConsoleArea() {
                   <ConsoleNav groups={groups} />
                 </SectionMenu>
                 <div className="console-content">
+                  {adminSession && (
+                    <div className="mb-5">
+                      <WorkspaceHeading title={t(routeTitle ?? "consoleHeading")} />
+                    </div>
+                  )}
                   <RevealSetting />
                   <Suspense
                     fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}

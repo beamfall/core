@@ -121,7 +121,7 @@
   overscroll-behavior: contain;
   padding: 16px 10px 24px;
   border-inline-end: 1px solid var(--border-hairline);
-  background: var(--bg-root);
+  background: var(--bg-surface);
   scrollbar-width: thin;
   transition: width var(--duration-normal) var(--ease-standard);
 }
@@ -191,7 +191,9 @@
 }
 
 .bf-side-heading {
-  margin: 22px 12px 6px;
+  margin: 24px 12px 8px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 500;
@@ -206,7 +208,7 @@
   gap: 12px;
   min-height: 44px;
   padding: 6px 12px;
-  border-radius: 10px;
+  border-radius: max(10px, var(--radius-control));
   color: var(--text-secondary);
   font-size: 14px;
   font-weight: 600;
@@ -228,8 +230,9 @@
 }
 
 .bf-side-link.is-active {
-  color: var(--text-primary);
-  background: color-mix(in oklch, var(--accent) 10%, transparent);
+  color: var(--accent-fg);
+  background: var(--workspace-selection);
+  font-weight: 680;
 }
 
 .bf-side-glyph,
@@ -1398,9 +1401,23 @@
   }
 }
 
-/* Below 380px the Viewer header has no room left for the name, so the
+/* Keep the avatar and the explicit revealed-session badge in the viewport. */
+@media (max-width: 360px) {
+  .bf-header {
+    padding-inline: 4px;
+    gap: 0;
+  }
+  .bf-header .bf-chip-revealed {
+    padding-inline: 3px;
+    font-size: 11px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-inline-size: 4.5rem;
+  }
+}
+/* Below 420px the Viewer header has no room left for the name, so the
  * toggle keeps only the area's icon; the name stays its accessible label. */
-@media (max-width: 379px) {
+@media (max-width: 419px) {
   .bf-area-toggle-label {
     position: absolute;
     width: 1px;
@@ -1522,12 +1539,12 @@
  * ============================================================ */
 
 [data-register="viewer"] .bf-page-title {
-  /* Title 1: 28/36, 650 */
+  /* Keep title and controls legible on compact library pages. */
   margin: 0;
-  font-size: 28px;
-  line-height: 36px;
-  font-weight: 600;
-  letter-spacing: 0;
+  font-size: clamp(1.55rem, 2.4vw, 2rem);
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: -0.027em;
   color: var(--text-primary);
 }
 
@@ -1552,7 +1569,7 @@
  * ============================================================ */
 
 [data-register="viewer"] .bf-section-title {
-  /* Title 2 register, tightened for shelf headings (design-preview 18/26). */
+  letter-spacing: -0.018em;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -2366,13 +2383,11 @@
 [data-register="viewer"] .bf-hero {
   position: relative;
   width: 100%;
-  aspect-ratio: 21 / 9;
-  max-height: 340px;
-  /* Floors the frame at the clamped copy's height (two title lines, one lead,
-   * one facts line, two summary lines and the action), so a narrow window
-   * never clips the title. */
-  min-height: 280px;
-  border-radius: var(--radius-surface);
+  display: flex;
+  align-items: center;
+  /* Grow with the translated copy instead of clipping the primary action. */
+  min-height: clamp(18rem, 28vw, 23rem);
+  border-radius: calc(var(--workspace-radius) + 0.25rem);
   overflow: hidden;
   background: color-mix(in oklab, var(--library-accent, var(--accent)) 8%, var(--bg-surface));
 }
@@ -2392,31 +2407,32 @@
   inset: 0;
   background: linear-gradient(
     90deg,
-    color-mix(in oklab, var(--bg-root) 92%, transparent) 0%,
-    color-mix(in oklab, var(--bg-root) 55%, transparent) 42%,
+    color-mix(in oklab, var(--scrim) 92%, transparent) 0%,
+    color-mix(in oklab, var(--scrim) 88%, transparent) 57%,
     transparent 78%
   );
 }
 
 [data-register="viewer"] .bf-hero-copy {
-  position: absolute;
-  inset: 0;
+  position: relative;
+
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   gap: 6px;
-  padding: 24px 28px;
-  max-width: 55%;
+  padding: clamp(24px, 3.4vw, 52px);
+  width: min(60%, 44rem);
 }
 
 [data-register="viewer"] .bf-hero-title {
-  /* Title 2: 30/36 (type roles); the hero shares the page with rows. */
   margin: 0;
-  font-size: 30px;
-  line-height: 36px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--text-primary);
+  font-size: clamp(1.85rem, 3.3vw, 3.25rem);
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  font-weight: 670;
+  letter-spacing: -0.03em;
+  color: var(--on-scrim);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -2425,7 +2441,7 @@
 
 [data-register="viewer"] .bf-hero-lead {
   margin: 0;
-  color: var(--text-primary);
+  color: var(--on-scrim);
   font-size: 17px;
   line-height: 24px;
   font-weight: 500;
@@ -2442,7 +2458,7 @@
   gap: 0 10px;
   overflow: hidden;
   white-space: nowrap;
-  color: var(--text-secondary);
+  color: var(--on-scrim-muted);
   font-size: 14px;
   line-height: 20px;
 }
@@ -2455,7 +2471,7 @@
 [data-register="viewer"] .bf-hero-summary {
   margin: 0;
   max-width: 56ch;
-  color: var(--text-secondary);
+  color: var(--on-scrim-muted);
   font-size: 15px;
   line-height: 22px;
   display: -webkit-box;
@@ -2464,29 +2480,63 @@
   overflow: hidden;
 }
 
-/* The hero's primary action is the shared large primary button; this only
- * places it under the summary. */
+[data-register="viewer"] .bf-hero-transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  margin-block-start: 12px;
+}
+.bf-hero-progress {
+  display: grid;
+  gap: 6px;
+  color: var(--on-scrim);
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  min-inline-size: 6.5rem;
+}
+.bf-hero-progress > span {
+  overflow: hidden;
+  height: 4px;
+  background: color-mix(in oklab, var(--on-scrim) 24%, transparent);
+  border-radius: 1rem;
+}
+.bf-hero-progress > span > span {
+  display: block;
+  block-size: 100%;
+  background: var(--accent);
+}
+@media (min-width: 761px) {
+  .bf-hero:dir(rtl) .bf-hero-scrim {
+    transform: scaleX(-1);
+  }
+}
+
 [data-register="viewer"] .bf-hero-action {
-  align-self: flex-start;
-  margin-top: 6px;
+  background: var(--on-scrim);
+  color: var(--scrim);
+  border-radius: 100vmax;
+  padding-inline: 1.4rem;
+  white-space: normal;
+  height: auto;
+  min-height: 44px;
 }
 
 @media (max-width: 760px) {
   [data-register="viewer"] .bf-hero {
-    aspect-ratio: 4 / 3;
-    max-height: 300px;
-    /* Two title lines, the lead, the facts and the action. */
-    min-height: 232px;
+    min-height: clamp(16rem, 55vw, 21rem);
+    align-items: flex-end;
   }
   [data-register="viewer"] .bf-hero-scrim {
     background: linear-gradient(
       0deg,
-      color-mix(in oklab, var(--bg-root) 92%, transparent) 0%,
-      transparent 70%
+      color-mix(in oklab, var(--scrim) 92%, transparent) 0%,
+      color-mix(in oklab, var(--scrim) 91%, transparent) 64%,
+      color-mix(in oklab, var(--scrim) 74%, transparent) 100%
     );
   }
   [data-register="viewer"] .bf-hero-copy {
-    max-width: 100%;
+    width: 100%;
     padding: 20px;
   }
   [data-register="viewer"] .bf-hero-title {

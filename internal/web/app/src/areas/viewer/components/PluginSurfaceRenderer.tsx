@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { InlineAlert } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
@@ -34,10 +34,12 @@ export function PluginSurfaceRenderer({
   surface,
   query = "",
   showWorkflowLink = false,
+  pageHeading,
 }: {
   surface: PluginSurfaceDescriptor;
   query?: string;
   showWorkflowLink?: boolean;
+  pageHeading?: string;
 }) {
   const { t } = useI18n();
   const locale = useDisplayLocale();
@@ -58,6 +60,27 @@ export function PluginSurfaceRenderer({
     note: string;
   } | null>(null);
 
+  // Row actions unmount while their inline prompt is open. Restore the exact
+  // initiating control on cancellation, never the first action in another row.
+  const returnTo = useRef<{ itemId: string; actionId: string } | null>(null);
+  const headerTrigger = useRef<HTMLButtonElement | null>(null);
+  const headerWarning = useId();
+  const rowWarning = useId();
+  // A query can remove and later remount an open prompt. Consume the focus
+  // request only on its first mount following an explicit activation.
+  const pendingFocus = useRef<"header" | "row" | null>(null);
+  const focusHeader = useCallback((node: HTMLInputElement | HTMLButtonElement | null) => {
+    if (node && pendingFocus.current === "header") {
+      pendingFocus.current = null;
+      node.focus();
+    }
+  }, []);
+  const focusRow = useCallback((node: HTMLInputElement | HTMLButtonElement | null) => {
+    if (node && pendingFocus.current === "row") {
+      pendingFocus.current = null;
+      node.focus();
+    }
+  }, []);
   const runQuery = useCallback(async () => {
     setLoading(true);
     setLoadFailed(false);
@@ -126,6 +149,7 @@ export function PluginSurfaceRenderer({
   function onItemActionClick(item: PluginSurfaceItem, action: PluginSurfaceItemAction) {
     const key = `${item.id}:${action.id}`;
     if (action.promptLabel || action.confirmMessage) {
+      pendingFocus.current = "row";
       setPromptTarget({ itemId: item.id, action, note: "" });
       return;
     }
@@ -134,6 +158,7 @@ export function PluginSurfaceRenderer({
 
   function onHeaderActionClick(action: PluginSurfaceItemAction) {
     if (action.promptLabel || action.confirmMessage) {
+      pendingFocus.current = "header";
       setHeaderPrompt({ action, note: "" });
       return;
     }
@@ -145,13 +170,17 @@ export function PluginSurfaceRenderer({
   return (
     <section
       aria-label={heading}
-      className="flex flex-col gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
+      className="bf-workflow flex min-w-0 flex-col gap-4 rounded-[var(--workspace-radius)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-base font-semibold text-[var(--text-primary)]">{heading}</h3>
+        <div className="min-w-0 flex-1 basis-64 space-y-1">
+          {heading !== pageHeading && (
+            <h3 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+              {heading}
+            </h3>
+          )}
           {surface.description && (
-            <p className="text-xs text-[var(--text-secondary)]">{surface.description}</p>
+            <p className="text-sm text-[var(--text-secondary)]">{surface.description}</p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -170,7 +199,11 @@ export function PluginSurfaceRenderer({
               size="sm"
               variant={action.tone === "primary" ? "default" : "outline"}
               disabled={action.disabled || busyKey !== null}
-              onClick={() => onHeaderActionClick(action)}
+              onClick={(event) => {
+                if (action.promptLabel || action.confirmMessage)
+                  headerTrigger.current = event.currentTarget;
+                onHeaderActionClick(action);
+              }}
             >
               {action.label}
             </Button>
@@ -179,22 +212,28 @@ export function PluginSurfaceRenderer({
       </div>
 
       {headerPrompt && (
-        <div className="flex flex-col gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3">
+        <div
+          key={headerPrompt.action.id}
+          className="flex flex-col gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3"
+        >
           {headerPrompt.action.confirmMessage && (
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p id={headerWarning} className="text-xs text-[var(--text-secondary)]">
               {headerPrompt.action.confirmMessage}
             </p>
           )}
           {headerPrompt.action.promptLabel && (
             <Input
+              aria-describedby={headerPrompt.action.confirmMessage ? headerWarning : undefined}
+              ref={focusHeader}
               aria-label={headerPrompt.action.promptLabel}
               placeholder={headerPrompt.action.promptLabel}
               value={headerPrompt.note}
               onChange={(e) => setHeaderPrompt({ ...headerPrompt, note: e.target.value })}
             />
           )}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
+              aria-describedby={headerPrompt.action.confirmMessage ? headerWarning : undefined}
               type="button"
               size="sm"
               disabled={busyKey !== null}
@@ -210,11 +249,16 @@ export function PluginSurfaceRenderer({
               {headerPrompt.action.label}
             </Button>
             <Button
+              aria-describedby={headerPrompt.action.confirmMessage ? headerWarning : undefined}
               type="button"
               size="sm"
               variant="outline"
               disabled={busyKey !== null}
-              onClick={() => setHeaderPrompt(null)}
+              ref={headerPrompt.action.promptLabel ? undefined : focusHeader}
+              onClick={() => {
+                setHeaderPrompt(null);
+                headerTrigger.current?.focus();
+              }}
             >
               {t("cancel")}
             </Button>
@@ -257,6 +301,7 @@ export function PluginSurfaceRenderer({
                 key={f.id}
                 type="button"
                 size="sm"
+                aria-pressed={selected}
                 variant={selected ? "default" : "outline"}
                 onClick={() => setActiveFilter(f.id)}
               >
@@ -282,13 +327,13 @@ export function PluginSurfaceRenderer({
       )}
 
       {!loadFailed && data && data.items.length > 0 && (
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
           {data.items.map((item) => {
             const prompting = promptTarget?.itemId === item.id;
             return (
               <li
                 key={item.id || item.title}
-                className="flex flex-col justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3"
+                className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3"
               >
                 <div className="flex gap-3">
                   {item.imageURL && (
@@ -301,7 +346,7 @@ export function PluginSurfaceRenderer({
                   )}
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-start justify-between gap-1.5">
-                      <h4 className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                      <h4 className="line-clamp-2 text-sm font-semibold text-[var(--text-primary)]">
                         {item.title}
                       </h4>
                       {item.badgeLabel && (
@@ -336,20 +381,27 @@ export function PluginSurfaceRenderer({
                 {prompting && promptTarget ? (
                   <div className="flex flex-col gap-2 border-t border-[var(--border-hairline)] pt-2">
                     {promptTarget.action.confirmMessage && (
-                      <p className="text-xs text-[var(--text-secondary)]">
+                      <p id={rowWarning} className="text-xs text-[var(--text-secondary)]">
                         {promptTarget.action.confirmMessage}
                       </p>
                     )}
                     {promptTarget.action.promptLabel && (
                       <Input
+                        aria-describedby={
+                          promptTarget.action.confirmMessage ? rowWarning : undefined
+                        }
+                        ref={focusRow}
                         aria-label={promptTarget.action.promptLabel}
                         placeholder={promptTarget.action.promptLabel}
                         value={promptTarget.note}
                         onChange={(e) => setPromptTarget({ ...promptTarget, note: e.target.value })}
                       />
                     )}
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <Button
+                        aria-describedby={
+                          promptTarget.action.confirmMessage ? rowWarning : undefined
+                        }
                         type="button"
                         size="sm"
                         disabled={busyKey !== null}
@@ -365,11 +417,18 @@ export function PluginSurfaceRenderer({
                         {promptTarget.action.label}
                       </Button>
                       <Button
+                        aria-describedby={
+                          promptTarget.action.confirmMessage ? rowWarning : undefined
+                        }
                         type="button"
                         size="sm"
                         variant="outline"
                         disabled={busyKey !== null}
-                        onClick={() => setPromptTarget(null)}
+                        ref={promptTarget.action.promptLabel ? undefined : focusRow}
+                        onClick={() => {
+                          returnTo.current = { itemId: item.id, actionId: promptTarget.action.id };
+                          setPromptTarget(null);
+                        }}
                       >
                         {t("cancel")}
                       </Button>
@@ -398,6 +457,16 @@ export function PluginSurfaceRenderer({
                               : "outline"
                         }
                         disabled={action.disabled || busyKey !== null}
+                        ref={(node) => {
+                          if (
+                            node &&
+                            returnTo.current?.itemId === item.id &&
+                            returnTo.current.actionId === action.id
+                          ) {
+                            returnTo.current = null;
+                            node.focus();
+                          }
+                        }}
                         onClick={() => onItemActionClick(item, action)}
                       >
                         {action.label}

@@ -69,6 +69,8 @@
 }
 
 .console-nav-group-label {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   margin: 0 0 4px;
   padding: 0 10px;
   font-size: 12px;
@@ -108,7 +110,7 @@
  * carried by fill alone, never by a keyline. */
 .console-nav-link.is-active {
   color: var(--text-primary);
-  background: var(--bg-raised);
+  background: var(--workspace-selection);
   font-weight: 600;
 }
 
@@ -186,7 +188,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-surface);
+  border-radius: var(--workspace-radius);
   background: var(--bg-surface);
   box-shadow: var(--surface-shadow);
   overflow: hidden;
@@ -451,7 +453,7 @@ a.console-task:hover .console-task-icon {
  * block of controls. */
 .console-fieldset {
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-surface);
+  border-radius: var(--workspace-radius);
   background: var(--bg-surface);
   box-shadow: var(--surface-shadow);
   padding: 0;

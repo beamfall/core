@@ -195,3 +195,27 @@ describe("Hero entity navigation", () => {
     expect(img).toBeVisible();
   });
 });
+
+it.each([
+  [0, false, "Play"],
+  [19, false, "Resume"],
+  [19, true, "Play"],
+  [60, false, "Play"],
+] as const)("labels playback at %s seconds, completed=%s", (positionSeconds, completed, label) => {
+  const section = { title: "Featured" } as unknown as Section;
+  const item = {
+    id: "feature",
+    title: "Feature",
+    kind: "media",
+    engagement: { positionSeconds, durationSeconds: 60, completed },
+  } as SourceItem;
+  render(
+    <I18nProvider>
+      <MemoryRouter>
+        <Hero section={section} item={item} />
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+  expect(screen.getByRole("button", { name: label })).toBeVisible();
+  expect(Boolean(screen.queryByText("32% complete"))).toBe(label === "Resume");
+});
