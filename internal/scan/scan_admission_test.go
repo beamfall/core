@@ -213,13 +213,14 @@ func TestPromotedTagCopyIsHydrated(t *testing.T) {
 	}
 }
 
-func TestLabelledVersionAfterProbeFailure(t *testing.T) {
+func TestLabelledVersionRecovery(t *testing.T) {
 	// feature:scan-pipeline
-	t.Run("failed probe", func(t *testing.T) { checkLabelledRecovery(t, false) })
-	t.Run("unstable anchor", func(t *testing.T) { checkLabelledRecovery(t, true) })
+	for _, mode := range []string{"failed probe", "unstable anchor", "rename"} {
+		t.Run(mode, func(t *testing.T) { checkLabelledRecovery(t, mode) })
+	}
 }
 
-func checkLabelledRecovery(t *testing.T, unstable bool) {
+func checkLabelledRecovery(t *testing.T, mode string) {
 	// feature:scan-pipeline
 	ctx := t.Context()
 	st := storetest.Open(t)
@@ -247,9 +248,17 @@ func checkLabelledRecovery(t *testing.T, unstable bool) {
 	if err != nil || !original.OK {
 		t.Fatalf("missing original: %v", err)
 	}
-	writeScanFile(t, root, name, []byte("retagged original"))
+	if mode == "rename" {
+		renamed := filepath.Join(root, "Light (2026) - Z.mkv")
+		if err := os.Rename(path, renamed); err != nil {
+			t.Fatal(err)
+		}
+		path = renamed
+	} else {
+		writeScanFile(t, root, name, []byte("retagged original"))
+	}
 	added := writeScanFile(t, root, "Light (2026) - A.mp4", []byte("new encoding"))
-	if unstable {
+	if mode == "unstable anchor" {
 		recent := time.Now()
 		if err := os.Chtimes(path, recent, recent); err != nil {
 			t.Fatal(err)
@@ -267,7 +276,7 @@ func checkLabelledRecovery(t *testing.T, unstable bool) {
 			t.Fatal(err)
 		}
 	} else {
-		run(true)
+		run(mode == "failed probe")
 	}
 	run(false)
 	for _, p := range []string{path, added} {

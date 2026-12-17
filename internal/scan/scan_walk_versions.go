@@ -123,6 +123,12 @@ func (s *scanWalkState) attachVersion(key string, imported store.ImportMediaFile
 func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) (bool, error) {
 	path := anchor.seedPath
 	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		// A renamed encoding may sort after its new sibling. With no
+		// replacement at the old path, retain the catalogue grouping.
+		class, err := s.st.MediaClass(s.ctx, anchor.mediaID)
+		return slices.Contains(s.mediaClasses, class), err
+	}
 	if err != nil || !s.isSupportedMediaFile(path, info) {
 		return false, nil
 	}
