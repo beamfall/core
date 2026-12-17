@@ -5,7 +5,6 @@ import (
 	"github.com/beamfall/core/internal/nodehostd"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -42,6 +41,15 @@ func TestOriginReconnect(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].Digest != "test" {
 		t.Fatal(err, items)
 	}
+	if err := root.WriteFile(name, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Chtimes(name, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := indexOrigin(t.Context(), root, next); err == nil {
+		t.Fatal("reused manifest for changed bytes with restored mtime")
+	}
 	if err := root.Remove(name); err != nil {
 		t.Fatal(err)
 	}
@@ -52,14 +60,16 @@ func TestOriginReconnect(t *testing.T) {
 	if _, err := exec.LookPath("mkfifo"); err != nil {
 		t.Skip("mkfifo unavailable")
 	}
-	if err := exec.Command("mkfifo", filepath.Join(dir, name)).Run(); err != nil {
+	cmd := exec.Command("mkfifo", "track.mp3")
+	cmd.Dir = dir
+	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
 	result := make(chan error, 1)
 	go func() {
 		f, e := openOrigin(root, name)
 		if f != nil {
-			f.Close()
+			_ = f.Close()
 		}
 		result <- e
 	}()
@@ -70,7 +80,7 @@ func TestOriginReconnect(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		if f, e := root.OpenFile(name, os.O_RDWR, 0); e == nil {
-			f.Close()
+			_ = f.Close()
 		}
 		t.Fatal("blocked on FIFO")
 	}

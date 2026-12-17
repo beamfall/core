@@ -83,7 +83,7 @@ func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node, build str
 	for rows.Next() {
 		var mid MediaID
 		if err := rows.Scan(&mid); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		removed[mid] = true
@@ -126,6 +126,9 @@ func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node, build str
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	// A peer disconnect after commit must not cancel catalog notifications.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	for mid := range removed {
 		if err := s.appendMediaEventLocked(ctx, MediaEventDeleted, mid, mediaDeletedPayload(id), now); err != nil {
 			slog.Warn("media outbox event append failed", "kind", MediaEventDeleted, "media", mid, "error", err)

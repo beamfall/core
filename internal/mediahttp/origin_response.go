@@ -1,6 +1,7 @@
 package mediahttp
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -63,6 +64,15 @@ func (w *originResponse) Write(data []byte) (int, error) {
 }
 
 func serveOriginContent(w http.ResponseWriter, r *http.Request, name string, mod time.Time, body io.ReadSeeker) {
+	// Bound multipart framing, including zero-length suffix ranges that
+	// would otherwise permit unlimited MIME parts without any media bytes.
+	if strings.Count(r.Header.Get("Range"), ",") >= 16 {
+		if size, err := body.Seek(0, io.SeekEnd); err == nil {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		}
+		http.Error(w, "too many ranges", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
 	if r.Method == http.MethodHead {
 		http.ServeContent(w, r, name, mod, body)
 		return

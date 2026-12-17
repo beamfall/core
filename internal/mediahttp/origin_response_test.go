@@ -59,3 +59,13 @@ func TestOriginMultipart(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestOriginRangeLimit(t *testing.T) {
+	r := httptest.NewRequest("GET", "/fixture", nil)
+	r.Header.Set("Range", "bytes="+strings.Repeat("-0,", 100)+"0-0")
+	w := httptest.NewRecorder()
+	serveOriginContent(w, r, "test.flac", time.Time{}, strings.NewReader("abcdef"))
+	if w.Code != 416 || w.Header().Get("Content-Range") != "bytes */6" {
+		t.Fatal(w.Code, w.Header())
+	}
+}

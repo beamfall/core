@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/beamfall/core/internal/nodehost"
@@ -128,12 +129,18 @@ func (a *App) configureOrigins(svc *nodehost.Service) {
 				streams[i] = store.MediaFileStream(track)
 			}
 			batch = append(batch, store.ImportMediaFile{Streams: streams,
-				LibraryID: approved.Library, Path: "origin://" + m.Digest + "." + m.Extension, Title: m.Title, Container: m.Container, Codec: m.Codec,
+				LibraryID: approved.Library, Path: originPath(m, fp), Title: m.Title, Container: m.Container, Codec: m.Codec,
 				Class: store.MediaClass(m.Class), ContentFingerprint: fp, DurationSecondsHint: m.Duration, VideoWidthHint: m.Width, VideoHeightHint: m.Height, SizeBytes: m.Size,
 			})
 		}
 		return a.store.PublishOrigin(ctx, approved.Library, id, build, batch)
 	}
+}
+
+// Preserve the leading digest for existing readers and namespace catalog
+// paths by the fingerprint of the authenticated node and content.
+func originPath(m nodehostd.Item, fp string) string {
+	return "origin://" + m.Digest + "." + fp + "." + m.Extension
 }
 
 func originDigest(path string) string {
@@ -147,7 +154,12 @@ func openOriginFile(dir, name string, limit int64) (*os.File, int64, error) {
 	if err != nil || !before.Mode().IsRegular() {
 		return nil, 0, nodehostd.ErrOffline
 	}
-	file, err := os.OpenInRoot(dir, name)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer root.Close()
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, 0, err
 	}

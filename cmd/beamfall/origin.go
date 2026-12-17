@@ -19,6 +19,7 @@ import (
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/nodehostd"
 	"github.com/beamfall/core/internal/remoteaccess"
+	mediascan "github.com/beamfall/core/internal/scan"
 )
 
 type localEntry struct {
@@ -217,7 +218,7 @@ func indexOrigin(ctx context.Context, root *os.Root, previous map[string]localEn
 		}
 		old, cached := byName[name]
 		m := old.item
-		if !cached || !unchanged(f, old.info) {
+		if !cached || !mediascan.SameRevision(info, old.info) {
 			probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			probe, err := runner.ProbeOrigin(probeCtx, f, name)
 			cancel()
