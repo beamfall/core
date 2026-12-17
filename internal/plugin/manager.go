@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/beamfall/plugin-sdk/catalogindex"
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -74,6 +75,7 @@ type CatalogPluginEntry struct {
 	Entry            catalogindex.Entry `json:"entry"`
 	Official         bool               `json:"official"`
 	Installed        bool               `json:"installed"`
+	UpdateAvailable  bool               `json:"updateAvailable"`
 	InstalledVersion string             `json:"installedVersion,omitempty"`
 	Staged           bool               `json:"staged"`
 	Stale            bool               `json:"stale"`
@@ -89,6 +91,7 @@ type CatalogInstallOptions struct {
 
 // InstalledAddonInfo describes an installed, executable, or staged bundle on this server.
 type InstalledAddonInfo struct {
+	registryKeyID  string
 	PluginID       string           `json:"pluginID"`
 	Version        string           `json:"version"`
 	ArtifactSHA256 string           `json:"artifactSHA256"`
@@ -515,7 +518,7 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		return nil, false, err
 	}
 	registryID = strings.TrimSpace(registryID)
-	installedVersions, stagedIDs := m.installationIndex()
+	installedByID := m.installationIndex()
 
 	var (
 		results  []CatalogPluginEntry
@@ -559,14 +562,15 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		}
 		official := m.IsOfficialRegistry(src)
 		for _, entry := range avail.Entries {
-			ver, installed := installedVersions[entry.PluginID]
+			item, installed := installedByID[entry.PluginID]
 			results = append(results, CatalogPluginEntry{
 				RegistryID:       src.ID,
 				Entry:            entry,
 				Official:         official,
 				Installed:        installed,
-				InstalledVersion: ver,
-				Staged:           stagedIDs[entry.PluginID],
+				InstalledVersion: item.Version,
+				UpdateAvailable:  official && refresh && !cfg.OfflineMode && !avail.Stale && item.canUpdate(src, entry),
+				Staged:           item.Staged,
 				Stale:            avail.Stale,
 			})
 		}
@@ -877,6 +881,11 @@ func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
 		}
 		id := string(bundle.ID)
 		activeIDs[id] = struct{}{}
+		// Inventory predates registry IDs. Bind updates to the original countersigner.
+		var envelope countersignedArtifact
+		if decodeTrustEnvelope(entry.Envelope, &envelope) != nil {
+			envelope = countersignedArtifact{}
+		}
 		staged := false
 		if hasStaged {
 			if stagedEntry, ok := stagedByID[id]; !ok || stagedEntry.ArtifactSHA256 != entry.ArtifactSHA256 {
@@ -884,6 +893,7 @@ func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
 			}
 		}
 		out = append(out, InstalledAddonInfo{
+			registryKeyID:  envelope.RegistryKeyID,
 			PluginID:       id,
 			Version:        bundle.Version,
 			ArtifactSHA256: entry.ArtifactSHA256,
@@ -933,20 +943,27 @@ func artifactHasWASM(raw []byte) bool {
 	return err == nil && pkg.Manifest.Runtime == BFPRuntimeWasmWASIV1
 }
 
-func (m *AddonManager) installationIndex() (map[string]string, map[string]bool) {
-	versions := make(map[string]string)
-	staged := make(map[string]bool)
+func (m *AddonManager) installationIndex() map[string]InstalledAddonInfo {
 	items, err := m.ListInstalled()
 	if err != nil {
-		return versions, staged
+		return nil
 	}
+	index := make(map[string]InstalledAddonInfo, len(items))
 	for _, item := range items {
-		versions[item.PluginID] = item.Version
-		if item.Staged {
-			staged[item.PluginID] = true
-		}
+		index[item.PluginID] = item
 	}
-	return versions, staged
+	return index
+}
+
+func (item InstalledAddonInfo) canUpdate(src RegistrySource, entry catalogindex.Entry) bool {
+	if item.Executable || item.Staged || item.Origin != BundleOriginRegistry ||
+		item.TrustState != PluginTrusted || item.Provenance != ProvenanceFirstParty ||
+		item.registryKeyID == "" || src.PublicKeys[item.registryKeyID] == "" {
+		return false
+	}
+	current, next := normalizeSemver(item.Version), normalizeSemver(entry.Version)
+	return semver.IsValid(current) && semver.IsValid(next) && semver.Compare(next, current) > 0 &&
+		validateSDKCompatibility(Bundle{SDKFloor: entry.SDKFloor, SDKCeiling: entry.SDKCeiling}) == nil
 }
 
 func (m *AddonManager) downloadBounded(ctx context.Context, rawURL string, maxBytes int64) ([]byte, int, error) {

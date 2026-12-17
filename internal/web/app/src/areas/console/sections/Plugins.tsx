@@ -2834,6 +2834,16 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                           {t("pluginCatalogInstall")}
                         </Button>
                       ))}
+                    {entry.updateAvailable && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy || loading}
+                        onClick={() => void installEntry(entry)}
+                      >
+                        {t("pluginCatalogUpdate")}
+                      </Button>
+                    )}
                     {(entry.installed || entry.staged) && (
                       <ConfirmButton
                         size="sm"
