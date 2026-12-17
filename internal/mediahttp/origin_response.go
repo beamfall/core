@@ -3,15 +3,32 @@ package mediahttp
 import (
 	"io"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // ServeContent writes success headers before it reads the requested range.
 // A satellite may have gone offline or the file may have changed since indexing.
-// Hold just the status until the first verified bytes reach the response.
+// Hold the status and any multipart preamble until the first verified bytes reach the response.
 type originResponse struct {
 	http.ResponseWriter
-	pending int
+	pending  int
+	verified atomic.Bool
+	prefix   []byte
+}
+
+type originBody struct {
+	io.ReadSeeker
+	verified *atomic.Bool
+}
+
+func (b originBody) Read(p []byte) (int, error) {
+	n, err := b.ReadSeeker.Read(p)
+	if n > 0 {
+		b.verified.Store(true)
+	}
+	return n, err
 }
 
 func (w *originResponse) WriteHeader(status int) {
@@ -24,8 +41,23 @@ func (w *originResponse) WriteHeader(status int) {
 
 func (w *originResponse) Write(data []byte) (int, error) {
 	if w.pending != 0 {
+		// ServeContent can write MIME framing from a pipe before its first
+		// range read. Save only that preamble until media is available.
+		if !w.verified.Load() {
+			if len(w.prefix)+len(data) > 8192 {
+				return 0, io.ErrShortBuffer
+			}
+			w.prefix = append(w.prefix, data...)
+			return len(data), nil
+		}
 		w.ResponseWriter.WriteHeader(w.pending)
 		w.pending = 0
+		if len(w.prefix) > 0 {
+			if _, err := w.ResponseWriter.Write(w.prefix); err != nil {
+				return 0, err
+			}
+			w.prefix = nil
+		}
 	}
 	return w.ResponseWriter.Write(data)
 }
@@ -36,6 +68,15 @@ func serveOriginContent(w http.ResponseWriter, r *http.Request, name string, mod
 		return
 	}
 	response := &originResponse{ResponseWriter: w}
+	if strings.Contains(r.Header.Get("Range"), ",") {
+		// Don't count MIME sniffing as a successful range read.
+		if w.Header().Get("Content-Type") == "" {
+			w.Header().Set("Content-Type", "application/octet-stream")
+		}
+		body = originBody{body, &response.verified}
+	} else {
+		response.verified.Store(true)
+	}
 	http.ServeContent(response, r, name, mod, body)
 	if response.pending == 0 {
 		return

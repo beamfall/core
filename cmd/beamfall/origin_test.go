@@ -2,7 +2,12 @@ package main
 
 import (
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/nodehostd"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestOriginStreamInventory(t *testing.T) {
@@ -14,5 +19,59 @@ func TestOriginStreamInventory(t *testing.T) {
 	})
 	if len(tracks) != 3 || tracks[0].Codec != "h264" || tracks[1].Index != 2 || tracks[1].Codec != "ac3" || tracks[1].Channels != 6 || tracks[1].SampleRate != 48000 || !tracks[1].Default || tracks[1].Language != "eng" || !tracks[2].Forced {
 		t.Fatalf("lost stream inventory: %+v", tracks)
+	}
+}
+
+func TestOriginReconnect(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	name := "track.mp3"
+	if err := root.WriteFile(name, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := root.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := map[string]localEntry{"test": {name, info, nodehostd.Item{Digest: "test"}}}
+	next, items, err := indexOrigin(t.Context(), root, old)
+	if err != nil || len(items) != 1 || items[0].Digest != "test" {
+		t.Fatal(err, items)
+	}
+	if err := root.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	_, items, err = indexOrigin(t.Context(), root, next)
+	if err != nil || len(items) != 0 {
+		t.Fatal(err, items)
+	}
+	if _, err := exec.LookPath("mkfifo"); err != nil {
+		t.Skip("mkfifo unavailable")
+	}
+	if err := exec.Command("mkfifo", filepath.Join(dir, name)).Run(); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		f, e := openOrigin(root, name)
+		if f != nil {
+			f.Close()
+		}
+		result <- e
+	}()
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("accepted FIFO")
+		}
+	case <-time.After(time.Second):
+		if f, e := root.OpenFile(name, os.O_RDWR, 0); e == nil {
+			f.Close()
+		}
+		t.Fatal("blocked on FIFO")
 	}
 }

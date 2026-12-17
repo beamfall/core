@@ -70,7 +70,7 @@ func TestOriginBoundLifecycle(t *testing.T) {
 		}
 		var kinds []string
 		for _, row := range rows {
-			if row.Kind == store.MediaEventCreated || row.Kind == store.MediaEventUpdated {
+			if row.Kind == store.MediaEventDeleted || row.Kind == store.MediaEventCreated || row.Kind == store.MediaEventUpdated {
 				kinds = append(kinds, row.Kind)
 			}
 		}
@@ -107,6 +107,14 @@ func TestOriginBoundLifecycle(t *testing.T) {
 	}
 	if err = s.PublishOrigin(ctx, l.ID, node, "new", []store.ImportMediaFile{item}); err != nil {
 		t.Fatal(err)
+	}
+	for range 2 {
+		if err = s.PublishOrigin(ctx, l.ID, node, "new", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := events(); len(got) != 4 || got[3] != store.MediaEventDeleted {
+		t.Fatalf("removal events %v", got)
 	}
 	if err = s.PutNodehostNode(node, "revoked", []byte(`{"BuildID":"approved"}`)); err != nil {
 		t.Fatal(err)

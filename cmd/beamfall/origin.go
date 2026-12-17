@@ -24,6 +24,7 @@ import (
 type localEntry struct {
 	name string
 	info os.FileInfo
+	item nodehostd.Item
 }
 
 func runOrigin(ctx context.Context, data string) error {
@@ -64,7 +65,7 @@ func runOrigin(ctx context.Context, data string) error {
 		return err
 	}
 	defer root.Close()
-	source, items, err := indexOrigin(ctx, root)
+	source, items, err := indexOrigin(ctx, root, nil)
 	if err != nil {
 		return err
 	}
@@ -81,7 +82,7 @@ func runOrigin(ctx context.Context, data string) error {
 				return
 			case <-rescans:
 			}
-			next, batch, err := indexOrigin(live, root)
+			next, batch, err := indexOrigin(live, root, nil)
 			if err != nil || live.Err() != nil {
 				fmt.Println("Refresh failed")
 				continue
@@ -115,7 +116,7 @@ func runOrigin(ctx context.Context, data string) error {
 		if !ok || offset < 0 || offset > e.info.Size()-int64(len(b)) {
 			return nodehostd.ErrOffline
 		}
-		f, err := root.Open(e.name)
+		f, err := openOrigin(root, e.name)
 		if err != nil {
 			return err
 		}
@@ -133,8 +134,8 @@ func runOrigin(ctx context.Context, data string) error {
 	}
 	delay := time.Second
 	for ctx.Err() == nil {
-		connected := false
-		_ = nodehostd.AttachRefreshing(ctx, cfg, build, items, read, func() { connected = true; fmt.Printf("Connected %d\n", len(items)); delay = time.Second }, refresh)
+
+		_ = nodehostd.AttachRefreshing(ctx, cfg, build, items, read, func() { fmt.Printf("Connected %d\n", len(items)); delay = time.Second }, refresh)
 		if ctx.Err() != nil {
 			break
 		}
@@ -145,11 +146,11 @@ func runOrigin(ctx context.Context, data string) error {
 		case <-time.After(delay):
 		}
 		delay = min(30*time.Second, delay*2)
-		if connected {
-			source, items, err = indexOrigin(ctx, root)
-			if err != nil {
-				return err
-			}
+		// Rewalk even when the first connection failed. Reuse verified
+		// manifests so a long outage doesn't repeatedly hash the whole drive.
+		source, items, err = indexOrigin(ctx, root, source)
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -160,7 +161,20 @@ func unchanged(f *os.File, before os.FileInfo) bool {
 	return err == nil && now.Mode().IsRegular() && os.SameFile(before, now) && now.Size() == before.Size() && now.ModTime().Equal(before.ModTime())
 }
 
-func indexOrigin(ctx context.Context, root *os.Root) (map[string]localEntry, []nodehostd.Item, error) {
+func openOrigin(root *os.Root, name string) (*os.File, error) {
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, nodehostd.ErrOffline
+	}
+	// A FIFO can replace the file between Lstat and open.
+	return root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
+func indexOrigin(ctx context.Context, root *os.Root, previous map[string]localEntry) (map[string]localEntry, []nodehostd.Item, error) {
+	byName := make(map[string]localEntry, len(previous))
+	for _, e := range previous {
+		byName[e.name] = e
+	}
 	files := make(map[string]localEntry)
 	var items []nodehostd.Item
 	runner := ffmpeg.New()
@@ -193,7 +207,7 @@ func indexOrigin(ctx context.Context, root *os.Root) (map[string]localEntry, []n
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return errors.New("incomplete media entry")
 		}
-		f, err := root.Open(name)
+		f, err := openOrigin(root, name)
 		if err != nil {
 			return err
 		}
@@ -201,26 +215,30 @@ func indexOrigin(ctx context.Context, root *os.Root) (map[string]localEntry, []n
 		if !unchanged(f, info) {
 			return errors.New("media changed during scan")
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		probe, err := runner.ProbeOrigin(probeCtx, f, name)
-		cancel()
-		if err != nil || probe.DurationSeconds < 1 || !unchanged(f, info) {
-			return errors.New("incomplete media probe")
-		}
-		m := nodehostd.Item{Class: "audio", Title: strings.TrimSuffix(d.Name(), filepath.Ext(name)), Container: probe.Container, Codec: probe.AudioCodec, Size: info.Size(), Duration: probe.DurationSeconds, Width: probe.VideoWidth, Height: probe.VideoHeight, Extension: ext[1:]}
-		if probe.HasVideo && !probe.AudioWithAttachedPicture() {
-			m.Class = "video"
-			m.Codec = probe.VideoCodec
-		}
-		m.Streams = originStreams(probe.Streams)
-		if err := m.Commit(ctx, f); err != nil {
-			return err
-		}
-		if !unchanged(f, info) {
-			return errors.New("media changed while indexing")
-		}
-		if !m.Valid() {
-			return errors.New("invalid media metadata")
+		old, cached := byName[name]
+		m := old.item
+		if !cached || !unchanged(f, old.info) {
+			probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			probe, err := runner.ProbeOrigin(probeCtx, f, name)
+			cancel()
+			if err != nil || probe.DurationSeconds < 1 || !unchanged(f, info) {
+				return errors.New("incomplete media probe")
+			}
+			m = nodehostd.Item{Class: "audio", Title: strings.TrimSuffix(d.Name(), filepath.Ext(name)), Container: probe.Container, Codec: probe.AudioCodec, Size: info.Size(), Duration: probe.DurationSeconds, Width: probe.VideoWidth, Height: probe.VideoHeight, Extension: ext[1:]}
+			if probe.HasVideo && !probe.AudioWithAttachedPicture() {
+				m.Class = "video"
+				m.Codec = probe.VideoCodec
+			}
+			m.Streams = originStreams(probe.Streams)
+			if err := m.Commit(ctx, f); err != nil {
+				return err
+			}
+			if !unchanged(f, info) {
+				return errors.New("media changed while indexing")
+			}
+			if !m.Valid() {
+				return errors.New("invalid media metadata")
+			}
 		}
 		if _, duplicate := files[m.Digest]; duplicate {
 			return nil
@@ -229,7 +247,7 @@ func indexOrigin(ctx context.Context, root *os.Root) (map[string]localEntry, []n
 		if budget < 0 || len(items) >= nodehostd.MaxEntries {
 			return errors.New("select a smaller origin folder")
 		}
-		files[m.Digest] = localEntry{name, info}
+		files[m.Digest] = localEntry{name, info, m}
 		items = append(items, m)
 		return nil
 	})

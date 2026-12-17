@@ -44,3 +44,18 @@ func TestOriginResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginMultipart(t *testing.T) {
+	r := httptest.NewRequest("GET", "/fixture", nil)
+	r.Header.Set("Range", "bytes=0-0,2-2")
+	w := httptest.NewRecorder()
+	serveOriginContent(w, r, "test.flac", time.Time{}, &interruptedOrigin{Reader: strings.NewReader("abcdef")})
+	if w.Code != 503 || w.Body.String() != "origin unavailable\n" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	serveOriginContent(w, r, "test.flac", time.Time{}, strings.NewReader("abcdef"))
+	if w.Code != 206 || !strings.Contains(w.Body.String(), "\r\n\r\na\r\n") || !strings.Contains(w.Body.String(), "\r\n\r\nc\r\n") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

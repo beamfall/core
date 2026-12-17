@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/beamfall/core/internal/serverrole"
@@ -74,7 +75,23 @@ func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node, build str
 		return err
 	}
 	now := time.Now().UTC()
-	if _, err = tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms=? WHERE path GLOB 'origin://*' AND media_id IN (SELECT id FROM media WHERE library_id=?) AND missing_at_ms IS NULL`, timeToMillis(now), id); err != nil {
+	rows, err := tx.QueryContext(ctx, `UPDATE media_file SET missing_at_ms=? WHERE path GLOB 'origin://*' AND media_id IN (SELECT id FROM media WHERE library_id=?) AND missing_at_ms IS NULL RETURNING media_id`, timeToMillis(now), id)
+	if err != nil {
+		return err
+	}
+	removed := make(map[MediaID]bool)
+	for rows.Next() {
+		var mid MediaID
+		if err := rows.Scan(&mid); err != nil {
+			rows.Close()
+			return err
+		}
+		removed[mid] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
 		return err
 	}
 	type change struct {
@@ -91,10 +108,28 @@ func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node, build str
 		if err != nil {
 			return err
 		}
+		delete(removed, media.ID)
+		for _, mid := range displaced {
+			delete(removed, mid)
+		}
 		changes = append(changes, change{media.ID, created, displaced})
+	}
+	for mid := range removed {
+		var visible bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM media_file WHERE media_id=? AND missing_at_ms IS NULL)", mid).Scan(&visible); err != nil {
+			return err
+		}
+		if visible {
+			delete(removed, mid)
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	for mid := range removed {
+		if err := s.appendMediaEventLocked(ctx, MediaEventDeleted, mid, mediaDeletedPayload(id), now); err != nil {
+			slog.Warn("media outbox event append failed", "kind", MediaEventDeleted, "media", mid, "error", err)
+		}
 	}
 	for _, c := range changes {
 		s.emitImportLocked(ctx, id, c.id, c.created, c.displaced, now)
