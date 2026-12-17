@@ -1,6 +1,7 @@
 # AGENTS.md — `internal/web/app/`
 
-Instructions for agents working in the Beamfall embedded web UI.
+Follow the [Core instructions](../../../AGENTS.md) for repository-wide checks.
+Run the web checks below from `internal/web/app/`.
 
 1. **Read [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) first.** Follow the 4-tier architecture (`ui/` → `layout/` → `chrome/` & `beamfall/` → `areas/`), strict downward dependencies, and UX/loading/motion rules.
 2. **Reuse Tier 1–3 primitives before writing new markup or CSS.**

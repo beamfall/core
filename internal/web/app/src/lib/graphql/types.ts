@@ -2088,6 +2088,7 @@ export interface PluginCatalogEntryInfo {
   official?: boolean;
   installed: boolean;
   installedVersion?: string;
+  updateAvailable?: boolean;
   staged: boolean;
   stale: boolean;
 }

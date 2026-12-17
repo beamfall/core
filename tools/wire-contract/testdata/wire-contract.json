@@ -57012,6 +57012,10 @@
                 "kind": "scalar"
               },
               {
+                "name": "updateAvailable",
+                "kind": "scalar"
+              },
+              {
                 "name": "version",
                 "kind": "scalar"
               }
@@ -57065,6 +57069,10 @@
             },
             {
               "name": "stale",
+              "kind": "scalar"
+            },
+            {
+              "name": "updateAvailable",
               "kind": "scalar"
             },
             {

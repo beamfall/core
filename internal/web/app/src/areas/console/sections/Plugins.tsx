@@ -2299,7 +2299,11 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
       setActionFailed(false);
       return { regs, cat };
     } catch {
-      if (!signal?.aborted) setActionFailed(true);
+      if (!signal?.aborted) {
+        // A successful install may already have staged a change.
+        setCatalog(null);
+        setActionFailed(true);
+      }
       return null;
     } finally {
       if (!signal?.aborted) setLoading(false);
@@ -2834,6 +2838,16 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                           {t("pluginCatalogInstall")}
                         </Button>
                       ))}
+                    {entry.updateAvailable && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy || loading}
+                        onClick={() => void installEntry(entry)}
+                      >
+                        {t("pluginCatalogUpdate")}
+                      </Button>
+                    )}
                     {(entry.installed || entry.staged) && (
                       <ConfirmButton
                         size="sm"

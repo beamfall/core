@@ -10,9 +10,11 @@ archives, karaoke) lives in plugins built on
 
 > **Documentation:** keep public docs in `README.md`, `CONTEXT.md`, `CONTRIBUTING.md`, `SECURITY.md`,
 > `docs/` and this file. When this repo is checked out inside the Beamfall multi-repo workspace, also
-> follow that workspace's `DOCUMENTATION-GOVERNANCE.md` before adding, moving, or archiving any doc.
+> follow `../DOCUMENTATION-GOVERNANCE.md` before adding, moving, or archiving any doc.
 
-Use normal repo-local CLI and shell tools.
+Run commands from the Core root unless a section names another directory. Check the
+working tree first and preserve unrelated edits. Before editing, check [Corvint context](#corvint-context)
+and, for behaviour changes, [OpenSpec](#spec-driven-changes-openspec).
 
 ## Layout
 
@@ -28,7 +30,7 @@ Use normal repo-local CLI and shell tools.
 
 ## Build and test
 
-- `go build ./...` and `go test ./...` — Go 1.27 with `GOWORK=off`; no `replace` directives.
+- `go build ./...` and `go test ./...` — use the Go toolchain required by `go.mod` with `GOWORK=off`; no `replace` directives.
 - `make web-build` — builds the embedded web UI (run `npm --prefix internal/web/app ci` first).
 - `make gate` — the full local gate (gofmt, vet, build, tests including architecture, vocabulary and
   golden checks, plus web lint, build and tests). Some cross-repository steps expect sibling client
@@ -60,10 +62,19 @@ Use normal repo-local CLI and shell tools.
   and [`internal/web/app/AGENTS.md`](internal/web/app/AGENTS.md) before modifying web UI. Reuse
   Tier 1–3 primitives and verify with the web conformance tests and colour-literal check.
 
+## Focused checks
+
+For prose-only changes, review the diff and verify affected links and commands.
+For backend changes, build the affected target and run focused package tests.
+
 ## Corvint context
 
 Before editing, read `corvint context --path <path>` or `corvint impact <path>...`; before choosing tests,
-run `corvint affected --base <origin/main sha>`; `corvint test --base <sha>` runs that set with the
+run `corvint affected --base <origin/main sha>`. If coverage is incomplete, inspect the
+changed paths, widen the checks and report remaining uncertainty. Inspect selected
+commands before running them.
+
+`corvint test --base <sha>` runs that set with the
 commands declared in `.corvint/test-commands.json`. **Iterate** with `make gate-affected
 [BASE=<sha>]`: that `corvint test` set (a `FALLBACK` prints its reason and runs the full Go suite),
 then `make gate-preflight`; BASE defaults to the merge-base with main. **Verify:** `make gate` (a
