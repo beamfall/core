@@ -27,6 +27,26 @@ func (s *Store) DeviceConnection(ctx context.Context, id DeviceID, now time.Time
 	return s.checkExpiry(ctx, id, now, true)
 }
 
+// CheckDeviceExpiry enforces the deadline for internal session lookups.
+// A party host polling another screen cannot renew that screen's credentials.
+func (s *Store) CheckDeviceExpiry(ctx context.Context, id DeviceID, now time.Time) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	var due bool
+	err := s.catalogR.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM device d JOIN server_config c ON c.key=?
+ WHERE d.id=? AND d.last_seen_at_ms>0 AND c.value IN ('30','90','180')
+ AND max(d.last_seen_at_ms,c.updated_at_ms)+86400000*CAST(c.value AS INTEGER)<=?)`,
+		expiryKey, id, now.UnixMilli()).Scan(&due)
+	if err != nil || !due {
+		return err
+	}
+	return s.checkExpiry(ctx, id, now, false)
+}
+
 // ExpireIdleDevices does not depend on any Console being open. Check each
 // candidate again under the catalog writer before revoking it.
 func (s *Store) ExpireIdleDevices(ctx context.Context, now time.Time) error {

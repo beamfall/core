@@ -1285,3 +1285,40 @@ func TestDeviceExpiryFirstRefusal(t *testing.T) {
 		t.Fatalf("missing first refusal: %+v", r)
 	}
 }
+
+func TestDeviceExpiryRequiresAuthenticatedActivity(t *testing.T) {
+	for _, authenticated := range []bool{false, true} {
+		name := "internal lookup"
+		if authenticated {
+			name = "authenticated connection"
+		}
+		t.Run(name, func(t *testing.T) {
+			st := storetest.Open(t)
+			ctx := t.Context()
+			now := time.Now().UTC()
+			start := now.AddDate(0, 0, -29)
+			days := 30
+			if _, err := st.SetConsoleConfig(ctx, store.ConsoleConfigPatch{DeviceExpiryDays: &days}, start); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.DeviceConnection(ctx, "device-tv", start); err != nil {
+				t.Fatal(err)
+			}
+			service := NewServiceWithClock(st, func() time.Time { return now })
+			if authenticated {
+				if _, err := service.ScopeFromRequest(ctx, authenticatedRequest("session-default", "device-tv", "dev-tv-secret")); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := service.Scope(ctx, "session-default"); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.ExpireIdleDevices(ctx, now.AddDate(0, 0, 2)); err != nil {
+				t.Fatal(err)
+			}
+			device, err := st.Device(ctx, "device-tv")
+			if err != nil || device.Revoked == authenticated {
+				t.Fatalf("authenticated=%v revoked=%v err=%v", authenticated, device.Revoked, err)
+			}
+		})
+	}
+}
