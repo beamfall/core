@@ -55,7 +55,7 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 	}
 	previous := task.relinkFrom
 	if (!stored.OK || stored.FromCopy) && previous == "" {
-		previous, err = s.st.RecoverableFingerprintPath(s.ctx, s.req.LibraryID, task.fingerprint, task.path)
+		previous, err = s.st.RecoverableFingerprintPath(s.ctx, s.req.LibraryID, task.fingerprint)
 		if err != nil {
 			s.keepPresentFailed.Store(true)
 			return false, err

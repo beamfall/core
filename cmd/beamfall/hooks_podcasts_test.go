@@ -104,18 +104,26 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 	wantTitle, wantShow, wantNumber := "Dawn", "Horizon", float64(7)
 	jobs := []store.JobID{"initial", "repeat", "retag", "repeat-retag", "remove", "repeat-remove", "restore", "repeat-restore"}
 	if !backfill {
+		jobs = append([]store.JobID{"initial", "repeat", "restore-renamed"}, jobs[2:]...)
 		jobs = append(jobs, "copy", "repeat-copy", "promote", "repeat-promote", "move", "repeat-move", "new-inode")
 	} else {
 		jobs = append(jobs[:6], "unlock-remove")
 	}
 	for _, jobID := range jobs {
 		copyPath := filepath.Join(root, "S09E07 - Duplicate.mp3")
-		if !backfill && jobID == "repeat" {
+		if !backfill && (jobID == "repeat" || jobID == "restore-renamed") {
 			if err := st.MarkMediaFileMissing(ctx, lib.ID, path); err != nil {
 				t.Fatal(err)
 			}
 			if fp, err := st.MediaFileFingerprintInLibrary(ctx, lib.ID, path); err != nil || fp.OK {
 				t.Fatalf("expected missing file before restore: %+v %v", fp, err)
+			}
+			if jobID == "restore-renamed" {
+				if err := os.Rename(path, filepath.Join(root, ".missing")); err != nil {
+					t.Fatal(err)
+				}
+				path = filepath.Join(root, "S01E01 - Returned.mp3")
+				writeAudio(audio)
 			}
 			probe := &failingTagProbe{}
 			_, err := scanpkg.Scan(ctx, st, probe, nil, firstPartyHooks().Parsers, nil, bundleScanFixture{store.MediaClassAudio}, scanpkg.Request{LibraryID: lib.ID, Root: root})
