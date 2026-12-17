@@ -178,26 +178,44 @@ func openOriginRoot(name string) (*os.Root, error) {
 		}
 	}
 	name = filepath.Clean(name)
-	before, err := os.Lstat(name)
-	if err != nil || !before.IsDir() {
-		return nil, nodehostd.ErrOffline
-	}
-	volume, err := os.Stat(filepath.VolumeName(name) + string(os.PathSeparator))
-	if err != nil || os.SameFile(before, volume) {
-		return nil, nodehostd.ErrOffline
-	}
-	// Keep the trailing dot: the kernel must resolve the selection as a
-	// directory even if a FIFO is substituted after Lstat.
-	root, err := os.OpenRoot(name + string(os.PathSeparator) + ".")
+	anchor, err := os.OpenRoot("/")
 	if err != nil {
 		return nil, err
 	}
-	now, err := root.Stat(".")
-	if err != nil || !os.SameFile(before, now) {
-		_ = root.Close()
+	relative, err := filepath.Rel("/", name)
+	if err != nil || relative == "." || !filepath.IsLocal(relative) {
+		_ = anchor.Close()
 		return nil, nodehostd.ErrOffline
 	}
-	return root, nil
+	// Validate and retain each directory descriptor before descending. Do not
+	// re-resolve a validated prefix through a mutable absolute pathname.
+	for _, part := range strings.Split(relative, string(os.PathSeparator)) {
+		child, err := originDirectory(anchor, part)
+		_ = anchor.Close()
+		if err != nil {
+			return nil, err
+		}
+		anchor = child
+	}
+	return anchor, nil
+}
+
+func originDirectory(parent *os.Root, part string) (*os.Root, error) {
+	before, err := parent.Lstat(part)
+	if err != nil || !before.IsDir() {
+		return nil, nodehostd.ErrOffline
+	}
+	// A trailing dot forces directory lookup even after a FIFO substitution.
+	child, err := parent.OpenRoot(part + string(os.PathSeparator) + ".")
+	if err != nil {
+		return nil, err
+	}
+	now, err := child.Stat(".")
+	if err != nil || !os.SameFile(before, now) {
+		_ = child.Close()
+		return nil, nodehostd.ErrOffline
+	}
+	return child, nil
 }
 
 func openOrigin(root *os.Root, name string) (*os.File, error) {

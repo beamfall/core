@@ -5,6 +5,7 @@ import (
 	"github.com/beamfall/core/internal/nodehostd"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -22,7 +23,10 @@ func TestOriginStreamInventory(t *testing.T) {
 }
 
 func TestOriginReconnect(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	root, err := openOriginRoot(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +85,13 @@ func TestOriginReconnect(t *testing.T) {
 	if err := root.Symlink("/", "alias"); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"/", dir + "/alias", dir + "/alias/.."} {
+	if err := root.Mkdir("nested", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Symlink(".", "redirect"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"/", dir + "/alias", dir + "/alias/..", dir + "/redirect/nested"} {
 		if f, err := openOriginRoot(bad); err == nil {
 			_ = f.Close()
 			t.Fatal("accepted filesystem root")
