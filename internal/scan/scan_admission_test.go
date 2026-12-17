@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,5 +197,45 @@ func TestPromotedTagCopyIsHydrated(t *testing.T) {
 				t.Fatalf("hydrations after promotion: %v", h.calls)
 			}
 		})
+	}
+}
+
+func TestLabelledVersionAfterProbeFailure(t *testing.T) {
+	// feature:scan-pipeline
+	ctx := t.Context()
+	st := storetest.Open(t)
+	lib, identifier := imageRuleLibrary(t, st, []store.MediaClass{store.MediaClassVideo})
+	root := t.TempDir()
+	const name = "Light (2026) - Z.mp4"
+	path := writeScanFile(t, root, name, []byte("original"))
+	run := func(fail bool) {
+		t.Helper()
+		var failed atomic.Bool
+		prober := poolProbeFunc(func(_ context.Context, p string) (ffmpeg.Probe, error) {
+			if fail && p == path {
+				failed.Store(true)
+				return ffmpeg.Probe{}, fmt.Errorf("temporary probe failure")
+			}
+			return ffmpeg.Probe{HasVideo: true, DurationSeconds: 60}, nil
+		})
+		_, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{imageRuleFixturePlugin: labelledTitleParser{}}, nil, identifier, Request{Root: root, LibraryID: lib})
+		if err != nil || failed.Load() != fail {
+			t.Fatalf("scan error = %v, injected failure = %v, want %v", err, failed.Load(), fail)
+		}
+	}
+	run(false)
+	original, err := st.MediaFileFingerprintInLibrary(ctx, lib, path)
+	if err != nil || !original.OK {
+		t.Fatalf("missing original: %v", err)
+	}
+	writeScanFile(t, root, name, []byte("retagged original"))
+	added := writeScanFile(t, root, "Light (2026) - A.mp4", []byte("new encoding"))
+	run(true)
+	run(false)
+	for _, p := range []string{path, added} {
+		got, err := st.MediaFileFingerprintInLibrary(ctx, lib, p)
+		if err != nil || !got.OK || got.MediaID != original.MediaID {
+			t.Errorf("%s: Media = %v, want %v, err = %v", p, got.MediaID, original.MediaID, err)
+		}
 	}
 }

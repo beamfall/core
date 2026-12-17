@@ -111,12 +111,9 @@ func (s *scanWalkState) attachVersion(key string, imported store.ImportMediaFile
 }
 
 // A changed catalogue anchor can still identify a retagged file. Only
-// attach a new encoding before its turn in the walk if a fresh probe
-// confirms both stream admission and the same parsed grouping key.
+// attach a new encoding before its turn in the walk if the file is
+// stable, admitted and still parses to the same grouping key.
 func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) bool {
-	if s.prober == nil {
-		return false
-	}
 	path := anchor.seedPath
 	info, err := os.Lstat(path)
 	if err != nil || !s.isSupportedMediaFile(path, info) || now().Sub(info.ModTime()) < stabilityWindow {
@@ -133,7 +130,17 @@ func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) b
 	task.probeFile(s.ctx, s.prober)
 	s.releaseBudget()
 	p := task.probe
-	if !p.succeeded || (!p.hasVideo && !p.hasAudio) || s.excludesStreams(p.hasVideo, p.hasAudio) {
+	// A transient probe failure must not split labelled versions, which
+	// cannot be merged by automatic split repair. Retain the catalogue
+	// class only when the probe supplied no stream evidence.
+	if !p.hasVideo && !p.hasAudio {
+		class, err := s.st.MediaClass(s.ctx, anchor.mediaID)
+		if err != nil || !slices.Contains(s.mediaClasses, class) {
+			return false
+		}
+		p.hasVideo, p.hasAudio = class == store.MediaClassVideo, class == store.MediaClassAudio
+	}
+	if s.excludesStreams(p.hasVideo, p.hasAudio) {
 		return false
 	}
 	after, err := os.Lstat(path)
