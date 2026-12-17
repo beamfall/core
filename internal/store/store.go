@@ -4722,8 +4722,13 @@ func (s *Store) importMediaFileLocked(ctx context.Context, imported ImportMediaF
 	if plane.encrypted {
 		return media, file, nil
 	}
+	s.emitImportLocked(ctx, imported.LibraryID, media.ID, created, displaced, now)
+	return media, file, nil
+}
+
+func (s *Store) emitImportLocked(ctx context.Context, library LibraryID, media MediaID, created bool, displaced []MediaID, now time.Time) {
 	for _, id := range displaced {
-		if eventErr := s.appendMediaEventLocked(ctx, MediaEventDeleted, id, mediaDeletedPayload(imported.LibraryID), now); eventErr != nil {
+		if eventErr := s.appendMediaEventLocked(ctx, MediaEventDeleted, id, mediaDeletedPayload(library), now); eventErr != nil {
 			slog.Warn("media outbox event append failed", "kind", MediaEventDeleted, "media", id, "error", eventErr)
 		}
 	}
@@ -4735,10 +4740,9 @@ func (s *Store) importMediaFileLocked(ctx context.Context, imported ImportMediaF
 	if created {
 		kind = MediaEventCreated
 	}
-	if eventErr := s.appendMediaEventLocked(ctx, kind, media.ID, nil, now); eventErr != nil {
-		slog.Warn("media outbox event append failed", "kind", kind, "media", media.ID, "error", eventErr)
+	if eventErr := s.appendMediaEventLocked(ctx, kind, media, nil, now); eventErr != nil {
+		slog.Warn("media outbox event append failed", "kind", kind, "media", media, "error", eventErr)
 	}
-	return media, file, nil
 }
 
 // ImportMediaFileParts upserts one logical Media backed by many ordered Parts

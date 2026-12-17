@@ -3,4 +3,4 @@
 - [ ] 1.2 Verify opt-in worker, local indexing and range integrity
 - [ ] 1.3 Verify playback, disconnection, revocation and resource limits
 - [ ] 1.4 Prove isolated client interoperability before rollout
-- [ ] 1.5 Verify bound revocation, authorized upgrades, live refresh, stream inventory and committed events
+- [x] 1.5 Verify bound revocation, authorized upgrades, live refresh, stream inventory and committed events

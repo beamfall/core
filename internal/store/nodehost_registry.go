@@ -50,7 +50,7 @@ func (s *Store) ConsumeNodehostCodeAndPutNode(code string, now time.Time, nodeID
 		return false, err
 	}
 	if _, err := tx.Exec(`
-INSERT OR REPLACE INTO nodehost_node (id, state, updated_at_ms, document_json)
+INSERT INTO nodehost_node (id, state, updated_at_ms, document_json)
 VALUES (?, ?, ?, ?)
 `, nodeID, state, now.UnixMilli(), nodeJSON); err != nil {
 		return false, err
@@ -66,8 +66,9 @@ func (s *Store) PutNodehostNode(nodeID string, state string, nodeJSON []byte) er
 		return err
 	}
 	_, err := s.catalogW.Exec(`
-INSERT OR REPLACE INTO nodehost_node (id, state, updated_at_ms, document_json)
+INSERT INTO nodehost_node (id, state, updated_at_ms, document_json)
 VALUES (?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET state=excluded.state, updated_at_ms=excluded.updated_at_ms, document_json=excluded.document_json
 `, nodeID, state, s.serverNow().UnixMilli(), nodeJSON)
 	return err
 }

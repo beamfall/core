@@ -70,17 +70,7 @@ func (a *App) configureOrigins(svc *nodehost.Service) {
 			return "", err
 		}
 		if id == "" {
-			// Independently hash the operator-staged distribution before
-			// enrollment. A peer declaration alone is never sufficient.
-			file, size, err := openOriginFile(a.cfg.DataDir, "origin-distribution", 512<<20)
-			if err != nil {
-				return "", reject
-			}
-			hash := sha256.New()
-			n, err := io.Copy(hash, io.LimitReader(file, size+1))
-			_ = file.Close()
-			verified := err == nil && n == size && hex.EncodeToString(hash.Sum(nil)) == approval.Build
-			if !verified {
+			if !verifiedOriginBuild(a.cfg.DataDir, build) {
 				return "", reject
 			}
 
@@ -91,7 +81,7 @@ func (a *App) configureOrigins(svc *nodehost.Service) {
 			result, err := svc.Enroll(ctx, nodehost.EnrollRequest{
 				HandshakeVersion: nodehost.EnrollmentHandshakeVersion, Code: code, NodeLeaf: leaf, OperatorConfirmedFingerprints: true,
 				Contract: nodehost.ClientContract{Surface: "origin-node", BuildID: build, CoreContractRevRange: [2]nodehost.Revision{1, 1},
-					FixedVocabularies: []string{"core"}, DistributionVerified: verified, NodeCertSPKI: pin},
+					FixedVocabularies: []string{"core"}, DistributionVerified: true, NodeCertSPKI: pin},
 			}, policy)
 			if err != nil {
 				return "", err
@@ -106,10 +96,16 @@ func (a *App) configureOrigins(svc *nodehost.Service) {
 		}
 		record, ok, err := a.store.NodehostNode(id)
 		var enrolled nodehost.EnrolledNode
-		if err != nil || !ok || json.Unmarshal(record, &enrolled) != nil || enrolled.BuildID != build || enrolled.MainSPKIPin != mainPin {
+		if err != nil || !ok || json.Unmarshal(record, &enrolled) != nil || enrolled.NodeCertSPKI != pin || enrolled.MainSPKIPin != mainPin {
 			return "", reject
 		}
-		adm, err := svc.OpenSession(nodehost.SessionRequest{NodeID: id, Revision: 1, PresentedLeaf: leaf}, policy)
+		request := nodehost.SessionRequest{NodeID: id, Revision: 1, PresentedLeaf: leaf}
+		if enrolled.BuildID != build {
+			if !verifiedOriginBuild(a.cfg.DataDir, build) || svc.ApproveBuild(true, request, mainPin, build, policy) != nil {
+				return "", reject
+			}
+		}
+		adm, err := svc.OpenSession(request, policy)
 		if err != nil || adm == nodehost.AdmitRefuse {
 			return "", reject
 		}
@@ -117,21 +113,26 @@ func (a *App) configureOrigins(svc *nodehost.Service) {
 		nodeID = id
 		return id, nil
 	}
-	a.origins.Import = func(ctx context.Context, id string, items []nodehostd.Item) error {
+	a.origins.Import = func(ctx context.Context, id, build string, items []nodehostd.Item) error {
 		mu.Lock()
-		defer mu.Unlock()
-		if id == "" || nodeID != id {
+		approved, bound := active, nodeID
+		mu.Unlock()
+		if id == "" || bound != id || approved.Build != build {
 			return errors.New("unknown origin")
 		}
 		batch := make([]store.ImportMediaFile, 0, len(items))
 		for _, m := range items {
 			fp := fmt.Sprintf("%x", sha256.Sum256([]byte(id+"/"+m.Digest)))
-			batch = append(batch, store.ImportMediaFile{
-				LibraryID: active.Library, Path: "origin://" + m.Digest + "." + m.Extension, Title: m.Title, Container: m.Container, Codec: m.Codec,
+			streams := make([]store.MediaFileStream, len(m.Streams))
+			for i, track := range m.Streams {
+				streams[i] = store.MediaFileStream(track)
+			}
+			batch = append(batch, store.ImportMediaFile{Streams: streams,
+				LibraryID: approved.Library, Path: "origin://" + m.Digest + "." + m.Extension, Title: m.Title, Container: m.Container, Codec: m.Codec,
 				Class: store.MediaClass(m.Class), ContentFingerprint: fp, DurationSecondsHint: m.Duration, VideoWidthHint: m.Width, VideoHeightHint: m.Height, SizeBytes: m.Size,
 			})
 		}
-		return a.store.PublishOrigin(ctx, active.Library, id, batch)
+		return a.store.PublishOrigin(ctx, approved.Library, id, build, batch)
 	}
 }
 
@@ -156,4 +157,16 @@ func openOriginFile(dir, name string, limit int64) (*os.File, int64, error) {
 		return nil, 0, nodehostd.ErrOffline
 	}
 	return file, info.Size(), nil
+}
+
+// Both initial enrollment and replacement require the same operator-staged bytes.
+func verifiedOriginBuild(dir, build string) bool {
+	file, size, err := openOriginFile(dir, "origin-distribution", 512<<20)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(file, size+1))
+	return err == nil && n == size && hex.EncodeToString(hash.Sum(nil)) == build
 }

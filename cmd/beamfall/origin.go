@@ -9,8 +9,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
@@ -66,8 +69,49 @@ func runOrigin(ctx context.Context, data string) error {
 		return err
 	}
 	fmt.Printf("Indexed %d\n", len(items))
+	var sourceMu sync.RWMutex
+	var pending map[string]localEntry
+	rescans := make(chan os.Signal, 1)
+	signal.Notify(rescans, syscall.SIGHUP)
+	defer signal.Stop(rescans)
+	refresh := func(live context.Context, publish func([]nodehostd.Item) error) {
+		for {
+			select {
+			case <-live.Done():
+				return
+			case <-rescans:
+			}
+			next, batch, err := indexOrigin(live, root)
+			if err != nil || live.Err() != nil {
+				fmt.Println("Refresh failed")
+				continue
+			}
+			// A request can arrive before the publish acknowledgement. Only
+			// digests from this completed scan may supplement the current map.
+			sourceMu.Lock()
+			pending = next
+			sourceMu.Unlock()
+			err = publish(batch)
+			sourceMu.Lock()
+			if err == nil {
+				source = next
+			}
+			pending = nil
+			sourceMu.Unlock()
+			if err != nil {
+				fmt.Println("Refresh failed")
+				continue
+			}
+			fmt.Printf("Indexed %d\n", len(batch))
+		}
+	}
 	read := func(ctx context.Context, digest string, offset int64, b []byte) error {
-		e, ok := source[digest]
+		sourceMu.RLock()
+		e, ok := pending[digest]
+		if !ok {
+			e, ok = source[digest]
+		}
+		sourceMu.RUnlock()
 		if !ok || offset < 0 || offset > e.info.Size()-int64(len(b)) {
 			return nodehostd.ErrOffline
 		}
@@ -90,7 +134,7 @@ func runOrigin(ctx context.Context, data string) error {
 	delay := time.Second
 	for ctx.Err() == nil {
 		connected := false
-		_ = nodehostd.Attach(ctx, cfg, build, items, read, func() { connected = true; fmt.Printf("Connected %d\n", len(items)); delay = time.Second })
+		_ = nodehostd.AttachRefreshing(ctx, cfg, build, items, read, func() { connected = true; fmt.Printf("Connected %d\n", len(items)); delay = time.Second }, refresh)
 		if ctx.Err() != nil {
 			break
 		}
@@ -168,6 +212,7 @@ func indexOrigin(ctx context.Context, root *os.Root) (map[string]localEntry, []n
 			m.Class = "video"
 			m.Codec = probe.VideoCodec
 		}
+		m.Streams = originStreams(probe.Streams)
 		if err := m.Commit(ctx, f); err != nil {
 			return err
 		}
@@ -180,7 +225,7 @@ func indexOrigin(ctx context.Context, root *os.Root) (map[string]localEntry, []n
 		if _, duplicate := files[m.Digest]; duplicate {
 			return nil
 		}
-		budget -= len(m.Blocks)
+		budget -= int(m.IndexCost())
 		if budget < 0 || len(items) >= nodehostd.MaxEntries {
 			return errors.New("select a smaller origin folder")
 		}
@@ -189,4 +234,42 @@ func indexOrigin(ctx context.Context, root *os.Root) (map[string]localEntry, []n
 		return nil
 	})
 	return files, items, err
+}
+
+func originStreams(streams []ffmpeg.ProbeStream) []nodehostd.Stream {
+	out := make([]nodehostd.Stream, 0, len(streams))
+	for _, s := range streams {
+		if s.AttachedPicture || (s.Type != "audio" && s.Type != "video" && s.Type != "subtitle") {
+			continue
+		}
+		out = append(out, nodehostd.Stream{
+			Index:           s.Index,
+			Type:            s.Type,
+			Codec:           s.Codec,
+			Profile:         s.Profile,
+			Level:           s.Level,
+			Language:        s.Language,
+			Default:         s.Default,
+			Forced:          s.Forced,
+			HearingImpaired: s.HearingImpaired,
+			VisualImpaired:  s.VisualImpaired,
+			Commentary:      s.Commentary,
+			Channels:        s.Channels,
+			ChannelLayout:   s.ChannelLayout,
+			BitDepth:        s.BitDepth,
+			ColorTransfer:   s.ColorTransfer,
+			ColorPrimaries:  s.ColorPrimaries,
+			HDR10Plus:       s.HDR10Plus,
+			DoViProfile:     s.DoViProfile,
+			DoViBLCompatID:  s.DoViBLCompatID,
+
+			SampleAspectRatio:     s.SampleAspectRatio,
+			FieldOrder:            s.FieldOrder,
+			SampleRate:            s.SampleRate,
+			EncoderDelaySamples:   s.EncoderDelaySamples,
+			EncoderPaddingSamples: s.EncoderPaddingSamples,
+			DecodedSamples:        s.DecodedSamples,
+		})
+	}
+	return out
 }

@@ -3,6 +3,7 @@ package nodehostd
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -29,8 +30,69 @@ var (
 	format      = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,32}$")
 )
 
+// Stream is the bounded technical inventory. It excludes file names and free-form tags.
+type Stream struct {
+	Index                 int
+	Type                  string
+	Codec                 string
+	Profile               string
+	Level                 int
+	Language              string
+	Default               bool
+	Forced                bool
+	HearingImpaired       bool
+	VisualImpaired        bool
+	Commentary            bool
+	Channels              int
+	ChannelLayout         string
+	BitDepth              int
+	ColorTransfer         string
+	ColorPrimaries        string
+	HDR10Plus             bool
+	DoViProfile           int
+	DoViBLCompatID        int
+	SampleAspectRatio     string
+	FieldOrder            string
+	SampleRate            int
+	EncoderDelaySamples   int
+	EncoderPaddingSamples int
+	DecodedSamples        int64
+}
+
+// IndexCost charges track data and block commitments against the same per-index cap.
+func (m Item) IndexCost() int64 { return m.commitmentSize() + int64(len(m.Streams))*512 }
+
+func (m Item) validStreams() bool {
+	if len(m.Streams) == 0 || len(m.Streams) > 64 {
+		return false
+	}
+	primary := false
+	previous := -1
+	for _, t := range m.Streams {
+		if t.Index <= previous || t.Index > 65535 || !format.MatchString(t.Codec) || t.Channels < 0 || t.Channels > 128 || t.BitDepth < 0 || t.BitDepth > 128 || t.SampleRate < 0 || t.SampleRate > 1536000 || t.EncoderDelaySamples < 0 || t.EncoderPaddingSamples < 0 || t.DecodedSamples < 0 {
+			return false
+		}
+		previous = t.Index
+		switch t.Type {
+		case "audio", "video", "subtitle":
+		default:
+			return false
+		}
+		for _, v := range []string{t.Profile, t.Language, t.ChannelLayout, t.ColorTransfer, t.ColorPrimaries, t.SampleAspectRatio, t.FieldOrder} {
+			if len(v) > 128 || strings.IndexFunc(v, unicode.IsControl) >= 0 {
+				return false
+			}
+		}
+		if t.Type == m.Class && t.Codec == m.Codec {
+			primary = true
+		}
+	}
+	return primary
+}
+
 // Item deliberately has no path, library selector or playback credential.
 type Item struct {
+	Streams                                           []Stream
 	Blocks                                            []byte `json:"-"`
 	Digest, Title, Container, Codec, Class, Extension string
 	Size                                              int64
@@ -47,7 +109,7 @@ func MediaExtension(ext string) bool {
 }
 
 func (m Item) Valid() bool {
-	return fingerprint.MatchString(m.Digest) &&
+	return m.validStreams() && fingerprint.MatchString(m.Digest) &&
 		m.Size > 0 && m.Size <= 1<<44 && m.Duration > 0 && m.Duration <= 31*86400 &&
 		m.Width >= 0 && m.Width <= 32768 && m.Height >= 0 && m.Height <= 32768 &&
 		(m.Class == "audio" || m.Class == "video") && format.MatchString(m.Container) &&
@@ -58,17 +120,18 @@ func (m Item) Valid() bool {
 type Hub struct {
 	// Authorize checks operator policy and the authenticated peer leaf.
 	Authorize func(*x509.Certificate, string) (string, error)
-	Import    func(context.Context, string, []Item) error
+	Import    func(context.Context, string, string, []Item) error
 	mu        sync.Mutex
 	peers     map[string]*peer
 	global    chan struct{}
 }
 
 type peer struct {
-	session *yamux.Session
-	slots   chan struct{}
-	current func() bool
-	items   map[string]Item
+	build, committed string
+	session          *yamux.Session
+	slots            chan struct{}
+	current          func() bool
+	items            map[string]Item
 }
 
 type message struct {
@@ -96,10 +159,6 @@ func (h *Hub) serve(conn *tls.Conn, leaf *x509.Certificate, build string) {
 	if writeFrame(conn, message{Type: "node-status", ID: id}) != nil {
 		return
 	}
-	var header message
-	if readFrame(conn, &header) != nil || header.Type != "index-push" || header.Count < 0 || header.Count > MaxEntries {
-		return
-	}
 	h.mu.Lock()
 	if h.peers == nil {
 		h.peers = make(map[string]*peer)
@@ -109,39 +168,12 @@ func (h *Hub) serve(conn *tls.Conn, leaf *x509.Certificate, build string) {
 		h.mu.Unlock()
 		return
 	}
-	p := &peer{slots: make(chan struct{}, 4), items: make(map[string]Item)}
+	p := &peer{build: build, slots: make(chan struct{}, 4), items: make(map[string]Item)}
 	h.peers[id] = p
 	h.mu.Unlock()
 	defer func() { h.mu.Lock(); delete(h.peers, id); h.mu.Unlock() }()
 	p.current = func() bool { now, err := h.Authorize(leaf, build); return err == nil && id == now }
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
-	budget := int64(MaxIndexBytes)
-	batch := make([]Item, 0, header.Count)
-	for i := 0; i < header.Count; i++ {
-		var m Item
-		if readFrame(conn, &m) != nil || !m.Valid() {
-			return
-		}
-		if _, duplicate := p.items[m.Digest]; duplicate {
-			return
-		}
-		budget -= m.commitmentSize()
-		if budget < 0 {
-			return
-		}
-		m.Blocks = make([]byte, m.commitmentSize())
-		if _, err := io.ReadFull(conn, m.Blocks); err != nil || m.commitment() != m.Digest {
-			return
-		}
-		p.items[m.Digest] = m
-		batch = append(batch, m)
-	}
-	if !p.current() || h.Import(ctx, id, batch) != nil {
-		return
-	}
-	if writeFrame(conn, message{Type: "index-push", Count: len(p.items)}) != nil {
+	if !h.receiveIndex(conn, id, p) {
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
@@ -149,10 +181,24 @@ func (h *Hub) serve(conn *tls.Conn, leaf *x509.Certificate, build string) {
 	if err != nil {
 		return
 	}
-	defer session.Close()
 	h.mu.Lock()
 	p.session = session
 	h.mu.Unlock()
+	// The worker can publish another complete index on its own stream.
+	// Serialize refreshes while existing byte readers stay attached.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			stream, err := session.Accept()
+			if err != nil {
+				return
+			}
+			h.receiveIndex(stream, id, p)
+			_ = stream.Close()
+		}
+	}()
+	defer func() { _ = session.Close(); <-done }()
 	timer := time.NewTicker(30 * time.Second)
 	defer timer.Stop()
 	for {
@@ -167,10 +213,61 @@ func (h *Hub) serve(conn *tls.Conn, leaf *x509.Certificate, build string) {
 	}
 }
 
+func (h *Hub) receiveIndex(conn net.Conn, id string, p *peer) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
+	var header message
+	if readFrame(conn, &header) != nil {
+		return false
+	}
+	if header.Type == "index-status" && p.session != nil && p.current() {
+		return writeFrame(conn, message{Type: "index-status", ID: p.committed}) == nil
+	}
+	if len(header.ID) > 64 || header.Type != "index-push" || header.Count < 0 || header.Count > MaxEntries {
+		return false
+	}
+	next := make(map[string]Item, header.Count)
+	budget := int64(MaxIndexBytes)
+	batch := make([]Item, 0, header.Count)
+	for i := 0; i < header.Count; i++ {
+		var m Item
+		if readFrame(conn, &m) != nil || !m.Valid() {
+			return false
+		}
+		if _, duplicate := next[m.Digest]; duplicate {
+			return false
+		}
+		budget -= m.IndexCost()
+		if budget < 0 {
+			return false
+		}
+		m.Blocks = make([]byte, m.commitmentSize())
+		if _, err := io.ReadFull(conn, m.Blocks); err != nil || m.commitment() != m.Digest {
+			return false
+		}
+		next[m.Digest] = m
+		batch = append(batch, m)
+	}
+	if !p.current() || h.Import(ctx, id, p.build, batch) != nil {
+		return false
+	}
+	h.mu.Lock()
+	p.items = next
+	p.committed = header.ID
+	h.mu.Unlock()
+	return writeFrame(conn, message{Type: "index-push", Count: len(next)}) == nil
+}
+
 // Source is bound to the Mac's approved root. Unrecognized digests must fail closed.
 type Source func(context.Context, string, int64, []byte) error
 
 func Attach(ctx context.Context, cfg DialConfig, build string, items []Item, read Source, ready func()) error {
+	return AttachRefreshing(ctx, cfg, build, items, read, ready, nil)
+}
+
+// AttachRefreshing runs refresh until disconnect. Only one index is sent at a time.
+func AttachRefreshing(ctx context.Context, cfg DialConfig, build string, items []Item, read Source, ready func(), refresh func(context.Context, func([]Item) error)) error {
 	if len(items) > MaxEntries {
 		return errors.New("origin index too large")
 	}
@@ -189,22 +286,8 @@ func Attach(ctx context.Context, cfg DialConfig, build string, items []Item, rea
 	if err = readFrame(conn, &reply); err != nil || reply.Type != "node-status" || reply.ID == "" {
 		return errors.New("main refused enrollment")
 	}
-	if err = writeFrame(conn, message{Type: "index-push", Count: len(items)}); err != nil {
+	if err = pushIndex(conn, items, ""); err != nil {
 		return err
-	}
-	for _, m := range items {
-		if !m.Valid() || int64(len(m.Blocks)) != m.commitmentSize() || m.commitment() != m.Digest {
-			return errors.New("invalid origin media")
-		}
-		if err = writeFrame(conn, m); err != nil {
-			return err
-		}
-		if _, err = conn.Write(m.Blocks); err != nil {
-			return err
-		}
-	}
-	if err = readFrame(conn, &reply); err != nil || reply.Type != "index-push" || reply.Count != len(items) {
-		return errors.New("main refused index")
 	}
 	_ = conn.SetDeadline(time.Time{})
 	session, err := yamux.Client(conn, muxConfig())
@@ -214,6 +297,42 @@ func Attach(ctx context.Context, cfg DialConfig, build string, items []Item, rea
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer session.Close()
+	live, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if refresh != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			refresh(live, func(next []Item) error {
+				stream, err := session.Open()
+				if err != nil {
+					return err
+				}
+				token := rand.Text()
+				err = pushIndex(stream, next, token)
+				_ = stream.Close()
+				if err == nil {
+					return nil
+				}
+				// The main processes these streams serially. A status reply
+				// observes the final outcome even if the acknowledgement was lost.
+				for live.Err() == nil && !session.IsClosed() {
+					if committed, known := indexStatus(session, token); known {
+						if committed {
+							return nil
+						}
+						return err
+					}
+					select {
+					case <-live.Done():
+						return live.Err()
+					case <-time.After(time.Second):
+					}
+				}
+				return ErrOffline
+			})
+		}()
+	}
 	if ready != nil {
 		ready()
 	}
@@ -237,6 +356,47 @@ func Attach(ctx context.Context, cfg DialConfig, build string, items []Item, rea
 			serveStream(ctx, stream, read)
 		}()
 	}
+}
+
+func indexStatus(session *yamux.Session, token string) (bool, bool) {
+	stream, err := session.Open()
+	if err != nil {
+		return false, false
+	}
+	defer stream.Close()
+	_ = stream.SetDeadline(time.Now().Add(10 * time.Second))
+	var reply message
+	if writeFrame(stream, message{Type: "index-status"}) != nil || readFrame(stream, &reply) != nil || reply.Type != "index-status" {
+		return false, false
+	}
+	return reply.ID == token, true
+}
+
+func pushIndex(conn net.Conn, items []Item, token string) error {
+	if len(items) > MaxEntries {
+		return ErrOffline
+	}
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
+	var err error
+	var reply message
+	if err = writeFrame(conn, message{Type: "index-push", Count: len(items), ID: token}); err != nil {
+		return err
+	}
+	for _, m := range items {
+		if !m.Valid() || int64(len(m.Blocks)) != m.commitmentSize() || m.commitment() != m.Digest {
+			return errors.New("invalid origin media")
+		}
+		if err = writeFrame(conn, m); err != nil {
+			return err
+		}
+		if _, err = conn.Write(m.Blocks); err != nil {
+			return err
+		}
+	}
+	if err = readFrame(conn, &reply); err != nil || reply.Type != "index-push" || reply.Count != len(items) {
+		return errors.New("main refused index")
+	}
+	return nil
 }
 
 func serveStream(ctx context.Context, stream net.Conn, read Source) {
@@ -336,8 +496,8 @@ func (h *Hub) Open(ctx context.Context, id, digest string, size int64, check fun
 		h.mu.Unlock()
 		return nil, ErrOffline
 	}
-	h.mu.Unlock()
 	m, ok := p.items[digest]
+	h.mu.Unlock()
 	if !ok || m.Size != size || !p.current() {
 		return nil, ErrOffline
 	}
@@ -359,6 +519,11 @@ func (h *Hub) Open(ctx context.Context, id, digest string, size int64, check fun
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	f := &remoteFile{Conn: conn, ctx: ctx, m: m, check: func() bool { return !p.session.IsClosed() && p.current() && check() && !p.session.IsClosed() }, release: func() { stop(); release() }}
+	f := &remoteFile{Conn: conn, ctx: ctx, m: m, check: func() bool {
+		h.mu.Lock()
+		_, indexed := p.items[digest]
+		h.mu.Unlock()
+		return indexed && !p.session.IsClosed() && p.current() && check() && !p.session.IsClosed()
+	}, release: func() { stop(); release() }}
 	return f, nil
 }

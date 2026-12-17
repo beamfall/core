@@ -48,7 +48,7 @@ func (s *Store) BindOrigin(ctx context.Context, library LibraryID, node, pin str
 
 // PublishOrigin reconciles a complete index in one catalog transaction.
 // Disconnection alone is never interpreted as an empty index.
-func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node string, items []ImportMediaFile) error {
+func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node, build string, items []ImportMediaFile) error {
 	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
 		return err
 	}
@@ -70,20 +70,34 @@ func (s *Store) PublishOrigin(ctx context.Context, id LibraryID, node string, it
 	}
 	defer tx.Rollback()
 	var one int
-	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM origin_library o JOIN library l ON l.id=o.library_id JOIN nodehost_node n ON n.id=o.node_id WHERE o.library_id=? AND o.node_id=? AND n.state='active' AND l.trashed_at_ms IS NULL AND NOT EXISTS(SELECT 1 FROM library_roots WHERE library_id=l.id)`, id, node).Scan(&one); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM origin_library o JOIN library l ON l.id=o.library_id JOIN nodehost_node n ON n.id=o.node_id WHERE o.library_id=? AND o.node_id=? AND n.state='active' AND json_extract(CAST(n.document_json AS TEXT),'$.BuildID')=? AND l.trashed_at_ms IS NULL AND NOT EXISTS(SELECT 1 FROM library_roots WHERE library_id=l.id)`, id, node, build).Scan(&one); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
 	if _, err = tx.ExecContext(ctx, `UPDATE media_file SET missing_at_ms=? WHERE path GLOB 'origin://*' AND media_id IN (SELECT id FROM media WHERE library_id=?) AND missing_at_ms IS NULL`, timeToMillis(now), id); err != nil {
 		return err
 	}
+	type change struct {
+		id        MediaID
+		created   bool
+		displaced []MediaID
+	}
+	changes := make([]change, 0, len(items))
 	for _, item := range items {
 		if item.LibraryID != id || validateImportMediaFile(item) != nil {
 			return errors.New("invalid origin library")
 		}
-		if _, _, _, _, err = s.importMediaFileTx(ctx, plane, tx, item, now, 0, 0); err != nil {
+		media, _, created, displaced, err := s.importMediaFileTx(ctx, plane, tx, item, now, 0, 0)
+		if err != nil {
 			return err
 		}
+		changes = append(changes, change{media.ID, created, displaced})
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	for _, c := range changes {
+		s.emitImportLocked(ctx, id, c.id, c.created, c.displaced, now)
+	}
+	return nil
 }
