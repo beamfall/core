@@ -86,7 +86,7 @@ export function PageHeader({
           {actions && (
             <div
               data-slot="page-header-actions"
-              className="flex flex-wrap items-center gap-2 sm:shrink-0"
+              className="flex flex-wrap items-center gap-2 sm:shrink"
             >
               {actions}
             </div>
