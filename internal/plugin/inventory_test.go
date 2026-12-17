@@ -847,3 +847,52 @@ func TestOfficialKindSharingSurvivesSDKChange(t *testing.T) {
 		t.Fatalf("replacement: %v, %v", bundleIDs(got), err)
 	}
 }
+
+func TestOfficialSharedFieldsRejectConflictingUpdate(t *testing.T) {
+	dir := t.TempDir()
+	inv, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"alpha", "middle", "zulu"} {
+		b := inventoryBundle(id)
+		k := EntityKind{Name: "maker", Archetype: "person"}
+		if id == "middle" {
+			k.OrphanPolicy = "retain"
+		}
+		if id != "middle" {
+			k.Fields = []FieldSpec{{Name: "rank", Type: "text", Filterable: true}}
+		}
+		b.EntityKinds = []EntityKind{k}
+		if _, err := inv.Stage(signedRegistryRequest(t, b, true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok, err := inv.Apply(); err != nil || !ok {
+		t.Fatalf("baseline: %v", err)
+	}
+	for _, id := range []string{"alpha", "zulu", "new-owner"} {
+		b := inventoryBundle(id)
+		b.Version = "2.0.0"
+		b.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person", Fields: []FieldSpec{{Name: "rank", Type: "number", Filterable: true}}}}
+		if _, err := inv.Stage(signedRegistryRequest(t, b, true)); err == nil || !strings.Contains(err.Error(), "maker.rank") {
+			t.Fatalf("stage %s: %v", id, err)
+		}
+	}
+	if _, staged, err := inv.StagedEntries(); err != nil || staged {
+		t.Fatalf("unexpected candidate: %v %v", staged, err)
+	}
+	restarted, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles, applied, err := restarted.Apply()
+	if err != nil || applied || len(bundles) != 3 {
+		t.Fatalf("restart: %d %v %v", len(bundles), applied, err)
+	}
+	for _, b := range bundles {
+		if b.Version != "1.0.0" {
+			t.Fatalf("unexpected replacement: %s %s", b.ID, b.Version)
+		}
+	}
+}

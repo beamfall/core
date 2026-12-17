@@ -375,13 +375,25 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 // only with one another. An extension and its parent must always reach the
 // SDK together, even if the claimed parent declares no extension points.
 func validateInventoryAdditions(executable, staged []Bundle, entries []InventoryEntry, executableRefs map[ID][]string) error {
+	type kindShape struct {
+		archetype, ordering string
+		orphanGC            bool
+	}
 	type owner struct {
-		id        ID
-		archetype string
-		shared    bool
+		id     ID
+		shape  kindShape
+		shared bool
 	}
 	seen := make(map[ID]bool)
 	kinds := make(map[string]owner)
+	// Store indexes are keyed by bare (kind, field), even across plugins.
+	// Retain every claim: a third owner may repeat a field the second omits.
+	type fieldKey struct{ kind, name string }
+	type fieldShape struct {
+		fieldType string
+		sensitive bool
+	}
+	fields := make(map[fieldKey]fieldShape)
 	for _, b := range executable {
 		seen[b.ID] = true
 		for _, k := range b.EntityKinds {
@@ -411,10 +423,19 @@ func validateInventoryAdditions(executable, staged []Bundle, entries []Inventory
 			strict = append(strict, b)
 		}
 		for _, k := range b.EntityKinds {
-			if prev, ok := kinds[k.Name]; ok && (!prev.shared || !shared || prev.archetype != k.Archetype) {
+			shape := kindShape{k.Archetype, k.OrderingSourceField, k.OrphanPolicy == "gc"}
+			if prev, ok := kinds[k.Name]; ok && (!prev.shared || !shared || prev.shape != shape) {
 				return fmt.Errorf("entity kind %q is declared by both plugin %s and plugin %s; kind names are a global namespace", k.Name, prev.id, b.ID)
 			}
-			kinds[k.Name] = owner{id: b.ID, archetype: k.Archetype, shared: shared}
+			kinds[k.Name] = owner{id: b.ID, shape: shape, shared: shared}
+			for _, f := range k.Fields {
+				key := fieldKey{k.Name, f.Name}
+				shape := fieldShape{f.Type, f.Sensitive}
+				if prev, ok := fields[key]; ok && prev != shape {
+					return fmt.Errorf("plugin %s: shared field %s.%s must agree on type and sensitivity", b.ID, k.Name, f.Name)
+				}
+				fields[key] = shape
+			}
 		}
 	}
 	if err := sdk.ValidateBundles(strict); err != nil {
