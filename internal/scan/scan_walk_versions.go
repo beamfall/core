@@ -75,7 +75,14 @@ func (s *scanWalkState) attachVersion(key string, imported store.ImportMediaFile
 		if err != nil {
 			return "", false, err
 		}
-		if !ok && (anchor.seedPath == imported.Path || !s.matchesChangedAnchor(anchor, key)) {
+		if !ok && anchor.seedPath != imported.Path {
+			ok, err = s.matchesChangedAnchor(anchor, key)
+			if err != nil {
+				s.dropTallies(imported.Path)
+				return "", false, err
+			}
+		}
+		if !ok {
 			delete(s.versionAnchors, key)
 			return "", false, nil
 		}
@@ -113,18 +120,23 @@ func (s *scanWalkState) attachVersion(key string, imported store.ImportMediaFile
 // A changed catalogue anchor can still identify a retagged file. Only
 // attach a new encoding before its turn in the walk if the file is
 // stable, admitted and still parses to the same grouping key.
-func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) bool {
+func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) (bool, error) {
 	path := anchor.seedPath
 	info, err := os.Lstat(path)
-	if err != nil || !s.isSupportedMediaFile(path, info) || now().Sub(info.ModTime()) < stabilityWindow {
-		return false
+	if err != nil || !s.isSupportedMediaFile(path, info) {
+		return false, nil
+	}
+	// Defer the sibling too. Importing it independently while the
+	// anchor is being written would permanently split labelled versions.
+	if now().Sub(info.ModTime()) < stabilityWindow {
+		return false, errUnstableSample
 	}
 	stored, err := s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)
 	if err != nil || !stored.OK || stored.MediaID != anchor.mediaID || stored.ContentFingerprint != anchor.fingerprint {
-		return false
+		return false, nil
 	}
 	if err := s.acquireBudget(s.ctx); err != nil {
-		return false
+		return false, err
 	}
 	task := workerTask{path: path}
 	task.probeFile(s.ctx, s.prober)
@@ -136,19 +148,19 @@ func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) b
 	if !p.hasVideo && !p.hasAudio {
 		class, err := s.st.MediaClass(s.ctx, anchor.mediaID)
 		if err != nil || !slices.Contains(s.mediaClasses, class) {
-			return false
+			return false, nil
 		}
 		p.hasVideo, p.hasAudio = class == store.MediaClassVideo, class == store.MediaClassAudio
 	}
 	if s.excludesStreams(p.hasVideo, p.hasAudio) {
-		return false
+		return false, nil
 	}
 	after, err := os.Lstat(path)
 	if err != nil || !os.SameFile(info, after) || !fileIdentityOf(info).Unchanged(fileIdentityOf(after)) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
-		return false
+		return false, errUnstableSample
 	}
 	parsed, ok, refused := s.parseFilename(path, ParseProbe{HasVideo: p.hasVideo, HasAudio: p.hasAudio, DurationSeconds: p.value.DurationSeconds, Tags: p.value.Tags})
-	return !refused && parsed.VersionLabel == anchor.label && s.versionGroupKey(store.ImportMediaFile{Path: path, Extra: isExtraPath(s.extrasRoot, path)}, parsed, ok) == key
+	return !refused && parsed.VersionLabel == anchor.label && s.versionGroupKey(store.ImportMediaFile{Path: path, Extra: isExtraPath(s.extrasRoot, path)}, parsed, ok) == key, nil
 }
 
 // noteVersion records path as a file of the Version Media mediaID. A Media's

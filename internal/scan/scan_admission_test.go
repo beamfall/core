@@ -202,6 +202,12 @@ func TestPromotedTagCopyIsHydrated(t *testing.T) {
 
 func TestLabelledVersionAfterProbeFailure(t *testing.T) {
 	// feature:scan-pipeline
+	t.Run("failed probe", func(t *testing.T) { checkLabelledRecovery(t, false) })
+	t.Run("unstable anchor", func(t *testing.T) { checkLabelledRecovery(t, true) })
+}
+
+func checkLabelledRecovery(t *testing.T, unstable bool) {
+	// feature:scan-pipeline
 	ctx := t.Context()
 	st := storetest.Open(t)
 	lib, identifier := imageRuleLibrary(t, st, []store.MediaClass{store.MediaClassVideo})
@@ -230,7 +236,26 @@ func TestLabelledVersionAfterProbeFailure(t *testing.T) {
 	}
 	writeScanFile(t, root, name, []byte("retagged original"))
 	added := writeScanFile(t, root, "Light (2026) - A.mp4", []byte("new encoding"))
-	run(true)
+	if unstable {
+		recent := time.Now()
+		if err := os.Chtimes(path, recent, recent); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil || now().Sub(info.ModTime()) >= stabilityWindow {
+			t.Fatal("anchor did not enter the stability window")
+		}
+		run(false)
+		if got, err := st.MediaFileFingerprintInLibrary(ctx, lib, added); err != nil || got.OK {
+			t.Errorf("expected deferred encoding, got %+v, err = %v", got, err)
+		}
+		settled := recent.Add(-time.Hour)
+		if err := os.Chtimes(path, settled, settled); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		run(true)
+	}
 	run(false)
 	for _, p := range []string{path, added} {
 		got, err := st.MediaFileFingerprintInLibrary(ctx, lib, p)
