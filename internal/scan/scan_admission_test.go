@@ -264,3 +264,87 @@ func checkLabelledRecovery(t *testing.T, unstable bool) {
 		}
 	}
 }
+
+func TestRejectedCopyCannotReplaceMissingPrimary(t *testing.T) {
+	// feature:scan-pipeline
+	ctx := t.Context()
+	st := storetest.Open(t)
+	lib, resolver := imageRuleLibrary(t, st, []store.MediaClass{store.MediaClassAudio})
+	root := t.TempDir()
+	first := writeScanFile(t, root, "A.mp4", []byte("original"))
+	second := writeScanFile(t, root, "B.mp4", []byte("original"))
+	writeScanFile(t, root, "C.mp4", []byte("still present"))
+	var rejected atomic.Bool
+	run := func(replace bool) {
+		t.Helper()
+		prober := poolProbeFunc(func(_ context.Context, p string) (ffmpeg.Probe, error) {
+			video := replace && p == second
+			if video {
+				rejected.Store(true)
+			}
+			return ffmpeg.Probe{HasVideo: video, AudioCodec: "aac", DurationSeconds: 60}, nil
+		})
+		if _, err := Scan(ctx, st, prober, nil, nil, nil, resolver, Request{Root: root, LibraryID: lib}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(false)
+	before, err := st.MediaFileFingerprintInLibrary(ctx, lib, second)
+	if err != nil || !before.FromCopy {
+		t.Fatalf("copy setup = %+v, %v", before, err)
+	}
+	if err := os.Rename(first, filepath.Join(root, ".hidden")); err != nil {
+		t.Fatal(err)
+	}
+	writeScanFile(t, root, "B.mp4", []byte("unsupported replacement"))
+	run(true)
+	if !rejected.Load() {
+		t.Fatal("replacement was not probed")
+	}
+	if got, err := st.MediaFileFingerprintInLibrary(ctx, lib, second); err != nil || got.OK {
+		t.Fatalf("rejected copy still playable: %+v, %v", got, err)
+	}
+	writeScanFile(t, root, "B.mp4", []byte("original"))
+	run(false)
+	if got, err := st.MediaFileFingerprintInLibrary(ctx, lib, second); err != nil || !got.OK || got.FromCopy || got.MediaID != before.MediaID {
+		t.Fatalf("restored file = %+v, want %v, %v", got, before.MediaID, err)
+	}
+}
+
+func TestFailedTagProbeRefreshesSidecars(t *testing.T) {
+	// feature:scan-pipeline
+	ctx := t.Context()
+	st := storetest.Open(t)
+	lib, resolver := imageRuleLibrary(t, st, []store.MediaClass{store.MediaClassAudio})
+	root := t.TempDir()
+	path := writeScanFile(t, root, "item.mp3", []byte("original"))
+	req := Request{LibraryID: lib, Root: root}
+	parsers := map[string]FilenameParser{imageRuleFixturePlugin: tagBackfillParser{}}
+	initial := fakeProber{probe: ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 30}}
+	if _, err := Scan(ctx, st, initial, nil, parsers, nil, resolver, req); err != nil {
+		t.Fatal(err)
+	}
+	fp := fingerprintAt(t, st, lib, path)
+	sub := writeScanFile(t, root, "item.en.srt", []byte("caption"))
+	req.Backfill = true
+	h := &fakeMetadataHydrator{capability: MetadataHydrationCapability{MediaClasses: []store.MediaClass{store.MediaClassAudio}, MarkerField: "complete"}}
+	for _, want := range []int{1, 0} {
+		if want == 0 {
+			if err := os.Rename(sub, sub+".off"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var failed atomic.Int32
+		prober := poolProbeFunc(func(context.Context, string) (ffmpeg.Probe, error) {
+			failed.Add(1)
+			return ffmpeg.Probe{}, fmt.Errorf("temporary failure")
+		})
+		_, err := scanFromCheckpoint(ctx, st, prober, nil, parsers, nil, resolver, nil, map[string]MetadataHydrator{imageRuleFixturePlugin: h}, fixedGovernor(1), nil, req, jobCheckpoint{}, time.Now(), nil)
+		if err != nil || failed.Load() != 1 || len(h.calls) != 0 {
+			t.Fatalf("failures %d hydration %v err %v", failed.Load(), h.calls, err)
+		}
+		if got, err := st.MediaFileSidecarCaptions(ctx, "", fp); err != nil || len(got) != want {
+			t.Errorf("sidecars = %+v want %d, %v", got, want, err)
+		}
+	}
+}

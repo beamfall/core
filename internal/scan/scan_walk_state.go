@@ -258,6 +258,10 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		stored, err := s.st.MediaFileFingerprintInLibrary(ctx, s.req.LibraryID, task.path)
 		if err != nil {
 			task.err = errors.Join(errUnstableSample, err)
+		} else if _, stale := s.backfillStale[stored.MediaID]; stale && s.parserReadsTags && s.tagHydrationMarker != "" {
+			// Leave errUnstableSample for keepPresent. A stale tag backfill
+			// may refresh sidecars only on a verified unchanged file.
+			return
 		} else if stored.OK {
 			task.stored = stored
 			task.err, task.fastPath = nil, true

@@ -26,6 +26,25 @@ func (s *scanWalkState) excludesStreams(video, audio bool) bool {
 	return audio && !slices.Contains(s.mediaClasses, store.MediaClassAudio)
 }
 
+// A rejected replacement retains its primary row. A secondary copy,
+// however, can no longer stand in for the missing original (CORE-2775).
+func (s *scanWalkState) skipRejectedStream(path string) error {
+	stored, err := s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)
+	if err != nil {
+		s.keepPresentFailed.Store(true)
+		return err
+	}
+	if stored.FromCopy {
+		if err := s.st.MarkMediaFileMissing(s.ctx, s.req.LibraryID, path); err != nil {
+			s.keepPresentFailed.Store(true)
+			return err
+		}
+		return nil
+	}
+	s.keepPresent(path)
+	return s.ctx.Err()
+}
+
 func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if task.err != nil {
 		return task.err
@@ -37,7 +56,6 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	// Never commit a changed fingerprint on a failed tag probe. A stale
 	// fast-path item also needs the worker's verified probe: retrying here
 	// could read replacement bytes after an unstable sample.
-	_, stale := s.backfillStale[task.stored.MediaID]
 	if s.tagHydrationMarker != "" && !task.probe.hasAudio && !task.probe.hasVideo {
 		// Duration alone cannot authorize replacing or retracting tags.
 		task.probe = probeOutcome{}
@@ -54,7 +72,7 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 			}
 		}
 		needsTags := !task.fastPath && s.tagHydrationMarker != "" && (task.stored.OK || previous != "")
-		if needsTags || (task.fastPath && stale && s.parserReadsTags) {
+		if needsTags {
 			slog.Warn("scan: deferring tag refresh until a verified probe succeeds", "path", path)
 			if previous != "" {
 				s.keepPresent(previous)
@@ -64,8 +82,7 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 		}
 	}
 	if s.excludesStreams(task.probe.hasVideo, task.probe.hasAudio) {
-		s.keepPresent(path)
-		return nil
+		return s.skipRejectedStream(path)
 	}
 	decision, err := s.preflightDirectory(path)
 	if err != nil {
@@ -74,8 +91,7 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if decision != nil {
 		probe := decision.probes[path]
 		if s.excludesStreams(probe.HasVideo, probe.HasAudio) {
-			s.keepPresent(path)
-			return nil
+			return s.skipRejectedStream(path)
 		}
 	}
 	if decision != nil && decision.refused {
@@ -309,6 +325,15 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	}
 	s.rememberVersionAnchor(versionKey, media.ID, stored.ContentFingerprint, parsed)
 	if stored.FromCopy && s.tagHydrationMarker != "" {
+		return s.queueCompletion(path, media.ID, stored.ContentFingerprint, false)
+	}
+	// The unchanged import refreshed caption files. A failed tag probe
+	// must not replace metadata with filename hints or trigger a retry
+	// against potentially different bytes during this scan.
+	if _, stale := s.backfillStale[stored.MediaID]; stale && s.parserReadsTags && s.tagHydrationMarker != "" && !task.probe.succeeded {
+		if err := s.refreshAttachedSidecars(media.ID, path, stored.ContentFingerprint); err != nil {
+			return err
+		}
 		return s.queueCompletion(path, media.ID, stored.ContentFingerprint, false)
 	}
 	if groupedStillVersion(imported, file) {
