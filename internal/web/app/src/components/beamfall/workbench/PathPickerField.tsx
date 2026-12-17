@@ -333,6 +333,7 @@ export function PathPickerField({
       <div className="flex flex-wrap items-center gap-2">
         <Input
           id={id}
+          data-beamfall-library-root={role === "libraryRoot" ? "true" : undefined}
           value={value}
           autoComplete="off"
           spellCheck={false}

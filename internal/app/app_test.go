@@ -1601,7 +1601,8 @@ func TestAppRegistersScanJobHandler(t *testing.T) {
 	}
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
-	beamfall, err := New(context.Background(), cfg, nil, nil)
+	var outcomes []bool
+	beamfall, err := New(context.Background(), cfg, nil, nil, Hooks{HostScanResult: func(ok bool) { outcomes = append(outcomes, ok) }})
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)
 	}
@@ -1628,6 +1629,9 @@ func TestAppRegistersScanJobHandler(t *testing.T) {
 		t.Fatalf("RunOne returned error: %v", err)
 	}
 
+	if len(outcomes) != 1 || !outcomes[0] {
+		t.Fatalf("scan outcomes %v", outcomes)
+	}
 	items, err := beamfall.store.SourceItems(context.Background(), store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}, store.SourceQuery{Kind: "recently-added"})
 	if err != nil {
 		t.Fatal(err)
