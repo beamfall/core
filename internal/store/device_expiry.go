@@ -60,7 +60,8 @@ func (s *Store) ExpireIdleDevices(ctx context.Context, now time.Time) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := s.checkExpiry(ctx, id, now, false); err != nil && !errors.Is(err, ErrDeviceRevoked) {
+		// Only the bare sentinel means all cleanup succeeded. A joined audit error must reach the operator.
+		if err := s.checkExpiry(ctx, id, now, false); err != nil && err != ErrDeviceRevoked {
 			errs = append(errs, err)
 		}
 	}
@@ -118,7 +119,7 @@ func (s *Store) revokeExpiredTx(ctx context.Context, tx *sql.Tx, id DeviceID, no
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := s.finishExpiry(finish, key, id, now.UnixMilli()); err != nil {
-		return err
+		return errors.Join(ErrDeviceRevoked, err)
 	}
 	return ErrDeviceRevoked
 }

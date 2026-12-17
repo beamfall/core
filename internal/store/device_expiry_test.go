@@ -101,6 +101,10 @@ func TestDeviceExpiryStuckAuditDoesNotBlockOtherDevices(t *testing.T) {
 	check(s.DeviceConnection(ctx, "second", start.Add(24*time.Hour)))
 	_, err = s.eventsW.ExecContext(ctx, `CREATE TRIGGER simulate_audit_failure BEFORE INSERT ON activity_entry WHEN NEW.target_id='first' BEGIN SELECT RAISE(ABORT,'fixture audit unavailable'); END`)
 	check(err)
+	firstErr := s.DeviceConnection(ctx, "first", start.AddDate(0, 0, 30).Add(time.Hour))
+	if !errors.Is(firstErr, ErrDeviceRevoked) || !strings.Contains(firstErr.Error(), "fixture audit unavailable") {
+		t.Fatal("lost revocation or audit error", firstErr)
+	}
 	for _, day := range []int{30, 31} {
 		err = s.ExpireIdleDevices(ctx, start.AddDate(0, 0, day).Add(time.Hour))
 		if err == nil || !strings.Contains(err.Error(), "fixture audit unavailable") {
