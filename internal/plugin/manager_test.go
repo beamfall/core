@@ -1138,11 +1138,36 @@ func TestStoreRefreshDeadlineAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mgr := NewAddonManager(t.TempDir(), inv, PluginTrustRoots{})
+	author, authorKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := PluginTrustRoots{
+		Registries:             map[string]RegistryTrustRoot{"registry": {PublicKey: pub, ChecksVersions: map[string]struct{}{"checks-v1": {}}}},
+		Authors:                map[string]ed25519.PublicKey{"author": author},
+		FirstPartyAuthorKeyIDs: map[string]struct{}{"author": {}},
+		ChecksVersions:         map[string]struct{}{"checks-v1": {}},
+	}
+	old := inventoryBundle("music")
+	old.Version = "0.9.0"
+	raw := inventoryArtifact(t, old)
+	digest := artifactDigest(raw)
+	if _, err := inv.Stage(StageBundleRequest{
+		Artifact: raw, Origin: BundleOriginRegistry, Roots: roots,
+		Envelope: buildCountersignedEnvelope(t, "music", old.Version, digest, "author", authorKey, "registry", priv, "checks-v1"),
+		Catalog:  &catalogindex.Entry{PluginID: "music", Version: old.Version, SDKFloor: old.SDKFloor, SDKCeiling: old.SDKCeiling, ArtifactSHA256: digest, DeliveryRef: "music.json"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("apply original package: applied=%v, err=%v", applied, err)
+	}
+	mgr := NewAddonManager(t.TempDir(), inv, roots)
 	cfg := RegistryConfig{SchemaVersion: 1}
 	for _, id := range []string{"one", "two", "three"} {
 		cfg.Registries = append(cfg.Registries, RegistrySource{ID: id, Name: id, BaseURL: "https://" + id + ".example.com", Enabled: true, PublicKeys: map[string]string{"registry": base64.RawURLEncoding.EncodeToString(pub)}})
 	}
+	cfg.Registries[0].BaseURL = DefaultOfficialRegistryBaseURL
 	if _, err := mgr.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -1163,6 +1188,9 @@ func TestStoreRefreshDeadlineAndRetry(t *testing.T) {
 			entries, stale, err := mgr.Catalog(t.Context(), "", true)
 			if err != nil || stale || len(entries) != 3 || calls-before != 3 {
 				t.Fatalf("refresh got %d entries, stale=%v, err=%v, requests=%d", len(entries), stale, err, calls-before)
+			}
+			if !entries[0].Official || !entries[0].UpdateAvailable || entries[0].InstalledVersion != old.Version {
+				t.Fatal("expected an official update from the installed version")
 			}
 		}
 		fresh()
@@ -1187,7 +1215,7 @@ func TestStoreRefreshDeadlineAndRetry(t *testing.T) {
 				t.Fatalf("fallback got %d entries, stale=%v, err=%v", len(entries), stale, err)
 			}
 			for _, e := range entries {
-				if !e.Stale || e.UpdateAvailable || e.Entry.Version != "1.0.0" {
+				if e.InstalledVersion != old.Version || !e.Stale || e.UpdateAvailable || e.Entry.Version != "1.0.0" {
 					t.Fatal("expected stale cached version without update")
 				}
 			}
