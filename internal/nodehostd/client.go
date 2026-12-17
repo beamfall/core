@@ -75,7 +75,9 @@ func dial(ctx context.Context, cfg DialConfig) (*tls.Conn, error) {
 		// CA/hostname verification is disabled ONLY to substitute the stronger
 		// SPKI pin below — never to skip verification. VerifyPeerCertificate fails
 		// the handshake closed on any SPKI mismatch or empty pin.
-		InsecureSkipVerify: true, //nolint:gosec // G402: SPKI pinning replaces CA/hostname trust (ADR-0046 §2.1)
+		// Require a fresh pin check on every connection, including reconnects.
+		SessionTicketsDisabled: true,
+		InsecureSkipVerify:     true, //nolint:gosec // G402: SPKI pinning replaces CA/hostname trust (ADR-0046 §2.1)
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			return nodehost.VerifyMainLeafSPKI(rawCerts, cfg.MainSPKIPin)
 		},

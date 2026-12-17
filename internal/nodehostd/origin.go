@@ -179,7 +179,7 @@ func Attach(ctx context.Context, cfg DialConfig, build string, items []Item, rea
 		return err
 	}
 	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
 	if err = writeFrame(conn, openSessionRequest{Type: "node-enroll", Version: protoVersion, Revision: int(contractRevision), NodeID: build}); err != nil {
@@ -226,7 +226,7 @@ func Attach(ctx context.Context, cfg DialConfig, build string, items []Item, rea
 		select {
 		case slots <- struct{}{}:
 		default:
-			stream.Close()
+			_ = stream.Close()
 			continue
 		}
 		wg.Add(1)
@@ -358,7 +358,7 @@ func (h *Hub) Open(ctx context.Context, id, digest string, size int64, check fun
 		release()
 		return nil, err
 	}
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	f := &remoteFile{Conn: conn, ctx: ctx, m: m, check: func() bool { return !p.session.IsClosed() && p.current() && check() && !p.session.IsClosed() }, release: func() { stop(); release() }}
 	return f, nil
 }

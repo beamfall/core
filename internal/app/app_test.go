@@ -4630,3 +4630,37 @@ func TestManagedSubtitleMaintenanceSweepKeepsPlaintextAwaitingSeal(t *testing.T)
 		t.Fatalf("sweep deleted the plaintext member awaiting its seal: %v", err)
 	}
 }
+
+func TestOpenOriginFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "approval")
+	if err := os.WriteFile(path, []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, size, err := openOriginFile(dir, "approval", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if size != 2 {
+		t.Fatalf("size = %d", size)
+	}
+	reject := func(name string, limit int64) {
+		t.Helper()
+		if f, _, err := openOriginFile(dir, name, limit); err == nil {
+			_ = f.Close()
+			t.Fatalf("accepted %s with limit %d", name, limit)
+		}
+	}
+	reject("approval", 1)
+	if err := os.Symlink(path, filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	reject("alias", 2)
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	reject("approval", 2)
+}

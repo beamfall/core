@@ -36,13 +36,13 @@ func runOrigin(ctx context.Context, data string) error {
 	if err != nil {
 		return err
 	}
-	binary, err := os.Open(executable)
+	binary, err := os.Open(filepath.Clean(executable))
 	if err != nil {
 		return err
 	}
 	hash := sha256.New()
 	_, err = io.Copy(hash, binary)
-	binary.Close()
+	_ = binary.Close()
 	if err != nil {
 		return err
 	}

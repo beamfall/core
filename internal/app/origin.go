@@ -34,20 +34,23 @@ func (a *App) configureOrigins(svc *nodehost.Service) {
 	var mu sync.Mutex
 	var active originApproval
 	var nodeID string
-	path := filepath.Join(a.cfg.DataDir, "origin-approval.json")
 	policy := nodehostd.ProductionPolicy()
 	a.origins.Authorize = func(leaf *x509.Certificate, build string) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		ctx := context.Background()
 		reject := nodehostd.ErrOffline
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 4096 {
+		approvalFile, size, err := openOriginFile(a.cfg.DataDir, "origin-approval.json", 4096)
+		if err != nil {
 			return "", reject
 		}
-		raw, err := os.ReadFile(path)
+		raw, err := io.ReadAll(io.LimitReader(approvalFile, size+1))
+		_ = approvalFile.Close()
+		if err != nil || int64(len(raw)) != size {
+			return "", reject
+		}
 		var approval originApproval
-		if err != nil || json.Unmarshal(raw, &approval) != nil || approval.Library == "" || build != approval.Build || len(build) != 64 {
+		if json.Unmarshal(raw, &approval) != nil || approval.Library == "" || build != approval.Build || len(build) != 64 {
 			return "", reject
 		}
 		if _, err = hex.DecodeString(build); err != nil {
@@ -69,19 +72,14 @@ func (a *App) configureOrigins(svc *nodehost.Service) {
 		if id == "" {
 			// Independently hash the operator-staged distribution before
 			// enrollment. A peer declaration alone is never sufficient.
-			artifact := filepath.Join(a.cfg.DataDir, "origin-distribution")
-			stat, err := os.Lstat(artifact)
-			if err != nil || !stat.Mode().IsRegular() || stat.Mode().Perm() != 0600 || stat.Size() < 1 || stat.Size() > 512<<20 {
-				return "", reject
-			}
-			file, err := os.Open(artifact)
+			file, size, err := openOriginFile(a.cfg.DataDir, "origin-distribution", 512<<20)
 			if err != nil {
 				return "", reject
 			}
 			hash := sha256.New()
-			n, err := io.Copy(hash, io.LimitReader(file, stat.Size()+1))
-			file.Close()
-			verified := err == nil && n == stat.Size() && hex.EncodeToString(hash.Sum(nil)) == approval.Build
+			n, err := io.Copy(hash, io.LimitReader(file, size+1))
+			_ = file.Close()
+			verified := err == nil && n == size && hex.EncodeToString(hash.Sum(nil)) == approval.Build
 			if !verified {
 				return "", reject
 			}
@@ -140,4 +138,22 @@ func (a *App) configureOrigins(svc *nodehost.Service) {
 func originDigest(path string) string {
 	digest, _, _ := strings.Cut(strings.TrimPrefix(path, "origin://"), ".")
 	return digest
+}
+
+// Reject symlinks and recheck the opened file before reading operator approvals.
+func openOriginFile(dir, name string, limit int64) (*os.File, int64, error) {
+	before, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil || !before.Mode().IsRegular() {
+		return nil, 0, nodehostd.ErrOffline
+	}
+	file, err := os.OpenInRoot(dir, name)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := file.Stat()
+	if err != nil || !os.SameFile(before, info) || info.Mode().Perm() != 0600 || info.Size() < 1 || info.Size() > limit {
+		_ = file.Close()
+		return nil, 0, nodehostd.ErrOffline
+	}
+	return file, info.Size(), nil
 }

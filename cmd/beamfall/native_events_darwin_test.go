@@ -17,6 +17,10 @@ func TestInheritedMacEvents(t *testing.T) {
 		testEventDescriptor(t, kind)
 		return
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +39,7 @@ func TestInheritedMacEvents(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInheritedMacEvents$")
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestInheritedMacEvents$")
 			cmd.Env = append(os.Environ(), "BEAMFALL_TEST_EVENT_FD="+tc.kind, "BEAMFALL_MAC_EVENTS=v1")
 			cmd.ExtraFiles = []*os.File{tc.file}
 			if out, err := cmd.CombinedOutput(); err != nil {

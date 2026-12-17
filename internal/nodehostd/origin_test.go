@@ -128,7 +128,9 @@ func TestOriginRangeIntegrity(t *testing.T) {
 		t.Fatal("revocation ignored")
 	}
 	revoked.Store(false)
-	files[3].Close()
+	if err := files[3].Close(); err != nil {
+		t.Fatal(err)
+	}
 	disconnect()
 	select {
 	case <-done:
@@ -144,7 +146,7 @@ func TestOriginRangeIntegrity(t *testing.T) {
 		if e != nil {
 			break
 		}
-		f.Close()
+		_ = f.Close()
 		time.Sleep(time.Millisecond)
 	}
 	if n, err := files[2].Read(b[:]); n != 0 || err == nil {
