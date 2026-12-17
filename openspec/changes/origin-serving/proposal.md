@@ -8,3 +8,5 @@ CORE-4642 requires a Mac to serve selected local media through Tower. ADR-0123 a
 
 ## Impact
 Core nodehostd, app composition, catalog binding, direct delivery and attached command. No change to Media wire fields. Disabled until explicitly configured.
+
+CORE-4642 follow-up covers bound-node upgrades, stream inventory, live index refresh and committed media events. Preserve both catalog migrations and all existing pin checks.

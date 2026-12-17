@@ -34,3 +34,17 @@ Core SHALL expose the selected VideoToolbox or software encoder result to its pr
 #### Scenario: Local media
 - **WHEN** a user explicitly selects a folder for a local library
 - **THEN** the host can populate the library root input without submitting it or granting remote access
+
+### Requirement: Bound satellite lifecycle
+A bound node SHALL retain its identity through operator-approved build changes and SHALL remain revocable. The main SHALL verify the staged distribution, leaf and both confirmed pins before accepting a changed build.
+
+#### Scenario: Revoked satellite
+- **WHEN** a bound node is revoked
+- **THEN** its library remains bound and no build update or rescan restores access
+
+### Requirement: Live satellite index
+The worker SHALL support an explicit rescan over the authenticated connection without replacing an unchanged open stream. The main SHALL validate stream inventory and publish normal media events only after the complete batch commits.
+
+#### Scenario: Rescan
+- **WHEN** the operator requests a refresh while the worker is connected
+- **THEN** new files and updated track capabilities are available after commit and a failed scan preserves the last usable index
