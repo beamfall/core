@@ -1032,10 +1032,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// or sent off the server (CORE-3842).
 	stallRecorder := stalldiag.NewRecorder(stallRecorderConfig(cfg.StallDiagnosis))
 	var hlsSessions *playback.Sessions
+	hlsMode := playback.WithHLSOnDemand(cfg.HLSOnDemand)
 	if startupScratchDir == "" && !cfg.TranscodeScratchDirExplicit {
-		hlsSessions, err = playback.NewSessions(ffmpegRunner, cfg.DataDir, time.Now)
+		hlsSessions, err = playback.NewSessions(ffmpegRunner, cfg.DataDir, time.Now, hlsMode)
 	} else {
-		hlsSessions, err = playback.NewSessionsInDir(ffmpegRunner, startupScratchDir, time.Now)
+		hlsSessions, err = playback.NewSessionsInDir(ffmpegRunner, startupScratchDir, time.Now, hlsMode)
 	}
 	if err != nil {
 		return nil, errors.Join(err, st.Close())

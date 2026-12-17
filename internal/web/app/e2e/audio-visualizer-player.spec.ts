@@ -62,9 +62,20 @@ test("an audio item plays with an Oscillux visual in the stage", async ({ page }
   await expect(canvas).toHaveCount(0);
   await mode.selectOption("visualizer");
   await expect(canvas).toBeVisible();
-  // The canvas's backing store follows its box (at least the limiter's 64 x 36).
+  // A new canvas already has a 300 x 150 backing store. Wait for fitCanvas
+  // to size a displayed frame instead of capturing the empty startup state.
   await expect
-    .poll(() => canvas.evaluate((c: HTMLCanvasElement) => c.width >= 64 && c.height >= 36))
+    .poll(() =>
+      canvas.evaluate(
+        (c: HTMLCanvasElement) =>
+          Number.parseFloat(c.style.width) > 0 &&
+          Number.parseFloat(c.style.height) > 0 &&
+          c.clientWidth > 0 &&
+          c.clientHeight > 0 &&
+          c.width >= 64 &&
+          c.height >= 36,
+      ),
+    )
     .toBe(true);
   // Two frames half a second apart differ: the visual is drawing and moving.
   const first = await canvas.screenshot();

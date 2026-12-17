@@ -119,7 +119,7 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
   return {
     name: "circle-guest",
     configureServer(server) {
-      server.middlewares.use(async (req, res, next) => {
+      server.middlewares.use(async function serve(req, res, next, retry = true) {
         if (!req.url?.startsWith(prefix + "/")) return next();
         res.setHeader("Cache-Control", "private, no-store");
         function fail(status = 403) {
@@ -166,7 +166,11 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
         }
         try {
           if (!(await active())) return fail();
+          if (res.destroyed) return;
           const [, , op, id] = path.pathname.split("/");
+          // A restarted owner forgets the guest session. Only replay a catalog
+          // read that reused an old session, and recheck the local profile first.
+          const reconnect = retry && op === "catalog" && session !== undefined;
           const current = op === "pair" ? undefined : connection();
           if (op === "access") {
             current.leases.delete(id);
@@ -189,18 +193,30 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
           } catch {
             if (op === "play" || op === "stream") await checkSession(current, id);
             else invalidate(current);
+            if (reconnect && !res.destroyed) return serve(req, res, next, false);
             return fail(503);
           }
           if (res.destroyed) return;
           if (req.headers.range) headers.Range = req.headers.range;
+          let discarded = false;
           const upstream = request(
             owner + path.pathname + path.search,
             { ...tls, method: req.method, headers, timeout: 25000 },
             async (reply) => {
-              reply.on("error", () => res.destroy());
+              reply.on("error", () => {
+                if (!discarded) res.destroy();
+              });
               if (reply.statusCode === 403) {
                 if (op === "play") await checkSession(current, id);
-                else if (op === "catalog") invalidate(current);
+                else if (op === "catalog") {
+                  invalidate(current);
+                  if (reconnect && !res.destroyed) {
+                    discarded = true;
+                    clearInterval(timer);
+                    reply.resume();
+                    return serve(req, res, next, false);
+                  }
+                }
               }
               res.statusCode = reply.statusCode;
               for (const h of [
@@ -228,8 +244,11 @@ export function circleGuest({ directory, core, owner, origin, profile, prefix = 
             upstream.destroy();
           });
           upstream.on("timeout", () => upstream.destroy(new Error("timeout")));
-          upstream.on("error", () => fail(502));
-          req.pipe(upstream);
+          upstream.on("error", () => {
+            if (!discarded) fail(502);
+          });
+          if (retry) req.pipe(upstream);
+          else upstream.end();
         } catch {
           fail(503);
         }

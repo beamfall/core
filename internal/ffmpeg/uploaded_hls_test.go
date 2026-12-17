@@ -270,3 +270,65 @@ func TestStartUploadedComposedHLSSegmentsRealEncode(t *testing.T) {
 		})
 	}
 }
+
+func TestOnDemandMotionSearch(t *testing.T) {
+	r := Rendition{Height: 720, VideoKbps: 4000, SourceVideoCodec: "h264", SourceVideoBitDepth: 8}
+	check := func(want bool) {
+		t.Helper()
+		io := uploadedSegmentIO(segmentIO{outputArgs: []string{"sink"}}, r, "darwin", "arm64")
+		expected := "sink"
+		if want {
+			expected = "-x264-params subme=1:me=dia sink"
+		}
+		if got := strings.Join(io.outputArgs, " "); got != expected {
+			t.Fatalf("got %q, want %q", got, expected)
+		}
+	}
+	check(false)
+	r.PreferThroughput = true
+	check(true)
+	r.quality = QualityHigh
+	check(false)
+	r.quality = QualityLow
+	check(false)
+	r.quality = QualityBalanced
+	check(true)
+	r.VideoKbps = 1800
+	check(false)
+	r.VideoKbps = 4000
+	r.hwAccel = HWAccelVideoToolbox
+	check(false)
+}
+
+func TestSingleScaleArgs(t *testing.T) {
+	base := Rendition{Height: 720, SourceVideoCodec: "h264", SourceVideoBitDepth: 8}
+	for _, codec := range []string{"", "h264"} {
+		r := base
+		r.VideoCodec = codec
+		if got := singleScaleArgs(r, "darwin", "arm64"); len(got) != 2 || got[0] != "-filter_threads" || got[1] != "2" {
+			t.Fatalf("codec %q arguments = %q", codec, got)
+		}
+	}
+	if singleScaleArgs(base, "linux", "arm64") != nil || singleScaleArgs(base, "darwin", "amd64") != nil {
+		t.Fatal("unexpected filter override outside Apple silicon")
+	}
+	for name, change := range map[string]func(*Rendition){
+		"hardware":      func(r *Rendition) { r.hwAccel = HWAccelVideoToolbox },
+		"copy":          func(r *Rendition) { r.CopyVideo = true },
+		"audio":         func(r *Rendition) { r.AudioOnly = true },
+		"other size":    func(r *Rendition) { r.Height = 1080 },
+		"other input":   func(r *Rendition) { r.SourceVideoCodec = "hevc" },
+		"other output":  func(r *Rendition) { r.VideoCodec = "hevc" },
+		"unknown depth": func(r *Rendition) { r.SourceVideoBitDepth = 0 },
+		"tone map":      func(r *Rendition) { r.ColorTransfer = "smpte2084" },
+		"interlaced":    func(r *Rendition) { r.FieldOrder = "tt" },
+		"anamorphic":    func(r *Rendition) { r.SampleAspectRatio = "4:3" },
+		"subtitle":      func(r *Rendition) { *r = r.WithBurnSubtitle(1) },
+	} {
+		r := base
+		change(&r)
+		if got := singleScaleArgs(r, "darwin", "arm64"); got != nil {
+			t.Errorf("%s got %q", name, got)
+		}
+	}
+}

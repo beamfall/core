@@ -99,7 +99,7 @@ func main() {
 		check(json.Unmarshal(b, &v))
 		o.profile = v.Profile
 		o.cookies = v.Cookies
-		if !o.active(context.Background()) || !o.compat(context.Background()) {
+		if !o.checkViewer(context.Background(), true) {
 			log.Print("waiting for valid Viewer session")
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
@@ -167,6 +167,13 @@ func (o *owner) json(ctx context.Context, path string, body, out any) error {
 	if res.StatusCode == 401 {
 		return errExpired
 	}
+	if path == "graphql" && res.StatusCode == http.StatusForbidden {
+		var refusal struct{ Decision, ReasonCode string }
+		if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&refusal) == nil &&
+			refusal.Decision == "client-too-old" && refusal.ReasonCode == "unknown-build" {
+			return errCompatRequired
+		}
+	}
 	if res.StatusCode/100 != 2 {
 		return errDenied
 	}
@@ -186,9 +193,14 @@ func (o *owner) query(ctx context.Context, q string, v any, out any) error {
 	return json.Unmarshal(result.Data, out)
 }
 
+var errCompatRequired = errors.New("compatibility handshake required")
 var errExpired = errors.New("session expired")
 
 func (o *owner) active(ctx context.Context) bool {
+	return o.checkViewer(ctx, false)
+}
+
+func (o *owner) checkViewer(ctx context.Context, submitContract bool) bool {
 	o.authMu.Lock()
 	defer o.authMu.Unlock()
 	if o.profile == "" {
@@ -223,11 +235,21 @@ func (o *owner) active(ctx context.Context) bool {
 		}
 		o.mu.Unlock()
 		e = readSession()
-		if e == nil && !o.compat(ctx) {
+		submitContract = true
+	}
+	// Core can lose a submitted compatibility decision across a restart.
+	// Retry only this read, never a mutation or an ordinary permission denial.
+	if errors.Is(e, errCompatRequired) {
+		if !o.compat(ctx) {
 			return false
 		}
+		submitContract = false
+		e = readSession()
 	}
-	return e == nil && r.CurrentSession.DeviceRole == "viewer" && r.CurrentSession.ProfileID == o.profile && !r.CurrentSession.Revealed
+	if e != nil || r.CurrentSession.DeviceRole != "viewer" || r.CurrentSession.ProfileID != o.profile || r.CurrentSession.Revealed {
+		return false
+	}
+	return !submitContract || o.compat(ctx)
 }
 func (o *owner) boundProfile() string { o.mu.Lock(); defer o.mu.Unlock(); return o.profile }
 func (o *owner) current() string      { o.mu.Lock(); defer o.mu.Unlock(); return o.session }
