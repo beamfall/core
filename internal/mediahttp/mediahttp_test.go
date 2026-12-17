@@ -3036,3 +3036,39 @@ func putLiveFile(url, body string) error {
 	}
 	return nil
 }
+
+func TestOriginRechecksProfileOnRead(t *testing.T) {
+	h, _ := newTestHandler(t, "session-default", "media-alpha")
+	ctx := t.Context()
+	m, _, err := h.store.ImportMediaFile(ctx, store.ImportMediaFile{LibraryID: "library-local", Path: "origin://" + strings.Repeat("b", 64) + ".mp4", Title: "Fixture", ContentFingerprint: "test-origin-profile", Class: store.MediaClassVideo, Container: "mp4", Codec: "h264", DurationSecondsHint: 120, SizeBytes: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := h.auth.Scope(ctx, "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := h.tokens.Issue(ctx, streamtoken.Grant{Target: streamtoken.TargetMediaDirect, MediaID: m.ID, DeviceID: scope.DeviceID, SessionID: scope.SessionID, ProfileID: scope.ProfileID, ExpiresAt: time.Unix(100, 0).UTC().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := false
+	h.OpenOrigin = func(_ context.Context, _ store.LibraryID, _ store.MediaFile, check func() bool) (io.ReadSeekCloser, error) {
+		if !check() {
+			t.Fatal("initial permission missing")
+		}
+		if _, err := h.store.SetProfileLibraries(ctx, scope.ProfileID, nil); err != nil {
+			t.Fatal(err)
+		}
+		checked = true
+		if check() {
+			t.Error("reader retained access to revoked library")
+		}
+		return nil, errors.New("access removed")
+	}
+	rec := httptest.NewRecorder()
+	h.Direct(rec, httptest.NewRequest(http.MethodGet, "/api/media/direct/"+token, nil))
+	if !checked || rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("checked=%v status=%d", checked, rec.Code)
+	}
+}

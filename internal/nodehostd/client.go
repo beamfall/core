@@ -34,32 +34,9 @@ type DialConfig struct {
 // can pin the node in turn. It returns the main's Admission, or an error on a
 // pin failure or a refused session.
 func OpenSession(ctx context.Context, cfg DialConfig, nodeID string, revision int) (nodehost.Admission, error) {
-	if len(cfg.NodeCert.Certificate) == 0 {
-		return nodehost.AdmitRefuse, errors.New("nodehostd: node client certificate required")
-	}
-	tlsConf := &tls.Config{
-		Certificates: []tls.Certificate{cfg.NodeCert},
-		ServerName:   cfg.ServerName,
-		MinVersion:   tls.VersionTLS12,
-		// The served main identity is self-signed and pinned by SPKI, so default
-		// CA/hostname verification is disabled ONLY to substitute the stronger
-		// SPKI pin below — never to skip verification. VerifyPeerCertificate fails
-		// the handshake closed on any SPKI mismatch or empty pin.
-		InsecureSkipVerify: true, //nolint:gosec // G402: SPKI pinning replaces CA/hostname trust (ADR-0046 §2.1)
-		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-			return nodehost.VerifyMainLeafSPKI(rawCerts, cfg.MainSPKIPin)
-		},
-	}
-	dialer := &tls.Dialer{Config: tlsConf}
-	raw, err := dialer.DialContext(ctx, "tcp", cfg.Addr)
+	conn, err := dial(ctx, cfg)
 	if err != nil {
-		// Includes the pinned-main handshake failure (VerifyPeerCertificate).
 		return nodehost.AdmitRefuse, err
-	}
-	conn, ok := raw.(*tls.Conn)
-	if !ok {
-		_ = raw.Close()
-		return nodehost.AdmitRefuse, errors.New("nodehostd: dial did not yield a TLS connection")
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
@@ -84,4 +61,35 @@ func OpenSession(ctx context.Context, cfg DialConfig, nodeID string, revision in
 	default:
 		return nodehost.AdmitRefuse, fmt.Errorf("nodehostd: invalid session admission %q", resp.Admission)
 	}
+}
+
+func dial(ctx context.Context, cfg DialConfig) (*tls.Conn, error) {
+	if len(cfg.NodeCert.Certificate) == 0 {
+		return nil, errors.New("nodehostd: node client certificate required")
+	}
+	tlsConf := &tls.Config{
+		Certificates: []tls.Certificate{cfg.NodeCert},
+		ServerName:   cfg.ServerName,
+		MinVersion:   tls.VersionTLS12,
+		// The served main identity is self-signed and pinned by SPKI, so default
+		// CA/hostname verification is disabled ONLY to substitute the stronger
+		// SPKI pin below — never to skip verification. VerifyPeerCertificate fails
+		// the handshake closed on any SPKI mismatch or empty pin.
+		InsecureSkipVerify: true, //nolint:gosec // G402: SPKI pinning replaces CA/hostname trust (ADR-0046 §2.1)
+		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			return nodehost.VerifyMainLeafSPKI(rawCerts, cfg.MainSPKIPin)
+		},
+	}
+	dialer := &tls.Dialer{Config: tlsConf}
+	raw, err := dialer.DialContext(ctx, "tcp", cfg.Addr)
+	if err != nil {
+		// Includes the pinned-main handshake failure (VerifyPeerCertificate).
+		return nil, err
+	}
+	conn, ok := raw.(*tls.Conn)
+	if !ok {
+		_ = raw.Close()
+		return nil, errors.New("nodehostd: dial did not yield a TLS connection")
+	}
+	return conn, nil
 }
