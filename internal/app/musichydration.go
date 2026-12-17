@@ -28,6 +28,7 @@ import (
 type hydrationStore interface {
 	InsertMediaFieldsIfAbsent(ctx context.Context, id store.MediaID, fields []store.MediaField) error
 	UpsertMediaFieldsWithSource(ctx context.Context, id store.MediaID, fields []store.MediaField, source store.MutationSource) error
+	ReplaceProbedMediaFields(ctx context.Context, id store.MediaID, fields []store.MediaField, missing []string) error
 	UpsertScannedMediaTag(ctx context.Context, id store.MediaID, name, value string) error
 	MediaFields(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.MediaField, error)
 	MediaFieldLocks(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.MediaFieldLock, error)
@@ -644,6 +645,19 @@ func (a *hydrationAdapter) writeMediaFields(ctx context.Context, mediaID store.M
 		if !locked[field.Name] {
 			kept = append(kept, field)
 		}
+	}
+	if _, refresh := a.mapper.(interface{ RefreshProbedFields() }); refresh && a.rehydrator == nil {
+		var missing []string
+		for _, name := range a.capability.MediaFields {
+			if locked[name] || slices.ContainsFunc(kept, func(f store.MediaField) bool { return f.Name == name }) {
+				continue
+			}
+			if _, declared := a.mediaFieldType(name); !declared {
+				return fmt.Errorf("hydration media field %q is not declared", name)
+			}
+			missing = append(missing, name)
+		}
+		return a.store.ReplaceProbedMediaFields(ctx, mediaID, kept, missing)
 	}
 	if len(kept) == 0 {
 		return nil

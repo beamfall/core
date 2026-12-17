@@ -250,6 +250,11 @@ func (f *fakeHydrationStore) field(id store.MediaID, name string) (store.MediaFi
 	return store.MediaField{}, false
 }
 
+func (f *fakeHydrationStore) ReplaceProbedMediaFields(ctx context.Context, id store.MediaID, fields []store.MediaField, missing []string) error {
+	f.fields[id] = slices.DeleteFunc(f.fields[id], func(field store.MediaField) bool { return slices.Contains(missing, field.Name) })
+	return f.UpsertMediaFieldsWithSource(ctx, id, fields, store.MutationSourceScan)
+}
+
 func (f *fakeHydrationStore) UpsertScannedMediaTag(ctx context.Context, id store.MediaID, name, value string) error {
 	if value == "" {
 		f.fields[id] = slices.DeleteFunc(f.fields[id], func(field store.MediaField) bool { return field.Name == name })
@@ -1058,6 +1063,12 @@ func (r *rendezvousHydrationStore) UpsertMediaFieldsWithSource(ctx context.Conte
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.inner.UpsertMediaFieldsWithSource(ctx, id, fields, source)
+}
+
+func (r *rendezvousHydrationStore) ReplaceProbedMediaFields(ctx context.Context, id store.MediaID, fields []store.MediaField, missing []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.inner.ReplaceProbedMediaFields(ctx, id, fields, missing)
 }
 
 func (r *rendezvousHydrationStore) UpsertScannedMediaTag(ctx context.Context, id store.MediaID, name, value string) error {

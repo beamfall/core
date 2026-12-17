@@ -75,20 +75,29 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 	}
 	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
 	wantTitle, wantShow, wantNumber := "Dawn", "Horizon", float64(7)
-	for _, jobID := range []store.JobID{"initial", "repeat", "retag", "repeat-retag"} {
-		if jobID == "retag" {
+	for _, jobID := range []store.JobID{"initial", "repeat", "retag", "repeat-retag", "remove", "repeat-remove"} {
+		if jobID == "retag" && backfill {
 			if _, err := st.SetMediaFieldLock(ctx, id, "date", true, filter); err != nil {
 				t.Fatal(err)
 			}
 			if err := st.UpsertMediaFieldsWithSource(ctx, id, []store.MediaField{{Name: "description", Type: store.EntityFieldText, Text: "My notes"}}, store.MutationSourceManual); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if jobID == "retag" {
 			corrected, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Sunrise", "-metadata", "album=New Horizon", "-metadata", "track=8", "-metadata", "date=2025-01-01", "-metadata", "description=Corrected", "-f", "mp3", "pipe:1").Output()
 			if err != nil {
 				t.Fatal(err)
 			}
 			writeAudio(corrected)
 			wantTitle, wantShow, wantNumber = "Sunrise", "New Horizon", 8
+		}
+		if jobID == "remove" {
+			stripped, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Sunrise", "-metadata", "album=New Horizon", "-metadata", "track=8", "-f", "mp3", "pipe:1").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeAudio(stripped)
 		}
 		job, err := scanpkg.NewJob(scanpkg.JobRequest{ID: jobID, Backfill: backfill && jobID == "initial", LibraryID: lib.ID, Root: root, CreatedAt: time.Now().UTC()})
 		if err != nil {
@@ -136,8 +145,26 @@ func checkPodcastRestart(t *testing.T, audio []byte, backfill bool) {
 		for _, f := range fields {
 			got[f.Name] = f
 		}
-		if got["show"].Text != wantShow || got["episode-number"].Number != wantNumber || got["date"].Date.Year() != 2024 || (wantNumber == 8 && got["description"].Text != "My notes") || !got[feeds.HydratedField].Flag {
+		if got["show"].Text != wantShow || got["episode-number"].Number != wantNumber || !got[feeds.HydratedField].Flag {
 			t.Fatalf("episode fields = %+v", fields)
+		}
+
+		wantYear, wantDescription := 2024, "Original"
+		switch {
+		case wantNumber == 8 && backfill:
+			wantDescription = "My notes"
+		case jobID == "remove" || jobID == "repeat-remove":
+			for _, name := range []string{"description", "date"} {
+				if field, exists := got[name]; exists {
+					t.Errorf("%s retained %s: %+v", jobID, name, field)
+				}
+			}
+			continue
+		case wantNumber == 8:
+			wantYear, wantDescription = 2025, "Corrected"
+		}
+		if got["date"].Date.Year() != wantYear || got["description"].Text != wantDescription {
+			t.Fatalf("%s episode fields = %+v", jobID, fields)
 		}
 	}
 }

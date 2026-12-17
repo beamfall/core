@@ -292,24 +292,30 @@ func (s *Store) UpsertMediaFields(ctx context.Context, id MediaID, fields []Medi
 // identification vs a scan re-write) is preserved rather than clobbered, closing
 // the re-identify / scheduled-re-match clobber gap for plugin fields.
 func (s *Store) UpsertMediaFieldsWithSource(ctx context.Context, id MediaID, fields []MediaField, source MutationSource) error {
-	return s.upsertMediaFieldsWithSource(ctx, id, fields, source, false)
+	return s.upsertMediaFieldsWithSource(ctx, id, fields, source, false, nil)
 }
 
 // UpsertScannedMediaTag replaces a standalone tag at the scan tier. An empty
 // probe clears the value and records scan provenance so backfill cannot revive it.
 func (s *Store) UpsertScannedMediaTag(ctx context.Context, id MediaID, name, value string) error {
 	field := MediaField{Name: name, Type: EntityFieldText, Text: value}
-	return s.upsertMediaFieldsWithSource(ctx, id, []MediaField{field}, MutationSourceScan, true)
+	return s.upsertMediaFieldsWithSource(ctx, id, []MediaField{field}, MutationSourceScan, true, nil)
 }
 
-func (s *Store) upsertMediaFieldsWithSource(ctx context.Context, id MediaID, fields []MediaField, source MutationSource, standaloneTag bool) error {
+// ReplaceProbedMediaFields applies a successful probe and retracts missing
+// tags atomically. Only scan values without parser ownership may be removed.
+func (s *Store) ReplaceProbedMediaFields(ctx context.Context, id MediaID, fields []MediaField, missing []string) error {
+	return s.upsertMediaFieldsWithSource(ctx, id, fields, MutationSourceScan, false, missing)
+}
+
+func (s *Store) upsertMediaFieldsWithSource(ctx context.Context, id MediaID, fields []MediaField, source MutationSource, standaloneTag bool, missing []string) error {
 	if id == "" {
 		return errors.New("media ID is required")
 	}
 	if err := validateMediaFields(fields); err != nil {
 		return err
 	}
-	if len(fields) == 0 {
+	if len(fields) == 0 && len(missing) == 0 {
 		return nil
 	}
 
@@ -336,8 +342,30 @@ func (s *Store) upsertMediaFieldsWithSource(ctx context.Context, id MediaID, fie
 		}
 	}
 	wrote, err := upsertMediaFieldsTx(ctx, tx, id, fields, source, standaloneTag)
-	if err != nil || !wrote {
+	if err != nil {
 		return err
+	}
+	for _, name := range missing {
+		result, err := tx.ExecContext(ctx, `DELETE FROM media_field_provenance
+            WHERE media_id = ? AND field = ? AND source = ? AND parser_owned = ?`,
+			id, name, MutationSourceScan, parserOwnedNone)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		if err := deleteMediaFieldValueTx(ctx, tx, id, name); err != nil {
+			return err
+		}
+		wrote = true
+	}
+	if !wrote {
+		return nil
 	}
 	if err := tx.Commit(); err != nil {
 		return err

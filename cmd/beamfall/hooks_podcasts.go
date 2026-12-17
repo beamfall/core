@@ -20,6 +20,10 @@ type podcastHydrationMapper struct{}
 // owns no relations and needs no additional fingerprint field.
 func (podcastHydrationMapper) RefreshProbedFields() {}
 
+func (podcastHydrationMapper) HydratedMediaFields() []string {
+	return []string{"title", "show", "description", "episode-number", "season", "date"}
+}
+
 func (podcastHydrationMapper) MarkerField() string         { return feeds.HydratedField }
 func (podcastHydrationMapper) ExternalIDSchemes() []string { return nil }
 
@@ -43,5 +47,5 @@ func (podcastHydrationMapper) MapHydration(tags map[string]string, path string) 
 	if !h.Published.IsZero() {
 		fields = append(fields, store.MediaField{Name: "date", Type: store.EntityFieldDate, Date: h.Published.UTC()})
 	}
-	return app.HydrationPlan{MediaFields: fields, MarkComplete: len(fields) > 0}
+	return app.HydrationPlan{MediaFields: fields, MarkComplete: true}
 }

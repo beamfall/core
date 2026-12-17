@@ -387,3 +387,35 @@ func TestRefreshParserMediaFieldsYieldsAbsenceToApprovedValue(t *testing.T) {
 	}
 	assertMood("restored then probed parse", "restored")
 }
+
+// CORE-1150: a removed tag can only retract a value written by the scanner's
+// hydration pass. Parser values share its source tier but have separate ownership.
+func TestReplaceProbedMediaFieldsOnlyRetractsScanTags(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const id MediaID = "media-alpha"
+	field := func(name string) MediaField { return MediaField{Name: name, Type: EntityFieldText, Text: "kept"} }
+	if err := st.RefreshParserMediaFields(ctx, id, ParserFieldRefresh{Fields: []MediaField{field("parsed")}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, source := range map[string]MutationSource{"identified": MutationSourceOperator, "gone": MutationSourceScan, "other": MutationSourceScan} {
+		if err := st.UpsertMediaFieldsWithSource(ctx, id, []MediaField{field(name)}, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.ReplaceProbedMediaFields(ctx, id, nil, []string{"gone", "identified", "parsed"}); err != nil {
+		t.Fatal(err)
+	}
+	got := parserFieldsByName(t, st, id)
+	if _, ok := got["gone"]; ok {
+		t.Fatal("removed scan value survived")
+	}
+	if source, err := st.MediaFieldProvenance(ctx, id, "gone"); err != nil || source != "" {
+		t.Fatalf("removed tag provenance = %q, %v", source, err)
+	}
+	for _, name := range []string{"identified", "parsed", "other"} {
+		if got[name].Text != "kept" {
+			t.Errorf("%s lost after tag removal", name)
+		}
+	}
+}
