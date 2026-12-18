@@ -8,7 +8,7 @@
   position: relative;
   overflow: hidden;
   border-radius: calc(var(--radius-card) + 6px);
-  border: 1px solid color-mix(in oklab, var(--tone) 25%, var(--border));
+  border: 1px solid color-mix(in oklab, var(--tone) 25%, var(--border-hairline));
   background:
     radial-gradient(
       ellipse at 88% 110%,
@@ -310,7 +310,8 @@
     color-mix(in oklab, var(--tone, var(--remote-blue-500)) 22%, var(--bg-surface)),
     var(--bg-raised)
   );
-  border: 1px solid color-mix(in oklab, var(--tone, var(--remote-blue-500)) 24%, var(--border));
+  border: 1px solid
+    color-mix(in oklab, var(--tone, var(--remote-blue-500)) 24%, var(--border-hairline));
 }
 [data-register="viewer"] .bf-grid[data-gallery="true"] .bf-poster {
   aspect-ratio: 1;

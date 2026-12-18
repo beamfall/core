@@ -126,10 +126,30 @@ function SurfaceContent({
     }
   }, [surface.pluginID, surface.surfaceID, query, activeFilter, locale]);
 
+  const refreshCurrent = useRef<typeof runQuery | null>(null);
+  const region = useRef<HTMLElement>(null);
+  const restoreAction = useRef<string | null>(null);
   useEffect(() => {
+    if (loading || busyKey !== null || !restoreAction.current) return;
+    const key = restoreAction.current;
+    restoreAction.current = null;
+    // Never move focus away from a filter or another control the user chose.
+    if (document.activeElement !== document.body && document.activeElement !== region.current)
+      return;
+    const controls = region.current?.querySelectorAll<HTMLElement>("[data-surface-command]");
+    const control = Array.from(controls ?? []).find(
+      (el) => el.dataset.surfaceCommand === key && !el.matches(":disabled,[aria-disabled=true]"),
+    );
+    (control ?? region.current)?.focus();
+  }, [loading, busyKey]);
+
+  useEffect(() => {
+    refreshCurrent.current = runQuery;
+    restoreAction.current = null;
     setStatusMessage(null);
     void runQuery();
     return () => {
+      refreshCurrent.current = null;
       revision.current += 1;
     };
   }, [runQuery]);
@@ -141,6 +161,7 @@ function SurfaceContent({
     note?: string,
   ) {
     const request = revision.current;
+    if (region.current?.contains(document.activeElement)) restoreAction.current = key;
     setBusyKey(key);
     setStatusMessage(null);
     try {
@@ -152,7 +173,11 @@ function SurfaceContent({
         note: note?.trim() || undefined,
         locale,
       });
-      if (request !== revision.current) return;
+      if (request !== revision.current) {
+        // A newer filter may have finished loading before this write committed.
+        if (resp.refresh) await refreshCurrent.current?.();
+        return;
+      }
       if (resp.message) {
         setStatusMessage(resp.message);
       }
@@ -202,6 +227,8 @@ function SurfaceContent({
 
   return (
     <section
+      ref={region}
+      tabIndex={-1}
       aria-label={heading}
       className="bf-workflow flex min-w-0 flex-col gap-4 rounded-[var(--workspace-radius)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5"
     >
@@ -229,6 +256,7 @@ function SurfaceContent({
             data?.headerActions?.map((action) => (
               <Button
                 key={action.id}
+                data-surface-command={`hdr:${action.id}`}
                 className={headerPrompt?.action.id === action.id ? "hidden" : undefined}
                 type="button"
                 size="sm"
@@ -308,6 +336,7 @@ function SurfaceContent({
           {data.headerToggles.map((tg) => (
             <div key={tg.id} className="flex items-center gap-2.5">
               <Switch
+                data-surface-command={`toggle:${tg.id}`}
                 aria-label={tg.label}
                 checked={tg.checked}
                 disabled={busyKey !== null}
@@ -501,6 +530,7 @@ function SurfaceContent({
                     {item.actions?.map((action) => (
                       <Button
                         key={action.id}
+                        data-surface-command={`${item.id}:${action.id}`}
                         aria-describedby={titleId}
                         type="button"
                         size="sm"
