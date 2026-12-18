@@ -15,6 +15,7 @@ import {
   type LucideProps,
   Network,
   Plug,
+  RadioTower,
   Rocket,
   ScrollText,
   ServerCog,
@@ -136,6 +137,11 @@ const JellyfinCompat = lazyRoute(() =>
 const Libraries = lazyRoute(() =>
   import("./sections/Libraries").then((m) => ({
     default: m.Libraries as ComponentType<never>,
+  })),
+);
+const Sources = lazyRoute(() =>
+  import("./sections/Libraries").then((m) => ({
+    default: m.Sources as ComponentType<never>,
   })),
 );
 const UpdateAwareness = lazyRoute(() =>
@@ -489,6 +495,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         icon: Boxes,
         element: <Libraries />,
         placement: "Library/Libraries",
+      },
+      {
+        path: "sources",
+        label: "librarySources",
+        icon: RadioTower,
+        element: <Sources />,
+        placement: "Library/Sources",
       },
       {
         path: "plugins",

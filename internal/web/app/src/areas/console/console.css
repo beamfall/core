@@ -652,6 +652,8 @@ a.console-task:hover .console-task-icon {
   }
 
   .console-health-table tbody td {
+    height: auto;
+    min-height: 40px;
     border-bottom: none;
     padding: 4px 12px;
   }

@@ -3395,7 +3395,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 
 .bf-queue-drawer-item[data-skipped="true"] .bf-queue-drawer-title {
   text-decoration: line-through;
-  opacity: 0.55;
+  color: var(--text-secondary);
 }
 
 .bf-queue-drawer-skip {

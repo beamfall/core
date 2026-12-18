@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "field": "mediaTracks",
+    "reason": "Combined track metadata for multiple selection surfaces. Feature coverage belongs to subtitle and audio selection.",
+    "date": "2026-12-18"
+  },
+  {
+    "field": "offlineOwner",
+    "reason": "Ownership binding for pack grants and progress replay. This is a protocol identity, not an independent operation.",
+    "date": "2026-12-18"
+  }
+]

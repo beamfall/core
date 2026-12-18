@@ -15,9 +15,8 @@ export const settingsHelpStrings = {
     consoleMenuPurpose:
       "Server settings: how Beamfall runs, who can use it, and keeping it healthy. Needs the admin password.",
     consoleMenuCrossLink: "Organizing media? Go to Manage",
-    manageMenuPurpose:
-      "Day-to-day library work: fix matches, edit details, organize and tidy files.",
-    manageMenuCrossLink: "Changing server settings? Go to the Console",
+    manageMenuPurpose: "Organize media",
+    manageMenuCrossLink: "Console",
     // Menu names
     navOptionalFeatures: "Optional features",
     navParentalControls: "Parental controls",
@@ -67,9 +66,8 @@ export const settingsHelpStrings = {
     consoleMenuPurpose:
       "Réglages du serveur : son fonctionnement, qui peut l’utiliser et son bon état. Nécessite le mot de passe administrateur.",
     consoleMenuCrossLink: "Vous organisez vos médias ? Allez dans Gérer",
-    manageMenuPurpose:
-      "Travail quotidien sur les bibliothèques : corriger les correspondances, modifier les détails, organiser et ranger les fichiers.",
-    manageMenuCrossLink: "Vous changez les réglages du serveur ? Allez dans la Console",
+    manageMenuPurpose: "Organiser les médias",
+    manageMenuCrossLink: "Console",
     navOptionalFeatures: "Fonctions facultatives",
     navParentalControls: "Contrôle parental",
     navApiKeys: "Clés et jetons d’API",
@@ -116,9 +114,8 @@ export const settingsHelpStrings = {
     consoleMenuPurpose:
       "Servereinstellungen: wie Beamfall läuft, wer es nutzen darf und wie es gesund bleibt. Erfordert das Admin-Passwort.",
     consoleMenuCrossLink: "Medien ordnen? Zu Verwalten",
-    manageMenuPurpose:
-      "Tägliche Bibliotheksarbeit: Zuordnungen korrigieren, Details bearbeiten, Dateien ordnen und aufräumen.",
-    manageMenuCrossLink: "Servereinstellungen ändern? Zur Konsole",
+    manageMenuPurpose: "Medien ordnen",
+    manageMenuCrossLink: "Konsole",
     navOptionalFeatures: "Optionale Funktionen",
     navParentalControls: "Jugendschutz",
     navApiKeys: "API-Schlüssel und -Token",
@@ -165,9 +162,8 @@ export const settingsHelpStrings = {
     consoleMenuPurpose:
       "Ajustes del servidor: cómo funciona Beamfall, quién puede usarlo y cómo mantenerlo en buen estado. Requiere la contraseña de administrador.",
     consoleMenuCrossLink: "¿Organizando contenido? Ve a Gestionar",
-    manageMenuPurpose:
-      "Trabajo diario en las bibliotecas: corregir coincidencias, editar detalles, organizar y ordenar archivos.",
-    manageMenuCrossLink: "¿Cambiando ajustes del servidor? Ve a la Consola",
+    manageMenuPurpose: "Organizar medios",
+    manageMenuCrossLink: "Consola",
     navOptionalFeatures: "Funciones opcionales",
     navParentalControls: "Control parental",
     navApiKeys: "Claves y tokens de API",
@@ -214,9 +210,8 @@ export const settingsHelpStrings = {
     consoleMenuPurpose:
       "Configurações do servidor: como o Beamfall funciona, quem pode usá-lo e como mantê-lo saudável. Exige a senha de administrador.",
     consoleMenuCrossLink: "Organizando mídia? Vá para Gerenciar",
-    manageMenuPurpose:
-      "Trabalho diário nas bibliotecas: corrigir correspondências, editar detalhes, organizar e arrumar arquivos.",
-    manageMenuCrossLink: "Mudando configurações do servidor? Vá para o Console",
+    manageMenuPurpose: "Organizar mídia",
+    manageMenuCrossLink: "Console",
     navOptionalFeatures: "Recursos opcionais",
     navParentalControls: "Controle parental",
     navApiKeys: "Chaves e tokens de API",

@@ -369,7 +369,7 @@ function ProfileRow({
               type="button"
               variant="ghost"
               size="icon"
-              className="size-6"
+              className="size-8"
               aria-label={t("consoleProfilesMoveUp", { name: profile.name })}
               disabled={locked || index === 0}
               onClick={() => onMove(index, index - 1)}
@@ -380,7 +380,7 @@ function ProfileRow({
               type="button"
               variant="ghost"
               size="icon"
-              className="size-6"
+              className="size-8"
               aria-label={t("consoleProfilesMoveDown", { name: profile.name })}
               disabled={locked || index === count - 1}
               onClick={() => onMove(index, index + 1)}

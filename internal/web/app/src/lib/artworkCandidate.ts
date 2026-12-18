@@ -5,18 +5,17 @@ import type { ArtworkCandidate } from "@/lib/graphql/types";
 // /api/media/artwork-candidate/...; an absolute or protocol-relative URL is
 // never followed.
 const CANDIDATE_PATH_PREFIX = "/api/media/artwork-candidate/";
-const PARSE_BASE = "http://relative.invalid";
 
 export function isRelativePreviewURL(value: string | undefined): value is string {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return false;
+  if (typeof value !== "string" || !value.startsWith(CANDIDATE_PATH_PREFIX)) return false;
   let parsed: URL;
   try {
-    parsed = new URL(value, PARSE_BASE);
+    parsed = new URL(value, location.origin);
   } catch {
     return false;
   }
-  // A backslash or encoded form can turn a leading slash into another origin.
-  return parsed.origin === PARSE_BASE && parsed.pathname.startsWith(CANDIDATE_PATH_PREFIX);
+  // Check the normalized path too, since dot segments can escape the prefix.
+  return parsed.origin === location.origin && parsed.pathname.startsWith(CANDIDATE_PATH_PREFIX);
 }
 
 /** Where a candidate came from: "plugin / scraper", or "" when unknown. */

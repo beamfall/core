@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as tooltip from "@/components/ui/tooltip";
 import {
   fetchEntity,
   fetchItemState,
@@ -21,6 +22,7 @@ import type { Locale } from "@/strings";
 import { expectNoAxeViolations } from "@/test/axe";
 import { notifyEngagementChanged } from "../actions/engagementSync";
 import { sectionCacheKey } from "../components/HydratedSection";
+import * as cardMenu from "../components/MediaItemCardMenu";
 import { entityLinkState } from "../lib/entityPreview";
 import { resetSpoilerGuardForTest } from "../lib/spoilerGuard";
 import * as watchQueue from "../lib/watchQueue";
@@ -751,6 +753,9 @@ describe.each([false, true])("EntityPage child navigation (detail layout: %s)", 
 });
 
 it("windows a long child queue only when the child detail link is activated", async () => {
+  // Render all 601 real links without mounting a menu and tooltip for every row.
+  vi.spyOn(cardMenu, "MediaItemCardMenu").mockImplementation(() => <></>);
+  vi.spyOn(tooltip, "ActionTooltip").mockImplementation(({ children }) => children);
   const queueWindow = vi.spyOn(watchQueue, "queueWindow");
   const items = Array.from({ length: watchQueue.MAX_QUEUE + 101 }, (_, index) => ({
     id: `child-${index}`,
@@ -762,7 +767,7 @@ it("windows a long child queue only when the child detail link is activated", as
   vi.mocked(fetchEntity).mockResolvedValue({ ...entity, archetype: "container" });
   vi.mocked(fetchMediaForEntity).mockResolvedValue(items);
   renderEntity();
-  const title = await screen.findByText(target.title);
+  const title = await screen.findByText(target.title, { selector: "a span" });
   expect(queueWindow.mock.calls.length).toBe(0);
 
   fireEvent.click(title);

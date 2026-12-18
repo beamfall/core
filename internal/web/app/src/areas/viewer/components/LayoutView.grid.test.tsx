@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
+import * as tooltip from "@/components/ui/tooltip";
 import type { Layout, Section, SourceItem } from "@/lib/graphql/types";
 import type { SourceItemsVars } from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
@@ -11,6 +12,7 @@ import { notifyEngagementChanged } from "../actions/engagementSync";
 import { seeAllTargetFor } from "../lib/seeall";
 import { SeeAllPage } from "../pages/SeeAllPage";
 import { LayoutView } from "./LayoutView";
+import * as cardMenu from "./MediaItemCardMenu";
 
 const libraryID = "books";
 const grid: Section = {
@@ -54,6 +56,7 @@ afterEach(() => {
   cleanup();
   clearViewerCache();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function renderLayout(layout: Layout, locale: "en" | "fr" = "en") {
@@ -180,8 +183,17 @@ it("restarts at page one for each choice and keeps the menus available on empty 
   expect(requests.at(-1)?.variables).not.toHaveProperty("sortCreditRole");
 });
 
+function omitCardPopupsForPaging() {
+  // Keep both full pages and the real sort and paging controls, skipping per-card popups.
+  vi.spyOn(cardMenu, "MediaItemCardMenu").mockImplementation(() => <></>);
+  vi.spyOn(tooltip, "ActionTooltip").mockImplementation(({ children }) => children);
+}
+
 it("uses the same addressed choice on every See All page and refreshes all loaded pages", async () => {
+  omitCardPopupsForPaging();
   const requests = recordRequests(({ offset, limit }) => rows.slice(offset, offset + limit));
+  const pageRequests = () =>
+    requests.filter(({ variables }) => variables.limit === 60).map(({ variables }) => variables);
   const user = userEvent.setup();
   const layout = { id: "paged", sections: [configurableGrid] };
   renderLayout(layout);
@@ -190,16 +202,12 @@ it("uses the same addressed choice on every See All page and refreshes all loade
   await user.click(await screen.findByRole("option", { name: "Recently played" }));
   await user.click(await screen.findByRole("button", { name: "See all" }));
   await user.click(await screen.findByRole("button", { name: "Load more" }));
-  await waitFor(() =>
-    expect(requests.filter(({ variables }) => variables.limit === 60)).toHaveLength(2),
-  );
+  // Wait for the second page to render before invalidating both pages.
+  await screen.findByText("Book 0", { selector: 'li[aria-setsize="120"] *' });
+  expect(pageRequests()).toHaveLength(2);
   act(() => notifyEngagementChanged());
-  await waitFor(() =>
-    expect(requests.filter(({ variables }) => variables.limit === 60)).toHaveLength(4),
-  );
-  const pages = requests
-    .filter(({ variables }) => variables.limit === 60)
-    .map(({ variables }) => variables);
+  await waitFor(() => expect(pageRequests()).toHaveLength(4));
+  const pages = pageRequests();
   expect(pages.map(({ offset }) => offset)).toEqual([0, 60, 0, 60]);
   for (const page of pages) {
     expect(page).toMatchObject({
@@ -211,6 +219,7 @@ it("uses the same addressed choice on every See All page and refreshes all loade
 });
 
 it("replaces both loaded See All pages with page one when a choice changes", async () => {
+  omitCardPopupsForPaging();
   const requests = recordRequests(({ offset, limit, sortKey }) =>
     sortKey === "person-relation"
       ? [{ id: "new-order", kind: "media", title: "First by author" }]

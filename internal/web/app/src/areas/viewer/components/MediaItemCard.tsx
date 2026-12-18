@@ -31,6 +31,7 @@ import { prefetchEntityDetail, prefetchMediaDetail } from "../lib/prefetch";
 import { type RenderFocusAnchor, rememberRenderFocus } from "../lib/renderFocus";
 import { isSpoilerCandidate, revealItem, useSpoilerGuard } from "../lib/spoilerGuard";
 import { formatDuration } from "../lib/trackList";
+import { serverDurationSummary } from "../lib/viewerFields";
 import {
   navTitleState,
   type PlayerNavState,
@@ -40,6 +41,7 @@ import {
   rememberFullCatalogQueue,
 } from "../lib/watchQueue";
 import { preloadPlayer } from "../player/preload";
+import { LibraryStage, type Stage } from "./LibraryStage";
 import { MediaItemCardMenu } from "./MediaItemCardMenu";
 import { PosterGlyph } from "./PosterGlyph";
 import { SpoilerRevealButton } from "./SpoilerGuard";
@@ -66,6 +68,7 @@ const CARD_BUCKETS = ["w320", "w640"] as const;
 // It is an anchor with an href (CORE-2511), so a modifier or middle click opens
 // the page in a new tab. Play and More are sibling controls outside the link.
 export function MediaItemCard({
+  stage,
   item,
   posInSet,
   setSize,
@@ -83,6 +86,7 @@ export function MediaItemCard({
   priority = false,
 }: {
   item: SourceItem;
+  stage?: Stage;
   /** 1-based aria-posinset for grid a11y; omit outside a grid. */
   posInSet?: number;
   setSize?: number;
@@ -493,6 +497,41 @@ export function MediaItemCard({
     />
   );
 
+  if (stage && !item.locked) {
+    const landscape =
+      stage.kind === "archive" || stage.kind === "filmtv" || stage.kind === "photos";
+    const art =
+      !spoilerHidden && landscape
+        ? artworkSlotURL(item, "backdrop") || artworkSlotURL(item, "thumb") || poster
+        : poster;
+    const facts = [
+      lead,
+      item.byline?.join(", "),
+      item.year,
+      isMedia && item.durationSeconds ? formatDuration(item.durationSeconds) : "",
+    ].filter(Boolean);
+    return (
+      <li>
+        <LibraryStage
+          stage={stage}
+          title={heading}
+          byline={Array.from(new Set(facts)).join(" · ")}
+          description={
+            !spoilerHidden &&
+            item.summary !== serverDurationSummary(item.durationSeconds ?? 0) &&
+            item.summary !== subline &&
+            !facts.includes(item.summary)
+              ? item.summary
+              : undefined
+          }
+          art={art}
+          progress={spoilerHidden ? undefined : state.progressPercent}
+          open={open}
+          play={isMedia && !opensViewer ? play : undefined}
+        />
+      </li>
+    );
+  }
   return (
     <li
       className={`bf-card-shell list-none${hasPlayButton ? " bf-card-shell-with-play" : ""}`}

@@ -55,7 +55,10 @@ vi.mock("./sections/SetupChecklist", async (importOriginal) => ({
   SetupChecklist: () => <section aria-label="First-run checklist">setup-panel</section>,
   fetchHasBrowsableContent: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("./sections/Libraries", () => ({ Libraries: () => <div>libraries-panel</div> }));
+vi.mock("./sections/Libraries", () => ({
+  Libraries: () => <div>libraries-panel</div>,
+  Sources: () => <div>sources-panel</div>,
+}));
 vi.mock("./sections/Plugins", () => ({
   Plugins: ({ suppressAddonSurfaces = false }: { suppressAddonSurfaces?: boolean }) => (
     <div>
@@ -340,6 +343,15 @@ describe("Console IA conformance", () => {
     for (const label of ADVANCED_RAIL) {
       expect(within(nav).queryByRole("link", { name: label })).toBeNull();
     }
+  });
+
+  it("opens Sources directly from the normal Console rail", async () => {
+    renderConsole("/console/sources");
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    const link = within(nav).getByRole("link", { name: "Sources" });
+    expect(link).toHaveAttribute("href", "/console/sources");
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText("sources-panel")).toBeVisible();
   });
 
   it("shows every destination once the Advanced switch is on (CORE-1117)", async () => {
