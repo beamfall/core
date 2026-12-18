@@ -14,6 +14,7 @@ import {
   sameFrame,
   switchAction,
 } from "./renderer";
+import { VISUALS } from "./visuals";
 
 describe("visual feedback precision", () => {
   it.each([
@@ -1518,6 +1519,64 @@ describe("frameSize", () => {
     [3000, 20000, 1229, 8192],
   ])("%ix%i renders at %ix%i", (w, h, ew, eh) => {
     expect(frameSize(w, h)).toEqual([ew, eh]);
+  });
+});
+
+describe("manual visual selection", () => {
+  it("cancels a pending choice when the current visual is selected during a resize", async () => {
+    const renderer = Object.create(Renderer.prototype) as Renderer;
+    Object.assign(renderer, { visual: { visual: VISUALS[0] }, pending: { visual: VISUALS[1] } });
+    await renderer.use(VISUALS[0]);
+    expect(renderer).toMatchObject({ pending: null, wanted: VISUALS[0] });
+  });
+
+  it("rechecks stability after loading and releases failed neighbour programs without retrying", async () => {
+    const [current, next] = VISUALS;
+    const gl = {
+      createProgram: vi.fn(() => ({})),
+      createShader: () => ({}),
+      shaderSource: vi.fn(),
+      compileShader: vi.fn(),
+      attachShader: vi.fn(),
+      bindAttribLocation: vi.fn(),
+      linkProgram: vi.fn(),
+      isContextLost: () => false,
+      LINK_STATUS: 1,
+      getProgramParameter: (_: unknown, name: number) => name !== 1,
+      getAttachedShaders: () => [],
+      getProgramInfoLog: () => "link failed",
+      deleteProgram: vi.fn(),
+      deleteShader: vi.fn(),
+    };
+    const renderer = Object.create(Renderer.prototype) as Renderer;
+    const state = {
+      gl,
+      parallel: true,
+      size: {},
+      fadeLeft: 0,
+      wanted: current,
+      visual: { visual: current },
+      programs: new Map(),
+      linked: new Map(),
+      compiling: new Map(),
+      failedNeighbours: new Set(),
+      building: 0,
+    };
+    Object.assign(renderer, state);
+    expect(renderer.canPrepareNeighbour(current)).toBe(true);
+    const loading = renderer.prepare(next, current);
+    Object.assign(renderer, { size: null });
+    expect(await loading).toBeNull();
+    expect(gl.createProgram).not.toHaveBeenCalled();
+    Object.assign(renderer, { size: {} });
+    await expect(renderer.prepare(next, current)).rejects.toThrow("link failed");
+    expect(gl.deleteProgram).toHaveBeenCalledTimes(1);
+    expect(gl.deleteShader).toHaveBeenCalledTimes(2);
+    expect(state.linked.size).toBe(0);
+    expect(await renderer.prepare(next, current)).toBeNull();
+    expect(gl.createProgram).toHaveBeenCalledTimes(1);
+    await expect(renderer.prepare(next)).rejects.toThrow("link failed");
+    expect(gl.createProgram).toHaveBeenCalledTimes(2);
   });
 });
 

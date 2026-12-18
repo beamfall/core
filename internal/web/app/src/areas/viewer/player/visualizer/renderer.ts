@@ -338,9 +338,9 @@ export class Renderer {
   private switchPass: WebGLProgram;
   // The frame flash limiter: its passes, clock and refill (limiter.ts).
   private flash: FrameLimiter;
-  private readonly shaders: WebGLShader[] = [];
-  // Every program linked, for dispose.
-  private readonly linked: WebGLProgram[] = [];
+  // Own each program and its shaders together, including partially built programs.
+  private readonly linked = new Map<WebGLProgram, WebGLShader[]>();
+  private readonly failedNeighbours = new Set<string>();
   private disposed = false;
   private readonly programs = new Map<string, WebGLProgram>();
   // Visuals compiling now, so a second request for one waits on the same program.
@@ -516,6 +516,9 @@ export class Renderer {
    * changes at once.
    */
   async use(visual: Visual): Promise<void> {
+    // A resize can end a blend with a request still pending. The latest choice
+    // wins even when it is the layer that survived and needs no new program.
+    this.pending = null;
     this.wanted = visual;
     if (!this.outgoing && this.visual?.visual.id === visual.id) return;
     const program = await this.prepare(visual);
@@ -619,28 +622,47 @@ export class Renderer {
   // Avoid speculative synchronous compilation and stale work after a rapid
   // sequence of choices, including clicks that supersede a pending switch.
   canPrepareNeighbour(current: Visual): boolean {
-    return this.parallel && !this.disposed && this.wanted === current;
+    return (
+      this.parallel &&
+      !this.disposed &&
+      this.wanted === current &&
+      this.visual?.visual === current &&
+      !!this.size &&
+      !this.outgoing &&
+      this.fadeLeft === 0
+    );
   }
 
   /**
    * Compiles a visual ahead of its first use, so switching to it later does not stall a frame.
    * With KHR_parallel_shader_compile the page keeps drawing while the driver compiles.
    */
-  prepare(visual: Visual): Promise<WebGLProgram | null> {
+  prepare(visual: Visual, neighbourOf?: Visual): Promise<WebGLProgram | null> {
     const ready = this.programs.get(visual.id);
     if (ready) return Promise.resolve(ready);
     let compiling = this.compiling.get(visual.id);
     if (!compiling) {
-      compiling = this.compileVisual(visual).finally(() => this.compiling.delete(visual.id));
+      if (neighbourOf && this.failedNeighbours.has(visual.id)) return Promise.resolve(null);
+      compiling = this.compileVisual(visual, neighbourOf)
+        .catch((err) => {
+          // An explicit selection may still retry a failed speculative load.
+          if (neighbourOf) this.failedNeighbours.add(visual.id);
+          throw err;
+        })
+        .finally(() => this.compiling.delete(visual.id));
       this.compiling.set(visual.id, compiling);
     }
     return compiling;
   }
 
-  private async compileVisual(visual: Visual): Promise<WebGLProgram | null> {
+  private async compileVisual(visual: Visual, neighbourOf?: Visual): Promise<WebGLProgram | null> {
     const source = await shaderSource(`visuals/${visual.id}.web.frag`);
     // Disposed while the source loaded: allocate nothing more.
     if (this.disposed) return null;
+    // The source can arrive after a resize or a newer selection. A direct use
+    // sharing this promise still needs the result.
+    if (neighbourOf && this.wanted !== visual && !this.canPrepareNeighbour(neighbourOf))
+      return null;
     const program = this.compile(this.visualVertex, source);
     this.building += 1;
     try {
@@ -648,13 +670,16 @@ export class Renderer {
         if (this.gl.getProgramParameter(program, COMPLETION_STATUS_KHR)) break;
         await new Promise((resolve) => setTimeout(resolve, COMPILE_POLL_MS));
       }
+      if (this.disposed) return null;
+      this.check(program);
+      this.programs.set(visual.id, program);
+      return program;
+    } catch (err) {
+      this.releaseProgram(program);
+      throw err;
     } finally {
       this.building -= 1;
     }
-    if (this.disposed) return null;
-    this.check(program);
-    this.programs.set(visual.id, program);
-    return program;
   }
 
   /**
@@ -1148,8 +1173,7 @@ export class Renderer {
     clearTimeout(this.frameTimer);
     if (this.frameSync) gl.deleteSync(this.frameSync);
     this.frameSync = null;
-    for (const p of this.linked) gl.deleteProgram(p);
-    for (const s of this.shaders) gl.deleteShader(s);
+    for (const p of this.linked.keys()) this.releaseProgram(p);
     // Fields a failed constructor never reached are undefined; GL treats them as null.
     gl.deleteBuffer(this.quad ?? null);
     gl.deleteBuffer(this.presentUbo ?? null);
@@ -1157,8 +1181,7 @@ export class Renderer {
     gl.deleteBuffer(this.grantPbo ?? null);
     gl.deleteBuffer(this.switchUbo ?? null);
     gl.deleteTexture(this.image ?? null);
-    this.linked.length = 0;
-    this.shaders.length = 0;
+    this.failedNeighbours.clear();
     this.programs.clear();
     this.visual = null;
     this.pending = null;
@@ -1455,21 +1478,34 @@ export class Renderer {
   private compile(vertex: string, fragment: string): WebGLProgram {
     const gl = this.gl;
     const p = must(gl.createProgram());
-    // Owned from creation, so a failure below leaves them to dispose.
-    this.linked.push(p);
-    for (const [type, source] of [
-      [gl.VERTEX_SHADER, vertex],
-      [gl.FRAGMENT_SHADER, fragment],
-    ] as const) {
-      const s = must(gl.createShader(type));
-      this.shaders.push(s);
-      gl.shaderSource(s, source);
-      gl.compileShader(s);
-      gl.attachShader(p, s);
+    const shaders: WebGLShader[] = [];
+    this.linked.set(p, shaders);
+    try {
+      for (const [type, source] of [
+        [gl.VERTEX_SHADER, vertex],
+        [gl.FRAGMENT_SHADER, fragment],
+      ] as const) {
+        const s = must(gl.createShader(type));
+        shaders.push(s);
+        gl.shaderSource(s, source);
+        gl.compileShader(s);
+        gl.attachShader(p, s);
+      }
+      gl.bindAttribLocation(p, 0, "aPos");
+      gl.linkProgram(p);
+      return p;
+    } catch (err) {
+      this.releaseProgram(p);
+      throw err;
     }
-    gl.bindAttribLocation(p, 0, "aPos");
-    gl.linkProgram(p);
-    return p;
+  }
+
+  private releaseProgram(program: WebGLProgram): void {
+    const shaders = this.linked.get(program);
+    if (!shaders) return;
+    this.linked.delete(program);
+    this.gl.deleteProgram(program);
+    for (const shader of shaders) this.gl.deleteShader(shader);
   }
 
   private check(p: WebGLProgram): void {

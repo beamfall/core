@@ -998,10 +998,13 @@ describe("Visualizer resize before paint", () => {
     const { videoRef, rerender } = mount();
     await waitFor(() => expect(pending.size).toBe(1));
     const renderer = made.renderers[0];
-    renderer.canPrepareNeighbour.mockReturnValue(true);
     const pick = (choice: string) =>
       rerender(<Visualizer videoRef={videoRef} stream={direct} trackKey="m1" choice={choice} />);
     pick("ribbons");
+    step(100);
+    expect(idle).toHaveLength(0);
+    renderer.canPrepareNeighbour.mockReturnValue(true);
+    step(120);
     await waitFor(() => expect(idle).toHaveLength(1));
     expect(renderer.prepare).not.toHaveBeenCalled();
     idle.shift()?.();
@@ -1011,6 +1014,7 @@ describe("Visualizer resize before paint", () => {
     idle.shift()?.();
     expect(renderer.prepare.mock.calls[1]?.[0].id).toBe("waveform");
     pick("drift");
+    step(140);
     await waitFor(() => expect(idle).toHaveLength(1));
     renderer.canPrepareNeighbour.mockReturnValue(false);
     idle.shift()?.();

@@ -180,23 +180,24 @@ export function takeUpcoming(r: Rotation, current: Visual | null, reducedMotion:
 // so prepare just its two neighbours, one at a time. Compiling the entire
 // catalogue stalled playback and drove the quality governor down (CORE-2368).
 function queueUpcoming(renderer: Renderer, r: Rotation, current: Visual): void {
+  if (!r.rotating) return;
   const reduced = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  const idle = (compile: () => void) => {
-    if (window.requestIdleCallback) window.requestIdleCallback(compile, { timeout: 2000 });
-    else window.setTimeout(compile, 200);
-  };
-  if (r.rotating) {
-    const next = nextInRotation(current.id, reduced);
-    r.upcoming = next;
-    idle(() => void renderer.prepare(next).catch(() => {}));
-    return;
-  }
-  if (!renderer.canPrepareNeighbour(current)) return;
+  const next = nextInRotation(current.id, reduced);
+  r.upcoming = next;
+  idle(() => void renderer.prepare(next).catch(() => {}));
+}
+
+function idle(compile: () => void) {
+  if (window.requestIdleCallback) window.requestIdleCallback(compile, { timeout: 2000 });
+  else window.setTimeout(compile, 200);
+}
+
+function queueNeighbours(renderer: Renderer, current: Visual, reduced: boolean) {
   const next = steppedVisual(current.id, 1, reduced);
   const previous = steppedVisual(current.id, -1, reduced);
   const prepare = async (visual: Visual) => {
     if (!renderer.canPrepareNeighbour(current)) return;
-    await renderer.prepare(visual).catch(() => {});
+    await renderer.prepare(visual, current).catch(() => {});
     if (visual === next && previous !== next) idle(() => void prepare(previous));
   };
   idle(() => void prepare(next));
@@ -294,6 +295,7 @@ export function Visualizer({
     // Leave the compositor and the main thread free for controls. A passive capture
     // listener also sees drags and keys handled by a portalled menu.
     let yielded = false;
+    let prepared: Visual | null = null;
     const prioritizeInput = () => {
       holdUntil.current = performance.now() + 120;
     };
@@ -305,6 +307,7 @@ export function Visualizer({
     // a first one: no interval spans the break, and the limiter is credited none of it, with no
     // stamp cleared (Codex rounds 4 and 5 of CORE-2744).
     const restartClocks = () => {
+      prepared = null;
       yielded = false;
       holdUntil.current = 0;
       lastTick = null;
@@ -645,6 +648,16 @@ export function Visualizer({
         lastWall = wall;
         unpainted = true;
         fitCanvas(renderer);
+        const current = visualRef.current;
+        if (
+          current &&
+          current !== prepared &&
+          !rotateRef.current.rotating &&
+          renderer.canPrepareNeighbour(current)
+        ) {
+          prepared = current;
+          queueNeighbours(renderer, current, !!reduced?.matches);
+        }
         rotate(renderer, dt, shown.values.downbeat > 0.5, !!reduced?.matches);
       } catch (err) {
         cancelAnimationFrame(frame);
