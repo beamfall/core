@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, Link, MemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetRescansForTest } from "@/components/beamfall/LibraryRescan";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
@@ -1220,6 +1220,71 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
 
   afterEach(() => setManifestRefresher());
 
+  it("follows source and file links within Console and drops a cancelled source draft", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/console/libraries#add-library"]}>
+        <I18nProvider>
+          <Link to="/console/libraries#add-source">Open sources</Link>
+          <Libraries />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("radio", { name: "Films" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Live TV" })).toBeNull();
+    await user.click(screen.getByRole("link", { name: "Open sources" }));
+    await chooseType(user, /^Live TV/);
+    await user.type(screen.getByLabelText("Playlist address"), "https://example.org/draft");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("radio", { name: "Films" })).toBeVisible();
+    await chooseType(user, /^Live TV/);
+    expect(screen.getByLabelText("Playlist address")).toHaveValue("");
+    expect(createTypedLibrary).not.toHaveBeenCalled();
+  });
+
+  it.each(["switch", "back"])(
+    "keeps the newer setup draft when an earlier save finishes after %s",
+    async (transition) => {
+      let complete!: (value: CreatedLibraryInfo) => void;
+      vi.mocked(createTypedLibrary).mockReturnValueOnce(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      );
+      const user = userEvent.setup();
+      const router = createMemoryRouter(
+        [
+          {
+            path: "/console/libraries",
+            element: (
+              <I18nProvider>
+                <Libraries />
+              </I18nProvider>
+            ),
+          },
+        ],
+        { initialEntries: ["/console/libraries#add-library"] },
+      );
+      render(<RouterProvider router={router} />);
+      await chooseType(user, /^Films/);
+      await user.type(screen.getByLabelText("Folder"), "/media/films");
+      await user.click(screen.getByRole("button", { name: "Create Library" }));
+      expect(createTypedLibrary).toHaveBeenCalledTimes(1);
+      await act(async () => router.navigate("/console/libraries#add-source"));
+      expect(await screen.findByRole("radio", { name: "Live TV" })).toBeVisible();
+      const back = transition === "back";
+      if (back) await act(async () => router.navigate(-1));
+      await chooseType(user, back ? /^Films/ : /^Live TV/);
+      const label = back ? "Folder" : "Playlist address";
+      const value = back ? "/media/new" : "https://example.org/draft";
+      await user.type(screen.getByLabelText(label), value);
+      await act(async () => complete(createdLibrary("film-id", "Films")));
+      expect(await screen.findByText(/Added Films/)).toBeVisible();
+      await waitFor(() => expect(fetchLibraries).toHaveBeenCalledTimes(2));
+      expect(screen.getByLabelText(label)).toHaveValue(value);
+    },
+  );
+
   it("asks for a playlist instead of a folder and sends it with the library in one call", async () => {
     const user = userEvent.setup();
     renderAddLibraries();
@@ -1343,6 +1408,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     expect(within(card).queryByRole("button", { name: "Rescan library" })).not.toBeInTheDocument();
     expect(within(card).queryByText(/folder/i)).not.toBeInTheDocument();
     expect(within(card).getByText("Source and options")).toBeInTheDocument();
+    expect(within(card).queryByText("Preview clips")).toBeNull();
     const playlist = within(card).getByLabelText("Playlist address");
     expect(playlist).toHaveValue("");
 

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,9 @@ import {
   fetchFolderTree,
   fetchJobs,
   fetchLibraries,
+  fetchLibraryTypes,
   fetchPlugins,
+  renameManagedPath,
   scanLibrary,
   setLibraryRoots,
 } from "@/lib/graphql";
@@ -35,6 +37,7 @@ vi.mock("@/lib/graphql", () => ({
   fetchJobs: vi.fn(),
   fetchLibraries: vi.fn(),
   fetchImporters: vi.fn().mockResolvedValue([]),
+  fetchLibraryTypes: vi.fn().mockResolvedValue([]),
   fetchPlugins: vi.fn(),
   moveManagedPath: vi.fn(),
   renameManagedPath: vi.fn(),
@@ -100,6 +103,323 @@ describe("LibrariesPage folder tree", () => {
         },
       ],
     });
+  });
+
+  it("uses the source capability even when the type is hidden or the title changes", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValueOnce([
+      {
+        id: "lineup",
+        title: "Channels",
+        pluginID: "streams",
+        capabilities: ["live-source"],
+        mediaClasses: ["video"],
+        roots: [],
+        previewClips: true,
+        restricted: false,
+      },
+    ]);
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage sourcesOnly renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Channels" }));
+    expect(screen.queryByText(/folder|preview clips/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Rescan/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Live source" })).toHaveAttribute(
+      "href",
+      "/console/libraries#folders-lineup",
+    );
+    expect(fetchFolderTree).not.toHaveBeenCalled();
+  });
+
+  it("follows declared folder limits and only offers clips on file video", async () => {
+    const base = { previewClips: true, restricted: false, roots: [], mediaClasses: ["video"] };
+    vi.mocked(fetchLibraries).mockResolvedValueOnce([
+      { ...base, id: "a", pluginID: "radio", title: "Radio" },
+      { ...base, id: "b", pluginID: "feeds", title: "Subscriptions", mediaClasses: ["audio"] },
+      { ...base, id: "c", pluginID: "files", title: "Live TV", roots: ["/local"] },
+    ]);
+    vi.mocked(fetchLibraryTypes).mockResolvedValueOnce([
+      {
+        pluginID: "radio",
+        id: "stations",
+        displayName: "Stations",
+        setup: { kind: "provider", folders: { min: 0, max: 0 }, fields: null },
+      },
+      {
+        pluginID: "feeds",
+        group: "remote",
+        id: "subs",
+        displayName: "Feeds",
+        setup: { kind: "feed", folders: { min: 0, max: 1 }, fields: null },
+      },
+      {
+        pluginID: "files",
+        id: "video",
+        displayName: "Video",
+        setup: { kind: "folder", folders: { min: 1, max: 0 }, fields: null },
+      },
+    ]);
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage sourcesOnly renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Radio" }));
+    expect(screen.queryByText(/add a folder/i)).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Library folders" })).toBeNull();
+    expect(screen.queryByText("Live TV")).toBeNull();
+    expect(screen.getByRole("link", { name: "Add source" })).toHaveAttribute(
+      "href",
+      "/console/libraries#add-source",
+    );
+    await user.click(screen.getByRole("button", { name: "Subscriptions" }));
+    expect(screen.getByRole("textbox", { name: "Library folders" })).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Preview clips" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Rescan/ })).toBeNull();
+  });
+
+  it("keeps video controls in Libraries regardless of the library title", async () => {
+    const base = { roots: ["/local"], previewClips: true, restricted: false };
+    vi.mocked(fetchLibraries).mockResolvedValueOnce([
+      { ...base, id: "c", pluginID: "files", title: "Live TV", mediaClasses: ["video"] },
+      {
+        ...base,
+        id: "d",
+        pluginID: "station",
+        title: "Channels",
+        capabilities: ["live-source"],
+        mediaClasses: ["video"],
+      },
+      { ...base, id: "e", pluginID: "songs", title: "Audio", mediaClasses: ["audio"] },
+    ]);
+    vi.mocked(fetchLibraryTypes).mockResolvedValueOnce([
+      {
+        pluginID: "files",
+        id: "video",
+        displayName: "Video",
+        setup: { kind: "folder", folders: { min: 1, max: 0 }, fields: null },
+      },
+    ]);
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "Live TV" })).toBeVisible();
+    expect(screen.queryByText("Channels")).toBeNull();
+    expect(screen.getAllByRole("switch", { name: "Preview clips" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Rescan library" })).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Create Library" })).toHaveAttribute(
+      "href",
+      "/console/libraries#add-library",
+    );
+  });
+
+  it("keeps existing media available when the setup catalog fails and offers a retry", async () => {
+    vi.mocked(fetchLibraryTypes).mockRejectedValueOnce(new Error("catalog unavailable"));
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "Library" })).toBeVisible();
+    expect(screen.getByText("Could not load the media types.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create Library" })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: /try again/i }));
+    expect(await screen.findByRole("button", { name: "Create Library" })).toBeEnabled();
+  });
+
+  it("keeps an optional saved folder on the feed row without an all-libraries scan", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValueOnce([
+      {
+        id: "saved",
+        title: "Saved",
+        pluginID: "feeds",
+        mediaClasses: ["audio"],
+        roots: ["/saved"],
+        previewClips: true,
+        restricted: false,
+      },
+    ]);
+    vi.mocked(fetchLibraryTypes).mockResolvedValueOnce([
+      {
+        pluginID: "feeds",
+        id: "remote",
+        displayName: "Feed",
+        group: "remote",
+        setup: { kind: "feed", folders: { min: 0, max: 1 }, fields: null },
+      },
+    ]);
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage sourcesOnly renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Saved" }));
+    expect(screen.getByRole("button", { name: "Rescan library" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Rescan all libraries" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add folder" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Preview clips" })).toBeNull();
+  });
+
+  it("keeps unclassified entries reachable without guessing folder or clip support during an outage", async () => {
+    vi.mocked(fetchLibraryTypes).mockRejectedValueOnce(new Error("offline"));
+    vi.mocked(fetchLibraries).mockResolvedValueOnce([
+      {
+        id: "feed",
+        pluginID: "shows",
+        title: "News",
+        roots: [],
+        mediaClasses: ["video"],
+        previewClips: true,
+        restricted: false,
+      },
+    ]);
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage sourcesOnly renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("News")).toBeVisible();
+    expect(screen.getByText("Could not load the media types.")).toBeVisible();
+    expect(screen.queryByText(/folder|preview clips/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /rescan/i })).toBeNull();
+  });
+
+  async function openFiles() {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Library" }));
+    await user.click(screen.getByText("Manage files on disk"));
+  }
+
+  it("shows the saved path and preserves an unfinished folder edit when collapsed", async () => {
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    const row = await screen.findByRole("button", { name: "Library" });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).toHaveTextContent("/media");
+    expect(screen.queryByRole("button", { name: "Delete library" })).toBeNull();
+    await user.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    await user.type(screen.getByRole("textbox", { name: "Library folders" }), "/draft");
+    await user.click(row);
+    expect(screen.getByText("Unsaved changes")).toBeVisible();
+    await user.click(row);
+    expect(screen.getByRole("textbox", { name: "Library folders" })).toHaveValue("/draft");
+    expect(fetchFolderTree).not.toHaveBeenCalled();
+    expect(setLibraryRoots).not.toHaveBeenCalled();
+  });
+
+  it("ignores a stale disk tree after the library is closed and reopened", async () => {
+    const user = userEvent.setup();
+    let finish!: (tree: Awaited<ReturnType<typeof fetchFolderTree>>) => void;
+    vi.mocked(fetchFolderTree).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await openFiles();
+    await waitFor(() => expect(fetchFolderTree).toHaveBeenCalledTimes(1));
+    const row = screen.getByRole("button", { name: "Library" });
+    await user.click(row);
+    await user.click(row);
+    expect(await screen.findByRole("treeitem", { name: /Folder A/ })).toBeVisible();
+    await act(async () =>
+      finish({ name: "Old tree", path: "/old", kind: "folder", size: 0, modifiedAt: "" }),
+    );
+    expect(screen.getByRole("treeitem", { name: /Folder A/ })).toBeVisible();
+  });
+
+  it("keeps the browse path stable during a pending file operation", async () => {
+    const user = userEvent.setup();
+    let finish!: (result: Awaited<ReturnType<typeof renameManagedPath>>) => void;
+    vi.mocked(renameManagedPath).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await openFiles();
+    await user.click(await screen.findByRole("treeitem", { name: /Child file/ }));
+    await user.type(screen.getByRole("textbox", { name: "Rename to" }), "updated");
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    expect(renameManagedPath).toHaveBeenCalledWith("library-1", "/media/a/file", "updated");
+    await user.dblClick(screen.getByRole("treeitem", { name: /Folder B/ }));
+    expect(fetchFolderTree).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ path: "/media/a/updated", kind: "file" }));
+    expect(fetchFolderTree).toHaveBeenCalledTimes(2);
+    await user.dblClick(screen.getByRole("treeitem", { name: /Folder B/ }));
+    expect(fetchFolderTree).toHaveBeenLastCalledWith("library-1", "/media/b", 2);
+  });
+
+  it("clears the selected disk path when the last folder is removed and replaced", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryRoots)
+      .mockResolvedValueOnce({ id: "library-1", roots: [] })
+      .mockResolvedValueOnce({ id: "library-1", roots: ["/new"] });
+    vi.mocked(scanLibrary).mockResolvedValue({ id: "job-1", status: "queued" });
+    vi.mocked(fetchJobs).mockResolvedValue([]);
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await openFiles();
+    await user.click(await screen.findByRole("treeitem", { name: /Folder A/ }));
+    await user.click(screen.getByText("Manage files on disk"));
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByText("Manage files on disk")).toBeNull());
+    vi.mocked(fetchFolderTree).mockResolvedValue({
+      name: "roots",
+      path: "",
+      kind: "folder",
+      size: 0,
+      modifiedAt: "",
+      children: [{ name: "New root", path: "/new", kind: "folder", size: 0, modifiedAt: "" }],
+    });
+    await user.type(screen.getByRole("textbox", { name: "Library folders" }), "/new");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(await screen.findByText("Manage files on disk"));
+    await screen.findByRole("treeitem", { name: /New root/ });
+    await user.click(screen.getByRole("button", { name: "Scan one folder" }));
+    expect(scanLibrary).toHaveBeenCalledWith("library-1", "/new");
   });
 
   it("explains preview clips and points to the Server console for the rest", async () => {
@@ -199,6 +519,7 @@ describe("LibrariesPage folder tree", () => {
 
     const card = (await screen.findByRole("heading", { name: "Library One" })).closest("article");
     if (!card) throw new Error("library card missing");
+    await user.click(within(card).getByRole("button", { name: "Library One" }));
     await user.click(within(card).getByRole("button", { name: "Delete library" }));
     const dialog = screen.getByRole("alertdialog", { name: "Delete Library One?" });
     await user.click(within(dialog).getByRole("button", { name: "Delete library" }));
@@ -220,6 +541,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
+    await openFiles();
     const first = await screen.findByRole("treeitem", { name: /Folder A/ });
     const child = screen.getByRole("treeitem", { name: /Child file/ });
     const last = screen.getByRole("treeitem", { name: /Folder B/ });
@@ -264,6 +586,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
+    await openFiles();
     const films = await screen.findByRole("treeitem", { name: /Films/ });
     const deep = screen.getByRole("treeitem", { name: /Deep/ });
     expect(films).toHaveTextContent("1 items");
@@ -280,6 +603,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
+    await openFiles();
     const first = await screen.findByRole("treeitem", { name: /Folder A/ });
     const child = screen.getByRole("treeitem", { name: /Child file/ });
     const last = screen.getByRole("treeitem", { name: /Folder B/ });
@@ -341,6 +665,7 @@ describe("LibrariesPage folder tree", () => {
     );
 
     await screen.findByRole("heading", { name: "Library" });
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
     await user.type(screen.getByLabelText("Title"), "Music");
     await user.click(screen.getByRole("button", { name: "Create Library" }));
 
@@ -361,6 +686,7 @@ describe("LibrariesPage folder tree", () => {
     );
 
     await screen.findByRole("heading", { name: "Library" });
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
     await user.type(screen.getByLabelText("Title"), "Music");
     await user.click(screen.getByRole("button", { name: "Create Library" }));
 

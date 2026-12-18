@@ -1,6 +1,11 @@
 import { Blocks, Clapperboard, Film, type LucideIcon, RadioTower, Tv } from "lucide-react";
 import { displayString } from "@/lib/display";
-import type { DisplayString, PluginSummary } from "@/lib/graphql/types";
+import type {
+  DisplayString,
+  LibraryInfo,
+  LibraryTypeInfo,
+  PluginSummary,
+} from "@/lib/graphql/types";
 import { libraryIcon } from "@/lib/libraryIcons";
 import type { StringKey } from "@/strings";
 
@@ -12,6 +17,54 @@ export const LIVE_SOURCE_CAPABILITY = "live-source";
  */
 export function isLiveSourcePlugin(plugin: PluginSummary | undefined): boolean {
   return plugin?.capabilities?.includes(LIVE_SOURCE_CAPABILITY) ?? false;
+}
+
+// ADR-0248. Saved libraries identify their plugin, but do not retain the
+// selected type on the wire. Apply only limits shared by all its types.
+export function libraryControls(
+  library: LibraryInfo,
+  types: readonly LibraryTypeInfo[] | null,
+  plugin?: PluginSummary,
+) {
+  const live =
+    isLiveSourcePlugin(plugin) || !!library.capabilities?.includes(LIVE_SOURCE_CAPABILITY);
+  // Without the catalog we still know which libraries are live. Keep other
+  // plugin entries reachable on either page until their type can be read.
+  const unknownType = types === null && !!library.pluginID && !live;
+  const choices = (types ?? []).filter((type) => type.pluginID === library.pluginID);
+  const limits = choices.map((type) => type.setup.folders);
+  const folders = unknownType
+    ? !!library.roots?.length
+    : !live && (!limits.length || limits.some(({ min, max }) => min > 0 || max > 0));
+  const required = !unknownType && folders && limits.every(({ min }) => min > 0);
+  const max =
+    limits.length && limits.every((limit) => limit.max > 0)
+      ? Math.max(...limits.map((limit) => limit.max))
+      : 0;
+  const scan = folders && (required || !!library.roots?.length);
+  // Legacy unclassified libraries can hold video. A live stream also
+  // declares video, but has no local file from which to extract clips.
+  const clips =
+    !unknownType &&
+    folders &&
+    (!library.mediaClasses?.length || library.mediaClasses.includes("video"));
+  const source = live || !folders || (choices.length > 0 && choices.every(isRemoteType));
+  return { live, folders, required, max, scan, clips, source, unknownType };
+}
+
+export function isRemoteType(type: LibraryTypeInfo) {
+  return type.group ? type.group === "remote" : type.setup.kind !== "folder";
+}
+
+export function libraryRows(
+  libraries: LibraryInfo[],
+  types: LibraryTypeInfo[] | null,
+  plugins: PluginSummary[],
+) {
+  return libraries.map((library) => {
+    const plugin = plugins.find((p) => p.id === library.pluginID);
+    return { library, plugin, controls: libraryControls(library, types, plugin) };
+  });
 }
 
 // The media types a new Library can be (CORE-1156). One list for every surface

@@ -55,7 +55,7 @@ export const managedFileStrings = {
     autoScanOn: "Picks up new files automatically",
     autoScanOff: "Rescan after adding files",
     autoScanAll: "New files are picked up automatically. Rescan if something is missing.",
-    librariesLead: "Each library is a set of folders Beamfall scans for one kind of media.",
+    librariesLead: "Manage file libraries and connected sources.",
   },
   fr: {
     backToBrowse: "Retour au navigateur",
@@ -120,8 +120,7 @@ export const managedFileStrings = {
     autoScanOff: "Réanalysez après avoir ajouté des fichiers",
     autoScanAll:
       "Les nouveaux fichiers sont détectés automatiquement. Réanalysez s’il manque quelque chose.",
-    librariesLead:
-      "Une bibliothèque est un ensemble de dossiers que Beamfall analyse pour un type de média.",
+    librariesLead: "Gérez les bibliothèques de fichiers et les sources connectées.",
   },
   de: {
     backToBrowse: "Zurück zum Durchsuchen",
@@ -185,8 +184,7 @@ export const managedFileStrings = {
     autoScanOn: "Erkennt neue Dateien automatisch",
     autoScanOff: "Nach dem Hinzufügen von Dateien erneut scannen",
     autoScanAll: "Neue Dateien werden automatisch erkannt. Scanne erneut, falls etwas fehlt.",
-    librariesLead:
-      "Eine Bibliothek ist eine Gruppe von Ordnern, die Beamfall für eine Medienart scannt.",
+    librariesLead: "Verwalte Dateibibliotheken und verbundene Quellen.",
   },
   es: {
     backToBrowse: "Volver a Explorar",
@@ -250,8 +248,7 @@ export const managedFileStrings = {
     autoScanOff: "Vuelve a analizar tras añadir archivos",
     autoScanAll:
       "Los archivos nuevos se detectan automáticamente. Vuelve a analizar si falta algo.",
-    librariesLead:
-      "Cada biblioteca es un conjunto de carpetas que Beamfall analiza para un tipo de contenido.",
+    librariesLead: "Gestiona bibliotecas de archivos y fuentes conectadas.",
   },
   pt: {
     backToBrowse: "Voltar para Navegar",
@@ -315,7 +312,6 @@ export const managedFileStrings = {
     autoScanOff: "Verifique novamente após adicionar arquivos",
     autoScanAll:
       "Novos arquivos são detectados automaticamente. Verifique novamente se algo estiver faltando.",
-    librariesLead:
-      "Cada biblioteca é um conjunto de pastas que o Beamfall verifica para um tipo de mídia.",
+    librariesLead: "Gerencie bibliotecas de arquivos e fontes conectadas.",
   },
 } as const;

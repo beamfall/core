@@ -625,6 +625,7 @@ export const MENU_PAGES: SearchablePage[] = [
   ...(
     [
       ["libraries", "libraries", "manageLibrariesLead"],
+      ["sources", "librarySources", "manageSourcesLead"],
       ["media-manager", "mediaManagerTitle", "mediaManagerLead"],
       ["convert", "convert", "convertLead"],
       ["upload", "mediaUpload", "mediaUploadLead"],
