@@ -209,7 +209,9 @@ export function LayoutView({
   const leadSection =
     firstCandidate &&
     stateFor(firstCandidate) === "visible" &&
-    !hydratable.some((s) => s.kind === "hero" && stateFor(s) === "visible")
+    hydratable.every(
+      (s) => s.kind !== "hero" || stateFor(s) === "empty" || stateFor(s) === "failed",
+    )
       ? firstCandidate
       : undefined;
   const allHydrated = hydratable.every((section) => {

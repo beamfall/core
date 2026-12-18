@@ -51,6 +51,7 @@ it("does not resurrect previous actions during a failed filter retry", async () 
   fireEvent.click(screen.getByRole("button", { name: "Completed" }));
   fireEvent.click(await screen.findByRole("button", { name: /try again/i }));
   expect(queryPluginSurface).toHaveBeenLastCalledWith(expect.objectContaining({ filter: "done" }));
+  expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
   expect(screen.queryByText("Earlier item")).toBeNull();
   expect(screen.queryByRole("button", { name: "Accept item" })).toBeNull();
   finish({ items: [{ id: "two", title: "New result" }] });

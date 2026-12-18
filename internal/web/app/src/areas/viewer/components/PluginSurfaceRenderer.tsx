@@ -31,17 +31,22 @@ function badgeClassForTone(tone?: string): string {
   }
 }
 
-export function PluginSurfaceRenderer({
-  surface,
-  query = "",
-  showWorkflowLink = false,
-  pageHeading,
-}: {
+interface PluginSurfaceProps {
   surface: PluginSurfaceDescriptor;
   query?: string;
   showWorkflowLink?: boolean;
   pageHeading?: string;
-}) {
+}
+export function PluginSurfaceRenderer(props: PluginSurfaceProps) {
+  const { pluginID, surfaceID } = props.surface;
+  return <SurfaceContent key={JSON.stringify([pluginID, surfaceID])} {...props} />;
+}
+function SurfaceContent({
+  surface,
+  query = "",
+  showWorkflowLink = false,
+  pageHeading,
+}: PluginSurfaceProps) {
   const { t } = useI18n();
   const locale = useDisplayLocale();
   const [activeFilter, setActiveFilter] = useState("");
@@ -113,7 +118,8 @@ export function PluginSurfaceRenderer({
       if (request === revision.current) setData(resp);
     } catch {
       if (request !== revision.current) return;
-      setData(null);
+      // Keep navigation available without restoring the failed query's results or commands.
+      setData((previous) => (previous?.filters ? { filters: previous.filters, items: [] } : null));
       setLoadFailed(true);
     } finally {
       if (request === revision.current) setLoading(false);
