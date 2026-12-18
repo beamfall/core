@@ -118,13 +118,14 @@ describe("Console Libraries recently deleted", () => {
     return screen.findByRole("alertdialog");
   }
 
-  it("lists a deleted library with what it holds and when it goes for good", async () => {
+  it("lists a deleted library with what it holds and when it becomes eligible for automatic removal", async () => {
     renderLibraries();
 
     const group = await deletedGroup();
+    expect(within(group).getByText(/if automatic cleanup is enabled/i)).toBeInTheDocument();
     expect(within(group).getByText("Films")).toBeInTheDocument();
     expect(within(group).getByText(/Deleted Nov 1, 2026/)).toHaveTextContent(
-      "Deleted Nov 1, 2026 · Media items: 3 · Removed for good on Dec 1, 2026",
+      "Deleted Nov 1, 2026 · Media items: 3 · Eligible for automatic removal from Dec 1, 2026",
     );
     expect(within(group).getByRole("button", { name: "Restore Films" })).toBeInTheDocument();
     expect(
