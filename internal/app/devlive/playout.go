@@ -1,0 +1,114 @@
+//go:build beamfall_dev_live && !beamfall_appstore
+
+package devlive
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strconv"
+	"time"
+
+	"github.com/beamfall/core/internal/scrape"
+)
+
+// Stream advances at programme boundaries even when an encoder finishes early.
+func (s station) stream(ctx context.Context, out io.Writer) error {
+	engine := scrape.New()
+	started := time.Now()
+	for ctx.Err() == nil {
+		now := time.Now()
+		current, start, end := s.airing(now)
+		segment, cancel := context.WithDeadline(ctx, end)
+		err := playProgramme(segment, engine, out, current, now.Sub(start), now.Sub(started))
+		cancel()
+		if err != nil && time.Now().Before(end) {
+			return fmt.Errorf("play %s: %w", current.title, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Until(end)):
+		}
+	}
+	return ctx.Err()
+}
+
+// Handler serves only the fixed station keys over the private socket.
+func Handler() http.Handler {
+	mux := http.NewServeMux()
+	slots := make(chan struct{}, 4)
+	for _, s := range stations {
+		mux.HandleFunc("GET /feed/"+s.key, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			default:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "video/mp2t")
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				return
+			}
+			_ = s.stream(r.Context(), w)
+		})
+	}
+	return mux
+}
+
+// Keep FFmpeg's input local. Core checks the public source and each redirect
+// and serves just the requested byte ranges. Nothing is saved to the library.
+func previewRanges(engine *scrape.Engine, source string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		resp, err := engine.OpenOriginRange(r.Context(), source, r.Header.Get("Range"))
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "video/mp4")
+		if resp.AcceptRanges != "" {
+			w.Header().Set("Accept-Ranges", resp.AcceptRanges)
+		}
+		if resp.ContentRange != "" {
+			w.Header().Set("Content-Range", resp.ContentRange)
+		}
+		if resp.StatusCode == http.StatusOK && resp.TotalSize > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(resp.TotalSize, 10))
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+func playProgramme(ctx context.Context, engine *scrape.Engine, out io.Writer, item programme, seek, offset time.Duration) error {
+	path := "/" + rand.Text() + ".mp4"
+	mux := http.NewServeMux()
+	mux.Handle("GET "+path, previewRanges(engine, item.url))
+	input := httptest.NewServer(mux)
+	defer input.Close()
+	defer input.CloseClientConnections()
+	seconds := func(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), 'f', 3, 64) }
+	// Match codecs, geometry and time base across programme changes. Seek
+	// before decoding and pace output so the guide and playout share a clock.
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-loglevel", "error", // #nosec G204 -- fixed argv, generated loopback URL and clock offsets only.
+		"-protocol_whitelist", "http,tcp", "-rw_timeout", "12000000", "-f", "mov",
+		"-ss", seconds(seek), "-re", "-readrate_initial_burst", "6", "-i", input.URL+path,
+		"-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=854:480:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25",
+		"-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", "50", "-sc_threshold", "0",
+		"-c:a", "aac", "-ar", "48000", "-ac", "2", "-output_ts_offset", seconds(offset), "-muxdelay", "0", "-f", "mpegts", "pipe:1")
+	// The encoder has no need for the server process environment.
+	cmd.Env = []string{"LC_ALL=C"}
+	cmd.Stdout = out
+	cmd.WaitDelay = 2 * time.Second
+	return cmd.Run()
+}

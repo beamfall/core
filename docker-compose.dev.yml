@@ -1,6 +1,12 @@
 services:
   core:
-    build: .
+    build:
+      context: .
+      args:
+        BEAMFALL_DEV_LIVE: "1"
+    depends_on:
+      playout:
+        condition: service_healthy
     command: ["serve"]
     ports:
       - "8090:8090"
@@ -9,9 +15,32 @@ services:
     environment:
       BEAMFALL_ADDR: ":8090"
       BEAMFALL_DATA_DIR: /data
+      BEAMFALL_DEV_LIVE_SEED: "1"
     volumes:
       - ./.beamfall-dev:/data
+      - live-socket:/run/live:ro
     # Only the port differs from the image, so the timing comes from the
     # Dockerfile HEALTHCHECK.
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+
+  playout:
+    build:
+      context: .
+      target: dev-playout
+      args:
+        BEAMFALL_DEV_LIVE: "1"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - live-socket:/run/live
+    healthcheck:
+      test: ["CMD", "curl", "-qsS", "--unix-socket", "/run/live/playout.sock", "http://fixture/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  live-socket:

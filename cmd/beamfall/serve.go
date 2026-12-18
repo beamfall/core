@@ -48,6 +48,11 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	defer release()
+	if !cfg.CoreOnly {
+		if err := beamfall.RefreshDevelopmentLive(ctx); err != nil {
+			slog.Warn("development guide unavailable", "error", err)
+		}
+	}
 	return beamfall.Run(ctx)
 }
 
@@ -74,6 +79,8 @@ func startServer(ctx context.Context, cfg config.Config) (*app.App, func(), erro
 	if cfg.CoreOnly {
 		bundles = nil
 		hooks = app.Hooks{}
+	} else {
+		bundles = app.DevelopmentBundles(bundles, &hooks)
 	}
 	if send := nativeEventSink(ctx, cfg.Addr); send != nil {
 		hooks.HostScanResult = func(success bool) {
