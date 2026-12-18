@@ -464,10 +464,9 @@ test.describe("manage", () => {
     const emptyState = page.getByText("No file libraries yet.");
     await expect(localLibrary.or(emptyState)).toBeVisible();
     // The Create Library affordance is a link to the Console's add-library form.
-    await expect(page.getByRole("link", { name: "Create Library" })).toHaveAttribute(
-      "href",
-      "/web/console/libraries#add-library",
-    );
+    const createLibrary = page.getByRole("link", { name: "Create Library" });
+    await expect(createLibrary).toBeVisible();
+    await expect(createLibrary).toHaveAttribute("href", "/web/console/libraries#add-library");
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -475,10 +474,9 @@ test.describe("manage", () => {
     const errors = collectFatalErrors(page);
     await gotoManage(page, "sources");
     await unlockManageInPlace(page);
-    await expect(page.getByRole("link", { name: "Add source" })).toHaveAttribute(
-      "href",
-      "/web/console/sources#add-source",
-    );
+    const addSource = page.getByRole("link", { name: "Add source" });
+    await expect(addSource).toBeVisible();
+    await expect(addSource).toHaveAttribute("href", "/web/console/sources#add-source");
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -736,10 +734,9 @@ test.describe("manage locale", () => {
       title: "Mot de passe administrateur requis",
       submit: "Déverrouiller",
     });
-    await expect(page.getByRole("link", { name: "Créer une bibliothèque" })).toHaveAttribute(
-      "href",
-      "/web/console/libraries#add-library",
-    );
+    const createLibrary = page.getByRole("link", { name: "Créer une bibliothèque" });
+    await expect(createLibrary).toBeVisible();
+    await expect(createLibrary).toHaveAttribute("href", "/web/console/libraries#add-library");
     expect(errors, errors.join("\n")).toEqual([]);
     coverUiStates(testInfo, "area:manage@locale:fr-FR");
   });
