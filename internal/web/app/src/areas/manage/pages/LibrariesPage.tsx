@@ -199,9 +199,7 @@ export function LibrariesPage({
           types.some((type) => isRemoteType(type) === sourcesOnly) && (
             <Button asChild size="sm">
               <Link
-                to={
-                  sourcesOnly ? "/console/libraries#add-source" : "/console/libraries#add-library"
-                }
+                to={sourcesOnly ? "/console/sources#add-source" : "/console/libraries#add-library"}
               >
                 <Plus aria-hidden />
                 {t(sourcesOnly ? "addLibrarySource" : "createLibrary")}
@@ -608,7 +606,7 @@ function LibraryRow({
         <div className="flex max-w-full flex-wrap items-center gap-x-5 gap-y-2 py-1 max-sm:w-full max-sm:justify-between">
           {controls.live && !isBeamfallAppStoreHost() && (
             <Button asChild size="sm" variant="outline">
-              <Link to={`/console/libraries#folders-${library.id}`}>
+              <Link to={`/console/sources#source-${library.id}`}>
                 <Settings2 aria-hidden />
                 {t("liveSourceHeading")}
               </Link>

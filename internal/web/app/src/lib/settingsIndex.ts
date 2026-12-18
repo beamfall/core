@@ -606,6 +606,7 @@ export const MENU_PAGES: SearchablePage[] = [
       ["activity", "activityLogHeading"],
       ["logs", "serverLogsHeading"],
       ["libraries", "libraries"],
+      ["sources", "librarySources", "consoleSourcesLead"],
       ["plugins", "consoleConfigPlugins"],
       ["plugin-store", "pluginStoreHeading"],
       ["access", "consoleAccessGroup"],
@@ -621,7 +622,7 @@ export const MENU_PAGES: SearchablePage[] = [
       ["updates", "navUpdateNotifications"],
       ["config", "navPlaybackSignIn"],
     ] as const
-  ).map(([path, label]) => ({ area: "console" as const, path, label })),
+  ).map(([path, label, lead]) => ({ area: "console" as const, path, label, lead })),
   ...(
     [
       ["libraries", "libraries", "manageLibrariesLead"],

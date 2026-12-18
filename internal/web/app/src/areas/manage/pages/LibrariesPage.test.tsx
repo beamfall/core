@@ -130,7 +130,7 @@ describe("LibrariesPage folder tree", () => {
     expect(screen.queryByRole("button", { name: /Rescan/ })).toBeNull();
     expect(screen.getByRole("link", { name: "Live source" })).toHaveAttribute(
       "href",
-      "/console/libraries#folders-lineup",
+      "/console/sources#source-lineup",
     );
     expect(fetchFolderTree).not.toHaveBeenCalled();
   });
@@ -177,7 +177,7 @@ describe("LibrariesPage folder tree", () => {
     expect(screen.queryByText("Live TV")).toBeNull();
     expect(screen.getByRole("link", { name: "Add source" })).toHaveAttribute(
       "href",
-      "/console/libraries#add-source",
+      "/console/sources#add-source",
     );
     await user.click(screen.getByRole("button", { name: "Subscriptions" }));
     expect(screen.getByRole("textbox", { name: "Library folders" })).toBeVisible();

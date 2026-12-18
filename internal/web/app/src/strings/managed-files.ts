@@ -55,7 +55,9 @@ export const managedFileStrings = {
     autoScanOn: "Picks up new files automatically",
     autoScanOff: "Rescan after adding files",
     autoScanAll: "New files are picked up automatically. Rescan if something is missing.",
-    librariesLead: "Manage file libraries and connected sources.",
+    librariesLead: "Manage folders, scanning and library options.",
+    consoleSourcesHeading: "Playlists and feeds",
+    consoleSourcesLead: "Set up Live TV playlists, programme guides and feeds.",
   },
   fr: {
     backToBrowse: "Retour au navigateur",
@@ -120,7 +122,10 @@ export const managedFileStrings = {
     autoScanOff: "Réanalysez après avoir ajouté des fichiers",
     autoScanAll:
       "Les nouveaux fichiers sont détectés automatiquement. Réanalysez s’il manque quelque chose.",
-    librariesLead: "Gérez les bibliothèques de fichiers et les sources connectées.",
+    librariesLead: "Gérez les dossiers, les analyses et les options des bibliothèques.",
+    consoleSourcesHeading: "Listes de lecture et flux",
+    consoleSourcesLead:
+      "Configurez les listes de lecture de TV en direct, les guides des programmes et les flux.",
   },
   de: {
     backToBrowse: "Zurück zum Durchsuchen",
@@ -184,7 +189,9 @@ export const managedFileStrings = {
     autoScanOn: "Erkennt neue Dateien automatisch",
     autoScanOff: "Nach dem Hinzufügen von Dateien erneut scannen",
     autoScanAll: "Neue Dateien werden automatisch erkannt. Scanne erneut, falls etwas fehlt.",
-    librariesLead: "Verwalte Dateibibliotheken und verbundene Quellen.",
+    librariesLead: "Verwalte Ordner, Scans und Bibliotheksoptionen.",
+    consoleSourcesHeading: "Playlisten und Feeds",
+    consoleSourcesLead: "Richte Live-TV-Playlisten, Programmführer und Feeds ein.",
   },
   es: {
     backToBrowse: "Volver a Explorar",
@@ -248,7 +255,10 @@ export const managedFileStrings = {
     autoScanOff: "Vuelve a analizar tras añadir archivos",
     autoScanAll:
       "Los archivos nuevos se detectan automáticamente. Vuelve a analizar si falta algo.",
-    librariesLead: "Gestiona bibliotecas de archivos y fuentes conectadas.",
+    librariesLead: "Gestiona las carpetas, los análisis y las opciones de las bibliotecas.",
+    consoleSourcesHeading: "Listas de reproducción y canales",
+    consoleSourcesLead:
+      "Configura listas de TV en directo, guías de programación y canales de suscripción.",
   },
   pt: {
     backToBrowse: "Voltar para Navegar",
@@ -312,6 +322,8 @@ export const managedFileStrings = {
     autoScanOff: "Verifique novamente após adicionar arquivos",
     autoScanAll:
       "Novos arquivos são detectados automaticamente. Verifique novamente se algo estiver faltando.",
-    librariesLead: "Gerencie bibliotecas de arquivos e fontes conectadas.",
+    librariesLead: "Gerencie pastas, verificações e opções de bibliotecas.",
+    consoleSourcesHeading: "Listas de reprodução e feeds",
+    consoleSourcesLead: "Configure listas de TV ao vivo, guias de programação e feeds.",
   },
 } as const;
