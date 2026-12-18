@@ -198,9 +198,19 @@ export function LayoutView({
     !home && !entityID && libraryID
       ? libraryKind(manifest?.libraries?.find((l) => l.id === libraryID)?.pluginID)
       : undefined;
+  // Wait for preceding shelves to settle so a late response cannot replace
+  // the spotlight while somebody is using it.
+  const firstCandidate = kind
+    ? hydratable.find((section) => {
+        const state = stateFor(section);
+        return state !== "empty" && state !== "failed";
+      })
+    : undefined;
   const leadSection =
-    kind && !sections.some((s) => s.kind === "hero" && stateFor(s) === "visible")
-      ? hydratable.find((s) => stateFor(s) === "visible")
+    firstCandidate &&
+    stateFor(firstCandidate) === "visible" &&
+    !hydratable.some((s) => s.kind === "hero" && stateFor(s) === "visible")
+      ? firstCandidate
       : undefined;
   const allHydrated = hydratable.every((section) => {
     const state = stateFor(section);

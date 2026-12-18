@@ -101,7 +101,9 @@ export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID
     // Direct links and viewport changes can put the selected tab beyond the rail.
     // Scroll only this row, preserving the player's and page's positions.
     function reveal() {
-      const current = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+      const current =
+        nav?.querySelector<HTMLElement>("a:focus") ??
+        nav?.querySelector<HTMLElement>('[aria-current="page"]');
       if (!nav || !current) return;
       const bounds = nav.getBoundingClientRect();
       const tab = current.getBoundingClientRect();

@@ -91,7 +91,15 @@ export function PluginSurfaceRenderer({
       node.focus();
     }
   }, []);
+  // A filter change or late plugin response must not revive superseded actions.
+  const revision = useRef(0);
   const runQuery = useCallback(async () => {
+    const request = ++revision.current;
+    setPromptTarget(null);
+    setHeaderPrompt(null);
+    pendingFocus.current = null;
+    returnTo.current = null;
+    headerTrigger.current = null;
     setLoading(true);
     setLoadFailed(false);
     try {
@@ -102,16 +110,22 @@ export function PluginSurfaceRenderer({
         filter: activeFilter || undefined,
         locale,
       });
-      setData(resp);
+      if (request === revision.current) setData(resp);
     } catch {
+      if (request !== revision.current) return;
+      setData(null);
       setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (request === revision.current) setLoading(false);
     }
   }, [surface.pluginID, surface.surfaceID, query, activeFilter, locale]);
 
   useEffect(() => {
+    setStatusMessage(null);
     void runQuery();
+    return () => {
+      revision.current += 1;
+    };
   }, [runQuery]);
 
   async function executeAction(
@@ -120,6 +134,7 @@ export function PluginSurfaceRenderer({
     payload?: Record<string, unknown>,
     note?: string,
   ) {
+    const request = revision.current;
     setBusyKey(key);
     setStatusMessage(null);
     try {
@@ -131,6 +146,7 @@ export function PluginSurfaceRenderer({
         note: note?.trim() || undefined,
         locale,
       });
+      if (request !== revision.current) return;
       if (resp.message) {
         setStatusMessage(resp.message);
       }
@@ -151,7 +167,7 @@ export function PluginSurfaceRenderer({
         await runQuery();
       }
     } catch {
-      setStatusMessage(t("pluginSurfaceActionFailed"));
+      if (request === revision.current) setStatusMessage(t("pluginSurfaceActionFailed"));
     } finally {
       setBusyKey(null);
     }
@@ -203,23 +219,24 @@ export function PluginSurfaceRenderer({
               {t("pluginSurfaceOpenWorkflow")}
             </Link>
           )}
-          {data?.headerActions?.map((action) => (
-            <Button
-              key={action.id}
-              className={headerPrompt?.action.id === action.id ? "hidden" : undefined}
-              type="button"
-              size="sm"
-              variant={action.tone === "primary" ? "default" : "outline"}
-              disabled={action.disabled || busyKey !== null}
-              onClick={(event) => {
-                if (action.promptLabel || action.confirmMessage)
-                  headerTrigger.current = event.currentTarget;
-                onHeaderActionClick(action);
-              }}
-            >
-              {action.label}
-            </Button>
-          ))}
+          {!loading &&
+            data?.headerActions?.map((action) => (
+              <Button
+                key={action.id}
+                className={headerPrompt?.action.id === action.id ? "hidden" : undefined}
+                type="button"
+                size="sm"
+                variant={action.tone === "primary" ? "default" : "outline"}
+                disabled={action.disabled || busyKey !== null}
+                onClick={(event) => {
+                  if (action.promptLabel || action.confirmMessage)
+                    headerTrigger.current = event.currentTarget;
+                  onHeaderActionClick(action);
+                }}
+              >
+                {action.label}
+              </Button>
+            ))}
         </div>
       </div>
 
@@ -280,7 +297,7 @@ export function PluginSurfaceRenderer({
         </div>
       )}
 
-      {data?.headerToggles && data.headerToggles.length > 0 && (
+      {!loading && data?.headerToggles && data.headerToggles.length > 0 && (
         <div className="flex flex-wrap items-center gap-4 border-t border-[var(--border-hairline)] pt-3">
           {data.headerToggles.map((tg) => (
             <div key={tg.id} className="flex items-center gap-2.5">
@@ -347,7 +364,7 @@ export function PluginSurfaceRenderer({
         </p>
       )}
 
-      {!loadFailed && data && data.items.length > 0 && (
+      {!loading && !loadFailed && data && data.items.length > 0 && (
         <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
           {data.items.map((item, index) => {
             const titleId = `${itemPrefix}-title-${index}`;

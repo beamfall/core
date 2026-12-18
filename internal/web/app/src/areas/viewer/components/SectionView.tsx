@@ -106,13 +106,20 @@ export function SectionView({
   const repeated = useMemo(() => repeatedTitles(items), [items]);
   const title = displayString(section.title, displayLocale);
   const [selected, setSelected] = useState("");
-  const picks =
-    spotlight && libraryStyle
-      ? items
-          .filter((item) => !item.locked && (item.kind === "media" || item.kind === "entity"))
-          .slice(0, 8)
-      : [];
+  const picks = useMemo(() => {
+    const choices: SourceItem[] = [];
+    if (spotlight && libraryStyle) {
+      for (const item of items) {
+        if (!item.locked && (item.kind === "media" || item.kind === "entity")) choices.push(item);
+        if (choices.length === 8) break;
+      }
+    }
+    return choices;
+  }, [spotlight, libraryStyle, items]);
   const chosen = picks.findIndex((item) => item.id === selected);
+  useEffect(() => {
+    if (!busy && selected && chosen < 0) setSelected("");
+  }, [busy, selected, chosen]);
   const listening =
     libraryStyle === "music" || libraryStyle === "audiobook" || libraryStyle === "podcasts";
   const resume =
@@ -134,7 +141,7 @@ export function SectionView({
             priority
             stage={{
               focus: navigationID
-                ? { navigation: navigationID, section: section.id, item: pick.id }
+                ? { navigation: navigationID, section: `spotlight:${section.id}`, item: pick.id }
                 : undefined,
               kind: libraryStyle,
               label: title,
