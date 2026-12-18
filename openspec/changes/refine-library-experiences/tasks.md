@@ -1,0 +1,3 @@
+- [ ] Implement the shared controls and library treatments.
+- [ ] Exercise all seven libraries in Storybook and browser checks.
+- [ ] Verify narrow screens, keyboard recovery, type checks and conformance.
