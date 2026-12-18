@@ -605,7 +605,7 @@ function LibraryRow({
                 {library.title}
               </span>
               <span
-                className="truncate text-xs font-normal text-muted-foreground"
+                className="min-w-0 text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]"
                 title={savedRoots.join("\n")}
               >
                 {controls.live
