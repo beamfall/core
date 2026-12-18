@@ -1193,6 +1193,17 @@ func TestStoreRefreshDeadlineAndRetry(t *testing.T) {
 				t.Fatal("expected an official update from the installed version")
 			}
 		}
+		// An empty Store has no stale fallback. Retry with the same saved trust keys.
+		stalled = true
+		entries, _, err := mgr.Catalog(t.Context(), "one", true)
+		if !errors.Is(err, ErrCatalogUnavailable) || len(entries) != 0 || calls != 1 {
+			t.Fatalf("first refresh got %d entries, err=%v, requests=%d", len(entries), err, calls)
+		}
+		saved, err := mgr.Config()
+		if err != nil || len(saved.Registries) != 3 || saved.Registries[0].PublicKeys["registry"] != base64.RawURLEncoding.EncodeToString(pub) {
+			t.Fatalf("registry trust changed on timeout: %v", err)
+		}
+		stalled = false
 		fresh()
 		stalled = true
 		for _, tc := range []struct {
