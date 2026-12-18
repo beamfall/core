@@ -944,6 +944,11 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return ManagedTrash{}, err
 	}
+	// Restore and the sweep refuse trash reached through a symlink, so an entry
+	// created under one could never be recovered or reclaimed (CORE-4770).
+	if err := refuseManagedTrashAncestorSymlinks(trashRoot); err != nil {
+		return ManagedTrash{}, err
+	}
 	if err := os.MkdirAll(trashDir, 0o700); err != nil {
 		return ManagedTrash{}, err
 	}
@@ -1147,6 +1152,10 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	var manifest managedTrashManifest
 	var trashDir string
 	var root string
+	// A root whose trash is unsafe or holds a forged record is skipped, so it
+	// cannot block restoring a real entry from another root; the refusal is
+	// returned only when no root has the entry.
+	var refused error
 	for _, candidateRoot := range roots {
 		candidateDir := filepath.Join(managedTrashRoot(candidateRoot), trashID)
 		candidateManifest, err := readManagedTrashManifest(candidateDir)
@@ -1156,11 +1165,21 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 			root = candidateRoot
 			break
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		var validation ValidationError
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case errors.Is(err, errManagedPathIdentity) || errors.As(err, &validation):
+			if refused == nil {
+				refused = err
+			}
+		default:
 			return ManagedPath{}, err
 		}
 	}
 	if manifest.ID == "" {
+		if refused != nil {
+			return ManagedPath{}, refused
+		}
 		return ManagedPath{}, ValidationError("managed trash entry not found")
 	}
 	if !pathWithinRoot(root, manifest.OriginalPath) || isManagedTrashInternal(root, manifest.OriginalPath) {
@@ -1579,6 +1598,25 @@ func readManagedTrashManifest(dir string) (managedTrashManifest, error) {
 func refuseManagedTrashSymlinks(dir string) error {
 	for _, path := range []string{filepath.Dir(filepath.Dir(dir)), filepath.Dir(dir), dir} {
 		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return errManagedPathIdentity
+		}
+	}
+	return nil
+}
+
+// refuseManagedTrashAncestorSymlinks refuses a trash directory under a Library
+// root that exists as anything but a real directory. A missing one is fine:
+// DeleteManagedPath creates it.
+func refuseManagedTrashAncestorSymlinks(trashRoot string) error {
+	for _, path := range []string{filepath.Dir(trashRoot), trashRoot} {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return err
 		}

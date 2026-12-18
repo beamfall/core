@@ -1157,3 +1157,73 @@ func TestRestoreManagedPathRefusesDotTrashID(t *testing.T) {
 		t.Fatalf("refused restore removed another trash entry: %v", err)
 	}
 }
+
+// CORE-4770: delete must refuse a trash directory reached through a symlink,
+// since restore and the sweep would refuse the entry it created there.
+func TestDeleteManagedPathRefusesSymlinkedTrashDir(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "library")
+	outsideDir := filepath.Join(base, "outside")
+	for _, dir := range []string{root, outsideDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(root, ".beamfall-trash")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	original := filepath.Join(root, "clip.mkv")
+	if err := os.WriteFile(original, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteManagedPath(ctx, "library-local", original, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err == nil {
+		t.Fatal("DeleteManagedPath accepted a symlinked trash directory, want refusal")
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" {
+		t.Fatalf("refused delete disturbed the original: %q, %v", data, err)
+	}
+	if entries, err := os.ReadDir(outsideDir); err != nil || len(entries) != 0 {
+		t.Fatalf("refused delete wrote outside the Library: %v, %v", entries, err)
+	}
+}
+
+// CORE-4770: an unsafe trash directory in one Library root must not block
+// restoring a real entry from another root.
+func TestRestoreManagedPathSkipsUnsafeTrashInOtherRoot(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	first := filepath.Join(base, "first")
+	second := filepath.Join(base, "second")
+	outsideDir := filepath.Join(base, "outside")
+	for _, dir := range []string{first, second, outsideDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(second, "clip.mkv")
+	if err := os.WriteFile(original, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trash, err := st.DeleteManagedPath(ctx, "library-local", original, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC())
+	if err != nil {
+		t.Fatalf("DeleteManagedPath: %v", err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(first, ".beamfall-trash")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err != nil {
+		t.Fatalf("RestoreManagedPath from the second root: %v", err)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" {
+		t.Fatalf("restored file: %q, %v", data, err)
+	}
+}
