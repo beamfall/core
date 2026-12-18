@@ -107,6 +107,26 @@ describe("HeaderSearch", () => {
     expect(screen.getByRole("status")).toHaveTextContent("2 results for “s”");
   });
 
+  it("keeps ArrowRight on a result without a Play cell (CORE-1229)", async () => {
+    vi.mocked(searchResult).mockResolvedValue({
+      mode: "keyword",
+      items: [ITEMS[1], { ...ITEMS[1], id: "e2", title: "Stars" }],
+      restrictedResultsPresent: false,
+    });
+    const user = userEvent.setup();
+    renderSearch();
+    const field = screen.getByRole("combobox", { name: "Search" });
+    await user.type(field, "s");
+    await screen.findByRole("grid");
+    await user.keyboard("{ArrowDown}");
+    const first = screen.getByText("Space").closest("[role=gridcell]");
+    expect(first).toHaveAttribute("id", field.getAttribute("aria-activedescendant"));
+    await user.keyboard("{ArrowRight}");
+    expect(first).toHaveAttribute("id", field.getAttribute("aria-activedescendant"));
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.getByTestId("where")).toHaveTextContent("/entity/e2");
+  });
+
   it("opens the picked row on Enter and plays it from the Play control", async () => {
     const user = userEvent.setup();
     renderSearch();

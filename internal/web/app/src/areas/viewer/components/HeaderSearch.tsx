@@ -1,5 +1,5 @@
 import { Play, Search } from "lucide-react";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
   itemMatchesLens,
@@ -177,7 +177,18 @@ export function HeaderSearch() {
     }
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+  const onKeyDown: Autocomplete.Input.Props["onKeyDown"] = (event) => {
+    // In a one-cell row the grid would move Right to the next result (CORE-1229).
+    const cell = highlighted.current;
+    if (
+      event.key === "ArrowRight" &&
+      panelOpen &&
+      cell &&
+      (cell.shared || !searchRowPlayPath(cell.item))
+    ) {
+      event.preventBaseUIHandler();
+      return;
+    }
     if (
       event.key === "Enter" &&
       live.term &&
@@ -189,7 +200,7 @@ export function HeaderSearch() {
       event.preventDefault();
       setQuery("");
     }
-  }
+  };
 
   let announcement = "";
   if (panelOpen && settled && !live.failed) {
