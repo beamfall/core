@@ -14,6 +14,7 @@ import {
   sameFrame,
   switchAction,
 } from "./renderer";
+import { SwitchCosts } from "./switchCost";
 import { VISUALS } from "./visuals";
 
 describe("visual feedback precision", () => {
@@ -431,6 +432,73 @@ describe("Renderer geometry (CORE-2516)", () => {
     const [current, scratch, spare] = feedback;
     draw(640, 360);
     expect(feedback).toEqual([scratch, current, spare]);
+  });
+
+  // CORE-4757: a switch predicted over the frame budget draws both visuals and the blend in
+  // targets of its own below the render size, and hands the incoming visual's last frame back.
+  it("draws a switch over budget below the render size and hands its last frame back", () => {
+    const { draw, r, blits, blitFrom } = make();
+    draw(640, 360);
+    const size = r.size as { feedback: unknown[]; renderWidth: number; renderHeight: number };
+    const full = [...size.feedback];
+    const priv = Renderer.prototype as unknown as Record<string, (...a: unknown[]) => void>;
+    priv.startReduced.call(r, size, 0.5);
+    const reduced = r.reduced as {
+      targets: { fbo: unknown }[];
+      renderWidth: number;
+      renderHeight: number;
+      active: boolean;
+    };
+    const W = size.renderWidth / 2;
+    const H = size.renderHeight / 2;
+    expect([reduced.renderWidth, reduced.renderHeight, reduced.active]).toEqual([W, H, true]);
+    // The outgoing visual's frame, scaled into the switch's outgoing target.
+    expect(blits.at(-1)).toEqual([0, 0, size.renderWidth, size.renderHeight, 0, 0, W, H]);
+    expect(blitFrom.at(-1)).toBe(reduced.targets[2]?.fbo);
+    const layer = vi.fn();
+    const blend = vi.fn();
+    Object.assign(r, { switchProgress: () => 0.5, outgoing: {}, drawVisual: layer, blend });
+    const [current, scratch, outgoing] = reduced.targets;
+    draw(640, 360);
+    expect(layer.mock.calls[0]?.slice(1, 5)).toEqual([current, scratch, W, H]);
+    expect(layer.mock.calls[1]?.slice(1, 5)).toEqual([outgoing, current, W, H]);
+    expect(blend.mock.lastCall?.slice(0, 4)).toEqual([reduced, current, scratch, outgoing]);
+    expect(size.feedback).toEqual(full);
+    // The end of the switch scales the incoming visual's frame into its feedback.
+    const image = {};
+    Object.assign(r, { transition: { reset: () => {} }, image, outgoing: { image } });
+    priv.endSwitch.call(r);
+    expect(reduced.active).toBe(false);
+    expect(blits.at(-1)).toEqual([0, 0, W, H, 0, 0, size.renderWidth, size.renderHeight]);
+    expect(blitFrom.at(-1)).toBe((size.feedback[0] as { fbo: unknown }).fbo);
+    r.switchProgress = () => null;
+    draw(640, 360);
+    expect(layer.mock.lastCall?.slice(3, 5)).toEqual([size.renderWidth, size.renderHeight]);
+  });
+
+  // CORE-4757: the cost of a visual is learned from fences polled without waiting.
+  it("learns a visual's GPU cost from fences it never waits on", () => {
+    const { draw, r, waits } = make();
+    draw(640, 360);
+    const costs = new SwitchCosts();
+    Object.assign(r, { costs, probeAt: 0, visual: { visual: { id: "a" } } });
+    draw(640, 360);
+    const probe = r.probe as { fences: unknown[]; submitted: number };
+    expect(probe.fences).toHaveLength(2);
+    probe.submitted -= 10;
+    (Renderer.prototype as unknown as { pollProbe: () => void }).pollProbe.call(r);
+    expect(r.probe).toBeNull();
+    const size = r.size as { renderWidth: number; renderHeight: number };
+    const pixels = size.renderWidth * size.renderHeight;
+    const ms = ((costs.visualMsPerMp(`a|${r.level}`) ?? 0) * pixels) / 1e6;
+    expect(ms).toBeGreaterThanOrEqual(10);
+    expect(ms).toBeLessThan(20);
+    // One frame alone cannot separate the passes at the canvas size.
+    expect(costs.fixedMsPerMp).toBeUndefined();
+    expect(waits.every((t) => t === 0)).toBe(true);
+    // The next frame within PROBE_INTERVAL_MS adds no fences of its own.
+    draw(640, 360);
+    expect(r.probe).toBeNull();
   });
 
   // Codex round 24: the host cannot know what the canvas replaced on screen, so the first frame

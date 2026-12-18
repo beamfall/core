@@ -27,6 +27,7 @@ import {
 } from "./limiter";
 import type { Oscillux } from "./oscillux";
 import { shaderSource } from "./oscillux";
+import { SwitchCosts } from "./switchCost";
 import { AMBIENT, type Visual } from "./visuals";
 
 export { BLACK_S, FADE_S, type LimiterWindow, limiterWindow } from "./limiter";
@@ -242,6 +243,36 @@ interface Size extends Geometry {
   limiter: Limiter;
 }
 
+// The targets of a switch rendered below the render size (CORE-4757): [incoming, scratch,
+// outgoing], rotated as Size.feedback is during a switch at the render size. Kept between
+// switches at the same size and scale and freed with the size.
+interface ReducedSwitch {
+  targets: Target[];
+  renderWidth: number;
+  renderHeight: number;
+  active: boolean;
+}
+
+// A frame whose GPU time is being measured: fences before the visual pass and after the passes
+// at the canvas size, with the time each was first seen signalled. A fence between them would
+// tell nothing more: Chrome on ANGLE Metal reports a frame's fences signalled together.
+interface Probe {
+  fences: WebGLSync[];
+  seen: (number | null)[];
+  submitted: number;
+  polls: number;
+  outKey: string | null;
+  inKey: string;
+  pixels: number;
+  canvas: number;
+}
+
+/** How often a probe's fences are polled, and how long before it is abandoned, in ms. */
+const PROBE_POLL_MS = 2;
+const PROBE_LIMIT_MS = 250;
+/** The least time between measured frames: their extra fences split the GPU's work. */
+const PROBE_INTERVAL_MS = 100;
+
 export type FeedbackLabel = "float" | "half-float" | "8-bit";
 export interface FeedbackFormat {
   internal: number;
@@ -310,6 +341,13 @@ export class Renderer {
   private frameGpuMs: number | null | undefined;
   private frameTimer: ReturnType<typeof setTimeout> | undefined;
   private level = TOP_LEVEL;
+  // GPU cost per visual on this device and the frame being measured, which pick the scale of
+  // each switch, and the targets of a switch rendered below the render size (CORE-4757).
+  private readonly costs = new SwitchCosts();
+  private probe: Probe | null = null;
+  private probeTimer: ReturnType<typeof setTimeout> | undefined;
+  private probeAt = 0;
+  private reduced: ReducedSwitch | null = null;
   private readonly switchUbo: WebGLBuffer;
   private readonly switchBlock = new Float32Array(12);
   private readonly presentUbo: WebGLBuffer;
@@ -555,22 +593,28 @@ export class Renderer {
     // from black feedback of its own and shares the image until setImage hands it its own.
     const s = size as Size;
     const targets = s.feedback;
-    if (!targets[2]) {
-      const { internal, type } = this.feedbackFormat;
-      const tex = this.texture(
-        s.renderWidth,
-        s.renderHeight,
-        internal,
-        this.gl.RGBA,
-        type,
-        this.gl.LINEAR,
-      );
-      targets[2] = { tex, fbo: this.framebuffer([tex], false) };
+    // A switch predicted over the frame budget at the render size renders below it (CORE-4757).
+    const scale = this.switchScale(s, this.visual, visual);
+    if (scale < 1) {
+      this.startReduced(s, scale);
+    } else {
+      if (!targets[2]) {
+        const { internal, type } = this.feedbackFormat;
+        const tex = this.texture(
+          s.renderWidth,
+          s.renderHeight,
+          internal,
+          this.gl.RGBA,
+          type,
+          this.gl.LINEAR,
+        );
+        targets[2] = { tex, fbo: this.framebuffer([tex], false) };
+      }
+      const outgoing = targets[0];
+      targets[0] = targets[2];
+      targets[2] = outgoing;
+      this.clearFeedback([targets[0], targets[1]]);
     }
-    const outgoing = targets[0];
-    targets[0] = targets[2];
-    targets[2] = outgoing;
-    this.clearFeedback([targets[0], targets[1]]);
     this.outgoing = this.visual;
     this.visual = { visual, program, locations: new Map(), image: this.image };
     // No switch is in progress here, so a new length takes a scheduler of its own now.
@@ -603,6 +647,23 @@ export class Renderer {
     const out = this.outgoing;
     if (!out) return;
     this.outgoing = null;
+    // A switch below the render size hands the incoming visual's last frame to its feedback at
+    // the render size, so its trails carry on.
+    const r = this.reduced;
+    if (r?.active) {
+      r.active = false;
+      const size = this.size;
+      if (size) {
+        this.copy(
+          r.targets[0],
+          r.renderWidth,
+          r.renderHeight,
+          size.feedback[0],
+          size.renderWidth,
+          size.renderHeight,
+        );
+      }
+    }
     this.transition.reset();
     if (out.image !== this.image) this.gl.deleteTexture(out.image);
   }
@@ -806,22 +867,30 @@ export class Renderer {
       this.setLevel(size, this.governor.level);
     }
     const layer = this.visual;
-    const { renderWidth: rW, renderHeight: rH } = size;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    const probe =
+      !fading && !started && !this.probe && !!this.costs && performance.now() >= this.probeAt;
+    const fences: WebGLSync[] = [];
+    if (probe) fences.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) as WebGLSync);
 
     // 1. The visual at its render size, reading its previous frame; during a switch the
-    // outgoing one too.
-    const targets = size.feedback;
+    // outgoing one too, and with both the blend: at the render size, or at a lower scale for a
+    // switch that would not fit the frame budget there (CORE-4757).
+    const reduced = this.reduced;
+    const blending = p !== null && !!this.outgoing;
+    const into = blending && reduced?.active ? reduced : size;
+    const { renderWidth: rW, renderHeight: rH } = into;
+    const targets = blending && reduced?.active ? reduced.targets : size.feedback;
     const [prev, next, outgoing] = targets;
     this.drawVisual(layer, prev, next, rW, rH, dt, audio, reducedMotion);
     targets[0] = next;
     targets[1] = prev;
     let shown = next;
-    if (p !== null && this.outgoing && outgoing) {
+    if (blending && this.outgoing && outgoing) {
       // Each pass writes to the target the previous pass has finished reading.
       // Keep both fresh histories intact and reuse the blend as next frame's scratch.
       this.drawVisual(this.outgoing, outgoing, prev, rW, rH, dt, audio, reducedMotion);
-      this.blend(size, prev, next, outgoing, p, audio);
+      this.blend(into, prev, next, outgoing, p as number, audio);
       targets[2] = prev;
       targets[1] = outgoing;
       shown = outgoing;
@@ -866,6 +935,17 @@ export class Renderer {
     // 4. The limited frame to the canvas. A frame of the fade shows black, not the visual.
     this.showLimited(size);
     if (!fading) this.undrawn = false;
+    if (probe) {
+      fences.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) as WebGLSync);
+      const blended = blending && this.outgoing;
+      this.startProbe(
+        fences,
+        blended ? this.costKey(this.outgoing as Layer) : null,
+        this.costKey(layer),
+        rW * rH,
+        size.width * size.height,
+      );
+    }
     this.frameSync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     this.frameSubmitted = performance.now();
     this.frameGpuMs = undefined;
@@ -1127,7 +1207,7 @@ export class Renderer {
   // switch1 = (motion, aspect, style, 0), size = (W, H, 0, 0); textures from, to and photo (the
   // incoming image, which Luma Key does not read).
   private blend(
-    size: Size,
+    size: Pick<Size, "renderWidth" | "renderHeight">,
     from: Target,
     to: Target,
     output: Target,
@@ -1190,6 +1270,7 @@ export class Renderer {
     clearTimeout(this.frameTimer);
     if (this.frameSync) gl.deleteSync(this.frameSync);
     this.frameSync = null;
+    this.endProbe();
     for (const p of this.linked.keys()) this.releaseProgram(p);
     // Fields a failed constructor never reached are undefined; GL treats them as null.
     gl.deleteBuffer(this.quad ?? null);
@@ -1373,6 +1454,108 @@ export class Renderer {
     size.renderHeight = render.height;
   }
 
+  // The key of a visual's cost: its id at the current level, whose detail the cost includes.
+  private costKey(layer: Layer): string {
+    return `${layer.visual.id}|${this.level}`;
+  }
+
+  // The scale of a switch from the current visual to `incoming`, from the costs measured so far.
+  private switchScale(size: Size, current: Layer | null, incoming: Visual): number {
+    if (!this.costs || !current) return 1;
+    return this.costs.scale(
+      this.costKey(current),
+      `${incoming.id}|${this.level}`,
+      size.renderWidth * size.renderHeight,
+      size.width * size.height,
+    );
+  }
+
+  // Readies the targets of a switch below the render size: the outgoing visual's last frame
+  // scaled into them and the incoming visual's pair black.
+  private startReduced(size: Size, scale: number): void {
+    const w = Math.max(1, Math.round(size.renderWidth * scale));
+    const h = Math.max(1, Math.round(size.renderHeight * scale));
+    let r = this.reduced;
+    if (!r || r.renderWidth !== w || r.renderHeight !== h) {
+      this.freeReduced();
+      const { internal, type } = this.feedbackFormat;
+      const targets = [0, 1, 2].map(() => {
+        const tex = this.texture(w, h, internal, this.gl.RGBA, type, this.gl.LINEAR);
+        return { tex, fbo: this.framebuffer([tex], false) };
+      });
+      r = { targets, renderWidth: w, renderHeight: h, active: false };
+      this.reduced = r;
+    }
+    this.copy(size.feedback[0], size.renderWidth, size.renderHeight, r.targets[2], w, h);
+    this.clearFeedback([r.targets[0], r.targets[1]]);
+    r.active = true;
+  }
+
+  private freeReduced(): void {
+    const r = this.reduced;
+    if (!r) return;
+    this.reduced = null;
+    for (const t of r.targets) {
+      this.gl.deleteTexture(t.tex);
+      this.gl.deleteFramebuffer(t.fbo);
+    }
+  }
+
+  // Measures a frame's GPU time from its fences, polled without waiting (CORE-4757). The start
+  // fence signals when the GPU reaches the frame, so a frame queued behind another is timed
+  // from there; one seen at the first poll was reached by about its submission.
+  private startProbe(
+    fences: WebGLSync[],
+    outKey: string | null,
+    inKey: string,
+    pixels: number,
+    canvas: number,
+  ): void {
+    this.probeAt = performance.now() + PROBE_INTERVAL_MS;
+    this.probe = {
+      fences,
+      seen: [null, null],
+      submitted: performance.now(),
+      polls: 0,
+      outKey,
+      inKey,
+      pixels,
+      canvas,
+    };
+    this.probeTimer = setTimeout(() => this.pollProbe(), PROBE_POLL_MS);
+  }
+
+  private pollProbe(): void {
+    const probe = this.probe;
+    if (!probe || this.disposed) return;
+    const gl = this.gl;
+    const now = performance.now();
+    probe.polls++;
+    for (let i = 0; i < probe.fences.length; i++) {
+      if (probe.seen[i] !== null) continue;
+      const status = gl.clientWaitSync(probe.fences[i], 0, 0);
+      if (status === gl.WAIT_FAILED) return this.endProbe();
+      if (status === gl.TIMEOUT_EXPIRED) break;
+      probe.seen[i] = i === 0 && probe.polls === 1 ? probe.submitted : now;
+    }
+    const [start, end] = probe.seen;
+    if (start !== null && end !== null) {
+      const { outKey, inKey, pixels, canvas } = probe;
+      if (outKey) this.costs.recordSwitch(outKey, inKey, end - start, pixels, canvas);
+      else this.costs.recordFrame(inKey, end - start, pixels, canvas);
+      return this.endProbe();
+    }
+    if (now - probe.submitted > PROBE_LIMIT_MS) return this.endProbe();
+    this.probeTimer = setTimeout(() => this.pollProbe(), PROBE_POLL_MS);
+  }
+
+  private endProbe(): void {
+    clearTimeout(this.probeTimer);
+    const probe = this.probe;
+    this.probe = null;
+    if (probe) for (const f of probe.fences) this.gl.deleteSync(f);
+  }
+
   // Copies one target into another, scaling with linear filtering when the sizes differ.
   private copy(from: Target, fw: number, fh: number, to: Target, tw: number, th: number): void {
     const gl = this.gl;
@@ -1423,6 +1606,7 @@ export class Renderer {
   // Frees the frame's targets.
   private freeSize(): void {
     this.dropGrantRead();
+    this.freeReduced();
     const s = this.size;
     if (!s) return;
     const gl = this.gl;

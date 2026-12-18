@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { MIN_SWITCH_SCALE, SWITCH_BUDGET_MS, SwitchCosts, switchScale } from "./switchCost";
+
+// CORE-4757: a switch renders below the render size only when its measured cost would not fit.
+describe("switchScale", () => {
+  it("keeps the render size when the switch fits the budget or nothing is known", () => {
+    expect(switchScale(5, 9)).toBe(1);
+    expect(switchScale(5, 0)).toBe(1);
+    expect(switchScale(5, Number.NaN)).toBe(1);
+  });
+
+  it("picks the largest step that fits", () => {
+    // 5 + 0.64 * 14 = 13.96 fits 15; 5 + 0.81 * 14 = 16.3 does not.
+    expect(switchScale(5, 14)).toBe(0.8);
+    expect(5 + 0.8 * 0.8 * 14).toBeLessThanOrEqual(SWITCH_BUDGET_MS);
+  });
+
+  it("never drops below half, even when nothing fits", () => {
+    expect(switchScale(5, 200)).toBe(MIN_SWITCH_SCALE);
+    expect(switchScale(20, 1)).toBe(MIN_SWITCH_SCALE);
+  });
+});
+
+describe("SwitchCosts", () => {
+  const PX = 3840 * 2160;
+  // A device whose passes at the canvas size take 5 ms, timed in whole frames.
+  const FIXED = 5;
+  const frame = (costs: SwitchCosts, key: string, visualMs: number) =>
+    costs.recordFrame(key, FIXED + visualMs, PX, PX);
+  // A switch at `s` per side: both visuals at s^2 of their cost, then the fixed passes.
+  const switched = (costs: SwitchCosts, a: string, b: string, sum: number, s: number) =>
+    costs.recordSwitch(a, b, FIXED + s * s * sum, s * s * PX, PX);
+  const visualMs = (costs: SwitchCosts, key: string) =>
+    ((costs.visualMsPerMp(key) ?? Number.NaN) * PX) / 1e6;
+
+  it("keeps the render size until the outgoing visual is measured", () => {
+    expect(new SwitchCosts().scale("a", "b", PX, PX)).toBe(1);
+  });
+
+  it("counts the fixed passes as the visual's until a switch separates them", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    expect(visualMs(costs, "a")).toBeCloseTo(15);
+    expect(costs.fixedMsPerMp).toBeUndefined();
+    // Unmeasured "b" is assumed as costly as "a": s^2 * 30 <= 15 first holds at 0.7.
+    expect(costs.scale("a", "b", PX, PX)).toBe(0.7);
+  });
+
+  it("separates the fixed passes from a switch between two measured visuals", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    frame(costs, "b", 2);
+    switched(costs, "a", "b", 12, 0.5);
+    expect(((costs.fixedMsPerMp ?? 0) * PX) / 1e6).toBeCloseTo(FIXED);
+    expect(visualMs(costs, "a")).toBeCloseTo(10);
+    expect(visualMs(costs, "b")).toBeCloseTo(2);
+    // 5 + s^2 * 12 <= 15 holds at 0.9.
+    expect(costs.scale("a", "b", PX, PX)).toBe(0.9);
+    // A light pair keeps the render size.
+    frame(costs, "c", 3);
+    expect(costs.scale("b", "c", PX, PX)).toBe(1);
+  });
+
+  it("does not separate the fixed passes from a switch too close to the visuals' own frames", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    frame(costs, "b", 2);
+    switched(costs, "a", "b", 12, 0.9);
+    expect(costs.fixedMsPerMp).toBeUndefined();
+  });
+
+  it("learns an unmeasured incoming visual from a switch's frames", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    frame(costs, "b", 2);
+    switched(costs, "a", "b", 12, 0.5);
+    switched(costs, "a", "y", 24, 0.5);
+    expect(visualMs(costs, "y")).toBeCloseTo(14);
+    // Nothing is learned without the outgoing cost.
+    switched(costs, "x", "z", 24, 0.5);
+    expect(costs.visualMsPerMp("z")).toBeUndefined();
+  });
+
+  it("moves an estimate only a step on an outlier and ignores invalid samples", () => {
+    const costs = new SwitchCosts();
+    costs.recordFrame("a", 10, PX, PX);
+    costs.recordFrame("a", 1000, PX, PX);
+    // The sample is clamped to twice the estimate and weighted a quarter: 10 + 0.25 * 10.
+    expect(visualMs(costs, "a")).toBeCloseTo(12.5);
+    costs.recordFrame("a", -1, PX, PX);
+    costs.recordFrame("a", 5, 0, PX);
+    costs.recordFrame("a", 5, PX, 0);
+    expect(visualMs(costs, "a")).toBeCloseTo(12.5);
+  });
+
+  it("scales the fixed passes with the canvas", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    frame(costs, "b", 2);
+    switched(costs, "a", "b", 12, 0.5);
+    // At a quarter of the canvas and render pixels, everything costs a quarter and fits.
+    expect(costs.scale("a", "b", PX / 4, PX / 4)).toBe(1);
+  });
+});
