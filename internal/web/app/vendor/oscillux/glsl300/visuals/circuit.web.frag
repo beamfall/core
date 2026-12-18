@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -750,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -974,7 +991,7 @@ CiK ciKMake(VisualUniforms u) {
     k.pulse = mix(0.4, 1.2, u.param1);
     k.tm = mod(u.time, 600.0);
     k.bassE = 0.45 * u.bassImpact;
-    k.beat = u.beat;
+    k.beat = osCalmBeat(u);
     vec3 beatCol = mix(k.hot, k.cool, k.par);
     k.tA = mix(k.tA, atLuma(beatCol, max(luma(k.tA), 1e-4)), 0.5 * k.beat);
     k.pA = mix(k.pA, atLuma(beatCol, max(luma(k.pA), 1e-4)), 0.45 * k.beat);
@@ -1092,7 +1109,7 @@ vec3 ciBoard(vec2 xz, vec2 src, vec2 fp, CiK k, float detail, out float copper) 
                 float pad = step(ex, 0.18) * ciLines(zz / 0.14 + 0.5, 0.3, fz) * inside;
                 float lane = floor(zz / 0.14);
                 float flow = exp(-fract(t * 1.5 - tm * k.pulse * 0.1 + hash21(vec2(lane, cell.x + cell.y * 7.0))) * 7.0);
-                col += accent * (line * (0.08 + 1.4 * wsum + 0.9 * flow * (0.3 + ciLv(k, fract(lane * 0.37 + 0.5)))) + pad * 0.15);
+                col += accent * (line * (0.08 + 1.4 * wsum + flow * (0.68 + 0.41 * k.beat * step(0.74, fract(lane * 0.37))) * (0.3 + ciLv(k, fract(lane * 0.37 + 0.5)))) + pad * 0.15);
                 col += wcl * pad * wv.x * 2.0;
                 copper += max(line, pad);
             }
@@ -1309,8 +1326,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // a slow steady glide: no beat-timed surge or brake
     float z = u.time * speed * 0.05;
     float rush = 0.0;
-    float lull = 0.0;
-    float alt = mix(3.4, 6.0, u.param0) + 0.4 * sin(u.time * 0.21);
+    float lull = 1.0 - osBeatGate(u);
+    float alt = mix(3.4, 6.0, u.param0) + 0.32 * sin(u.time * 0.21) * osBeatGate(u);
     vec3 ro = vec3(ciPath(z), alt, z);
     vec3 ta = vec3(ciPath(z + 8.0), -1.4, z + 8.0 + alt * 0.6);
     float curve = ciPath(z + 12.0) - 2.0 * ciPath(z + 6.0) + ciPath(z);

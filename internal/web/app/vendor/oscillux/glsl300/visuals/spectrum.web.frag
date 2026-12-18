@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -752,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -843,10 +860,10 @@ vec3 feedbackTrail(vec3 col, vec2 uv, float decay, float zoom, float rotAmt) {
 // palette tour never swells the light across the frame.
 // param0 = Perspective ; param1 = Column Glass ; param2 = Reflection
 
-// The palette read: the visual's own palette (23) with no beat or spectral
+// The palette read: the visual's own palette (13) with no beat or spectral
 // nudge and no palette tour, so the host's vivid tour never swells the light;
 // a host's manifest palette still replaces it. The fog tint is rebuilt on it.
-vec3 spPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 23, u); }
+vec3 spPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 13, u); }
 vec3 spPalSteadyFog(float t, VisualUniforms u) {
     vec3 c = spPalSteady(t, u);
     return mix(vec3(luma(c) * 0.62), c, 0.42);
@@ -1016,7 +1033,7 @@ float spGain(VisualUniforms u) {
 }
 
 vec3 osBody(vec2 uv, VisualUniforms u) {
-    vec2 p = centered(uv, u.resolution);
+    vec2 p = centered(uv, u.resolution) * mix(1.0, 1.22, smoothstep(1.0, 1.9, u.resolution.y / u.resolution.x));
     p.y = -p.y;
     float detail = osDetail(u);
     float t = mod(u.time, 1200.0) * 0.5;
@@ -1029,7 +1046,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 fl = vec2(u.time * 0.015, 1.0);
     float cx = mod(fl.x, 128.0);   // the row repeats every 128 cells
     float camDist = mix(5.0, 3.0, persp) + 0.6 * sin(t * 0.031 + 0.5);
-    float lead = 1.2 + 4.2 * sin(t * 0.019 + 0.7);
+    float lead = (1.2 + 4.2 * sin(t * 0.019 + 0.7)) * smoothstep(0.32, 1.52, u.resolution.x / u.resolution.y);
     vec3 ro = vec3(cx, 0.75 + 0.45 * sin(t * 0.037 + 1.0), -camDist);
     vec3 ta = vec3(cx + lead, 1.15 + 0.35 * sin(t * 0.029 + 2.0), 0.0);
     float fov = mix(1.75, 1.25, persp);
@@ -1045,7 +1062,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float capLift = bSw * 0.15;
 
     // the beat wave starts at the camera and runs ahead along the row
-    vec2 wave = vec2(cx + 0.5 + 16.0 * bp, 0.28 * bSw + 0.15 * u.bassImpact);
+    vec2 wave = vec2(cx + 0.5 + 16.0 * bp, 0.22 * bSw + 0.12 * u.bassImpact + 0.11 * u.onset);
 
     int ncell = osSteps(6.0, 18.0, detail);
     int ncellM = osSteps(3.0, 9.0, detail);

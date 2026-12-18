@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -752,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -847,7 +864,7 @@ vec3 feedbackTrail(vec3 col, vec2 uv, float decay, float zoom, float rotAmt) {
 // seconds, which swells the light across the frame, so this visual keeps its
 // own colours there (as the calm visuals do); a host's manifest palette still
 // replaces them.
-vec3 ltPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 31, u); }
+vec3 ltPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 13, u); }
 
 const float LA_C = 8.0;
 const float LA_FOCUS = 30.0;
@@ -877,9 +894,9 @@ vec3 laShell(float r, float sp, float ph) {
 // Weights of the three shell hues for shell k: a smooth walk around the
 // colour wheel, one third of a turn per shell.
 vec3 laHue(float k) {
-    vec3 w = 0.5 + 0.5 * cos(k * 2.0943951 - vec3(0.0, 2.0943951, 4.1887902));
-    w *= w;
-    return w * w * 1.7;
+    // k is integral. cos(2 pi k/3) can only be one or minus one half.
+    vec3 primary = step(abs(vec3(mod(k, 3.0)) - vec3(0.0, 1.0, 2.0)), vec3(0.5));
+    return mix(vec3(1.7 / 256.0), vec3(1.7), primary);
 }
 
 float laX(vec2 w) { return (abs(w.x) - abs(w.y)) * 0.70710678; }
@@ -892,7 +909,7 @@ float laX(vec2 w) { return (abs(w.x) - abs(w.y)) * 0.70710678; }
 vec2 laMap(vec3 q, float sh, float shN, float swell, float keep, float grow) {
     vec3 l = q - LA_C * floor(q / LA_C + 0.5);
     float rs = mix(-0.06, 0.085 + swell * sh * 0.08, keep) + grow;
-    float ax = min(min(length(l.yz), length(l.xz)), length(l.xy)) - rs;
+    float ax = sqrt(min(min(dot(l.yz, l.yz), dot(l.xz, l.xz)), dot(l.xy, l.xy))) - rs;
     // X braces in a few floor squares only: a brace is never nearer than its
     // floor, so it is only looked up close to one.
     if (abs(l.y) < ax) {
@@ -961,9 +978,14 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
     // Spectrum by shell radius: inner shells bass, middle mids, outer treble.
     float sens = 0.6 + 0.4 * u.sensitivity;
-    float aB = 0.45 + 0.6 * mix(u.level, bandRange(u, 0, 10), 0.35) * sens + 0.28 * u.bassImpact;
-    float aM = 0.45 + 0.6 * mix(u.level * 0.9, bandRange(u, 10, 32), 0.25) * sens;
-    float aT = 0.45 + 0.65 * mix(u.level * 0.8, bandRange(u, 32, 64), 0.25) * sens;
+    // Sum all 64 bins in place, avoiding the general dynamic lookup per bin.
+    vec4 lo = u.spectrum[0] + u.spectrum[1];
+    vec4 mid = u.spectrum[3] + u.spectrum[4] + u.spectrum[5] + u.spectrum[6] + u.spectrum[7];
+    vec4 hi = u.spectrum[8] + u.spectrum[9] + u.spectrum[10] + u.spectrum[11]
+            + u.spectrum[12] + u.spectrum[13] + u.spectrum[14] + u.spectrum[15];
+    float aB = 0.45 + 0.6 * mix(u.level, (dot(lo, vec4(1.0)) + u.spectrum[2].x + u.spectrum[2].y) / 10.0, 0.35) * sens + 0.28 * u.bassImpact;
+    float aM = 0.45 + 0.6 * mix(u.level * 0.9, (dot(mid, vec4(1.0)) + u.spectrum[2].z + u.spectrum[2].w) / 22.0, 0.25) * sens;
+    float aT = 0.45 + 0.65 * mix(u.level * 0.8, dot(hi, vec4(1.0)) / 32.0, 0.25) * sens;
 
     // Three shell hues: a warm one against two cool ones, each swaying within
     // its family. (The green
@@ -987,7 +1009,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 fq = laQ(vec3(laPath(z + LA_FOCUS), z + LA_FOCUS));
     vec3 qc = laQ(ro);
     float tmax = 60.0;
-    float t = 0.05;
+    // Skip the cleared centre around the camera. Struts begin swelling
+    // at 2.4 units and the membrane fades in from 3 units.
+    float t = 2.0;
     float hit = -1.0;
     float part = 0.0;
     float keepHit = 1.0;
@@ -1001,7 +1025,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float xPrev = rPrev / sp - ph;
     float tPrev = t;
     vec3 qPrev = q0;
-    int steps = osSteps(28.0, 46.0, detail);
+    int steps = osSteps(22.0, 28.0, detail);
     for (int i = 0; i < 46; i++) {
         if (i >= steps) break;
         vec3 q = laQ(ro + rd * t);
@@ -1011,7 +1035,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         // where the ray grazes the sphere, so every shell reads as a bubble.
         float dr = abs(r - rPrev);
         float graze = min((t - tPrev) / max(dr, 1e-3), 7.0);
-        if (floor(s.x) != floor(xPrev)) {
+        if (floor(s.x) != floor(xPrev) && min(r, rPrev) < 27.0 && t > 3.0) {
             float kk = max(floor(s.x), floor(xPrev));
             float R = (kk + ph) * sp;
             // Interpolate to the crossing so the figure is drawn sharply.
@@ -1035,10 +1059,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float shp = exp(-s.z * s.z * bw);
         vec3 sN = laShell(length(LA_C * floor(q / LA_C + 0.5) - fq), sp, ph);
         float shN = exp(-sN.z * sN.z * bw);
-        float keep = smoothstep(2.0, 7.0, length(q - qc));
+        float keep = smoothstep(2.4 + 0.21 * u.bass, 7.6, length(q - qc));
         float grow = t * px;
         vec2 h = laMap(q, shp, shN, swell, keep, grow);
-        float step = max(h.x * 0.9, 0.04);
+        float step = max(h.x, 0.04 + 0.001 * t);
         float ms = min(step, 1.5);
         // Halo around lit struts and the core's light.
         float halo = exp(-h.x * 8.0);
@@ -1119,10 +1143,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     } else {
         hit = tmax;
     }
-    float fog = 1.0 - exp(-hit * 0.05);
+    float fog = 1.0 - exp(-hit * (0.066 - 0.012 * u.level));
     col = mix(col, fogCol, fog);
     col += glow;
-    return max(col, vec3(0.0));
+    return max(col, vec3(0.0)) * 0.78;
 }
 
 // Reds stay off saturated red through the vivid present (common.glsl).
