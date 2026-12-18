@@ -1646,9 +1646,6 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	if len(versions) > 0 || multipart {
 		grant.FileFingerprint = file.ContentFingerprint
 	}
-	if burnSubtitleIndex := selectedBurnSubtitleIndex(streams, profile, selectedSubtitleIndex, ov); burnSubtitleIndex >= 0 {
-		grant.BurnSubtitleIndex = burnSubtitleIndex + 1
-	}
 	// The audio track: the viewer's pick, else the Profile's preferred
 	// language, else the file's default. A file with several audio streams
 	// names it in the grant so a server stream maps exactly that track instead
@@ -1695,6 +1692,21 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		audioOnlyPeak = audioOnlyBandwidth(hlsAudio, audioSource, false)
 	}
 	policyRefusal := ov.policyTranscodeRefusal(media, audioOnlyPeak)
+
+	sourceVideo := VideoSignalFromStreams(streams)
+	hlsMedia := media
+	hlsMedia.VideoWidth = sourceVideo.squareWidth(media.VideoWidth)
+	// A codec cap can fit the original but leave no room for a burn once
+	// audio and mux overhead count. Decide before minting any caption URLs.
+	if ov.styledSubtitleBurnIn && selectedSubtitleIndex != nil {
+		caps := s.ladderCaps(profile, ov, hlsAudio, false)
+		if len(advertisedRungs(hlsMedia, caps, audioOnlyPeak, hlsAudio, false)) == 0 {
+			ov.styledSubtitleBurnIn = false
+		}
+	}
+	if burnSubtitleIndex := selectedBurnSubtitleIndex(streams, profile, selectedSubtitleIndex, ov); burnSubtitleIndex >= 0 {
+		grant.BurnSubtitleIndex = burnSubtitleIndex + 1
+	}
 
 	// Generated Asset advertisement: one assets-target token covers
 	// the trickplay manifest + sheets, the preview clip, and Marker
@@ -1769,9 +1781,6 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		transcodeRefusal = "media-unavailable"
 	}
 
-	sourceVideo := VideoSignalFromStreams(streams)
-	hlsMedia := media
-	hlsMedia.VideoWidth = sourceVideo.squareWidth(media.VideoWidth)
 	sourceHasAudio := hasAudioStream(streams)
 	// A pitch shift or tempo change forces a transcode that encodes it: the
 	// live composed picture when one applies, otherwise an audio-only stream.

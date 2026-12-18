@@ -334,30 +334,46 @@ func TestStyledBurnKeepsSidecarWhenTranscodeIsRefused(t *testing.T) {
 	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
 }
 
-func TestStyledBurnKeepsSidecarBelowPolicyFloor(t *testing.T) {
+func TestStyledBurnKeepsSidecarBelowBitrateFloor(t *testing.T) {
 	withTextSubtitleBurnIn(t, true)
-	assIndex := 2
-	service, st, scope := capabilityTestService(t)
-	setRemoteCaps(t, st, scope, ladderFloorBandwidth()-1, 0)
-	mediaID := importProbedMediaSized(t, st, "fp-ass-low-bitrate", "mp4", "h264", 640, 360, 1_500_000, []store.MediaFileStream{
-		videoStream("h264", "High", 0, ""),
-		audioStream(1, "aac", 2),
-		{Index: assIndex, Type: "subtitle", Codec: "ass", Language: "jpn"},
-	})
-	req := InfoRequest{MediaID: string(mediaID), CapabilityProfile: appleOverlayProfile, RemoteClient: true}
-	plain, err := service.Info(t.Context(), scope, req)
-	if err != nil || plain.Decision != "direct-play" {
-		t.Fatalf("without subtitle: %q (%q), %v", plain.Decision, plain.Reason, err)
+	for _, tc := range []struct {
+		name      string
+		policyCap int
+		codecCap  int
+	}{
+		{"remote policy", ladderFloorBandwidth() - 1, 0},
+		{"codec cap below audio and mux overhead", 0, 150_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assIndex := 2
+			service, st, scope := capabilityTestService(t)
+			setRemoteCaps(t, st, scope, tc.policyCap, 0)
+			profile := appleOverlayProfile
+			if tc.codecCap > 0 {
+				profile.VideoCodecs = []VideoCodecCap{{Codec: "h264", MaxBitrate: tc.codecCap}}
+			}
+			// The original averages 100 kb/s over the fixture's 120 seconds.
+			mediaID := importProbedMediaSized(t, st, "fp-ass-low-bitrate", "mp4", "h264", 640, 360, 1_500_000, []store.MediaFileStream{
+				videoStream("h264", "High", 0, ""),
+				audioStream(1, "aac", 2),
+				{Index: assIndex, Type: "subtitle", Codec: "ass", Language: "jpn"},
+			})
+			req := InfoRequest{MediaID: string(mediaID), CapabilityProfile: profile, RemoteClient: true}
+			plain, err := service.Info(t.Context(), scope, req)
+			if err != nil || plain.Decision != "direct-play" {
+				t.Fatalf("without subtitle: %q (%q), %v", plain.Decision, plain.Reason, err)
+			}
+			req.SelectedSubtitleIndex = &assIndex
+			resp, err := service.Info(t.Context(), scope, req)
+			if err != nil {
+				t.Fatalf("Info: %v", err)
+			}
+			if resp.Decision != "direct-play" {
+				t.Fatalf("Decision = %q (%q); want direct play with the sidecar", resp.Decision, resp.Reason)
+			}
+			assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
+		})
 	}
-	req.SelectedSubtitleIndex = &assIndex
-	resp, err := service.Info(t.Context(), scope, req)
-	if err != nil {
-		t.Fatalf("Info: %v", err)
-	}
-	if resp.Decision != "direct-play" {
-		t.Fatalf("Decision = %q (%q); want direct play with the sidecar", resp.Decision, resp.Reason)
-	}
-	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
 }
 
 // TestStyledBurnKeepsSidecarWhenToneMapIsRefused (CORE-3471): an HDR source on
