@@ -13,6 +13,7 @@ const made = vi.hoisted(() => ({
     canPrepareNeighbour: ReturnType<typeof vi.fn>;
     prepare: ReturnType<typeof vi.fn>;
     draw: ReturnType<typeof vi.fn>;
+    switching: boolean;
     canHoldPicture: ReturnType<typeof vi.fn>;
     settled: ReturnType<typeof vi.fn>;
     withdraw: ReturnType<typeof vi.fn>;
@@ -60,6 +61,7 @@ vi.mock("./renderer", async (importOriginal) => {
           canPrepareNeighbour: vi.fn(() => false),
           prepare: vi.fn(() => Promise.resolve()),
           draw: vi.fn(),
+          switching: false,
           canHoldPicture: vi.fn(() => true),
           settled: vi.fn(() => false),
           withdraw: vi.fn(),
@@ -1043,6 +1045,32 @@ describe("Visualizer resize before paint", () => {
         step(now + 20);
         expect(renderer.draw).toHaveBeenCalledTimes(draws + 1);
       }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("keeps a switch advancing while the pointer moves away from the control", async () => {
+    const { videoRef } = mount();
+    Object.defineProperty(videoRef.current, "paused", { value: false });
+    await waitFor(() => expect(pending.size).toBe(1));
+    const renderer = made.renderers[0];
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      step(100);
+      renderer.switching = true;
+      for (const now of [117, 133, 150, 167]) {
+        clock.mockReturnValue(now);
+        window.dispatchEvent(new Event("pointermove"));
+        step(now);
+      }
+      expect(renderer.draw).toHaveBeenCalledTimes(3);
+      expect(renderer.draw.mock.lastCall?.[5]).toBeNull();
+      expect(renderer.draw.mock.lastCall?.[7]).toBe(34);
+      renderer.switching = false;
+      clock.mockReturnValue(207);
+      step(207);
+      expect(renderer.draw).toHaveBeenCalledTimes(3);
     } finally {
       clock.mockRestore();
     }

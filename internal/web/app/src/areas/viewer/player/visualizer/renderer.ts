@@ -968,6 +968,11 @@ export class Renderer {
     return this.size;
   }
 
+  /** Includes time spent loading a selection before its first blended frame. */
+  get switching(): boolean {
+    return !!this.outgoing || !!this.pending || this.wanted?.id !== this.visual?.visual.id;
+  }
+
   /** Holding the last limited frame for input needs no GPU readback. A resize,
    * fade or withdrawn picture must still pass through the usual draw path. */
   canHoldPicture(

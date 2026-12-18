@@ -617,6 +617,9 @@ export function Visualizer({
           !video.paused &&
           lastDrawn !== null &&
           now < holdUntil.current &&
+          // Moving away from Next or Previous must not freeze the requested
+          // transition. Leave alternate refreshes free for controls at 60 Hz.
+          (!renderer.switching || frameMs < 2 * STEP_MS - STEP_SLACK_MS) &&
           renderer.canHoldPicture(width, height, texel, slotWidth, slotHeight)
         ) {
           yielded = true;

@@ -1523,6 +1523,19 @@ describe("frameSize", () => {
 });
 
 describe("manual visual selection", () => {
+  it("treats loading, blending and queued choices as an active switch", () => {
+    const renderer = Object.create(Renderer.prototype) as Renderer;
+    const [current, next] = VISUALS;
+    Object.assign(renderer, { visual: { visual: current }, wanted: next });
+    expect(renderer.switching).toBe(true);
+    Object.assign(renderer, { visual: { visual: next }, outgoing: { visual: current } });
+    expect(renderer.switching).toBe(true);
+    Object.assign(renderer, { outgoing: null, pending: { visual: current } });
+    expect(renderer.switching).toBe(true);
+    Object.assign(renderer, { pending: null });
+    expect(renderer.switching).toBe(false);
+  });
+
   it("cancels a pending choice when the current visual is selected during a resize", async () => {
     const renderer = Object.create(Renderer.prototype) as Renderer;
     Object.assign(renderer, { visual: { visual: VISUALS[0] }, pending: { visual: VISUALS[1] } });
