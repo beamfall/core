@@ -186,6 +186,7 @@ test("culls photos from the keyboard and compares them", async ({ page }) => {
   const card = (index: number) => grid.locator(`[data-media-id="${ids[index]}"]`);
 
   // P picks, X rejects, U clears; 3 rates the third photo.
+  // feature:keyboard-culling
   await card(0).focus();
   await page.keyboard.press("p");
   await expect(card(0)).toHaveAttribute("data-flag", "pick");
@@ -211,6 +212,7 @@ test("culls photos from the keyboard and compares them", async ({ page }) => {
   await expect(card(2)).toHaveAccessibleName(/3 of 5 stars/);
 
   // Filters narrow the grid at once.
+  // feature:instant-filter
   const filters = page.getByRole("group", { name: "Show" });
   const filter = (name: string) => filters.getByRole("button", { name, exact: true });
   await filter("Picks").click();
@@ -229,6 +231,7 @@ test("culls photos from the keyboard and compares them", async ({ page }) => {
   await expect(cards).toHaveCount(library.total);
 
   // ? opens the grid's shortcut sheet; Escape closes it.
+  // feature:cheat-sheet
   await card(0).focus();
   await page.keyboard.press("?");
   const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
@@ -239,6 +242,7 @@ test("culls photos from the keyboard and compares them", async ({ page }) => {
 
   // Select the first two photos and compare them. The pointer is parked off the panes, since the
   // loupe prefers a hovered pane over the focused one.
+  // feature:synced-compare
   await page.mouse.move(0, 0);
   await card(0).focus();
   await page.keyboard.press("Space");
@@ -253,6 +257,7 @@ test("culls photos from the keyboard and compares them", async ({ page }) => {
   const paneB = page.getByTestId("photo-cull-transform-B");
 
   // Locked: zoom moves both panes together.
+  // feature:lock-zoom-position
   const lock = page.getByRole("button", { name: "Lock zoom and position" });
   await expect(lock).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("+");
@@ -266,6 +271,7 @@ test("culls photos from the keyboard and compares them", async ({ page }) => {
   await expect(paneB).toHaveAttribute("data-scale", "1.5");
 
   // Holding Alt on pane B flashes photo A there; releasing restores B, transform unchanged.
+  // feature:ab-loupe
   await page.keyboard.press("ArrowRight");
   const figureB = page.locator('figure[data-pane="B"]');
   await expect(figureB).toHaveAttribute("data-shown", ids[1]);
