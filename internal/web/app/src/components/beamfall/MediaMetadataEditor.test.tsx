@@ -167,6 +167,12 @@ describe("MediaMetadataEditor", () => {
               applied: true,
               previewURL: "/\\elsewhere.example/api/media/artwork-candidate/token/invalid-preview",
             },
+            {
+              id: "wrong-path",
+              slot: "poster",
+              applied: false,
+              previewURL: "/api/media/other/wrong-path",
+            },
           ]
         : [],
     );
@@ -175,6 +181,7 @@ describe("MediaMetadataEditor", () => {
     await screen.findByText("In use");
     expect(document.querySelector('img[src$="/artwork/poster"]')).not.toBeNull();
     expect(document.querySelector('img[src$="/invalid-preview"]')).toBeNull();
+    expect(document.querySelector('img[src$="/wrong-path"]')).toBeNull();
   });
 
   it("drops a candidate preview that fails to load but keeps its applied state", async () => {
