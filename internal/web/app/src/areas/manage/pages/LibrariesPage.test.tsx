@@ -266,22 +266,54 @@ describe("LibrariesPage folder tree", () => {
   it.each([
     { label: "missing", types: [{ ...fileType, pluginID: "another" }] },
     { label: "mixed", types: [fileType, feedType] },
-  ])("keeps a $label plugin entry reachable without invented controls", async ({ types }) => {
-    vi.mocked(fetchLibraries).mockResolvedValueOnce([saved]);
-    vi.mocked(fetchLibraryTypes).mockResolvedValueOnce(types);
-    const page = (sourcesOnly: boolean) => (
+  ])(
+    "keeps a $label plugin entry reachable without invented controls",
+    async ({ types, label }) => {
+      vi.mocked(fetchLibraries).mockResolvedValueOnce([saved]);
+      vi.mocked(fetchLibraryTypes).mockResolvedValueOnce(types);
+      const page = (sourcesOnly: boolean) => (
+        <I18nProvider>
+          <MemoryRouter>
+            <LibrariesPage renameEnabled sourcesOnly={sourcesOnly} />
+          </MemoryRouter>
+        </I18nProvider>
+      );
+      const view = render(page(false));
+      await userEvent.setup().click(await screen.findByRole("button", { name: "News" }));
+      expect(screen.queryByRole("switch", { name: "Preview clips" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /rescan/i })).toBeNull();
+      if (label === "missing") expect(screen.queryByText("Library folders")).toBeNull();
+      view.rerender(page(true));
+      expect(screen.getByRole("button", { name: "News" })).toBeVisible();
+      expect(screen.queryByText("Library folders")).toBeNull();
+    },
+  );
+
+  it("can replace the last folder of a mixed plugin after removal", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValueOnce([{ ...saved, roots: ["/old"] }]);
+    vi.mocked(fetchLibraryTypes).mockResolvedValueOnce([feedType, fileType]);
+    vi.mocked(setLibraryRoots)
+      .mockResolvedValueOnce({ id: saved.id, roots: [] })
+      .mockResolvedValueOnce({ id: saved.id, roots: ["/new"] });
+    const user = userEvent.setup();
+    const { container } = render(
       <I18nProvider>
         <MemoryRouter>
-          <LibrariesPage renameEnabled sourcesOnly={sourcesOnly} />
+          <LibrariesPage renameEnabled />
         </MemoryRouter>
-      </I18nProvider>
+      </I18nProvider>,
     );
-    const view = render(page(false));
-    await userEvent.setup().click(await screen.findByRole("button", { name: "News" }));
-    expect(screen.queryByRole("switch", { name: "Preview clips" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /rescan|add folder/i })).toBeNull();
-    view.rerender(page(true));
-    expect(screen.getByRole("button", { name: "News" })).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "News" }));
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(setLibraryRoots).toHaveBeenCalledWith(saved.id, []);
+    expect(screen.queryByRole("button", { name: /rescan/i })).toBeNull();
+    const input = container.querySelector<HTMLInputElement>("#roots-saved");
+    if (!input) throw new Error("missing replacement folder input");
+    await user.type(input, "/new");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(setLibraryRoots).toHaveBeenLastCalledWith(saved.id, ["/new"]);
+    expect(await screen.findByRole("button", { name: "Rescan library" })).toBeEnabled();
   });
 
   it("rescans saved downloads and file libraries once each, excluding live sources", async () => {
@@ -562,6 +594,37 @@ describe("LibrariesPage folder tree", () => {
     expect(screen.getByRole("button", { name: "Rescan all libraries" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Rescan library" }));
     await waitFor(() => expect(scanLibrary).toHaveBeenCalledWith("library-1", "/fresh"));
+  });
+
+  it("keeps a folder save confirmed while a retried load is still pending", async () => {
+    vi.mocked(fetchLibraryTypes).mockRejectedValueOnce(new Error("catalog unavailable"));
+    let finishTypes!: (types: Awaited<ReturnType<typeof fetchLibraryTypes>>) => void;
+    vi.mocked(setLibraryRoots).mockResolvedValue({ id: "library-1", roots: ["/media", "/new"] });
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    const retry = await screen.findByRole("button", { name: /try again/i });
+    // The retry's library snapshot is the stale one: it still lists only /media.
+    vi.mocked(fetchLibraryTypes).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishTypes = resolve;
+      }),
+    );
+    await user.click(retry);
+    await user.click(screen.getByRole("button", { name: "Library" }));
+    await user.type(screen.getByRole("textbox", { name: "Library folders" }), "/new");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(setLibraryRoots).toHaveBeenCalledWith("library-1", ["/media", "/new"]),
+    );
+    await act(async () => finishTypes([]));
+    expect(screen.getByText("/new")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Library" })).toBeVisible();
   });
 
   it("deletes a library from its card and reloads the list (CORE-1486)", async () => {

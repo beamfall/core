@@ -25,20 +25,24 @@ export function libraryControls(
   library: LibraryInfo,
   types: readonly LibraryTypeInfo[] | null,
   plugin?: PluginSummary,
+  sources = false,
 ) {
   const live =
     isLiveSourcePlugin(plugin) || !!library.capabilities?.includes(LIVE_SOURCE_CAPABILITY);
   const choices = (types ?? []).filter((type) => type.pluginID === library.pluginID);
   // A host can omit a plugin or the plugin can offer both groups. Without
   // a saved type ID keep ambiguous entries reachable on either page and
-  // only offer folder controls for roots that are already configured.
+  // let a mixed plugin replace its last folder without requiring one.
   const remote = choices.filter(isRemoteType).length;
-  const unknownType =
-    !!library.pluginID && !live && (!choices.length || (remote > 0 && remote < choices.length));
+  const mixed = remote > 0 && remote < choices.length;
+  const unknownType = !!library.pluginID && !live && (!choices.length || mixed);
   const limits = choices.map((type) => type.setup.folders);
-  const folders = unknownType
-    ? !!library.roots?.length
-    : !live && (!limits.length || limits.some(({ min, max }) => min > 0 || max > 0));
+  const folders =
+    !live &&
+    !(mixed && sources && !library.roots?.length) &&
+    (limits.length
+      ? limits.some(({ min, max }) => min > 0 || max > 0)
+      : !library.pluginID || !!library.roots?.length);
   const required = !unknownType && folders && limits.every(({ min }) => min > 0);
   const max =
     limits.length && limits.every((limit) => limit.max > 0)
@@ -67,7 +71,7 @@ export function libraryRows(
 ) {
   const allRows = libraries.map((library) => {
     const plugin = plugins.find((p) => p.id === library.pluginID);
-    return { library, plugin, controls: libraryControls(library, types, plugin) };
+    return { library, plugin, controls: libraryControls(library, types, plugin, sources) };
   });
   // Rescan all includes optional source downloads on both management surfaces.
   return {

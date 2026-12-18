@@ -106,7 +106,12 @@ export function LibrariesPage({
   const [typesFailed, setTypesFailed] = useState(false);
   const [types, setTypes] = useState<LibraryTypeInfo[]>([]);
 
+  // Keep only saves made while the newest list request is in flight.
+  const pendingRoots = useRef<Map<string, string[]> | null>(null);
+
   const load = useCallback(async () => {
+    const confirmed = new Map<string, string[]>();
+    pendingRoots.current = confirmed;
     setLoadFailed(false);
     setError("");
     setLoading(true);
@@ -116,16 +121,26 @@ export function LibrariesPage({
         fetchPlugins(),
         fetchLibraryTypes().catch(() => null),
       ]);
+      if (pendingRoots.current !== confirmed) return;
       // A failed setup catalog must not strand existing libraries or offer
       // untyped creation. Keep any last successful declarations until retry.
       setTypesFailed(declared === null);
       if (declared) setTypes(declared);
-      setLibraries(libs);
+      // The snapshot may predate a save confirmed while this load was pending.
+      setLibraries(
+        libs.map((lib) => {
+          const roots = confirmed.get(lib.id);
+          return roots ? { ...lib, roots } : lib;
+        }),
+      );
       setPlugins(plugs);
     } catch (err) {
-      setLoadFailed(true);
+      if (pendingRoots.current === confirmed) setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (pendingRoots.current === confirmed) {
+        pendingRoots.current = null;
+        setLoading(false);
+      }
     }
   }, [t]);
 
@@ -148,6 +163,7 @@ export function LibrariesPage({
   // The rescan controls read saved roots from this list, so a save has to land
   // here: otherwise a library's first folder stays unscannable until reload.
   const onRootsSaved = useCallback((libraryID: string, roots: string[]) => {
+    pendingRoots.current?.set(libraryID, roots);
     setLibraries((prev) => prev.map((l) => (l.id === libraryID ? { ...l, roots } : l)));
   }, []);
 
