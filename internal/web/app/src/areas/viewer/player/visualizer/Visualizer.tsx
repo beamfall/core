@@ -192,13 +192,22 @@ function idle(compile: () => void) {
   else window.setTimeout(compile, 200);
 }
 
-function queueNeighbours(renderer: Renderer, current: Visual, reduced: boolean) {
+// Prepares the visuals either side of current, one per idle slot. `live` reports whether this
+// batch is still the scheduled one, so callbacks left behind by an invalidated batch do nothing
+// once a newer batch is queued. The renderer skips a neighbour whose program already failed, so a
+// rejection here is ignored.
+function queueNeighbours(
+  renderer: Renderer,
+  current: Visual,
+  reduced: boolean,
+  live: () => boolean,
+) {
   const next = steppedVisual(current.id, 1, reduced);
   const previous = steppedVisual(current.id, -1, reduced);
   const prepare = async (visual: Visual) => {
-    if (!renderer.canPrepareNeighbour(current)) return;
+    if (!live() || !renderer.canPrepareNeighbour(current)) return;
     await renderer.prepare(visual, current).catch(() => {});
-    if (visual === next && previous !== next) idle(() => void prepare(previous));
+    if (live() && visual === next && previous !== next) idle(() => void prepare(previous));
   };
   idle(() => void prepare(next));
 }
@@ -295,7 +304,10 @@ export function Visualizer({
     // Leave the compositor and the main thread free for controls. A passive capture
     // listener also sees drags and keys handled by a portalled menu.
     let yielded = false;
-    let prepared: Visual | null = null;
+    // The scheduled neighbour batch, whose identity keeps its idle callbacks live. It is cleared
+    // on a drawn frame where the visual cannot prepare neighbours (a resize fade, black, a switch
+    // or a rotation) and on a clock restart, so a stable frame queues a fresh batch.
+    let prepared: { visual: Visual } | null = null;
     const prioritizeInput = () => {
       holdUntil.current = performance.now() + 120;
     };
@@ -652,14 +664,12 @@ export function Visualizer({
         unpainted = true;
         fitCanvas(renderer);
         const current = visualRef.current;
-        if (
-          current &&
-          current !== prepared &&
-          !rotateRef.current.rotating &&
-          renderer.canPrepareNeighbour(current)
-        ) {
-          prepared = current;
-          queueNeighbours(renderer, current, !!reduced?.matches);
+        if (!current || rotateRef.current.rotating || !renderer.canPrepareNeighbour(current)) {
+          prepared = null;
+        } else if (current !== prepared?.visual) {
+          const batch = { visual: current };
+          prepared = batch;
+          queueNeighbours(renderer, current, !!reduced?.matches, () => prepared === batch);
         }
         rotate(renderer, dt, shown.values.downbeat > 0.5, !!reduced?.matches);
       } catch (err) {

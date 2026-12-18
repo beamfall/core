@@ -1018,9 +1018,30 @@ describe("Visualizer resize before paint", () => {
     pick("drift");
     step(140);
     await waitFor(() => expect(idle).toHaveLength(1));
+    // A resize fade makes the visual ineligible: the drawn frame drops the queued batch, so its
+    // idle callback skips and nothing new is queued while the slot is unstable.
     renderer.canPrepareNeighbour.mockReturnValue(false);
+    step(160);
+    expect(idle).toHaveLength(1);
     idle.shift()?.();
     expect(renderer.prepare).toHaveBeenCalledTimes(2);
+    expect(idle).toHaveLength(0);
+    // Once stable, the same choice queues a retry that prepares its next neighbour.
+    renderer.canPrepareNeighbour.mockReturnValue(true);
+    step(180);
+    expect(idle).toHaveLength(1);
+    idle.shift()?.();
+    await waitFor(() => expect(idle).toHaveLength(1));
+    expect(renderer.prepare).toHaveBeenCalledTimes(3);
+    const next = renderer.prepare.mock.calls[2]?.[0].id;
+    expect(renderer.prepare.mock.calls[2]?.[1].id).toBe("drift");
+    // A further stable frame does not queue the batch again.
+    step(200);
+    expect(idle).toHaveLength(1);
+    idle.shift()?.();
+    await waitFor(() => expect(renderer.prepare).toHaveBeenCalledTimes(4));
+    expect(renderer.prepare.mock.calls[3]?.[0].id).not.toBe(next);
+    expect(idle).toHaveLength(0);
   });
 
   it("draws immediately after a manual switch even when input just held the frame", async () => {
