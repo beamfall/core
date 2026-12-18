@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,9 +79,14 @@ func TestFeedFailureClasses(t *testing.T) {
 		_, _ = w.Write([]byte(healthyFeed))
 	}))
 	t.Cleanup(tlsServer.Close)
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closedURL := closed.URL + "/feed.xml"
-	closed.Close()
+	// Keep the port reserved until cleanup. Abort before headers so another
+	// listener cannot turn the intended transport failure into an HTTP status.
+	var networkReached atomic.Bool
+	networkServer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		networkReached.Store(true)
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(networkServer.Close)
 	loopback := scrape.New(scrape.WithInsecureLoopback())
 
 	cases := []struct {
@@ -98,7 +104,7 @@ func TestFeedFailureClasses(t *testing.T) {
 		{"ssrf-blocked", statusServer(http.StatusOK, healthyFeed), scrape.New(), false, store.FeedErrorSSRFBlocked},
 		{"tls", tlsServer.URL + "/feed.xml", loopback, false, store.FeedErrorTLS},
 		{"dns", "https://feed.invalid/feed.xml", loopback, false, store.FeedErrorDNS},
-		{"network", closedURL, loopback, false, store.FeedErrorNetwork},
+		{"network", networkServer.URL + "/feed.xml", loopback, false, store.FeedErrorNetwork},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,6 +123,9 @@ func TestFeedFailureClasses(t *testing.T) {
 			poller := healthPoller(st, tc.engine, clock)
 			if _, err := poller.pollSubscription(ctx, sub); err == nil {
 				t.Fatal("poll succeeded, want a failure")
+			}
+			if tc.want == store.FeedErrorNetwork && !networkReached.Load() {
+				t.Fatal("network fault handler was not reached")
 			}
 			health := reloadSubscription(t, st, sub.ID).Health
 			if health.LastErrorClass != tc.want {
