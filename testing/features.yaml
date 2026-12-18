@@ -1321,7 +1321,6 @@ features:
     area: manage
     summary: Collections, sub-collections, smart-collection predicates, and membership edits.
     adr: ["0067"]
-    graphql: [restoreSmartCollection]
     applies: [server, web, ipad, macos, windows]
     status: partial
     tickets:
