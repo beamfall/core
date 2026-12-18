@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -193,19 +195,17 @@ func (fsys rootManagedMoveFS) Link(oldname, newname string) error {
 func (fsys rootManagedMoveFS) Remove(name string) error           { return fsys.root.Remove(name) }
 func (fsys rootManagedMoveFS) Open(name string) (*os.File, error) { return fsys.root.Open(name) }
 
-// CreateTemp mirrors os.CreateTemp: a random name replacing the last "*" (or
-// appended), created exclusively with mode 0600.
+// CreateTemp mirrors os.CreateTemp: a random decimal of at most ten digits
+// replacing the last "*" (or appended), created exclusively with mode 0600. The
+// short token keeps the temporary name within the same component-length budget
+// os.CreateTemp leaves for long Library file names.
 func (fsys rootManagedMoveFS) CreateTemp(dir, pattern string) (*os.File, string, error) {
 	prefix, suffix := pattern, ""
 	if i := strings.LastIndex(pattern, "*"); i >= 0 {
 		prefix, suffix = pattern[:i], pattern[i+1:]
 	}
 	for range 10000 {
-		token, err := newManagedTrashID()
-		if err != nil {
-			return nil, "", err
-		}
-		name := filepath.Join(dir, prefix+token+suffix)
+		name := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+suffix)
 		file, err := fsys.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
 			continue

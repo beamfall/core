@@ -1156,15 +1156,36 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	// cannot block restoring a real entry from another root; the refusal is
 	// returned only when no root has the entry.
 	var refused error
+	// Each candidate root is opened before its trash is validated, and the
+	// handle is kept for the move, so replacing the root folder itself during
+	// restore cannot redirect the move (CORE-4770).
+	var libraryRoot *os.Root
+	defer func() {
+		if libraryRoot != nil {
+			_ = libraryRoot.Close()
+		}
+	}()
 	for _, candidateRoot := range roots {
 		candidateDir := filepath.Join(managedTrashRoot(candidateRoot), trashID)
+		candidateHandle, err := os.OpenRoot(candidateRoot)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return ManagedPath{}, err
+		}
 		candidateManifest, err := readManagedTrashManifest(candidateDir)
+		if err == nil {
+			err = sameManagedRoot(candidateHandle, candidateRoot)
+		}
 		if err == nil {
 			manifest = candidateManifest
 			trashDir = candidateDir
 			root = candidateRoot
+			libraryRoot = candidateHandle
 			break
 		}
+		_ = candidateHandle.Close()
 		var validation ValidationError
 		switch {
 		case errors.Is(err, os.ErrNotExist):
@@ -1198,16 +1219,11 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err != nil {
 		return ManagedPath{}, err
 	}
-	// The move, its rollback and the trash cleanup act through a handle on the
-	// Library root with root-relative names, not on the absolute paths checked
-	// above. A trash entry, trash directory or target parent swapped for a
-	// symlink after validation therefore cannot pull a file in from, or push
-	// one out to, anywhere outside the Library root (CORE-4770).
-	libraryRoot, err := os.OpenRoot(root)
-	if err != nil {
-		return ManagedPath{}, err
-	}
-	defer libraryRoot.Close()
+	// The move, its rollback and the trash cleanup act through the pinned
+	// handle on the Library root with root-relative names, not on the absolute
+	// paths checked above. A trash entry, trash directory or target parent
+	// swapped for a symlink after validation therefore cannot pull a file in
+	// from, or push one out to, anywhere outside the Library root (CORE-4770).
 	trashRel, err := managedRootRelative(root, manifest.TrashPath)
 	if err != nil {
 		return ManagedPath{}, err
@@ -1233,6 +1249,15 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err := executeManagedMoveInRoot(move, libraryRoot, trashRel, originalRel); err != nil {
 		return ManagedPath{}, err
 	}
+	// Validation refused a symlinked entry, but one swapped in afterwards
+	// would be moved as the link itself; put it back rather than publish it.
+	if info, err := libraryRoot.Lstat(originalRel); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		_ = executeManagedMoveInRoot(move, libraryRoot, originalRel, trashRel)
+		if err != nil {
+			return ManagedPath{}, err
+		}
+		return ManagedPath{}, errManagedPathIdentity
+	}
 	foldCase := s.managedPathFoldsCase(manifest.OriginalPath)
 	for _, path := range aliases.spellings(manifest.OriginalPath) {
 		if err := restoreManagedMediaTx(ctx, tx, path, manifest.Kind, foldCase, now); err != nil {
@@ -1246,6 +1271,24 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	}
 	_ = libraryRoot.RemoveAll(trashDirRel)
 	return ManagedPath{Path: manifest.OriginalPath, Kind: manifest.Kind}, nil
+}
+
+// sameManagedRoot refuses a pinned root handle that no longer names the
+// directory at path, so validation by path and the move by handle act on the
+// same Library root.
+func sameManagedRoot(handle *os.Root, path string) error {
+	pinned, err := handle.Stat(".")
+	if err != nil {
+		return err
+	}
+	current, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(pinned, current) {
+		return errManagedPathIdentity
+	}
+	return nil
 }
 
 // managedRestoreBeforeMove, when set by a test, runs after RestoreManagedPath
