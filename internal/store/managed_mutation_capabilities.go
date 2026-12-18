@@ -109,6 +109,18 @@ func missingMountCapability(capabilities MountCapabilities, name string, status 
 }
 
 func executeManagedMove(move managedMove, source, target string) error {
+	return executeManagedMoveVia(hostManagedMoveFS{}, move, source, target)
+}
+
+// executeManagedMoveInRoot runs a prepared move with source and target named
+// relative to root. Every step resolves inside root and refuses a symlink that
+// leads out of it, so a name swapped between validation and the move cannot pull
+// a file in from, or push one out to, anywhere outside root (CORE-4770).
+func executeManagedMoveInRoot(move managedMove, root *os.Root, source, target string) error {
+	return executeManagedMoveVia(rootManagedMoveFS{root: root}, move, source, target)
+}
+
+func executeManagedMoveVia(fsys managedMoveFS, move managedMove, source, target string) error {
 	if move.strategy == managedMoveNoop {
 		return nil
 	}
@@ -117,7 +129,93 @@ func executeManagedMove(move managedMove, source, target string) error {
 		move.strategy != managedMoveVerifiedCopy {
 		return errors.New("managed mutation strategy was not prepared")
 	}
-	return executeManagedMoveWithRename(move, source, target, os.Rename)
+	return executeManagedMoveOn(fsys, move, source, target)
+}
+
+// managedMoveFS is the filesystem a managed move acts through: absolute host
+// paths, or names relative to an os.Root.
+type managedMoveFS interface {
+	MkdirAll(name string, perm os.FileMode) error
+	Lstat(name string) (os.FileInfo, error)
+	Rename(oldname, newname string) error
+	Link(oldname, newname string) error
+	Remove(name string) error
+	Open(name string) (*os.File, error)
+	// CreateTemp creates a new file in dir as os.CreateTemp does and returns it
+	// with its name in this filesystem's terms.
+	CreateTemp(dir, pattern string) (*os.File, string, error)
+}
+
+// hostManagedMoveFS acts on absolute host paths. rename, when set, replaces
+// os.Rename so tests can inject a failure.
+type hostManagedMoveFS struct {
+	rename func(string, string) error
+}
+
+func (hostManagedMoveFS) MkdirAll(name string, perm os.FileMode) error {
+	return os.MkdirAll(name, perm)
+}
+func (hostManagedMoveFS) Lstat(name string) (os.FileInfo, error) { return os.Lstat(name) }
+func (fsys hostManagedMoveFS) Rename(oldname, newname string) error {
+	if fsys.rename != nil {
+		return fsys.rename(oldname, newname)
+	}
+	return os.Rename(oldname, newname)
+}
+func (hostManagedMoveFS) Link(oldname, newname string) error { return os.Link(oldname, newname) }
+func (hostManagedMoveFS) Remove(name string) error           { return os.Remove(name) }
+
+//nolint:gosec // name comes from a prepared managed move whose production callers validate or derive it within managed Library/trash roots.
+func (hostManagedMoveFS) Open(name string) (*os.File, error) { return os.Open(name) }
+func (hostManagedMoveFS) CreateTemp(dir, pattern string) (*os.File, string, error) {
+	file, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return nil, "", err
+	}
+	return file, file.Name(), nil
+}
+
+// rootManagedMoveFS acts on names relative to root and cannot leave it.
+type rootManagedMoveFS struct {
+	root *os.Root
+}
+
+func (fsys rootManagedMoveFS) MkdirAll(name string, perm os.FileMode) error {
+	return fsys.root.MkdirAll(name, perm)
+}
+func (fsys rootManagedMoveFS) Lstat(name string) (os.FileInfo, error) { return fsys.root.Lstat(name) }
+func (fsys rootManagedMoveFS) Rename(oldname, newname string) error {
+	return fsys.root.Rename(oldname, newname)
+}
+func (fsys rootManagedMoveFS) Link(oldname, newname string) error {
+	return fsys.root.Link(oldname, newname)
+}
+func (fsys rootManagedMoveFS) Remove(name string) error           { return fsys.root.Remove(name) }
+func (fsys rootManagedMoveFS) Open(name string) (*os.File, error) { return fsys.root.Open(name) }
+
+// CreateTemp mirrors os.CreateTemp: a random name replacing the last "*" (or
+// appended), created exclusively with mode 0600.
+func (fsys rootManagedMoveFS) CreateTemp(dir, pattern string) (*os.File, string, error) {
+	prefix, suffix := pattern, ""
+	if i := strings.LastIndex(pattern, "*"); i >= 0 {
+		prefix, suffix = pattern[:i], pattern[i+1:]
+	}
+	for range 10000 {
+		token, err := newManagedTrashID()
+		if err != nil {
+			return nil, "", err
+		}
+		name := filepath.Join(dir, prefix+token+suffix)
+		file, err := fsys.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		return file, name, nil
+	}
+	return nil, "", &os.PathError{Op: "createtemp", Path: filepath.Join(dir, pattern), Err: os.ErrExist}
 }
 
 func executeManagedMoveWithRename(
@@ -125,11 +223,15 @@ func executeManagedMoveWithRename(
 	source, target string,
 	rename func(string, string) error,
 ) error {
-	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+	return executeManagedMoveOn(hostManagedMoveFS{rename: rename}, move, source, target)
+}
+
+func executeManagedMoveOn(fsys managedMoveFS, move managedMove, source, target string) error {
+	if err := fsys.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 		return err
 	}
-	if info, err := os.Lstat(target); err == nil {
-		sourceInfo, sourceErr := os.Lstat(source)
+	if info, err := fsys.Lstat(target); err == nil {
+		sourceInfo, sourceErr := fsys.Lstat(source)
 		if !move.caseOnly || sourceErr != nil || !os.SameFile(sourceInfo, info) {
 			return errors.New("managed mutation target already exists: " + target)
 		}
@@ -138,41 +240,40 @@ func executeManagedMoveWithRename(
 	}
 	if move.strategy == managedMoveAtomicRename {
 		if move.caseOnly {
-			return executeCaseOnlyRename(source, target, rename)
+			return executeCaseOnlyRename(fsys, source, target)
 		}
-		return rename(source, target)
+		return fsys.Rename(source, target)
 	}
 	if move.strategy == managedMoveVerifiedCopy {
-		return executeVerifiedCopyMove(source, target, rename)
+		return executeVerifiedCopyMove(fsys, source, target)
 	}
-	if err := os.Link(source, target); err != nil {
+	if err := fsys.Link(source, target); err != nil {
 		return err
 	}
-	if err := os.Remove(source); err != nil {
-		_ = os.Remove(target)
+	if err := fsys.Remove(source); err != nil {
+		_ = fsys.Remove(target)
 		return err
 	}
 	return nil
 }
 
-func executeCaseOnlyRename(source, target string, rename func(string, string) error) error {
+func executeCaseOnlyRename(fsys managedMoveFS, source, target string) error {
 	token, err := newManagedTrashID()
 	if err != nil {
 		return err
 	}
 	temporary := filepath.Join(filepath.Dir(source), ".beamfall-case-rename-"+token)
-	if err := rename(source, temporary); err != nil {
+	if err := fsys.Rename(source, temporary); err != nil {
 		return err
 	}
-	if err := rename(temporary, target); err != nil {
-		return errors.Join(err, rename(temporary, source))
+	if err := fsys.Rename(temporary, target); err != nil {
+		return errors.Join(err, fsys.Rename(temporary, source))
 	}
 	return nil
 }
 
-func executeVerifiedCopyMove(source, target string, rename func(string, string) error) error {
-	//nolint:gosec // source comes from a prepared managed move whose production callers validate or derive it within managed Library/trash roots.
-	sourceFile, err := os.Open(source)
+func executeVerifiedCopyMove(fsys managedMoveFS, source, target string) error {
+	sourceFile, err := fsys.Open(source)
 	if err != nil {
 		return err
 	}
@@ -181,15 +282,14 @@ func executeVerifiedCopyMove(source, target string, rename func(string, string) 
 	if err != nil {
 		return err
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".move-*")
+	temporary, temporaryPath, err := fsys.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".move-*")
 	if err != nil {
 		return err
 	}
-	temporaryPath := temporary.Name()
 	published := false
 	defer func() {
 		if !published {
-			_ = os.Remove(temporaryPath)
+			_ = fsys.Remove(temporaryPath)
 		}
 	}()
 	if _, err := io.Copy(temporary, sourceFile); err != nil {
@@ -214,24 +314,24 @@ func executeVerifiedCopyMove(source, target string, rename func(string, string) 
 	if err := sourceFile.Close(); err != nil {
 		return err
 	}
-	targetSize, targetDigest, err := managedMoveDigestPath(temporaryPath)
+	targetSize, targetDigest, err := managedMoveDigestPath(fsys, temporaryPath)
 	if err != nil {
 		return err
 	}
 	if sourceSize != targetSize || sourceDigest != targetDigest {
 		return errors.New("managed mutation copy verification failed")
 	}
-	if _, err := os.Lstat(target); err == nil {
+	if _, err := fsys.Lstat(target); err == nil {
 		return errors.New("managed mutation target already exists: " + target)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := rename(temporaryPath, target); err != nil {
+	if err := fsys.Rename(temporaryPath, target); err != nil {
 		return err
 	}
 	published = true
-	if err := os.Remove(source); err != nil {
-		return errors.Join(err, os.Remove(target))
+	if err := fsys.Remove(source); err != nil {
+		return errors.Join(err, fsys.Remove(target))
 	}
 	return nil
 }
@@ -250,9 +350,9 @@ func managedMoveDigest(file *os.File) (int64, [sha256.Size]byte, error) {
 	return size, digest, nil
 }
 
-func managedMoveDigestPath(path string) (int64, [sha256.Size]byte, error) {
-	//nolint:gosec // path is the server-created temporaryPath returned by os.CreateTemp in executeVerifiedCopyMove.
-	file, err := os.Open(path)
+func managedMoveDigestPath(fsys managedMoveFS, path string) (int64, [sha256.Size]byte, error) {
+	// path is the temporary file executeVerifiedCopyMove created through fsys.
+	file, err := fsys.Open(path)
 	if err != nil {
 		return 0, [sha256.Size]byte{}, err
 	}

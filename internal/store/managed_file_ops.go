@@ -1198,29 +1198,72 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err != nil {
 		return ManagedPath{}, err
 	}
+	// The move, its rollback and the trash cleanup act through a handle on the
+	// Library root with root-relative names, not on the absolute paths checked
+	// above. A trash entry, trash directory or target parent swapped for a
+	// symlink after validation therefore cannot pull a file in from, or push
+	// one out to, anywhere outside the Library root (CORE-4770).
+	libraryRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	defer libraryRoot.Close()
+	trashRel, err := managedRootRelative(root, manifest.TrashPath)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	originalRel, err := managedRootRelative(root, manifest.OriginalPath)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	trashDirRel, err := managedRootRelative(root, trashDir)
+	if err != nil {
+		return ManagedPath{}, err
+	}
 	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return ManagedPath{}, err
 	}
+	if managedRestoreBeforeMove != nil {
+		managedRestoreBeforeMove()
+	}
 	//nolint:gosec // G301: a restored parent is an ordinary Library folder, so it keeps the traversable mode it had before deletion.
-	if err := os.MkdirAll(filepath.Dir(manifest.OriginalPath), 0o755); err != nil {
+	if err := libraryRoot.MkdirAll(filepath.Dir(originalRel), 0o755); err != nil {
 		return ManagedPath{}, err
 	}
-	if err := executeManagedMove(move, manifest.TrashPath, manifest.OriginalPath); err != nil {
+	if err := executeManagedMoveInRoot(move, libraryRoot, trashRel, originalRel); err != nil {
 		return ManagedPath{}, err
 	}
 	foldCase := s.managedPathFoldsCase(manifest.OriginalPath)
 	for _, path := range aliases.spellings(manifest.OriginalPath) {
 		if err := restoreManagedMediaTx(ctx, tx, path, manifest.Kind, foldCase, now); err != nil {
-			_ = executeManagedMove(move, manifest.OriginalPath, manifest.TrashPath)
+			_ = executeManagedMoveInRoot(move, libraryRoot, originalRel, trashRel)
 			return ManagedPath{}, err
 		}
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
-		_ = executeManagedMove(move, manifest.OriginalPath, manifest.TrashPath)
+		_ = executeManagedMoveInRoot(move, libraryRoot, originalRel, trashRel)
 		return ManagedPath{}, err
 	}
-	_ = os.RemoveAll(trashDir)
+	_ = libraryRoot.RemoveAll(trashDirRel)
 	return ManagedPath{Path: manifest.OriginalPath, Kind: manifest.Kind}, nil
+}
+
+// managedRestoreBeforeMove, when set by a test, runs after RestoreManagedPath
+// has validated its trash entry and before it moves anything, so a test can
+// swap the filesystem in that window.
+var managedRestoreBeforeMove func()
+
+// managedRootRelative names path relative to root for an os.Root handle on
+// root, refusing a path that is root itself or lies outside it.
+func managedRootRelative(root, path string) (string, error) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return "", err
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", ValidationError("managed path escapes the library root")
+	}
+	return rel, nil
 }
 
 // renameManagedPathLocked moves source to target and repoints its catalog
