@@ -409,6 +409,15 @@ func scannedMediaTagMatchesTx(ctx context.Context, tx *sql.Tx, id MediaID, field
 func upsertMediaFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID, fields []MediaField, source MutationSource, standaloneTag bool) (bool, error) {
 	wrote := false
 	for _, field := range fields {
+		if source == MutationSourceScan && field.Type == EntityFieldFlag {
+			pending, err := fieldProvenanceTx(ctx, tx, id, pendingTagPrefix+field.Name)
+			if err != nil {
+				return false, err
+			}
+			if pending == MutationSourceScan {
+				continue
+			}
+		}
 		clear := standaloneTag && field.Text == ""
 		if !clear && source != MutationSourceManual {
 			tombstoned, err := mediaFieldTombstonedTx(ctx, tx, id, field)

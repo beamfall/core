@@ -3967,6 +3967,9 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 		return Media{}, MediaFile{}, false, nil, err
 	}
 	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle {
+		if err := deleteFieldProvenanceTx(ctx, tx, media.ID, pendingTagPrefix+marker); err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
 		if err := recordFieldProvenanceTx(ctx, tx, media.ID, tagMarkerPrefix+marker, MutationSourceScan); err != nil {
 			return Media{}, MediaFile{}, false, nil, err
 		}

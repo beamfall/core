@@ -489,3 +489,52 @@ func TestEncryptedTagRefreshReopensMarkerAfterRename(t *testing.T) {
 		t.Errorf("retained year %d %v", got.Year, err)
 	}
 }
+
+func TestTagRefreshUnlockBetweenImportAndCompletion(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	lib, err := st.CreateLibrary(ctx, "Recordings", false, "audio", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := ImportMediaFile{LibraryID: lib.ID, Path: filepath.Join(t.TempDir(), "a.mp3"), Title: "Old", Year: 2022, Class: MediaClassAudio, Container: "mp3", Codec: "mp3", ContentFingerprint: "same-bytes", TagHydrationMarker: "complete"}
+	media, _, err := st.ImportMediaFile(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(locked bool) {
+		t.Helper()
+		for _, name := range []string{"title", "year"} {
+			if _, err := st.SetMediaFieldLock(ctx, media.ID, name, locked, LibraryFilter{AllLibraries: true, Revealed: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	set(true)
+	input.Title, input.Year = "New", 2025
+	readAfterImport := func() (Media, error) {
+		if _, _, err := st.ImportMediaFile(ctx, input); err != nil {
+			t.Fatal(err)
+		}
+		return st.Media(ctx, media.ID, LibraryFilter{AllLibraries: true, Revealed: true})
+	}
+	held, err := readAfterImport()
+	if err != nil || held.Title != "Old" || held.Year != 2022 {
+		t.Fatalf("locked import: %+v %v", held, err)
+	}
+	set(false)
+	complete := func() bool {
+		t.Helper()
+		if err := st.ReplaceProbedMediaFields(ctx, media.ID, []MediaField{{Name: "complete", Type: EntityFieldFlag, Flag: true}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return parserFieldsByName(t, st, media.ID)["complete"].Flag
+	}
+	if complete() {
+		t.Error("stale hydration suppressed the retry")
+	}
+	retried, err := readAfterImport()
+	if err != nil || retried.Title != input.Title || retried.Year != input.Year || !complete() {
+		t.Fatalf("retry failed: %+v %v", retried, err)
+	}
+}
