@@ -220,7 +220,7 @@ function CountCell({
     return (
       <button
         type="button"
-        className="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onClick}
         aria-label={label ? `${label}: ${count}` : String(count)}
       >

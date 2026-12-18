@@ -318,7 +318,7 @@ export const PlayerCustomizer: Story = {
 
     return (
       <div className="space-y-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button size="sm" variant="outline" onClick={() => setOpen((prev) => !prev)}>
             {open ? "Hide Customizer" : "Open Customizer"}
           </Button>
