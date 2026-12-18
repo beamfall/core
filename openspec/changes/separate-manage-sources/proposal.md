@@ -10,3 +10,7 @@ CORE-4758. Manage prompts an owner to add a folder even when the plugin can only
 ## Impact
 
 Web navigation and presentation only. Retain library identifiers, grants, persisted settings, source credentials and existing Console links.
+
+## Console follow-up
+
+CORE-4758 also separates Console Sources from Libraries. Keep both destinations searchable and preserve bookmarks, setup drafts and the existing host restrictions.
