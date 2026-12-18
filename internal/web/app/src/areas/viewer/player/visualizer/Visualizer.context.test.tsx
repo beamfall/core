@@ -1,5 +1,6 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LiveAnalysis } from "./analysis";
 import { Visualizer } from "./Visualizer";
 import { resetVisualPrefsForTest, setVisualPrefs } from "./visualPrefs";
 
@@ -959,6 +960,7 @@ describe("Visualizer resize before paint", () => {
     await waitFor(() => expect(pending.size).toBe(1));
     const renderer = made.renderers[0];
     const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    const sample = vi.spyOn(LiveAnalysis.prototype, "sample");
     try {
       step(100);
       window.dispatchEvent(new Event("pointermove"));
@@ -967,12 +969,15 @@ describe("Visualizer resize before paint", () => {
       window.dispatchEvent(new Event("keydown"));
       step(250);
       expect(renderer.draw).toHaveBeenCalledTimes(1);
+      expect(sample).toHaveBeenCalledTimes(3);
       clock.mockReturnValue(330);
       step(330);
       expect(renderer.draw).toHaveBeenCalledTimes(2);
       expect(renderer.draw.mock.lastCall?.[5]).toBeNull();
       expect(renderer.draw.mock.lastCall?.[7]).toBe(230);
       clock.mockReturnValue(350);
+      // Programmatic lyric scrolling is independent of the listener.
+      window.dispatchEvent(new Event("scroll"));
       step(350);
       expect(renderer.draw.mock.lastCall?.[5]).toBe(20);
       renderer.canHoldPicture.mockReturnValue(false);
@@ -980,6 +985,7 @@ describe("Visualizer resize before paint", () => {
       step(370);
       expect(renderer.draw).toHaveBeenCalledTimes(4);
     } finally {
+      sample.mockRestore();
       clock.mockRestore();
     }
   });

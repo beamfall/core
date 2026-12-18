@@ -283,7 +283,8 @@ export function Visualizer({
     const prioritizeInput = () => {
       holdUntil = performance.now() + 120;
     };
-    const inputs = ["pointerdown", "pointermove", "pointerup", "keydown", "wheel", "scroll"];
+    // Scroll also fires for automatic lyric tracking. Only direct input should defer a draw.
+    const inputs = ["pointerdown", "pointermove", "pointerup", "keydown", "wheel", "touchmove"];
     // The recent animation-frame intervals, for the paint-lag bounds.
     const lags = lagHistory();
     // After a break in painting (the page hidden, the context restored) the next draw is timed as
@@ -570,17 +571,6 @@ export function Visualizer({
           fitCanvas(renderer);
           return;
         }
-        if (
-          !video.paused &&
-          lastDrawn !== null &&
-          now < holdUntil &&
-          renderer.canHoldPicture(width, height, texel, slotWidth, slotHeight)
-        ) {
-          yielded = true;
-          due = STEP_MS;
-          fitCanvas(renderer);
-          return;
-        }
         due = lastDrawn === null || ticked === null ? 0 : Math.min(due + now - ticked, 2 * STEP_MS);
         if (lastDrawn !== null && due < STEP_MS - STEP_SLACK_MS) return;
         if (lastDrawn !== null) due = Math.max(0, due - STEP_MS);
@@ -604,6 +594,18 @@ export function Visualizer({
           trackRef.current,
         );
         const target = listen(video, heard) ?? silent;
+        // Drain the live audio tap at its usual cadence even during a long drag.
+        // Only the picture is held. The next draw still uses the full wall interval.
+        if (
+          !video.paused &&
+          lastDrawn !== null &&
+          now < holdUntil &&
+          renderer.canHoldPicture(width, height, texel, slotWidth, slotHeight)
+        ) {
+          yielded = true;
+          fitCanvas(renderer);
+          return;
+        }
         let tau = 0;
         if (target === silent) arrived = Number.POSITIVE_INFINITY;
         else if (arrived > now) arrived = now;
