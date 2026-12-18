@@ -1479,6 +1479,38 @@ describe("Renderer geometry (CORE-2516)", () => {
     expect(new Set(refills)).toEqual(new Set([6502, 6503]));
     expect(refills.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(65024);
   });
+
+  // CORE-4757: under reduced motion a switch installs the new visual at once, but the canvas
+  // still shows the old one until a draw. Holding the picture for input meanwhile would freeze
+  // the previous visual for as long as the pointer moves.
+  it("holds no picture after an instant switch until the new visual is drawn", () => {
+    const { r, renderer, draw } = make();
+    draw(640, 360);
+    draw(640, 360);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+    Object.assign(r, { visual: { visual: { id: "aurora" } }, reducedMotion: true, image: null });
+    (r.apply as (v: unknown, p: unknown) => void).call(r, { id: "nebula" }, {});
+    expect((r.visual as { visual: { id: string } }).visual.id).toBe("nebula");
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    // A withdrawn first draw puts the old picture back on screen: still no hold.
+    draw(640, 360);
+    renderer.withdraw();
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    draw(640, 360);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+    // An instant replacement after a drawn frame, then a withdraw of that frame before the new
+    // visual's first draw: the withdraw must not mark the replacement drawn.
+    draw(640, 360);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+    Object.assign(r, { reducedMotion: true, image: null });
+    (r.apply as (v: unknown, p: unknown) => void).call(r, { id: "prism" }, {});
+    expect((r.visual as { visual: { id: string } }).visual.id).toBe("prism");
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    renderer.withdraw();
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    draw(640, 360);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+  });
 });
 
 describe("limiterWindow", () => {

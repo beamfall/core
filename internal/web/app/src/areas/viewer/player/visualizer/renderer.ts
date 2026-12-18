@@ -332,6 +332,7 @@ export class Renderer {
     carry: number;
     spent: boolean;
     started: boolean;
+    undrawn: boolean;
   } | null = null;
   private readonly visualVertex: string;
   private present: WebGLProgram;
@@ -357,6 +358,9 @@ export class Renderer {
   // The visual last asked for: an older request still compiling is dropped.
   private wanted: Visual | null = null;
   private reducedMotion = false;
+  // An instant replacement not yet drawn through the limiter: the canvas still shows the previous
+  // visual, so canHoldPicture must not keep it on screen (CORE-4757).
+  private undrawn = false;
   // The frame on screen: none before the first draw and while black is presented.
   private size: Size | null = null;
   // Seconds left of a geometry change's fade to black, or 0 outside one.
@@ -544,6 +548,7 @@ export class Renderer {
       this.endSwitch();
       if (size && this.visual) this.clearFeedback(size.feedback);
       this.visual = { visual, program, locations: new Map(), image: this.image };
+      this.undrawn = true;
       return;
     }
     // blend: the current visual goes out with its feedback and image; the incoming one starts
@@ -853,12 +858,14 @@ export class Renderer {
         carry: this.flash.refillCarry,
         spent: this.flash.spent,
         started,
+        undrawn: this.undrawn,
       };
     }
     this.limit(size, shownMs, lagMs, recentLagMs);
 
-    // 4. The limited frame to the canvas.
+    // 4. The limited frame to the canvas. A frame of the fade shows black, not the visual.
     this.showLimited(size);
+    if (!fading) this.undrawn = false;
     this.frameSync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     this.frameSubmitted = performance.now();
     this.frameGpuMs = undefined;
@@ -889,6 +896,10 @@ export class Renderer {
     this.flash.clockMs = u.clockMs;
     this.flash.refillCarry = u.carry;
     this.flash.spent = u.spent;
+    // If the withdrawn frame was a replacement's first draw, that visual is undrawn again. An
+    // instant replacement installed after the draw is undrawn too and must stay so: restoring
+    // the draw's false would let the old picture be held as the new one's (CORE-4757).
+    this.undrawn ||= u.undrawn;
     this.grantSettled = false;
     this.dropGrantRead();
     if (u.started) {
@@ -984,6 +995,7 @@ export class Renderer {
   ): boolean {
     return (
       !!this.size &&
+      !this.undrawn &&
       this.fadeLeft === 0 &&
       !this.flash.spent &&
       sameGeometry(this.size, setGeometry(this.want, width, height, texel, slotWidth, slotHeight))
