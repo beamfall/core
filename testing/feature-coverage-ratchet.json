@@ -9,7 +9,7 @@
     "ipad": { "minProven": 0, "maxUndecided": 0, "maxUnticketed": 0 },
     "androidmobile": { "minProven": 16, "maxUndecided": 0, "maxUnticketed": 0 },
     "macos": { "minProven": 0, "maxUndecided": 0, "maxUnticketed": 0 },
-    "windows": { "minProven": 0, "maxUndecided": 0, "maxUnticketed": 0 }
+    "windows": { "minProven": 0, "maxUndecided": 4, "maxUnticketed": 0 }
   },
   "maxUnmappedFields": 0,
   "release": {

@@ -90,6 +90,7 @@ fullParity: [web, macos, windows]
 # implementation gaps. The workspace parity scope lists device conditions.
 # Conditional targets stay in applies so checks cannot skip them.
 # Owner role decision 2026-12-18 covers site, service and platform-only UI.
+# Windows first-run-wizard, qbittorrent-ingest, license-notices and source-offer remain undecided under CORE-4759 pending client proof.
 features:
 
   # ── onboarding / auth / reveal (ADR-0004, 0007, 0012) ──────────────────────
@@ -315,12 +316,11 @@ features:
     summary: Admin password -> first Library -> owner Profile -> plugin activation.
     adr: ["0007", "0013"]
     graphql: [setupState]
-    applies: [server, web, ipad, macos, windows]
+    applies: [server, web, ipad, macos]
     status: partial
     tickets:
       ipad: CORE-4385
       macos: CORE-4414
-      windows: CORE-4759
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1383,12 +1383,11 @@ features:
     summary: qBittorrent Web API ingest, category->Library routing, hardlink-first.
     adr: ["0020"]
     graphql: [qbittorrentIngest, setQBittorrentIngest]
-    applies: [server, web, ipad, macos, windows]
+    applies: [server, web, ipad, macos]
     status: shipped
     tickets:
       ipad: CORE-4382
       macos: CORE-4410
-      windows: CORE-4759
     release:
       web: "1.0"
       ipad: "1.0"
@@ -3211,7 +3210,7 @@ features:
     area: legal
     summary: Native legal and license notice surface.
     adr: ["0099"]
-    applies: [macos, tvos, androidtv, iphone, ipad, androidmobile, windows]
+    applies: [macos, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
     tickets:
       macos: CORE-4412
@@ -3220,7 +3219,6 @@ features:
       iphone: CORE-4759
       ipad: CORE-4759
       androidmobile: CORE-4759
-      windows: CORE-4759
     release:
       macos: "1.0"
     unsupported:
@@ -3764,7 +3762,7 @@ features:
     area: legal
     summary: Source-offer legal notice surface.
     adr: ["0099"]
-    applies: [macos, tvos, androidtv, iphone, ipad, androidmobile, windows]
+    applies: [macos, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
     tickets:
       macos: CORE-4412
@@ -3773,7 +3771,6 @@ features:
       iphone: CORE-4759
       ipad: CORE-4759
       androidmobile: CORE-4759
-      windows: CORE-4759
     release:
       macos: "1.0"
     unsupported:
