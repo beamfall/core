@@ -11,6 +11,7 @@ const made = vi.hoisted(() => ({
     use: ReturnType<typeof vi.fn>;
     prepare: ReturnType<typeof vi.fn>;
     draw: ReturnType<typeof vi.fn>;
+    canHoldPicture: ReturnType<typeof vi.fn>;
     settled: ReturnType<typeof vi.fn>;
     withdraw: ReturnType<typeof vi.fn>;
     drop: ReturnType<typeof vi.fn>;
@@ -56,6 +57,7 @@ vi.mock("./renderer", async (importOriginal) => {
           use: vi.fn(() => Promise.resolve()),
           prepare: vi.fn(() => Promise.resolve()),
           draw: vi.fn(),
+          canHoldPicture: vi.fn(() => true),
           settled: vi.fn(() => false),
           withdraw: vi.fn(),
           drop: vi.fn(),
@@ -948,6 +950,37 @@ describe("Visualizer resize before paint", () => {
       expect(renderer.draw.mock.lastCall?.slice(8, 10)).toEqual([1, 120]);
     } finally {
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: ratio });
+    }
+  });
+
+  it("yields to controls and keeps elapsed limiter time separate from GPU cost", async () => {
+    const { videoRef } = mount();
+    Object.defineProperty(videoRef.current, "paused", { value: false });
+    await waitFor(() => expect(pending.size).toBe(1));
+    const renderer = made.renderers[0];
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      step(100);
+      window.dispatchEvent(new Event("pointermove"));
+      step(120);
+      clock.mockReturnValue(200);
+      window.dispatchEvent(new Event("keydown"));
+      step(250);
+      expect(renderer.draw).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(330);
+      step(330);
+      expect(renderer.draw).toHaveBeenCalledTimes(2);
+      expect(renderer.draw.mock.lastCall?.[5]).toBeNull();
+      expect(renderer.draw.mock.lastCall?.[7]).toBe(230);
+      clock.mockReturnValue(350);
+      step(350);
+      expect(renderer.draw.mock.lastCall?.[5]).toBe(20);
+      renderer.canHoldPicture.mockReturnValue(false);
+      window.dispatchEvent(new Event("wheel"));
+      step(370);
+      expect(renderer.draw).toHaveBeenCalledTimes(4);
+    } finally {
+      clock.mockRestore();
     }
   });
 

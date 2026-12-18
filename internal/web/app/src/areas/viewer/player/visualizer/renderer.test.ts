@@ -453,6 +453,7 @@ describe("Renderer geometry (CORE-2516)", () => {
     draw(640, 360, BLACK_S);
     expect(r.size).toBe(null);
     expect(clears).toEqual([null]);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
     expect(renderer.settled(640, 360, 1)).toBe(false);
 
     black((ms) => draw(640, 360, ms / 1000), BLACK_FRAMES - 1);
@@ -471,6 +472,8 @@ describe("Renderer geometry (CORE-2516)", () => {
     expect(blits).toEqual([[0, 0, 640, 360, 0, 0, 640, 360]]);
     expect(blocks.at(-1)?.[3]).toBe(0);
     expect(renderer.settled(640, 360, 1)).toBe(true);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(true);
+    expect(renderer.canHoldPicture(640, 360, 1, 639, 360)).toBe(false);
     expect(BLACK_S).toBeGreaterThan(1 / 15);
     // An owed red change expires after more than a second of black, 1.25 s with the margin
     // (Oscillux shaders/limiter/README.md): the seed is sound only after that much.
@@ -636,6 +639,8 @@ describe("Renderer geometry (CORE-2516)", () => {
     const zw = blocks.at(-1)?.slice(6, 8) ?? [];
     expect(zw).toHaveLength(2);
     expect(Math.min(...zw)).toBeGreaterThan(0);
+    expect(renderer.canHoldPicture(640, 360, 1, 640, 360)).toBe(false);
+    expect(renderer.canHoldPicture(800, 450, 1, 800, 450)).toBe(false);
     expect(renderer.settled(800, 450, 1)).toBe(false);
     expect(renderer.settled(640, 360, 1)).toBe(false);
   });

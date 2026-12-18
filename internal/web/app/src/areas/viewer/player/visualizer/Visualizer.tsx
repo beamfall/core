@@ -276,12 +276,22 @@ export function Visualizer({
     // The step clock: the last tick's timestamp and the time owed to the next step.
     let lastTick: number | null = null;
     let due = 0;
+    // Leave the compositor and the main thread free for controls. A passive capture
+    // listener also sees drags and keys handled by a portalled menu.
+    let holdUntil = 0;
+    let yielded = false;
+    const prioritizeInput = () => {
+      holdUntil = performance.now() + 120;
+    };
+    const inputs = ["pointerdown", "pointermove", "pointerup", "keydown", "wheel", "scroll"];
     // The recent animation-frame intervals, for the paint-lag bounds.
     const lags = lagHistory();
     // After a break in painting (the page hidden, the context restored) the next draw is timed as
     // a first one: no interval spans the break, and the limiter is credited none of it, with no
     // stamp cleared (Codex rounds 4 and 5 of CORE-2744).
     const restartClocks = () => {
+      yielded = false;
+      holdUntil = 0;
       lastTick = null;
       lastDrawn = null;
       lastWall = null;
@@ -560,6 +570,17 @@ export function Visualizer({
           fitCanvas(renderer);
           return;
         }
+        if (
+          !video.paused &&
+          lastDrawn !== null &&
+          now < holdUntil &&
+          renderer.canHoldPicture(width, height, texel, slotWidth, slotHeight)
+        ) {
+          yielded = true;
+          due = STEP_MS;
+          fitCanvas(renderer);
+          return;
+        }
         due = lastDrawn === null || ticked === null ? 0 : Math.min(due + now - ticked, 2 * STEP_MS);
         if (lastDrawn !== null && due < STEP_MS - STEP_SLACK_MS) return;
         if (lastDrawn !== null) due = Math.max(0, due - STEP_MS);
@@ -595,7 +616,7 @@ export function Visualizer({
           dt,
           shown,
           !!reduced?.matches,
-          frameMs,
+          yielded ? null : frameMs,
           texel,
           shownMs,
           slotWidth,
@@ -603,6 +624,7 @@ export function Visualizer({
           lagMs,
           recentLagMs,
         );
+        yielded = false;
         lastDrawn = now;
         lastWall = wall;
         unpainted = true;
@@ -691,8 +713,12 @@ export function Visualizer({
     canvas.addEventListener("webglcontextlost", lost);
     canvas.addEventListener("webglcontextrestored", restored);
     document.addEventListener("visibilitychange", visibility);
+    for (const input of inputs) {
+      window.addEventListener(input, prioritizeInput, { capture: true, passive: true });
+    }
     void start();
     return () => {
+      for (const input of inputs) window.removeEventListener(input, prioritizeInput, true);
       alive = false;
       cancelAnimationFrame(frame);
       observer.disconnect();

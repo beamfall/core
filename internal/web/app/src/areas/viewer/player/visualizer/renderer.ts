@@ -675,9 +675,10 @@ export class Renderer {
     dt: number,
     audio: AudioFrame,
     reducedMotion: boolean,
-    frameMs = dt * 1000,
+    // Null excludes a deliberate input hold from the governor only.
+    frameMs: number | null = dt * 1000,
     texel = 1,
-    shownMs = frameMs,
+    shownMs = frameMs ?? 0,
     slotWidth = width * texel,
     slotHeight = height * texel,
     lagMs = 0,
@@ -760,7 +761,7 @@ export class Renderer {
     // A steady browser cap at 30 Hz is not overload: the cadence gate scales it to the target
     // (CORE-2483). Nor is a slow interval after a frame the GPU had finished: the browser
     // throttled the page (CORE-2720).
-    if (p === null) {
+    if (p === null && frameMs !== null) {
       const sample = this.cadence.sample(frameMs, gpuMs);
       if (sample !== null) this.governor.record(sample);
       this.setLevel(size, this.governor.level);
@@ -924,6 +925,23 @@ export class Renderer {
    * so reading it allocates nothing. */
   get shown(): Readonly<Geometry> | null {
     return this.size;
+  }
+
+  /** Holding the last limited frame for input needs no GPU readback. A resize,
+   * fade or withdrawn picture must still pass through the usual draw path. */
+  canHoldPicture(
+    width: number,
+    height: number,
+    texel: number,
+    slotWidth: number,
+    slotHeight: number,
+  ): boolean {
+    return (
+      !!this.size &&
+      this.fadeLeft === 0 &&
+      !this.flash.spent &&
+      sameGeometry(this.size, setGeometry(this.want, width, height, texel, slotWidth, slotHeight))
+    );
   }
 
   /** Whether the picture can be held for this request while playback is paused. */
