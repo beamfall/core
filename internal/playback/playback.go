@@ -1426,7 +1426,9 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		if err != nil {
 			return decision{}, err
 		}
-		ov.styledSubtitleBurnIn = !encrypted
+		// A remote cap below the video ladder can still admit the source.
+		// Keep the sidecar when no burn fits. Audio-only media is excluded above.
+		ov.styledSubtitleBurnIn = !encrypted && ov.policyTranscodeRefusal(media, 0) == ""
 	}
 	timeline := Timeline{DurationSeconds: media.DurationSeconds}
 	timeline.ResumableAudio = media.Class == store.MediaClassAudio && s.resumableAudio != nil &&

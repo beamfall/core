@@ -328,7 +328,33 @@ func TestStyledBurnKeepsSidecarWhenTranscodeIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Info: %v", err)
 	}
-	if resp.Decision == "unavailable" || resp.Decision == "transcode" {
+	if resp.Decision != "direct-play" {
+		t.Fatalf("Decision = %q (%q); want direct play with the sidecar", resp.Decision, resp.Reason)
+	}
+	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
+}
+
+func TestStyledBurnKeepsSidecarBelowPolicyFloor(t *testing.T) {
+	withTextSubtitleBurnIn(t, true)
+	assIndex := 2
+	service, st, scope := capabilityTestService(t)
+	setRemoteCaps(t, st, scope, ladderFloorBandwidth()-1, 0)
+	mediaID := importProbedMediaSized(t, st, "fp-ass-low-bitrate", "mp4", "h264", 640, 360, 1_500_000, []store.MediaFileStream{
+		videoStream("h264", "High", 0, ""),
+		audioStream(1, "aac", 2),
+		{Index: assIndex, Type: "subtitle", Codec: "ass", Language: "jpn"},
+	})
+	req := InfoRequest{MediaID: string(mediaID), CapabilityProfile: appleOverlayProfile, RemoteClient: true}
+	plain, err := service.Info(t.Context(), scope, req)
+	if err != nil || plain.Decision != "direct-play" {
+		t.Fatalf("without subtitle: %q (%q), %v", plain.Decision, plain.Reason, err)
+	}
+	req.SelectedSubtitleIndex = &assIndex
+	resp, err := service.Info(t.Context(), scope, req)
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if resp.Decision != "direct-play" {
 		t.Fatalf("Decision = %q (%q); want direct play with the sidecar", resp.Decision, resp.Reason)
 	}
 	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
