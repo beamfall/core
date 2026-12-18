@@ -1,6 +1,6 @@
 ## ADDED Requirements
 
-### Library entry points
+### Requirement: Library entry points
 The viewer SHALL keep the active tab visible on direct navigation and offer a library-appropriate entry point using only items authorized for the current view. The viewer SHALL retain the existing playback routes, declared sections, and empty and restricted states.
 
 #### Scenario: A listener opens a collection
