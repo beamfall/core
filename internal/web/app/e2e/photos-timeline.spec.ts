@@ -141,3 +141,150 @@ test("walks months and years from the keyboard", async ({ page }) => {
 
   expect(fatal).toEqual([]);
 });
+
+// PHOTO CULLING (CORE-4759): the gallery's Cull mode over the same real Library. Flags stay in
+// this browser across a reload; keyboard ratings are written to the server; filters, the `?`
+// sheet, locked compare zoom and the hold-Alt A/B loupe all run against the real photos.
+
+/** The Profile's server-side rating (0-10) for one photo, read as this browser's session. */
+async function serverRating(page: Page, mediaID: string): Promise<number> {
+  const response = await page.request.post("/api/graphql", {
+    headers: { "X-Beamfall-Csrf": "1" },
+    data: {
+      query: "query R($mediaID: ID) { itemState(mediaID: $mediaID) { rating } }",
+      variables: { mediaID },
+    },
+  });
+  expect(response.ok()).toBe(true);
+  const body = (await response.json()) as { data?: { itemState?: { rating?: number | null } } };
+  return body.data?.itemState?.rating ?? 0;
+}
+
+async function openCulling(page: Page): Promise<void> {
+  await openTimeline(page);
+  const toggle = page.getByRole("button", { name: "Cull", exact: true });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("photo-cull-count")).toHaveText(
+    `${library.total} of ${library.total} photos`,
+  );
+}
+
+test("culls photos from the keyboard and compares them", async ({ page }) => {
+  test.setTimeout(90_000);
+  const fatal = collectFatalErrors(page);
+  await openCulling(page);
+
+  const grid = page.getByRole("list", { name: "Photos to cull" });
+  const cards = grid.locator("[data-media-id]");
+  const count = page.getByTestId("photo-cull-count");
+  const ids = await cards.evaluateAll((els) =>
+    els.slice(0, 4).map((el) => (el as HTMLElement).dataset.mediaId ?? ""),
+  );
+  expect(ids.every(Boolean)).toBe(true);
+  const card = (index: number) => grid.locator(`[data-media-id="${ids[index]}"]`);
+
+  // P picks, X rejects, U clears; 3 rates the third photo.
+  await card(0).focus();
+  await page.keyboard.press("p");
+  await expect(card(0)).toHaveAttribute("data-flag", "pick");
+  await page.keyboard.press("ArrowRight");
+  await expect(card(1)).toBeFocused();
+  await page.keyboard.press("x");
+  await expect(card(1)).toHaveAttribute("data-flag", "reject");
+  await page.keyboard.press("u");
+  await expect(card(1)).toHaveAttribute("data-flag", "");
+  await page.keyboard.press("x");
+  await expect(card(1)).toHaveAttribute("data-flag", "reject");
+  await page.keyboard.press("ArrowRight");
+  await expect(card(2)).toBeFocused();
+  await page.keyboard.press("3");
+  await expect(card(2)).toHaveAccessibleName(/3 of 5 stars/);
+  await expect.poll(() => serverRating(page, ids[2])).toBe(6);
+
+  // The flags outlive a reload; the rating comes back from the server.
+  await page.reload();
+  await page.getByRole("button", { name: "Cull", exact: true }).click();
+  await expect(card(0)).toHaveAttribute("data-flag", "pick");
+  await expect(card(1)).toHaveAttribute("data-flag", "reject");
+  await expect(card(2)).toHaveAccessibleName(/3 of 5 stars/);
+
+  // Filters narrow the grid at once.
+  const filters = page.getByRole("group", { name: "Show" });
+  const filter = (name: string) => filters.getByRole("button", { name, exact: true });
+  await filter("Picks").click();
+  await expect(count).toHaveText(`1 of ${library.total} photos`);
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toHaveAttribute("data-media-id", ids[0]);
+  await filter("Rejects").click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toHaveAttribute("data-media-id", ids[1]);
+  await filter("Rated").click();
+  await expect(count).toHaveText(`1 of ${library.total} photos`);
+  await expect(cards.first()).toHaveAttribute("data-media-id", ids[2]);
+  await filter("Unrated").click();
+  await expect(count).toHaveText(`${library.total - 1} of ${library.total} photos`);
+  await filter("All").click();
+  await expect(cards).toHaveCount(library.total);
+
+  // ? opens the grid's shortcut sheet; Escape closes it.
+  await card(0).focus();
+  await page.keyboard.press("?");
+  const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByTestId("photo-cull-sheet")).toContainText("Compare the selected photos");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+
+  // Select the first two photos and compare them. The pointer is parked off the panes, since the
+  // loupe prefers a hovered pane over the focused one.
+  await page.mouse.move(0, 0);
+  await card(0).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Space");
+  await expect(card(0)).toHaveAttribute("aria-pressed", "true");
+  await expect(card(1)).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("c");
+  const section = page.getByRole("region", { name: "Photo culling" });
+  await expect(section).toHaveAttribute("data-cull-context", "compare");
+  const paneA = page.getByTestId("photo-cull-transform-A");
+  const paneB = page.getByTestId("photo-cull-transform-B");
+
+  // Locked: zoom moves both panes together.
+  const lock = page.getByRole("button", { name: "Lock zoom and position" });
+  await expect(lock).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("+");
+  await expect(paneA).toHaveAttribute("data-scale", "1.5");
+  await expect(paneB).toHaveAttribute("data-scale", "1.5");
+  // Unlocked: zoom moves only the focused pane.
+  await page.keyboard.press("l");
+  await expect(lock).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("+");
+  await expect(paneA).toHaveAttribute("data-scale", "2.25");
+  await expect(paneB).toHaveAttribute("data-scale", "1.5");
+
+  // Holding Alt on pane B flashes photo A there; releasing restores B, transform unchanged.
+  await page.keyboard.press("ArrowRight");
+  const figureB = page.locator('figure[data-pane="B"]');
+  await expect(figureB).toHaveAttribute("data-shown", ids[1]);
+  await page.keyboard.down("Alt");
+  await expect(section).toHaveAttribute("data-cull-context", "loupe");
+  await expect(figureB).toHaveAttribute("data-shown", ids[0]);
+  await expect(figureB.locator("figcaption")).toContainText("B showing A");
+  await page.screenshot({ path: test.info().outputPath("cull-loupe.png") });
+  await page.keyboard.up("Alt");
+  await expect(section).toHaveAttribute("data-cull-context", "compare");
+  await expect(figureB).toHaveAttribute("data-shown", ids[1]);
+  await expect(paneB).toHaveAttribute("data-scale", "1.5");
+
+  // Escape returns to the grid; 0 clears the rating on the server.
+  await page.keyboard.press("Escape");
+  await expect(section).toHaveAttribute("data-cull-context", "grid");
+  await card(2).focus();
+  await page.keyboard.press("0");
+  await expect.poll(() => serverRating(page, ids[2])).toBe(0);
+
+  expect(fatal).toEqual([]);
+});

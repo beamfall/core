@@ -1,0 +1,510 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { type ReactNode, StrictMode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SourceItem } from "@/lib/graphql/types";
+import { I18nProvider } from "@/lib/i18n";
+import {
+  clearPhotoCullDevice,
+  type PhotoCullScope,
+  photoCullRecordKey,
+} from "@/lib/photoCullStore";
+import { clearViewerCache } from "@/lib/viewerCache";
+import type { LibraryItemsPage } from "../lib/libraryBrowse";
+import type { PhotoCullRatingApi } from "../lib/photoCull";
+import { PhotoCullSession } from "./PhotoCullSession";
+import { forgetPhotoCullFilter, PhotoCullView } from "./PhotoCullView";
+
+vi.mock("@/lib/graphql", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/graphql")>()),
+  fetchItemState: vi.fn(async () => ({ rating: 0 })),
+  setRating: vi.fn(async (_target: unknown, rating: number) => ({ rating })),
+}));
+
+class TestStorage implements Storage {
+  readonly data = new Map<string, string>();
+  get length() {
+    return this.data.size;
+  }
+  clear() {
+    this.data.clear();
+  }
+  getItem(key: string) {
+    return this.data.get(key) ?? null;
+  }
+  key(index: number) {
+    return [...this.data.keys()][index] ?? null;
+  }
+  removeItem(key: string) {
+    this.data.delete(key);
+  }
+  setItem(key: string, value: string) {
+    this.data.set(key, value);
+  }
+}
+
+const SCOPE: PhotoCullScope = {
+  server: "https://home.example/",
+  profileID: "p1",
+  libraryID: "lib1",
+  revealed: false,
+};
+
+function photo(id: string): SourceItem {
+  return { id, kind: "media", title: `Photo ${id}`, mediaClass: "image" } as SourceItem;
+}
+
+const ITEMS = ["a", "b", "c", "d", "e", "f"].map(photo);
+
+function wrap(children: ReactNode) {
+  return <I18nProvider initialLocale="en">{children}</I18nProvider>;
+}
+
+let storage: TestStorage;
+let api: PhotoCullRatingApi & { read: ReturnType<typeof vi.fn>; write: ReturnType<typeof vi.fn> };
+
+function renderView(
+  over: Partial<Parameters<typeof PhotoCullView>[0]> = {},
+): ReturnType<typeof render> {
+  return render(
+    wrap(
+      <PhotoCullView
+        items={ITEMS}
+        scope={SCOPE}
+        ratingApi={api}
+        engagementEpoch={0}
+        onExit={() => {}}
+        storage={storage}
+        platform="MacIntel"
+        {...over}
+      />,
+    ),
+  );
+}
+
+function press(key: string, init: Partial<KeyboardEventInit> = {}) {
+  const code =
+    init.code ??
+    (/^[0-9]$/.test(key) ? `Digit${key}` : /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : "");
+  fireEvent.keyDown(window, { key, code, ...init });
+}
+
+function card(container: HTMLElement, id: string): HTMLElement {
+  const element = container.querySelector<HTMLElement>(`[data-media-id="${id}"]`);
+  if (!element) throw new Error(`no card ${id}`);
+  return element;
+}
+
+function shownCards(container: HTMLElement): string[] {
+  return [...container.querySelectorAll<HTMLElement>("[data-media-id]")].map(
+    (element) => element.dataset.mediaId ?? "",
+  );
+}
+
+function scaleOf(letter: string): number {
+  return Number(screen.getByTestId(`photo-cull-transform-${letter}`).dataset.scale);
+}
+
+function openCompareOf(count: number) {
+  for (let index = 0; index < count; index += 1) {
+    press(" ", { code: "Space" });
+    if (index < count - 1) press("ArrowRight");
+  }
+  const selected = document.querySelectorAll('[data-media-id][aria-pressed="true"]').length;
+  expect(selected, "selected before compare").toBe(count);
+  press("c");
+}
+
+const RATINGS: Record<string, number> = { b: 8 };
+const readRatings = async (id: string) => RATINGS[id] ?? 0;
+
+beforeEach(() => {
+  storage = new TestStorage();
+  api = {
+    // Reads stay pending unless a test answers them, so no update lands outside act.
+    read: vi.fn(() => new Promise<number>(() => {})),
+    write: vi.fn(async (_id: string, rating: number) => rating),
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  clearPhotoCullDevice(null);
+  forgetPhotoCullFilter();
+});
+
+describe("keyboard-culling", () => {
+  it("flags and rates the focused photo, keeps flags in this browser and announces", async () => {
+    const { container } = renderView();
+    press("p");
+    expect(card(container, "a").dataset.flag).toBe("pick");
+    expect(storage.getItem(photoCullRecordKey(SCOPE.server, "p1", "lib1"))).toContain('"a":"pick"');
+    press("4");
+    await waitFor(() => expect(api.write).toHaveBeenCalledWith("a", 8));
+    expect(screen.getByTestId("photo-cull-live").textContent).toBe("4 of 5 stars");
+    press("ArrowRight");
+    press("x");
+    expect(card(container, "b").dataset.flag).toBe("reject");
+    press("u", { repeat: true });
+    expect(card(container, "b").dataset.flag).toBe("reject");
+    press("u");
+    expect(card(container, "b").dataset.flag).toBe("");
+  });
+
+  it("toggles the focused photo's selection with Space", () => {
+    const { container } = renderView();
+    press(" ", { code: "Space" });
+    expect(card(container, "a").getAttribute("aria-pressed")).toBe("true");
+    press(" ", { code: "Space" });
+    expect(card(container, "a").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("leaves keys typed into a field alone", () => {
+    const { container } = renderView();
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: "p", code: "KeyP" });
+    expect(card(container, "a").dataset.flag).toBe("");
+    field.remove();
+  });
+
+  it("says a Revealed session's flags are not kept and writes nothing", () => {
+    const { container } = renderView({ scope: { ...SCOPE, revealed: true } });
+    press("p");
+    expect(card(container, "a").dataset.flag).toBe("pick");
+    expect(storage.length).toBe(0);
+    expect(screen.getByText(/restricted items are revealed are not kept/)).toBeTruthy();
+  });
+
+  it("re-reads ratings when engagement changes", async () => {
+    api.read.mockImplementation(readRatings);
+    const view = renderView();
+    await waitFor(() => expect(api.read).toHaveBeenCalledTimes(ITEMS.length));
+    view.rerender(
+      wrap(
+        <PhotoCullView
+          items={ITEMS}
+          scope={SCOPE}
+          ratingApi={api}
+          engagementEpoch={1}
+          onExit={() => {}}
+          storage={storage}
+          platform="MacIntel"
+        />,
+      ),
+    );
+    await waitFor(() => expect(api.read).toHaveBeenCalledTimes(ITEMS.length * 2));
+  });
+
+  // main.tsx mounts under StrictMode, which replays effect cleanups once on mount; the ratings
+  // reader must survive that replay rather than stay disposed and drop every read and write.
+  it("reads, writes and re-reads ratings under StrictMode", async () => {
+    api.read.mockImplementation(readRatings);
+    const view = (epoch: number) => (
+      <StrictMode>
+        {wrap(
+          <PhotoCullView
+            items={ITEMS}
+            scope={SCOPE}
+            ratingApi={api}
+            engagementEpoch={epoch}
+            onExit={() => {}}
+            storage={storage}
+            platform="MacIntel"
+          />,
+        )}
+      </StrictMode>
+    );
+    const { container, rerender } = render(view(0));
+    await waitFor(() =>
+      expect(card(container, "b").getAttribute("aria-label")).toContain("4 of 5 stars"),
+    );
+    expect(card(container, "a").getAttribute("aria-label")).toContain("0 of 5 stars");
+
+    press("3");
+    await waitFor(() => expect(api.write).toHaveBeenCalledWith("a", 6));
+    await waitFor(() =>
+      expect(card(container, "a").getAttribute("aria-label")).toContain("3 of 5 stars"),
+    );
+
+    RATINGS.b = 2;
+    try {
+      const before = api.read.mock.calls.length;
+      rerender(view(1));
+      await waitFor(() =>
+        expect(card(container, "b").getAttribute("aria-label")).toContain("1 of 5 stars"),
+      );
+      expect(api.read.mock.calls.length).toBeGreaterThan(before);
+    } finally {
+      RATINGS.b = 8;
+    }
+  });
+
+  it("drops cached ratings and re-reads them when the scope changes", async () => {
+    api.read.mockImplementation(readRatings);
+    const view = (scope: PhotoCullScope) => (
+      <StrictMode>
+        {wrap(
+          <PhotoCullView
+            items={ITEMS}
+            scope={scope}
+            ratingApi={api}
+            engagementEpoch={0}
+            onExit={() => {}}
+            storage={storage}
+            platform="MacIntel"
+          />,
+        )}
+      </StrictMode>
+    );
+    const { container, rerender } = render(view(SCOPE));
+    await waitFor(() =>
+      expect(card(container, "b").getAttribute("aria-label")).toContain("4 of 5 stars"),
+    );
+    // The new scope's reads stay pending, so only a dropped cache shows "not loaded".
+    api.read.mockImplementation(() => new Promise<number>(() => {}));
+    const before = api.read.mock.calls.length;
+    rerender(view({ ...SCOPE, profileID: "p2" }));
+    expect(card(container, "b").getAttribute("aria-label")).toContain("Rating not loaded");
+    await waitFor(() => expect(api.read.mock.calls.length).toBeGreaterThan(before));
+  });
+});
+
+describe("instant-filter", () => {
+  it("filters flags instantly and ratings once known", async () => {
+    api.read.mockImplementation(readRatings);
+    const { container } = renderView();
+    press("p");
+    press("ArrowRight");
+    press("ArrowRight");
+    press("x");
+    const filters = screen.getByRole("group", { name: "Show" });
+    fireEvent.click(within(filters).getByRole("button", { name: "Picks" }));
+    expect(shownCards(container)).toEqual(["a"]);
+    expect(screen.getByTestId("photo-cull-count").textContent).toBe("1 of 6 photos");
+    fireEvent.click(within(filters).getByRole("button", { name: "Rejects" }));
+    expect(shownCards(container)).toEqual(["c"]);
+    fireEvent.click(within(filters).getByRole("button", { name: "Rated" }));
+    await waitFor(() => expect(shownCards(container)).toEqual(["b"]));
+    fireEvent.click(within(filters).getByRole("button", { name: "Unrated" }));
+    expect(shownCards(container)).toEqual(["a", "c", "d", "e", "f"]);
+  });
+
+  it("reports progress instead of a false empty while ratings load", () => {
+    const { container } = renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Unrated" }));
+    expect(shownCards(container)).toEqual([]);
+    expect(screen.getByTestId("photo-cull-count").textContent).toBe("Checking ratings: 0 of 6");
+  });
+
+  it("keeps the filter within a scope and forgets it when the viewer cache clears", () => {
+    const first = renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Picks" }));
+    first.unmount();
+    // Same scope remounted: still Picks.
+    const again = renderView();
+    expect(screen.getByRole("button", { name: "Picks" }).getAttribute("aria-pressed")).toBe("true");
+    again.unmount();
+    clearViewerCache();
+    renderView();
+    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+describe("cheat-sheet", () => {
+  it("lists the grid shortcuts, closes with Escape and returns focus", async () => {
+    renderView();
+    const opener = screen.getByRole("button", { name: "Shortcuts" });
+    opener.focus();
+    press("?", { shiftKey: true });
+    const sheet = await screen.findByTestId("photo-cull-sheet");
+    expect(sheet.textContent).toContain("Select or deselect for compare");
+    expect(sheet.textContent).not.toContain("Lock or unlock zoom and position");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("photo-cull-sheet")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("lists compare shortcuts with the platform's modifier name", async () => {
+    renderView();
+    openCompareOf(2);
+    press("?", { shiftKey: true });
+    const sheet = await screen.findByTestId("photo-cull-sheet");
+    expect(sheet.textContent).toContain("Hold Option to show photo A in a pane");
+    expect(sheet.textContent).not.toContain("Select or deselect for compare");
+  });
+});
+
+describe("synced-compare", () => {
+  it("opens two to four selected photos side by side and returns to the grid", async () => {
+    const { container } = renderView();
+    openCompareOf(3);
+    const panes = container.querySelectorAll("figure[data-pane]");
+    expect([...panes].map((pane) => pane.getAttribute("data-shown"))).toEqual(["a", "b", "c"]);
+    press("Escape");
+    await waitFor(() => expect(container.querySelector("figure[data-pane]")).toBeNull());
+    expect(shownCards(container)).toHaveLength(6);
+  });
+
+  it("refuses five photos and says the limit is four", () => {
+    const { container } = renderView();
+    openCompareOf(5);
+    expect(container.querySelector("figure[data-pane]")).toBeNull();
+    expect(screen.getByText(/at most four photos/)).toBeTruthy();
+  });
+
+  it("flags the focused pane's photo from compare", () => {
+    renderView();
+    openCompareOf(2);
+    press("ArrowRight");
+    press("p");
+    press("Escape");
+    expect(storage.getItem(photoCullRecordKey(SCOPE.server, "p1", "lib1"))).toContain('"b":"pick"');
+  });
+});
+
+describe("lock-zoom-position", () => {
+  it("zooms every pane while locked and only the focused pane once unlocked", () => {
+    renderView();
+    openCompareOf(2);
+    press("+", { shiftKey: true });
+    expect(scaleOf("A")).toBe(1.5);
+    expect(scaleOf("B")).toBe(1.5);
+    press("l");
+    expect(
+      screen.getByRole("button", { name: "Lock zoom and position" }).getAttribute("aria-pressed"),
+    ).toBe("false");
+    press("+", { shiftKey: true });
+    expect(scaleOf("A")).toBeCloseTo(2.25);
+    expect(scaleOf("B")).toBe(1.5);
+    press("l");
+    expect(scaleOf("B")).toBeCloseTo(2.25);
+    expect(screen.getByTestId("photo-cull-zoom").textContent).toBe("Zoom 2.3×");
+  });
+});
+
+describe("ab-loupe", () => {
+  it("shows photo A in pane B while Option is held and restores it on release", () => {
+    const { container } = renderView();
+    openCompareOf(2);
+    press("ArrowRight");
+    const paneB = () =>
+      container.querySelector('figure[data-pane="B"]')?.getAttribute("data-shown");
+    fireEvent.keyDown(window, { key: "Alt", code: "AltLeft", altKey: true });
+    expect(paneB()).toBe("a");
+    fireEvent.keyDown(window, { key: "p", code: "KeyP", altKey: true });
+    expect(storage.length).toBe(0);
+    fireEvent.keyUp(window, { key: "Alt", code: "AltLeft" });
+    expect(paneB()).toBe("b");
+  });
+
+  it("ends when the window loses focus without a key release", () => {
+    const { container } = renderView();
+    openCompareOf(2);
+    press("ArrowRight");
+    fireEvent.keyDown(window, { key: "Alt", code: "AltLeft", altKey: true });
+    expect(container.querySelector('figure[data-pane="B"]')?.getAttribute("data-shown")).toBe("a");
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(container.querySelector('figure[data-pane="B"]')?.getAttribute("data-shown")).toBe("b");
+  });
+
+  it("ends when the page is hidden", () => {
+    const { container } = renderView();
+    openCompareOf(2);
+    press("ArrowRight");
+    fireEvent.keyDown(window, { key: "Alt", code: "AltLeft", altKey: true });
+    expect(container.querySelector('figure[data-pane="B"]')?.getAttribute("data-shown")).toBe("a");
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    visibility.mockRestore();
+    expect(container.querySelector('figure[data-pane="B"]')?.getAttribute("data-shown")).toBe("b");
+  });
+
+  it("Escape ends the loupe and keeps compare open with the transform unchanged", () => {
+    const { container } = renderView();
+    openCompareOf(2);
+    press("ArrowRight");
+    press("+");
+    const scale = scaleOf("B");
+    fireEvent.keyDown(window, { key: "Alt", code: "AltLeft", altKey: true });
+    fireEvent.keyDown(window, { key: "Escape", code: "Escape", altKey: true });
+    expect(container.querySelector('figure[data-pane="B"]')?.getAttribute("data-shown")).toBe("b");
+    expect(scaleOf("B")).toBe(scale);
+    expect(storage.length).toBe(0);
+  });
+
+  it("does nothing over pane A", () => {
+    const { container } = renderView();
+    openCompareOf(2);
+    fireEvent.keyDown(window, { key: "Alt", code: "AltLeft", altKey: true });
+    expect(container.querySelector('[data-cull-context="compare"]')).toBeTruthy();
+  });
+});
+
+describe("photo cull session", () => {
+  function page(items: SourceItem[], total = items.length): LibraryItemsPage {
+    return { total, items } as unknown as LibraryItemsPage;
+  }
+
+  it("drops a load that finishes after an identity switch", async () => {
+    const resolvers: ((value: LibraryItemsPage) => void)[] = [];
+    const signals: AbortSignal[] = [];
+    const loadPage = vi.fn(
+      (_request: unknown, signal?: AbortSignal) =>
+        new Promise<LibraryItemsPage>((resolve) => {
+          if (signal) signals.push(signal);
+          resolvers.push(resolve);
+        }),
+    );
+    const session = (identity: string) =>
+      wrap(
+        <PhotoCullSession
+          key={identity}
+          libraryID="lib1"
+          request={{ state: {} as never }}
+          profileID={identity}
+          revealed={false}
+          engagementEpoch={0}
+          onExit={() => {}}
+          loadPage={loadPage as never}
+        />,
+      );
+    const view = render(session("p1"));
+    view.rerender(session("p2"));
+    expect(signals[0].aborted).toBe(true);
+    await act(async () => {
+      resolvers[0](page([photo("secret")]));
+    });
+    expect(screen.queryByText(/Photo secret/)).toBeNull();
+    expect(screen.getByText("Loading photos…")).toBeTruthy();
+    await act(async () => {
+      resolvers[1](page([photo("mine")]));
+    });
+    expect(view.container.querySelector('[data-media-id="mine"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-media-id="secret"]')).toBeNull();
+  });
+
+  it("excludes blocked photos from the culling set", async () => {
+    const loadPage = vi.fn(async () =>
+      page([photo("ok"), { ...photo("blocked"), locked: true } as SourceItem]),
+    );
+    const view = render(
+      wrap(
+        <PhotoCullSession
+          libraryID="lib1"
+          request={{ state: {} as never }}
+          profileID="p1"
+          revealed={false}
+          engagementEpoch={0}
+          onExit={() => {}}
+          loadPage={loadPage as never}
+        />,
+      ),
+    );
+    await waitFor(() => expect(view.container.querySelector('[data-media-id="ok"]')).toBeTruthy());
+    expect(view.container.querySelector('[data-media-id="blocked"]')).toBeNull();
+  });
+});

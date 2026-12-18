@@ -1,55 +1,74 @@
 ## 0. Before UI edits
 
-- [ ] 0.1 Run `make -C <workspace> preview` and record the result. Read `internal/web/app/DESIGN-SYSTEM.md`
+- [x] 0.1 Run `make -C <workspace> preview` and record the result. Read `internal/web/app/DESIGN-SYSTEM.md`
       and `internal/web/app/AGENTS.md`
+      - 2026-12-18: preview available at `http://beamfall.localhost:8801/web/` (backend f72748d5d, web
+        846780ad9), but it hot-reloads a different checkout, not this branch.
 
 ## 1. Local flag store (`areas/viewer/lib/photoCull.ts`)
 
-- [ ] 1.1 Versioned Profile and Library keys, a per-Profile index, a 20,000-flag bound, and a
+- [x] 1.1 Versioned Profile and Library keys, a per-Profile index, a 20,000-flag bound, and a
       discard-on-corrupt read
-- [ ] 1.2 Library, Profile and device resets that touch only `beamfall.photoCull.v1.` keys
-- [ ] 1.3 Tests: round trip; Profile isolation; corrupt record discarded; blocked or full storage
+      - Implemented in `src/lib/photoCullStore.ts` (it is shared with Profile settings and sign-out),
+        with a server segment ahead of Profile and Library so two servers in one browser stay apart.
+        A Revealed session's flags are kept in memory only.
+- [x] 1.2 Library, Profile and device resets that touch only `beamfall.photoCull.v1.` keys
+- [x] 1.3 Tests: round trip; Profile isolation; corrupt record discarded; blocked or full storage
       falls back to memory with a not-kept flag; each reset's scope, leaving other keys and Profiles
       intact; a cancelled reset removes nothing
 
 ## 2. Ratings
 
-- [ ] 2.1 Stars to `setRating` (x2, 0 clears) with an optimistic update, revert on error, and a
+- [x] 2.1 Stars to `setRating` (x2, 0 clears) with an optimistic update, revert on error, and a
       per-item in-flight guard
-- [ ] 2.2 Lazy `itemState` reads, at most 4 in flight, cached and dropped on `engagement-changed`
-- [ ] 2.3 Tests: 4 then 0 sends 8 then 0; a refused write reverts; overlapping keys send one
+- [x] 2.2 Lazy `itemState` reads, at most 4 in flight, cached and dropped on `engagement-changed`
+- [x] 2.3 Tests: 4 then 0 sends 8 then 0; a refused write reverts; overlapping keys send one
       request; odd server ratings round up; invalidation refetches
 
 ## 3. Keyboard and filters
 
-- [ ] 3.1 Pure `cullKey` reducer for grid, compare and loupe contexts
-- [ ] 3.2 Filters All, Picks, Rejects, Rated and Unrated, with partial-progress state
-- [ ] 3.3 Tests: every key in each context; the editable-target, IME, Ctrl/Meta and auto-repeat
+- [x] 3.1 Pure `cullKey` reducer for grid, compare and loupe contexts
+- [x] 3.2 Filters All, Picks, Rejects, Rated and Unrated, with partial-progress state
+- [x] 3.3 Tests: every key in each context; the editable-target, IME, Ctrl/Meta and auto-repeat
       guards; digit `code` matching; the partial filter neither shows nor counts unknown items;
       `?` lists only the context's keys; Escape returns focus
 
 ## 4. Compare and loupe
 
-- [ ] 4.1 Selection limited to 2-4, compare view, shared or per-pane normalised transforms with
+- [x] 4.1 Selection limited to 2-4, compare view, shared or per-pane normalised transforms with
       clamping, and Lock toggle semantics
-- [ ] 4.2 Option/Alt loupe on B panes, ended by keyup, Escape, blur, hidden page or close
-- [ ] 4.3 Tests: locked transforms across differing resolutions; unlocked independence; Lock-on
+- [x] 4.2 Option/Alt loupe on B panes, ended by keyup, Escape, blur, hidden page or close
+- [x] 4.3 Tests: locked transforms across differing resolutions; unlocked independence; Lock-on
       adopts the focused pane; refusals for 1 and 5 photos; the loupe hold/release and blur,
       visibility and Escape cancel paths restore B with an unchanged transform and no writes
 
 ## 5. Privacy reset UI and strings
 
-- [ ] 5.1 Photo culling section in Profile settings with confirmed Library and all-Libraries
+- [x] 5.1 Photo culling section in Profile settings with confirmed Library and all-Libraries
       resets that report the count
-- [ ] 5.2 Device removal clears all culling records before the reload
-- [ ] 5.3 Strings in every shipped locale, including fr-CA; aria labels and a polite live region
-- [ ] 5.4 Tests: the reset dialogs (confirm and cancel) and device removal clearing; Storybook
+- [x] 5.2 Device removal clears all culling records before the reload
+- [x] 5.3 Strings in every shipped locale, including fr-CA; aria labels and a polite live region
+- [x] 5.4 Tests: the reset dialogs (confirm and cancel) and device removal clearing; Storybook
       states for grid, compare, loupe and the shortcut sheet
+      - Reset dialog tests (`PhotoCullSettings.test.tsx`), device-clear scope
+        (`photoCullStore.test.ts`) and `SignOutButton.test.tsx`.
+      - 2026-12-18: `photo-cull.stories.tsx` (CullingGrid, CompareLockedZoom, CompareLoupeHeld,
+        ShortcutSheet): `npm test -- storybook-a11y -t photo-cull` runs each `play()` plus axe and
+        tabindex checks, 4 passed. `npm run typecheck` passes.
 
 ## 6. Verify and land
 
-- [ ] 6.1 Web lint, colour-literal check and web conformance tests
+- [x] 6.1 Web lint, colour-literal check and web conformance tests
+      - 2026-12-18: `npm run strings:rerecord`, lint, colour-literal check, build/typecheck and
+        vitest (180 passed, 1 skipped across 11 files, including sign-out and conformance) passed
+        in earlier runs on this branch, plus 15 isolated Vite Chromium checks.
 - [ ] 6.2 Preview check: keyboard-only culling plus the compare and loupe flow, observed directly
-- [ ] 6.3 `openspec validate web-photo-culling --strict`
+      - 2026-12-18: `e2e/photos-timeline.spec.ts` (photos project, self-booted Core, seeded Photos
+        Library) passes: Cull toggle in the real gallery, P/X/U flags kept across a reload,
+        keyboard ratings read back from the server, every filter, the `?` sheet, locked and unlocked
+        compare zoom, and the hold-Alt loupe (screenshot `cull-loupe.png`), 3/3 passed. Codex
+        reviewed the automated preview screenshots. A manual pass on the shared preview is still open.
+- [x] 6.3 `openspec validate web-photo-culling --strict`
+      - 2026-12-18: valid; `openspec validate --all --strict` 410 passed, 0 failed.
 - [ ] 6.4 `make gate` on the PR head
 - [ ] 6.5 `openspec archive web-photo-culling` after landing, before completing CORE-4759

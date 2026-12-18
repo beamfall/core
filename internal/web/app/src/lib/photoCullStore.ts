@@ -1,0 +1,346 @@
+import { onViewerCacheClear } from "@/lib/viewerCache";
+
+// Browser-local photo culling flags (CORE-4759, openspec web-photo-culling). Core has no
+// per-Profile pick/reject state, so picks and rejects live in this browser only, scoped to
+// the server this app was served from, the acting Profile and the Library. Records hold only
+// opaque Media IDs and the flag; they are never sent to the server or logged.
+//
+// It lives in src/lib, not the viewer area, because removing this device (the enroll area's
+// sign-out) must clear every record too.
+//
+// Keys, every one under the versioned prefix so a reset can never touch anything else:
+//   beamfall.photoCull.v1.rec.<server>.<profile>.<library>  -> { v: 1, flags: { [id]: flag } }
+//   beamfall.photoCull.v1.index.<server>.<profile>          -> [libraryID, ...]
+// Each segment is URI-encoded with "." escaped, so the separator is unambiguous.
+//
+// A Revealed session never writes: anything it flags may be restricted media, so its flags
+// live in memory for the page's lifetime and are dropped at the next identity transition.
+
+export type CullFlag = "pick" | "reject";
+
+export const PHOTO_CULL_PREFIX = "beamfall.photoCull.v1.";
+/** Most flags one Library record holds; past it a new flag is refused, never dropped. */
+export const PHOTO_CULL_MAX_FLAGS = 20_000;
+
+const RECORD = `${PHOTO_CULL_PREFIX}rec.`;
+const INDEX = `${PHOTO_CULL_PREFIX}index.`;
+
+export interface PhotoCullScope {
+  /** The server this app talks to (its origin and base path). */
+  server: string;
+  profileID: string;
+  libraryID: string;
+  /** A Revealed session keeps its flags in memory only. */
+  revealed: boolean;
+}
+
+/** Why flags are not being kept in this browser, or "" when they are. */
+export type PhotoCullNotKept = "" | "revealed" | "unavailable";
+
+export type PhotoCullSetResult = "ok" | "limit";
+
+/** The server scope for this app: origin plus base path, so two servers behind one host differ. */
+export function photoCullServerScope(): string {
+  try {
+    return new URL(import.meta.env.BASE_URL || "/", window.location.href).href;
+  } catch {
+    return "";
+  }
+}
+
+function segment(value: string): string {
+  return encodeURIComponent(value).replaceAll(".", "%2E");
+}
+
+export function photoCullRecordKey(server: string, profileID: string, libraryID: string): string {
+  return `${RECORD}${segment(server)}.${segment(profileID)}.${segment(libraryID)}`;
+}
+
+export function photoCullIndexKey(server: string, profileID: string): string {
+  return `${INDEX}${segment(server)}.${segment(profileID)}`;
+}
+
+/** This browser's storage, or null when the browser blocks it. */
+function browserStorage(): Storage | null {
+  try {
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isFlag(value: unknown): value is CullFlag {
+  return value === "pick" || value === "reject";
+}
+
+/**
+ * Reads and validates one Library record. A record that fails to parse or validate is
+ * removed and read as empty, never trusted.
+ */
+function readRecord(
+  storage: Storage,
+  key: string,
+): { flags: Map<string, CullFlag>; discarded: boolean } {
+  let raw: string | null;
+  try {
+    raw = storage.getItem(key);
+  } catch {
+    return { flags: new Map(), discarded: false };
+  }
+  if (raw === null) return { flags: new Map(), discarded: false };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const record = parsed as { v?: unknown; flags?: unknown };
+      if (
+        record.v === 1 &&
+        typeof record.flags === "object" &&
+        record.flags !== null &&
+        !Array.isArray(record.flags)
+      ) {
+        const entries = Object.entries(record.flags as Record<string, unknown>);
+        if (
+          entries.length <= PHOTO_CULL_MAX_FLAGS &&
+          entries.every(([id, flag]) => id.length > 0 && isFlag(flag))
+        ) {
+          return { flags: new Map(entries as [string, CullFlag][]), discarded: false };
+        }
+      }
+    }
+  } catch {
+    // Unparseable: discarded below.
+  }
+  try {
+    storage.removeItem(key);
+  } catch {
+    // Nothing more can be done; the record is still not trusted.
+  }
+  return { flags: new Map(), discarded: true };
+}
+
+function readIndex(storage: Storage, key: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(storage.getItem(key) ?? "[]");
+    if (Array.isArray(parsed)) {
+      return parsed.filter((id): id is string => typeof id === "string" && id.length > 0);
+    }
+  } catch {
+    // A corrupt index reads as empty; resets also scan the record prefix.
+  }
+  return [];
+}
+
+function writeIndex(storage: Storage, key: string, libraries: string[]): void {
+  if (libraries.length === 0) storage.removeItem(key);
+  else storage.setItem(key, JSON.stringify([...new Set(libraries)]));
+}
+
+function storageKeys(storage: Storage): string[] {
+  const keys: string[] = [];
+  try {
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key !== null) keys.push(key);
+    }
+  } catch {
+    return [];
+  }
+  return keys;
+}
+
+// Flags that could not be kept (blocked storage, a full quota, a Revealed session), by record
+// key, so they last for the page's lifetime. Every identity transition clears them.
+const memory = new Map<string, Map<string, CullFlag>>();
+onViewerCacheClear(() => memory.clear());
+
+function memoryKey(scope: PhotoCullScope): string {
+  return `${scope.revealed ? "revealed" : "plain"}|${photoCullRecordKey(
+    scope.server,
+    scope.profileID,
+    scope.libraryID,
+  )}`;
+}
+
+/**
+ * The culling flags of one server, Profile and Library. Construct a new store for a new scope;
+ * one store never serves two.
+ */
+export class PhotoCullFlagStore {
+  readonly scope: Readonly<PhotoCullScope>;
+  private readonly storage: Storage | null;
+  private readonly flags: Map<string, CullFlag>;
+  private notKeptReason: PhotoCullNotKept;
+  /** A stored record was unreadable and was discarded when this store opened. */
+  readonly discarded: boolean;
+
+  constructor(scope: PhotoCullScope, storage: Storage | null = browserStorage()) {
+    this.scope = { ...scope };
+    this.storage = scope.revealed ? null : storage;
+    const remembered = memory.get(memoryKey(scope));
+    if (scope.revealed) {
+      this.notKeptReason = "revealed";
+      this.flags = remembered ?? new Map();
+      this.discarded = false;
+    } else if (!this.storage) {
+      this.notKeptReason = "unavailable";
+      this.flags = remembered ?? new Map();
+      this.discarded = false;
+    } else {
+      const read = readRecord(this.storage, this.recordKey());
+      this.flags = remembered ?? read.flags;
+      this.discarded = read.discarded;
+      this.notKeptReason = remembered ? "unavailable" : "";
+    }
+    memory.set(memoryKey(scope), this.flags);
+    if (!this.notKeptReason) memory.delete(memoryKey(scope));
+  }
+
+  private recordKey(): string {
+    return photoCullRecordKey(this.scope.server, this.scope.profileID, this.scope.libraryID);
+  }
+
+  get notKept(): PhotoCullNotKept {
+    return this.notKeptReason;
+  }
+
+  get(mediaID: string): CullFlag | undefined {
+    return this.flags.get(mediaID);
+  }
+
+  get size(): number {
+    return this.flags.size;
+  }
+
+  /** Sets or (with null) clears one photo's flag. A new flag past the bound is refused. */
+  set(mediaID: string, flag: CullFlag | null): PhotoCullSetResult {
+    if (flag === null) {
+      if (!this.flags.delete(mediaID)) return "ok";
+    } else {
+      if (this.flags.get(mediaID) === flag) return "ok";
+      if (!this.flags.has(mediaID) && this.flags.size >= PHOTO_CULL_MAX_FLAGS) return "limit";
+      this.flags.set(mediaID, flag);
+    }
+    this.persist();
+    return "ok";
+  }
+
+  private persist(): void {
+    if (!this.storage || this.notKeptReason) return;
+    const { server, profileID, libraryID } = this.scope;
+    const indexKey = photoCullIndexKey(server, profileID);
+    try {
+      const libraries = readIndex(this.storage, indexKey).filter((id) => id !== libraryID);
+      if (this.flags.size === 0) {
+        this.storage.removeItem(this.recordKey());
+        writeIndex(this.storage, indexKey, libraries);
+        return;
+      }
+      this.storage.setItem(
+        this.recordKey(),
+        JSON.stringify({ v: 1, flags: Object.fromEntries(this.flags) }),
+      );
+      writeIndex(this.storage, indexKey, [...libraries, libraryID]);
+    } catch {
+      // Full or newly blocked: keep the flags for the page's lifetime and say they are not kept.
+      this.notKeptReason = "unavailable";
+      memory.set(memoryKey(this.scope), this.flags);
+    }
+  }
+}
+
+function flagCount(storage: Storage, key: string): number {
+  return readRecord(storage, key).flags.size;
+}
+
+function profileRecordPrefix(server: string, profileID: string): string {
+  return `${RECORD}${segment(server)}.${segment(profileID)}.`;
+}
+
+/** The Libraries this Profile has stored flags for on this server, with their flag counts. */
+export function photoCullLibraryCounts(
+  server: string,
+  profileID: string,
+  storage: Storage | null = browserStorage(),
+): { libraryID: string; count: number }[] {
+  if (!storage) return [];
+  return readIndex(storage, photoCullIndexKey(server, profileID))
+    .map((libraryID) => ({
+      libraryID,
+      count: flagCount(storage, photoCullRecordKey(server, profileID, libraryID)),
+    }))
+    .filter((entry) => entry.count > 0);
+}
+
+/** Clears one Library's flags for one Profile; returns how many flags were removed. */
+export function clearPhotoCullLibrary(
+  server: string,
+  profileID: string,
+  libraryID: string,
+  storage: Storage | null = browserStorage(),
+): number {
+  for (const revealed of [false, true]) {
+    memory.delete(memoryKey({ server, profileID, libraryID, revealed }));
+  }
+  if (!storage) return 0;
+  const key = photoCullRecordKey(server, profileID, libraryID);
+  const count = flagCount(storage, key);
+  try {
+    storage.removeItem(key);
+    const indexKey = photoCullIndexKey(server, profileID);
+    writeIndex(
+      storage,
+      indexKey,
+      readIndex(storage, indexKey).filter((id) => id !== libraryID),
+    );
+  } catch {
+    return 0;
+  }
+  return count;
+}
+
+/** Clears every Library's flags for one Profile on this server; returns the flags removed. */
+export function clearPhotoCullProfile(
+  server: string,
+  profileID: string,
+  storage: Storage | null = browserStorage(),
+): number {
+  const prefix = `|${profileRecordPrefix(server, profileID)}`;
+  for (const key of [...memory.keys()]) if (key.includes(prefix)) memory.delete(key);
+  if (!storage) return 0;
+  const indexKey = photoCullIndexKey(server, profileID);
+  const recordPrefix = profileRecordPrefix(server, profileID);
+  const keys = new Set(
+    readIndex(storage, indexKey).map((libraryID) =>
+      photoCullRecordKey(server, profileID, libraryID),
+    ),
+  );
+  for (const key of storageKeys(storage)) if (key.startsWith(recordPrefix)) keys.add(key);
+  let count = 0;
+  try {
+    for (const key of keys) {
+      count += flagCount(storage, key);
+      storage.removeItem(key);
+    }
+    storage.removeItem(indexKey);
+  } catch {
+    // Report what was removed before storage refused.
+  }
+  return count;
+}
+
+/** Removes every culling record of every Profile in this browser (removing this device). */
+export function clearPhotoCullDevice(storage: Storage | null = browserStorage()): number {
+  memory.clear();
+  if (!storage) return 0;
+  let removed = 0;
+  for (const key of storageKeys(storage)) {
+    if (!key.startsWith(PHOTO_CULL_PREFIX)) continue;
+    try {
+      storage.removeItem(key);
+      removed += 1;
+    } catch {
+      // Keep going: every other record still goes.
+    }
+  }
+  return removed;
+}

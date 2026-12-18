@@ -52,7 +52,9 @@ export function useLetterJump({
     pendingJumpRef.current = { offset, focus };
     jumpedRef.current = offset;
     const top = virtualGridScrollTop(grid, offset, columns);
-    window.scrollTo({ top: Math.max(0, top - LETTER_JUMP_HEADER_CLEARANCE) });
+    // Rounded up, as in the settle below: a row top snapped a fraction of a pixel under the
+    // probe reads as the row before and drops the jump's held entry.
+    window.scrollTo({ top: Math.max(0, Math.ceil(top - LETTER_JUMP_HEADER_CLEARANCE)) });
     setJumpTick((tick) => tick + 1);
   }
   useEffect(() => {
@@ -65,7 +67,9 @@ export function useLetterJump({
     if (!cell || !card) return;
     pendingJumpRef.current = null;
     const top = cell.getBoundingClientRect().top + window.scrollY - LETTER_JUMP_HEADER_CLEARANCE;
-    window.scrollTo({ top: Math.max(0, top) });
+    // Round up: the browser snaps the scroll to whole pixels, and rounding a fractional row top
+    // down would leave the row a hair below the probe, so its jump would stop holding the entry.
+    window.scrollTo({ top: Math.max(0, Math.ceil(top)) });
     if (jump.focus) card.focus({ preventScroll: true });
   });
 

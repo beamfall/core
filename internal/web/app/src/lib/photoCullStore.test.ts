@@ -1,0 +1,182 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  clearPhotoCullDevice,
+  clearPhotoCullLibrary,
+  clearPhotoCullProfile,
+  PHOTO_CULL_MAX_FLAGS,
+  PHOTO_CULL_PREFIX,
+  PhotoCullFlagStore,
+  type PhotoCullScope,
+  photoCullLibraryCounts,
+  photoCullRecordKey,
+} from "./photoCullStore";
+import { clearViewerCache } from "./viewerCache";
+
+/** A Storage whose writes can be made to fail like a full quota. */
+class TestStorage implements Storage {
+  readonly data = new Map<string, string>();
+  full = false;
+  get length() {
+    return this.data.size;
+  }
+  clear() {
+    this.data.clear();
+  }
+  getItem(key: string) {
+    return this.data.get(key) ?? null;
+  }
+  key(index: number) {
+    return [...this.data.keys()][index] ?? null;
+  }
+  removeItem(key: string) {
+    this.data.delete(key);
+  }
+  setItem(key: string, value: string) {
+    if (this.full) throw new DOMException("full", "QuotaExceededError");
+    this.data.set(key, value);
+  }
+}
+
+const SERVER = "https://home.example/";
+const scope = (over: Partial<PhotoCullScope> = {}): PhotoCullScope => ({
+  server: SERVER,
+  profileID: "p1",
+  libraryID: "lib1",
+  revealed: false,
+  ...over,
+});
+
+afterEach(() => {
+  clearPhotoCullDevice(null);
+});
+
+describe("photo cull flag store", () => {
+  it("round-trips flags across store instances and clears with null", () => {
+    const storage = new TestStorage();
+    const first = new PhotoCullFlagStore(scope(), storage);
+    expect(first.set("m1", "pick")).toBe("ok");
+    expect(first.set("m2", "reject")).toBe("ok");
+    const second = new PhotoCullFlagStore(scope(), storage);
+    expect(second.get("m1")).toBe("pick");
+    expect(second.get("m2")).toBe("reject");
+    second.set("m1", null);
+    expect(new PhotoCullFlagStore(scope(), storage).get("m1")).toBeUndefined();
+    expect(second.notKept).toBe("");
+  });
+
+  it("isolates Profiles, Libraries and servers", () => {
+    const storage = new TestStorage();
+    new PhotoCullFlagStore(scope(), storage).set("m1", "pick");
+    expect(new PhotoCullFlagStore(scope({ profileID: "p2" }), storage).get("m1")).toBeUndefined();
+    expect(new PhotoCullFlagStore(scope({ libraryID: "lib2" }), storage).get("m1")).toBeUndefined();
+    expect(
+      new PhotoCullFlagStore(scope({ server: "https://other.example/" }), storage).get("m1"),
+    ).toBeUndefined();
+  });
+
+  it("escapes key segments so a dotted ID cannot collide with another scope", () => {
+    expect(photoCullRecordKey(SERVER, "a.b", "c")).not.toBe(photoCullRecordKey(SERVER, "a", "b.c"));
+    expect(photoCullRecordKey(SERVER, "p", "l").startsWith(PHOTO_CULL_PREFIX)).toBe(true);
+  });
+
+  it.each([
+    "not json",
+    JSON.stringify({ v: 2, flags: {} }),
+    JSON.stringify({ v: 1, flags: { m1: "maybe" } }),
+    JSON.stringify({ v: 1, flags: [] }),
+  ])("discards a corrupt record %s", (raw) => {
+    const storage = new TestStorage();
+    storage.setItem(photoCullRecordKey(SERVER, "p1", "lib1"), raw);
+    const store = new PhotoCullFlagStore(scope(), storage);
+    expect(store.discarded).toBe(true);
+    expect(store.size).toBe(0);
+    expect(storage.getItem(photoCullRecordKey(SERVER, "p1", "lib1"))).toBeNull();
+  });
+
+  it("keeps flags in memory when storage is blocked or full", () => {
+    const blocked = new PhotoCullFlagStore(scope(), null);
+    expect(blocked.notKept).toBe("unavailable");
+    blocked.set("m1", "pick");
+    expect(blocked.get("m1")).toBe("pick");
+
+    const storage = new TestStorage();
+    storage.full = true;
+    const full = new PhotoCullFlagStore(scope({ libraryID: "lib9" }), storage);
+    expect(full.set("m1", "reject")).toBe("ok");
+    expect(full.notKept).toBe("unavailable");
+    expect(full.get("m1")).toBe("reject");
+    expect(storage.length).toBe(0);
+  });
+
+  it("never writes a Revealed session's flags and drops them at an identity change", () => {
+    const storage = new TestStorage();
+    const revealed = new PhotoCullFlagStore(scope({ revealed: true }), storage);
+    expect(revealed.notKept).toBe("revealed");
+    revealed.set("restricted", "pick");
+    expect(storage.length).toBe(0);
+    expect(new PhotoCullFlagStore(scope({ revealed: true }), storage).get("restricted")).toBe(
+      "pick",
+    );
+    expect(new PhotoCullFlagStore(scope(), storage).get("restricted")).toBeUndefined();
+    clearViewerCache();
+    expect(
+      new PhotoCullFlagStore(scope({ revealed: true }), storage).get("restricted"),
+    ).toBeUndefined();
+  });
+
+  it("refuses a new flag past the bound without dropping one", () => {
+    const storage = new TestStorage();
+    const flags = Object.fromEntries(
+      Array.from({ length: PHOTO_CULL_MAX_FLAGS }, (_, i) => [`m${i}`, "pick"]),
+    );
+    storage.setItem(photoCullRecordKey(SERVER, "p1", "lib1"), JSON.stringify({ v: 1, flags }));
+    const store = new PhotoCullFlagStore(scope(), storage);
+    expect(store.set("new", "pick")).toBe("limit");
+    expect(store.set("m0", "reject")).toBe("ok");
+    expect(store.size).toBe(PHOTO_CULL_MAX_FLAGS);
+  });
+});
+
+describe("photo cull resets", () => {
+  function seeded() {
+    const storage = new TestStorage();
+    new PhotoCullFlagStore(scope(), storage).set("m1", "pick");
+    const lib2 = new PhotoCullFlagStore(scope({ libraryID: "lib2" }), storage);
+    lib2.set("m2", "pick");
+    lib2.set("m3", "reject");
+    new PhotoCullFlagStore(scope({ profileID: "p2" }), storage).set("m1", "reject");
+    storage.setItem("beamfall.prefs.other", "kept");
+    return storage;
+  }
+
+  it("lists the Profile's Libraries with counts", () => {
+    expect(photoCullLibraryCounts(SERVER, "p1", seeded())).toEqual([
+      { libraryID: "lib1", count: 1 },
+      { libraryID: "lib2", count: 2 },
+    ]);
+  });
+
+  it("clears one Library and nothing else", () => {
+    const storage = seeded();
+    expect(clearPhotoCullLibrary(SERVER, "p1", "lib1", storage)).toBe(1);
+    expect(new PhotoCullFlagStore(scope(), storage).get("m1")).toBeUndefined();
+    expect(new PhotoCullFlagStore(scope({ libraryID: "lib2" }), storage).size).toBe(2);
+    expect(new PhotoCullFlagStore(scope({ profileID: "p2" }), storage).get("m1")).toBe("reject");
+    expect(storage.getItem("beamfall.prefs.other")).toBe("kept");
+  });
+
+  it("clears every Library of one Profile only", () => {
+    const storage = seeded();
+    expect(clearPhotoCullProfile(SERVER, "p1", storage)).toBe(3);
+    expect(photoCullLibraryCounts(SERVER, "p1", storage)).toEqual([]);
+    expect(photoCullLibraryCounts(SERVER, "p2", storage)).toEqual([
+      { libraryID: "lib1", count: 1 },
+    ]);
+  });
+
+  it("device removal leaves no culling record and keeps other storage", () => {
+    const storage = seeded();
+    clearPhotoCullDevice(storage);
+    expect([...storage.data.keys()]).toEqual(["beamfall.prefs.other"]);
+  });
+});
