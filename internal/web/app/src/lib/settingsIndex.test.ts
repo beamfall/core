@@ -75,6 +75,12 @@ describe("searchSettings", () => {
     { area: "manage", path: "trash", label: "navTrash", lead: "manageTrashLead" },
   ];
 
+  it("finds the Console Sources page by name, Live TV or playlist", () => {
+    for (const query of ["sources", "live tv", "playlist"]) {
+      expect(searchSettings(query, t).some((r) => r.key === "console:sources")).toBe(true);
+    }
+  });
+
   it("returns nothing for an empty query", () => {
     expect(searchSettings("   ", t, { pages })).toEqual([]);
   });

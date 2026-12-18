@@ -328,10 +328,12 @@ export function RescanButton({
   libraryID,
   roots,
   size = "sm",
+  variant = "default",
 }: {
   libraryID: string;
   roots: string[];
   size?: "sm" | "default";
+  variant?: "default" | "outline";
 }) {
   const t = useT();
   const state = useRescanState(libraryID);
@@ -340,6 +342,7 @@ export function RescanButton({
     <Button
       type="button"
       size={size}
+      variant={variant}
       disabled={busy || roots.length === 0}
       title={roots.length === 0 ? t("rescanNeedsFolder") : undefined}
       onClick={() => void startRescan(libraryID, roots)}

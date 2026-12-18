@@ -3,7 +3,13 @@ export const workbenchPageStrings = {
   en: {
     libraryFoldersAndOptions: "Folders and options",
     manageLead: "Look after your libraries, their metadata and the people who use them.",
-    manageLibrariesLead: "Your libraries and their folders. Add a library, or rescan them all.",
+    fileLibraries: "File libraries",
+    librarySources: "Sources",
+    addLibrarySource: "Add source",
+    manageLibrariesLead: "Manage folders and scan for new media.",
+    manageSourcesLead: "Manage live channels, playlists and feeds.",
+    manageSourcesEmpty: "No sources yet.",
+    manageFilesEmpty: "No file libraries yet.",
     manageSubscriptionsLead:
       "Feeds the server checks for new items, and how many of them it keeps.",
     manageCollectionsLead: "Group items into collections, by hand or with smart rules.",
@@ -30,8 +36,13 @@ export const workbenchPageStrings = {
   fr: {
     libraryFoldersAndOptions: "Dossiers et options",
     manageLead: "Gérez vos bibliothèques, leurs métadonnées et les personnes qui les utilisent.",
-    manageLibrariesLead:
-      "Vos bibliothèques et leurs dossiers. Ajoutez une bibliothèque ou relancez l’analyse de toutes.",
+    fileLibraries: "Bibliothèques de fichiers",
+    librarySources: "Sources",
+    addLibrarySource: "Ajouter une source",
+    manageLibrariesLead: "Gérez les dossiers et recherchez de nouveaux médias.",
+    manageSourcesLead: "Gérez les chaînes en direct, les listes de lecture et les flux.",
+    manageSourcesEmpty: "Aucune source pour le moment.",
+    manageFilesEmpty: "Aucune bibliothèque de fichiers pour le moment.",
     manageSubscriptionsLead:
       "Les flux que le serveur consulte pour de nouveaux éléments, et combien il en garde.",
     manageCollectionsLead: "Regroupez des éléments en collections, à la main ou avec des règles.",
@@ -58,8 +69,13 @@ export const workbenchPageStrings = {
   de: {
     libraryFoldersAndOptions: "Ordner und Optionen",
     manageLead: "Pflege deine Bibliotheken, ihre Metadaten und die Personen, die sie nutzen.",
-    manageLibrariesLead:
-      "Deine Bibliotheken und ihre Ordner. Füge eine Bibliothek hinzu oder scanne alle neu.",
+    fileLibraries: "Dateibibliotheken",
+    librarySources: "Quellen",
+    addLibrarySource: "Quelle hinzufügen",
+    manageLibrariesLead: "Verwalte Ordner und suche nach neuen Medien.",
+    manageSourcesLead: "Verwalte Live-Sender, Wiedergabelisten und Feeds.",
+    manageSourcesEmpty: "Noch keine Quellen.",
+    manageFilesEmpty: "Noch keine Dateibibliotheken.",
     manageSubscriptionsLead:
       "Feeds, die der Server auf neue Elemente prüft, und wie viele davon er behält.",
     manageCollectionsLead: "Fasse Elemente zu Sammlungen zusammen, von Hand oder mit Regeln.",
@@ -86,8 +102,13 @@ export const workbenchPageStrings = {
   es: {
     libraryFoldersAndOptions: "Carpetas y opciones",
     manageLead: "Cuida tus bibliotecas, sus metadatos y a las personas que las usan.",
-    manageLibrariesLead:
-      "Tus bibliotecas y sus carpetas. Añade una biblioteca o vuelve a analizarlas todas.",
+    fileLibraries: "Bibliotecas de archivos",
+    librarySources: "Fuentes",
+    addLibrarySource: "Añadir fuente",
+    manageLibrariesLead: "Gestiona las carpetas y busca contenido nuevo.",
+    manageSourcesLead: "Gestiona canales en directo, listas de reproducción y feeds.",
+    manageSourcesEmpty: "Aún no hay fuentes.",
+    manageFilesEmpty: "Aún no hay bibliotecas de archivos.",
     manageSubscriptionsLead:
       "Fuentes que el servidor revisa en busca de elementos nuevos, y cuántos conserva.",
     manageCollectionsLead: "Agrupa elementos en colecciones, a mano o con reglas.",
@@ -115,8 +136,13 @@ export const workbenchPageStrings = {
   pt: {
     libraryFoldersAndOptions: "Pastas e opções",
     manageLead: "Cuide das suas bibliotecas, dos metadados e das pessoas que as usam.",
-    manageLibrariesLead:
-      "Suas bibliotecas e as pastas delas. Adicione uma biblioteca ou reanalise todas.",
+    fileLibraries: "Bibliotecas de arquivos",
+    librarySources: "Fontes",
+    addLibrarySource: "Adicionar fonte",
+    manageLibrariesLead: "Gerencie pastas e procure novas mídias.",
+    manageSourcesLead: "Gerencie canais ao vivo, listas de reprodução e feeds.",
+    manageSourcesEmpty: "Nenhuma fonte ainda.",
+    manageFilesEmpty: "Nenhuma biblioteca de arquivos ainda.",
     manageSubscriptionsLead:
       "Feeds que o servidor verifica em busca de itens novos, e quantos ele mantém.",
     manageCollectionsLead: "Agrupe itens em coleções, à mão ou com regras.",
