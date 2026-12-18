@@ -1004,3 +1004,90 @@ func TestRestoreManagedPathRefusesSymlinkedManifest(t *testing.T) {
 		t.Fatalf("refused restore moved the entry back: %v", err)
 	}
 }
+
+// restoreTrashFixture deletes one Library file into managed trash and returns
+// what the CORE-4770 tests need: the store, the trash record, the restored
+// original path and a server-readable file outside every Library root.
+func restoreTrashFixture(t *testing.T) (*store.Store, store.ManagedTrash, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "library")
+	outsideDir := filepath.Join(base, "outside")
+	for _, dir := range []string{root, outsideDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(root, "clip.mkv")
+	if err := os.WriteFile(original, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outside, []byte("outside the library"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trash, err := st.DeleteManagedPath(ctx, "library-local", original, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC())
+	if err != nil {
+		t.Fatalf("DeleteManagedPath: %v", err)
+	}
+	return st, trash, original, outside
+}
+
+// writeForgedTrashManifest overwrites a trash entry's manifest with a record
+// Core did not write, as someone with write access to the Library folder could.
+func writeForgedTrashManifest(t *testing.T, trash store.ManagedTrash, id, trashPath string) {
+	t.Helper()
+	manifest := fmt.Sprintf(`{"id":%q,"originalPath":%q,"trashPath":%q,"kind":%q,"deletedAt":"2023-11-14T22:13:20Z"}`,
+		id, trash.OriginalPath, trashPath, trash.Kind)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(trash.TrashPath), "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertRestoreRefusedKeepsOutside checks a refused restore left both the
+// Library path empty and the outside file in place.
+func assertRestoreRefusedKeepsOutside(t *testing.T, st *store.Store, trash store.ManagedTrash, original, outside string) {
+	t.Helper()
+	_, err := st.RestoreManagedPath(context.Background(), "library-local", trash.TrashID, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC())
+	if err == nil {
+		t.Fatal("RestoreManagedPath accepted a trash entry Core did not write, want refusal")
+	}
+	if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused restore wrote the Library path: %v", err)
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "outside the library" {
+		t.Fatalf("refused restore disturbed the file outside the Library: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: a planted manifest whose trashPath names a file outside the trash
+// entry must not move that file into the Library.
+func TestRestoreManagedPathRefusesForgedTrashPath(t *testing.T) {
+	st, trash, original, outside := restoreTrashFixture(t)
+	writeForgedTrashManifest(t, trash, trash.TrashID, outside)
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}
+
+// CORE-4770: a manifest is only valid in the entry directory it names.
+func TestRestoreManagedPathRefusesMismatchedTrashID(t *testing.T) {
+	st, trash, original, outside := restoreTrashFixture(t)
+	writeForgedTrashManifest(t, trash, "someotherentry", trash.TrashPath)
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}
+
+// CORE-4770: an entry replaced by a symlink must not be followed into the Library.
+func TestRestoreManagedPathRefusesSymlinkedEntry(t *testing.T) {
+	st, trash, original, outside := restoreTrashFixture(t)
+	if err := os.Remove(trash.TrashPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, trash.TrashPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}

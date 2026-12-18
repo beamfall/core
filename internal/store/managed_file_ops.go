@@ -936,7 +936,7 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	}
 	trashRoot := managedTrashRoot(root)
 	trashDir := filepath.Join(trashRoot, trashID)
-	trashPath := filepath.Join(trashDir, "entry")
+	trashPath := filepath.Join(trashDir, managedTrashEntryName)
 	move, err := s.prepareManagedMove(source.Path, trashPath)
 	if err != nil {
 		return ManagedTrash{}, err
@@ -1445,6 +1445,10 @@ func isManagedTrashInternal(root, path string) bool {
 	return rel == managedFileTrashDir || strings.HasPrefix(rel, managedFileTrashDir+string(filepath.Separator))
 }
 
+// managedTrashEntryName is the fixed name of the trashed file or folder inside
+// its entry directory, beside manifest.json.
+const managedTrashEntryName = "entry"
+
 func managedTrashRoot(root string) string {
 	return filepath.Join(root, managedFileTrashDir, "managed-fileops")
 }
@@ -1538,6 +1542,23 @@ func readManagedTrashManifest(dir string) (managedTrashManifest, error) {
 	}
 	if manifest.ID == "" || manifest.OriginalPath == "" || manifest.TrashPath == "" || manifest.Kind == "" {
 		return managedTrashManifest{}, ValidationError("managed trash manifest is invalid")
+	}
+	// The manifest lives in a Library folder, so its content is not trusted to
+	// name paths. DeleteManagedPath always writes the entry's own ID and
+	// <dir>/entry; anything else was not written by Core and could point a
+	// restore at a file outside the trash (CORE-4770).
+	if manifest.ID != filepath.Base(dir) || filepath.Clean(manifest.TrashPath) != filepath.Join(dir, managedTrashEntryName) {
+		return managedTrashManifest{}, ValidationError("managed trash manifest does not match its entry")
+	}
+	// A missing entry is the recoverable dangling-record state the sweep must
+	// still reclaim; restore then fails on the absent source. A symlinked entry
+	// would let a restore pull its target into the Library.
+	entry, err = root.Lstat(managedTrashEntryName)
+	if err == nil && entry.Mode()&os.ModeSymlink != 0 {
+		return managedTrashManifest{}, errManagedPathIdentity
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return managedTrashManifest{}, err
 	}
 	return manifest, nil
 }
