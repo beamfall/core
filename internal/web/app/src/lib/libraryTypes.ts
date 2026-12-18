@@ -28,10 +28,13 @@ export function libraryControls(
 ) {
   const live =
     isLiveSourcePlugin(plugin) || !!library.capabilities?.includes(LIVE_SOURCE_CAPABILITY);
-  // Without the catalog we still know which libraries are live. Keep other
-  // plugin entries reachable on either page until their type can be read.
-  const unknownType = types === null && !!library.pluginID && !live;
   const choices = (types ?? []).filter((type) => type.pluginID === library.pluginID);
+  // A host can omit a plugin or the plugin can offer both groups. Without
+  // a saved type ID keep ambiguous entries reachable on either page and
+  // only offer folder controls for roots that are already configured.
+  const remote = choices.filter(isRemoteType).length;
+  const unknownType =
+    !!library.pluginID && !live && (!choices.length || (remote > 0 && remote < choices.length));
   const limits = choices.map((type) => type.setup.folders);
   const folders = unknownType
     ? !!library.roots?.length
@@ -48,7 +51,7 @@ export function libraryControls(
     !unknownType &&
     folders &&
     (!library.mediaClasses?.length || library.mediaClasses.includes("video"));
-  const source = live || !folders || (choices.length > 0 && choices.every(isRemoteType));
+  const source = live || !folders || (remote > 0 && remote === choices.length);
   return { live, folders, required, max, scan, clips, source, unknownType };
 }
 
@@ -60,11 +63,18 @@ export function libraryRows(
   libraries: LibraryInfo[],
   types: LibraryTypeInfo[] | null,
   plugins: PluginSummary[],
+  sources: boolean,
 ) {
-  return libraries.map((library) => {
+  const allRows = libraries.map((library) => {
     const plugin = plugins.find((p) => p.id === library.pluginID);
     return { library, plugin, controls: libraryControls(library, types, plugin) };
   });
+  // Rescan all includes optional source downloads on both management surfaces.
+  return {
+    rows: allRows.filter(({ controls }) => controls.unknownType || controls.source === sources),
+    scannable: allRows.filter(({ controls }) => controls.scan).map(({ library }) => library),
+    allRows,
+  };
 }
 
 // The media types a new Library can be (CORE-1156). One list for every surface

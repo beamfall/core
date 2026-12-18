@@ -848,12 +848,7 @@ function LibrarySettings({ sources }: { sources: boolean }) {
 
   const pluginList = plugins.data ?? [];
   const libraryList = libs.data ?? [];
-  const allRows = libraryRows(libraryList, types.data, pluginList);
-  const rows = allRows.filter(
-    ({ controls }) => controls.unknownType || controls.source === sources,
-  );
-  // Rescan all covers every server folder, including optional source downloads.
-  const scannable = allRows.filter((row) => row.controls.scan).map((row) => row.library);
+  const { rows, scannable, allRows } = libraryRows(libraryList, types.data, pluginList, sources);
   // Only the first load shows a skeleton. A later refresh (every folder save
   // starts one) keeps the cards mounted, so it cannot discard a path typed in
   // another card or a library name typed in the add panel.

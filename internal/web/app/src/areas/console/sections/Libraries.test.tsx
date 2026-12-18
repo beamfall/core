@@ -1281,6 +1281,28 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     expect(router.state.location.pathname).toBe("/console/libraries");
   });
 
+  it("preserves a mixed plugin's folder bookmark and offers each type on its own page", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchLibraryTypes).mockResolvedValue([
+      { ...PODCASTS, pluginID: files.pluginID },
+      FILMS,
+    ]);
+    vi.mocked(fetchLibraries).mockResolvedValue([files]);
+    const router = renderDestination("/console/libraries#folders-local");
+    expect(await screen.findByRole("article", { name: "Cinema" })).toBeVisible();
+    expect(document.getElementById("folders-local")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove /films" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rescan library" })).toBeEnabled();
+    expect(screen.queryByText("Preview clips")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add a library" }));
+    expect(await screen.findByRole("radio", { name: "Films" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Podcasts" })).toBeNull();
+    await act(async () => router.navigate("/console/sources#add-source"));
+    expect(await screen.findByRole("article", { name: "Cinema" })).toBeVisible();
+    expect(await screen.findByRole("radio", { name: "Podcasts" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Films" })).toBeNull();
+  });
+
   it("keeps downloads in the server-wide rescan and skips live streams", async () => {
     vi.mocked(fetchLibraryTypes).mockResolvedValue([FILMS, LIVE_TV, PODCASTS]);
     vi.mocked(fetchLibraries).mockResolvedValue([

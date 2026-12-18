@@ -240,6 +240,74 @@ describe("LibrariesPage folder tree", () => {
     expect(await screen.findByRole("button", { name: "Create Library" })).toBeEnabled();
   });
 
+  const feedType = {
+    pluginID: "combined",
+    id: "feed",
+    displayName: "Feed",
+    group: "remote",
+    setup: { kind: "feed", folders: { min: 0, max: 1 }, fields: null },
+  };
+  const fileType = {
+    ...feedType,
+    id: "files",
+    displayName: "Files",
+    group: "local",
+    setup: { kind: "folder", folders: { min: 1, max: 0 }, fields: null },
+  };
+  const saved = {
+    id: "saved",
+    pluginID: "combined",
+    title: "News",
+    previewClips: true,
+    restricted: false,
+    roots: [],
+  };
+
+  it.each([
+    { label: "missing", types: [{ ...fileType, pluginID: "another" }] },
+    { label: "mixed", types: [fileType, feedType] },
+  ])("keeps a $label plugin entry reachable without invented controls", async ({ types }) => {
+    vi.mocked(fetchLibraries).mockResolvedValueOnce([saved]);
+    vi.mocked(fetchLibraryTypes).mockResolvedValueOnce(types);
+    const page = (sourcesOnly: boolean) => (
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled sourcesOnly={sourcesOnly} />
+        </MemoryRouter>
+      </I18nProvider>
+    );
+    const view = render(page(false));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "News" }));
+    expect(screen.queryByRole("switch", { name: "Preview clips" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /rescan|add folder/i })).toBeNull();
+    view.rerender(page(true));
+    expect(screen.getByRole("button", { name: "News" })).toBeVisible();
+  });
+
+  it("rescans saved downloads and file libraries once each, excluding live sources", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValueOnce([
+      { ...saved, roots: ["/downloads"] },
+      { ...saved, id: "files", pluginID: null, title: "Files", roots: ["/media"] },
+      { ...saved, id: "live", pluginID: "tv", capabilities: ["live-source"], roots: ["/stale"] },
+    ]);
+    vi.mocked(fetchLibraryTypes).mockResolvedValueOnce([feedType]);
+    vi.mocked(scanLibrary).mockResolvedValue({ id: "scan-job", status: "queued" });
+    vi.mocked(fetchJobs).mockResolvedValue([]);
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Rescan all libraries" }));
+    expect(scanLibrary).toHaveBeenCalledWith("saved", "/downloads");
+    expect(scanLibrary).toHaveBeenCalledWith("files", "/media");
+    expect(scanLibrary).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps an optional saved folder on the feed row without an all-libraries scan", async () => {
     vi.mocked(fetchLibraries).mockResolvedValueOnce([
       {

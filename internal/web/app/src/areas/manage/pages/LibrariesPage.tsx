@@ -169,12 +169,12 @@ export function LibrariesPage({
     }
   };
 
-  const rows = libraryRows(libraries, typesFailed && !types.length ? null : types, plugins).filter(
-    (row) => row.controls.unknownType || row.controls.source === sourcesOnly,
+  const { rows, scannable } = libraryRows(
+    libraries,
+    typesFailed && !types.length ? null : types,
+    plugins,
+    sourcesOnly,
   );
-  const scannable = rows
-    .filter((row) => !row.controls.unknownType && row.controls.scan)
-    .map((row) => row.library);
   const renderRow = ({ library, controls, plugin }: (typeof rows)[number]) => (
     <LibraryRow
       key={library.id}
