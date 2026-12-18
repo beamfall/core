@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -38,6 +39,28 @@ func (s station) stream(ctx context.Context, out io.Writer) error {
 	return ctx.Err()
 }
 
+// Leave the response uncommitted until FFmpeg produces the first bytes.
+type streamWriter struct {
+	w       http.ResponseWriter
+	started bool
+}
+
+func (out *streamWriter) Write(data []byte) (int, error) {
+	if len(data) == 0 {
+		return 0, nil
+	}
+	if out.started {
+		return out.w.Write(data)
+	}
+	out.w.Header().Set("Content-Type", "video/mp2t")
+	out.started = true
+	n, err := out.w.Write(data)
+	if err == nil {
+		err = http.NewResponseController(out.w).Flush()
+	}
+	return n, err
+}
+
 // Handler serves only the fixed station keys over the private socket.
 func Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -55,11 +78,13 @@ func Handler() http.Handler {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			w.Header().Set("Content-Type", "video/mp2t")
-			if err := http.NewResponseController(w).Flush(); err != nil {
-				return
+			out := &streamWriter{w: w}
+			if err := s.stream(r.Context(), out); err != nil && r.Context().Err() == nil {
+				slog.Warn("development playout failed", "station", s.key, "error", err)
+				if !out.started {
+					http.Error(w, "station unavailable", http.StatusBadGateway)
+				}
 			}
-			_ = s.stream(r.Context(), w)
 		})
 	}
 	return mux

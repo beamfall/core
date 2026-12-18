@@ -31,6 +31,7 @@ services:
       args:
         BEAMFALL_DEV_LIVE: "1"
     init: true
+    restart: on-failure
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -47,5 +49,28 @@ func TestPrivatePlayout(t *testing.T) {
 	}
 	if _, _, err := openSocket(ctx, "other", socket); err == nil {
 		t.Fatal("playout must not follow redirects")
+	}
+}
+
+func TestPrivatePlayoutEncoderUnavailable(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		t.Fatal("expected empty encoder search path")
+	}
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/feed/deep", nil))
+	if rec.Code != http.StatusBadGateway || rec.Header().Get("Content-Type") == "video/mp2t" {
+		t.Fatalf("unexpected station response: %d, %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPrivatePlayoutFirstBytes(t *testing.T) {
+	rec := httptest.NewRecorder()
+	out := streamWriter{w: rec}
+	if _, err := out.Write([]byte("first packet")); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.Flushed || rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "video/mp2t" || rec.Body.String() != "first packet" {
+		t.Fatal("initial media response was not flushed")
 	}
 }

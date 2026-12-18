@@ -54,7 +54,7 @@ func openSocket(ctx context.Context, key, socket string) (scrape.OriginResponse,
 	if err != nil {
 		return scrape.OriginResponse{}, true, err
 	}
-	transport := http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 5 * time.Second,
+	transport := http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 25 * time.Second,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			dialer := net.Dialer{Timeout: 3 * time.Second}
 			return dialer.DialContext(ctx, "unix", socket)
