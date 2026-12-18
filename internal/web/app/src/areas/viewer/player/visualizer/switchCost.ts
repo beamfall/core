@@ -20,10 +20,12 @@ export const SWITCH_BUDGET_MS = (1000 / 60) * 0.9;
 export const MIN_SWITCH_SCALE = 0.5;
 /** Scale steps, per side: few, so the targets of a switch are reused between switches. */
 export const SWITCH_SCALES: readonly number[] = [1, 0.9, 0.8, 0.7, 0.6, MIN_SWITCH_SCALE];
-/** Weight of each new sample in the running estimate. */
+/** Weight of each new sample in the running estimate, once it has SETTLED samples; before
+ * that each sample weighs as much as those before it, so the first one does not stick. */
 const EMA = 0.25;
-/** A sample is clamped to this factor of the estimate either way, so a stalled poll or a
- * burst of other GPU work moves it only a step. */
+const SETTLED = 4;
+/** A settled estimate clamps a sample to this factor of itself either way, so a stalled poll or
+ * a burst of other GPU work moves it only a step. */
 const OUTLIER = 2;
 /** The least share of a switch frame's pixel cost that must differ from the two visuals' own
  * frames for it to separate the fixed passes: near a scale of 0.7 per side it cannot. */
@@ -44,15 +46,24 @@ export function switchScale(
   return MIN_SWITCH_SCALE;
 }
 
-function blend(previous: number | undefined, sample: number): number {
-  if (previous === undefined) return sample;
-  const clamped = Math.min(previous * OUTLIER, Math.max(previous / OUTLIER, sample));
-  return previous + EMA * (clamped - previous);
+// A running estimate and the samples it has taken.
+interface Estimate {
+  value: number;
+  samples: number;
+}
+
+function blend(previous: Estimate | undefined, sample: number): Estimate {
+  if (!previous) return { value: sample, samples: 1 };
+  const samples = previous.samples + 1;
+  const { value } = previous;
+  if (samples <= SETTLED) return { value: value + (sample - value) / samples, samples };
+  const clamped = Math.min(value * OUTLIER, Math.max(value / OUTLIER, sample));
+  return { value: value + EMA * (clamped - value), samples };
 }
 
 // A visual's whole frame in ms per million canvas pixels, and its render pixels per canvas pixel.
 interface Frame {
-  total: number;
+  total: Estimate;
   ratio: number;
 }
 
@@ -60,7 +71,11 @@ const valid = (n: number) => Number.isFinite(n) && n > 0;
 
 export class SwitchCosts {
   private readonly frames = new Map<string, Frame>();
-  private fixed: number | undefined;
+  private fixedEstimate: Estimate | undefined;
+
+  private get fixed(): number | undefined {
+    return this.fixedEstimate?.value;
+  }
 
   /** The passes at the canvas size, in ms per million canvas pixels, once separated. */
   get fixedMsPerMp(): number | undefined {
@@ -72,7 +87,7 @@ export class SwitchCosts {
   visualMsPerMp(key: string): number | undefined {
     const frame = this.frames.get(key);
     if (!frame) return undefined;
-    return Math.max(0, frame.total - (this.fixed ?? 0)) / frame.ratio;
+    return Math.max(0, frame.total.value - (this.fixed ?? 0)) / frame.ratio;
   }
 
   /** A frame of one visual: `ms` for `pixels` render pixels on a canvas of `canvas` pixels. */
@@ -88,8 +103,11 @@ export class SwitchCosts {
   /**
    * A switch frame: both visuals and the blend over `pixels` render pixels each, then the
    * passes at the canvas size, in `ms`. With both visuals' own frames known it separates the
-   * fixed passes. With only the outgoing one known the rest is the incoming one's (the blend,
-   * a single texture pass, is folded in, which errs towards a lower scale).
+   * fixed passes. With only the outgoing one and the fixed passes known the rest is the
+   * incoming one's (the blend, a single texture pass, is folded in, which errs towards a lower
+   * scale). Before the fixed passes are known it learns nothing: at a lower scale their share
+   * of the frame does not scale with the visuals, so the incoming visual would be misjudged and
+   * a later separation with it skewed.
    */
   recordSwitch(outKey: string, inKey: string, ms: number, pixels: number, canvas: number): void {
     const out = this.frames.get(outKey);
@@ -103,14 +121,19 @@ export class SwitchCosts {
       const share = ratio / out.ratio + ratio / incoming.ratio;
       if (1 - share < SEPARATION) return;
       const sample =
-        (total - ratio * (out.total / out.ratio + incoming.total / incoming.ratio)) / (1 - share);
-      const bounded = Math.min(Math.max(sample, 1e-3), out.total, incoming.total);
-      this.fixed = blend(this.fixed, bounded);
+        (total - ratio * (out.total.value / out.ratio + incoming.total.value / incoming.ratio)) /
+        (1 - share);
+      // A sample outside what either visual's whole frame allows is noise, not a cost.
+      if (!(sample > 0) || sample > Math.min(out.total.value, incoming.total.value)) return;
+      this.fixedEstimate = blend(this.fixedEstimate, sample);
       return;
     }
-    const f = this.fixed ?? 0;
-    const visual = (total - f) / ratio - (out.total - f) / out.ratio;
-    if (visual > 0) this.frames.set(inKey, { total: f + visual * out.ratio, ratio: out.ratio });
+    const f = this.fixed;
+    if (f === undefined) return;
+    const visual = (total - f) / ratio - (out.total.value - f) / out.ratio;
+    if (visual > 0) {
+      this.frames.set(inKey, { total: blend(undefined, f + visual * out.ratio), ratio: out.ratio });
+    }
   }
 
   /**

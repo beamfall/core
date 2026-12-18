@@ -199,7 +199,8 @@ function recordingGl() {
   const lastClear = new Map<unknown, number[]>();
   const formatReads: unknown[] = [];
   const packed = new Uint32Array(4);
-  const gpu = { busy: false };
+  // Fences in `pending` stay unsignalled even when the GPU is otherwise idle.
+  const gpu = { busy: false, pending: new Set<unknown>() };
   const waits: number[] = [];
   // The order of the frames' blits to the canvas, the fences and the pack buffer reads; the
   // framebuffer status checks; and the textures created.
@@ -265,7 +266,7 @@ function recordingGl() {
       if (key === "clientWaitSync")
         return (_: unknown, __: unknown, timeout: number) => {
           waits.push(timeout);
-          return gpu.busy ? TIMEOUT_EXPIRED : CONDITION_SATISFIED;
+          return gpu.busy || gpu.pending.has(_) ? TIMEOUT_EXPIRED : CONDITION_SATISFIED;
         };
       if (key === "getBufferSubData")
         return (_: unknown, __: unknown, into: Uint32Array) => {
@@ -476,29 +477,136 @@ describe("Renderer geometry (CORE-2516)", () => {
     expect(layer.mock.lastCall?.slice(3, 5)).toEqual([size.renderWidth, size.renderHeight]);
   });
 
-  // CORE-4757: the cost of a visual is learned from fences polled without waiting.
-  it("learns a visual's GPU cost from fences it never waits on", () => {
-    const { draw, r, waits } = make();
+  // CORE-4757: allocating at the start of a switch stalls it, so targets kept from an earlier
+  // switch serve a later one that may render larger, and the scale only steps down.
+  it("reuses a switch's lower-scale targets for a later switch that fits them", () => {
+    const { draw, r, count } = make();
     draw(640, 360);
-    const costs = new SwitchCosts();
-    Object.assign(r, { costs, probeAt: 0, visual: { visual: { id: "a" } } });
-    draw(640, 360);
-    const probe = r.probe as { fences: unknown[]; submitted: number };
-    expect(probe.fences).toHaveLength(2);
-    probe.submitted -= 10;
-    (Renderer.prototype as unknown as { pollProbe: () => void }).pollProbe.call(r);
-    expect(r.probe).toBeNull();
     const size = r.size as { renderWidth: number; renderHeight: number };
-    const pixels = size.renderWidth * size.renderHeight;
-    const ms = ((costs.visualMsPerMp(`a|${r.level}`) ?? 0) * pixels) / 1e6;
-    expect(ms).toBeGreaterThanOrEqual(10);
-    expect(ms).toBeLessThan(20);
-    // One frame alone cannot separate the passes at the canvas size.
-    expect(costs.fixedMsPerMp).toBeUndefined();
-    expect(waits.every((t) => t === 0)).toBe(true);
-    // The next frame within PROBE_INTERVAL_MS adds no fences of its own.
-    draw(640, 360);
-    expect(r.probe).toBeNull();
+    const priv = Renderer.prototype as unknown as Record<string, (...a: unknown[]) => void>;
+    const reduced = () => r.reduced as { renderWidth: number; renderHeight: number };
+    priv.startReduced.call(r, size, 0.6);
+    const first = reduced();
+    const textures = count.textures;
+    priv.startReduced.call(r, size, 0.9);
+    expect(reduced()).toBe(first);
+    expect(count.textures).toBe(textures);
+    // A switch that needs fewer pixels steps down once.
+    priv.startReduced.call(r, size, 0.5);
+    expect(reduced()).not.toBe(first);
+    expect(reduced().renderWidth).toBe(size.renderWidth / 2);
+    expect(count.textures).toBe(textures + 3);
+  });
+
+  // CORE-4757: the cost of a visual is learned from fences polled without waiting. Chrome on
+  // ANGLE Metal signals a frame's fences together, so a frame is timed from its submission, or
+  // from the end of the frame the GPU was still on, to the poll interval its end was seen in.
+  describe("GPU cost probe (CORE-4757)", () => {
+    type Probe = { end: unknown; start: number | null; submitted: number; polled: number };
+    const poll = (r: Record<string, unknown>) =>
+      (Renderer.prototype as unknown as { pollProbe: () => void }).pollProbe.call(r);
+    const setup = () => {
+      const m = make();
+      m.draw(640, 360);
+      const costs = new SwitchCosts();
+      Object.assign(m.r, { costs, probeAt: 0, visual: { visual: { id: "a" } } });
+      const size = m.r.size as { renderWidth: number; renderHeight: number };
+      const ms = () =>
+        ((costs.visualMsPerMp(`a|${m.r.level}`) ?? 0) * size.renderWidth * size.renderHeight) / 1e6;
+      return { ...m, costs, ms };
+    };
+    // The probe's times moved back so its end is seen about `ms` after it started.
+    const age = (probe: Probe, ms: number) => {
+      const now = performance.now();
+      probe.start = now - ms - 1;
+      probe.submitted = now - ms - 1;
+      probe.polled = now - 2;
+    };
+
+    it("times a frame from its submission to its end, never waiting", () => {
+      const { draw, r, waits, costs, ms } = setup();
+      draw(640, 360);
+      const probe = r.probe as Probe;
+      expect(probe.start).toBe(probe.submitted);
+      age(probe, 10);
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(ms()).toBeGreaterThanOrEqual(9);
+      expect(ms()).toBeLessThan(11);
+      // One frame alone cannot separate the passes at the canvas size.
+      expect(costs.fixedMsPerMp).toBeUndefined();
+      expect(waits.every((t) => t === 0)).toBe(true);
+      // The next frame within PROBE_INTERVAL_MS starts no probe.
+      draw(640, 360);
+      expect(r.probe).toBeNull();
+    });
+
+    it("keeps polling a slow frame and times it to the poll it ended in", () => {
+      const { draw, r, gpu, ms } = setup();
+      draw(640, 360);
+      const probe = r.probe as Probe;
+      gpu.pending.add(probe.end);
+      poll(r);
+      poll(r);
+      expect(r.probe).toBe(probe);
+      gpu.pending.clear();
+      age(probe, 20);
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(ms()).toBeGreaterThanOrEqual(19);
+      expect(ms()).toBeLessThan(21);
+    });
+
+    it("drops a frame whose end was seen after a late poll", () => {
+      const { draw, r, costs } = setup();
+      draw(640, 360);
+      const probe = r.probe as Probe;
+      age(probe, 10);
+      probe.polled -= 20;
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+    });
+
+    it("times a frame queued behind another from that frame's end", () => {
+      const { draw, r, gpu, ms } = setup();
+      // The GPU is still on the frame before the probed one when it is drawn.
+      gpu.busy = true;
+      r.probeAt = Number.POSITIVE_INFINITY;
+      draw(640, 360);
+      r.probeAt = 0;
+      draw(640, 360);
+      const probe = r.probe as Probe & { before: unknown };
+      expect(probe.before).toBeTruthy();
+      expect(probe.start).toBeNull();
+      // The frame before ends; the probed one has not.
+      gpu.busy = false;
+      gpu.pending.add(probe.end);
+      poll(r);
+      expect(probe.start).not.toBeNull();
+      gpu.pending.clear();
+      age(probe, 6);
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(ms()).toBeGreaterThanOrEqual(5);
+      expect(ms()).toBeLessThan(7);
+    });
+
+    it("drops a queued frame whose end was seen with the end of the frame before it", () => {
+      const { draw, r, gpu, costs, deleted } = setup();
+      gpu.busy = true;
+      r.probeAt = Number.POSITIVE_INFINITY;
+      draw(640, 360);
+      r.probeAt = 0;
+      draw(640, 360);
+      const probe = r.probe as Probe & { before: unknown };
+      gpu.busy = false;
+      poll(r);
+      expect(r.probe).toBeNull();
+      expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+      expect(deleted.has(probe.before)).toBe(true);
+      expect(deleted.has(probe.end)).toBe(true);
+    });
   });
 
   // Codex round 24: the host cannot know what the canvas replaced on screen, so the first frame

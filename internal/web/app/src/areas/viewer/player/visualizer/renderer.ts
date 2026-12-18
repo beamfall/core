@@ -27,7 +27,7 @@ import {
 } from "./limiter";
 import type { Oscillux } from "./oscillux";
 import { shaderSource } from "./oscillux";
-import { SwitchCosts } from "./switchCost";
+import { MIN_SWITCH_SCALE, SwitchCosts } from "./switchCost";
 import { AMBIENT, type Visual } from "./visuals";
 
 export { BLACK_S, FADE_S, type LimiterWindow, limiterWindow } from "./limiter";
@@ -253,22 +253,27 @@ interface ReducedSwitch {
   active: boolean;
 }
 
-// A frame whose GPU time is being measured: fences before the visual pass and after the passes
-// at the canvas size, with the time each was first seen signalled. A fence between them would
-// tell nothing more: Chrome on ANGLE Metal reports a frame's fences signalled together.
+// A frame whose GPU time is being measured (CORE-4757). Fences inside a frame cannot time it:
+// Chrome on ANGLE Metal reports every fence of a frame signalled at once. So the frame is timed
+// from its submission, or from the end of the frame before it when the GPU was still on that
+// one, to the end of its own last pass. `before` is that earlier frame's fence, and `start` the
+// time it was seen signalled; each time is the middle of the poll interval it was seen in.
 interface Probe {
-  fences: WebGLSync[];
-  seen: (number | null)[];
+  end: WebGLSync;
+  before: WebGLSync | null;
+  start: number | null;
   submitted: number;
-  polls: number;
+  polled: number;
   outKey: string | null;
   inKey: string;
   pixels: number;
   canvas: number;
 }
 
-/** How often a probe's fences are polled, and how long before it is abandoned, in ms. */
+/** How often a probe's fences are polled, and how long before it is abandoned, in ms. A fence
+ * seen after a longer gap between polls (timers held back by other work) times nothing. */
 const PROBE_POLL_MS = 2;
+const PROBE_GAP_MS = 8;
 const PROBE_LIMIT_MS = 250;
 /** The least time between measured frames: their extra fences split the GPU's work. */
 const PROBE_INTERVAL_MS = 100;
@@ -340,6 +345,9 @@ export class Renderer {
   private frameSubmitted = 0;
   private frameGpuMs: number | null | undefined;
   private frameTimer: ReturnType<typeof setTimeout> | undefined;
+  // The last frame's fence when the GPU had not finished it at the check, kept for one draw so a
+  // probe of the next frame can time that frame from its end (CORE-4757).
+  private busyFrame: WebGLSync | null = null;
   private level = TOP_LEVEL;
   // GPU cost per visual on this device and the frame being measured, which pick the scale of
   // each switch, and the targets of a switch rendered below the render size (CORE-4757).
@@ -868,10 +876,8 @@ export class Renderer {
     }
     const layer = this.visual;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
-    const probe =
-      !fading && !started && !this.probe && !!this.costs && performance.now() >= this.probeAt;
-    const fences: WebGLSync[] = [];
-    if (probe) fences.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) as WebGLSync);
+    const probe = !fading && !started && !this.probe && performance.now() >= this.probeAt;
+    const before = this.takeBusyFrame(probe);
 
     // 1. The visual at its render size, reading its previous frame; during a switch the
     // outgoing one too, and with both the blend: at the render size, or at a lower scale for a
@@ -936,10 +942,10 @@ export class Renderer {
     this.showLimited(size);
     if (!fading) this.undrawn = false;
     if (probe) {
-      fences.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) as WebGLSync);
       const blended = blending && this.outgoing;
       this.startProbe(
-        fences,
+        gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) as WebGLSync,
+        before,
         blended ? this.costKey(this.outgoing as Layer) : null,
         this.costKey(layer),
         rW * rH,
@@ -1169,9 +1175,25 @@ export class Renderer {
     if (!sync) return null;
     this.frameSync = null;
     const status = this.gl.clientWaitSync(sync, 0, 0);
+    if (status === this.gl.TIMEOUT_EXPIRED) {
+      if (this.busyFrame) this.gl.deleteSync(this.busyFrame);
+      this.busyFrame = sync;
+      return null;
+    }
     this.gl.deleteSync(sync);
-    if (status === this.gl.TIMEOUT_EXPIRED || status === this.gl.WAIT_FAILED) return null;
+    if (status === this.gl.WAIT_FAILED) return null;
     return performance.now() - this.frameSubmitted;
+  }
+
+  // The last frame's fence for a probe of this one, while the GPU is still on that frame; null,
+  // and the fence released, when the GPU has finished it or no probe starts.
+  private takeBusyFrame(probe: boolean): WebGLSync | null {
+    const sync = this.busyFrame;
+    this.busyFrame = null;
+    if (!sync) return null;
+    if (probe && this.gl.clientWaitSync(sync, 0, 0) === this.gl.TIMEOUT_EXPIRED) return sync;
+    this.gl.deleteSync(sync);
+    return null;
   }
 
   // Abandons the read in flight: the frame it read is no longer the one on screen.
@@ -1270,6 +1292,7 @@ export class Renderer {
     clearTimeout(this.frameTimer);
     if (this.frameSync) gl.deleteSync(this.frameSync);
     this.frameSync = null;
+    this.takeBusyFrame(false);
     this.endProbe();
     for (const p of this.linked.keys()) this.releaseProgram(p);
     // Fields a failed constructor never reached are undefined; GL treats them as null.
@@ -1471,12 +1494,19 @@ export class Renderer {
   }
 
   // Readies the targets of a switch below the render size: the outgoing visual's last frame
-  // scaled into them and the incoming visual's pair black.
+  // scaled into them and the incoming visual's pair black. Targets kept from an earlier switch
+  // serve while they are no larger than this one needs and no smaller than MIN_SWITCH_SCALE
+  // allows, so the scale only steps down within a render size: allocating at the start of a
+  // switch can stall several refreshes, the moment the switch is meant to keep smooth.
   private startReduced(size: Size, scale: number): void {
     const w = Math.max(1, Math.round(size.renderWidth * scale));
     const h = Math.max(1, Math.round(size.renderHeight * scale));
+    const minW = Math.round(size.renderWidth * MIN_SWITCH_SCALE);
+    const minH = Math.round(size.renderHeight * MIN_SWITCH_SCALE);
     let r = this.reduced;
-    if (!r || r.renderWidth !== w || r.renderHeight !== h) {
+    const fits = (t: ReducedSwitch) =>
+      t.renderWidth <= w && t.renderHeight <= h && t.renderWidth >= minW && t.renderHeight >= minH;
+    if (!r || !fits(r)) {
       this.freeReduced();
       const { internal, type } = this.feedbackFormat;
       const targets = [0, 1, 2].map(() => {
@@ -1501,22 +1531,24 @@ export class Renderer {
     }
   }
 
-  // Measures a frame's GPU time from its fences, polled without waiting (CORE-4757). The start
-  // fence signals when the GPU reaches the frame, so a frame queued behind another is timed
-  // from there; one seen at the first poll was reached by about its submission.
+  // Measures a frame's GPU time from fences polled without waiting (CORE-4757): from its
+  // submission, or from the end of the frame before it if that came later, to its end.
   private startProbe(
-    fences: WebGLSync[],
+    end: WebGLSync,
+    before: WebGLSync | null,
     outKey: string | null,
     inKey: string,
     pixels: number,
     canvas: number,
   ): void {
-    this.probeAt = performance.now() + PROBE_INTERVAL_MS;
+    const now = performance.now();
+    this.probeAt = now + PROBE_INTERVAL_MS;
     this.probe = {
-      fences,
-      seen: [null, null],
-      submitted: performance.now(),
-      polls: 0,
+      end,
+      before,
+      start: before ? null : now,
+      submitted: now,
+      polled: now,
       outKey,
       inKey,
       pixels,
@@ -1530,20 +1562,34 @@ export class Renderer {
     if (!probe || this.disposed) return;
     const gl = this.gl;
     const now = performance.now();
-    probe.polls++;
-    for (let i = 0; i < probe.fences.length; i++) {
-      if (probe.seen[i] !== null) continue;
-      const status = gl.clientWaitSync(probe.fences[i], 0, 0);
-      if (status === gl.WAIT_FAILED) return this.endProbe();
-      if (status === gl.TIMEOUT_EXPIRED) break;
-      probe.seen[i] = i === 0 && probe.polls === 1 ? probe.submitted : now;
-    }
-    const [start, end] = probe.seen;
-    if (start !== null && end !== null) {
-      const { outKey, inKey, pixels, canvas } = probe;
-      if (outKey) this.costs.recordSwitch(outKey, inKey, end - start, pixels, canvas);
-      else this.costs.recordFrame(inKey, end - start, pixels, canvas);
-      return this.endProbe();
+    const seen = (probe.polled + now) / 2;
+    const precise = now - probe.polled <= PROBE_GAP_MS;
+    probe.polled = now;
+    const signalled = (sync: WebGLSync): boolean | null => {
+      const status = gl.clientWaitSync(sync, 0, 0);
+      return status === gl.WAIT_FAILED ? null : status !== gl.TIMEOUT_EXPIRED;
+    };
+    if (probe.start === null && probe.before) {
+      const done = signalled(probe.before);
+      if (done === null) return this.endProbe();
+      if (done) {
+        // Seen with the frame's own end, the two cannot be told apart.
+        const ended = signalled(probe.end);
+        if (ended !== false || !precise) return this.endProbe();
+        probe.start = seen;
+      }
+    } else if (probe.start !== null) {
+      const ended = signalled(probe.end);
+      if (ended === null) return this.endProbe();
+      if (ended) {
+        if (precise) {
+          const { outKey, inKey, pixels, canvas } = probe;
+          const ms = seen - probe.start;
+          if (outKey) this.costs.recordSwitch(outKey, inKey, ms, pixels, canvas);
+          else this.costs.recordFrame(inKey, ms, pixels, canvas);
+        }
+        return this.endProbe();
+      }
     }
     if (now - probe.submitted > PROBE_LIMIT_MS) return this.endProbe();
     this.probeTimer = setTimeout(() => this.pollProbe(), PROBE_POLL_MS);
@@ -1553,7 +1599,9 @@ export class Renderer {
     clearTimeout(this.probeTimer);
     const probe = this.probe;
     this.probe = null;
-    if (probe) for (const f of probe.fences) this.gl.deleteSync(f);
+    if (!probe) return;
+    this.gl.deleteSync(probe.end);
+    if (probe.before) this.gl.deleteSync(probe.before);
   }
 
   // Copies one target into another, scaling with linear filtering when the sizes differ.

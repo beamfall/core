@@ -81,9 +81,9 @@ describe("SwitchCosts", () => {
     expect(costs.visualMsPerMp("z")).toBeUndefined();
   });
 
-  it("moves an estimate only a step on an outlier and ignores invalid samples", () => {
+  it("moves a settled estimate only a step on an outlier and ignores invalid samples", () => {
     const costs = new SwitchCosts();
-    costs.recordFrame("a", 10, PX, PX);
+    for (let i = 0; i < 4; i++) costs.recordFrame("a", 10, PX, PX);
     costs.recordFrame("a", 1000, PX, PX);
     // The sample is clamped to twice the estimate and weighted a quarter: 10 + 0.25 * 10.
     expect(visualMs(costs, "a")).toBeCloseTo(12.5);
@@ -91,6 +91,31 @@ describe("SwitchCosts", () => {
     costs.recordFrame("a", 5, 0, PX);
     costs.recordFrame("a", 5, PX, 0);
     expect(visualMs(costs, "a")).toBeCloseTo(12.5);
+  });
+
+  it("averages its first samples, so a bad first one does not stick", () => {
+    const costs = new SwitchCosts();
+    costs.recordFrame("a", 1, PX, PX);
+    for (let i = 0; i < 3; i++) costs.recordFrame("a", 13, PX, PX);
+    expect(visualMs(costs, "a")).toBeCloseTo(10);
+  });
+
+  it("learns no incoming visual before the fixed passes are separated", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    switched(costs, "a", "y", 24, 0.5);
+    expect(costs.visualMsPerMp("y")).toBeUndefined();
+  });
+
+  it("drops a separation sample no fixed cost could explain", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    frame(costs, "b", 2);
+    // Faster than both visuals at that scale with no fixed passes at all.
+    costs.recordSwitch("a", "b", 1, 0.25 * PX, PX);
+    expect(costs.fixedMsPerMp).toBeUndefined();
+    switched(costs, "a", "b", 12, 0.5);
+    expect(((costs.fixedMsPerMp ?? 0) * PX) / 1e6).toBeCloseTo(FIXED);
   });
 
   it("scales the fixed passes with the canvas", () => {
