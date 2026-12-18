@@ -95,6 +95,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		allowsVideo := true
 		if resolver, ok := identifier.(PluginMediaClassResolver); ok && pluginID != "" {
 			classes := resolver.PluginMediaClasses(pluginID)
+			state.mediaClasses = classes
 			state.imageRule = ImageRuleFor(classes)
 			allowsVideo = slices.Contains(classes, store.MediaClassVideo)
 		}
@@ -123,13 +124,18 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			state.parser = parsers[pluginID]
 			_, state.folderPosters = state.parser.(folderPosterParser)
 			_, state.parserReadsTags = state.parser.(embeddedTagParser)
+			if tagged, ok := state.parser.(interface{ TagHydrationMarker() string }); ok {
+				state.tagHydrationMarker = tagged.TagHydrationMarker()
+			}
 			state.metadataHydrator = metadataHydrators[pluginID]
 			if state.metadataHydrator != nil {
 				state.metadataCapability = state.metadataHydrator.Capability()
 			}
 		}
 	}
-	if req.Backfill && state.metadataHydrator != nil && prober != nil {
+	// An interrupted tag refresh leaves its marker unset. Replay must finish
+	// hydration even when the ordinary scan now sees an unchanged file.
+	if (req.Backfill || state.tagHydrationMarker != "") && state.metadataHydrator != nil && prober != nil {
 		stale, err := metadataBackfillStale(ctx, st, req.LibraryID, state.metadataCapability)
 		if err != nil {
 			return Result{}, err
@@ -252,11 +258,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	// pass may infer that its already catalogued items should disappear.
 	canRetire := true
 	if state.libraryPluginID != "" {
-		var classes []store.MediaClass
-		if resolver, ok := identifier.(PluginMediaClassResolver); ok {
-			classes = resolver.PluginMediaClasses(state.libraryPluginID)
-		}
-		undeclared, err := st.LibraryHasUndeclaredMedia(ctx, req.LibraryID, classes)
+		undeclared, err := st.LibraryHasUndeclaredMedia(ctx, req.LibraryID, state.mediaClasses)
 		if err != nil {
 			return Result{}, err
 		}

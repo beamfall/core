@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/beamfall/core/internal/pluginserver"
@@ -1119,5 +1121,130 @@ func TestOfficialPackageUpdate(t *testing.T) {
 		if item.canUpdate(src, next) {
 			t.Errorf("offered update for %s", name)
 		}
+	}
+}
+
+func TestStoreRefreshDeadlineAndRetry(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, signingKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := buildManagerTestCatalog(t, priv, "registry", 1, "music", "1.0.0", "music.json", strings.Repeat("a", 64), reviewer, signingKey)
+	inv, err := OpenInventory(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	author, authorKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := PluginTrustRoots{
+		Registries:             map[string]RegistryTrustRoot{"registry": {PublicKey: pub, ChecksVersions: map[string]struct{}{"checks-v1": {}}}},
+		Authors:                map[string]ed25519.PublicKey{"author": author},
+		FirstPartyAuthorKeyIDs: map[string]struct{}{"author": {}},
+		ChecksVersions:         map[string]struct{}{"checks-v1": {}},
+	}
+	old := inventoryBundle("music")
+	old.Version = "0.9.0"
+	raw := inventoryArtifact(t, old)
+	digest := artifactDigest(raw)
+	if _, err := inv.Stage(StageBundleRequest{
+		Artifact: raw, Origin: BundleOriginRegistry, Roots: roots,
+		Envelope: buildCountersignedEnvelope(t, "music", old.Version, digest, "author", authorKey, "registry", priv, "checks-v1"),
+		Catalog:  &catalogindex.Entry{PluginID: "music", Version: old.Version, SDKFloor: old.SDKFloor, SDKCeiling: old.SDKCeiling, ArtifactSHA256: digest, DeliveryRef: "music.json"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("apply original package: applied=%v, err=%v", applied, err)
+	}
+	mgr := NewAddonManager(t.TempDir(), inv, roots)
+	cfg := RegistryConfig{SchemaVersion: 1}
+	for _, id := range []string{"one", "two", "three"} {
+		cfg.Registries = append(cfg.Registries, RegistrySource{ID: id, Name: id, BaseURL: "https://" + id + ".example.com", Enabled: true, PublicKeys: map[string]string{"registry": base64.RawURLEncoding.EncodeToString(pub)}})
+	}
+	cfg.Registries[0].BaseURL = DefaultOfficialRegistryBaseURL
+	if _, err := mgr.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		stalled := false
+		calls := 0
+		mgr.SetHTTPClient(&http.Client{Timeout: 30 * time.Second, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if stalled {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(signed)))}, nil
+		})})
+		fresh := func() {
+			t.Helper()
+			before := calls
+			entries, stale, err := mgr.Catalog(t.Context(), "", true)
+			if err != nil || stale || len(entries) != 3 || calls-before != 3 {
+				t.Fatalf("refresh got %d entries, stale=%v, err=%v, requests=%d", len(entries), stale, err, calls-before)
+			}
+			if !entries[0].Official || !entries[0].UpdateAvailable || entries[0].InstalledVersion != old.Version {
+				t.Fatal("expected an official update from the installed version")
+			}
+		}
+		fresh()
+		stalled = true
+		for _, tc := range []struct {
+			id              string
+			caller, want    time.Duration
+			count, requests int
+		}{
+			{"one", 30 * time.Second, 10 * time.Second, 1, 1},
+			{"", 30 * time.Second, 20 * time.Second, 3, 2},
+			{"one", time.Second, time.Second, 1, 1},
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), tc.caller)
+			start, before := time.Now(), calls
+			entries, stale, err := mgr.Catalog(ctx, tc.id, true)
+			cancel()
+			if elapsed := time.Since(start); elapsed != tc.want || calls-before != tc.requests {
+				t.Errorf("registry %q waited %v, want %v, requests=%d", tc.id, elapsed, tc.want, calls-before)
+			}
+			if !errors.Is(err, ErrCatalogUnavailable) || !stale || len(entries) != tc.count {
+				t.Fatalf("fallback got %d entries, stale=%v, err=%v", len(entries), stale, err)
+			}
+			for _, e := range entries {
+				if e.InstalledVersion != old.Version || !e.Stale || e.UpdateAvailable || e.Entry.Version != "1.0.0" {
+					t.Fatal("expected stale cached version without update")
+				}
+			}
+		}
+		stalled = false
+		fresh()
+	})
+}
+
+// Simulate a shared deadline whose timer callback has not yet run.
+type elapsedCatalogDeadline struct {
+	context.Context
+	at time.Time
+}
+
+func (c elapsedCatalogDeadline) Deadline() (time.Time, bool) { return c.at, true }
+
+func TestStoreRefreshElapsedDeadlineBeforeCancellation(t *testing.T) {
+	ctx := elapsedCatalogDeadline{Context: t.Context(), at: time.Now().Add(-time.Millisecond)}
+	if ctx.Err() != nil || time.Until(ctx.at) >= 0 {
+		t.Fatal("expected elapsed deadline with pending cancellation")
+	}
+	calls := 0
+	consumer := &CatalogConsumer{client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.New("unexpected request")
+	})}}
+	_, err := consumer.fetch(ctx)
+	if calls != 0 || !errors.Is(err, ErrCatalogUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("requests after deadline = %d, err = %v", calls, err)
 	}
 }

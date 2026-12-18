@@ -21,6 +21,7 @@ const (
 	CatalogURL             = DefaultOfficialRegistryBaseURL + "/catalog-index.full.v2.json"
 	legacyCatalogURL       = DefaultOfficialRegistryBaseURL + "/catalog-index.v2.json"
 	catalogResponseMaxSize = 1 << 20
+	catalogFetchTimeout    = 10 * time.Second
 )
 
 var (
@@ -69,7 +70,7 @@ func newCatalogConsumer(catalogURL, cachePath string, roots PluginTrustRoots, op
 		cachePath:  cachePath,
 		roots:      roots,
 		verifyOpts: opts,
-		client:     newSafeRegistryHTTPClient(10 * time.Second),
+		client:     newSafeRegistryHTTPClient(catalogFetchTimeout),
 	}
 }
 
@@ -167,6 +168,16 @@ func (c *CatalogConsumer) loadCache() (uint64, catalogindex.Index, error) {
 }
 
 func (c *CatalogConsumer) fetch(ctx context.Context) ([]byte, error) {
+	// Later registries still need verified cache fallback after the shared
+	// deadline, but must not initiate another request.
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCatalogUnavailable, err)
+	}
+	// The shared and per-registry timers can expire together. The
+	// deadline is binding even before the cancellation callback runs.
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 0 {
+		return nil, fmt.Errorf("%w: %w", ErrCatalogUnavailable, context.DeadlineExceeded)
+	}
 	parsedURL, err := url.Parse(c.URL())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)

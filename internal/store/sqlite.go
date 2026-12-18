@@ -3906,11 +3906,22 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 		if err != nil {
 			return Media{}, MediaFile{}, false, nil, err
 		}
+		// Restoring earlier bytes can match a historical row before the
+		// path lookup. Only replace the same live slot, never another copy.
+		if imported.TagHydrationMarker != "" && replacedFingerprint == "" && first != "" && first != imported.ContentFingerprint && !plane.encrypted && !imported.managedAdmission {
+			current, label, ordinal, fingerprint, err := modifiedInPlaceMediaTx(ctx, tx, imported)
+			if err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
+			if current == mediaID && label == versionLabel && ordinal == partOrdinal {
+				replacedFingerprint = fingerprint
+			}
+		}
 		if first != "" && first == replacedFingerprint {
 			// New bytes in the first Version's place describe it now.
 			first = imported.ContentFingerprint
 		}
-		keepTitle = first != "" && first != imported.ContentFingerprint
+		keepTitle = first != "" && (first != imported.ContentFingerprint || imported.KeepParsedTitle)
 		keepProbeFacts = keepTitle || (first != "" && imported.KeepProbeFacts)
 	}
 	// A further copy of bytes already live elsewhere leaves the Media as the
@@ -3923,6 +3934,7 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 		keepTitle = true
 	}
 	if copied {
+		imported.Year = 0 // a secondary filename cannot date the canonical Media
 		keepProbeFacts = true
 	}
 	if boundEntry {
@@ -3935,9 +3947,32 @@ func (s *Store) importMediaFileTx(ctx context.Context, plane catalogPlane, tx *s
 			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
+	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle {
+		// A crash after this transaction must leave changed bytes or paths eligible
+		// for hydration even when the next scan takes the stat fast path.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int WHERE media_id = ? AND field = ?
+            AND NOT EXISTS (SELECT 1 FROM media_field_provenance
+                WHERE media_id = ? AND field = ? AND source IN (?, ?, ?))`,
+			mediaID, marker, mediaID, marker, MutationSourceManual, MutationSourceLocal, MutationSourceOperator); err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
+		if imported.Year == 0 {
+			if err := clearScannedYearTx(ctx, tx, mediaID); err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
+		}
+	}
 	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, imported, plane.encrypted, keepTitle, keepProbeFacts)
 	if err != nil {
 		return Media{}, MediaFile{}, false, nil, err
+	}
+	if marker := imported.TagHydrationMarker; marker != "" && !keepTitle {
+		if err := deleteFieldProvenanceTx(ctx, tx, media.ID, pendingTagPrefix+marker); err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
+		if err := recordFieldProvenanceTx(ctx, tx, media.ID, tagMarkerPrefix+marker, MutationSourceScan); err != nil {
+			return Media{}, MediaFile{}, false, nil, err
+		}
 	}
 	file := MediaFile{
 		MediaID:            mediaID,
@@ -4234,6 +4269,24 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 	return "", ValidationError("a file with the same content is already in a library")
 }
 
+// An absent tag retracts only a previously scanned year. A filename-only
+// import or a year supplied by another source retains the usual fallback.
+func clearScannedYearTx(ctx context.Context, tx *sql.Tx, id MediaID) error {
+	source, err := fieldProvenanceTx(ctx, tx, id, "year")
+	if err != nil || (source != "" && source != MutationSourceScan) {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE media SET year = NULL WHERE id = ? AND year_identified = 0 AND year IS NOT NULL`, id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	return deleteFieldProvenanceTx(ctx, tx, id, "year")
+}
+
 // upsertMediaRowForImportTx inserts or updates the Media row for an imported
 // file. keepProbeFacts leaves an existing row's duration, container, codec and
 // frame size as they are.
@@ -4296,9 +4349,8 @@ func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID,
 	// keeps its recorded source and a scan write never demotes it.
 	// The title always follows the filename; summary/year record only when the
 	// import carries a value (the same empty-never-clobbers arm as the CASE). The
-	// encrypted-library plane has no provenance table (it carries no media_field
-	// side tables either) — skip it there.
-	if !encrypted {
+	// protected plane records tag provenance alongside its local fields.
+	if !encrypted || imported.TagHydrationMarker != "" {
 		if err := recordFieldProvenanceTx(ctx, tx, media.ID, "title", MutationSourceScan); err != nil {
 			return Media{}, false, err
 		}

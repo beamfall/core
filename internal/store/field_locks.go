@@ -235,6 +235,10 @@ func clearLocalFieldLockTx(ctx context.Context, tx *sql.Tx, id MediaID, field st
 	return err
 }
 
+// Internal provenance binds a parser's marker to its Media across restarts.
+const tagMarkerPrefix = "scan:tag-marker:"
+const pendingTagPrefix = "scan:tag-pending:"
+
 func setMediaFieldLockTx(ctx context.Context, tx *sql.Tx, id MediaID, field string, locked, onlyManual bool) error {
 	mirror, fixed := lockMirror(field)
 	if !fixed {
@@ -257,6 +261,38 @@ func setMediaFieldLockTx(ctx context.Context, tx *sql.Tx, id MediaID, field stri
 	if locked {
 		err = recordFieldProvenanceTx(ctx, tx, id, field, MutationSourceManual)
 	} else {
+		// Title and year are written before hydration. If unlocked in
+		// between, only a new authoritative import can finish the refresh.
+		if field == "title" || field == "year" {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO media_field_provenance(media_id, field, source)
+				SELECT media_id, ? || substr(field, length(?) + 1), source
+				FROM media_field_provenance
+				WHERE media_id = ? AND field GLOB ? AND source = ?
+				  AND EXISTS (SELECT 1 FROM media_field_provenance
+				    WHERE media_id = ? AND field = ? AND source IN (?, ?))`,
+				pendingTagPrefix, tagMarkerPrefix, id, tagMarkerPrefix+"*", MutationSourceScan,
+				id, field, MutationSourceManual, MutationSourceLocal); err != nil {
+				return err
+			}
+		}
+		// Revisit the parser's completion marker without changing any
+		// file facts. A locked marker itself remains authoritative.
+		if !fixed || field == "title" || field == "year" {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int
+                WHERE media_id = ? AND EXISTS (
+                    SELECT 1 FROM media_field_provenance p
+                    WHERE p.media_id = media_field_int.media_id
+                      AND p.field = ? || media_field_int.field AND p.source = ?)
+                AND EXISTS (SELECT 1 FROM media_field_provenance
+                    WHERE media_id = ? AND field = ? AND source IN (?, ?))
+                AND NOT EXISTS (SELECT 1 FROM media_field_provenance p
+                    WHERE p.media_id = media_field_int.media_id AND p.field = media_field_int.field
+                      AND p.source IN (?, ?, ?))`,
+				id, tagMarkerPrefix, MutationSourceScan, id, field, MutationSourceManual, MutationSourceLocal,
+				MutationSourceManual, MutationSourceLocal, MutationSourceOperator); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx,
 			"DELETE FROM media_field_provenance WHERE media_id = ? AND field = ?", id, field)
 	}
