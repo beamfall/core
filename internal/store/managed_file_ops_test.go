@@ -1091,3 +1091,69 @@ func TestRestoreManagedPathRefusesSymlinkedEntry(t *testing.T) {
 	}
 	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
 }
+
+// CORE-4770: a trashPath that only matches after cleaning (<dir>/link/../entry)
+// resolves through link, so it must be refused rather than moved.
+func TestRestoreManagedPathRefusesUncleanTrashPath(t *testing.T) {
+	st, trash, original, _ := restoreTrashFixture(t)
+	entryDir := filepath.Dir(trash.TrashPath)
+	outsideDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(outsideDir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(outsideDir, "entry")
+	if err := os.WriteFile(outside, []byte("outside the library"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outsideDir, "sub"), filepath.Join(entryDir, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	writeForgedTrashManifest(t, trash, trash.TrashID, strings.Join([]string{entryDir, "link", "..", "entry"}, string(filepath.Separator)))
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}
+
+// CORE-4770: an entry directory replaced by a symlink to an outside directory
+// holding a self-consistent manifest must not be read or restored from.
+func TestRestoreManagedPathRefusesSymlinkedEntryDir(t *testing.T) {
+	st, trash, original, _ := restoreTrashFixture(t)
+	entryDir := filepath.Dir(trash.TrashPath)
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "entry")
+	if err := os.WriteFile(outside, []byte("outside the library"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"id":%q,"originalPath":%q,"trashPath":%q,"kind":%q,"deletedAt":"2023-11-14T22:13:20Z"}`,
+		trash.TrashID, trash.OriginalPath, trash.TrashPath, trash.Kind)
+	if err := os.WriteFile(filepath.Join(outsideDir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(entryDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, entryDir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}
+
+// CORE-4770: "." joins to the trash root itself; restoring it must be refused
+// and must leave every other entry in place.
+func TestRestoreManagedPathRefusesDotTrashID(t *testing.T) {
+	st, trash, _, _ := restoreTrashFixture(t)
+	trashRoot := filepath.Dir(filepath.Dir(trash.TrashPath))
+	planted := filepath.Join(filepath.Dir(filepath.Dir(trashRoot)), "planted.mkv")
+	if err := os.WriteFile(filepath.Join(trashRoot, "entry"), []byte("planted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"id":%q,"originalPath":%q,"trashPath":%q,"kind":%q,"deletedAt":"2023-11-14T22:13:20Z"}`,
+		filepath.Base(trashRoot), planted, filepath.Join(trashRoot, "entry"), trash.Kind)
+	if err := os.WriteFile(filepath.Join(trashRoot, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RestoreManagedPath(context.Background(), "library-local", ".", store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err == nil {
+		t.Fatal(`RestoreManagedPath accepted trashID ".", want refusal`)
+	}
+	if _, err := os.Lstat(trash.TrashPath); err != nil {
+		t.Fatalf("refused restore removed another trash entry: %v", err)
+	}
+}

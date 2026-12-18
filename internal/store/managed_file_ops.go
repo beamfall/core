@@ -1520,6 +1520,13 @@ func writeRootFileSync0600(root *os.Root, name string, data []byte) error {
 // substituted manifest would redirect a restore to a name the delete never
 // recorded.
 func readManagedTrashManifest(dir string) (managedTrashManifest, error) {
+	// openManagedDir accepts a directory reached through a stable symlink, which
+	// is right for a Library root but not for the trash Core creates inside it:
+	// a symlinked entry directory or trash ancestor would read a manifest and an
+	// entry from outside the Library (CORE-4770).
+	if err := refuseManagedTrashSymlinks(dir); err != nil {
+		return managedTrashManifest{}, err
+	}
 	root, err := openManagedDir(dir)
 	if err != nil {
 		return managedTrashManifest{}, err
@@ -1547,7 +1554,10 @@ func readManagedTrashManifest(dir string) (managedTrashManifest, error) {
 	// name paths. DeleteManagedPath always writes the entry's own ID and
 	// <dir>/entry; anything else was not written by Core and could point a
 	// restore at a file outside the trash (CORE-4770).
-	if manifest.ID != filepath.Base(dir) || filepath.Clean(manifest.TrashPath) != filepath.Join(dir, managedTrashEntryName) {
+	// TrashPath must match exactly, not after cleaning: restore moves the stored
+	// string, and a spelling such as <dir>/link/../entry cleans to the expected
+	// path while resolving through link.
+	if manifest.ID != filepath.Base(dir) || manifest.TrashPath != filepath.Join(dir, managedTrashEntryName) {
 		return managedTrashManifest{}, ValidationError("managed trash manifest does not match its entry")
 	}
 	// A missing entry is the recoverable dangling-record state the sweep must
@@ -1563,15 +1573,37 @@ func readManagedTrashManifest(dir string) (managedTrashManifest, error) {
 	return manifest, nil
 }
 
+// refuseManagedTrashSymlinks refuses an entry directory, or either trash
+// directory above it, that is not a real directory. The Library root itself may
+// still be reached through a symlink.
+func refuseManagedTrashSymlinks(dir string) error {
+	for _, path := range []string{filepath.Dir(filepath.Dir(dir)), filepath.Dir(dir), dir} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return errManagedPathIdentity
+		}
+	}
+	return nil
+}
+
+// validateManagedTrashID accepts only the form newManagedTrashID generates.
+// Anything looser can name the trash root itself: "." joins to it, and a
+// restore of it would remove every other entry (CORE-4770).
 func validateManagedTrashID(id string) error {
 	if id == "" {
 		return ValidationError("trashID is required")
 	}
-	if strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+	if len(id) != managedTrashIDLen || strings.Trim(id, "0123456789abcdef") != "" {
 		return ValidationError("trashID is invalid")
 	}
 	return nil
 }
+
+// managedTrashIDLen is the hex length of newManagedTrashID's 16 random bytes.
+const managedTrashIDLen = 32
 
 func newManagedTrashID() (string, error) {
 	var raw [16]byte
