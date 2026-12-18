@@ -2,3 +2,4 @@
 - [x] Test interaction, safety timing and resize handling.
 - [ ] Verify the Oscillux release and refresh the web pin.
 - [x] Exercise the actual player and report internal and output sizes separately.
+- [x] Exercise Next and Previous during continuous pointer movement and check time to the first blend.

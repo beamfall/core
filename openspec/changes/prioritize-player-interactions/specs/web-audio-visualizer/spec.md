@@ -11,3 +11,8 @@ During active pointer, keyboard or scrolling interaction, the player SHALL defer
 #### Scenario: The slot changes during interaction
 - **WHEN** the held picture no longer fits the measured slot or a safety transition is in progress
 - **THEN** the existing geometry and flash-limiting rules continue to apply
+
+#### Scenario: Moving the pointer away from a visual switch
+- **WHEN** the listener selects another visual and keeps moving the pointer
+- **THEN** the player continues the requested change during the gesture, deferring alternate draws at 60 Hz to leave time for controls
+- **AND** a stable picture can again be held after the change finishes
