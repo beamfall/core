@@ -808,4 +808,15 @@ func TestScanVerifiedCopyFoldCountsSurvivingMediaOnly(t *testing.T) {
 	if result.MediaImported != len(surviving) || len(surviving) != 1 {
 		t.Fatalf("MediaImported = %d over %d surviving Media, want 1 and 1", result.MediaImported, len(surviving))
 	}
+	unmatched, err := st.IsUnmatched(t.Context(), folded.MediaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0
+	if unmatched {
+		want = 1
+	}
+	if result.MediaUnmatched != want {
+		t.Fatalf("MediaUnmatched = %d, want %d for the surviving Media", result.MediaUnmatched, want)
+	}
 }

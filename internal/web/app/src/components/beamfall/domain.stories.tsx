@@ -131,13 +131,13 @@ export const CinemaBackdrops: Story = {
 export const QrCodes: Story = {
   render: () => (
     <div className="flex flex-wrap gap-6">
-      <div className="flex items-center gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+      <div className="flex min-w-0 max-w-full flex-col items-center gap-4 sm:flex-row rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <QrCode
           value="https://beamfall.example/pair?code=BF72-K904"
           label="Device activation QR code for BF72-K904"
           className="size-28 shrink-0 rounded-[var(--radius-sm)]"
         />
-        <div className="space-y-1">
+        <div className="min-w-0 max-w-full space-y-1 [overflow-wrap:anywhere]">
           <h2 className="m-0 text-base font-medium text-[var(--text-primary)]">
             Living Room TV Pairing
           </h2>
@@ -147,13 +147,13 @@ export const QrCodes: Story = {
         </div>
       </div>
 
-      <div className="flex items-center gap-4 rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+      <div className="flex min-w-0 max-w-full flex-col items-center gap-4 sm:flex-row rounded-[var(--radius-surface)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
         <QrCode
           value="https://beamfall.example/remote/studio-a"
           label="Remote control session QR code"
           className="size-28 shrink-0 rounded-[var(--radius-sm)]"
         />
-        <div className="space-y-1">
+        <div className="min-w-0 max-w-full space-y-1 [overflow-wrap:anywhere]">
           <h2 className="m-0 text-base font-medium text-[var(--text-primary)]">
             Handheld Remote Link
           </h2>

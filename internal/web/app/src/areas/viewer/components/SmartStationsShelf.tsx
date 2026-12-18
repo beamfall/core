@@ -110,7 +110,7 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
   };
 
   return (
-    <section className="mb-8 flex flex-col gap-4" aria-labelledby="smart-stations-heading">
+    <section className="mb-5 flex flex-col gap-2" aria-labelledby="smart-stations-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="smart-stations-heading" className="text-lg font-semibold">
           {t("radioSmartStationsTitle")}
@@ -168,7 +168,7 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="bf-station-picker">
         {SMART_STATION_PRESETS.map((preset) => (
           <Button
             key={preset.id}

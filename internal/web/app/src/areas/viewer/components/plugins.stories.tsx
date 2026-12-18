@@ -469,3 +469,105 @@ function FeedSubscriptionsStory() {
 export const FeedSubscriptionsList: Story = {
   render: () => <FeedSubscriptionsStory />,
 };
+
+function RequestPreview({ placement }: { placement: "workflow" | "search" | "entity-detail" }) {
+  const queue = placement === "workflow";
+  const [items, setItems] = useState<PluginSurfaceItem[]>([
+    {
+      id: "a",
+      title: "The Meridian Protocol",
+      subtitle: "2026 · Film",
+      badgeLabel: "Pending",
+      badgeTone: "warning",
+    },
+    {
+      id: "b",
+      title: "Northern Array",
+      subtitle: "Season 2 · Series",
+      badgeLabel: "Available",
+      badgeTone: "success",
+    },
+  ]);
+  const surface: PluginSurfaceDescriptor = {
+    pluginID: "beamfall.requests",
+    surfaceID: queue ? "queue" : placement,
+    placement,
+    title: queue ? "Requests" : placement === "search" ? "Title Requests" : "Request Status",
+    searchable: false,
+    adminOnly: false,
+    healthy: true,
+  };
+  const handler: GraphQLHandler = (op, vars) => {
+    if (op.includes("InvokePluginSurfaceAction")) {
+      const title = String(vars.note || "").trim();
+      if (queue && !title) throw new Error("Enter a title to make a request.");
+      if (queue)
+        setItems((prev) => [
+          { id: String(prev.length), title, badgeLabel: "Pending", badgeTone: "warning" },
+          ...prev,
+        ]);
+      return {
+        data: {
+          invokePluginSurfaceAction: {
+            ok: true,
+            message: "Request queued for review.",
+            refresh: queue,
+          },
+        },
+      };
+    }
+    const response: PluginSurfaceQueryResponse = queue
+      ? {
+          title: surface.title,
+          filters: ["All", "Pending", "Available"].map((label) => ({
+            id: label.toLowerCase(),
+            label,
+          })),
+          headerActions: [
+            {
+              id: "new",
+              label: "New Request",
+              tone: "primary",
+              promptLabel: "Title to request (optional year, e.g. Arrival 2016)",
+            },
+          ],
+          items: items.filter(
+            (row) =>
+              !vars.filter ||
+              vars.filter === "all" ||
+              row.badgeLabel?.toLowerCase() === vars.filter,
+          ),
+        }
+      : {
+          title: surface.title,
+          items:
+            placement === "entity-detail"
+              ? items.slice(0, 1)
+              : [
+                  {
+                    id: "manual",
+                    title: "The Green Horizon",
+                    subtitle: "2025 · Film",
+                    badgeLabel: "Manual request",
+                    actions: [
+                      {
+                        id: "request",
+                        label: "Request",
+                        tone: "primary",
+                        promptLabel: "Note (optional)",
+                      },
+                    ],
+                  },
+                ],
+        };
+    return { data: { pluginSurfaceQuery: response } };
+  };
+  return (
+    <MockGraphQL handler={handler}>
+      <PluginSurfaceRenderer surface={surface} />
+    </MockGraphQL>
+  );
+}
+export const RequestQueue: Story = { render: () => <RequestPreview placement="workflow" /> };
+export const RequestSearch: Story = { render: () => <RequestPreview placement="search" /> };
+export const RequestDetail: Story = { render: () => <RequestPreview placement="entity-detail" /> };

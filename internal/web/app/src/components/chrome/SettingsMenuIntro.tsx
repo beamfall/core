@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { ArrowRight, Search } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Input } from "@/components/ui/input";
@@ -80,12 +80,25 @@ export function SettingsMenuIntro({
 
   return (
     <div className="settings-menu-intro">
-      <p className="settings-menu-purpose">
-        {t(area === "console" ? "consoleMenuPurpose" : "manageMenuPurpose")}
-      </p>
-      <Link to={other.to} className="settings-menu-crosslink">
-        {t(other.link)}
-      </Link>
+      {area === "manage" ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-2 text-[13px]">
+          <span className="font-medium text-[var(--text-primary)]">{t("manageMenuPurpose")}</span>
+          <Link
+            to={other.to}
+            className="inline-flex min-h-8 items-center gap-1 text-[var(--text-secondary)] hover:underline"
+          >
+            {t(other.link)}
+            <ArrowRight aria-hidden className="size-3.5 rtl:rotate-180" />
+          </Link>
+        </div>
+      ) : (
+        <>
+          <p className="settings-menu-purpose">{t("consoleMenuPurpose")}</p>
+          <Link to={other.to} className="settings-menu-crosslink">
+            {t(other.link)}
+          </Link>
+        </>
+      )}
       <div role="search" className="settings-search">
         <Search aria-hidden className="settings-search-icon" />
         <Input

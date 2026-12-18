@@ -268,7 +268,11 @@ func TestUndoBatchConcurrentUndoReplaysOnce(t *testing.T) {
 func TestUndoVersionMergeUsesOneInstantForDeadlineAndCommit(t *testing.T) {
 	ctx := t.Context()
 	f := newUndoScopeFixture(t, "")
+	insertRawQueueRow(t, f.st, f.profile, 0, f.drop)
 	batchID := f.write(t, "version merge")
+	if got := queuedMedia(t, f.st); len(got) != 1 || got[0] != f.keep {
+		t.Fatalf("queue after merge = %v, want %s", got, f.keep)
+	}
 	now := f.now
 	deadline := now.Add(time.Minute)
 	f.st.now = func() time.Time { return now }
@@ -279,5 +283,11 @@ func TestUndoVersionMergeUsesOneInstantForDeadlineAndCommit(t *testing.T) {
 	}
 	if _, err := f.st.Media(ctx, f.drop, f.filter); err != nil {
 		t.Fatalf("restored copy missing after undo: %v", err)
+	}
+	if got := queuedMedia(t, f.st); len(got) != 1 || got[0] != f.drop {
+		t.Fatalf("queue after undo = %v, want restored %s", got, f.drop)
+	}
+	if n := tableRows(t, f.st.eventsR, "version_merge_undo_queue"); n != 0 {
+		t.Fatalf("undo left %d pending queue moves", n)
 	}
 }

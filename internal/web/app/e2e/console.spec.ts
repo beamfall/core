@@ -235,6 +235,7 @@ test.describe("console", () => {
       "Live sessions",
       "Library health",
       "Libraries",
+      "Sources",
       "Plugins",
       "Profiles & access",
       "Parental controls",
@@ -369,7 +370,8 @@ test.describe("console", () => {
 
   // Each Console section: route → expected <h2> heading text.
   const SECTIONS: { route: string; heading: string }[] = [
-    { route: "libraries", heading: "Libraries" },
+    { route: "libraries", heading: "File libraries" },
+    { route: "sources", heading: "Playlists and feeds" },
     { route: "plugins", heading: "Plugins" },
     { route: "config", heading: "Playback & sign-in" },
     { route: "access", heading: "Profiles" },
@@ -609,7 +611,7 @@ test.describe("console locale", () => {
     await expect(nav.getByRole("link", { name: "Bibliothèques", exact: true })).toBeVisible();
     await nav.getByRole("link", { name: "Bibliothèques", exact: true }).click();
     await expect(
-      page.getByRole("heading", { level: 2, name: "Bibliothèques", exact: true }),
+      page.getByRole("heading", { level: 2, name: "Bibliothèques de fichiers", exact: true }),
     ).toBeVisible();
 
     await page.goto("/web/console/api");

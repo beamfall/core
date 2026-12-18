@@ -32,7 +32,7 @@ export function LiveTvView({ libraryID }: { libraryID: string }) {
     return error ? (
       <LiveMessage title={t("liveTvLoadError")} action={reload} />
     ) : (
-      <p aria-busy="true" className="text-muted bf-live-message">
+      <p aria-busy="true" className="text-[var(--text-secondary)] bf-live-message">
         {t("liveTvLoading")}
       </p>
     );
@@ -79,7 +79,7 @@ function LiveMessage({
   return (
     <div className="bf-live-message">
       <p className="text-primary">{title}</p>
-      {body && <p className="text-muted">{body}</p>}
+      {body && <p className="text-[var(--text-secondary)]">{body}</p>}
       {action && (
         <Button variant="outline" size="sm" onClick={action}>
           {t("liveTvRetry")}
@@ -131,10 +131,10 @@ function LiveRowBody({ source, now }: { source: LiveSource; now: number }) {
       <LiveSourceMark source={source} />
       <div className="bf-live-row-text">
         <p className="bf-live-row-channel">
-          {source.number && <span className="text-muted">{source.number}</span>}
+          {source.number && <span className="text-[var(--text-secondary)]">{source.number}</span>}
           <span>{source.title}</span>
           {source.locked && (
-            <span className="bf-live-locked text-muted">
+            <span className="bf-live-locked text-[var(--text-secondary)]">
               <Lock aria-hidden />
               {t("liveTvLocked")}
             </span>
@@ -144,7 +144,7 @@ function LiveRowBody({ source, now }: { source: LiveSource; now: number }) {
           <>
             <p className="bf-live-row-now">
               <span className="text-primary">{slotTitle(current, t("liveTvWithheld"))}</span>
-              <span className="text-muted">
+              <span className="text-[var(--text-secondary)]">
                 {t("liveTvMinutesLeft", { minutes: minutesLeft(current, now) })}
               </span>
             </p>
@@ -153,10 +153,10 @@ function LiveRowBody({ source, now }: { source: LiveSource; now: number }) {
             </div>
           </>
         ) : (
-          <p className="text-muted">{t("liveTvNoGuide")}</p>
+          <p className="text-[var(--text-secondary)]">{t("liveTvNoGuide")}</p>
         )}
         {source.next && (
-          <p className="bf-live-row-next text-muted">
+          <p className="bf-live-row-next text-[var(--text-secondary)]">
             {t("liveTvNext")} · {time(slotStart(source.next))}{" "}
             {slotTitle(source.next, t("liveTvWithheld"))}
           </p>

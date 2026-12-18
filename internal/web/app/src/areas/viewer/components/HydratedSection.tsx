@@ -99,6 +99,8 @@ export function findCachedSectionItem(identity: string | null, id: string): Sour
 // notice; an authorization rejection drops the cache instead.
 export function HydratedSection({
   section,
+  libraryStyle,
+  spotlight,
   gridLayoutID,
   heroLayoutID,
   libraryID,
@@ -114,6 +116,8 @@ export function HydratedSection({
   eager = false,
 }: {
   section: Section;
+  libraryStyle?: import("./LibraryStage").LibraryKind;
+  spotlight?: boolean;
   gridLayoutID?: string;
   /** The Library Layout of a hero Section, for its addressed read (CORE-0219). */
   heroLayoutID?: string;
@@ -362,6 +366,8 @@ export function HydratedSection({
     <SectionView
       section={section}
       items={shown ?? []}
+      libraryStyle={libraryStyle}
+      spotlight={spotlight && !stale}
       seeAll={seeAll}
       navigationID={navigationID}
       showPlayButton={Boolean(entityID) && section.source?.kind === "entity-media"}

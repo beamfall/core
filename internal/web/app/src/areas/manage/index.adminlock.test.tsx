@@ -90,6 +90,7 @@ function installServer(adminPassword: string) {
           },
         });
       }
+      if (operation === "LibraryTypes") return jsonResponse({ data: { libraryTypes: [] } });
       if (operation === "Plugins") return jsonResponse({ data: { plugins: [] } });
       if (operation === "CreateTag") {
         return jsonResponse({
@@ -245,13 +246,16 @@ describe("Manage without an Admin Session", () => {
     const server = installServer("correct horse");
     const releaseLibraries = server.hold("Libraries");
     const releasePlugins = server.hold("Plugins");
+    const releaseTypes = server.hold("LibraryTypes");
     renderManage("/manage/libraries");
     await waitFor(() => expect(server.requests).toContain("Libraries"));
 
     await user.click(screen.getByRole("link", { name: "Tags" }));
     await waitFor(() => expect(server.requests).toContain("Tags"));
+    expect(server.requests).toContain("LibraryTypes");
     releaseLibraries();
     releasePlugins();
+    releaseTypes();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(screen.queryByLabelText("Admin password")).not.toBeInTheDocument();

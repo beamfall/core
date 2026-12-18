@@ -152,6 +152,9 @@ function LibraryBrowse({
   // A Library with a date to lay out (photos) opens on its Timeline, newest
   // first (CORE-2985); that default stays out of the URL like any other.
   const timelineField = useTimelineField(libraryID);
+  const { manifest } = useSession();
+  const plugin = manifest?.libraries?.find((l) => l.id === libraryID)?.pluginID;
+  const gallery = plugin === "photos";
   const defaults = timelineField ? TIMELINE_BROWSE_STATE : DEFAULT_BROWSE_STATE;
   const state = useMemo(() => parseBrowseState(searchParams, defaults), [searchParams, defaults]);
   const stateKey = browseStateParams(state, defaults).toString();
@@ -509,19 +512,30 @@ function LibraryBrowse({
                   : t("libraryBrowseCount", { count: total })}
               </p>
               <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
-                <Button disabled={!itemCount || starting} onClick={() => void play(false)}>
+                {gallery && (
+                  <SlideshowButton source={{ kind: "all-items", libraryID }} items={loadedItems} />
+                )}
+                <Button
+                  variant={gallery ? "outline" : "default"}
+                  disabled={!itemCount || starting}
+                  onClick={() => void play(false)}
+                >
                   <Play aria-hidden fill="currentColor" />
                   {t("libraryBrowsePlayAll")}
                 </Button>
-                <Button
-                  variant="outline"
-                  disabled={!itemCount || starting}
-                  onClick={() => void play(true)}
-                >
-                  <Shuffle aria-hidden />
-                  {t("libraryBrowseShuffle")}
-                </Button>
-                <SlideshowButton source={{ kind: "all-items", libraryID }} items={loadedItems} />
+                {plugin !== "audiobook" && (
+                  <Button
+                    variant="outline"
+                    disabled={!itemCount || starting}
+                    onClick={() => void play(true)}
+                  >
+                    <Shuffle aria-hidden />
+                    {t("libraryBrowseShuffle")}
+                  </Button>
+                )}
+                {!gallery && (
+                  <SlideshowButton source={{ kind: "all-items", libraryID }} items={loadedItems} />
+                )}
               </div>
             </>
           }
@@ -589,6 +603,7 @@ function LibraryBrowse({
         <div className="flex items-start gap-2" hidden={cullingOn}>
           <ul
             ref={listRef}
+            data-gallery={gallery || undefined}
             aria-label={heading}
             aria-busy={total === null || refetching}
             className={`min-w-0 flex-1 transition-opacity ${libraryViewClass(viewMode)}${refetching ? " opacity-60" : ""}`}

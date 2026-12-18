@@ -421,6 +421,17 @@ os Plan9 "go build"; os Plan9 "go build"
 expect_ran "$((before + 3))" "go build on a host without a known browser directory"
 HOME="" os Linux "$SMOKE"; HOME="" os Linux "$SMOKE"
 expect_ran "$((before + 5))" "web E2E smoke on Linux without HOME or XDG_CACHE_HOME"
+# CORE-4760: installing another browser changes only the browser inventory.
+# Exercise ordinary and diff-scoped keys against the same cache as the smoke.
+for name in "go vet" "race-short" "web app build" "web app typecheck + tests"; do
+  before="$(runs)"
+  XDG_CACHE_HOME="$TMP/xdg" GATE_DIFF_BASE="$BASE" os Linux "$name"
+  expect_ran "$((before + 1))" "$name before the browser install"
+  mkdir "$TMP/xdg/ms-playwright/chromium_headless_shell-$before"
+  XDG_CACHE_HOME="$TMP/xdg" GATE_DIFF_BASE="$BASE" os Linux "$name"
+  expect_ran "$((before + 1))" "$name after an unrelated browser install"
+  grep -q '^REUSE ' "$TMP/out"
+done
 before="$(runs)"
 XDG_CACHE_HOME="$TMP/xdg" os Linux "$SMOKE"; XDG_CACHE_HOME="$TMP/xdg" os Linux "$SMOKE"
 expect_ran "$((before + 1))" "web E2E smoke on Linux with the same browsers"

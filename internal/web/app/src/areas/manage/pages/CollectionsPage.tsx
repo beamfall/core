@@ -467,7 +467,7 @@ function CollectionRow({
               type="button"
               variant="ghost"
               size="icon"
-              className="size-5"
+              className="size-8"
               aria-label={t("reorderUp")}
               disabled={!canMoveUp}
               onClick={onMoveUp}
@@ -478,7 +478,7 @@ function CollectionRow({
               type="button"
               variant="ghost"
               size="icon"
-              className="size-5"
+              className="size-8"
               aria-label={t("reorderDown")}
               disabled={!canMoveDown}
               onClick={onMoveDown}
@@ -692,7 +692,7 @@ function MembersEditor({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="size-5"
+                        className="size-8"
                         aria-label={t("reorderUp")}
                         disabled={busy || i === 0}
                         onClick={() => onMove(i, -1)}
@@ -703,7 +703,7 @@ function MembersEditor({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="size-5"
+                        className="size-8"
                         aria-label={t("reorderDown")}
                         disabled={busy || i === members.length - 1}
                         onClick={() => onMove(i, 1)}
