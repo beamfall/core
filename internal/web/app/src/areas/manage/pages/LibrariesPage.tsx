@@ -659,7 +659,7 @@ function LibraryRow({
       <div
         id={panelID}
         hidden={!expanded}
-        className="my-2 min-w-0 rounded-lg bg-[var(--bg-raised)] p-3 sm:p-4"
+        className="my-2 min-w-0 rounded-lg bg-[var(--bg-surface)] p-3 sm:p-4"
       >
         {controls.folders && rootsEditor}
         {savedRoots.length > 0 && (
