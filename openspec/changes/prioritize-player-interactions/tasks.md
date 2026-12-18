@@ -1,0 +1,4 @@
+- [ ] Yield visual work on input and resume from the heard clock.
+- [ ] Test interaction, safety timing and resize handling.
+- [ ] Verify the Oscillux release and refresh the web pin.
+- [ ] Exercise the actual player and report internal and output sizes separately.
