@@ -4,6 +4,7 @@ import { InlineAlert } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { invokePluginSurfaceAction, queryPluginSurface } from "@/lib/graphql/pluginSurfaces";
 import type {
@@ -30,17 +31,22 @@ function badgeClassForTone(tone?: string): string {
   }
 }
 
-export function PluginSurfaceRenderer({
-  surface,
-  query = "",
-  showWorkflowLink = false,
-  pageHeading,
-}: {
+interface PluginSurfaceProps {
   surface: PluginSurfaceDescriptor;
   query?: string;
   showWorkflowLink?: boolean;
   pageHeading?: string;
-}) {
+}
+export function PluginSurfaceRenderer(props: PluginSurfaceProps) {
+  const { pluginID, surfaceID } = props.surface;
+  return <SurfaceContent key={JSON.stringify([pluginID, surfaceID])} {...props} />;
+}
+function SurfaceContent({
+  surface,
+  query = "",
+  showWorkflowLink = false,
+  pageHeading,
+}: PluginSurfaceProps) {
   const { t } = useI18n();
   const locale = useDisplayLocale();
   const [activeFilter, setActiveFilter] = useState("");
@@ -64,6 +70,15 @@ export function PluginSurfaceRenderer({
   // initiating control on cancellation, never the first action in another row.
   const returnTo = useRef<{ itemId: string; actionId: string } | null>(null);
   const headerTrigger = useRef<HTMLButtonElement | null>(null);
+  const headerInput = useId();
+  const rowInput = useId();
+  const itemPrefix = useId();
+  useEffect(() => {
+    if (!headerPrompt && headerTrigger.current) {
+      headerTrigger.current.focus();
+      headerTrigger.current = null;
+    }
+  }, [headerPrompt]);
   const headerWarning = useId();
   const rowWarning = useId();
   // A query can remove and later remount an open prompt. Consume the focus
@@ -81,7 +96,15 @@ export function PluginSurfaceRenderer({
       node.focus();
     }
   }, []);
+  // A filter change or late plugin response must not revive superseded actions.
+  const revision = useRef(0);
   const runQuery = useCallback(async () => {
+    const request = ++revision.current;
+    setPromptTarget(null);
+    setHeaderPrompt(null);
+    pendingFocus.current = null;
+    returnTo.current = null;
+    headerTrigger.current = null;
     setLoading(true);
     setLoadFailed(false);
     try {
@@ -92,16 +115,43 @@ export function PluginSurfaceRenderer({
         filter: activeFilter || undefined,
         locale,
       });
-      setData(resp);
+      if (request === revision.current) setData(resp);
     } catch {
+      if (request !== revision.current) return;
+      // Keep navigation available without restoring the failed query's results or commands.
+      setData((previous) => (previous?.filters ? { filters: previous.filters, items: [] } : null));
       setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (request === revision.current) setLoading(false);
     }
   }, [surface.pluginID, surface.surfaceID, query, activeFilter, locale]);
 
+  const refreshCurrent = useRef<typeof runQuery | null>(null);
+  const region = useRef<HTMLElement>(null);
+  const restoreAction = useRef<string | null>(null);
   useEffect(() => {
+    if (loading || busyKey !== null || !restoreAction.current) return;
+    const key = restoreAction.current;
+    restoreAction.current = null;
+    // Never move focus away from a filter or another control the user chose.
+    if (document.activeElement !== document.body && document.activeElement !== region.current)
+      return;
+    const controls = region.current?.querySelectorAll<HTMLElement>("[data-surface-command]");
+    const control = Array.from(controls ?? []).find(
+      (el) => el.dataset.surfaceCommand === key && !el.matches(":disabled,[aria-disabled=true]"),
+    );
+    (control ?? region.current)?.focus();
+  }, [loading, busyKey]);
+
+  useEffect(() => {
+    refreshCurrent.current = runQuery;
+    restoreAction.current = null;
+    setStatusMessage(null);
     void runQuery();
+    return () => {
+      refreshCurrent.current = null;
+      revision.current += 1;
+    };
   }, [runQuery]);
 
   async function executeAction(
@@ -110,6 +160,8 @@ export function PluginSurfaceRenderer({
     payload?: Record<string, unknown>,
     note?: string,
   ) {
+    const request = revision.current;
+    if (region.current?.contains(document.activeElement)) restoreAction.current = key;
     setBusyKey(key);
     setStatusMessage(null);
     try {
@@ -121,6 +173,11 @@ export function PluginSurfaceRenderer({
         note: note?.trim() || undefined,
         locale,
       });
+      if (request !== revision.current) {
+        // A newer filter may have finished loading before this write committed.
+        if (resp.refresh) await refreshCurrent.current?.();
+        return;
+      }
       if (resp.message) {
         setStatusMessage(resp.message);
       }
@@ -135,12 +192,13 @@ export function PluginSurfaceRenderer({
         );
       }
       setPromptTarget(null);
+      headerTrigger.current = null;
       setHeaderPrompt(null);
       if (resp.refresh) {
         await runQuery();
       }
     } catch {
-      setStatusMessage(t("pluginSurfaceActionFailed"));
+      if (request === revision.current) setStatusMessage(t("pluginSurfaceActionFailed"));
     } finally {
       setBusyKey(null);
     }
@@ -169,6 +227,8 @@ export function PluginSurfaceRenderer({
 
   return (
     <section
+      ref={region}
+      tabIndex={-1}
       aria-label={heading}
       className="bf-workflow flex min-w-0 flex-col gap-4 rounded-[var(--workspace-radius)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5"
     >
@@ -192,22 +252,25 @@ export function PluginSurfaceRenderer({
               {t("pluginSurfaceOpenWorkflow")}
             </Link>
           )}
-          {data?.headerActions?.map((action) => (
-            <Button
-              key={action.id}
-              type="button"
-              size="sm"
-              variant={action.tone === "primary" ? "default" : "outline"}
-              disabled={action.disabled || busyKey !== null}
-              onClick={(event) => {
-                if (action.promptLabel || action.confirmMessage)
-                  headerTrigger.current = event.currentTarget;
-                onHeaderActionClick(action);
-              }}
-            >
-              {action.label}
-            </Button>
-          ))}
+          {!loading &&
+            data?.headerActions?.map((action) => (
+              <Button
+                key={action.id}
+                data-surface-command={`hdr:${action.id}`}
+                className={headerPrompt?.action.id === action.id ? "hidden" : undefined}
+                type="button"
+                size="sm"
+                variant={action.tone === "primary" ? "default" : "outline"}
+                disabled={action.disabled || busyKey !== null}
+                onClick={(event) => {
+                  if (action.promptLabel || action.confirmMessage)
+                    headerTrigger.current = event.currentTarget;
+                  onHeaderActionClick(action);
+                }}
+              >
+                {action.label}
+              </Button>
+            ))}
         </div>
       </div>
 
@@ -222,14 +285,17 @@ export function PluginSurfaceRenderer({
             </p>
           )}
           {headerPrompt.action.promptLabel && (
-            <Input
-              aria-describedby={headerPrompt.action.confirmMessage ? headerWarning : undefined}
-              ref={focusHeader}
-              aria-label={headerPrompt.action.promptLabel}
-              placeholder={headerPrompt.action.promptLabel}
-              value={headerPrompt.note}
-              onChange={(e) => setHeaderPrompt({ ...headerPrompt, note: e.target.value })}
-            />
+            <>
+              {" "}
+              <Label htmlFor={headerInput}>{headerPrompt.action.promptLabel}</Label>
+              <Input
+                id={headerInput}
+                aria-describedby={headerPrompt.action.confirmMessage ? headerWarning : undefined}
+                ref={focusHeader}
+                value={headerPrompt.note}
+                onChange={(e) => setHeaderPrompt({ ...headerPrompt, note: e.target.value })}
+              />
+            </>
           )}
           <div className="flex flex-wrap gap-2">
             <Button
@@ -257,7 +323,6 @@ export function PluginSurfaceRenderer({
               ref={headerPrompt.action.promptLabel ? undefined : focusHeader}
               onClick={() => {
                 setHeaderPrompt(null);
-                headerTrigger.current?.focus();
               }}
             >
               {t("cancel")}
@@ -266,11 +331,12 @@ export function PluginSurfaceRenderer({
         </div>
       )}
 
-      {data?.headerToggles && data.headerToggles.length > 0 && (
+      {!loading && data?.headerToggles && data.headerToggles.length > 0 && (
         <div className="flex flex-wrap items-center gap-4 border-t border-[var(--border-hairline)] pt-3">
           {data.headerToggles.map((tg) => (
             <div key={tg.id} className="flex items-center gap-2.5">
               <Switch
+                data-surface-command={`toggle:${tg.id}`}
                 aria-label={tg.label}
                 checked={tg.checked}
                 disabled={busyKey !== null}
@@ -318,7 +384,14 @@ export function PluginSurfaceRenderer({
         </p>
       )}
       {loading && <p className="text-xs text-[var(--text-secondary)]">{t("loading")}</p>}
-      {loadFailed && <InlineAlert tone="danger">{t("pluginSurfaceLoadFailed")}</InlineAlert>}
+      {loadFailed && (
+        <InlineAlert tone="danger">
+          {t("pluginSurfaceLoadFailed")}{" "}
+          <Button type="button" variant="outline" size="sm" onClick={() => void runQuery()}>
+            {t("tryAgain")}
+          </Button>
+        </InlineAlert>
+      )}
 
       {!loading && !loadFailed && data && data.items.length === 0 && (
         <p className="text-sm text-[var(--text-secondary)]">
@@ -326,14 +399,15 @@ export function PluginSurfaceRenderer({
         </p>
       )}
 
-      {!loadFailed && data && data.items.length > 0 && (
+      {!loading && !loadFailed && data && data.items.length > 0 && (
         <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
-          {data.items.map((item) => {
+          {data.items.map((item, index) => {
+            const titleId = `${itemPrefix}-title-${index}`;
             const prompting = promptTarget?.itemId === item.id;
             return (
               <li
                 key={item.id || item.title}
-                className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3"
+                className="flex min-w-0 flex-col justify-between [overflow-wrap:anywhere] gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3"
               >
                 <div className="flex gap-3">
                   {item.imageURL && (
@@ -346,7 +420,10 @@ export function PluginSurfaceRenderer({
                   )}
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-start justify-between gap-1.5">
-                      <h4 className="line-clamp-2 text-sm font-semibold text-[var(--text-primary)]">
+                      <h4
+                        id={titleId}
+                        className="line-clamp-2 text-sm font-semibold text-[var(--text-primary)]"
+                      >
                         {item.title}
                       </h4>
                       {item.badgeLabel && (
@@ -368,7 +445,7 @@ export function PluginSurfaceRenderer({
                         {item.meta.map((m) => (
                           <span
                             key={`${m.label}:${m.value}`}
-                            className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                            className="min-w-0 rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
                           >
                             {m.label}: {m.value}
                           </span>
@@ -386,16 +463,21 @@ export function PluginSurfaceRenderer({
                       </p>
                     )}
                     {promptTarget.action.promptLabel && (
-                      <Input
-                        aria-describedby={
-                          promptTarget.action.confirmMessage ? rowWarning : undefined
-                        }
-                        ref={focusRow}
-                        aria-label={promptTarget.action.promptLabel}
-                        placeholder={promptTarget.action.promptLabel}
-                        value={promptTarget.note}
-                        onChange={(e) => setPromptTarget({ ...promptTarget, note: e.target.value })}
-                      />
+                      <>
+                        {" "}
+                        <Label htmlFor={rowInput}>{promptTarget.action.promptLabel}</Label>
+                        <Input
+                          id={rowInput}
+                          aria-describedby={
+                            promptTarget.action.confirmMessage ? rowWarning : undefined
+                          }
+                          ref={focusRow}
+                          value={promptTarget.note}
+                          onChange={(e) =>
+                            setPromptTarget({ ...promptTarget, note: e.target.value })
+                          }
+                        />
+                      </>
                     )}
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -438,6 +520,7 @@ export function PluginSurfaceRenderer({
                   <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-2">
                     {item.mediaID && (
                       <Link
+                        aria-describedby={titleId}
                         to={`/media/${encodeURIComponent(item.mediaID)}`}
                         className="rounded-md border border-[var(--border-control-quiet)] bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)] contrast-more:border-[var(--border-control)]"
                       >
@@ -447,6 +530,8 @@ export function PluginSurfaceRenderer({
                     {item.actions?.map((action) => (
                       <Button
                         key={action.id}
+                        data-surface-command={`${item.id}:${action.id}`}
+                        aria-describedby={titleId}
                         type="button"
                         size="sm"
                         variant={

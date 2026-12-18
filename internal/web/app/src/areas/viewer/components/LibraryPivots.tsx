@@ -1,15 +1,17 @@
 import type { ReactNode } from "react";
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { NavLink, useLocation } from "react-router";
 import { useT } from "@/lib/i18n";
 import { type LibraryPivotPath, pivotOfPath, writeLibraryPivot } from "@/lib/libraryPivot";
 import { nodePath } from "@/lib/nodePath";
+import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
 import { useLibraryHasFavorites } from "../lib/favorites";
 import { useIsFeedLibrary, useLibraryHasFeeds } from "../lib/feeds";
 import { useIsKaraokeLibrary } from "../lib/karaoke";
 import { useIsPlacesLibrary } from "../lib/places";
 import { useTimelineField } from "../lib/timeline";
+import { LibraryMark, libraryKind } from "./LibraryStage";
 
 // The pivots under a Library's name (CORE-2437): Recommended (the plugin's hub
 // Layout), Library (the full browse), Collections and Categories. Each is a
@@ -80,17 +82,46 @@ export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID
   const hasFavorites = useLibraryHasFavorites(libraryID);
   const onFavorites = pivotOfPath(pathname) === FAVORITES_PIVOT.path;
   const hasPlaces = useIsPlacesLibrary(libraryID);
-  const pivots = [
-    ...base,
-    ...(hasPlaces ? [PLACES_PIVOT] : []),
-    ...(hasFavorites || onFavorites ? [FAVORITES_PIVOT] : []),
-    ...(hasFeeds || feedLibrary || onFeeds ? [FEEDS_PIVOT] : []),
-  ];
+  const pivots = useMemo(
+    () => [
+      ...base.slice(0, 1),
+      ...(feedLibrary ? [FEEDS_PIVOT] : []),
+      ...base.slice(1),
+      ...(hasPlaces ? [PLACES_PIVOT] : []),
+      ...(hasFavorites || onFavorites ? [FAVORITES_PIVOT] : []),
+      ...(!feedLibrary && (hasFeeds || onFeeds) ? [FEEDS_PIVOT] : []),
+    ],
+    [base, hasPlaces, hasFavorites, onFavorites, hasFeeds, feedLibrary, onFeeds],
+  );
+  const rail = useRef<HTMLElement>(null);
   useEffect(() => {
     writeLibraryPivot(libraryID, pivotOfPath(pathname));
-  }, [libraryID, pathname]);
+    const nav = rail.current;
+    if (!nav) return;
+    // Direct links and viewport changes can put the selected tab beyond the rail.
+    // Scroll only this row, preserving the player's and page's positions.
+    function reveal() {
+      const current =
+        nav?.querySelector<HTMLElement>("a:focus") ??
+        nav?.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!nav || !current) return;
+      const bounds = nav.getBoundingClientRect();
+      const tab = current.getBoundingClientRect();
+      if (tab.left < bounds.left) nav.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right) nav.scrollLeft += tab.right - bounds.right;
+    }
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(nav);
+    pivots.forEach((_, index) => {
+      const tab = nav.children.item(index);
+      if (tab) observer.observe(tab);
+    });
+    return () => observer.disconnect();
+  }, [libraryID, pathname, pivots]);
   return (
-    <nav aria-label={t("libraryPivotsLabel")} className="bf-pivots">
+    <nav ref={rail} aria-label={t("libraryPivotsLabel")} className="bf-pivots">
       {pivots.map((pivot) => (
         <NavLink
           key={pivot.path}
@@ -123,10 +154,17 @@ export function LibraryHeader({
   aside?: ReactNode;
   pivots?: boolean;
 }) {
+  const { manifest } = useSession();
+  const kind = libraryKind(manifest?.libraries?.find((l) => l.id === libraryID)?.pluginID);
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-3" data-library={kind}>
       <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-3">
-        <h1 className="bf-page-title">{heading}</h1>
+        <h1 className="bf-page-title flex min-w-0 items-center gap-3">
+          {kind && <LibraryMark kind={kind} />}
+          <span dir="auto" className="wrap-anywhere">
+            {heading}
+          </span>
+        </h1>
         {aside}
       </div>
       {pivots && <LibraryPivots nodeID={nodeID} libraryID={libraryID} />}

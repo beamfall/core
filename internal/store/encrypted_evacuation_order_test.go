@@ -1,8 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -25,6 +28,33 @@ func TestEncryptedUnsealEvacuationsDeleteTogetherOrNotAtAll(t *testing.T) {
 		t.Fatalf("Seal: %v", err)
 	}
 	seedLegacyCatalogExpressions(t, st, libraryID, private)
+	// Check the actual files before and after evacuation. SQLite can move
+	// the seeded rows between the WAL and the database during a checkpoint.
+	containsPrivate := func() bool {
+		t.Helper()
+		root, err := os.OpenRoot(filepath.Dir(st.catalogPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		name := filepath.Base(st.catalogPath)
+		for _, path := range []string{name, name + "-wal"} {
+			data, err := root.ReadFile(path)
+			if path != name && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(data, []byte(private)) {
+				return true
+			}
+		}
+		return false
+	}
+	if !containsPrivate() {
+		t.Fatal("legacy expression marker absent before evacuation")
+	}
 	if _, err := st.catalogW.ExecContext(ctx, `
 		INSERT INTO artwork_candidate(id, media_id, slot, source_url, plugin_id, scraper_id, applied, created_at_ms)
 		VALUES (?, ?, 'poster', 'https://art.example/order.jpg', '', '', 1, 1)`,
@@ -67,6 +97,9 @@ func TestEncryptedUnsealEvacuationsDeleteTogetherOrNotAtAll(t *testing.T) {
 	}
 	// The evacuation checkpointed and truncated the WAL, so the deleted
 	// plaintext rows are not recoverable from older frames (CORE-3510).
+	if containsPrivate() {
+		t.Fatal("legacy expression marker remains in shared catalog files after evacuation")
+	}
 	if info, err := os.Stat(st.catalogPath + "-wal"); err == nil && info.Size() != 0 {
 		t.Fatalf("catalog WAL holds %d bytes after evacuation, want 0", info.Size())
 	}

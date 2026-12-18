@@ -741,18 +741,22 @@ gate_group_wrapper() {
 # performance, and fuzzing, whose value is the fresh run.
 
 # <step> -> the input class its pass is bound to; non-zero = never reused.
-#   tree          worktree content, built web bundle, installed web
-#                 dependencies and Playwright browsers
+#   tree          worktree content, built web bundle and installed web dependencies
+#   tree+browser  as tree, plus the Playwright browser directory and inventory
 #   tree+base     as tree, plus the diff base and head trees
 #   source        worktree content only
 #   source+index  worktree content plus what is staged in the index
 gate_step_reuse_policy() {
   case "$1" in
+    # The Go steps can embed or inspect the web bundle. The web build runs
+    # static checks, tsc and Vite, and Vitest uses jsdom. None launches a
+    # browser. Only the E2E smoke depends on Playwright's browser inventory.
     "go build"|"linux crossbuild"|"go vet"|\
     "go test -tags beamfall_appstore conformance capabilities graph"|\
     "go test + line-coverage ratchet"|"race-prove"|\
-    "web app build"|"web app typecheck + tests"|"web UI E2E smoke (pre-gate)")
+    "web app build"|"web app typecheck + tests")
       printf 'tree\n' ;;
+    "web UI E2E smoke (pre-gate)") printf 'tree+browser\n' ;;
     # race-short picks its packages from the diff against the merge base, so the
     # base's content is an input as well.
     "race-short") printf 'tree+base\n' ;;
@@ -894,14 +898,10 @@ gate_step_reuse_material() {  # <step> <command> <policy> -> everything the key 
   case "$policy" in
     source) ;;
     source+index) index="$(gate_step_reuse_index)" || return 1 ;;
-    *)
-      # The web E2E step launches a browser from this directory; when it cannot
-      # be established, that browser is an input the key cannot cover.
-      if browsers="$(gate_step_reuse_browsers_dir)"; then
-        browsers="$browsers: $(ls "$browsers" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')"
-      else
-        [ "$name" != "web UI E2E smoke (pre-gate)" ] || return 1
-        browsers="unknown"
+    tree|tree+base|tree+browser)
+      if [ "$policy" = "tree+browser" ]; then
+        browsers="$(gate_step_reuse_browsers_dir)" || return 1
+        browsers="$browsers: $(ls "$browsers" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" || return 1
       fi
       if [ "$policy" = "tree+base" ]; then
         # Diff-scoped steps select work from base..head commits, not from the
@@ -918,6 +918,7 @@ gate_step_reuse_material() {  # <step> <command> <policy> -> everything the key 
       if [ -f internal/web/app/node_modules/.package-lock.json ]; then
         lock="$(git hash-object internal/web/app/node_modules/.package-lock.json 2>/dev/null)" || return 1
       fi ;;
+    *) return 1 ;;
   esac
   if gate_step_reuse_mode_bound "$name"; then
     lane="$(gate_evidence_kind)"

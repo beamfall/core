@@ -32,6 +32,8 @@ export interface SeeAllTarget {
 export function SectionView({
   section,
   items: served,
+  libraryStyle,
+  spotlight,
   seeAll,
   navigationID,
   playOnActivate = section.kind === "list",
@@ -47,6 +49,8 @@ export function SectionView({
 }: {
   section: Section;
   items: SourceItem[];
+  libraryStyle?: import("./LibraryStage").LibraryKind;
+  spotlight?: boolean;
   /** When set (shelves), renders the See-All affordance to this target. */
   seeAll?: SeeAllTarget;
   navigationID?: string;
@@ -101,9 +105,54 @@ export function SectionView({
   const queue = useMemo(() => sectionQueue(sourceKind, items), [sourceKind, items]);
   const repeated = useMemo(() => repeatedTitles(items), [items]);
   const title = displayString(section.title, displayLocale);
+  const [selected, setSelected] = useState("");
+  const picks = useMemo(() => {
+    const choices: SourceItem[] = [];
+    if (spotlight && libraryStyle) {
+      for (const item of items) {
+        if (!item.locked && (item.kind === "media" || item.kind === "entity")) choices.push(item);
+        if (choices.length === 8) break;
+      }
+    }
+    return choices;
+  }, [spotlight, libraryStyle, items]);
+  const chosen = picks.findIndex((item) => item.id === selected);
+  useEffect(() => {
+    if (!busy && selected && chosen < 0) setSelected("");
+  }, [busy, selected, chosen]);
+  const listening =
+    libraryStyle === "music" || libraryStyle === "audiobook" || libraryStyle === "podcasts";
+  const resume =
+    listening || libraryStyle === "filmtv"
+      ? picks.findIndex(
+          (item) => !item.engagement?.completed && (item.engagement?.positionSeconds ?? 0) > 0,
+        )
+      : -1;
+  const index = chosen >= 0 ? chosen : Math.max(resume, 0);
+  const pick = picks[index];
 
   return (
     <section ref={sectionRef} className="bf-section flex flex-col gap-3">
+      {pick && libraryStyle && (
+        <ul className="mb-3 list-none" aria-label={title}>
+          <MediaItemCard
+            item={pick}
+            queue={queue ?? playQueueOf([pick])}
+            priority
+            stage={{
+              focus: navigationID
+                ? { navigation: navigationID, section: `spotlight:${section.id}`, item: pick.id }
+                : undefined,
+              kind: libraryStyle,
+              label: title,
+              index,
+              total: picks.length,
+              move: (offset) =>
+                setSelected(picks[(index + offset + picks.length) % picks.length].id),
+            }}
+          />
+        </ul>
+      )}
       <SectionHeading
         title={title}
         level={headingLevel}
@@ -135,6 +184,11 @@ export function SectionView({
               <MediaItemCard
                 key={`${item.id}-${index}`}
                 item={item}
+                display={
+                  (libraryStyle === "archive" || libraryStyle === "photos") && !isGrid
+                    ? "thumbnail"
+                    : undefined
+                }
                 posInSet={index + 1}
                 setSize={items.length}
                 queue={queue ?? playQueueOf([item])}
