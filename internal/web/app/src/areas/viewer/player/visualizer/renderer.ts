@@ -232,11 +232,9 @@ interface Size extends Geometry {
   /** The visual's render size at the governor's level: its feedback, and a switch's targets. */
   renderWidth: number;
   renderHeight: number;
-  /** The visual's feedback pair: [current, next]. */
+  /** Current picture, write target and (after the first switch) outgoing picture.
+   * All are released together on resize, quality change or disposal. */
   feedback: Target[];
-  /** During a switch, the outgoing visual's feedback pair and the switch pass's output. */
-  outgoing: Target[] | null;
-  blend: Target | null;
   /** The presented frame, the limiter's input. */
   frame: WebGLTexture;
   /** The present pass's history pair, each framebuffer writing the frame and one history. */
@@ -548,10 +546,23 @@ export class Renderer {
     // blend: the current visual goes out with its feedback and image; the incoming one starts
     // from black feedback of its own and shares the image until setImage hands it its own.
     const s = size as Size;
-    const { internal, type } = this.feedbackFormat;
-    const feedback = this.feedbackPair(s.renderWidth, s.renderHeight, internal, type, false);
-    s.outgoing = s.feedback;
-    s.feedback = feedback;
+    const targets = s.feedback;
+    if (!targets[2]) {
+      const { internal, type } = this.feedbackFormat;
+      const tex = this.texture(
+        s.renderWidth,
+        s.renderHeight,
+        internal,
+        this.gl.RGBA,
+        type,
+        this.gl.LINEAR,
+      );
+      targets[2] = { tex, fbo: this.framebuffer([tex], false) };
+    }
+    const outgoing = targets[0];
+    targets[0] = targets[2];
+    targets[2] = outgoing;
+    this.clearFeedback([targets[0], targets[1]]);
     this.outgoing = this.visual;
     this.visual = { visual, program, locations: new Map(), image: this.image };
     // No switch is in progress here, so a new length takes a scheduler of its own now.
@@ -578,22 +589,14 @@ export class Renderer {
     this.switchSeconds = seconds;
   }
 
-  // Drops the outgoing visual, its feedback, its image (when not shared) and the blend target.
+  // Keep the spare target for the next switch at this size. Reallocating
+  // full-resolution textures during playback can stall several refreshes.
   private endSwitch(): void {
     const out = this.outgoing;
     if (!out) return;
     this.outgoing = null;
     this.transition.reset();
-    const gl = this.gl;
-    if (out.image !== this.image) gl.deleteTexture(out.image);
-    const s = this.size;
-    if (!s) return;
-    for (const t of [...(s.outgoing ?? []), ...(s.blend ? [s.blend] : [])]) {
-      gl.deleteTexture(t.tex);
-      gl.deleteFramebuffer(t.fbo);
-    }
-    s.outgoing = null;
-    s.blend = null;
+    if (out.image !== this.image) this.gl.deleteTexture(out.image);
   }
 
   // The switch's eased progress this frame, or null with no switch running. A switch that has
@@ -611,6 +614,12 @@ export class Renderer {
     this.pending = null;
     if (next) this.apply(next.visual, next.program);
     return this.outgoing ? 0 : null;
+  }
+
+  // Avoid speculative synchronous compilation and stale work after a rapid
+  // sequence of choices, including clicks that supersede a pending switch.
+  canPrepareNeighbour(current: Visual): boolean {
+    return this.parallel && !this.disposed && this.wanted === current;
   }
 
   /**
@@ -772,13 +781,20 @@ export class Renderer {
 
     // 1. The visual at its render size, reading its previous frame; during a switch the
     // outgoing one too.
-    const next = this.drawVisual(layer, size.feedback, rW, rH, dt, audio, reducedMotion);
-    size.feedback.reverse();
+    const targets = size.feedback;
+    const [prev, next, outgoing] = targets;
+    this.drawVisual(layer, prev, next, rW, rH, dt, audio, reducedMotion);
+    targets[0] = next;
+    targets[1] = prev;
     let shown = next;
-    if (p !== null && this.outgoing && size.outgoing) {
-      const from = this.drawVisual(this.outgoing, size.outgoing, rW, rH, dt, audio, reducedMotion);
-      size.outgoing.reverse();
-      shown = this.blend(size, from, next, p, audio);
+    if (p !== null && this.outgoing && outgoing) {
+      // Each pass writes to the target the previous pass has finished reading.
+      // Keep both fresh histories intact and reuse the blend as next frame's scratch.
+      this.drawVisual(this.outgoing, outgoing, prev, rW, rH, dt, audio, reducedMotion);
+      this.blend(size, prev, next, outgoing, p, audio);
+      targets[2] = prev;
+      targets[1] = outgoing;
+      shown = outgoing;
     }
 
     // 2. The present pass at the canvas size, into the frame and the next history. It samples
@@ -1043,18 +1059,18 @@ export class Renderer {
     this.grantSync = null;
   }
 
-  // Draws a visual from feedback[0] into feedback[1] and returns that target.
+  // Draws a visual from its previous frame into a separate target.
   private drawVisual(
     v: Layer,
-    feedback: Target[],
+    prev: Target,
+    next: Target,
     W: number,
     H: number,
     dt: number,
     audio: AudioFrame,
     reducedMotion: boolean,
-  ): Target {
+  ): void {
     const gl = this.gl;
-    const [prev, next] = feedback;
     gl.useProgram(v.program);
     this.setVisualUniforms(v, W, H, dt, audio, reducedMotion);
     bind(gl, 0, v.image);
@@ -1062,22 +1078,23 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, next.fbo);
     gl.viewport(0, 0, W, H);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    return next;
   }
 
   // Oscillux's switch pass from the outgoing frame to the incoming one at progress p, into the
   // blend target at the render size: SwitchBlock switch0 = (p, beatPhase, energy, focus),
   // switch1 = (motion, aspect, style, 0), size = (W, H, 0, 0); textures from, to and photo (the
   // incoming image, which Luma Key does not read).
-  private blend(size: Size, from: Target, to: Target, p: number, audio: AudioFrame): Target {
+  private blend(
+    size: Size,
+    from: Target,
+    to: Target,
+    output: Target,
+    p: number,
+    audio: AudioFrame,
+  ): void {
     const gl = this.gl;
     const W = size.renderWidth;
     const H = size.renderHeight;
-    if (!size.blend) {
-      const { internal, type } = this.feedbackFormat;
-      const tex = this.texture(W, H, internal, gl.RGBA, type, gl.LINEAR);
-      size.blend = { tex, fbo: this.framebuffer([tex], false) };
-    }
     const energy = Math.min(1, Math.max(0, audio.values.level));
     this.switchBlock.set([
       p,
@@ -1096,8 +1113,7 @@ export class Renderer {
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.switchUbo);
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, this.switchBlock);
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.switchUbo);
-    this.pass(this.switchPass, size.blend.fbo, W, H, [from.tex, to.tex, this.image]);
-    return size.blend;
+    this.pass(this.switchPass, output.fbo, W, H, [from.tex, to.tex, this.image]);
   }
 
   /**
@@ -1277,8 +1293,6 @@ export class Renderer {
       renderWidth: render.width,
       renderHeight: render.height,
       feedback,
-      outgoing: null,
-      blend: null,
       frame,
       history,
       limiter,

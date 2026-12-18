@@ -337,7 +337,7 @@ describe("Renderer geometry (CORE-2516)", () => {
       switchProgress: () => null,
       cadence: { sample: () => null },
       governor: { level: QUALITY_LADDER.length - 1 },
-      drawVisual: (_: unknown, feedback: unknown[]) => feedback[1],
+      drawVisual: () => {},
       packPresent: () => undefined,
       presentBlock: new Float32Array(92),
       grantWord: new Uint32Array(4),
@@ -405,6 +405,32 @@ describe("Renderer geometry (CORE-2516)", () => {
     const limiter = () => (r.size as { limiter: Limiter }).limiter;
     return { r, renderer, flash, draw, drawIn, through, limiter, fadeGrant, ...recorded };
   };
+
+  it("keeps both histories separate while recycling the third target for the blend", () => {
+    const { draw, r } = make();
+    draw(640, 360);
+    const { feedback } = r.size as { feedback: unknown[] };
+    feedback.push({ tex: {}, fbo: {} });
+    const layer = vi.fn();
+    const blend = vi.fn();
+    r.switchProgress = () => 0.5;
+    r.outgoing = {};
+    r.drawVisual = layer;
+    r.blend = blend;
+    for (let frame = 0; frame < 4; frame++) {
+      const [current, scratch, outgoing] = feedback;
+      expect(new Set(feedback).size).toBe(3);
+      draw(640, 360);
+      expect(layer.mock.calls[2 * frame]?.slice(1, 3)).toEqual([current, scratch]);
+      expect(layer.mock.calls[2 * frame + 1]?.slice(1, 3)).toEqual([outgoing, current]);
+      expect(blend.mock.lastCall?.slice(1, 4)).toEqual([current, scratch, outgoing]);
+      expect(feedback).toEqual([scratch, outgoing, current]);
+    }
+    r.switchProgress = () => null;
+    const [current, scratch, spare] = feedback;
+    draw(640, 360);
+    expect(feedback).toEqual([scratch, current, spare]);
+  });
 
   // Codex round 24: the host cannot know what the canvas replaced on screen, so the first frame
   // starts with every budget spent, like any other.
@@ -1505,7 +1531,7 @@ describe("Renderer switch feedback (CORE-2724)", () => {
       { tex: { id: "a" }, fbo: { id: "fa" } },
       { tex: { id: "b" }, fbo: { id: "fb" } },
     ];
-    const size = { renderWidth: 64, renderHeight: 36, feedback, outgoing: null };
+    const size = { renderWidth: 64, renderHeight: 36, feedback };
     Object.assign(r, {
       gl,
       size,
@@ -1518,20 +1544,26 @@ describe("Renderer switch feedback (CORE-2724)", () => {
       endSwitch: () => undefined,
     });
     const apply = (r.apply as (v: unknown, p: unknown) => void).bind(r);
-    return { apply, size, feedback, recorded };
+    return { apply, size, feedback, recorded, r };
   };
 
   it("blends into a fresh black pair without copying the outgoing feedback", () => {
-    const { apply, size, feedback, recorded } = make(false);
+    const { apply, size, feedback, recorded, r } = make(false);
+    const original = feedback[0];
     apply({ id: "nebula" }, {});
     expect(recorded.blits).toHaveLength(0);
-    expect(size.outgoing).toBe(feedback);
-    expect(size.feedback).not.toBe(feedback);
+    expect(size.feedback).toHaveLength(3);
+    expect(size.feedback[2]).toBe(original);
     const fresh = size.feedback as unknown as { fbo: unknown }[];
     expect(recorded.fills.map(([f, i, v]) => [f, i, v.join()])).toEqual([
       [fresh[0].fbo, 0, "0,0,0,1"],
       [fresh[1].fbo, 0, "0,0,0,1"],
     ]);
+    const targets = new Set(size.feedback);
+    r.outgoing = null;
+    apply({ id: "aurora" }, {});
+    expect(new Set(size.feedback)).toEqual(targets);
+    expect(recorded.fills.slice(-2).map(([f]) => f)).toEqual([original.fbo, feedback[1].fbo]);
   });
 
   it("clears the feedback when the visual changes at once", () => {

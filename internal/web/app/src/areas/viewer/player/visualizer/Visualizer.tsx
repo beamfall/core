@@ -25,6 +25,7 @@ import {
   ROTATE_GRACE_SECONDS,
   ROTATE_SECONDS,
   requiresArtwork,
+  steppedVisual,
   type Visual,
   visualFor,
 } from "./visuals";
@@ -175,17 +176,30 @@ export function takeUpcoming(r: Rotation, current: Visual | null, reducedMotion:
   return nextInRotation(current?.id ?? null, reducedMotion);
 }
 
-// Picks the rotation's next visual and compiles it while the page is idle, so the switch to it
-// does not stall a frame. Only that one compiles ahead: compiling all 63 stalled frames through
-// the first seconds of play and drove the governor down to a coarse render (CORE-2368).
+// A rotation knows its next visual. A manual choice can go in either direction,
+// so prepare just its two neighbours, one at a time. Compiling the entire
+// catalogue stalled playback and drove the quality governor down (CORE-2368).
 function queueUpcoming(renderer: Renderer, r: Rotation, current: Visual): void {
-  if (!r.rotating) return;
   const reduced = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  const next = nextInRotation(current.id, reduced);
-  r.upcoming = next;
-  const compile = () => void renderer.prepare(next).catch(() => {});
-  if (window.requestIdleCallback) window.requestIdleCallback(compile, { timeout: 2000 });
-  else window.setTimeout(compile, 200);
+  const idle = (compile: () => void) => {
+    if (window.requestIdleCallback) window.requestIdleCallback(compile, { timeout: 2000 });
+    else window.setTimeout(compile, 200);
+  };
+  if (r.rotating) {
+    const next = nextInRotation(current.id, reduced);
+    r.upcoming = next;
+    idle(() => void renderer.prepare(next).catch(() => {}));
+    return;
+  }
+  if (!renderer.canPrepareNeighbour(current)) return;
+  const next = steppedVisual(current.id, 1, reduced);
+  const previous = steppedVisual(current.id, -1, reduced);
+  const prepare = async (visual: Visual) => {
+    if (!renderer.canPrepareNeighbour(current)) return;
+    await renderer.prepare(visual).catch(() => {});
+    if (visual === next && previous !== next) idle(() => void prepare(previous));
+  };
+  idle(() => void prepare(next));
 }
 
 // The pinned Oscillux visualizer for an audio item (CORE-1309): one of the release's visuals,
@@ -225,6 +239,7 @@ export function Visualizer({
   const [failed, setFailed] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<Renderer | null>(null);
+  const holdUntil = useRef(0);
   const analysisRef = useRef<LiveAnalysis | null>(null);
   const fallbackRef = useRef<{ key: string; analysis: TrackAnalysis } | null>(null);
   const fallbackStarterRef = useRef<(() => void) | null>(null);
@@ -278,10 +293,9 @@ export function Visualizer({
     let due = 0;
     // Leave the compositor and the main thread free for controls. A passive capture
     // listener also sees drags and keys handled by a portalled menu.
-    let holdUntil = 0;
     let yielded = false;
     const prioritizeInput = () => {
-      holdUntil = performance.now() + 120;
+      holdUntil.current = performance.now() + 120;
     };
     // Scroll also fires for automatic lyric tracking. Only direct input should defer a draw.
     const inputs = ["pointerdown", "pointermove", "pointerup", "keydown", "wheel", "touchmove"];
@@ -292,7 +306,7 @@ export function Visualizer({
     // stamp cleared (Codex rounds 4 and 5 of CORE-2744).
     const restartClocks = () => {
       yielded = false;
-      holdUntil = 0;
+      holdUntil.current = 0;
       lastTick = null;
       lastDrawn = null;
       lastWall = null;
@@ -599,7 +613,7 @@ export function Visualizer({
         if (
           !video.paused &&
           lastDrawn !== null &&
-          now < holdUntil &&
+          now < holdUntil.current &&
           renderer.canHoldPicture(width, height, texel, slotWidth, slotHeight)
         ) {
           yielded = true;
@@ -740,6 +754,9 @@ export function Visualizer({
   useEffect(() => {
     const rotating = choice === "rotate";
     const prev = pickRef.current;
+    // A manual switch is itself the requested UI response. Release the input hold
+    // immediately and keep drawing the current visual while the next one compiles.
+    if (prev?.choice !== choice) holdUntil.current = 0;
     pickRef.current = { choice, reducedMotion };
     const every = prefsRef.current.rotate;
     // A timed rotation keeps its visual, and its count, across a track change.
