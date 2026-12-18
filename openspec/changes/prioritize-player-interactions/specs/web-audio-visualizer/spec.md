@@ -16,3 +16,20 @@ During active pointer, keyboard or scrolling interaction, the player SHALL defer
 - **WHEN** the listener selects another visual and keeps moving the pointer
 - **THEN** the player continues the requested change during the gesture, deferring alternate draws at 60 Hz to leave time for controls
 - **AND** a stable picture can again be held after the change finishes
+
+### Requirement: Visual switches fit the device's frame budget
+The player SHALL predict each switch's GPU cost from per-visual and fixed-pass times it measures on the device with fences it polls without waiting. A switch whose prediction exceeds a 60 Hz frame SHALL render both visuals and the blend at the largest lower render scale that fits, never below half, for that switch only. Detail, trails, audio response and the passes at the canvas size SHALL be unchanged.
+
+#### Scenario: A switch between light visuals
+- **WHEN** the listener changes between two visuals whose predicted switch fits the frame budget
+- **THEN** the switch renders both visuals at the current render size, as before
+
+#### Scenario: A switch between heavy visuals at 4K
+- **WHEN** the listener changes between two visuals whose predicted switch exceeds the frame budget
+- **THEN** both visuals and the blend render at a lower render scale for the 1.2 s switch, no lower than half
+- **AND** detail, the presentation passes and the flash limiter are unchanged
+- **AND** after the switch the incoming visual renders at the current render size from its last frame
+
+#### Scenario: A visual not yet measured
+- **WHEN** the incoming visual has not been drawn on this device
+- **THEN** the player assumes it costs as much as the outgoing visual and learns its cost from the switch

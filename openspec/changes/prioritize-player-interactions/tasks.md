@@ -3,3 +3,5 @@
 - [x] Verify the Oscillux release and refresh the web pin.
 - [x] Exercise the actual player and report internal and output sizes separately.
 - [x] Exercise Next and Previous during continuous pointer movement and check time to the first blend.
+- [x] Learn per-visual GPU cost on the device and render switches that exceed the frame budget at a lower scale, never below half, with detail unchanged.
+- [x] Test the scale choice, the learning and the switch targets; bench heavy pairs at 4K in the player.
