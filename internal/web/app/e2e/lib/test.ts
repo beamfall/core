@@ -1,4 +1,7 @@
-import { type BrowserContext, test as base } from "@playwright/test";
+import { join, resolve } from "node:path";
+import { type BrowserContext, type PlaywrightTestOptions, test as base } from "@playwright/test";
+import { enrollRole, storageStateFor } from "./harness";
+import { harnessAuthDir, harnessState } from "./spec";
 
 export * from "@playwright/test";
 
@@ -21,11 +24,49 @@ export async function markProfilePicked(context: BrowserContext): Promise<void> 
   }, PROFILE_PICKED_KEY);
 }
 
+type StorageState = Exclude<PlaywrightTestOptions["storageState"], undefined>;
+
+// The storageState global-setup writes for the enrolled viewer browser.
+export function sharedViewerStatePath(): string {
+  return join(harnessAuthDir(), "viewer.json");
+}
+
 // Every spec's default context has answered the picker, so specs about other
 // pages land where they navigate. A spec about the picker itself opts out
 // with test.use({ profilePicked: false }).
-export const test = base.extend<{ profilePicked: boolean }>({
+//
+// A project whose storageState is the shared viewer browser gets a viewer
+// device of its own per worker instead (CORE-4643). Every context is a
+// separate cookie jar, and a device holds one session: a context that renews
+// the device's session (each fresh context does once the stored session is
+// gone) deletes the session every other context of that device holds. Workers
+// running at once on one device therefore end each other's sessions, and the
+// victim's event stream reconnect is refused, its session reloads, and the new
+// identity epoch aborts whatever request was in flight. Tests in one worker run
+// one after another, so they can share the worker's device.
+export const test = base.extend<
+  { profilePicked: boolean },
+  { workerViewerState: () => Promise<StorageState> }
+>({
   profilePicked: [true, { option: true }],
+  workerViewerState: [
+    async ({}, use) => {
+      let state: Promise<StorageState> | undefined;
+      await use(() => {
+        state ??= (async () => {
+          const { baseURL } = harnessState();
+          return storageStateFor(baseURL, await enrollRole(baseURL, "viewer"));
+        })();
+        return state;
+      });
+    },
+    { scope: "worker" },
+  ],
+  storageState: async ({ storageState, workerViewerState }, use) => {
+    const shared =
+      typeof storageState === "string" && resolve(storageState) === sharedViewerStatePath();
+    await use(shared ? await workerViewerState() : storageState);
+  },
   context: async ({ context, profilePicked }, use) => {
     if (profilePicked) await markProfilePicked(context);
     await use(context);
