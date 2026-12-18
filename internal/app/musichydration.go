@@ -649,16 +649,13 @@ func (a *hydrationAdapter) writeMediaFields(ctx context.Context, mediaID store.M
 	if write != HydrationWriteReplace {
 		return a.store.InsertMediaFieldsIfAbsent(ctx, mediaID, fields)
 	}
-	kept := fields[:0]
-	for _, field := range fields {
-		if !locked[field.Name] {
-			kept = append(kept, field)
-		}
-	}
+	// Probed replacements and removals check provenance in the same
+	// transaction as the completion marker. An earlier lock snapshot
+	// could suppress a field unlocked before this write.
 	if _, refresh := a.mapper.(probedFieldMapper); refresh && a.rehydrator == nil {
 		var missing []string
 		for _, name := range a.capability.MediaFields {
-			if locked[name] || slices.ContainsFunc(kept, func(f store.MediaField) bool { return f.Name == name }) {
+			if slices.ContainsFunc(fields, func(f store.MediaField) bool { return f.Name == name }) {
 				continue
 			}
 			if _, declared := a.mediaFieldType(name); !declared {
@@ -666,7 +663,13 @@ func (a *hydrationAdapter) writeMediaFields(ctx context.Context, mediaID store.M
 			}
 			missing = append(missing, name)
 		}
-		return a.store.ReplaceProbedMediaFields(ctx, mediaID, kept, missing)
+		return a.store.ReplaceProbedMediaFields(ctx, mediaID, fields, missing)
+	}
+	kept := fields[:0]
+	for _, field := range fields {
+		if !locked[field.Name] {
+			kept = append(kept, field)
+		}
 	}
 	if len(kept) == 0 {
 		return nil

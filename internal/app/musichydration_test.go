@@ -2159,3 +2159,61 @@ func TestHydrationRetriesProbeRefreshAfterLockError(t *testing.T) {
 		t.Fatal("retry did not mark complete")
 	}
 }
+
+func TestTagRefreshUsesLocksAtWriteTime(t *testing.T) {
+	for _, initiallyLocked := range []bool{true, false} {
+		for _, removed := range []bool{true, false} {
+			t.Run("locked="+strconv.FormatBool(initiallyLocked)+"/removed="+strconv.FormatBool(removed), func(t *testing.T) {
+				ctx := t.Context()
+				st := storetest.Open(t)
+				a := newTestAdapterWithMapper(st, probeRefreshMapper{})
+				a.capability.MediaFields = []string{"album"}
+				const id store.MediaID = "media-alpha"
+				field := store.MediaField{Name: "album", Type: store.EntityFieldText, Text: "old"}
+				if err := st.UpsertMediaFieldsWithSource(ctx, id, []store.MediaField{field}, store.MutationSourceScan); err != nil {
+					t.Fatal(err)
+				}
+				set := func(locked bool) {
+					t.Helper()
+					if _, err := st.SetMediaFieldLock(ctx, id, field.Name, locked, metadataLibraryFilter); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if initiallyLocked {
+					set(true)
+				}
+				snapshot, err := a.lockedFields(ctx, id)
+				if err != nil || snapshot[field.Name] != initiallyLocked {
+					t.Fatalf("initial locks = %v, %v", snapshot, err)
+				}
+				set(!initiallyLocked)
+				if current, err := a.lockedFields(ctx, id); err != nil || current[field.Name] == initiallyLocked {
+					t.Fatalf("lock change failed: %v, %v", current, err)
+				}
+				plan := HydrationPlan{MarkComplete: true}
+				want := "old"
+				if !removed {
+					field.Text = "new"
+					plan.MediaFields = []store.MediaField{field}
+				}
+				if initiallyLocked {
+					want = "new"
+					if removed {
+						want = ""
+					}
+				}
+				if err := a.writeMediaFields(ctx, id, plan, testHydrationMarkerField, HydrationWriteReplace, snapshot); err != nil {
+					t.Fatal(err)
+				}
+				fields, err := st.MediaFields(ctx, id, metadataLibraryFilter)
+				got := map[string]store.MediaField{}
+				for _, f := range fields {
+					got[f.Name] = f
+				}
+				if err != nil || !got[testHydrationMarkerField].Flag || got[field.Name].Text != want {
+					t.Fatalf("album = %q, want %q, complete = %v, err = %v", got[field.Name].Text, want, got[testHydrationMarkerField].Flag, err)
+				}
+			})
+		}
+	}
+}
