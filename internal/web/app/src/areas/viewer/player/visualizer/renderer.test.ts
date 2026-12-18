@@ -1655,22 +1655,26 @@ describe("Renderer switch style and length (CORE-2234)", () => {
   it("plays the picked style and rebuilds the scheduler only for a new length", () => {
     const { gl } = recordingGl();
     const built: number[] = [];
+    const configs: TransitionConfig[] = [];
     class TransitionConfig {
       easing = 0;
       fallbackSeconds = 0;
-      preRollSeconds = 0;
+      // Nonzero so a rebuild that kept the default would fail the zero pre-roll check.
+      preRollSeconds = 0.5;
       autoAdvanceBars = 0;
       free() {}
     }
     class Transition {
-      request = vi.fn(() => 0);
+      request = vi.fn((..._args: number[]) => 0);
       free = vi.fn();
       constructor(config: TransitionConfig) {
         built.push(config.fallbackSeconds);
+        configs.push(config);
       }
     }
     const first = new Transition(new TransitionConfig());
     built.length = 0;
+    configs.length = 0;
     const r = Object.create(Renderer.prototype) as Record<string, unknown>;
     const feedback = [
       { tex: { id: "a" }, fbo: { id: "fa" } },
@@ -1691,6 +1695,7 @@ describe("Renderer switch style and length (CORE-2234)", () => {
       transitionSeconds: 1.2,
       blendStyle: 0,
       endSwitch: () => undefined,
+      time: 3.25,
     });
     const apply = (r.apply as (v: unknown, p: unknown) => void).bind(r);
     const setSwitch = (r.setSwitch as (style: number, seconds: number) => void).bind(r);
@@ -1704,6 +1709,10 @@ describe("Renderer switch style and length (CORE-2234)", () => {
     const second = r.transition as Transition;
     expect(second).not.toBe(first);
     expect(second.request).toHaveBeenCalledOnce();
+    // A manual switch keeps zero pre-roll and starts now, without waiting for a beat.
+    expect(configs).toHaveLength(1);
+    expect(configs[0].preRollSeconds).toBe(0);
+    expect(second.request).toHaveBeenCalledWith(r.time, 0, 0, 0, 0, 0, 0);
     expect(r.blendStyle).toBe(2);
 
     // The same length keeps the scheduler; a new style still applies.
