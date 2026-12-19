@@ -81,6 +81,20 @@ is unknown SHALL be counted as neither rated nor unrated.
 - **THEN** the filter shows its progress, and unread photos are neither listed nor counted as
   unrated
 
+#### Scenario: Own rating write echoes back
+
+- **WHEN** the viewer rates a photo under Unrated and the server's `engagement-changed` for that
+  write reaches the same tab
+- **THEN** the other photos' ratings are neither dropped nor read again, the list is not marked
+  partial, and the culling set is not reloaded
+
+#### Scenario: Another session changes a rating
+
+- **WHEN** `engagement-changed` arrives that no rating write of this session explains
+- **THEN** the known ratings keep showing and filtering while they are read again, the list never
+  empties for the re-read, the changed rating then applies, and the culling set reloads if the
+  gallery's membership follows engagement
+
 ### Requirement: Contextual shortcut sheet
 
 Pressing `?` in culling mode SHALL open a dialog listing only the shortcuts active in the current

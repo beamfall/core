@@ -265,6 +265,9 @@ function LibraryBrowse({
   const recoveryEpoch = useServerRecoveryEpoch();
   const seenRecoveryEpochRef = useRef(recoveryEpoch);
   const [refreshTick, setRefreshTick] = useState(0);
+  // The last refresh came from an engagement change alone, so the culling session can keep its
+  // photos when that change was only the echo of its own rating write.
+  const [refreshEngagementOnly, setRefreshEngagementOnly] = useState(false);
   // Turning Hide watched on or off changes what a read with no watch filter
   // returns, so that read starts over too.
   const hideWatched = useHideWatched();
@@ -275,12 +278,9 @@ function LibraryBrowse({
   const followsEngagement = browseFollowsEngagement(state, hideWatched.on === true);
   useEffect(() => {
     const toggled = seenHideRef.current !== hideWatched.version;
-    const hid = hiddenKeyMoved(
-      seenHiddenKeyRef,
-      hiddenKey,
-      seenEpochRef.current !== engagementEpoch,
-    );
-    if (seenEpochRef.current === engagementEpoch && !toggled && !hid) return;
+    const epochMoved = seenEpochRef.current !== engagementEpoch;
+    const hid = hiddenKeyMoved(seenHiddenKeyRef, hiddenKey, epochMoved);
+    if (!epochMoved && !toggled && !hid) return;
     seenEpochRef.current = engagementEpoch;
     seenHideRef.current = hideWatched.version;
     if (!followsEngagement && !hid && !(toggled && unfiltered)) {
@@ -316,6 +316,7 @@ function LibraryBrowse({
     pendingRef.current = new Set();
     // The first page carries the count, so an empty result can gain an item.
     loadPage(0);
+    setRefreshEngagementOnly(epochMoved && !toggled && !hid);
     setRefreshTick((tick) => tick + 1);
   }, [engagementEpoch, hideWatched.version, hiddenKey, followsEngagement, unfiltered, loadPage]);
 
@@ -328,6 +329,7 @@ function LibraryBrowse({
     pendingRef.current = new Set();
     setFailed(false);
     loadPage(0);
+    setRefreshEngagementOnly(false);
     setRefreshTick((tick) => tick + 1);
   }, [recoveryEpoch, failed, loadPage]);
 
@@ -579,6 +581,7 @@ function LibraryBrowse({
             revealed={session?.revealed === true}
             engagementEpoch={engagementEpoch}
             membershipEpoch={refreshTick}
+            membershipEngagementOnly={refreshEngagementOnly}
             onExit={() => setCulling(false)}
           />
         )}

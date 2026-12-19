@@ -429,14 +429,62 @@ export interface PhotoCullRatingApi {
   write: (mediaID: string, rating: number) => Promise<number>;
 }
 
+/** How long a settled rating write can still claim its engagement-changed echo. */
+export const RATING_ECHO_WINDOW_MS = 5_000;
+
+/**
+ * Counts this session's own rating writes so their engagement-changed echoes can be told apart
+ * from a change made elsewhere. The server's invalidation names no origin and is appended before
+ * the write answers, so each write holds one credit from the moment it is sent until
+ * RATING_ECHO_WINDOW_MS after it succeeds; a refused write appended nothing and gives its credit
+ * back. Each epoch step claims one credit; a step with none to claim came from somewhere else.
+ */
+export class RatingEchoes {
+  private readonly credits: { until: number }[] = [];
+
+  constructor(
+    private readonly now: () => number = () => Date.now(),
+    private readonly window = RATING_ECHO_WINDOW_MS,
+  ) {}
+
+  /** Holds a credit for this write and returns the write unchanged. */
+  track<T>(write: Promise<T>): Promise<T> {
+    const credit = { until: Number.POSITIVE_INFINITY };
+    this.credits.push(credit);
+    write.then(
+      () => {
+        credit.until = this.now() + this.window;
+      },
+      () => {
+        const index = this.credits.indexOf(credit);
+        if (index >= 0) this.credits.splice(index, 1);
+      },
+    );
+    return write;
+  }
+
+  /** Consumes one live credit; false when no write of this session can explain the change. */
+  claim(): boolean {
+    const now = this.now();
+    for (let index = this.credits.length - 1; index >= 0; index -= 1) {
+      if (this.credits[index].until < now) this.credits.splice(index, 1);
+    }
+    return this.credits.shift() !== undefined;
+  }
+}
+
 /**
  * Reads ratings lazily with at most RATING_READS_IN_FLIGHT requests in flight, caches them for
  * the culling session, writes them optimistically with one write per photo in flight, and
- * reverts a refused write. `invalidate` drops the cache (engagement-changed) and ignores every
- * read already in flight; `dispose` stops it for good (identity or scope change).
+ * reverts a refused write. `invalidate` (engagement-changed from elsewhere) marks the cache stale
+ * and ignores every read already in flight: stale ratings keep showing, and filtering, until
+ * their re-read answers, so a filter never empties or flickers. `dispose` stops it for good
+ * (identity or scope change).
  */
 export class PhotoCullRatings {
   private readonly known = new Map<string, number>();
+  /** Known ratings another session may have changed; shown until their re-read answers. */
+  private readonly stale = new Set<string>();
   private readonly failedIDs = new Set<string>();
   private readonly queue: string[] = [];
   private readonly queued = new Set<string>();
@@ -479,11 +527,15 @@ export class PhotoCullRatings {
     return this.writing.has(mediaID);
   }
 
-  /** Asks for the ratings of these photos; known, queued and in-flight ones are skipped. */
+  private fresh(id: string): boolean {
+    return this.known.has(id) && !this.stale.has(id);
+  }
+
+  /** Asks for the ratings of these photos; fresh, queued and in-flight ones are skipped. */
   want(ids: Iterable<string>): void {
     if (this.disposed) return;
     for (const id of ids) {
-      if (this.known.has(id) || this.queued.has(id) || this.reading.has(id)) continue;
+      if (this.fresh(id) || this.queued.has(id) || this.reading.has(id)) continue;
       this.queued.add(id);
       this.queue.push(id);
     }
@@ -494,7 +546,7 @@ export class PhotoCullRatings {
     while (!this.disposed && this.reading.size < this.maxInFlight && this.queue.length > 0) {
       const id = this.queue.shift() as string;
       this.queued.delete(id);
-      if (this.known.has(id)) continue;
+      if (this.fresh(id)) continue;
       this.reading.add(id);
       const generation = this.generation;
       const writes = this.writes.get(id) ?? 0;
@@ -507,6 +559,7 @@ export class PhotoCullRatings {
             // write never replaces what that write stored.
             if (!this.writing.has(id) && (this.writes.get(id) ?? 0) === writes) {
               this.known.set(id, rating);
+              this.stale.delete(id);
             }
             this.changed();
           },
@@ -540,6 +593,7 @@ export class PhotoCullRatings {
         if (this.disposed) return;
         this.writing.delete(mediaID);
         this.known.set(mediaID, stored);
+        this.stale.delete(mediaID);
         this.changed();
       },
       () => {
@@ -554,13 +608,16 @@ export class PhotoCullRatings {
     return "sent";
   }
 
-  /** Drops cached ratings (another session changed them); reads already in flight are ignored. */
+  /**
+   * Marks cached ratings stale (another session changed them): they keep showing until re-read,
+   * and reads already in flight are ignored. A photo with a write in flight keeps its value.
+   */
   invalidate(): void {
     if (this.disposed) return;
     this.generation += 1;
     this.controller.abort();
     this.controller = new AbortController();
-    for (const id of [...this.known.keys()]) if (!this.writing.has(id)) this.known.delete(id);
+    for (const id of this.known.keys()) if (!this.writing.has(id)) this.stale.add(id);
     this.queue.length = 0;
     this.queued.clear();
     this.reading.clear();

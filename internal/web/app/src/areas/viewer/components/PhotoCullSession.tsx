@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { fetchItemState, setRating } from "@/lib/graphql";
@@ -11,7 +11,12 @@ import {
   LIBRARY_BROWSE_PAGE,
   type LibraryItemsRequest,
 } from "../lib/libraryBrowse";
-import { cullingSet, PHOTO_CULL_MAX_ITEMS, type PhotoCullRatingApi } from "../lib/photoCull";
+import {
+  cullingSet,
+  PHOTO_CULL_MAX_ITEMS,
+  type PhotoCullRatingApi,
+  RatingEchoes,
+} from "../lib/photoCull";
 import { PhotoCullView } from "./PhotoCullView";
 
 // Loads one culling session's photos with the session's own libraryItems read and hands them
@@ -30,6 +35,12 @@ export interface PhotoCullSessionProps {
    * minimum-rating filter, a hidden item). The session re-reads its photos to match.
    */
   membershipEpoch?: number;
+  /**
+   * The latest membership change came only from an engagement change. When every engagement
+   * change since the last reload was an echo of this session's own rating writes, the session
+   * keeps its photos instead of re-reading them.
+   */
+  membershipEngagementOnly?: boolean;
   onExit: () => void;
   /** Test seam: replaces the libraryItems read. */
   loadPage?: typeof fetchLibraryItems;
@@ -54,12 +65,50 @@ export function PhotoCullSession({
   revealed,
   engagementEpoch,
   membershipEpoch = 0,
+  membershipEngagementOnly = false,
   onExit,
   loadPage = fetchLibraryItems,
 }: PhotoCullSessionProps) {
   const t = useT();
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [retry, setRetry] = useState(0);
+
+  // The session's own rating writes come back as engagement-changed events with no origin. Each
+  // write holds an echo credit, so its echo neither drops the ratings nor reloads the photos;
+  // only a change from elsewhere moves ratingsEpoch (the view's re-read) and allows a reload.
+  const echoes = useMemo(() => new RatingEchoes(), []);
+  const sessionRatingApi = useMemo<PhotoCullRatingApi>(
+    () => ({
+      read: ratingApi.read,
+      write: (mediaID, rating) => echoes.track(ratingApi.write(mediaID, rating)),
+    }),
+    [echoes],
+  );
+  const [ratingsEpoch, setRatingsEpoch] = useState(0);
+  const seenEngagement = useRef(engagementEpoch);
+  const foreignChange = useRef(false);
+  // Declared before the membership effect: the gallery's reload for the same change reaches
+  // this component only in a later render, after this has classified the change.
+  useEffect(() => {
+    const moved = engagementEpoch - seenEngagement.current;
+    if (moved === 0) return;
+    seenEngagement.current = engagementEpoch;
+    let foreign = moved < 0;
+    for (let step = 0; step < moved; step += 1) if (!echoes.claim()) foreign = true;
+    if (!foreign) return;
+    foreignChange.current = true;
+    setRatingsEpoch((epoch) => epoch + 1);
+  }, [engagementEpoch, echoes]);
+
+  const [reload, setReload] = useState(0);
+  const seenMembership = useRef(membershipEpoch);
+  useEffect(() => {
+    if (seenMembership.current === membershipEpoch) return;
+    seenMembership.current = membershipEpoch;
+    if (membershipEngagementOnly && !foreignChange.current) return;
+    foreignChange.current = false;
+    setReload((n) => n + 1);
+  }, [membershipEpoch, membershipEngagementOnly]);
 
   // The parent remounts this on a new query. A membership change under the same query reloads
   // in place: the photos on screen stay until the new set arrives, so culling state survives.
@@ -98,7 +147,7 @@ export function PhotoCullSession({
       active = false;
       controller.abort();
     };
-  }, [libraryID, retry, membershipEpoch]);
+  }, [libraryID, retry, reload]);
 
   const scope = useMemo<PhotoCullScope>(
     () => ({ server: photoCullServerScope(), profileID, libraryID, revealed }),
@@ -132,9 +181,9 @@ export function PhotoCullSession({
       items={load.items}
       capped={load.capped}
       scope={scope}
-      ratingApi={ratingApi}
+      ratingApi={sessionRatingApi}
       imageURL={imageURL}
-      engagementEpoch={engagementEpoch}
+      engagementEpoch={ratingsEpoch}
       onExit={onExit}
     />
   );

@@ -37,8 +37,16 @@ rejects are browser-local.
 - The UI updates optimistically and reverts on error. A per-item in-flight set drops further rating
   keys for that item until the write settles, the same guard the viewer uses for favourites.
 - Reads use `itemState`, called lazily for cards in or near the viewport and for every compare
-  pane, with at most 4 requests in flight. Results are cached for the culling session and
-  discarded on `engagement-changed`.
+  pane, with at most 4 requests in flight. Results are cached for the culling session.
+- `engagement-changed` carries no origin, and the server appends it before `setRating` answers, so
+  the session's own writes echo back. Each write holds an echo credit from send until 5 seconds
+  after it succeeds (a refused write gives it back), and each epoch step claims one. A step with
+  no credit is a change from elsewhere: cached ratings are marked stale, keep showing and filtering
+  until re-read (stale-while-revalidate, reads aborted and deduplicated), and a membership reload
+  the gallery started for that change goes ahead. An echo-only step re-reads nothing and skips
+  the gallery's engagement-only membership reload. A foreign change that lands while a write's
+  credit is live is taken for the echo; the write's real echo then reads as foreign, so the
+  refresh happens one event later rather than never.
 
 ## Culling set and filters
 

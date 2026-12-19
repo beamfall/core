@@ -22,6 +22,10 @@
 - [x] 2.1 Stars to `setRating` (x2, 0 clears) with an optimistic update, revert on error, and a
       per-item in-flight guard
 - [x] 2.2 Lazy `itemState` reads, at most 4 in flight, cached and dropped on `engagement-changed`
+      - Review (2026-12-18): the session's own write echoed back and dropped every rating. Echo
+        credits now tell own echoes apart, a foreign change revalidates stale ratings in place,
+        and an echo-only membership reload is skipped. Tests: own echo keeps ratings, reads and
+        photos; a foreign change keeps the list while re-reading and reloads; echo ledger units.
 - [x] 2.3 Tests: 4 then 0 sends 8 then 0; a refused write reverts; overlapping keys send one
       request; odd server ratings round up; invalidation refetches
 

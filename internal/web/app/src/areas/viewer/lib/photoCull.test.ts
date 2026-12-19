@@ -22,6 +22,8 @@ import {
   panBy,
   paneMediaID,
   paneTransform,
+  RATING_ECHO_WINDOW_MS,
+  RatingEchoes,
   ratingStars,
   starsRating,
   startLoupe,
@@ -424,6 +426,31 @@ describe("photo cull ratings", () => {
     expect(ratings.rating("a")).toBe(4);
   });
 
+  it("keeps showing a known rating after invalidation until its re-read answers", async () => {
+    const reads: ReturnType<typeof deferred<number>>[] = [];
+    const ratings = new PhotoCullRatings({
+      read: () => {
+        const done = deferred<number>();
+        reads.push(done);
+        return done.promise;
+      },
+      write: async (_id, rating) => rating,
+    });
+    ratings.want(["a"]);
+    reads[0].resolve(6);
+    await flush();
+    ratings.invalidate();
+    expect(ratings.rating("a")).toBe(6);
+    ratings.want(["a"]);
+    ratings.want(["a"]);
+    expect(reads).toHaveLength(2);
+    reads[1].resolve(2);
+    await flush();
+    expect(ratings.rating("a")).toBe(2);
+    ratings.want(["a"]);
+    expect(reads).toHaveLength(2);
+  });
+
   it("ignores every result after dispose", async () => {
     const read = deferred<number>();
     const ratings = new PhotoCullRatings({ read: () => read.promise, write: async (_i, r) => r });
@@ -432,5 +459,38 @@ describe("photo cull ratings", () => {
     read.resolve(8);
     await flush();
     expect(ratings.rating("a")).toBeUndefined();
+  });
+});
+
+describe("rating echoes", () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("claims one echo per write, before or after the write answers", async () => {
+    let now = 0;
+    const echoes = new RatingEchoes(() => now);
+    let answer!: (value: number) => void;
+    const first = echoes.track(new Promise<number>((resolve) => (answer = resolve)));
+    // The echo can arrive before the reply.
+    expect(echoes.claim()).toBe(true);
+    expect(echoes.claim()).toBe(false);
+    answer(6);
+    await first;
+    echoes.track(Promise.resolve(4));
+    await flush();
+    now += RATING_ECHO_WINDOW_MS - 1;
+    expect(echoes.claim()).toBe(true);
+    expect(echoes.claim()).toBe(false);
+  });
+
+  it("gives back a refused write's credit and lets a settled one expire", async () => {
+    let now = 0;
+    const echoes = new RatingEchoes(() => now);
+    await echoes.track(Promise.reject(new Error("refused"))).catch(() => {});
+    await flush();
+    expect(echoes.claim()).toBe(false);
+    echoes.track(Promise.resolve(2));
+    await flush();
+    now += RATING_ECHO_WINDOW_MS + 1;
+    expect(echoes.claim()).toBe(false);
   });
 });

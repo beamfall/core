@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { type ReactNode, StrictMode } from "react";
+import { type ReactNode, StrictMode, useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fetchItemState, setRating } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import {
@@ -9,6 +10,7 @@ import {
   photoCullRecordKey,
 } from "@/lib/photoCullStore";
 import { clearViewerCache } from "@/lib/viewerCache";
+import { notifyEngagementChanged, useEngagementEpoch } from "../actions/engagementSync";
 import type { LibraryItemsPage } from "../lib/libraryBrowse";
 import type { PhotoCullRatingApi } from "../lib/photoCull";
 import { PhotoCullSession } from "./PhotoCullSession";
@@ -160,6 +162,10 @@ beforeEach(() => {
     read: vi.fn(() => new Promise<number>(() => {})),
     write: vi.fn(async (_id: string, rating: number) => rating),
   };
+  vi.mocked(fetchItemState).mockReset();
+  vi.mocked(fetchItemState).mockImplementation(async () => ({ rating: 0 }) as never);
+  vi.mocked(setRating).mockReset();
+  vi.mocked(setRating).mockImplementation(async (_target, rating) => ({ rating }) as never);
 });
 
 afterEach(() => {
@@ -744,6 +750,105 @@ describe("photo cull session", () => {
       expect(view.container.querySelector('[data-cull-context="grid"]')).toBeTruthy(),
     );
     expect(view.container.querySelector('[data-media-id="b"]')).toBeNull();
+  });
+
+  /**
+   * A gallery that follows engagement, as LibraryBrowsePage does under a rating sort or filter:
+   * every engagement change reloads its pages and moves the session's membership epoch.
+   */
+  function FollowingGallery({ loadPage }: { loadPage: unknown }) {
+    const epoch = useEngagementEpoch();
+    const seen = useRef(epoch);
+    const [tick, setTick] = useState(0);
+    const [engagementOnly, setEngagementOnly] = useState(false);
+    useEffect(() => {
+      if (seen.current === epoch) return;
+      seen.current = epoch;
+      setTick((n) => n + 1);
+      setEngagementOnly(true);
+    }, [epoch]);
+    return (
+      <PhotoCullSession
+        libraryID="lib1"
+        request={{ state: {} as never }}
+        profileID="p1"
+        revealed={false}
+        engagementEpoch={epoch}
+        membershipEpoch={tick}
+        membershipEngagementOnly={engagementOnly}
+        onExit={() => {}}
+        loadPage={loadPage as never}
+      />
+    );
+  }
+
+  /** Server-side ratings; setRating stores one and, like the server, emits engagement-changed. */
+  function serveRatings(stored: Record<string, number>) {
+    const read = vi.mocked(fetchItemState);
+    read.mockImplementation(
+      async (target) => ({ rating: stored[(target as { mediaID: string }).mediaID] ?? 0 }) as never,
+    );
+    vi.mocked(setRating).mockImplementation(async (target, rating) => {
+      stored[(target as { mediaID: string }).mediaID] = rating;
+      // The server appends the invalidation before it answers, so the echo can beat the reply.
+      notifyEngagementChanged();
+      return { rating } as never;
+    });
+    return read;
+  }
+
+  it("keeps its ratings and photos when its own rating write echoes back", async () => {
+    const read = serveRatings({});
+    const loadPage = vi.fn(async () => page(["a", "b", "c"].map(photo)));
+    const view = render(wrap(<FollowingGallery loadPage={loadPage} />));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(card(view.container, "a").getAttribute("aria-label")).toContain("0 of 5 stars"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Unrated" }));
+    expect(shownCards(view.container)).toEqual(["a", "b", "c"]);
+    // A refetch would now leave the photos unknown and the Unrated list partial.
+    read.mockImplementation(() => new Promise(() => {}));
+    act(() => card(view.container, "a").focus());
+    press("3");
+    await waitFor(() => expect(setRating).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(shownCards(view.container)).toEqual(["b", "c"]);
+    expect(screen.getByTestId("photo-cull-count").textContent).toBe("2 of 3 photos");
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(loadPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads ratings and reloads photos when another session changes them", async () => {
+    const stored: Record<string, number> = {};
+    const read = serveRatings(stored);
+    const loadPage = vi.fn(async () => page(["a", "b", "c"].map(photo)));
+    const view = render(wrap(<FollowingGallery loadPage={loadPage} />));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(card(view.container, "a").getAttribute("aria-label")).toContain("0 of 5 stars"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Unrated" }));
+    // Another device rates b; the re-reads stay pending until the test answers them.
+    const answers: (() => void)[] = [];
+    read.mockImplementation(
+      (target) =>
+        new Promise((resolve) => {
+          const id = (target as { mediaID: string }).mediaID;
+          answers.push(() => resolve({ rating: stored[id] ?? 0 } as never));
+        }),
+    );
+    stored.b = 6;
+    act(() => notifyEngagementChanged());
+    await waitFor(() => expect(loadPage).toHaveBeenCalledTimes(2));
+    // While the re-reads are out, the list keeps what it showed instead of emptying.
+    expect(shownCards(view.container)).toEqual(["a", "b", "c"]);
+    expect(screen.getByTestId("photo-cull-count").textContent).toBe("3 of 3 photos");
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(6));
+    await act(async () => {
+      for (const answer of answers) answer();
+    });
+    expect(shownCards(view.container)).toEqual(["a", "c"]);
   });
 
   it("excludes blocked photos from the culling set", async () => {
