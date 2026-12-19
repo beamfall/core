@@ -17,7 +17,11 @@ func TestWriteManagedTrashManifestIsAtomic(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: directory permissions do not deny writes")
 	}
-	dir := t.TempDir()
+	// Real entries live in a directory named after their trash ID (CORE-4770).
+	dir := filepath.Join(t.TempDir(), "1111")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	first := managedTrashManifest{
 		ID:           "1111",
 		OriginalPath: filepath.Join(dir, "original.txt"),
