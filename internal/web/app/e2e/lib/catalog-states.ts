@@ -50,8 +50,20 @@ async function home(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
 }
 
-// A routed page: goto, then the page's own h1 is the readiness signal, plus `ready` where the
-// page's data arrives after its h1 with no loading placeholder to wait out.
+// A routed page paints its h1 before its data: the Console and Manage shells render the heading
+// outside the section's Suspense boundary, and a section shows "Loading..." or a skeleton until
+// its first read settles. Ready means the h1 is up and no visible loading placeholder remains
+// (a page held behind the admin unlock card keeps its own skeleton mounted but hidden).
+async function pageDataReady(page: Page): Promise<void> {
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  await expect(page.getByText(/^Loading\b/).filter({ visible: true })).toHaveCount(0);
+  await expect(
+    page.locator('[aria-busy="true"], [data-slot="skeleton"]').filter({ visible: true }),
+  ).toHaveCount(0);
+}
+
+// A routed page: goto, then wait for the page's data (pageDataReady), and for `ready` where the
+// page answers without any loading placeholder pageDataReady could wait out.
 function routed(
   auth: CatalogAuth,
   path: string,
@@ -63,7 +75,7 @@ function routed(
     drive: async (page) => {
       await setup?.(page);
       await page.goto(path);
-      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+      await pageDataReady(page);
       await ready?.(page);
     },
   };
