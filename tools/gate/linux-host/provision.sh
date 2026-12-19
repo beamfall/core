@@ -34,17 +34,31 @@ while IFS= read -r line; do
   build_args+=(--build-arg "$line")
 done <"$here/pins.env"
 
+# The seccomp profile: Docker's default at the pinned commit, checked, plus bubblewrap's
+# namespace syscalls (seccomp-gate.py). script/gate-host.sh refuses to run without it.
+# shellcheck source=tools/gate/linux-host/seccomp.env
+. "$here/seccomp.env"
+seccomp_dir=$(mktemp -d)
+trap 'rm -rf "$seccomp_dir"' EXIT
+curl -fsSL -o "$seccomp_dir/default.json" \
+  "https://raw.githubusercontent.com/moby/moby/$SECCOMP_MOBY_COMMIT/$SECCOMP_MOBY_PATH"
+echo "$SECCOMP_MOBY_SHA256  $seccomp_dir/default.json" | shasum -a 256 -c --status ||
+  { echo "provision: Docker's seccomp profile at $SECCOMP_MOBY_TAG does not match SECCOMP_MOBY_SHA256" >&2; exit 1; }
+python3 -I "$here/seccomp-gate.py" "$seccomp_dir/default.json" "$seccomp_dir/seccomp.json"
+
 echo "provision: building $tag on $host ($ssh_target)"
 # The build context is just these two files, sent as a tar stream.
 tar -C "$here" -cf - Dockerfile pins.env |
   ssh -o BatchMode=yes "$ssh_target" docker build --pull -q -t "$tag" "$(printf '%q ' "${build_args[@]}")" -
+# shellcheck disable=SC2029 # the path is quoted here for the remote shell
+ssh -o BatchMode=yes "$ssh_target" "cat >$(printf %q "$root/seccomp.json")" <"$seccomp_dir/seccomp.json"
 ssh -o BatchMode=yes "$ssh_target" bash -s -- "$root" "$tag" <<'REMOTE'
 set -euo pipefail
 root=$1 tag=$2
 mkdir -p "$root"/cache/{go-build,go-mod,npm,gradle,golangci-lint} "$root"/repos "$root"/ws "$root"/tmp "$root"/runs "$root"/locks
-chown -R 1000:1000 "$root"/cache "$root"/work
+chown -R 1000:1000 "$root"/cache "$root"/ws
 printf '%s\n' "$tag" >"$root/image"
 docker image inspect --format '{{.Id}}' "$tag"
-docker run --rm "$tag" bash -c 'go version; node --version; java -version 2>&1 | head -1; golangci-lint version | head -1; openspec --version; ffmpeg -version | head -1; ls /opt/android-sdk/platforms /opt/android-sdk/build-tools | tr "\n" " "; echo'
+docker run --rm --security-opt seccomp="$root/seccomp.json" "$tag" bash -c 'bwrap --die-with-parent --unshare-all --ro-bind / / true && echo "bwrap: sandbox ok"; go version; node --version; java -version 2>&1 | head -1; golangci-lint version | head -1; openspec --version; ffmpeg -version | head -1; ls /opt/android-sdk/platforms /opt/android-sdk/build-tools | tr "\n" " "; echo'
 REMOTE
 echo "provision: $host now runs $tag"

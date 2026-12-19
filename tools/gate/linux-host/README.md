@@ -10,8 +10,9 @@ steps and the receipt.
   `pins.env`. `check-pins.sh` fails when `pins.env` drifts from `go.mod` or the versions
   `.github/workflows/gate.yml` names (golangci-lint, govulncheck, the Node major).
 - `provision.sh HOST`: builds the image on HOST over ssh (tagged by the hash of the two files above),
-  creates `<root>/{cache,repos,ws,runs,locks}`, records the tag in `<root>/image` and prints each
-  tool's version.
+  creates `<root>/{cache,repos,ws,tmp,runs,locks}`, writes `<root>/seccomp.json`, records the tag
+  in `<root>/image` and prints each tool's version.
+- `seccomp.env`, `seccomp-gate.py`: the container's seccomp profile (see below).
 - `gate-hosts.example.json`: the registry's shape. Copy it to `~/.beamfall/gate-hosts.json`
   (or point `BEAMFALL_GATE_HOSTS` at it) and set `ssh` to the host's address.
 
@@ -24,7 +25,32 @@ The image needs about 3 GB in Docker's image store, plus caches under `root`.
 tools/gate/linux-host/provision.sh tower
 ```
 
-Run it again after changing `Dockerfile` or `pins.env`.
+Run it again after changing `Dockerfile`, `pins.env` or `seccomp.env`.
+
+## Seccomp profile
+
+Core's Linux integration-worker tests run workers under bubblewrap, which creates user namespaces.
+Docker's default seccomp profile allows the namespace syscalls only with `CAP_SYS_ADMIN`, so the
+gate container runs with its own profile instead: Docker's default, byte for byte, plus one rule
+allowing `clone`, `mount`, `pivot_root`, `setns`, `umount2` and `unshare` (`seccomp-gate.py`).
+Seccomp stays on; the container still has no added capabilities and runs as the gate user, so
+these calls take effect only inside a namespace that user owns. `script/gate-host.sh` refuses to
+run without `<root>/seccomp.json`.
+
+`provision.sh` fetches the default profile from moby at `SECCOMP_MOBY_COMMIT`, refuses it unless
+its sha256 is `SECCOMP_MOBY_SHA256`, and writes the result to the host. Since Docker 29 the profile
+lives in the `github.com/moby/profiles` module, which the engine vendors at `SECCOMP_MOBY_PATH`.
+
+When the host's Docker is updated, refresh the pin to that release:
+
+1. `ssh HOST docker version --format '{{.Server.Version}}'` gives the version, say 29.9.0.
+2. `git ls-remote https://github.com/moby/moby 'refs/tags/docker-v29.9.0^{}'` gives the commit.
+3. Fetch `https://raw.githubusercontent.com/moby/moby/<commit>/<SECCOMP_MOBY_PATH>` (find the path
+   with `gh api 'repos/moby/moby/git/trees/<commit>?recursive=1' --jq '.tree[].path' | grep
+   'seccomp/default.json'` if it moved), check that `git hash-object` on it equals
+   `gh api 'repos/moby/moby/contents/<path>?ref=<commit>' --jq .sha`, and take its `shasum -a 256`.
+4. Update `seccomp.env` with the tag, commit, path and sha256, rerun `provision.sh HOST` and check
+   that it prints `bwrap: sandbox ok`.
 
 ## Gate on it
 

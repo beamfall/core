@@ -246,7 +246,9 @@ start=$(date +%s)
 : >"$log"
 # The container runs as the image's unprivileged gate user with no docker socket: steps that need
 # docker skip when the change cannot reach them and otherwise fail closed (route those to the Mac).
-docker run --rm --name "$name" --init ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
+# Seccomp stays on: Docker's default plus only bubblewrap's namespace syscalls (provision.sh).
+[ -s "$root/seccomp.json" ] || { echo "gate-host: no $root/seccomp.json; run tools/gate/linux-host/provision.sh" >&2; exit 3; }
+docker run --rm --name "$name" --init --security-opt seccomp="$root/seccomp.json" ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
     -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" -v "$tmp:/tmp" \
     -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" \
     -e TARGET="$target" -e PREPARE="$prepare" -e BEAMFALL_REQUIRE_CONSUMERS=1 \
