@@ -16,6 +16,12 @@ licence terms to them. `pin.json` records the release assets and their SHA-256 s
   params and post of each rebuilt original in `shaders/originals/manifest.json` that overrides it,
   at the pinned rev (both SHA-256s are in the file).
 
+`wasm/oscillux_bg.wasm` and its glue `wasm/oscillux.js` come from the same v0.2.30 build and
+were updated together from 0.2.28 (sha256 of the binary
+`b16bdcfde8d586f5e08897c135414e6b8d69d1a9a5db0e0f2f93f3856a6ab07c`);
+`src/areas/viewer/player/visualizer/oscillux.vendor.test.ts` fails if any import a pinned binary
+declares is missing from its glue.
+
 Never edit these bytes. A change belongs in Oscillux; take it here by vendoring a new release
 and updating `pin.json`. The host glue that drives them is
 `src/areas/viewer/player/visualizer/` and, for the slideshow pass,
