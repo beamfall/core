@@ -15,7 +15,9 @@
 # libc. npm records other platforms' binaries without directories, and optional
 # packages pulled in by those carry no os/cpu fields at all. On Linux the
 # lockfile carries no libc, so glibc and musl builds look alike and npm installs
-# only one; there a binary counts only when npm recorded installing it. The package.json
+# only one: there a recorded binary is checked, and each package's builds for
+# this machine (names alike once a -gnu*/-musl* suffix is dropped) need at least
+# one installed. The package.json
 # comparison keeps `npm ci`'s lock verification on the reuse path: drift is
 # stale, so `npm ci` runs and refuses the lockfile that disagrees.
 #
@@ -91,13 +93,21 @@ const selects = (list, value) => {
   const allowed = list.filter((item) => !item.startsWith("!"));
   return allowed.length === 0 || allowed.includes(value);
 };
+// BEAMFALL_WEB_DEPS_PLATFORM exists for script/web-deps_test.sh only.
+const platform = process.env.BEAMFALL_WEB_DEPS_PLATFORM || process.platform;
+const native = (entry) =>
+  Boolean(entry.optional) && !entry.libc && Boolean(entry.os || entry.cpu) &&
+  selects(entry.os, platform) && selects(entry.cpu, process.arch);
 const required = (key, entry) =>
-  !entry.optional ||
-  ((process.platform !== "linux" || Boolean(hidden[key])) && !entry.libc &&
-    Boolean(entry.os || entry.cpu) &&
-    selects(entry.os, process.platform) && selects(entry.cpu, process.arch));
+  !entry.optional || (native(entry) && (platform !== "linux" || Boolean(hidden[key])));
+const builds = new Map();
 for (const [key, entry] of Object.entries(locked)) {
-  if (!key.startsWith("node_modules/") || !required(key, entry)) continue;
+  if (!key.startsWith("node_modules/")) continue;
+  if (platform === "linux" && native(entry)) {
+    const family = key.replace(/-(gnu|musl)[a-z0-9]*$/, "");
+    builds.set(family, (builds.get(family) ?? false) || Boolean(hidden[key]));
+  }
+  if (!required(key, entry)) continue;
   const installed = hidden[key];
   // npm's record outlives a package directory deleted after the install.
   if (installed && !fs.existsSync(path.join(app, key, "package.json"))) {
@@ -112,6 +122,12 @@ for (const [key, entry] of Object.entries(locked)) {
     console.log(
       `stale: ${key.slice("node_modules/".length)} is ${installed.version}, lockfile pins ${entry.version}`,
     );
+    process.exit(0);
+  }
+}
+for (const [family, installed] of builds) {
+  if (!installed) {
+    console.log(`stale: no build of ${family.slice("node_modules/".length)} for this machine is installed`);
     process.exit(0);
   }
 }

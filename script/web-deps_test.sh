@@ -196,6 +196,26 @@ if [[ "$(uname -s)" != Linux ]]; then
   FAKE_NPM_FAIL=1 run "$OPT"
   grep -q '@native/here is locked but not installed' "$TMP/out" || fail "an omitted native binary must be stale"
 fi
+# Linux: glibc and musl builds look alike in the lockfile, so one installed
+# build of each package for this machine is enough and none is stale.
+node -e '
+const f=process.argv[1];const j=require(f);
+delete j.packages["node_modules/@native/elsewhere"];
+j.packages["node_modules/@native/tool-linux"]={version:"1.0.0",optional:true,os:["linux"],cpu:[process.arch]};
+j.packages["node_modules/@native/tool-linux-musl"]={version:"1.0.0",optional:true,os:["linux"],cpu:[process.arch]};
+require("fs").writeFileSync(f,JSON.stringify(j))' "$OPT/package-lock.json"
+BEAMFALL_WEB_DEPS_PLATFORM=linux FAKE_NPM_FAIL=1 run "$OPT"
+grep -q 'no build of @native/tool-linux for this machine is installed' "$TMP/out" || fail "a Linux install with no native build must be stale"
+node -e '
+const fs=require("fs");const app=process.argv[1];const f=app+"/node_modules/.package-lock.json";const j=require(f);
+j.packages["node_modules/@native/tool-linux-musl"]={version:"1.0.0",optional:true};
+fs.mkdirSync(app+"/node_modules/@native/tool-linux-musl",{recursive:true});fs.writeFileSync(app+"/node_modules/@native/tool-linux-musl/package.json","{}");
+fs.writeFileSync(f,JSON.stringify(j))' "$OPT"
+: >"$NPM_LOG"
+BEAMFALL_WEB_DEPS_PLATFORM=linux run "$OPT"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 0 ]] || fail "one installed Linux build must be fresh"
+node -e 'const f=process.argv[1];const j=require(f);delete j.packages["node_modules/@native/tool-linux"];delete j.packages["node_modules/@native/tool-linux-musl"];require("fs").writeFileSync(f,JSON.stringify(j))' \
+  "$OPT/package-lock.json"
 # Drop the native entries again so the fake npm can rebuild the install.
 node -e 'const f=process.argv[1];const j=require(f);delete j.packages["node_modules/@native/here"];delete j.packages["node_modules/@native/elsewhere"];require("fs").writeFileSync(f,JSON.stringify(j))' \
   "$OPT/package-lock.json"
