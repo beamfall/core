@@ -320,7 +320,11 @@ export class SwitchCosts {
     // (2 s^2 per side), and a full-size switch at a lower level has the share of one at the
     // render size but blends fewer of the canvas's pixels.
     const key = `${Math.round((1 - r.x1) * 20)}|${Math.round(r.x2 * 20)}`;
-    this.steps.set(key, addStep(this.steps.get(key), r));
+    // A step a cheaper visual has since shown too fast is left out of the fit: it restarts from
+    // this sample rather than pull it back in.
+    const previous = this.steps.get(key);
+    const kept = previous && segment(previous.mean, this.fMax()).length > 0 ? previous : undefined;
+    this.steps.set(key, addStep(kept, r));
   }
 
   // A switch frame less its two visuals' own frames, with both known.

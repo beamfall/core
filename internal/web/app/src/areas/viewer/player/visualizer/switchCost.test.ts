@@ -246,6 +246,19 @@ describe("SwitchCosts", () => {
     expect(costs.scale("a", "b", PX, PX)).toBeLessThan(0.9);
   });
 
+  // Codex review of PR 320: a valid switch must not average an excluded step back into the fit.
+  it("restarts a step a cheaper visual showed too fast", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 7 - FIXED);
+    frame(costs, "b", 7 - FIXED);
+    // A noisy 8 ms full-size switch: f >= 6 of 7, allowed until a 2 ms visual is measured.
+    costs.recordSwitch("a", "b", 8, PX, PX);
+    frame(costs, "c", 2 - FIXED);
+    // A valid 18 ms switch: averaged with the excluded one it would look like 13 ms.
+    costs.recordSwitch("a", "b", 18, PX, PX);
+    expect(costs.scale("a", "b", PX, PX)).toBeLessThan(1);
+  });
+
   it.each([0, 4, 12])(
     "never predicts a switch too cheap from switches at one scale, with a %i ms blend",
     (blendCost) => {
