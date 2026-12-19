@@ -120,6 +120,10 @@ func gitOutputContext(ctx context.Context, dir string, args ...string) (string, 
 	command := exec.CommandContext(ctx, "git", args...)
 	command.Dir = dir
 	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	// On the deadline stop git's children too (ssh for ls-remote), and stop
+	// waiting for pipes a lingering child still holds.
+	stopProcessGroup(command)
+	command.WaitDelay = 5 * time.Second
 	out, err := command.Output()
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("git %s: %w", args[0], ctx.Err())
@@ -167,9 +171,40 @@ func realPath(path string) string {
 }
 
 // dirtyState is git's short status of a checkout, untracked files included,
-// since the scan reads them too. Empty means clean.
+// since the scan reads them too, plus any ignored file the scan would read as
+// a test (marked "!!"). Empty means clean.
 func dirtyState(dir string) (string, error) {
-	return gitOutput(dir, "status", "--porcelain")
+	status, err := gitOutput(dir, "status", "--porcelain")
+	if err != nil {
+		return "", err
+	}
+	ignored, err := gitOutput(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+	if err != nil {
+		return "", err
+	}
+	lines := []string{}
+	if status != "" {
+		lines = append(lines, status)
+	}
+	for _, path := range strings.Split(ignored, "\x00") {
+		if path != "" && scannedTestSource(path) {
+			lines = append(lines, "!! "+path)
+		}
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// scannedTestSource reports whether scanMarkers would read the file at rel,
+// relative to a root, as a test: it is a test source outside the build and
+// worktree folders the scan skips.
+func scannedTestSource(rel string) bool {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for _, dir := range parts[:len(parts)-1] {
+		if skipDirs[dir] || strings.HasPrefix(dir, ".wt-") {
+			return false
+		}
+	}
+	return isTestSource(rel)
 }
 
 // logSiblingRevisions writes the commit each present sibling root credits

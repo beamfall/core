@@ -258,6 +258,27 @@ func TestSiblingFreshnessEqual(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// An ignored test is read by the scan too; ignored build output is not.
+	commitFile(t, f.sibling, ".gitignore", ".cache/\nnode_modules/\n")
+	gitIn(t, f.sibling, "push", "-q", "origin", "HEAD:refs/heads/main")
+	for _, path := range []string{"node_modules/dep/dep.test.ts", ".cache/copied.test.ts"} {
+		full := filepath.Join(f.sibling, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("// feature:x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, _, stderr := runFreshness(t, "")
+		if wantRefused := path == ".cache/copied.test.ts"; wantRefused != (code == 1) || wantRefused && !strings.Contains(stderr, "!! "+path) {
+			t.Fatalf("ignored %s: exit = %d\nstderr:\n%s", path, code, stderr)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(f.sibling, ".cache")); err != nil {
+		t.Fatal(err)
+	}
+	head = gitIn(t, f.sibling, "rev-parse", "HEAD")
+
 	main := f.advanceRemote(t)
 	code, _, stderr = runFreshness(t, "equal")
 	if code != 1 {
