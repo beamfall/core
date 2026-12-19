@@ -714,6 +714,24 @@ describe("lock-zoom-position", () => {
     expect(screen.getByTestId("photo-cull-zoom").textContent).toBe("Zoom 2.3×");
   });
 
+  it("fades a pane's image in over its dominant colour once it loads", async () => {
+    const items = ITEMS.map((item) =>
+      item.id === "a" ? ({ ...item, artwork: { dominantColor: "#123456" } } as SourceItem) : item,
+    );
+    renderView({ items, imageURL: async (id) => `/full-${id}.jpg` });
+    openCompareOf(2);
+    const transform = screen.getByTestId("photo-cull-transform-A");
+    expect(transform.style.backgroundColor).toBe("rgb(18, 52, 86)");
+    const img = await waitFor(() => {
+      const found = transform.querySelector("img");
+      if (!found) throw new Error("no image yet");
+      return found;
+    });
+    expect(img.dataset.loaded).toBeUndefined();
+    fireEvent.load(img);
+    expect(img.dataset.loaded).toBe("true");
+  });
+
   it("zooms at the pointer's place on a portrait photo, not the pane's", async () => {
     renderView({ imageURL: async () => "/full.jpg" });
     openCompareOf(2);

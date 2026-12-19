@@ -956,6 +956,7 @@ function CompareView({
                     )
                   : "")
               }
+              shownColor={shown?.artwork?.dominantColor || undefined}
               looping={state.loupe === pane}
               transform={paneTransform(state, pane)}
               focused={state.focus === pane}
@@ -986,6 +987,7 @@ function ComparePane({
   ownTitle,
   shownID,
   shownSrc,
+  shownColor,
   looping,
   transform,
   focused,
@@ -1002,6 +1004,8 @@ function ComparePane({
   ownTitle: string;
   shownID: string;
   shownSrc: string;
+  /** The shown photo's dominant colour, the backdrop until its image loads. */
+  shownColor?: string;
   looping: boolean;
   transform: PaneTransform;
   focused: boolean;
@@ -1017,6 +1021,9 @@ function ComparePane({
   const viewport = useRef<HTMLButtonElement | null>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const [aspect, setAspect] = useState(3 / 2);
+  // The source whose image has loaded; the loupe swaps the source, which fades in afresh.
+  const [loadedSrc, setLoadedSrc] = useState("");
+  const loaded = shownSrc !== "" && loadedSrc === shownSrc;
   const transformRef = useRef(onTransform);
   transformRef.current = onTransform;
   const aspectRef = useRef(aspect);
@@ -1113,6 +1120,7 @@ function ComparePane({
             aspectRatio: aspect,
             width: `min(100cqw, calc(100cqh * ${aspect}))`,
             transform: `scale(${transform.scale}) translate(${(0.5 - transform.cx) * 100}%, ${(0.5 - transform.cy) * 100}%)`,
+            backgroundColor: shownColor,
           }}
         >
           {shownSrc && (
@@ -1120,12 +1128,17 @@ function ComparePane({
               src={shownSrc}
               alt=""
               draggable={false}
+              data-loaded={loaded || undefined}
+              ref={(img) => {
+                if (img?.complete && img.naturalWidth > 0) setLoadedSrc(shownSrc);
+              }}
               onLoad={(load) => {
                 const img = load.currentTarget;
                 if (img.naturalWidth && img.naturalHeight)
                   setAspect(img.naturalWidth / img.naturalHeight);
+                setLoadedSrc(shownSrc);
               }}
-              className="size-full object-fill select-none"
+              className="size-full object-fill opacity-0 transition-opacity select-none data-[loaded]:opacity-100 motion-reduce:transition-none"
             />
           )}
         </span>
