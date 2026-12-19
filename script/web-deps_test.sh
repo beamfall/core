@@ -107,7 +107,9 @@ done
 wait "${pids[0]}" || fail "first concurrent run failed"
 wait "${pids[1]}" || fail "second concurrent run failed"
 [[ "$(npm_calls)" -eq 1 ]] || fail "concurrent runs must install once, got $(npm_calls)"
-cat "$TMP/conc1.out" "$TMP/conc2.out" | grep -q 'reusing locked install' \
+# grep reads both files itself: piped from cat under pipefail, an early match
+# could end grep before cat wrote the second file, failing the pipeline on SIGPIPE.
+grep -q 'reusing locked install' "$TMP/conc1.out" "$TMP/conc2.out" \
   || fail "the waiting run must reuse the finished install"
 
 # node_modules without npm's hidden lockfile: not trusted, reinstalled.
