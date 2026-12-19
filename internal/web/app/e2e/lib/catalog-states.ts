@@ -76,6 +76,11 @@ async function openProfileSwitcher(page: Page): Promise<void> {
   await expect(page.getByRole("link", { name: "Switch profile" })).toBeVisible();
 }
 
+// The empty watch history routeVolatileData pins (MyPlayStats, MyPlayHistory) has rendered.
+async function playsSettled(page: Page): Promise<void> {
+  await expect(page.getByText("You have not played anything in this period.")).toBeVisible();
+}
+
 async function mockGraphqlDown(page: Page): Promise<void> {
   await page.route("**/api/graphql", (route) => route.abort("connectionrefused"));
 }
@@ -278,7 +283,8 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
   "console.operations-transcode": routed("console", "/web/console/config"),
   "console.operations-trash": routed("console", "/web/manage/trash"),
   "console.activity": routed("console", "/web/console/activity"),
-  "mydata.export": routed("viewer", "/web/mydata"),
+  // The watch-history card stays blank until both play reads answer, with no placeholder.
+  "mydata.export": routed("viewer", "/web/mydata", undefined, playsSettled),
   "mydata.delete-confirm": {
     auth: "viewer",
     drive: async (page) => {
@@ -290,6 +296,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
       });
       await page.goto("/web/mydata");
       await expect(page.getByText("This browser")).toBeVisible();
+      await playsSettled(page);
       await page.getByText("Delete my engagement", { exact: true }).click();
       await page.getByRole("button", { name: "Delete all my engagement" }).click();
       await expect(page.getByRole("dialog")).toBeVisible();

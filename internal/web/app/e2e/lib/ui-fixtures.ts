@@ -172,9 +172,9 @@ async function routeAdminSessionExpiry(page: Page): Promise<void> {
   });
 }
 
-// The seeded server's activity log, device list and engagement summary grow with every test that
-// enrols a device or mints a code, and carry real-clock times. A catalog shot must not depend on
-// how many tests ran before it, so these three reads are fixed.
+// The seeded server's activity log, device list, engagement summary and watch history grow with
+// every test that enrols a device, mints a code or plays media, and carry real-clock times. A
+// catalog shot must not depend on which tests ran before it, so these reads are fixed.
 export async function routeVolatileData(page: Page): Promise<void> {
   const at = (hours: number) => new Date(Date.UTC(2026, 11, 1, 12 - hours)).toISOString();
   await routeAdminSessionExpiry(page);
@@ -262,6 +262,25 @@ export async function routeVolatileData(page: Page): Promise<void> {
       },
     },
   });
+  // Watch history as a profile that has played nothing: a player state run earlier on the same
+  // worker's viewer would otherwise add its play to the mydata shots.
+  await routeOperation(page, "MyPlayStats", {
+    data: {
+      myPlayStats: {
+        windowDays: 30,
+        since: at(24 * 30),
+        until: at(0),
+        totalPlays: 0,
+        totalWatchedSeconds: 0,
+        profiles: [],
+        items: [],
+        devices: [],
+        methods: [],
+        days: [],
+      },
+    },
+  });
+  await routeOperation(page, "MyPlayHistory", { data: { myPlayHistory: [] } });
   await routeOperation(page, "MySessions", {
     data: {
       mySessions: {
