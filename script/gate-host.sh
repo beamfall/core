@@ -55,7 +55,7 @@ route_file=$(cd "$toplevel" && git rev-parse --path-format=absolute --git-path b
 recipe() {
   case $1 in
     beamfall)
-      siblings=". beamfall-web beamfall-apple beamfall-android"
+      siblings=". beamfall-web beamfall-apple beamfall-android beamfall-relay"
       prepare="npm --prefix internal/web/app ci --no-audit --no-fund"
       target=gate-linux ;;
     *) return 1 ;;
@@ -213,7 +213,10 @@ while [ "$sshd" -gt 1 ]; do
   case $(ps -o comm= -p "$sshd") in sshd*|*/sshd*) break ;; esac
   sshd=$(ps -o ppid= -p "$sshd" | tr -d ' ')
 done
-cleanup() { docker rm -f "$name" >/dev/null 2>&1; }
+# The gate's disk admission wants 40 GiB under /tmp, more than docker's own volume has: give each
+# run its own /tmp on the host's data disk, removed with the container.
+tmp=$root/tmp/$name
+cleanup() { docker rm -f "$name" >/dev/null 2>&1; rm -rf "$tmp"; }
 if [ "$sshd" -gt 1 ]; then
   ( while kill -0 "$sshd" 2>/dev/null; do sleep 2; done
     echo "$(date -u +%FT%TZ) ssh went away; removing $name" >>"$root/runs/aborts.log"
@@ -230,11 +233,12 @@ if ! flock -n 9; then
 fi
 echo "$repo ${sha:0:12} $target pid=$$ since=$(date -u +%FT%TZ)" >"$root/locks/gate.holder"
 chown 1000:1000 "$root/ws"
+mkdir -p "$tmp" && chmod 1777 "$tmp" || exit 3
 start=$(date +%s)
 # The container runs as the image's unprivileged gate user with no docker socket: steps that need
 # docker skip when the change cannot reach them and otherwise fail closed (route those to the Mac).
 docker run --rm --name "$name" --init ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
-    -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" \
+    -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" -v "$tmp:/tmp" \
     -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" \
     -e TARGET="$target" -e PREPARE="$prepare" \
     "$image" bash -c '
@@ -362,4 +366,5 @@ PY
   *) usage ;;
 esac
 }
-main "$@"
+# On one line with the call: bash reads no more of this file once main returns.
+main "$@"; exit $?
