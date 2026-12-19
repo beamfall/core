@@ -681,7 +681,9 @@ export class PhotoCullRatings {
         this.failedIDs.add(mediaID);
         if (previous === undefined) {
           // Nothing to restore: read the rating again (a read in flight re-asks when it lands).
+          // An earlier failed read no longer holds the photo back: this is a new ask.
           this.known.delete(mediaID);
+          this.readFailedIDs.delete(mediaID);
           this.want([mediaID]);
         } else {
           this.known.set(mediaID, previous);

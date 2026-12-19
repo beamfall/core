@@ -434,6 +434,26 @@ describe("photo cull ratings", () => {
     expect(ratings.readsPending).toBe(false);
   });
 
+  it("reads again after a refused write even when the photo's earlier read failed", async () => {
+    const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(6);
+    const ratings = new PhotoCullRatings({
+      read,
+      write: async () => {
+        throw new Error("refused");
+      },
+    });
+    ratings.want(["m1"]);
+    await flush();
+    expect(ratings.readFailed("m1")).toBe(true);
+    ratings.rate("m1", 2);
+    await flush();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(ratings.rating("m1")).toBe(6);
+    expect(ratings.readFailed("m1")).toBe(false);
+    expect(ratings.readsPending).toBe(false);
+  });
+
   it("asks again when a read from before a refused write lands with nothing to restore", async () => {
     const reads: ReturnType<typeof deferred<number>>[] = [];
     const write = deferred<number>();
