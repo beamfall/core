@@ -248,7 +248,10 @@ for pin in ${PINS//,/ }; do
   [ "$name" = beamfall-workspace ] && dir=/work
   [ -e "$dir/.git" ] || git init -q "$dir" || exit 3
   refs=("+refs/gate/$rev:refs/gate/$rev")
-  [ "$name" = "$REPO" ] && [ -n "$MAIN" ] && refs+=("+refs/gate/$MAIN:refs/remotes/origin/main")
+  # Both main refs, as in a Mac checkout: gate.sh scopes steps by the diff from main and treats
+  # a missing refs/heads/main as an unprovable range, which runs every scoped step.
+  [ "$name" = "$REPO" ] && [ -n "$MAIN" ] &&
+    refs+=("+refs/gate/$MAIN:refs/remotes/origin/main" "+refs/gate/$MAIN:refs/heads/main")
   git -C "$dir" fetch -q "/repos/$name.git" "${refs[@]}" || { echo "cannot fetch $name"; exit 3; }
   git -C "$dir" checkout -q -f --detach "$rev" || exit 3
   # Never clean the workspace root: the product clones are ignored files there.
