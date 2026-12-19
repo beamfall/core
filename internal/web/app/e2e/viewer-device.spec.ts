@@ -37,7 +37,10 @@ test("the default viewer context does not share the global viewer device", async
 // and still race. Two tests run in parallel, so each lands in a different
 // worker: each records its worker's device under this run (keyed by the run's
 // global viewer device) and waits for the other's record, then they must differ.
-test.describe("two workers", () => {
+// The pair needs two workers and both tests selected. "smoke" in the title puts
+// them in the gate's parallel functional phase (script/web-ui-e2e-smoke.sh); the
+// one-worker phases skip them.
+test.describe("smoke: two workers", () => {
   test.describe.configure({ mode: "parallel" });
 
   for (const name of ["first", "second"]) {
@@ -54,7 +57,8 @@ test.describe("two workers", () => {
           .map((file) => readFileSync(join(dir, file), "utf8"));
       await expect
         .poll(() => others().length, {
-          message: "another worker records its device",
+          message:
+            "the companion test records its worker's device (run both tests of this pair, with two workers)",
           timeout: 90_000,
         })
         .toBeGreaterThan(0);

@@ -62,6 +62,10 @@ export const test = base.extend<
     },
     { scope: "worker" },
   ],
+  // A project's use.storageState is the option this fixture receives as its
+  // storageState argument, so the viewer projects' viewer.json path is swapped
+  // here (viewer-device.spec fails without it). A value given to test.use
+  // instead replaces this fixture: such a spec asks for workerViewerState itself.
   storageState: async ({ storageState, workerViewerState }, use) => {
     const shared =
       typeof storageState === "string" && resolve(storageState) === sharedViewerStatePath();
