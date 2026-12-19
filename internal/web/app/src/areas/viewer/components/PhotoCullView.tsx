@@ -133,6 +133,16 @@ function toInput(kb: KeyboardEvent): CullKeyInput {
   };
 }
 
+const CONTROLS =
+  'button, a[href], input, select, textarea, summary, [role="button"], [role="radio"], [role="checkbox"], [role="tab"], [role="menuitem"], [role="switch"], [role="option"]';
+
+/** True for a focusable control other than a culling card. */
+function isOtherControl(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const control = target.closest(CONTROLS);
+  return control !== null && !control.hasAttribute("data-media-id");
+}
+
 /** Columns in the rendered grid: the cards sharing the first card's row. */
 function gridColumns(cards: (HTMLElement | undefined)[]): number {
   const first = cards[0];
@@ -500,6 +510,9 @@ export function PhotoCullView({
       }
       const action = cullKey(contextRef.current, toInput(kb));
       if (!action) return;
+      // Space selects the focused photo only from a card or from no control at all; on a
+      // toolbar button or other control it keeps its own activation.
+      if (action.type === "toggle-select" && isOtherControl(kb.target)) return;
       // Space and arrows would otherwise press the focused card or scroll the page.
       if (action.type !== "loupe-start" && action.type !== "loupe-end") kb.preventDefault();
       runRef.current(action, kb);

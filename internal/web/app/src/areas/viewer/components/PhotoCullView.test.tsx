@@ -199,6 +199,15 @@ describe("keyboard-culling", () => {
     expect(card(container, "a").getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("lets Space press a toolbar button and selects only from a card", () => {
+    const { container } = renderView();
+    const shortcuts = screen.getByRole("button", { name: "Shortcuts" });
+    expect(fireEvent.keyDown(shortcuts, { key: " ", code: "Space" })).toBe(true);
+    expect(card(container, "a").getAttribute("aria-pressed")).toBe("false");
+    expect(fireEvent.keyDown(card(container, "a"), { key: " ", code: "Space" })).toBe(false);
+    expect(card(container, "a").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("leaves keys typed into a field alone", () => {
     const { container } = renderView();
     const field = document.createElement("input");
