@@ -33,3 +33,7 @@ func freeDiskBytes(path string) (int64, error) {
 func linkUploadAt(_ string, _ *os.File, _ string) error {
 	return syscall.ENOTSUP
 }
+
+// oNonblock is zero on Windows, where opening a swapped-in device or pipe name
+// through an os.Root does not block the way a Unix FIFO does.
+const oNonblock = 0

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -779,5 +780,115 @@ func TestVerifiedCopyRecoversPinnedSourceWhenTargetLost(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "clip")); err != nil || string(data) != "decoy" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("verified copy disturbed the replacement: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: a rollback puts the restored entry back only into the validated
+// trash entry directory. One swapped for a link to another trash entry
+// directory would hand the media to that entry's expiry sweep.
+func TestRestoreManagedPathRollbackRefusesSwappedEntryDir(t *testing.T) {
+	requireSymlinks(t)
+	st, trash, original, _ := restoreRaceFixture(t)
+	entryDir := filepath.Dir(trash.TrashPath)
+	decoy := filepath.Join(filepath.Dir(entryDir), "decoy")
+	if err := os.Mkdir(decoy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	library := filepath.Dir(filepath.Dir(original))
+	moved := library + ".moved"
+	setRestoreBeforeMove(t, func() {})
+	managedRestoreAfterMove = func() {
+		if err := os.Rename(entryDir, entryDir+".aside"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("decoy", entryDir); err != nil {
+			t.Fatal(err)
+		}
+		// A renamed Library root makes the restore roll back.
+		if err := os.Rename(library, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(library, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { managedRestoreAfterMove = nil })
+	if err := restoreForRace(st, trash); err == nil {
+		t.Fatal("restore under a renamed Library root succeeded")
+	}
+	// The trash path is recorded with symlinks resolved, original as given.
+	resolvedLibrary, err := filepath.EvalSymlinks(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movedDecoy := filepath.Join(resolvedLibrary, mustRel(t, strings.TrimSuffix(resolvedLibrary, ".moved"), decoy))
+	if _, err := os.Lstat(filepath.Join(movedDecoy, managedTrashEntryName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rollback moved the media into another trash entry: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(moved, mustRel(t, library, original))); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("restored media lost: %q, %v", data, err)
+	}
+}
+
+func mustRel(t *testing.T, base, target string) string {
+	t.Helper()
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rel
+}
+
+// CORE-4770: the sweep removes only the entry directory whose expiry it read;
+// a directory swapped in under that name afterwards is kept.
+func TestPurgeExpiredManagedTrashKeepsSwappedDirectory(t *testing.T) {
+	trashRoot := t.TempDir()
+	entryDir := filepath.Join(trashRoot, "expired")
+	if err := os.Mkdir(entryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(managedTrashManifest{ID: "expired", OriginalPath: "clip", TrashPath: "expired/entry", Kind: "file", DeletedAt: time.Unix(1, 0).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(entryDir, "manifest.json"), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	managedTrashSweepBeforeRemove = func(string) {
+		if err := os.Rename(entryDir, entryDir+".aside"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(entryDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(entryDir, "keep"), []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { managedTrashSweepBeforeRemove = nil })
+	purged, err := purgeExpiredManagedTrash(trashRoot, time.Unix(1700000000, 0).UTC())
+	if err != nil || purged != 0 {
+		t.Fatalf("purge = %d, %v; want 0, nil", purged, err)
+	}
+	if _, err := os.Stat(filepath.Join(entryDir, "keep")); err != nil {
+		t.Fatalf("sweep removed the swapped-in directory: %v", err)
+	}
+}
+
+// CORE-4770: validation keeps the entry it checked open, so its identity cannot
+// be reused by a replacement before the restore finishes.
+func TestOpenManagedTrashEntryHoldsEntry(t *testing.T) {
+	_, trash, _, _ := restoreRaceFixture(t)
+	pinned, err := openManagedTrashEntry(filepath.Dir(trash.TrashPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pinned.close()
+	if pinned.entryFile == nil {
+		t.Fatal("validated entry is not held open")
+	}
+	held, err := pinned.entryFile.Stat()
+	if err != nil || !os.SameFile(held, pinned.entry) {
+		t.Fatalf("held entry differs from the validated one: %v", err)
 	}
 }

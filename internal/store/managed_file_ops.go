@@ -1111,24 +1111,53 @@ func purgeExpiredManagedTrash(trashRoot string, now time.Time) (int, error) {
 		if !entry.IsDir() {
 			continue
 		}
-		deletedAt, err := readManagedTrashExpiry(root, entry.Name())
+		removed, err := purgeExpiredManagedTrashEntry(root, entry.Name(), now)
 		if err != nil {
-			continue
-		}
-		if deletedAt.Add(TrashRetention).After(now) {
-			continue
-		}
-		current, err := root.Lstat(entry.Name())
-		if err != nil || !current.IsDir() {
-			continue
-		}
-		if err := root.RemoveAll(entry.Name()); err != nil {
 			return purged, err
 		}
-		purged++
+		if removed {
+			purged++
+		}
 	}
 	return purged, nil
 }
+
+// purgeExpiredManagedTrashEntry removes the trash entry directory name under
+// trashRoot if its manifest says it has expired. The directory whose manifest
+// was read is held open until the removal, and removed only while the name
+// still reaches it, so a directory swapped in after the expiry was read is not
+// deleted on another entry's expiry (CORE-4770). An unreadable entry is
+// skipped, not an error.
+func purgeExpiredManagedTrashEntry(trashRoot *os.Root, name string, now time.Time) (bool, error) {
+	dir, err := trashRoot.OpenRoot(name)
+	if err != nil {
+		return false, nil
+	}
+	defer dir.Close()
+	dirInfo, err := dir.Stat(".")
+	if err != nil {
+		return false, nil
+	}
+	deletedAt, err := readManagedTrashExpiry(dir)
+	if err != nil || deletedAt.Add(TrashRetention).After(now) {
+		return false, nil
+	}
+	if managedTrashSweepBeforeRemove != nil {
+		managedTrashSweepBeforeRemove(name)
+	}
+	current, err := trashRoot.Lstat(name)
+	if err != nil || !current.IsDir() || !os.SameFile(current, dirInfo) {
+		return false, nil
+	}
+	if err := trashRoot.RemoveAll(name); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// managedTrashSweepBeforeRemove, when set by a test, runs after the sweep has
+// read an entry's expiry and before it removes the entry.
+var managedTrashSweepBeforeRemove func(name string)
 
 // RestoreManagedPath restores a prior DeleteManagedPath result by trash id.
 func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, trashID string, filter LibraryFilter, now time.Time) (ManagedPath, error) {
@@ -1290,6 +1319,12 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	}
 	rollbackMove.source = restored
 	rollback := func(cause error) error {
+		// The rollback puts the entry back only into the validated entry
+		// directory: one swapped for a link to another trash entry would hand
+		// the media to that entry's expiry (CORE-4770).
+		if err := pinnedTrashDirUnchanged(libraryRoot, trashDirRel, trashRel, pinned); err != nil {
+			return errors.Join(cause, fmt.Errorf("restore rollback refused, the trash entry directory changed; the entry remains at %q in the Library root: %w", originalRel, err))
+		}
 		return rollbackManagedRestore(rollbackMove, libraryRoot, originalRel, trashRel, cause)
 	}
 	// Validation refused a symlinked or otherwise irregular entry (a Windows
@@ -1351,6 +1386,22 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 // directory above the entry must be a real directory, the entry directory the
 // pinned one, and the entry the validated file or folder.
 func pinnedTrashEntryUnchanged(root *os.Root, trashDirRel, trashRel string, pinned pinnedManagedTrashEntry) error {
+	if err := pinnedTrashDirUnchanged(root, trashDirRel, trashRel, pinned); err != nil {
+		return err
+	}
+	entry, err := root.Lstat(trashRel)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(entry, pinned.entry) {
+		return errManagedPathIdentity
+	}
+	return nil
+}
+
+// pinnedTrashDirUnchanged refuses unless every directory above the entry is a
+// real directory and the entry directory is still the pinned one.
+func pinnedTrashDirUnchanged(root *os.Root, trashDirRel, trashRel string, pinned pinnedManagedTrashEntry) error {
 	if err := managedParentsAreDirectories(root, trashRel); err != nil {
 		return err
 	}
@@ -1358,11 +1409,7 @@ func pinnedTrashEntryUnchanged(root *os.Root, trashDirRel, trashRel string, pinn
 	if err != nil {
 		return err
 	}
-	entry, err := root.Lstat(trashRel)
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(dir, pinned.dirInfo) || !os.SameFile(entry, pinned.entry) {
+	if !os.SameFile(dir, pinned.dirInfo) {
 		return errManagedPathIdentity
 	}
 	return nil
@@ -1786,10 +1833,18 @@ type pinnedManagedTrashEntry struct {
 	// manifestFile keeps it open so that identity cannot be reused meanwhile.
 	manifestInfo fs.FileInfo
 	manifestFile *os.File
+	// entryFile keeps the validated entry open from validation until restore
+	// returns, through any rollback, so its identity cannot be reused by a
+	// replacement in between.
+	entryFile *os.File
 }
 
 // close releases the handles a pinned entry holds.
 func (pinned *pinnedManagedTrashEntry) close() {
+	if pinned.entryFile != nil {
+		_ = pinned.entryFile.Close()
+		pinned.entryFile = nil
+	}
 	if pinned.manifestFile != nil {
 		_ = pinned.manifestFile.Close()
 		pinned.manifestFile = nil
@@ -1871,6 +1926,18 @@ func readPinnedManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 		return pinned, err
 	}
 	if err == nil {
+		file, err := root.OpenFile(managedTrashEntryName, os.O_RDONLY|oNonblock, 0)
+		if err != nil {
+			return pinned, err
+		}
+		pinned.entryFile = file
+		opened, err := file.Stat()
+		if err != nil {
+			return pinned, err
+		}
+		if !os.SameFile(opened, entry) {
+			return pinned, errManagedPathIdentity
+		}
 		pinned.entry = entry
 	}
 	pinned.manifest = manifest
@@ -1899,17 +1966,12 @@ func openManagedManifestFile(root *os.Root, want fs.FileInfo) (*os.File, []byte,
 	return file, data, nil
 }
 
-// readManagedTrashExpiry reads when the trash entry name under trashRoot was
-// deleted. The sweep needs only that, not a restorable entry: a manifest
-// written before its Library folder moved, or beside an entry restore would
-// refuse, must still expire. The manifest is read through the trash root
-// handle and its name is not followed if it is a symlink.
-func readManagedTrashExpiry(trashRoot *os.Root, name string) (time.Time, error) {
-	dir, err := trashRoot.OpenRoot(name)
-	if err != nil {
-		return time.Time{}, err
-	}
-	defer dir.Close()
+// readManagedTrashExpiry reads when the trash entry dir holds was deleted. The
+// sweep needs only that, not a restorable entry: a manifest written before its
+// Library folder moved, or beside an entry restore would refuse, must still
+// expire. The manifest is read through the entry directory's handle and its
+// name is not followed if it is a symlink.
+func readManagedTrashExpiry(dir *os.Root) (time.Time, error) {
 	entry, err := dir.Lstat("manifest.json")
 	if err != nil {
 		return time.Time{}, err

@@ -26,3 +26,7 @@ func freeDiskBytes(path string) (int64, error) {
 func linkUploadAt(part string, dirFile *os.File, name string) error {
 	return unix.Linkat(unix.AT_FDCWD, part, int(dirFile.Fd()), name, 0) //nolint:gosec // descriptors fit int
 }
+
+// oNonblock keeps an open of an entry checked as a regular file or folder
+// from blocking if a FIFO or device is swapped in at its name first.
+const oNonblock = syscall.O_NONBLOCK
