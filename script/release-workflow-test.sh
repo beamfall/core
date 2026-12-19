@@ -158,7 +158,25 @@ assert "$RELEASE" "the release must still fail closed without a signing key" \
   -F 'BEAMFALL_RELEASE_SIGNING_KEY secret is not set'
 assert "$RELEASE" "the tampered-artifact rejection must still run" \
   -F 'FAIL: release verify accepted a tampered artifact'
-assert "$RELEASE" "release permissions must stay least-privilege" \
-  -F 'contents: write'
+release_permissions() {
+  awk '
+    /^permissions: / { empty = ($0 == "permissions: {}") }
+    /^  [a-z-]+:$/ { job = $1 }
+    # A job-level shorthand (write-all, read-all or a flow map) would hide the
+    # per-scope lines below, so jobs must list each scope on its own line.
+    /^    permissions: *[^ #]/ { exit 1 }
+    /^      contents: write/ {
+      if (job != "attest:" && job != "image:") exit 1
+      writes[job]++
+    }
+    END { if (!empty || writes["attest:"] != 1 || writes["image:"] != 1) exit 1 }
+  ' "$1"
+}
+proves release_permissions "$RELEASE" 's/^permissions: {}/permissions: write-all/' \
+  "release permissions must default to empty"
+proves release_permissions "$RELEASE" 's/^      contents: read/      contents: write/' \
+  "only publishing jobs may write release contents"
+proves release_permissions "$RELEASE" '/^  build:$/,/^    permissions:$/s/^    permissions:$/    permissions: write-all/' \
+  "jobs must list each permission scope, not a shorthand"
 
 echo "release-workflow tests: passed"

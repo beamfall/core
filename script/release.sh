@@ -170,6 +170,10 @@ for target in "${targets[@]}"; do
   cp "${work}/source.json" "${DIST}/${name}.source.json"
 
   cp "${ROOT}/LICENSE" "${work}/LICENSE"
+  # Third-party notices and the licenses they cite (NOTICE entry 26).
+  cp "${ROOT}/NOTICE" "${work}/NOTICE"
+  mkdir -p "${work}/licenses"
+  cp "${ROOT}/internal/scan/jpeglattice/LICENSE" "${work}/licenses/go-image-jpeg.LICENSE"
   {
     echo "Beamfall Core ${VERSION} (${CHANNEL})"
     echo

@@ -131,6 +131,14 @@ func (s *uploadSink) uploaded(name string) bool {
 func (s *uploadSink) waitUploaded(t *testing.T, proc *HLSProcess, names ...string) {
 	t.Helper()
 	defer proc.Stop()
+	s.awaitUploads(t, names...)
+}
+
+// awaitUploads waits for every named file to be recorded. FFmpeg does not
+// wait for the response to its last PUT before exiting, so the sink can still
+// be handling that upload after the encode has returned.
+func (s *uploadSink) awaitUploads(t *testing.T, names ...string) {
+	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		done := true
@@ -186,11 +194,7 @@ func TestStartUploadedHLSRealEncode(t *testing.T) {
 			if err := proc.Wait(); err != nil {
 				t.Fatalf("encode: %v", err)
 			}
-			for _, name := range []string{"index.m3u8", "init.mp4", "seg00000.m4s"} {
-				if !sink.uploaded(name) {
-					t.Fatalf("FFmpeg did not upload %s", name)
-				}
-			}
+			sink.awaitUploads(t, "index.m3u8", "init.mp4", "seg00000.m4s")
 			requireUploadedStreams(t, filepath.Join(sink.dir, "index.m3u8"))
 		})
 	}
