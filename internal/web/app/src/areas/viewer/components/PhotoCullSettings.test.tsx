@@ -88,6 +88,11 @@ describe("photo cull settings", () => {
   it("cancelling a Library reset removes nothing", async () => {
     renderSettings();
     const row = screen.getByText("Holidays: 2 flags").closest("li") as HTMLElement;
+    // Each Library is a settings row: its count as the title, its Clear as the control.
+    const control = row.querySelector(
+      '[data-slot="setting-row"] [data-slot="setting-row-control"]',
+    );
+    expect(within(control as HTMLElement).getByRole("button", { name: "Clear" })).toBeTruthy();
     fireEvent.click(within(row).getByRole("button", { name: "Clear" }));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

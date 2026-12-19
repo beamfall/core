@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SettingRow } from "@/components/layout/SettingRow";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { displayString } from "@/lib/display";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -52,20 +53,22 @@ export function PhotoCullSettings({ storage }: PhotoCullSettingsProps) {
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {libraries.map(({ libraryID, count }) => (
-            <li key={libraryID} className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-sm text-[var(--text-primary)]">
-                {t("photoCullSettingsLibrary", {
+            <li key={libraryID}>
+              <SettingRow
+                title={t("photoCullSettingsLibrary", {
                   library: names.get(libraryID) || t("photoCullSettingsUnknownLibrary"),
                   count,
                 })}
-              </span>
-              <ConfirmButton
-                label={t("photoCullSettingsClear")}
-                confirm="photoCullSettingsClearConfirm"
-                variant="outline"
-                size="sm"
-                onConfirm={() =>
-                  cleared(clearPhotoCullLibrary(server, profileID, libraryID, store))
+                control={
+                  <ConfirmButton
+                    label={t("photoCullSettingsClear")}
+                    confirm="photoCullSettingsClearConfirm"
+                    variant="outline"
+                    size="sm"
+                    onConfirm={() =>
+                      cleared(clearPhotoCullLibrary(server, profileID, libraryID, store))
+                    }
+                  />
                 }
               />
             </li>
