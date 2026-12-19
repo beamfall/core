@@ -504,6 +504,47 @@ class GateSlotTest(SlotCase):
         self.assertEqual(status, 0)
         self.assertTrue(ran.exists())
 
+    def test_each_gate_host_has_its_own_queue(self) -> None:
+        holder = self.slot(*self.holding("holder"))
+        self.wait_started("holder")
+        ran = self.directory / "ran-on-tower"
+        status, errors = self.finish(self.slot("touch", str(ran), options=("--host", "tower", "--no-wait")))
+        self.assertEqual(status, 0, errors)
+        self.assertTrue(ran.exists())
+        tower = self.slot(*self.holding("tower"), options=("--host=tower",))
+        self.wait_started("tower")
+        self.assertTrue((self.directory / "slot@tower" / "queue").is_dir())
+        busy, errors = self.finish(self.slot("true", options=("--host", "tower", "--no-wait")))
+        self.assertEqual(busy, 69)
+        self.assertIn("GATE_SLOT_BUSY", errors)
+        listed = subprocess.run(
+            [sys.executable, str(SLOT), "status", "--host", "tower"],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertRegex(listed.stdout, f"^gate-slot@tower: held by .* pid {tower.pid}, ")
+        self.assertRegex(self.status(), f"^gate-slot: held by .* pid {holder.pid}, ")
+        self.release("holder").touch()
+        self.release("tower").touch()
+        self.assertEqual((self.finish(holder)[0], self.finish(tower)[0]), (0, 0))
+
+    def test_host_usage(self) -> None:
+        for arguments in (
+            ["--host", "--", "true"],
+            ["--host", "Tower", "--", "true"],
+            ["--host=../x", "--", "true"],
+            ["--hostile", "--", "true"],
+            ["status", "--host"],
+            ["status", "--host", "tower", "extra"],
+            ["status", "--label", "x"],
+        ):
+            with self.subTest(arguments=arguments):
+                process = self.start([sys.executable, str(SLOT), *arguments])
+                self.assertEqual(self.finish(process)[0], 64)
+
     def test_unusable_store_runs_the_command(self) -> None:
         blocker = self.directory / "blocker"
         blocker.write_text("", encoding="utf-8")

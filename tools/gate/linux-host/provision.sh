@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# provision.sh HOST — build the Linux gate host image on HOST (CORE-4852).
+#
+# HOST names an "ssh" entry in the gate host registry (BEAMFALL_GATE_HOSTS, default
+# ~/.beamfall/gate-hosts.json; see gate-hosts.example.json). The script ships this
+# directory's Dockerfile and pins.env to HOST, builds the image there with the
+# pins as build arguments, and creates the cache and workspace directories under
+# the host's root, owned by the image's gate user (uid 1000). It records the
+# image tag in <root>/image, which remote-gate.sh runs.
+#
+# The tag is the first 12 hex digits of sha256(Dockerfile + pins.env), so a pin
+# change builds a new image and an unchanged one reuses the existing image.
+# Re-running is safe. Nothing is installed on HOST outside <root> and its image
+# store.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+host=${1:?usage: provision.sh HOST}
+registry=${BEAMFALL_GATE_HOSTS:-$HOME/.beamfall/gate-hosts.json}
+
+read -r ssh_target root < <(python3 - "$registry" "$host" <<'PY'
+import json, sys
+hosts = json.load(open(sys.argv[1]))["hosts"]
+h = hosts.get(sys.argv[2])
+if not h or h.get("kind") != "ssh":
+    sys.exit(f"provision: {sys.argv[2]} is not an ssh host in {sys.argv[1]}")
+print(h["ssh"], h["root"])
+PY
+)
+
+tag=beamfall-gate:$(cat "$here/Dockerfile" "$here/pins.env" | shasum -a 256 | cut -c1-12)
+build_args=()
+while IFS= read -r line; do
+  case $line in ''|'#'*) continue ;; esac
+  build_args+=(--build-arg "$line")
+done <"$here/pins.env"
+
+echo "provision: building $tag on $host ($ssh_target)"
+# The build context is just these two files, sent as a tar stream.
+tar -C "$here" -cf - Dockerfile pins.env |
+  ssh -o BatchMode=yes "$ssh_target" docker build --pull -q -t "$tag" "$(printf '%q ' "${build_args[@]}")" -
+ssh -o BatchMode=yes "$ssh_target" bash -s -- "$root" "$tag" <<'REMOTE'
+set -euo pipefail
+root=$1 tag=$2
+mkdir -p "$root"/cache/{go-build,go-mod,npm,gradle,golangci-lint} "$root"/repos "$root"/work "$root"/runs "$root"/locks
+chown -R 1000:1000 "$root"/cache "$root"/work
+printf '%s\n' "$tag" >"$root/image"
+docker image inspect --format '{{.Id}}' "$tag"
+docker run --rm "$tag" bash -c 'go version; node --version; java -version 2>&1 | head -1; golangci-lint version | head -1; openspec --version; ffmpeg -version | head -1; ls /opt/android-sdk/platforms /opt/android-sdk/build-tools | tr "\n" " "; echo'
+REMOTE
+echo "provision: $host now runs $tag"

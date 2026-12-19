@@ -1,0 +1,339 @@
+#!/usr/bin/env bash
+# gate-host.sh — send a gate to another gate host (CORE-4852).
+#
+#   gate-host.sh hosts                    list the registry's hosts and the repos each may gate
+#   gate-host.sh pick                     print the host this checkout's gate should use now
+#   gate-host.sh route [HOST|auto|local|--clear|--resolve]
+#                                         show or set where `make gate` runs for this worktree;
+#                                         --resolve prints the host it would use now
+#   gate-host.sh run [--host HOST|auto] [--target T]
+#                                         run this checkout's gate for HEAD on HOST and return
+#                                         its status (a merge train calls this per repo)
+#   gate-host.sh gate HOST                what `make gate` runs when routed to HOST
+#
+# Hosts come from the registry at BEAMFALL_GATE_HOSTS (default ~/.beamfall/gate-hosts.json;
+# see tools/gate/linux-host/gate-hosts.example.json). The Mac is the "local" host and may gate
+# any repo. An "ssh" host runs the image tools/gate/linux-host/provision.sh built there, inside
+# docker, and only for the repos it lists that this script has a Linux recipe for.
+#
+# Each host has its own gate-slot.py queue (`gate-slot.py --host H`), held on this machine for
+# as long as the remote run lasts, so one gate runs per host and a gate on another host does not
+# wait for this machine's slot. The host also takes its own lock, in case two machines share it.
+#
+# A run ships exactly HEAD, plus the workspace repo and each sibling at its origin/main fetched
+# from GitHub here, over ssh into bare repositories on the host: GitHub credentials stay on this
+# machine. It refuses a checkout with uncommitted or untracked changes, because the host can only
+# gate commits, and it compares the tree the host gated with HEAD's.
+#
+# Receipts: corvint-tasks runs `make gate` on this machine. In a worktree routed to a Linux host
+# (`route HOST`, a file in the worktree's git directory, so it is never committed and needs no
+# environment variable), `make gate` runs `gate-host.sh gate`: `make gate-linux` on the host,
+# then the macOS-only steps here in this machine's slot (today the web UI E2E smoke, whose
+# goldens are macOS-rendered). Its status is the gate's status for the same tree, so the receipt
+# corvint-tasks records binds that tree. `route auto` picks a host when the gate starts.
+#
+# Exit status: the gate's own; 2 for usage errors or a refused checkout; 3 when the host could
+# not be prepared or reached; 4 when the host ended without a verdict line.
+set -uo pipefail
+
+usage() { sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+die() { echo "gate-host: $1" >&2; exit "${2:-3}"; }
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+registry=${BEAMFALL_GATE_HOSTS:-$HOME/.beamfall/gate-hosts.json}
+
+toplevel=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git checkout" 2
+common=$(cd "$toplevel" && cd "$(git rev-parse --git-common-dir)" && pwd)
+# The workspace root is two levels above the shared .git directory, for worktrees too.
+workspace=$(dirname "$(dirname "$common")")
+repo=$(basename "$(dirname "$common")")
+route_file=$(cd "$toplevel" && git rev-parse --path-format=absolute --git-path beamfall-gate-host)
+
+# The Linux recipe per repo: siblings it reads, a preparation step and its gate target. A repo
+# missing here gates on the Mac only. "." is the workspace repo (the cross-repo steps read its
+# registry).
+recipe() {
+  case $1 in
+    beamfall)
+      siblings=". beamfall-web beamfall-apple beamfall-android"
+      prepare="npm --prefix internal/web/app ci --no-audit --no-fund"
+      target=gate-linux ;;
+    *) return 1 ;;
+  esac
+}
+
+host_field() { # host_field HOST FIELD: one field of a registry host, empty when absent
+  python3 - "$registry" "$1" "$2" <<'PY'
+import json, sys
+try:
+    hosts = json.load(open(sys.argv[1]))["hosts"]
+except (OSError, ValueError, KeyError) as error:
+    sys.exit(f"gate-host: cannot read the host registry {sys.argv[1]}: {error}")
+host = hosts.get(sys.argv[2])
+if host is None:
+    sys.exit(f"gate-host: no host {sys.argv[2]} in {sys.argv[1]}")
+value = host.get(sys.argv[3], "")
+print(" ".join(value) if isinstance(value, list) else value)
+PY
+}
+
+eligible_hosts() { # remote hosts that may gate this repo, in registry order
+  recipe "$repo" || return 0
+  python3 - "$registry" "$repo" <<'PY'
+import json, sys
+try:
+    hosts = json.load(open(sys.argv[1]))["hosts"]
+except (OSError, ValueError, KeyError):
+    sys.exit(0)
+for name, host in hosts.items():
+    if host.get("kind") == "ssh" and sys.argv[2] in host.get("repos", []):
+        print(name)
+PY
+}
+
+slot_free() { # slot_free HOST: true when HOST's gate-slot queue on this machine is empty
+  local status
+  status=$(python3 "$here/gate-slot.py" status --host "$1" 2>/dev/null) || return 1
+  [[ $status == *": free" ]]
+}
+
+pick() {
+  local h
+  for h in $(eligible_hosts); do
+    if slot_free "$h"; then echo "$h"; return; fi
+  done
+  echo local
+}
+
+resolve() { # resolve HOST|auto: a concrete host name
+  case $1 in
+    auto) pick ;;
+    local|mac) echo local ;;
+    *) [ "$(host_field "$1" kind)" = ssh ] || die "$1 is not an ssh host in $registry" 2
+       echo "$1" ;;
+  esac
+}
+
+require_clean() {
+  local dirty
+  dirty=$(git -C "$toplevel" status --porcelain --untracked-files=normal) || die "git status failed" 2
+  if [ -n "$dirty" ]; then
+    printf '%s\n' "$dirty" | head -10 >&2
+    die "uncommitted or untracked changes: a gate host gates commits only; commit them or gate here" 2
+  fi
+}
+
+# BEGIN verdict-check (as in the workspace's script/wsl-gate.sh, CORE-4291)
+remote_verdict() { # remote_verdict <verdict line prefix> <captured stdout file> <ssh rc>
+  local line n
+  line=$(grep -F -- "$1" "$2" 2>/dev/null | grep -E ' rc=[0-9]+( |$)' | tail -n 1)
+  if [ -z "$line" ]; then
+    echo "gate-host: no verdict line '$1...rc=N' from the host (ssh rc=$3): the run did not finish; treat as failed, not as a pass" >&2
+    if [ "$3" -ne 0 ]; then return "$3"; else return 4; fi
+  fi
+  n=${line##* rc=}; n=${n%% *}
+  if [ "$n" -ne 0 ]; then return "$n"; fi
+  if [ "$3" -ne 0 ]; then
+    echo "gate-host: verdict rc=0 but ssh exited $3; treating as failed" >&2
+    return "$3"
+  fi
+  return 0
+}
+# END verdict-check
+
+# Run ssh as a child we can stop: on INT, TERM or HUP stop it, which drops the connection and so
+# fires the host's guard, which removes the container.
+run_remote() {
+  local pid rc
+  ssh "$@" <&0 &
+  pid=$!
+  trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 143' INT TERM HUP
+  wait "$pid"; rc=$?
+  trap - INT TERM HUP
+  return $rc
+}
+
+# remote HOST TARGET: gate HEAD on HOST. Runs under HOST's slot (see run_on).
+remote() {
+  local host=$1 gate_target=$2 ssh_target root cpus memory sha tree main pins sib url sibsha out rc
+  ssh_target=$(host_field "$host" ssh) && root=$(host_field "$host" root) || exit 3
+  cpus=$(host_field "$host" cpus); memory=$(host_field "$host" memory)
+  [ -n "$ssh_target" ] && [ -n "$root" ] || die "host $host needs ssh and root in $registry" 2
+  sha=$(git -C "$toplevel" rev-parse HEAD) && tree=$(git -C "$toplevel" rev-parse 'HEAD^{tree}') || exit 3
+
+  push() { # push <checkout> <repo name> <refspec>...
+    local dir=$1 name=$2; shift 2
+    git -C "$dir" push -q -f "ssh://$ssh_target$root/repos/$name.git" "$@" ||
+      die "push of $name to $host failed"
+  }
+  ssh -o BatchMode=yes "$ssh_target" "set -e; for r in beamfall-workspace $repo ${siblings//./}; do
+      [ -d $root/repos/\$r.git ] || git init -q --bare $root/repos/\$r.git; done" ||
+    die "cannot prepare the repositories on $host"
+
+  # The gate scopes its steps by the diff against main: ship this checkout's origin/main too.
+  url=$(git -C "$toplevel" remote get-url origin)
+  git -C "$toplevel" fetch -q "$url" +refs/heads/main:refs/remotes/origin/main ||
+    echo "gate-host: note: could not fetch $repo main from $url; using the last fetched origin/main" >&2
+  main=$(git -C "$toplevel" rev-parse -q --verify refs/remotes/origin/main) || main=
+  local refspecs=("$sha:refs/gate/$sha")
+  [ -z "$main" ] || refspecs+=("$main:refs/gate/$main")
+  push "$toplevel" "$repo" "${refspecs[@]}"
+  pins="$repo=$sha"
+  local name
+  for sib in $siblings; do
+    name=$sib; [ "$sib" = . ] && name=beamfall-workspace
+    [ -e "$workspace/$sib/.git" ] || die "sibling checkout $workspace/$sib not found"
+    url=$(git -C "$workspace/$sib" remote get-url origin)
+    git -C "$workspace/$sib" fetch -q "$url" +refs/heads/main:refs/remotes/origin/main ||
+      echo "gate-host: note: could not fetch $name main from $url; using its last fetched origin/main" >&2
+    sibsha=$(git -C "$workspace/$sib" rev-parse refs/remotes/origin/main) || die "$name has no origin/main"
+    push "$workspace/$sib" "$name" "$sibsha:refs/gate/$sibsha"
+    pins="$pins,$name=$sibsha"
+  done
+
+  out=$(mktemp "${TMPDIR:-/tmp}/gate-host.XXXXXX") || exit 3
+  run_remote -o BatchMode=yes -o ServerAliveInterval=30 "$ssh_target" bash -s -- \
+      "$host" "$root" "$repo" "$sha" "$tree" "${main:-}" "$pins" "$gate_target" "$prepare" "${cpus:-}" "${memory:-}" \
+      > >(tee "$out"; : >"$out.done") <<'REMOTE'
+# Braces: bash reads the whole script before running any of it, so no step can read the rest of
+# this script as its stdin (CORE-4291).
+{
+host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11}
+mkdir -p "$root/runs" "$root/locks" "$root/ws"
+image=$(cat "$root/image" 2>/dev/null) || { echo "gate-host: $root/image missing; run provision.sh"; exit 3; }
+name=beamfall-gate-${sha:0:12}-$$
+log=$root/runs/$repo-${sha:0:12}-$target.log
+# Stopping the caller drops ssh but sends no hangup here (no tty): watch the nearest sshd
+# ancestor and remove this run's container once it is gone. Nothing else is matched by name.
+sshd=$$
+while [ "$sshd" -gt 1 ]; do
+  case $(ps -o comm= -p "$sshd") in sshd*|*/sshd*) break ;; esac
+  sshd=$(ps -o ppid= -p "$sshd" | tr -d ' ')
+done
+cleanup() { docker rm -f "$name" >/dev/null 2>&1; }
+if [ "$sshd" -gt 1 ]; then
+  ( while kill -0 "$sshd" 2>/dev/null; do sleep 2; done
+    echo "$(date -u +%FT%TZ) ssh went away; removing $name" >>"$root/runs/aborts.log"
+    cleanup ) </dev/null >/dev/null 2>&1 9>&- &
+  watchdog=$!
+fi
+trap 'cleanup; [ -n "${watchdog:-}" ] && kill "$watchdog" 2>/dev/null' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+exec 9>"$root/locks/gate.lock"
+if ! flock -n 9; then
+  echo "gate-host: $host is gating for another machine ($(cat "$root/locks/gate.holder" 2>/dev/null)); waiting"
+  flock 9
+fi
+echo "$repo ${sha:0:12} $target pid=$$ since=$(date -u +%FT%TZ)" >"$root/locks/gate.holder"
+chown 1000:1000 "$root/ws"
+start=$(date +%s)
+# The container runs as the image's unprivileged gate user with no docker socket: steps that need
+# docker skip when the change cannot reach them and otherwise fail closed (route those to the Mac).
+docker run --rm --name "$name" --init ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
+    -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" \
+    -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" \
+    -e TARGET="$target" -e PREPARE="$prepare" \
+    "$image" bash -c '
+set -uo pipefail
+for pin in ${PINS//,/ }; do
+  name=${pin%%=*} rev=${pin##*=} dir=/work/${pin%%=*}
+  [ "$name" = beamfall-workspace ] && dir=/work
+  [ -e "$dir/.git" ] || git init -q "$dir" || exit 3
+  refs=("+refs/gate/$rev:refs/gate/$rev")
+  [ "$name" = "$REPO" ] && [ -n "$MAIN" ] && refs+=("+refs/gate/$MAIN:refs/remotes/origin/main")
+  git -C "$dir" fetch -q "/repos/$name.git" "${refs[@]}" || { echo "cannot fetch $name"; exit 3; }
+  git -C "$dir" checkout -q -f --detach "$rev" || exit 3
+  # Never clean the workspace root: the product clones are ignored files there.
+  if [ "$name" = "$REPO" ]; then git -C "$dir" clean -fdxq -e node_modules -e .agent-evidence
+  elif [ "$name" != beamfall-workspace ]; then git -C "$dir" clean -fdxq; fi
+done
+cd "/work/$REPO" || exit 3
+[ "$(git rev-parse "HEAD^{tree}")" = "$TREE" ] || { echo "tree mismatch after checkout"; exit 3; }
+echo "tree=$TREE"
+# GOWORK unset, not "off": the step-reuse selftest keys on `go env GOWORK` (CORE-1010).
+unset GOWORK
+echo "== $PREPARE"; $PREPARE || exit $?
+echo "== make $TARGET"; exec make "$TARGET"' </dev/null >"$log" 2>&1 &
+docker_pid=$!
+tail -n +1 -f --pid="$docker_pid" "$log" &
+wait "$docker_pid"; rc=$?
+wait
+grep -E '^SKIP ' "$log" | cut -c1-200
+echo "gate-host $host $repo $sha rc=$rc seconds=$(( $(date +%s) - start )) log=$host:$log"
+exit $rc
+}
+REMOTE
+  rc=$?
+  for _ in $(seq 100); do [ -e "$out.done" ] && break; sleep 0.1; done
+  remote_verdict "gate-host $host $repo $sha " "$out" "$rc"; rc=$?
+  # The host checked out the tree it was asked for; make sure it reported gating that tree.
+  if [ "$rc" -eq 0 ] && ! grep -qx "tree=$tree" "$out"; then
+    echo "gate-host: the host did not report gating tree $tree" >&2; rc=4
+  fi
+  rm -f "$out" "$out.done"
+  return "$rc"
+}
+
+# run_on HOST TARGET: under HOST's slot here, gate HEAD there
+run_on() {
+  local host=$1 gate_target=$2 label
+  label="$repo@$(git -C "$toplevel" rev-parse --short HEAD)"
+  python3 "$here/gate-slot.py" enqueue --host "$host" --label "$label" -- \
+    "$0" __remote "$host" "$gate_target"
+}
+
+cmd=${1:-}; [ $# -gt 0 ] && shift
+case $cmd in
+  hosts)
+    python3 - "$registry" <<'PY'
+import json, sys
+for name, host in json.load(open(sys.argv[1]))["hosts"].items():
+    print(name, host.get("kind", "?"), " ".join(host.get("repos", [])))
+PY
+    ;;
+  pick) [ $# -eq 0 ] || usage; pick ;;
+  route)
+    case ${1:-} in
+      '') cat "$route_file" 2>/dev/null || echo local ;;
+      --resolve)
+        # Unrouted (the usual case) needs no registry: answer without reading it.
+        if [ -f "$route_file" ]; then resolve "$(cat "$route_file")"; else echo local; fi ;;
+      --clear) rm -f "$route_file" ;;
+      *) [ $# -eq 1 ] || usage
+         case $1 in auto|local) ;; *) resolve "$1" >/dev/null || exit 2 ;; esac
+         printf '%s\n' "$1" >"$route_file" ;;
+    esac ;;
+  run)
+    want=auto gate_target=
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --host) want=${2:?}; shift 2 ;;
+        --target) gate_target=${2:?}; shift 2 ;;
+        *) usage ;;
+      esac
+    done
+    host=$(resolve "$want") || exit $?
+    if [ "$host" = local ]; then exec make -C "$toplevel" "${gate_target:-gate}"; fi
+    recipe "$repo" || die "no Linux gate recipe for $repo; gate it on the Mac" 2
+    require_clean
+    run_on "$host" "${gate_target:-$target}" ;;
+  gate)
+    [ $# -eq 1 ] || usage
+    host=$(resolve "$1") || exit $?
+    [ "$host" != local ] || die "gate needs a remote host; make gate gates locally itself" 2
+    recipe "$repo" || die "no Linux gate recipe for $repo; gate it on the Mac" 2
+    require_clean
+    tree=$(git -C "$toplevel" rev-parse 'HEAD^{tree}')
+    echo "gate-host: gating $(git -C "$toplevel" rev-parse --short HEAD) (tree $tree) on $host, then the macOS-only steps here"
+    run_on "$host" "$target" || exit $?
+    # The macOS-only steps gate.sh skips on Linux (run_macos_step), in this machine's slot.
+    python3 "$here/gate-slot.py" enqueue --label "$repo macOS tail" -- \
+      make -C "$toplevel" --no-print-directory web-ui-e2e-smoke || exit $?
+    require_clean
+    [ "$(git -C "$toplevel" rev-parse 'HEAD^{tree}')" = "$tree" ] ||
+      die "HEAD moved while the gate ran; gate the new head" 2
+    echo "gate-host: gate PASS for tree $tree ($host + local macOS steps)" ;;
+  __remote) recipe "$repo" || exit 2; remote "$1" "$2" ;;
+  *) usage ;;
+esac

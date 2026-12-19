@@ -1,0 +1,50 @@
+# Linux gate host (CORE-4852)
+
+A Linux machine that runs core's `make gate-linux` inside a pinned container, so a core gate can
+run beside a Mac gate instead of after it. The Mac keeps the corvint-tasks store, the macOS-only
+steps and the receipt.
+
+## Files
+
+- `Dockerfile`, `pins.env`: the image. Every download is checked against the digest in
+  `pins.env`. `check-pins.sh` fails when `pins.env` drifts from `go.mod`, `.github/workflows/gate.yml`
+  or beamfall-web's `engines.node`.
+- `provision.sh HOST`: builds the image on HOST over ssh (tagged by the hash of the two files above),
+  creates `<root>/{cache,repos,ws,runs,locks}`, records the tag in `<root>/image` and prints each
+  tool's version.
+- `gate-hosts.example.json`: the registry's shape. Copy it to `~/.beamfall/gate-hosts.json`
+  (or point `BEAMFALL_GATE_HOSTS` at it) and set `ssh` to the host's address.
+
+## Set up a host
+
+The host needs Docker, `flock`, git and key-based ssh from the Mac as a user that can run Docker.
+The image needs about 3 GB in Docker's image store, plus caches under `root`.
+
+```sh
+tools/gate/linux-host/provision.sh tower
+```
+
+Run it again after changing `Dockerfile` or `pins.env`.
+
+## Gate on it
+
+```sh
+script/gate-host.sh run --host tower        # gate this checkout's HEAD there; exits with its status
+script/gate-host.sh route tower             # route this worktree's `make gate` there
+script/gate-host.sh route auto              # ...or to the first free eligible host, else the Mac
+script/gate-host.sh route --clear           # back to the Mac
+```
+
+A routed `make gate` (and so `corvint-tasks gate run --gate gate`) runs `make gate-linux` on the
+host under that host's slot (`gate-slot.py status --host tower`), then the web UI E2E smoke on
+the Mac under the Mac's slot, and passes only when both pass for the same tree. Do not wrap a
+routed gate in `gate-slot.py -- ...`: that holds the Mac slot for the whole remote run.
+
+Limits:
+
+- Core only. Other repositories gate on the Mac (`script/wsl-android-gate.sh` pre-validates
+  Android on wsl-lanes).
+- No Docker inside the container. When a change reaches the tone-map or image buildability steps
+  they fail closed; gate that change on the Mac.
+- Uncommitted changes are refused: the host gates commits.
+- Each run's log stays on the host under `<root>/runs/`.
