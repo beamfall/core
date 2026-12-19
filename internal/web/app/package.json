@@ -30,7 +30,7 @@
     "arch:graphql": "node scripts/generate-graphql-map.mjs"
   },
   "dependencies": {
-    "@base-ui/react": "^1.6.0",
+    "@base-ui/react": "^1.10.0",
     "@fontsource-variable/instrument-sans": "^5.3.1",
     "@radix-ui/react-checkbox": "^1.4.6",
     "@radix-ui/react-label": "^2.1.21",

@@ -24,6 +24,6 @@ export default defineConfig({
     // `--maxWorkers` on the command line still overrides this.
     maxWorkers: "50%",
     // Node 25+ shadows jsdom's localStorage/sessionStorage (CORE-2185).
-    setupFiles: ["src/test/jsdomStorage.ts"],
+    setupFiles: ["src/test/jsdomStorage.ts", "src/test/jsdomPointerEvent.ts"],
   },
 });

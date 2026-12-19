@@ -96,7 +96,8 @@ describe("HeaderSearch", () => {
     await user.type(screen.getByRole("combobox", { name: "Search" }), "s");
     const grid = await screen.findByRole("grid", { name: "Search results" });
     expect(searchResult).toHaveBeenLastCalledWith("s", "keyword", expect.any(AbortSignal));
-    const groups = within(grid).getAllByRole("group");
+    // Base UI 1.8+ gives grid-mode groups the ARIA rowgroup role (mui/base-ui#5564).
+    const groups = within(grid).getAllByRole("rowgroup");
     expect(groups).toHaveLength(2);
     expect(groups[0]).toHaveTextContent("Video");
     expect(groups[0]).toHaveTextContent("Sintel2010 · Open Films · Video");
