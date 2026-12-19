@@ -538,7 +538,7 @@ func TestHardlinkMoveRefusesRedirectedSource(t *testing.T) {
 }
 
 // CORE-4770: a file swapped in at the verified copy's temporary name after
-// verification is not published, and the source is kept.
+// verification is refused, preserved rather than deleted, and the source kept.
 func TestVerifiedCopyRefusesSwappedTemporary(t *testing.T) {
 	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
 	fsys := publishHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, beforePublish: func() {
@@ -556,8 +556,10 @@ func TestVerifiedCopyRefusesSwappedTemporary(t *testing.T) {
 	if err := executeManagedMoveOn(fsys, move, "trash/id/entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
 		t.Fatalf("verified copy with a swapped temporary = %v, want errManagedPathIdentity", err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("verified copy published a swapped temporary: %v", err)
+	// The swapped-in file is not the move's own, so it is preserved, not
+	// deleted, and the source is kept.
+	if data, err := os.ReadFile(filepath.Join(dir, "clip")); err != nil || string(data) != "substituted" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("verified copy disturbed the swapped-in file: %q, %v", data, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "trash/id/entry")); err != nil || string(data) != "real" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("verified copy removed its source after refusing: %q, %v", data, err)
@@ -579,5 +581,40 @@ func TestVerifiedCopyRemovesSourceThroughPinnedDir(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "trash/id.real/entry")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("verified copy left the validated source in place: %v", err)
+	}
+}
+
+// afterPublishFS runs afterPublish just after the verified copy renames its
+// temporary file into place.
+type afterPublishFS struct {
+	rootManagedMoveFS
+	afterPublish func()
+}
+
+func (fsys afterPublishFS) Rename(oldname, newname string) error {
+	err := fsys.rootManagedMoveFS.Rename(oldname, newname)
+	if err == nil && fsys.afterPublish != nil {
+		fsys.afterPublish()
+	}
+	return err
+}
+
+// CORE-4770: a published copy whose contents change before the source is
+// removed is withdrawn, and the source is kept.
+func TestVerifiedCopyRefusesChangedPublishedCopy(t *testing.T) {
+	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
+	fsys := afterPublishFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, afterPublish: func() {
+		if err := os.WriteFile(filepath.Join(dir, "clip"), []byte("changed"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if err := executeManagedMoveOn(fsys, move, "trash/id/entry", "clip"); err == nil {
+		t.Fatal("verified copy of a changed published copy succeeded, want refusal")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verified copy left a changed copy published: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "trash/id/entry")); err != nil || string(data) != "real" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("verified copy removed its source after a changed copy: %q, %v", data, err)
 	}
 }
