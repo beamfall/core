@@ -1233,6 +1233,8 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	// bound to the validated entry.
 	rollbackMove := move
 	move.source = pinned.entry
+	move.sourceDir = pinned.dir
+	move.sourceName = managedTrashEntryName
 	// The move, its rollback and the trash cleanup act through the pinned
 	// handle on the Library root with root-relative names, not on the absolute
 	// paths checked above. A trash entry, trash directory or target parent
@@ -1284,7 +1286,8 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	} else if move.strategy != managedMoveVerifiedCopy && !os.SameFile(info, pinned.entry) {
 		// A rename or hard link keeps the inode, so anything else at the
 		// target was not the validated entry, whatever path the move took.
-		// A verified copy checked the source it opened against it instead.
+		// A verified copy checked the source it opened against it, and the
+		// published target against the copy it wrote, instead.
 		return ManagedPath{}, rollback(errManagedPathIdentity)
 	}
 	// The handle keeps the move inside the Library root but still follows a

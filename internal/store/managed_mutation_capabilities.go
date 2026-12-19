@@ -30,6 +30,12 @@ type managedMove struct {
 	// copy compares the file it opens against it, so a source name redirected
 	// after validation cannot copy another file (CORE-4770).
 	source fs.FileInfo
+	// sourceDir and sourceName, when set, name the source through an open
+	// handle on its directory. The source is removed through that handle, and
+	// only while it is still the expected file, so a directory name redirected
+	// after validation cannot cost another file its contents (CORE-4770).
+	sourceDir  *os.Root
+	sourceName string
 }
 
 func (s *Store) prepareManagedMove(source, target string) (managedMove, error) {
@@ -250,16 +256,45 @@ func executeManagedMoveOn(fsys managedMoveFS, move managedMove, source, target s
 		return fsys.Rename(source, target)
 	}
 	if move.strategy == managedMoveVerifiedCopy {
-		return executeVerifiedCopyMove(fsys, move.source, source, target)
+		return executeVerifiedCopyMove(fsys, move, source, target)
 	}
 	if err := fsys.Link(source, target); err != nil {
 		return err
 	}
-	if err := fsys.Remove(source); err != nil {
+	// A hard link keeps the inode, so a target that is not the expected file
+	// was linked from a redirected source; withdraw it and keep the source.
+	if move.source != nil {
+		if linked, err := fsys.Lstat(target); err != nil {
+			return errors.Join(err, fsys.Remove(target))
+		} else if !os.SameFile(linked, move.source) {
+			return errors.Join(errManagedPathIdentity, fsys.Remove(target))
+		}
+	}
+	if err := removeManagedMoveSource(fsys, move, source, move.source); err != nil {
 		_ = fsys.Remove(target)
 		return err
 	}
 	return nil
+}
+
+// removeManagedMoveSource removes a moved file's source: through the move's
+// pinned source directory when it has one, otherwise by name, and only while
+// the source is still want (when want is set).
+func removeManagedMoveSource(fsys managedMoveFS, move managedMove, source string, want fs.FileInfo) error {
+	lstat, remove, name := fsys.Lstat, fsys.Remove, source
+	if move.sourceDir != nil {
+		lstat, remove, name = move.sourceDir.Lstat, move.sourceDir.Remove, move.sourceName
+	}
+	if want != nil {
+		current, err := lstat(name)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(current, want) {
+			return errManagedPathIdentity
+		}
+	}
+	return remove(name)
 }
 
 func executeCaseOnlyRename(fsys managedMoveFS, source, target string) error {
@@ -277,7 +312,8 @@ func executeCaseOnlyRename(fsys managedMoveFS, source, target string) error {
 	return nil
 }
 
-func executeVerifiedCopyMove(fsys managedMoveFS, pinned fs.FileInfo, source, target string) error {
+func executeVerifiedCopyMove(fsys managedMoveFS, move managedMove, source, target string) error {
+	pinned := move.source
 	// Open follows a symlink, so the entry is first checked to be a regular
 	// file and the opened file then checked to be that same file: a source
 	// swapped for a symlink cannot have another file's contents copied in its
@@ -323,6 +359,20 @@ func executeVerifiedCopyMove(fsys managedMoveFS, pinned fs.FileInfo, source, tar
 		_ = temporary.Close()
 		return err
 	}
+	// The copy is hashed and identified through its own handle, and the
+	// published target later checked to be this file, so a file swapped in
+	// at the temporary name after verification is never published in its
+	// place (CORE-4770).
+	targetSize, targetDigest, err := managedMoveDigest(temporary)
+	if err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	copied, err := temporary.Stat()
+	if err != nil {
+		_ = temporary.Close()
+		return err
+	}
 	if err := temporary.Close(); err != nil {
 		return err
 	}
@@ -331,10 +381,6 @@ func executeVerifiedCopyMove(fsys managedMoveFS, pinned fs.FileInfo, source, tar
 		return err
 	}
 	if err := sourceFile.Close(); err != nil {
-		return err
-	}
-	targetSize, targetDigest, err := managedMoveDigestPath(fsys, temporaryPath)
-	if err != nil {
 		return err
 	}
 	if sourceSize != targetSize || sourceDigest != targetDigest {
@@ -349,14 +395,14 @@ func executeVerifiedCopyMove(fsys managedMoveFS, pinned fs.FileInfo, source, tar
 		return err
 	}
 	published = true
-	// Remove the source only while it is still the file that was copied, so a
-	// replacement swapped in during the copy is not deleted in its place.
-	if current, err := fsys.Lstat(source); err != nil {
+	if current, err := fsys.Lstat(target); err != nil {
 		return errors.Join(err, fsys.Remove(target))
-	} else if !os.SameFile(current, sourceInfo) {
+	} else if !os.SameFile(current, copied) {
 		return errors.Join(errManagedPathIdentity, fsys.Remove(target))
 	}
-	if err := fsys.Remove(source); err != nil {
+	// Remove the source only while it is still the file that was copied, so a
+	// replacement swapped in during the copy is not deleted in its place.
+	if err := removeManagedMoveSource(fsys, move, source, sourceInfo); err != nil {
 		return errors.Join(err, fsys.Remove(target))
 	}
 	return nil
@@ -374,14 +420,4 @@ func managedMoveDigest(file *os.File) (int64, [sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
 	copy(digest[:], hash.Sum(nil))
 	return size, digest, nil
-}
-
-func managedMoveDigestPath(fsys managedMoveFS, path string) (int64, [sha256.Size]byte, error) {
-	// path is the temporary file executeVerifiedCopyMove created through fsys.
-	file, err := fsys.Open(path)
-	if err != nil {
-		return 0, [sha256.Size]byte{}, err
-	}
-	defer file.Close()
-	return managedMoveDigest(file)
 }

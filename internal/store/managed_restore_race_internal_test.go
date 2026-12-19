@@ -439,3 +439,145 @@ func TestVerifiedCopyRefusesReplacedPinnedSource(t *testing.T) {
 		t.Fatalf("verified copy disturbed the replacement: %q, %v", data, err)
 	}
 }
+
+// linkHookFS runs afterLink just after a hard-link move links its target.
+type linkHookFS struct {
+	rootManagedMoveFS
+	afterLink func()
+}
+
+func (fsys linkHookFS) Link(oldname, newname string) error {
+	err := fsys.rootManagedMoveFS.Link(oldname, newname)
+	if err == nil && fsys.afterLink != nil {
+		fsys.afterLink()
+	}
+	return err
+}
+
+// pinnedMoveFixture lays out trash/id/entry and a sibling trash/decoy/entry in
+// a fresh root and returns the root, its directory and a move of strategy
+// bound to the pinned trash/id directory and its validated entry.
+func pinnedMoveFixture(t *testing.T, strategy managedMoveStrategy) (*os.Root, string, managedMove) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, data := range map[string]string{"trash/id/entry": "real", "trash/decoy/entry": "decoy"} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	pinnedDir, err := root.OpenRoot("trash/id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pinnedDir.Close() })
+	entry, err := pinnedDir.Lstat("entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, dir, managedMove{strategy: strategy, source: entry, sourceDir: pinnedDir, sourceName: "entry"}
+}
+
+// swapTrashDirForDecoy replaces trash/id with a relative symlink to the
+// sibling trash/decoy, which the rooted handle follows.
+func swapTrashDirForDecoy(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Rename(filepath.Join(dir, "trash/id"), filepath.Join(dir, "trash/id.real")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("decoy", filepath.Join(dir, "trash/id")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// CORE-4770: a trash directory swapped for an in-Library link after the hard
+// link is made must not cost the link target's folder its entry: the source is
+// removed through the pinned directory, so the validated entry is the one moved.
+func TestHardlinkMoveRemovesSourceThroughPinnedDir(t *testing.T) {
+	requireSymlinks(t)
+	root, dir, move := pinnedMoveFixture(t, managedMoveHardlink)
+	fsys := linkHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, afterLink: func() { swapTrashDirForDecoy(t, dir) }}
+	if err := executeManagedMoveOn(fsys, move, "trash/id/entry", "clip"); err != nil {
+		t.Fatalf("hard-link move = %v, want success through the pinned directory", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "trash/decoy/entry")); err != nil || string(data) != "decoy" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("hard-link move removed the redirected source: %q, %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "trash/id.real/entry")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("hard-link move left the validated source in place: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "clip")); err != nil || string(data) != "real" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("hard-link move published %q, %v, want the validated entry", data, err)
+	}
+}
+
+// CORE-4770: a hard link made through a source redirected before the move is
+// withdrawn, and neither entry is removed.
+func TestHardlinkMoveRefusesRedirectedSource(t *testing.T) {
+	requireSymlinks(t)
+	root, dir, move := pinnedMoveFixture(t, managedMoveHardlink)
+	swapTrashDirForDecoy(t, dir)
+	if err := executeManagedMoveOn(rootManagedMoveFS{root: root}, move, "trash/id/entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("hard-link move of a redirected source = %v, want errManagedPathIdentity", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("hard-link move published a redirected source: %v", err)
+	}
+	for _, name := range []string{"trash/decoy/entry", "trash/id.real/entry"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("hard-link move removed %s: %v", name, err)
+		}
+	}
+}
+
+// CORE-4770: a file swapped in at the verified copy's temporary name after
+// verification is not published, and the source is kept.
+func TestVerifiedCopyRefusesSwappedTemporary(t *testing.T) {
+	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
+	fsys := publishHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, beforePublish: func() {
+		matches, err := filepath.Glob(filepath.Join(dir, ".clip.move-*"))
+		if err != nil || len(matches) != 1 {
+			t.Fatalf("temporary copy = %v, %v", matches, err)
+		}
+		if err := os.Remove(matches[0]); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(matches[0], []byte("substituted"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if err := executeManagedMoveOn(fsys, move, "trash/id/entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("verified copy with a swapped temporary = %v, want errManagedPathIdentity", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verified copy published a swapped temporary: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "trash/id/entry")); err != nil || string(data) != "real" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("verified copy removed its source after refusing: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: a verified copy whose trash directory is swapped for an
+// in-Library link after publishing removes the validated source through the
+// pinned directory, not the link target's entry.
+func TestVerifiedCopyRemovesSourceThroughPinnedDir(t *testing.T) {
+	requireSymlinks(t)
+	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
+	fsys := publishHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, beforePublish: func() { swapTrashDirForDecoy(t, dir) }}
+	if err := executeManagedMoveOn(fsys, move, "trash/id/entry", "clip"); err != nil {
+		t.Fatalf("verified copy = %v, want success through the pinned directory", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "trash/decoy/entry")); err != nil || string(data) != "decoy" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("verified copy removed the redirected source: %q, %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "trash/id.real/entry")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verified copy left the validated source in place: %v", err)
+	}
+}
