@@ -32,9 +32,7 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write # create the GitHub Release and upload artifacts
-  actions: read # fetch the exact green release-gate evidence for this commit
+permissions: {}
 
 jobs:
   build:
@@ -128,6 +126,8 @@ jobs:
   # Never run the web dependency tree on the runner holding the signing keys.
   attest:
     needs: build
+    permissions:
+      contents: write # publish the signed release artifacts
     runs-on: ubuntu-latest
     outputs:
       release_pin: ${{ steps.prepare.outputs.release_pin }}
