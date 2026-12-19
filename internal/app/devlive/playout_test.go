@@ -81,10 +81,12 @@ func TestPrivatePlayoutEncodeBoundary(t *testing.T) {
 			if err != nil || !strings.Contains(string(probe), "h264") || !strings.Contains(string(probe), "aac") {
 				t.Fatalf("joined stream is not h264/aac: %q %v", probe, err)
 			}
-			if last := risingDTS(t, joined, "v:0"); last < 3.5-seek.Seconds() {
-				t.Fatalf("second programme did not follow the first: last video dts %.3f", last)
+			// Both tracks must reach well into the second programme.
+			for _, track := range []string{"v:0", "a:0"} {
+				if last := risingDTS(t, joined, track); last < 3.5-seek.Seconds() {
+					t.Fatalf("second programme did not follow the first on %s: last dts %.3f", track, last)
+				}
 			}
-			risingDTS(t, joined, "a:0")
 		})
 	}
 }
@@ -108,7 +110,7 @@ func risingDTS(t *testing.T, path, stream string) float64 {
 		if len(fields) > 1 {
 			duration, _ = strconv.ParseFloat(fields[1], 64)
 		}
-		if dts <= last || (stream[0] == 'a' && dts < end-0.0005) {
+		if dts <= last || dts < end-0.0005 {
 			t.Fatalf("%s dts went back at packet %d: %.4f after %.4f (previous ended %.4f)", stream, count, dts, last, end)
 		}
 		last, end, count = dts, dts+duration, count+1
