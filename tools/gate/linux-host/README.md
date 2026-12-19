@@ -37,6 +37,11 @@ Seccomp stays on; the container still has no added capabilities and runs as the 
 these calls take effect only inside a namespace that user owns. `script/gate-host.sh` refuses to
 run without `<root>/seccomp.json`.
 
+bubblewrap also mounts a fresh `/proc`, which the kernel refuses while Docker over-mounts parts of
+the container's `/proc` (`/proc/kcore`, `/proc/sys` and others). The container therefore runs with
+`--security-opt systempaths=unconfined` (owner decision, 2026-12-19). The gate user is not root
+in the container, so it still cannot write `/proc/sys` or read `/proc/kcore`.
+
 `provision.sh` fetches the default profile from moby at `SECCOMP_MOBY_COMMIT`, refuses it unless
 its sha256 is `SECCOMP_MOBY_SHA256`, and writes the result to the host. Since Docker 29 the profile
 lives in the `github.com/moby/profiles` module, which the engine vendors at `SECCOMP_MOBY_PATH`.

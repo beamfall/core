@@ -59,6 +59,6 @@ mkdir -p "$root"/cache/{go-build,go-mod,npm,gradle,golangci-lint} "$root"/repos 
 chown -R 1000:1000 "$root"/cache "$root"/ws
 printf '%s\n' "$tag" >"$root/image"
 docker image inspect --format '{{.Id}}' "$tag"
-docker run --rm --security-opt seccomp="$root/seccomp.json" "$tag" bash -c 'bwrap --die-with-parent --unshare-all --ro-bind / / true && echo "bwrap: sandbox ok"; go version; node --version; java -version 2>&1 | head -1; golangci-lint version | head -1; openspec --version; ffmpeg -version | head -1; ls /opt/android-sdk/platforms /opt/android-sdk/build-tools | tr "\n" " "; echo'
+docker run --rm --security-opt seccomp="$root/seccomp.json" --security-opt systempaths=unconfined "$tag" bash -c 'bwrap --die-with-parent --unshare-all --ro-bind / / --proc /proc --dev /dev true && echo "bwrap: sandbox ok"; go version; node --version; java -version 2>&1 | head -1; golangci-lint version | head -1; openspec --version; ffmpeg -version | head -1; ls /opt/android-sdk/platforms /opt/android-sdk/build-tools | tr "\n" " "; echo'
 REMOTE
 echo "provision: $host now runs $tag"
