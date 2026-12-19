@@ -77,7 +77,7 @@ if (fs.existsSync(path.join(app, "package.json"))) {
     const keys = new Set([...Object.keys(want), ...Object.keys(have)]);
     for (const name of keys) {
       if (want[name] !== have[name]) {
-        console.log(`stale: package.json ${field}.${name} is ${want[name] ?? "absent"}, lockfile records ${have[name] ?? "absent"}`);
+        console.log(`stale: package.json and the lockfile root disagree: ${field}.${name} is ${want[name] ?? "absent"} in package.json, ${have[name] ?? "absent"} in package-lock.json (regenerate the lockfile)`);
         process.exit(0);
       }
     }

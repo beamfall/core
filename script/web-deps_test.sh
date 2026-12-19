@@ -156,10 +156,11 @@ mkdir -p "$NOGIT/script"
 /bin/cp -f "$ROOT/script/web-deps.sh" "$NOGIT/script/"
 new_app "$NOGIT/app"
 : >"$NPM_LOG"
-(unset BEAMFALL_WEB_DEPS_LOCK; GIT_CEILING_DIRECTORIES="$TMP" BEAMFALL_WEB_DEPS_APP="$NOGIT/app" \
+(unset BEAMFALL_WEB_DEPS_LOCK; TMPDIR="$TMP" GIT_CEILING_DIRECTORIES="$TMP" BEAMFALL_WEB_DEPS_APP="$NOGIT/app" \
   BEAMFALL_WEB_DEPS_NPM="$FAKE_NPM" "$NOGIT/script/web-deps.sh") >"$TMP/out" 2>&1 \
   || fail "a checkout without git must still install: $(cat "$TMP/out")"
 [[ "$(npm_calls)" -eq 1 ]] || fail "no-git install must run npm once"
+ls "$TMP"/beamfall-web-deps-*.lock >/dev/null 2>&1 || fail "no-git run must lock under TMPDIR"
 
 # Optional packages for other platforms recorded without a directory: still fresh.
 OPT="$TMP/optional"
@@ -216,7 +217,7 @@ FAKE_NPM_FAIL=1 BEAMFALL_WEB_DEPS_APP="$DRIFT" BEAMFALL_WEB_DEPS_NPM="$FAKE_NPM"
 RC=$?
 set -e
 [[ "$RC" -ne 0 && "$(npm_calls)" -eq 1 ]] || fail "package.json drift must reach npm ci and fail"
-grep -q 'package.json devDependencies.playwright-core is 1.51.0' "$TMP/out" || fail "drift must be named"
+grep -q 'devDependencies.playwright-core is 1.51.0 in package.json' "$TMP/out" || fail "drift must be named"
 grep -q -- '--include=dev' "$NPM_LOG" || fail "npm ci must include dev dependencies"
 
 # No lockfile: refuse.
