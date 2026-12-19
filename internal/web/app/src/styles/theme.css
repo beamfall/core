@@ -42,11 +42,14 @@
   --border-control: var(--theme-dark-border-control);
 
   /* Accent and danger role extensions (tokens.css): accent-fg clears 4.5:1 as text,
-   * accent-fill clears 3:1 as a fill, and danger-ink clears 4.5:1 on state-danger. */
+   * accent-fill clears 3:1 as a fill, and danger-ink clears 4.5:1 on state-danger.
+   * direct-ink is the matching text on a state-direct fill (accent-ink is ~3.7:1 there in
+   * light); the token release has no such role yet, so it is mapped here. */
   --accent-fill: var(--accent);
   --accent-fg: var(--accent);
   --accent-text: var(--accent-fg);
   --danger-ink: var(--bg-root);
+  --direct-ink: var(--bg-root);
 }
 
 :root[data-theme="light"] {
@@ -78,6 +81,7 @@
   --accent-fg: var(--accent-on-light);
   --accent-text: var(--accent-fg);
   --danger-ink: var(--bg-raised);
+  --direct-ink: var(--bg-raised);
 }
 
 /* Derived names the components use. They follow the scheme because they read the roles.
