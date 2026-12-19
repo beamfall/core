@@ -194,8 +194,8 @@ const PENDING_FRAMES = 2;
 
 export class SwitchCosts {
   private readonly frames = new Map<string, Frame>();
-  // Switch residuals by scale step, keyed by their share of the two visuals' own frames.
-  private readonly steps = new Map<number, Step>();
+  // Switch residuals by scale step and governor level.
+  private readonly steps = new Map<string, Step>();
   // Switch frames into a visual not yet measured. Once its own frames are, they become a
   // residual: a walk through visuals not seen before has no other switch that gives one.
   private pending: { inKey: string; switches: PendingSwitch[] } | undefined;
@@ -307,8 +307,10 @@ export class SwitchCosts {
   }
 
   private add(r: Residual): void {
-    // Scale steps differ in share by at least 0.2 (2 s^2 per side): a key per step.
-    const key = Math.round((1 - r.x1) * 20);
+    // A step per switch scale and governor level: scale steps differ in share by at least 0.2
+    // (2 s^2 per side), and a full-size switch at a lower level has the share of one at the
+    // render size but blends fewer of the canvas's pixels.
+    const key = `${Math.round((1 - r.x1) * 20)}|${Math.round(r.x2 * 20)}`;
     this.steps.set(key, addStep(this.steps.get(key), r));
   }
 

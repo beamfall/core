@@ -206,6 +206,25 @@ describe("SwitchCosts", () => {
     expect(blendMs(costs)).toBeCloseTo(4);
   });
 
+  // Codex review of PR 320: full-size switches at two governor levels share a share of their
+  // visuals' frames but not their blend's pixels.
+  it("fits the blend from full-size switches at two governor levels", () => {
+    const costs = new SwitchCosts();
+    const quarter = PX / 4;
+    // At the render size: visuals of 4 ms, a blend of 4 ms.
+    frame(costs, "a", 4);
+    frame(costs, "b", 4);
+    costs.recordSwitch("a", "b", FIXED + 8 + 4, PX, PX);
+    // At half the render size per side: a quarter of each.
+    for (const key of ["a|half", "b|half"]) {
+      costs.recordFrame(key, FIXED + 1, quarter, PX);
+      costs.recordFrame(key, FIXED + 1, quarter, PX);
+    }
+    costs.recordSwitch("a|half", "b|half", FIXED + 2 + 1, quarter, PX);
+    expect(fixedMs(costs)).toBeCloseTo(FIXED);
+    expect(blendMs(costs)).toBeCloseTo(4);
+  });
+
   it.each([0, 4, 12])(
     "never predicts a switch too cheap from switches at one scale, with a %i ms blend",
     (blendCost) => {

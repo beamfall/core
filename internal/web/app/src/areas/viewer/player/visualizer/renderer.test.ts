@@ -606,6 +606,38 @@ describe("Renderer geometry (CORE-2516)", () => {
       expect(ms()).toBeLessThan(7);
     });
 
+    // Codex review of PR 320: the frame before can end while the probed one is still issued.
+    it("drops a queued frame whose frame before ended during a long submission", () => {
+      const { draw, r, gpu, costs } = setup();
+      let clock = 1000;
+      const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+      try {
+        gpu.busy = true;
+        r.probeAt = Number.POSITIVE_INFINITY;
+        draw(640, 360);
+        r.probeAt = 0;
+        // Issuing the probed frame takes longer than a poll's gap after the busy check.
+        const take = (r.takeBusyFrame as (p: boolean) => unknown).bind(r);
+        r.takeBusyFrame = (p: boolean) => {
+          const sync = take(p);
+          clock += 12;
+          return sync;
+        };
+        draw(640, 360);
+        const probe = r.probe as Probe & { before: unknown };
+        expect(probe.before).toBeTruthy();
+        expect(probe.polled).toBe(1000);
+        gpu.busy = false;
+        gpu.pending.add(probe.end);
+        clock += 1;
+        poll(r);
+        expect(r.probe).toBeNull();
+        expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it("drops a queued frame whose end was seen with the end of the frame before it", () => {
       const { draw, r, gpu, costs, deleted } = setup();
       gpu.busy = true;

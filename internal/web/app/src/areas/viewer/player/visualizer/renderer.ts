@@ -348,6 +348,9 @@ export class Renderer {
   // The last frame's fence when the GPU had not finished it at the check, kept for one draw so a
   // probe of the next frame can time that frame from its end (CORE-4757).
   private busyFrame: WebGLSync | null = null;
+  // When the busy frame's fence was last seen unsignalled: a probe of the next frame polls on
+  // from there, since that frame may have taken longer to issue than a poll's gap.
+  private busyCheckedAt = 0;
   private level = TOP_LEVEL;
   // GPU cost per visual on this device and the frame being measured, which pick the scale of
   // each switch, and the targets of a switch rendered below the render size (CORE-4757).
@@ -1199,7 +1202,10 @@ export class Renderer {
     const sync = this.busyFrame;
     this.busyFrame = null;
     if (!sync) return null;
-    if (probe && this.gl.clientWaitSync(sync, 0, 0) === this.gl.TIMEOUT_EXPIRED) return sync;
+    if (probe && this.gl.clientWaitSync(sync, 0, 0) === this.gl.TIMEOUT_EXPIRED) {
+      this.busyCheckedAt = performance.now();
+      return sync;
+    }
     this.gl.deleteSync(sync);
     return null;
   }
@@ -1548,7 +1554,9 @@ export class Renderer {
   }
 
   // Measures a frame's GPU time from fences polled without waiting (CORE-4757): from its
-  // first pass, or from the end of the frame before it if that came later, to its end.
+  // first pass, or from the end of the frame before it if that came later, to its end. That end
+  // is placed between the last check that missed it, before this frame was issued, and the poll
+  // that sees it.
   private startProbe(
     end: WebGLSync,
     before: WebGLSync | null,
@@ -1565,7 +1573,7 @@ export class Renderer {
       before,
       start: before ? null : issued,
       submitted: now,
-      polled: now,
+      polled: before ? this.busyCheckedAt : now,
       outKey,
       inKey,
       pixels,
