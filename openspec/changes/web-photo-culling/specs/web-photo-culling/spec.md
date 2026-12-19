@@ -49,6 +49,13 @@ as favourites.
 - **THEN** flags still work for the page's lifetime, the view states they will not be kept, and an
   unreadable record is discarded rather than applied
 
+#### Scenario: Flags held in memory last until the identity changes
+
+- **WHEN** flags are held in memory and the viewer cache is cleared without a change of identity,
+  such as after an admin edit or a reload of the same session
+- **THEN** the flags remain, and they are dropped when the signed-in Profile or Reveal state
+  changes, the session ends, or this device is removed
+
 ### Requirement: Star ratings 0 to 5 through the existing rating mutation
 
 In culling mode, keys `1`-`5` SHALL rate the focused photo that many stars by calling `setRating`

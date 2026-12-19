@@ -4,6 +4,7 @@ import {
   clearPhotoCullLibrary,
   clearPhotoCullProfile,
   clearPhotoCullScope,
+  notePhotoCullIdentity,
   PHOTO_CULL_MAX_FLAGS,
   PHOTO_CULL_PREFIX,
   PhotoCullFlagStore,
@@ -121,10 +122,22 @@ describe("photo cull flag store", () => {
       "pick",
     );
     expect(new PhotoCullFlagStore(scope(), storage).get("restricted")).toBeUndefined();
-    clearViewerCache();
+    notePhotoCullIdentity({ profileID: "p1", revealed: true });
+    notePhotoCullIdentity({ profileID: "p1", revealed: false });
     expect(
       new PhotoCullFlagStore(scope({ revealed: true }), storage).get("restricted"),
     ).toBeUndefined();
+  });
+
+  it("keeps in-memory flags across a viewer-cache clear that leaves the identity unchanged", () => {
+    notePhotoCullIdentity({ profileID: "p1", revealed: false });
+    new PhotoCullFlagStore(scope(), null).set("m1", "pick");
+    // An admin edit or a refused request clears the viewer cache; the signed-in identity stays.
+    clearViewerCache();
+    notePhotoCullIdentity({ profileID: "p1", revealed: false });
+    expect(new PhotoCullFlagStore(scope(), null).get("m1")).toBe("pick");
+    notePhotoCullIdentity(null);
+    expect(new PhotoCullFlagStore(scope(), null).get("m1")).toBeUndefined();
   });
 
   it("refuses a new flag past the bound without dropping one", () => {

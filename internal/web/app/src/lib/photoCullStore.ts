@@ -1,5 +1,3 @@
-import { onViewerCacheClear } from "@/lib/viewerCache";
-
 // Browser-local photo culling flags (CORE-4759, openspec web-photo-culling). Core has no
 // per-Profile pick/reject state, so picks and rejects live in this browser only, scoped to
 // the server this app was served from, the acting Profile and the Library. Records hold only
@@ -154,9 +152,26 @@ function storageKeys(storage: Storage): string[] {
 }
 
 // Flags that could not be kept (blocked storage, a full quota, a Revealed session), by record
-// key, so they last for the page's lifetime. Every identity transition clears them.
+// key, so they last for the page's lifetime. A change of signed-in identity clears them, and so
+// does removing this device. A viewer-cache clear does not: an admin edit or a refused request
+// clears that cache without changing who is signed in.
 const memory = new Map<string, Map<string, CullFlag>>();
-onViewerCacheClear(() => memory.clear());
+let memoryIdentity: string | null = null;
+
+/**
+ * Tells the store who is signed in: the session's Profile and Reveal state, or null once the
+ * session has ended (sign-in required, access schedule ended). A different identity drops every
+ * flag held in memory. The session spine calls this; a reload that ends on the same identity
+ * keeps them.
+ */
+export function notePhotoCullIdentity(
+  identity: { profileID: string; revealed: boolean } | null,
+): void {
+  const key = identity ? JSON.stringify([identity.profileID, identity.revealed]) : null;
+  if (key === memoryIdentity) return;
+  memoryIdentity = key;
+  memory.clear();
+}
 
 function memoryKey(scope: PhotoCullScope): string {
   return `${scope.revealed ? "revealed" : "plain"}|${photoCullRecordKey(
