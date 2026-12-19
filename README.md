@@ -137,6 +137,22 @@ password (see the [`Makefile`](Makefile)).
 With `serve --seed development`, profile `profile-default` is the owner, so the admin password signs in
 at `/web/enroll` and `beamfall pairing-code` works; if an owner already exists, it is left as is.
 
+### Live TV for development
+
+`make dev-run` and `docker compose -f docker-compose.dev.yml up --build` include
+**Live TV Dev** for the owner. Open the guide and tune channels 101–103. Playback
+needs network access to NOAA and Internet Archive. Local playback also needs
+FFmpeg with libx264 on PATH. The guide works offline and refreshes every six hours.
+
+For a shared development server with an existing library, build the unstamped
+Docker image with `--build-arg BEAMFALL_DEV_LIVE=1`. Mount the playout helper's
+socket directory read-only at `/run/live` with matching user IDs. The image label
+`com.beamfall.dev-live=1` identifies these builds. Only fresh setups need
+`BEAMFALL_DEV_LIVE_SEED=1`. Keep the data directory and the helper across updates.
+Build the helper from the same revision with the same argument and
+`--target dev-playout` when the schedule changes. Ordinary builds exclude the
+fixture, including when these runtime variables are set.
+
 <details>
 <summary><strong>Command-line reference</strong></summary>
 
