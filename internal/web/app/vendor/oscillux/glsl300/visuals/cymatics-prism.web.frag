@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -750,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -927,7 +944,7 @@ vec4 cyPose(float s) {
 vec3 cyPal(float t, VisualUniforms u) { return osPalCalm(t, 31, u); }
 
 vec3 osBody(vec2 uv, VisualUniforms u) {
-    vec2 p = centered(uv, u.resolution);
+    vec2 p = centered(uv, u.resolution) * mix(1.0, 1.22, smoothstep(1.0, 1.9, u.resolution.y / u.resolution.x));
     p.y = -p.y;
     float t = mod(u.time, 600.0);
     float detail = osDetail(u);
@@ -950,9 +967,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     S.mA = cyMode(sec - 1.0, u.param0, t, kick);
     S.mB = cyMode(sec, u.param0, t, kick);
     S.e = smoothstep(0.04, 0.7, ph8);
-    S.wA = mix(0.022, 0.16, smoothstep(0.0, 0.45, ph8)) + 0.004 * u.bassImpact;
-    S.wB = mix(0.16, 0.024, smoothstep(0.1, 0.8, ph8)) + 0.004 * u.bassImpact;
-    S.amt = mix(0.55, 1.35, u.param1);
+    S.wA = mix(0.022, 0.16, smoothstep(0.0, 0.45, ph8)) + 0.007 * u.bassImpact + 0.004 * u.treble;
+    S.wB = mix(0.16, 0.024, smoothstep(0.1, 0.8, ph8)) + 0.007 * u.bassImpact + 0.004 * u.treble;
+    S.amt = mix(0.55, 1.35, u.param1) * (0.89 + 0.21 * u.mid);
     // the haze swells and fades inside the section, so it never steps at the cut
     S.haze = (0.025 + 0.04 * smoothstep(0.0, 0.2, ph8) * (1.0 - smoothstep(0.2, 0.8, ph8))) * mix(0.6, 1.3, u.param1);
 
@@ -961,6 +978,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // out and the new one has not yet formed; any camera move slides the whole
     // field of fine grains at once
     vec4 pose = cyPose(shot);
+    // Keep the near corner in view even in the two oblique close-ups.
+    pose.y = max(3.1, pose.y + 1.14);
+    pose.w *= 0.38;
     float az = pose.z;
     vec3 ta = vec3(pose.w, -0.05, 0.6 * pose.w);
     vec3 ro = ta + pose.y * vec3(cos(pose.x) * sin(az), sin(pose.x), cos(pose.x) * cos(az));

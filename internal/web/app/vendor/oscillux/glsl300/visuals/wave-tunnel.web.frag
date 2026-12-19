@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -750,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -942,7 +959,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float waveAmp = 0.20 * cBeat + 0.10 * u.bassImpact;
 
     // ---- the rings, front to back ----
-    int nR = osSteps(10.0, 30.0, detail);
+    int nR = osSteps(9.0, 23.0, detail);
     float k0 = floor(z / sp) + 1.0;
     float rdz = max(rd.z, 0.05);
     float coreW = 0.022;
@@ -954,7 +971,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec2 q = ro.xy + rd.xy * tk - wtPath(zk);
         float rq = length(q);
         float fp = tk * px / max(rd.z, 0.3);    // pixel footprint in the ring plane
-        float fog = exp(-tk * 0.07);
+        float fog = exp(-tk * mix(0.115, 0.079, detail));
         float nearFade = smoothstep(0.0, 1.2, tk);   // planes fade in as they leave the lens
 
         // star dust outside the corridor, on the same planes: it streams
@@ -979,7 +996,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float t01 = atan2_(q.y, q.x) / 6.2831853 + 0.5;
         float rid = mod(id, 1000.0);
         float age = fract(rid * 0.618);
-        float lvl = 0.5 * saturate(u.level) + 0.06 * bandAtWrapped(u, t01 + age);
+        float lvl = 0.37 * saturate(u.level) + (0.07 + 0.18 * fog) * bandAtWrapped(u, t01 + age);
         float d = rq - WT_R * (1.0 + wtSlice(t01, rid, lvl, u) * turb);
 
         // wide footprints spread the energy instead of aliasing

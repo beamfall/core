@@ -8,6 +8,8 @@ export interface HarnessState {
   baseURL: string;
   adminAvailable: boolean;
   dataDir?: string;
+  // The adult non-owner Profile global-setup seeds on a self-booted server.
+  nonOwnerProfile?: { id: string; pin: string };
 }
 
 export function harnessAuthDir(): string {

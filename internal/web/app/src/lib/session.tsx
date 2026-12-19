@@ -50,6 +50,7 @@ import {
   setManifestRefresher,
   setSessionRefresher,
 } from "@/lib/manifestRefresh";
+import { notePhotoCullIdentity } from "@/lib/photoCullStore";
 
 // A lapsed session renews once from the device-secret cookies before the
 // browser is shown the enroll screen (CORE-1106). Any other failure, or a
@@ -365,6 +366,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   revealedRef.current = session?.revealed ?? false;
   const hasSessionRef = useRef(false);
   hasSessionRef.current = Boolean(session);
+
+  // Photo culling flags held in memory belong to one signed-in identity. A reload that ends on
+  // the same Profile and Reveal state keeps them; a new identity or an ended session drops them.
+  const cullProfileID = session?.profileID;
+  const cullRevealed = session?.revealed ?? false;
+  const sessionEnded = !loading && (needsEnroll || accessEnded);
+  useEffect(() => {
+    if (cullProfileID !== undefined) {
+      notePhotoCullIdentity({ profileID: cullProfileID, revealed: cullRevealed });
+    } else if (sessionEnded) {
+      notePhotoCullIdentity(null);
+    }
+  }, [cullProfileID, cullRevealed, sessionEnded]);
 
   useEffect(
     () =>

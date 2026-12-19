@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
+ARG BEAMFALL_DEV_LIVE=0
 ARG GO_VERSION=1.27.5
 
 FROM --platform=$BUILDPLATFORM node:26-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68 AS web
@@ -45,6 +46,7 @@ ARG BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY=""
 # The build context excludes .git, so without a version or commit the version is
 # development+src.<source digest> and the commit is "development": an unstamped
 # build is never mistaken for a release.
+ARG BEAMFALL_DEV_LIVE
 ARG BEAMFALL_VERSION=""
 ARG BEAMFALL_COMMIT=""
 ARG BEAMFALL_BUILD_DATE=""
@@ -56,6 +58,12 @@ ARG SOURCE_DATE_EPOCH
 # is not part of the layer cache key, so changing it needs a source change or
 # --no-cache to take effect.
 RUN --mount=type=secret,id=beamfall_bundled_credentials,required=false set -eu; \
+	tags=""; \
+	case "$BEAMFALL_DEV_LIVE" in \
+		0) ;; \
+		1) test -z "$BEAMFALL_VERSION$BEAMFALL_COMMIT" || { echo "Live TV Dev requires an unstamped development build" >&2; exit 1; }; tags=beamfall_dev_live ;; \
+		*) echo "BEAMFALL_DEV_LIVE must be 0 or 1" >&2; exit 1 ;; \
+	esac; \
 	bundled=""; \
 	if [ -s /run/secrets/beamfall_bundled_credentials ]; then \
 		bundled="$(tr -d ' \t\r\n' </run/secrets/beamfall_bundled_credentials)"; \
@@ -73,7 +81,7 @@ RUN --mount=type=secret,id=beamfall_bundled_credentials,required=false set -eu; 
 		fi; \
 	fi; \
 	CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-	go build -trimpath -ldflags="-s -w -X github.com/beamfall/core/internal/release.pinnedMLDSA65B64=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY} -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${version} -X github.com/beamfall/core/internal/capabilities.ReleaseCommit=${BEAMFALL_COMMIT} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${build_date} -X github.com/beamfall/core/internal/capabilities.FirstPartyBuildManifest=${BEAMFALL_FIRST_PARTY_BUILDS} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled}" -o /out/beamfall ./cmd/beamfall
+	go build -tags="$tags" -trimpath -ldflags="-s -w -X github.com/beamfall/core/internal/release.pinnedMLDSA65B64=${BEAMFALL_RELEASE_MLDSA65_PUBLIC_KEY} -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${version} -X github.com/beamfall/core/internal/capabilities.ReleaseCommit=${BEAMFALL_COMMIT} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${build_date} -X github.com/beamfall/core/internal/capabilities.FirstPartyBuildManifest=${BEAMFALL_FIRST_PARTY_BUILDS} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled}" -o /out/beamfall ./cmd/beamfall
 
 # ffmpeg (CORE-2497): jellyfin-ffmpeg's locked source release, patched and
 # built against the Debian snapshot named in ffmpeg.lock, GPL-3.0-or-later with
@@ -120,6 +128,17 @@ RUN set -eux; \
 	(cd /usr/share/beamfall/source/ffmpeg && sha256sum -c SHA256SUMS); \
 	rm -f /tmp/ffmpeg.pin /tmp/ffmpeg.lock /tmp/apt-snapshot.sh /tmp/runtime-packages.txt
 
+# Only the development Compose stack requests the private playout target.
+FROM build AS dev-playout-build
+RUN test "$BEAMFALL_DEV_LIVE" = 1 && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+	go build -trimpath -tags beamfall_dev_live -o /out/dev-playout ./cmd/dev-playout
+
+FROM ffmpeg-runtime AS dev-playout
+COPY --from=dev-playout-build /out/dev-playout /usr/local/bin/dev-playout
+RUN mkdir -p /run/live && chown 1000:1000 /run/live && chmod 0700 /run/live
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/dev-playout"]
+
 FROM ffmpeg-runtime AS runtime
 
 COPY --from=build /out/beamfall /usr/local/bin/beamfall
@@ -142,6 +161,8 @@ RUN set -eux; \
 # The same identity on the image (OCI annotations) and in /health's buildSHA.
 ARG BEAMFALL_VERSION=""
 ARG BEAMFALL_COMMIT=""
+ARG BEAMFALL_DEV_LIVE
+LABEL com.beamfall.dev-live="$BEAMFALL_DEV_LIVE"
 LABEL org.opencontainers.image.title="Beamfall Core" \
 	org.opencontainers.image.source="https://github.com/beamfall/core" \
 	org.opencontainers.image.version="${BEAMFALL_VERSION:-development}" \

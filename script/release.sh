@@ -147,8 +147,10 @@ for target in "${targets[@]}"; do
   # metadata project keys (never a Podcast Index key) into official
   # builds (internal/app.BundledCredentials); unset, the build ships none and
   # owners register their own.
+  # An explicit empty -tags overrides any tags inherited through GOFLAGS,
+  # so development-only fixtures (beamfall_dev_live) never reach a release.
   CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
-    go build -trimpath \
+    go build -tags= -trimpath \
       -ldflags="-s -w ${pq_ldflag} -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${VERSION} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${BUILD_DATE} -X github.com/beamfall/core/internal/capabilities.SourceOfferURL=${offer_url}${first_party_ldflag} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled_credentials}" \
       -o "${work}/beamfall" ./cmd/beamfall
 

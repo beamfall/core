@@ -25,6 +25,7 @@ import {
   ROTATE_GRACE_SECONDS,
   ROTATE_SECONDS,
   requiresArtwork,
+  steppedVisual,
   type Visual,
   visualFor,
 } from "./visuals";
@@ -175,17 +176,40 @@ export function takeUpcoming(r: Rotation, current: Visual | null, reducedMotion:
   return nextInRotation(current?.id ?? null, reducedMotion);
 }
 
-// Picks the rotation's next visual and compiles it while the page is idle, so the switch to it
-// does not stall a frame. Only that one compiles ahead: compiling all 63 stalled frames through
-// the first seconds of play and drove the governor down to a coarse render (CORE-2368).
+// A rotation knows its next visual. A manual choice can go in either direction,
+// so prepare just its two neighbours, one at a time. Compiling the entire
+// catalogue stalled playback and drove the quality governor down (CORE-2368).
 function queueUpcoming(renderer: Renderer, r: Rotation, current: Visual): void {
   if (!r.rotating) return;
   const reduced = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const next = nextInRotation(current.id, reduced);
   r.upcoming = next;
-  const compile = () => void renderer.prepare(next).catch(() => {});
+  idle(() => void renderer.prepare(next).catch(() => {}));
+}
+
+function idle(compile: () => void) {
   if (window.requestIdleCallback) window.requestIdleCallback(compile, { timeout: 2000 });
   else window.setTimeout(compile, 200);
+}
+
+// Prepares the visuals either side of current, one per idle slot. `live` reports whether this
+// batch is still the scheduled one, so callbacks left behind by an invalidated batch do nothing
+// once a newer batch is queued. The renderer skips a neighbour whose program already failed, so a
+// rejection here is ignored.
+function queueNeighbours(
+  renderer: Renderer,
+  current: Visual,
+  reduced: boolean,
+  live: () => boolean,
+) {
+  const next = steppedVisual(current.id, 1, reduced);
+  const previous = steppedVisual(current.id, -1, reduced);
+  const prepare = async (visual: Visual) => {
+    if (!live() || !renderer.canPrepareNeighbour(current)) return;
+    await renderer.prepare(visual, current).catch(() => {});
+    if (live() && visual === next && previous !== next) idle(() => void prepare(previous));
+  };
+  idle(() => void prepare(next));
 }
 
 // The pinned Oscillux visualizer for an audio item (CORE-1309): one of the release's visuals,
@@ -225,6 +249,7 @@ export function Visualizer({
   const [failed, setFailed] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<Renderer | null>(null);
+  const holdUntil = useRef(0);
   const analysisRef = useRef<LiveAnalysis | null>(null);
   const fallbackRef = useRef<{ key: string; analysis: TrackAnalysis } | null>(null);
   const fallbackStarterRef = useRef<(() => void) | null>(null);
@@ -276,12 +301,27 @@ export function Visualizer({
     // The step clock: the last tick's timestamp and the time owed to the next step.
     let lastTick: number | null = null;
     let due = 0;
+    // Leave the compositor and the main thread free for controls. A passive capture
+    // listener also sees drags and keys handled by a portalled menu.
+    let yielded = false;
+    // The scheduled neighbour batch, whose identity keeps its idle callbacks live. It is cleared
+    // on a drawn frame where the visual cannot prepare neighbours (a resize fade, black, a switch
+    // or a rotation) and on a clock restart, so a stable frame queues a fresh batch.
+    let prepared: { visual: Visual } | null = null;
+    const prioritizeInput = () => {
+      holdUntil.current = performance.now() + 120;
+    };
+    // Scroll also fires for automatic lyric tracking. Only direct input should defer a draw.
+    const inputs = ["pointerdown", "pointermove", "pointerup", "keydown", "wheel", "touchmove"];
     // The recent animation-frame intervals, for the paint-lag bounds.
     const lags = lagHistory();
     // After a break in painting (the page hidden, the context restored) the next draw is timed as
     // a first one: no interval spans the break, and the limiter is credited none of it, with no
     // stamp cleared (Codex rounds 4 and 5 of CORE-2744).
     const restartClocks = () => {
+      prepared = null;
+      yielded = false;
+      holdUntil.current = 0;
       lastTick = null;
       lastDrawn = null;
       lastWall = null;
@@ -583,6 +623,21 @@ export function Visualizer({
           trackRef.current,
         );
         const target = listen(video, heard) ?? silent;
+        // Drain the live audio tap at its usual cadence even during a long drag.
+        // Only the picture is held. The next draw still uses the full wall interval.
+        if (
+          !video.paused &&
+          lastDrawn !== null &&
+          now < holdUntil.current &&
+          // Moving away from Next or Previous must not freeze the requested
+          // transition. Leave alternate refreshes free for controls at 60 Hz.
+          (!renderer.switching || frameMs < 2 * STEP_MS - STEP_SLACK_MS) &&
+          renderer.canHoldPicture(width, height, texel, slotWidth, slotHeight)
+        ) {
+          yielded = true;
+          fitCanvas(renderer);
+          return;
+        }
         let tau = 0;
         if (target === silent) arrived = Number.POSITIVE_INFINITY;
         else if (arrived > now) arrived = now;
@@ -595,7 +650,7 @@ export function Visualizer({
           dt,
           shown,
           !!reduced?.matches,
-          frameMs,
+          yielded ? null : frameMs,
           texel,
           shownMs,
           slotWidth,
@@ -603,10 +658,19 @@ export function Visualizer({
           lagMs,
           recentLagMs,
         );
+        yielded = false;
         lastDrawn = now;
         lastWall = wall;
         unpainted = true;
         fitCanvas(renderer);
+        const current = visualRef.current;
+        if (!current || rotateRef.current.rotating || !renderer.canPrepareNeighbour(current)) {
+          prepared = null;
+        } else if (current !== prepared?.visual) {
+          const batch = { visual: current };
+          prepared = batch;
+          queueNeighbours(renderer, current, !!reduced?.matches, () => prepared === batch);
+        }
         rotate(renderer, dt, shown.values.downbeat > 0.5, !!reduced?.matches);
       } catch (err) {
         cancelAnimationFrame(frame);
@@ -691,8 +755,12 @@ export function Visualizer({
     canvas.addEventListener("webglcontextlost", lost);
     canvas.addEventListener("webglcontextrestored", restored);
     document.addEventListener("visibilitychange", visibility);
+    for (const input of inputs) {
+      window.addEventListener(input, prioritizeInput, { capture: true, passive: true });
+    }
     void start();
     return () => {
+      for (const input of inputs) window.removeEventListener(input, prioritizeInput, true);
       alive = false;
       cancelAnimationFrame(frame);
       observer.disconnect();
@@ -712,6 +780,9 @@ export function Visualizer({
   useEffect(() => {
     const rotating = choice === "rotate";
     const prev = pickRef.current;
+    // A manual switch is itself the requested UI response. Release the input hold
+    // immediately and keep drawing the current visual while the next one compiles.
+    if (prev?.choice !== choice) holdUntil.current = 0;
     pickRef.current = { choice, reducedMotion };
     const every = prefsRef.current.rotate;
     // A timed rotation keeps its visual, and its count, across a track change.

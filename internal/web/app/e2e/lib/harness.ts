@@ -38,20 +38,44 @@ export interface EnrolledCookies {
   deviceSecret: string;
 }
 
+// About eight seconds of waiting in all, inside a test's 30 s timeout.
+const MINT_REOPEN_RETRIES = 6;
+
 // Mint a one-time pairing code for the given role using the seeded manager
 // header credential. Throws with the server's body on any non-201.
 async function mintPairingCode(baseURL: string, deviceRole: "viewer" | "manager"): Promise<string> {
-  const res = await fetch(`${baseURL}/api/pairing-codes`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      [CSRF_HEADER]: "1",
-      "X-Beamfall-Session": SEED_MANAGER.session,
-      "X-Beamfall-Device": SEED_MANAGER.device,
-      "X-Beamfall-Device-Secret": SEED_MANAGER.secret,
-    },
-    body: JSON.stringify({ deviceRole }),
-  });
+  const mint = () =>
+    fetch(`${baseURL}/api/pairing-codes`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        [CSRF_HEADER]: "1",
+        "X-Beamfall-Session": SEED_MANAGER.session,
+        "X-Beamfall-Device": SEED_MANAGER.device,
+        "X-Beamfall-Device-Secret": SEED_MANAGER.secret,
+      },
+      body: JSON.stringify({ deviceRole }),
+    });
+  // Minting needs the seed manager's Admin Session (pairing.CreateCode), which
+  // global-setup opens and which lapses after 15 minutes. Test workers enroll
+  // their own browsers throughout the run (lib/test.ts), so on a 403 reopen it
+  // and mint again. Every worker shares that one session, so several may reopen
+  // it at once: the server runs two password checks at a time and refuses one
+  // that waits over 2 s, and it counts each check against the Profile until one
+  // succeeds (auth.CheckAdminPassword). A reopen can therefore fail while
+  // another worker's succeeds, so a failed reopen only waits and mints again.
+  let res = await mint();
+  for (let attempt = 0; res.status === 403 && attempt < MINT_REOPEN_RETRIES; attempt++) {
+    await res.body?.cancel();
+    const reopened = await openSeedAdminSession(baseURL).then(
+      () => true,
+      () => false,
+    );
+    if (!reopened) {
+      await new Promise((settle) => setTimeout(settle, Math.min(250 * 2 ** attempt, 2_000)));
+    }
+    res = await mint();
+  }
   const body = await res.text();
   if (res.status !== 201) {
     throw new Error(`mint pairing code (${deviceRole}) failed: ${res.status} ${body}`);
@@ -63,16 +87,30 @@ async function mintPairingCode(baseURL: string, deviceRole: "viewer" | "manager"
 // credential cookies the server set. Reads Set-Cookie directly because the
 // HttpOnly cookies are not JS-readable in a real browser, but the enroll
 // response carries them on the wire here.
+// About twelve seconds of waiting in all, well inside a test's 30 s timeout.
+const ENROLL_THROTTLE_RETRIES = 8;
+
 async function enrollBrowser(
   baseURL: string,
   code: string,
   deviceName: string,
 ): Promise<EnrolledCookies> {
-  const res = await fetch(`${baseURL}/api/web/enroll`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", [CSRF_HEADER]: "1" },
-    body: JSON.stringify({ code, deviceName }),
-  });
+  // Each worker enrolls its own browsers (lib/test.ts), all from this one
+  // address. The server allows five enrollments per address in flight before it
+  // throttles the next with a 429 for BaseDelay (2 s) (internal/pairing
+  // enrollBackoff); a throttled request is not counted, and each successful
+  // redeem clears the run, so waiting and trying again succeeds.
+  let res: Response;
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(`${baseURL}/api/web/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", [CSRF_HEADER]: "1" },
+      body: JSON.stringify({ code, deviceName }),
+    });
+    if (res.status !== 429 || attempt >= ENROLL_THROTTLE_RETRIES) break;
+    await res.body?.cancel();
+    await new Promise((settle) => setTimeout(settle, Math.min(250 * 2 ** attempt, 2_000)));
+  }
   const body = await res.text();
   if (res.status !== 201) {
     throw new Error(`enroll (${deviceName}) failed: ${res.status} ${body}`);
@@ -131,6 +169,24 @@ export async function openAdminSession(
   return body?.data?.verifyAdminSession?.active === true;
 }
 
+// openAdminSession with a bounded retry, for browsers test workers enroll at
+// once. The server runs two admin-password checks at a time and refuses one that
+// waits over 2 s for a slot (auth.CheckAdminPassword), so a correct password can
+// still be refused while other workers' checks run. Each check counts against the
+// Profile until one succeeds, so keep the tries few.
+const ADMIN_SESSION_TRIES = 4;
+
+export async function openAdminSessionRetrying(
+  baseURL: string,
+  cookies: EnrolledCookies,
+): Promise<boolean> {
+  for (let attempt = 0; ; attempt++) {
+    if (await openAdminSession(baseURL, cookies)) return true;
+    if (attempt + 1 >= ADMIN_SESSION_TRIES) return false;
+    await new Promise((settle) => setTimeout(settle, 500 * 2 ** attempt));
+  }
+}
+
 export async function graphqlWithSeedManager(
   baseURL: string,
   query: string,
@@ -154,7 +210,7 @@ export async function graphqlWithSeedManager(
   return body.data;
 }
 
-export async function designateSeedOwner(baseURL: string): Promise<void> {
+async function openSeedAdminSession(baseURL: string): Promise<void> {
   const admin = (await graphqlWithSeedManager(
     baseURL,
     "mutation V($password: String!) { verifyAdminSession(password: $password) { active } }",
@@ -163,6 +219,10 @@ export async function designateSeedOwner(baseURL: string): Promise<void> {
   if (admin.verifyAdminSession?.active !== true) {
     throw new Error("seed manager could not open the bootstrap Admin Session");
   }
+}
+
+export async function designateSeedOwner(baseURL: string): Promise<void> {
+  await openSeedAdminSession(baseURL);
 
   const owner = (await graphqlWithSeedManager(
     baseURL,
