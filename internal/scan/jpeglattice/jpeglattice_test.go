@@ -109,13 +109,16 @@ func damaged(t *testing.T) []input {
 	for _, name := range parallelFixtures {
 		data := readFixture(t, name)
 		sos := bytes.Index(data, []byte{0xff, 0xda})
+		if sos < 0 {
+			t.Fatalf("%s: want a start-of-scan marker", name)
+		}
 		var rst []int
 		for i := sos; i+1 < len(data); i++ {
 			if data[i] == 0xff && data[i+1] >= 0xd0 && data[i+1] <= 0xd7 {
 				rst = append(rst, i)
 			}
 		}
-		if sos < 0 || len(rst) < 3 {
+		if len(rst) < 3 {
 			t.Fatalf("%s: want a scan with restart markers", name)
 		}
 		add := func(kind string, b []byte) {
