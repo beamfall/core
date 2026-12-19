@@ -48,52 +48,75 @@ func serveClip(t *testing.T, path string) string {
 var loopbackEngine = scrape.New(scrape.WithInsecureLoopback())
 
 // Two programmes played back to back through the range proxy, as the schedule
-// airs them, join into one MPEG-TS whose video timestamps keep rising across the boundary.
+// airs them, join into one MPEG-TS whose video and audio timestamps keep
+// rising across the boundary, whether the viewer tuned in at a programme's
+// start or part way through.
 func TestPrivatePlayoutEncodeBoundary(t *testing.T) {
 	url := serveClip(t, clip(t, "2"))
-	var stream bytes.Buffer
-	for i, offset := range []time.Duration{0, 2 * time.Second} {
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		before := stream.Len()
-		err := playProgramme(ctx, loopbackEngine, &stream, programme{title: "fixture", url: url, seconds: 2}, 0, offset)
-		cancel()
-		if err != nil {
-			t.Fatalf("programme %d: %v", i, err)
-		}
-		chunk := stream.Bytes()[before:]
-		if len(chunk) < 188 || chunk[0] != 0x47 {
-			t.Fatalf("programme %d produced no MPEG-TS (%d bytes)", i, len(chunk))
-		}
+	for _, seek := range []time.Duration{0, 500 * time.Millisecond} {
+		t.Run(seek.String(), func(t *testing.T) {
+			var stream bytes.Buffer
+			plays := []struct{ seek, offset time.Duration }{{seek, 0}, {0, 2*time.Second - seek}}
+			for i, play := range plays {
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+				before := stream.Len()
+				err := playProgramme(ctx, loopbackEngine, &stream, programme{title: "fixture", url: url, seconds: 2}, play.seek, play.offset)
+				cancel()
+				if err != nil {
+					t.Fatalf("programme %d: %v", i, err)
+				}
+				chunk := stream.Bytes()[before:]
+				if len(chunk) < 188 || chunk[0] != 0x47 {
+					t.Fatalf("programme %d produced no MPEG-TS (%d bytes)", i, len(chunk))
+				}
+			}
+			if _, err := exec.LookPath("ffprobe"); err != nil {
+				return
+			}
+			joined := filepath.Join(t.TempDir(), "joined.ts")
+			if err := os.WriteFile(joined, stream.Bytes(), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			probe, err := exec.Command("ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", joined).Output() // #nosec G204 -- fixed test argv.
+			if err != nil || !strings.Contains(string(probe), "h264") || !strings.Contains(string(probe), "aac") {
+				t.Fatalf("joined stream is not h264/aac: %q %v", probe, err)
+			}
+			if last := risingDTS(t, joined, "v:0"); last < 3.5-seek.Seconds() {
+				t.Fatalf("second programme did not follow the first: last video dts %.3f", last)
+			}
+			risingDTS(t, joined, "a:0")
+		})
 	}
-	if _, err := exec.LookPath("ffprobe"); err != nil {
-		return
-	}
-	joined := filepath.Join(t.TempDir(), "joined.ts")
-	if err := os.WriteFile(joined, stream.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	probe, err := exec.Command("ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", joined).Output() // #nosec G204 -- fixed test argv.
-	if err != nil || !strings.Contains(string(probe), "h264") || !strings.Contains(string(probe), "aac") {
-		t.Fatalf("joined stream is not h264/aac: %q %v", probe, err)
-	}
-	packets, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=dts_time", "-of", "csv=p=0", joined).Output() // #nosec G204 -- fixed test argv.
+}
+
+// risingDTS fails unless each packet of the stream starts at or after the
+// previous packet's end, and returns the last dts.
+func risingDTS(t *testing.T, path, stream string) float64 {
+	t.Helper()
+	packets, err := exec.Command("ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "packet=dts_time,duration_time", "-of", "csv=p=0", path).Output() // #nosec G204 -- fixed test argv.
 	if err != nil {
 		t.Fatal(err)
 	}
-	last, count := -1.0, 0
+	last, end, count := -1.0, -1.0, 0
 	for _, line := range strings.Fields(string(packets)) {
-		dts, err := strconv.ParseFloat(strings.TrimSuffix(line, ","), 64)
+		fields := strings.Split(strings.TrimSuffix(line, ","), ",")
+		dts, err := strconv.ParseFloat(fields[0], 64)
 		if err != nil {
 			continue
 		}
-		if dts <= last {
-			t.Fatalf("video dts went back at packet %d: %.3f after %.3f", count, dts, last)
+		duration := 0.0
+		if len(fields) > 1 {
+			duration, _ = strconv.ParseFloat(fields[1], 64)
 		}
-		last, count = dts, count+1
+		if dts <= last || (stream[0] == 'a' && dts < end-0.0005) {
+			t.Fatalf("%s dts went back at packet %d: %.4f after %.4f (previous ended %.4f)", stream, count, dts, last, end)
+		}
+		last, end, count = dts, dts+duration, count+1
 	}
-	if last < 3.5 {
-		t.Fatalf("second programme did not follow the first: last dts %.3f over %d packets", last, count)
+	if count == 0 {
+		t.Fatalf("%s has no packets", stream)
 	}
+	return last
 }
 
 // A programme that overruns its slot is stopped at the slot's deadline.
@@ -123,7 +146,7 @@ func TestPrivatePlayoutEncoderDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	err := encode(t.Context(), "http://127.0.0.1:1/x.mp4", &bytes.Buffer{}, 0, 0)
+	err := encode(t.Context(), "http://127.0.0.1:1/x.mp4", &bytes.Buffer{}, 0, 0, time.Second)
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || !strings.Contains(err.Error(), "Unknown encoder libx264") {
 		t.Fatalf("encoder failure lost its cause: %v", err)

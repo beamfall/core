@@ -190,23 +190,31 @@ func playProgramme(ctx context.Context, engine *scrape.Engine, out io.Writer, it
 	input := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = input.Serve(listener) }()
 	defer input.Close()
-	return encode(ctx, "http://"+listener.Addr().String()+path, out, seek, offset)
+	remaining := time.Duration(item.seconds)*time.Second - seek
+	return encode(ctx, "http://"+listener.Addr().String()+path, out, seek, offset, remaining)
 }
 
 // listenLoopback binds the per-programme input server.
 var listenLoopback = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
 
 // encode writes one programme as MPEG-TS from a loopback input URL.
-func encode(ctx context.Context, inputURL string, out io.Writer, seek, offset time.Duration) error {
+// tailMargin is three 1024-sample AAC frames at 48 kHz. Each programme's
+// encoder adds a priming frame before its start and pads its last frame, and
+// the muxer shifts both tracks to cover the priming, so both tracks end this
+// much early to keep timestamps rising into the next programme.
+const tailMargin = 3 * 1024 * time.Second / 48000
+
+func encode(ctx context.Context, inputURL string, out io.Writer, seek, offset, remaining time.Duration) error {
 	seconds := func(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), 'f', 3, 64) }
+	end := seconds(max(remaining-tailMargin, time.Millisecond))
 	// Match codecs, geometry and time base across programme changes. Seek
 	// before decoding and pace output so the guide and playout share a clock.
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-loglevel", "error", // #nosec G204 -- fixed argv, generated loopback URL and clock offsets only.
 		"-protocol_whitelist", "http,tcp", "-rw_timeout", "12000000", "-f", "mov",
 		"-ss", seconds(seek), "-re", "-readrate_initial_burst", "6", "-i", inputURL,
-		"-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=854:480:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25",
+		"-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=854:480:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,trim=end="+end,
 		"-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", "50", "-sc_threshold", "0",
-		"-c:a", "aac", "-ar", "48000", "-ac", "2", "-output_ts_offset", seconds(offset), "-muxdelay", "0", "-f", "mpegts", "pipe:1")
+		"-af", "atrim=end="+end, "-c:a", "aac", "-ar", "48000", "-ac", "2", "-output_ts_offset", seconds(offset), "-muxdelay", "0", "-f", "mpegts", "pipe:1")
 	// The encoder has no need for the server process environment.
 	cmd.Env = []string{"LC_ALL=C"}
 	cmd.Stdout = out

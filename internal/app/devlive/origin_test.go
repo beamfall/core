@@ -152,7 +152,8 @@ func TestPrivatePlayoutReadLimit(t *testing.T) {
 	readLimit = 200 * time.Millisecond
 	t.Cleanup(func() { readLimit = previous })
 	previousStall := writeStall
-	writeStall = 200 * time.Millisecond
+	// Wide enough that a busy race-enabled run cannot stall one write this long.
+	writeStall = time.Second
 	t.Cleanup(func() { writeStall = previousStall })
 	server := productionServer(t)
 	resp, err := http.Get(server.URL + "/feed/deep")
@@ -160,11 +161,11 @@ func TestPrivatePlayoutReadLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	// Keep reading well past the limit: buffered bytes alone cannot last.
+	// Keep reading well past both limits: buffered bytes alone cannot last.
 	buf := make([]byte, 64<<10)
-	for until := time.Now().Add(5 * readLimit); time.Now().Before(until); {
+	for until := time.Now().Add(3 * writeStall); time.Now().Before(until); {
 		if _, err := io.ReadFull(resp.Body, buf); err != nil {
-			t.Fatalf("stream ended at the read limit: %v", err)
+			t.Fatalf("stream ended at a server limit: %v", err)
 		}
 	}
 }
