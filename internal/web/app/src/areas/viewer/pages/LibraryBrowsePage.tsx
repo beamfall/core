@@ -35,6 +35,7 @@ import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryD
 import { LibraryLetterRail } from "../components/LibraryLetterRail";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
+import { PhotoCullSession } from "../components/PhotoCullSession";
 import { PosterSizeControl } from "../components/PosterSizeControl";
 import { LETTER_RAIL_MIN_ITEMS, useLetterJump } from "../components/useLetterJump";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
@@ -60,6 +61,7 @@ import {
 } from "../lib/libraryBrowse";
 import { LIBRARY_VIEW_PARAM } from "../lib/libraryViews";
 import { mediaPath } from "../lib/mediaAddress";
+import { offersCulling } from "../lib/photoCull";
 import { startPlayQueue } from "../lib/playQueue";
 import { useTimelineField } from "../lib/timeline";
 import { navTitleState, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
@@ -145,6 +147,7 @@ function LibraryBrowse({
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
   const identity = useViewerIdentity();
+  const { session } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   // A Library with a date to lay out (photos) opens on its Timeline, newest
   // first (CORE-2985); that default stays out of the URL like any other.
@@ -262,6 +265,9 @@ function LibraryBrowse({
   const recoveryEpoch = useServerRecoveryEpoch();
   const seenRecoveryEpochRef = useRef(recoveryEpoch);
   const [refreshTick, setRefreshTick] = useState(0);
+  // The last refresh came from an engagement change alone, so the culling session can keep its
+  // photos when that change was only the echo of its own rating write.
+  const [refreshEngagementOnly, setRefreshEngagementOnly] = useState(false);
   // Turning Hide watched on or off changes what a read with no watch filter
   // returns, so that read starts over too.
   const hideWatched = useHideWatched();
@@ -272,12 +278,9 @@ function LibraryBrowse({
   const followsEngagement = browseFollowsEngagement(state, hideWatched.on === true);
   useEffect(() => {
     const toggled = seenHideRef.current !== hideWatched.version;
-    const hid = hiddenKeyMoved(
-      seenHiddenKeyRef,
-      hiddenKey,
-      seenEpochRef.current !== engagementEpoch,
-    );
-    if (seenEpochRef.current === engagementEpoch && !toggled && !hid) return;
+    const epochMoved = seenEpochRef.current !== engagementEpoch;
+    const hid = hiddenKeyMoved(seenHiddenKeyRef, hiddenKey, epochMoved);
+    if (!epochMoved && !toggled && !hid) return;
     seenEpochRef.current = engagementEpoch;
     seenHideRef.current = hideWatched.version;
     if (!followsEngagement && !hid && !(toggled && unfiltered)) {
@@ -313,6 +316,7 @@ function LibraryBrowse({
     pendingRef.current = new Set();
     // The first page carries the count, so an empty result can gain an item.
     loadPage(0);
+    setRefreshEngagementOnly(epochMoved && !toggled && !hid);
     setRefreshTick((tick) => tick + 1);
   }, [engagementEpoch, hideWatched.version, hiddenKey, followsEngagement, unfiltered, loadPage]);
 
@@ -325,6 +329,7 @@ function LibraryBrowse({
     pendingRef.current = new Set();
     setFailed(false);
     loadPage(0);
+    setRefreshEngagementOnly(false);
     setRefreshTick((tick) => tick + 1);
   }, [recoveryEpoch, failed, loadPage]);
 
@@ -452,6 +457,22 @@ function LibraryBrowse({
     [deferredLoadedTick],
   );
   const repeated = useMemo(() => repeatedTitles(loadedItems), [loadedItems]);
+
+  // Photo culling (CORE-4759) is a mode of a photo gallery's grid, off by default. It needs a
+  // Profile-bound session, since flags are kept per Profile.
+  // Whether the gallery lists photos sticks once seen, so a page reload under an engagement
+  // change (which empties the loaded pages) does not end a culling session.
+  const cullProfileID = session?.profileID ?? "";
+  const [listsPhotos, setListsPhotos] = useState(false);
+  const pageListsPhotos = offersCulling(loadedItems);
+  useEffect(() => {
+    if (pageListsPhotos) setListsPhotos(true);
+  }, [pageListsPhotos]);
+  const cullOffered =
+    !!cullProfileID && (viewMode === "thumbnail" || viewMode === "poster") && listsPhotos;
+  const [culling, setCulling] = useState(false);
+  const cullingOn = culling && cullOffered;
+
   const cells = [];
   for (let index = start; index < end; index += 1) {
     const pageIndex = Math.floor(index / LIBRARY_BROWSE_PAGE);
@@ -538,9 +559,33 @@ function LibraryBrowse({
                 onChange={(next) => startTransition(() => chooseViewMode(next))}
               />
               <HideWatchedToggle />
+              {cullOffered && (
+                <Button
+                  variant="outline"
+                  aria-pressed={cullingOn}
+                  onClick={() => setCulling((on) => !on)}
+                >
+                  {t("photoCullModeToggle")}
+                </Button>
+              )}
             </>
           }
         />
+
+        {cullingOn && (
+          <PhotoCullSession
+            key={`${identity}|${libraryID}`}
+            libraryID={libraryID}
+            request={{ state, timelineField }}
+            queryKey={stateKey}
+            profileID={cullProfileID}
+            revealed={session?.revealed === true}
+            engagementEpoch={engagementEpoch}
+            membershipEpoch={refreshTick}
+            membershipEngagementOnly={refreshEngagementOnly}
+            onExit={() => setCulling(false)}
+          />
+        )}
 
         {failed && (
           <div role="alert" className="bf-empty flex flex-col gap-3">
@@ -560,7 +605,7 @@ function LibraryBrowse({
           </div>
         )}
 
-        <div className="flex items-start gap-2">
+        <div className="flex items-start gap-2" hidden={cullingOn}>
           <ul
             ref={listRef}
             data-gallery={gallery || undefined}

@@ -133,7 +133,8 @@ dev-run:
 	BEAMFALL_ADDR="$$BEAMFALL_ADDR" \
 	BEAMFALL_DATA_DIR="$$BEAMFALL_DATA_DIR" \
 	BEAMFALL_ADMIN_PASSWORD="$$BEAMFALL_ADMIN_PASSWORD" \
-	go run ./cmd/beamfall serve
+	BEAMFALL_DEV_LIVE_LOCAL=1 BEAMFALL_DEV_LIVE_SEED=1 \
+	go run -tags beamfall_dev_live ./cmd/beamfall serve
 
 # Signed test plugin registry for the Console plugin store (dev builds ship no
 # registry trust roots). REGISTER=/tmp/beamfall-core-dev adds it to `make
@@ -326,6 +327,7 @@ build:
 
 test:
 	go test ./...
+	go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
 
 # ADR-0121: run all fuzz target seed corpora deterministically in the gate.
 fuzz:

@@ -1800,6 +1800,9 @@ run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testin
 # coverage still exercises the deterministic budget classification above.
 run_step "playback transcode latency budgets" env BEAMFALL_PERF=1 BEAMFALL_PERF_LOAD_WORKERS=1 GOMAXPROCS=2 go test ./internal/playback -run '^Test(TranscodeLatencyBudgetsOnReferenceClip|InjectedPlaybackLatencyRegressionReds)$' -v -count=1 -timeout 45s
 run_docker_step "pinned FFmpeg tone-map conformance" tonemap make ffmpeg-tonemap-conforming
+# CORE-4769: the Live TV Dev fixtures compile only under beamfall_dev_live, so
+# the coverage pass above never runs their tests.
+run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
 
 # The script-scoped orchestration suites are process-heavy. Keep them in the
 # serial tail: overlapping roadmap fixtures with race-short previously made
