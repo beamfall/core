@@ -44,7 +44,8 @@ Limits:
 
 - Core only. Other repositories gate on the Mac (`script/wsl-android-gate.sh` pre-validates
   Android on wsl-lanes).
-- No Docker inside the container. When a change reaches the tone-map or image buildability steps
-  they fail closed; gate that change on the Mac.
+- No Docker inside the container. The tone-map and image buildability steps skip when the diff
+  cannot reach them (the Mac, with a daemon, always runs them) and fail when it can; gate such a
+  change on the Mac.
 - Uncommitted changes are refused: the host gates commits.
 - Each run's log stays on the host under `<root>/runs/`.

@@ -7,4 +7,4 @@
 - [x] 1.4 `make gate` routing that keeps the single guarded gate entry
 - [ ] 1.5 A core gate on the Linux host recorded by `corvint-tasks gate run`
 - [ ] 1.6 A measured batch against serial Mac gating
-- [ ] 1.7 Document the host in `docs/architecture/TESTING.md`
+- [x] 1.7 Document the host in `docs/architecture/TESTING.md`

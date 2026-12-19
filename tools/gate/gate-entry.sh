@@ -9,6 +9,15 @@ if [ "${BEAMFALL_GATE_FIXTURE_GUARDED:-0}" != 1 ]; then
   exec python3 script/gate-fixture-guard.py -- "$0" "$@"
 fi
 
+# CORE-4852: only `make gate` sets GATE_HOST_ROUTE. A worktree routed to a Linux gate host gates
+# there and runs only the macOS-only steps here; its status is this gate's status for its tree.
+if [ "${GATE_HOST_ROUTE:-0}" = 1 ]; then
+  host="$(script/gate-host.sh route --resolve)"
+  if [ "$host" != local ]; then
+    exec script/gate-host.sh gate "$host"
+  fi
+fi
+
 if [ "${GATE_PREFLIGHT:-0}" != 1 ]; then
   make seeded-red-canary-controls
   make relay-vector-freshness-prove relay-vector-freshness

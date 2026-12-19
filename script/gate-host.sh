@@ -55,7 +55,9 @@ route_file=$(cd "$toplevel" && git rev-parse --path-format=absolute --git-path b
 recipe() {
   case $1 in
     beamfall)
-      siblings=". beamfall-web beamfall-apple beamfall-android beamfall-relay"
+      # Every sibling the Mac's gate reads, so a sibling's absence never turns a step into a skip.
+      siblings=". beamfall-web beamfall-design-system beamfall-apple beamfall-apple-ui"
+      siblings="$siblings beamfall-android beamfall-android-ui beamfall-windows beamfall-relay"
       prepare="npm --prefix internal/web/app ci --no-audit --no-fund"
       target=gate-linux ;;
     *) return 1 ;;
@@ -160,13 +162,17 @@ remote() {
   cpus=$(host_field "$host" cpus); memory=$(host_field "$host" memory)
   [ -n "$ssh_target" ] && [ -n "$root" ] || die "host $host needs ssh and root in $registry" 2
   sha=$(git -C "$toplevel" rev-parse HEAD) && tree=$(git -C "$toplevel" rev-parse 'HEAD^{tree}') || exit 3
+  [ -z "${GATE_HOST_TREE:-}" ] || [ "$tree" = "$GATE_HOST_TREE" ] ||
+    die "HEAD moved before the host run started; gate the new head" 2
+  local ssh_opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=4)
 
   push() { # push <checkout> <repo name> <refspec>...
     local dir=$1 name=$2; shift 2
-    git -C "$dir" push -q -f "ssh://$ssh_target$root/repos/$name.git" "$@" ||
+    GIT_SSH_COMMAND="ssh ${ssh_opts[*]}" git -C "$dir" push -q -f "ssh://$ssh_target$root/repos/$name.git" "$@" ||
       die "push of $name to $host failed"
   }
-  ssh -o BatchMode=yes "$ssh_target" "set -e; for r in beamfall-workspace $repo ${siblings//./}; do
+  # shellcheck disable=SC2029 # the names expand here on purpose
+  ssh "${ssh_opts[@]}" "$ssh_target" "set -e; for r in beamfall-workspace $repo ${siblings//./}; do
       [ -d $root/repos/\$r.git ] || git init -q --bare $root/repos/\$r.git; done" ||
     die "cannot prepare the repositories on $host"
 
@@ -196,7 +202,7 @@ remote() {
   local args
   args=$(printf '%q ' "$host" "$root" "$repo" "$sha" "$tree" "${main:-}" "$pins" "$gate_target" \
     "$prepare" "${cpus:-}" "${memory:-}")
-  run_remote -o BatchMode=yes -o ServerAliveInterval=30 "$ssh_target" "bash -s -- $args" \
+  run_remote "${ssh_opts[@]}" "$ssh_target" "bash -s -- $args" \
       > >(tee "$out"; : >"$out.done") <<'REMOTE'
 # Braces: bash reads the whole script before running any of it, so no step can read the rest of
 # this script as its stdin (CORE-4291).
@@ -231,16 +237,19 @@ if ! flock -n 9; then
   echo "gate-host: $host is gating for another machine ($(cat "$root/locks/gate.holder" 2>/dev/null)); waiting"
   flock 9
 fi
+# The watchdog may have fired while this waited for the lock: start nothing for a caller that left.
+if [ "$sshd" -gt 1 ] && ! kill -0 "$sshd" 2>/dev/null; then exit 3; fi
 echo "$repo ${sha:0:12} $target pid=$$ since=$(date -u +%FT%TZ)" >"$root/locks/gate.holder"
 chown 1000:1000 "$root/ws"
 mkdir -p "$tmp" && chmod 1777 "$tmp" || exit 3
 start=$(date +%s)
+: >"$log"
 # The container runs as the image's unprivileged gate user with no docker socket: steps that need
 # docker skip when the change cannot reach them and otherwise fail closed (route those to the Mac).
 docker run --rm --name "$name" --init ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
     -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" -v "$tmp:/tmp" \
     -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" \
-    -e TARGET="$target" -e PREPARE="$prepare" \
+    -e TARGET="$target" -e PREPARE="$prepare" -e BEAMFALL_REQUIRE_CONSUMERS=1 \
     "$image" bash -c '
 set -uo pipefail
 for pin in ${PINS//,/ }; do
@@ -270,7 +279,6 @@ tail -n +1 -f --pid="$docker_pid" "$log" &
 tail_pid=$!
 wait "$docker_pid"; rc=$?
 wait "$tail_pid"
-grep -E '^SKIP ' "$log" | cut -c1-200
 echo "gate-host $host $repo $sha rc=$rc seconds=$(( $(date +%s) - start )) log=$host:$log"
 exit $rc
 }
@@ -343,6 +351,7 @@ PY
     recipe "$repo" || die "no Linux gate recipe for $repo; gate it on the Mac" 2
     require_clean
     tree=$(git -C "$toplevel" rev-parse 'HEAD^{tree}')
+    export GATE_HOST_TREE=$tree
     echo "gate-host: gating $(git -C "$toplevel" rev-parse --short HEAD) (tree $tree) on $host, then the macOS-only steps here"
     GATE_HOST_MACOS_SKIPS=$(mktemp "${TMPDIR:-/tmp}/gate-host-skips.XXXXXX") || exit 3
     export GATE_HOST_MACOS_SKIPS
@@ -350,17 +359,17 @@ PY
     run_on "$host" "$target" || exit $?
     # The steps gate.sh skipped there as macOS-only (run_macos_step), run here in this machine's
     # slot. A skipped step this script does not know fails the gate rather than going unrun.
-    tail_targets=()
+    e2e=
     while IFS= read -r skip; do
       case $skip in
-        "SKIP web UI E2E smoke "*) tail_targets+=(web-ui-e2e-smoke) ;;
+        "SKIP web UI E2E smoke "*) e2e=1 ;;
         *) die "$host skipped a macOS-only step gate-host.sh cannot run here: ${skip:0:120}; gate on the Mac" 1 ;;
       esac
     done <"$GATE_HOST_MACOS_SKIPS"
-    for t in "${tail_targets[@]}"; do
+    if [ -n "$e2e" ]; then
       python3 "$here/gate-slot.py" enqueue --label "$repo macOS tail" -- \
-        make -C "$toplevel" --no-print-directory "$t" || exit $?
-    done
+        make -C "$toplevel" --no-print-directory web-ui-e2e-smoke || exit $?
+    fi
     require_clean
     [ "$(git -C "$toplevel" rev-parse 'HEAD^{tree}')" = "$tree" ] ||
       die "HEAD moved while the gate ran; gate the new head" 2

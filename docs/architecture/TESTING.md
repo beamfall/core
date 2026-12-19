@@ -341,8 +341,9 @@ host has its own slot on the Mac (`gate-slot.py status --host tower`). `script/g
 `auto`) routes the worktree's `make gate`, and so `corvint-tasks gate run --gate gate`: the host
 runs `make gate-linux`, the Mac then runs the macOS-only web UI E2E smoke in its own slot, and the
 gate passes only if both pass for HEAD's tree. The host gates commits only, so a routed gate
-refuses uncommitted changes. Steps that need Docker fail closed there; gate those changes on the
-Mac. Setup and limits are in [`tools/gate/linux-host/README.md`](../../tools/gate/linux-host/README.md).
+refuses uncommitted changes. The host has no Docker: the tone-map and image buildability steps skip
+there when the diff cannot reach them (the Mac always runs them) and fail when it can; gate such a
+change on the Mac. Setup and limits are in [`tools/gate/linux-host/README.md`](../../tools/gate/linux-host/README.md).
 
 ## 10. Web UI E2E goldens
 

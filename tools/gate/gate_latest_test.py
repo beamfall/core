@@ -1264,6 +1264,7 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
             "tools/gate/gate_latest.py",
             "script/gate-capacity.py",
             "script/gate-fixture-guard.py",
+            "script/gate-host.sh",
             "script/run-with-evidence.sh",
             "script/test-process-supervisor.py",
         ):

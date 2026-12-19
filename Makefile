@@ -7,13 +7,10 @@
 # gate-entry runs the seeded-red controls and relay freshness inside the fixture guard before
 # anything shells out to `go`; keeping them outside would let prerequisites
 # mutate fixtures before the top-level guard had taken its snapshot.
-# CORE-4852: a worktree routed to a Linux gate host (`script/gate-host.sh route HOST`,
-# a file in its git directory) runs the gate there and only the macOS-only steps
-# here; its status is this gate's status for the same tree. Unrouted, it runs here.
+# CORE-4852: GATE_HOST_ROUTE lets gate-entry.sh send a worktree routed to a Linux gate
+# host (`script/gate-host.sh route HOST`) there, running only the macOS-only steps here.
 gate: web-ui-e2e-runner-test
-	@host=$$(script/gate-host.sh route --resolve) || exit $$?; \
-	if [ "$$host" != local ]; then exec script/gate-host.sh gate "$$host"; fi; \
-	GATE_WORKER_REAPS_DESCENDANTS=1 tools/gate/gate-entry.sh
+	@GATE_HOST_ROUTE=1 GATE_WORKER_REAPS_DESCENDANTS=1 tools/gate/gate-entry.sh
 
 # CORE-1577: the whole `make gate` on a Linux host, for pre-validation off the
 # Mac (the workspace's script/wsl-gate.sh). It is the same gate-entry, so it

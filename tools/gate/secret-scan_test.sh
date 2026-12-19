@@ -59,7 +59,15 @@ prerequisites = [
     'BEAMFALL_SIBLINGS_VERIFIED="$(make -s --no-print-directory sibling-freshness)"',
     "export BEAMFALL_SIBLINGS_VERIFIED",
 ]
-canonical_entry = [*preamble, guard_condition, guard, "fi", *prerequisites, coordinator]
+routing = [
+    'if [ "${GATE_HOST_ROUTE:-0}" = 1 ]; then',
+    'host="$(script/gate-host.sh route --resolve)"',
+    'if [ "$host" != local ]; then',
+    'exec script/gate-host.sh gate "$host"',
+    "fi",
+    "fi",
+]
+canonical_entry = [*preamble, guard_condition, guard, "fi", *routing, *prerequisites, coordinator]
 
 
 def executable_lines(source: str) -> list[str]:

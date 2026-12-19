@@ -6,7 +6,7 @@
 # directory's Dockerfile and pins.env to HOST, builds the image there with the
 # pins as build arguments, and creates the cache and workspace directories under
 # the host's root, owned by the image's gate user (uid 1000). It records the
-# image tag in <root>/image, which remote-gate.sh runs.
+# image tag in <root>/image, which script/gate-host.sh runs.
 #
 # The tag is the first 12 hex digits of sha256(Dockerfile + pins.env), so a pin
 # change builds a new image and an unchanged one reuses the existing image.
@@ -41,7 +41,7 @@ tar -C "$here" -cf - Dockerfile pins.env |
 ssh -o BatchMode=yes "$ssh_target" bash -s -- "$root" "$tag" <<'REMOTE'
 set -euo pipefail
 root=$1 tag=$2
-mkdir -p "$root"/cache/{go-build,go-mod,npm,gradle,golangci-lint} "$root"/repos "$root"/work "$root"/runs "$root"/locks
+mkdir -p "$root"/cache/{go-build,go-mod,npm,gradle,golangci-lint} "$root"/repos "$root"/ws "$root"/tmp "$root"/runs "$root"/locks
 chown -R 1000:1000 "$root"/cache "$root"/work
 printf '%s\n' "$tag" >"$root/image"
 docker image inspect --format '{{.Id}}' "$tag"
