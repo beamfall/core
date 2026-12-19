@@ -7,8 +7,8 @@ steps and the receipt.
 ## Files
 
 - `Dockerfile`, `pins.env`: the image. Every download is checked against the digest in
-  `pins.env`. `check-pins.sh` fails when `pins.env` drifts from `go.mod`, `.github/workflows/gate.yml`
-  or beamfall-web's `engines.node`.
+  `pins.env`. `check-pins.sh` fails when `pins.env` drifts from `go.mod` or the versions
+  `.github/workflows/gate.yml` names (golangci-lint, govulncheck, the Node major).
 - `provision.sh HOST`: builds the image on HOST over ssh (tagged by the hash of the two files above),
   creates `<root>/{cache,repos,ws,runs,locks}`, records the tag in `<root>/image` and prints each
   tool's version.

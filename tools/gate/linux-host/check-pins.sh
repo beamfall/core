@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # check-pins.sh — fail when pins.env drifts from the versions core itself declares (CORE-4852):
-# Go from go.mod, golangci-lint and govulncheck from .github/workflows/gate.yml, and Node from
-# beamfall-web's engines when that sibling checkout is present.
+# Go from go.mod, and golangci-lint, govulncheck and the Node major from .github/workflows/gate.yml.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 core=$(cd "$here/../../.." && pwd)
@@ -21,12 +20,8 @@ check golangci-lint "$GOLANGCI_LINT_VERSION" \
   "$(sed -n 's/^ *GOLANGCI_LINT_VERSION: *//p' "$workflow")" "$workflow"
 check govulncheck "$GOVULNCHECK_VERSION" \
   "$(sed -n 's/^ *GOVULNCHECK_VERSION: *//p' "$workflow")" "$workflow"
-# The workspace is two levels above core's shared git directory, worktrees included.
-web=$(dirname "$(dirname "$(cd "$core" && cd "$(git rev-parse --git-common-dir)" && pwd)")")/beamfall-web/package.json
-checked="go.mod and gate.yml"
-if [ -f "$web" ]; then
-  checked="go.mod, gate.yml and beamfall-web"
-  check Node "$NODE_VERSION" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["engines"]["node"].lstrip("=v^~ "))' "$web")" "$web"
-fi
-[ "$bad" -eq 0 ] && echo "check-pins: pins.env matches $checked"
+# Core does not pin a Node release; its gate workflow names the major version.
+check "Node major" "${NODE_VERSION%%.*}" \
+  "$(sed -n 's/^ *node-version: *//p' "$workflow" | head -n 1)" "$workflow"
+[ "$bad" -eq 0 ] && echo "check-pins: pins.env matches go.mod and $workflow"
 exit "$bad"
