@@ -313,8 +313,9 @@ func (h *Handler) buildOfflinePackNow(ctx context.Context, scope auth.Scope, bui
 		return OfflinePackInfo{}, err
 	}
 	// The ID alone is not the binding: never hand out a pack that is bound
-	// to another Device or sealed to another key than this request's.
-	deviceKID, err := offlinepack.DeviceKID(build.DevicePublicKey)
+	// to another Device or sealed to another key than this request's. A v2
+	// pack is bound to the hybrid key's KID, not the P-256 one (CORE-4781).
+	deviceKID, err := offlinepack.WrapRecipientKID(build)
 	if err != nil || pack.DeviceID != scope.DeviceID || pack.DeviceKeyThumbprint != deviceKID {
 		return OfflinePackInfo{}, errors.New("offline pack is not bound to the requesting device")
 	}

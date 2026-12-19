@@ -1,9 +1,12 @@
 package graph
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
+	"crypto/hpke"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"sync"
 	"testing"
@@ -317,5 +320,44 @@ func TestSynchronousOfflinePackWaitStopsWhenTheRequestIsCancelled(t *testing.T) 
 	close(release)
 	if err := <-worker; err != nil {
 		t.Fatalf("the building request failed after the other was cancelled: %v", err)
+	}
+}
+
+// TestSynchronousOfflinePackHandsBackAHybridPack builds a v2 (hybrid wrap)
+// pack on the synchronous path, the one a request without a quality takes.
+// The returned pack is bound to the hybrid key's thumbprint, so the binding
+// check must compare against that, not the P-256 KID (CORE-4781).
+func TestSynchronousOfflinePackHandsBackAHybridPack(t *testing.T) {
+	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
+	registry.Register(offlinepack.BuildJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		return jobs.Result{}, svc.RunBuildJob(ctx, st, job)
+	})
+	private, err := hpke.MLKEM768P256().NewPrivateKey(bytes.Repeat([]byte{0x4d}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid := private.PublicKey().Bytes()
+	classical := hybrid[len(hybrid)-65:]
+	req := offlinePackSyncRequest()
+	req.Variables["devicePublicKey"] = base64.RawURLEncoding.EncodeToString(classical)
+	req.Variables["deviceAttestation"] = base64.RawURLEncoding.EncodeToString([]byte("attested"))
+	req.Variables["wrapSuite"] = offlinepack.HybridWrapSuite
+	req.Variables["hybridDevicePublicKey"] = base64.RawURLEncoding.EncodeToString(hybrid)
+
+	info, err := handler.createOfflinePack(t.Context(), offlinePackSyncScope("device-tv"), req)
+	if err != nil {
+		t.Fatalf("createOfflinePack (hybrid, synchronous): %v", err)
+	}
+	pack, err := svc.Pack(t.Context(), store.OfflinePackID(info.ID), "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kid, err := offlinepack.HybridDeviceKID(hybrid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pack.DeviceKeyThumbprint != kid || len(pack.WrappedCEK) != offlinepack.HybridEnvelopeSize {
+		t.Fatalf("pack binding = %q / %d bytes, want hybrid KID %q / %d bytes",
+			pack.DeviceKeyThumbprint, len(pack.WrappedCEK), kid, offlinepack.HybridEnvelopeSize)
 	}
 }
