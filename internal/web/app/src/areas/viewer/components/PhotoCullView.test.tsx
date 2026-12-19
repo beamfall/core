@@ -114,6 +114,45 @@ function openCompareOf(count: number) {
   press("c");
 }
 
+/** An IntersectionObserver that reports a card in view only when a test scrolls to it. */
+class FakeIntersectionObserver {
+  static live = new Set<FakeIntersectionObserver>();
+  readonly targets = new Set<Element>();
+  constructor(private readonly callback: IntersectionObserverCallback) {
+    FakeIntersectionObserver.live.add(this);
+  }
+  observe(target: Element) {
+    this.targets.add(target);
+  }
+  unobserve(target: Element) {
+    this.targets.delete(target);
+  }
+  disconnect() {
+    this.targets.clear();
+    FakeIntersectionObserver.live.delete(this);
+  }
+  takeRecords() {
+    return [];
+  }
+}
+
+function scrollTo(element: Element) {
+  act(() => {
+    for (const observer of FakeIntersectionObserver.live) {
+      if (!observer.targets.has(element)) continue;
+      const entry = { isIntersecting: true, target: element } as IntersectionObserverEntry;
+      (observer as unknown as { callback: IntersectionObserverCallback }).callback(
+        [entry],
+        observer as unknown as IntersectionObserver,
+      );
+    }
+  });
+}
+
+function readsOf(id: string): number {
+  return api.read.mock.calls.filter(([read]) => read === id).length;
+}
+
 const RATINGS: Record<string, number> = { b: 8 };
 const readRatings = async (id: string) => RATINGS[id] ?? 0;
 
@@ -128,6 +167,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  FakeIntersectionObserver.live.clear();
   clearPhotoCullDevice(null);
   forgetPhotoCullFilter();
 });
@@ -203,6 +244,17 @@ describe("keyboard-culling", () => {
       ),
     );
     await waitFor(() => expect(api.read).toHaveBeenCalledTimes(ITEMS.length * 2));
+  });
+
+  it("reads the ratings of cards scrolled into view after compare closes", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    const { container } = renderView();
+    openCompareOf(2);
+    press("Escape");
+    await waitFor(() => expect(container.querySelector("figure[data-pane]")).toBeNull());
+    expect(readsOf("e")).toBe(0);
+    scrollTo(card(container, "e"));
+    expect(readsOf("e")).toBe(1);
   });
 
   // main.tsx mounts under StrictMode, which replays effect cleanups once on mount; the ratings
