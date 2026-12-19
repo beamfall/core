@@ -24,6 +24,7 @@ const (
 // frozen golden wrap and match the registry SHA-256.
 func TestOfflinePackHybridWrapVectorCorpusFreshness(t *testing.T) {
 	root := repoRoot(t)
+	//nolint:gosec // fixed repository path
 	golden, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(offlinePackHybridWrapGolden)))
 	if err != nil {
 		t.Fatal(err)
@@ -37,12 +38,13 @@ func TestOfflinePackHybridWrapVectorCorpusFreshness(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			t.Fatal(err)
 		}
+		//nolint:gosec // fixed repository path, written only on explicit regeneration
 		if err := os.WriteFile(path, generated, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	committed, err := os.ReadFile(path)
+	committed, err := os.ReadFile(path) //nolint:gosec // fixed repository path
 	if err != nil {
 		t.Fatalf("read %s: %v", offlinePackHybridWrapVectorArtifact, err)
 	}
