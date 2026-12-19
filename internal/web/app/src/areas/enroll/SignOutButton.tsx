@@ -2,6 +2,7 @@ import { type ComponentProps, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { logout } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import { clearPhotoCullDevice } from "@/lib/photoCullStore";
 
 // Sign-out (ADR-0007): drop the session cookie, then reload to BASE_URL so the
 // session spine re-bootstraps from a clean slate. Faithful to the vanilla
@@ -26,6 +27,8 @@ export function SignOutButton({
     } catch {
       // Cookies may already be gone; reload regardless to reach the enroll gate.
     }
+    // Removing this device leaves no Profile's photo culling flags behind (CORE-4759).
+    clearPhotoCullDevice();
     window.location.assign(import.meta.env.BASE_URL);
   }
 

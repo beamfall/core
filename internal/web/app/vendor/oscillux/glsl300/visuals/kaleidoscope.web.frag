@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -750,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -1033,7 +1050,6 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // the warm counterweight drifts between the complements of two stops
     vec3 warm = kaWarm(P);
 
-
     // slow eased turn of the whole tube, with a subtle pulse on the beat
     float cBeat = osCalmBeat(u);
     p = rot2(0.006 * spin * T + 0.004 * cBeat) * p;
@@ -1057,17 +1073,17 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // the stream of pieces: each slot flies from the far end to the lens,
     // then returns far away in a new place
     float flow = 0.03 * u.time;
-    vec4 pc[KA_N];     // centre, size
-    vec4 pr[KA_N];     // two rotations as cos/sin pairs
-    vec4 pk[KA_N];     // kind, hue, spectrum position, grow
-    int hl[4];          // the pieces in this ray's way, at most four
+    vec4 pc[4];     // centre, size
+    vec4 pr[4];     // two rotations as cos/sin pairs
+    vec4 pk[4];     // kind, hue, spectrum position, grow
+    // Keep the original slot for the amber glass pattern after packing the candidates.
+    int slot[4];
     vec2 hs[4];         // and where along the ray each one's bounds lie
-    hl[0] = 0; hl[1] = 0; hl[2] = 0; hl[3] = 0;
     hs[0] = vec2(0.0); hs[1] = vec2(0.0); hs[2] = vec2(0.0); hs[3] = vec2(0.0);
     int nh = 0;
     float t0 = 9.0, t1 = 0.0;
     vec3 glow = vec3(0.0);
-    float rodLvl = 0.6 + 0.3 * u.level + 0.15 * cBeat;
+    float rodLvl = 0.41 + 0.39 * u.level + 0.18 * u.mid + 0.13 * cBeat;
     float cr = spin * 0.03 * T;
     for (int i = 0; i < KA_N; i++) {
         float fi = float(i);
@@ -1083,32 +1099,39 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float ang = h.x * 6.2831853 + cr + vortex * 0.3 * z;
         ang = abs(mod(ang + 0.5235988, 1.0471976) - 0.5235988);
         float rad = z * 0.6 * sqrt(0.02 + 0.98 * h.y);
-        float s = (0.12 + 0.12 * hash11(fi * 1.7 + pass)) * (0.55 + 0.12 * z);
-        pc[i] = vec4(rad * cos(ang), rad * sin(ang), z, s);
+        float s = (0.12 + 0.12 * hash11(fi * 1.7 + pass)) * (0.49 + 0.11 * z + 0.09 * u.level);
+        vec4 piece = vec4(rad * cos(ang), rad * sin(ang), z, s);
         float kind = mod(fi + pass, 4.0);
         float hue = fract(h.x * 0.5 + fi * 0.137 + 0.01 * T);
         // grow in out of the dark, and slip away before reaching the lens
-        pk[i] = vec4(kind, hue, fract(0.06 + fi * 0.103 + 0.3 * h.y), smoothstep(0.0, 0.12, ph) * (1.0 - smoothstep(0.8, 1.0, ph)));
-        pr[i] = vec4(1.0, 0.0, 1.0, 0.0);
+        vec4 material = vec4(kind, hue, fract(0.06 + fi * 0.103 + 0.3 * h.y), smoothstep(0.0, 0.12, ph) * (1.0 - smoothstep(0.8, 1.0, ph)));
 
         // can this ray meet the piece at all? Bounding spheres keep the
         // march to the one or two pieces in its way; the neon rods' halos
         // are taken from the ray's closest approach
-        float b = dot(pc[i].xyz, rd);
-        float d2 = max(dot(pc[i].xyz, pc[i].xyz) - b * b, 0.0);
-        float R = pc[i].w * 1.45;
+        float b = dot(piece.xyz, rd);
+        float d2 = max(dot(piece.xyz, piece.xyz) - b * b, 0.0);
+        // Conservative radius of each shape in units of size (including rod caps).
+        float bound = kind > 2.5 ? 1.43 : (kind > 0.5 && kind < 1.5 ? 1.14 : 1.01);
+        float R = piece.w * material.w * bound + 0.014;
         if (d2 < R * R && b > 0.0) {
             float hc = sqrt(R * R - d2);
             t0 = min(t0, b - hc);
             t1 = max(t1, b + hc);
             float a1 = T * (0.05 + 0.03 * h.y) + h.x * 6.0;
             float a2 = T * (0.035 + 0.025 * h.x) + h.y * 6.0;
-            pr[i] = vec4(cos(a1), sin(a1), cos(a2), sin(a2));
-            if (nh < 4) { hl[nh] = i; hs[nh] = vec2(b - hc, b + hc); nh++; }
+            if (nh < 4) {
+                slot[nh] = i;
+                pc[nh] = piece;
+                pk[nh] = material;
+                pr[nh] = vec4(cos(a1), sin(a1), cos(a2), sin(a2));
+                hs[nh] = vec2(b - hc, b + hc);
+                nh++;
+            }
         }
-        float gk = exp(-d2 / (pc[i].w * pc[i].w) * 6.0) * pk[i].w * step(0.0, b);
-        if (pk[i].x > 2.5 && gk > 0.002) {
-            glow += kaPal(P, pk[i].y) * (0.1 + 0.12 * rodLvl) * gk;
+        float gk = exp(-d2 / (piece.w * piece.w) * 6.0) * material.w * step(0.0, b);
+        if (material.x > 2.5 && gk > 0.002) {
+            glow += kaPal(P, material.y) * (0.1 + 0.12 * rodLvl) * gk;
         }
     }
 
@@ -1129,9 +1152,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
                 vec2 iv = hs[j];
                 if (t < iv.x) { nxt = min(nxt, iv.x); continue; }
                 if (t > iv.y) continue;
-                int i = hl[j];
-                float d = kaPiece(kaRot(pos - pc[i].xyz, pr[i]), pk[i].x, pc[i].w * pk[i].w);
-                if (d < dm) { dm = d; hid = i; }
+                float d = kaPiece(kaRot(pos - pc[j].xyz, pr[j]), pk[j].x, pc[j].w * pk[j].w);
+                if (d < dm) { dm = d; hid = j; }
             }
             if (dm > 1e2) {
                 if (nxt > 1e2) break;
@@ -1154,7 +1176,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     if (onPiece) {
         vec3 pos = rd * t;
         vec4 c0 = vec4(0.0, 0.0, 1.0, 0.3), r0 = vec4(1.0, 0.0, 1.0, 0.0), m0 = vec4(0.0);
-        for (int i = 0; i < KA_N; i++) {
+        for (int i = 0; i < 4; i++) {
             if (i == hid) { c0 = pc[i]; r0 = pr[i]; m0 = pk[i]; }
         }
         // normal of the hit piece from a four-tap tetrahedron in its local frame
@@ -1169,7 +1191,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 n = vec3(r0.x * nl.x + r0.y * nl.y, -r0.y * nl.x + r0.x * nl.y, nl.z);
 
         // every fourth slot turns warm: amber glass among the cool pieces
-        vec3 gc = mod(float(hid), 4.0) > 2.5 ? warm : kaPal(P, m0.y);
+        vec3 gc = mod(float(slot[hid]), 4.0) > 2.5 ? warm : kaPal(P, m0.y);
         float lvl = bandAt(u, m0.z);
         float light = 0.88 + 0.08 * u.level + 0.06 * lvl;
         float ndv = saturate(-dot(n, rd));
@@ -1206,7 +1228,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             }
             back += 0.11 * blc * blc + 0.006;
             sc = tint * (back * 3.2 + 0.03) * light * (1.0 - fres) * (0.25 + 0.75 * rim);
-            sc += env * fres * 1.2 + peakWhite(gc, 0.6) * spec * (1.0 + 0.1 * u.level);
+            sc += env * fres * (0.86 + 0.31 * u.mid) + peakWhite(gc, 0.6) * spec * (1.0 + 0.1 * u.level);
             // the backlight focused through the glass: a soft caustic heart
             sc += tint * pow(ndv, 6.0) * 0.1 * light;
             vec3 aq = abs(q) / max(sz * 0.62, 1e-3);
@@ -1252,7 +1274,6 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float wave = exp(-(r - front) * (r - front) * 40.0) * (1.0 - bp) * (1.0 - bp) * (0.3 + 0.05 * u.level) + 0.15 * u.beat;
     float line = exp(-seam / (pix * 1.2 + 1e-4)) + 0.15 * exp(-seam * 60.0);
     col += warm * line * (0.008 + 0.006 * u.level + 0.08 * wave);
-
 
     col *= 1.0 - 0.4 * smoothstep(0.7, 1.8, r);
     return kaOffRed(col); // LINEAR HDR — post chain tonemaps

@@ -53,6 +53,7 @@ import { THEME_DEFAULT_ACCENT, THEME_PRESETS } from "@/lib/theme/theme.generated
 import type { StringKey } from "@/strings";
 import { notifyEngagementChanged, useHiddenItems } from "../actions";
 import { HomeFocusEditor } from "../components/HomeFocusEditor";
+import { PhotoCullSettings } from "../components/PhotoCullSettings";
 import {
   DOWNSTREAM_AUDIO_DEFAULT,
   DOWNSTREAM_AUDIO_MODES,
@@ -714,6 +715,13 @@ export function ProfileSettingsPage() {
                 {t("settingsReduceMotionLead")}
               </span>
             </div>
+          </CollapsibleCard>
+        </section>
+
+        {/* Browser-local culling flags (CORE-4759); every Profile may clear its own. */}
+        <section aria-label={t("photoCullSettingsHeading")}>
+          <CollapsibleCard title={t("photoCullSettingsHeading")}>
+            <PhotoCullSettings />
           </CollapsibleCard>
         </section>
 

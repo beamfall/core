@@ -23,10 +23,15 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
     fetchClientPrefs: vi.fn(async () => []),
     fetchMutes: vi.fn(async () => []),
     setClientPref: vi.fn(async () => undefined),
+    // Photo culling reads each photo's rating.
+    fetchItemState: vi.fn(async () => ({ rating: 0 })),
   };
 });
+// The signed-in session; only the culling cases bind a Profile.
+const sessionState = vi.hoisted(() => ({ session: undefined as unknown }));
 vi.mock("@/lib/session", () => ({
   useSession: () => ({
+    session: sessionState.session,
     loading: false,
     manifest: {
       navigation: [
@@ -108,6 +113,7 @@ afterEach(() => {
   cleanup();
   vi.mocked(fetchLibraryItems).mockReset();
   window.localStorage.clear();
+  sessionState.session = undefined;
 });
 
 // Each case drives many user events; a loaded gate host can take well past the
@@ -945,6 +951,49 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(await screen.findByRole("menuitemradio", { name: "Timeline" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("navigation", { name: "Jump to letter" })).toBeNull();
+  });
+
+  it("keeps the culling grid on screen while a new search loads (CORE-4759)", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => {
+      const query = request.state.query ?? "";
+      if (query) await held;
+      const total = query ? 1 : 3;
+      const items = Array.from<unknown, SourceItem>({ length: total }, (_, i) => ({
+        id: `photo-${i}`,
+        kind: "media",
+        title: `Photo ${i}`,
+        mediaClass: "image",
+      })).slice(request.offset, request.offset + request.limit);
+      return { ...pageFor(request), total, items, letters: [], dates: [] };
+    });
+    sessionState.session = { profileID: "p", revealed: false };
+    const user = userEvent.setup();
+    renderBrowse("/n/photos/all");
+    await user.click(await screen.findByRole("button", { name: "Cull" }));
+    const shown = () =>
+      [...document.querySelectorAll("[data-cull-context] [data-media-id]")].map((card) =>
+        card.getAttribute("data-media-id"),
+      );
+    await waitFor(() => expect(shown()).toEqual(["photo-0", "photo-1", "photo-2"]));
+    const culling = document.querySelector("[data-cull-context]");
+
+    await user.type(screen.getByRole("searchbox", { name: "Search Photos" }), "dune");
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetchLibraryItems).mock.calls.some(([request]) => request.state.query === "dune"),
+      ).toBe(true),
+    );
+    // The previous photos stay, marked busy, in the same culling view while the read runs.
+    expect(document.querySelector("[data-cull-context]")).toBe(culling);
+    expect(shown()).toEqual(["photo-0", "photo-1", "photo-2"]);
+    expect(culling?.closest('[aria-busy="true"]')).not.toBeNull();
+
+    await act(async () => release());
+    await waitFor(() => expect(shown()).toEqual(["photo-0"]));
+    expect(document.querySelector("[data-cull-context]")).toBe(culling);
+    expect(culling?.closest('[aria-busy="true"]')).toBeNull();
   });
 
   it("offers no Timeline sort in a Library without a date to lay out", async () => {

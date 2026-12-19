@@ -1,5 +1,6 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LiveAnalysis } from "./analysis";
 import { Visualizer } from "./Visualizer";
 import { resetVisualPrefsForTest, setVisualPrefs } from "./visualPrefs";
 
@@ -9,8 +10,11 @@ const made = vi.hoisted(() => ({
     setImage: ReturnType<typeof vi.fn>;
     setSwitch: ReturnType<typeof vi.fn>;
     use: ReturnType<typeof vi.fn>;
+    canPrepareNeighbour: ReturnType<typeof vi.fn>;
     prepare: ReturnType<typeof vi.fn>;
     draw: ReturnType<typeof vi.fn>;
+    switching: boolean;
+    canHoldPicture: ReturnType<typeof vi.fn>;
     settled: ReturnType<typeof vi.fn>;
     withdraw: ReturnType<typeof vi.fn>;
     drop: ReturnType<typeof vi.fn>;
@@ -54,8 +58,11 @@ vi.mock("./renderer", async (importOriginal) => {
           setImage: vi.fn(),
           setSwitch: vi.fn(),
           use: vi.fn(() => Promise.resolve()),
+          canPrepareNeighbour: vi.fn(() => false),
           prepare: vi.fn(() => Promise.resolve()),
           draw: vi.fn(),
+          switching: false,
+          canHoldPicture: vi.fn(() => true),
           settled: vi.fn(() => false),
           withdraw: vi.fn(),
           drop: vi.fn(),
@@ -948,6 +955,145 @@ describe("Visualizer resize before paint", () => {
       expect(renderer.draw.mock.lastCall?.slice(8, 10)).toEqual([1, 120]);
     } finally {
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: ratio });
+    }
+  });
+
+  it("yields to controls and keeps elapsed limiter time separate from GPU cost", async () => {
+    const { videoRef } = mount();
+    Object.defineProperty(videoRef.current, "paused", { value: false });
+    await waitFor(() => expect(pending.size).toBe(1));
+    const renderer = made.renderers[0];
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    const sample = vi.spyOn(LiveAnalysis.prototype, "sample");
+    try {
+      step(100);
+      window.dispatchEvent(new Event("pointermove"));
+      step(120);
+      clock.mockReturnValue(200);
+      window.dispatchEvent(new Event("keydown"));
+      step(250);
+      expect(renderer.draw).toHaveBeenCalledTimes(1);
+      expect(sample).toHaveBeenCalledTimes(3);
+      clock.mockReturnValue(330);
+      step(330);
+      expect(renderer.draw).toHaveBeenCalledTimes(2);
+      expect(renderer.draw.mock.lastCall?.[5]).toBeNull();
+      expect(renderer.draw.mock.lastCall?.[7]).toBe(230);
+      clock.mockReturnValue(350);
+      // Programmatic lyric scrolling is independent of the listener.
+      window.dispatchEvent(new Event("scroll"));
+      step(350);
+      expect(renderer.draw.mock.lastCall?.[5]).toBe(20);
+      renderer.canHoldPicture.mockReturnValue(false);
+      window.dispatchEvent(new Event("wheel"));
+      step(370);
+      expect(renderer.draw).toHaveBeenCalledTimes(4);
+    } finally {
+      sample.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it("prepares adjacent visuals in separate idle slots and skips superseded work", async () => {
+    const idle: (() => void)[] = [];
+    vi.stubGlobal("requestIdleCallback", (cb: () => void) => idle.push(cb));
+    const { videoRef, rerender } = mount();
+    await waitFor(() => expect(pending.size).toBe(1));
+    const renderer = made.renderers[0];
+    const pick = (choice: string) =>
+      rerender(<Visualizer videoRef={videoRef} stream={direct} trackKey="m1" choice={choice} />);
+    pick("ribbons");
+    step(100);
+    expect(idle).toHaveLength(0);
+    renderer.canPrepareNeighbour.mockReturnValue(true);
+    step(120);
+    await waitFor(() => expect(idle).toHaveLength(1));
+    expect(renderer.prepare).not.toHaveBeenCalled();
+    idle.shift()?.();
+    await waitFor(() => expect(idle).toHaveLength(1));
+    expect(renderer.prepare).toHaveBeenCalledTimes(1);
+    expect(renderer.prepare.mock.calls[0]?.[0].id).toBe("filament");
+    idle.shift()?.();
+    expect(renderer.prepare.mock.calls[1]?.[0].id).toBe("waveform");
+    pick("drift");
+    step(140);
+    await waitFor(() => expect(idle).toHaveLength(1));
+    // A resize fade makes the visual ineligible: the drawn frame drops the queued batch, so its
+    // idle callback skips and nothing new is queued while the slot is unstable.
+    renderer.canPrepareNeighbour.mockReturnValue(false);
+    step(160);
+    expect(idle).toHaveLength(1);
+    idle.shift()?.();
+    expect(renderer.prepare).toHaveBeenCalledTimes(2);
+    expect(idle).toHaveLength(0);
+    // Once stable, the same choice queues a retry that prepares its next neighbour.
+    renderer.canPrepareNeighbour.mockReturnValue(true);
+    step(180);
+    expect(idle).toHaveLength(1);
+    idle.shift()?.();
+    await waitFor(() => expect(idle).toHaveLength(1));
+    expect(renderer.prepare).toHaveBeenCalledTimes(3);
+    const next = renderer.prepare.mock.calls[2]?.[0].id;
+    expect(renderer.prepare.mock.calls[2]?.[1].id).toBe("drift");
+    // A further stable frame does not queue the batch again.
+    step(200);
+    expect(idle).toHaveLength(1);
+    idle.shift()?.();
+    await waitFor(() => expect(renderer.prepare).toHaveBeenCalledTimes(4));
+    expect(renderer.prepare.mock.calls[3]?.[0].id).not.toBe(next);
+    expect(idle).toHaveLength(0);
+  });
+
+  it("draws immediately after a manual switch even when input just held the frame", async () => {
+    const { videoRef, rerender } = mount();
+    Object.defineProperty(videoRef.current, "paused", { value: false });
+    await waitFor(() => expect(pending.size).toBe(1));
+    const renderer = made.renderers[0];
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      step(100);
+      for (const [event, choice, now] of [
+        ["pointerup", "waveform", 120],
+        ["keydown", "ribbons", 160],
+      ] as const) {
+        clock.mockReturnValue(now);
+        window.dispatchEvent(new Event(event));
+        const draws = renderer.draw.mock.calls.length;
+        step(now);
+        expect(renderer.draw).toHaveBeenCalledTimes(draws);
+        rerender(<Visualizer videoRef={videoRef} stream={direct} trackKey="m1" choice={choice} />);
+        clock.mockReturnValue(now + 20);
+        step(now + 20);
+        expect(renderer.draw).toHaveBeenCalledTimes(draws + 1);
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("keeps a switch advancing while the pointer moves away from the control", async () => {
+    const { videoRef } = mount();
+    Object.defineProperty(videoRef.current, "paused", { value: false });
+    await waitFor(() => expect(pending.size).toBe(1));
+    const renderer = made.renderers[0];
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      step(100);
+      renderer.switching = true;
+      for (const now of [117, 133, 150, 167]) {
+        clock.mockReturnValue(now);
+        window.dispatchEvent(new Event("pointermove"));
+        step(now);
+      }
+      expect(renderer.draw).toHaveBeenCalledTimes(3);
+      expect(renderer.draw.mock.lastCall?.[5]).toBeNull();
+      expect(renderer.draw.mock.lastCall?.[7]).toBe(34);
+      renderer.switching = false;
+      clock.mockReturnValue(207);
+      step(207);
+      expect(renderer.draw).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
     }
   });
 

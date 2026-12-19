@@ -1004,3 +1004,374 @@ func TestRestoreManagedPathRefusesSymlinkedManifest(t *testing.T) {
 		t.Fatalf("refused restore moved the entry back: %v", err)
 	}
 }
+
+// restoreTrashFixture deletes one Library file into managed trash and returns
+// what the CORE-4770 tests need: the store, the trash record, the restored
+// original path and a server-readable file outside every Library root.
+func restoreTrashFixture(t *testing.T) (*store.Store, store.ManagedTrash, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "library")
+	outsideDir := filepath.Join(base, "outside")
+	for _, dir := range []string{root, outsideDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(root, "clip.mkv")
+	if err := os.WriteFile(original, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outside, []byte("outside the library"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trash, err := st.DeleteManagedPath(ctx, "library-local", original, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC())
+	if err != nil {
+		t.Fatalf("DeleteManagedPath: %v", err)
+	}
+	return st, trash, original, outside
+}
+
+// writeForgedTrashManifest overwrites a trash entry's manifest with a record
+// Core did not write, as someone with write access to the Library folder could.
+func writeForgedTrashManifest(t *testing.T, trash store.ManagedTrash, id, trashPath string) {
+	t.Helper()
+	manifest := fmt.Sprintf(`{"id":%q,"originalPath":%q,"trashPath":%q,"kind":%q,"deletedAt":"2023-11-14T22:13:20Z"}`,
+		id, trash.OriginalPath, trashPath, trash.Kind)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(trash.TrashPath), "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertRestoreRefusedKeepsOutside checks a refused restore left both the
+// Library path empty and the outside file in place.
+func assertRestoreRefusedKeepsOutside(t *testing.T, st *store.Store, trash store.ManagedTrash, original, outside string) {
+	t.Helper()
+	_, err := st.RestoreManagedPath(context.Background(), "library-local", trash.TrashID, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC())
+	if err == nil {
+		t.Fatal("RestoreManagedPath accepted a trash entry Core did not write, want refusal")
+	}
+	if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused restore wrote the Library path: %v", err)
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "outside the library" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("refused restore disturbed the file outside the Library: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: a planted manifest whose trashPath names a file outside the trash
+// entry must not move that file into the Library.
+func TestRestoreManagedPathRefusesForgedTrashPath(t *testing.T) {
+	st, trash, original, outside := restoreTrashFixture(t)
+	writeForgedTrashManifest(t, trash, trash.TrashID, outside)
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}
+
+// CORE-4770: a manifest is only valid in the entry directory it names.
+func TestRestoreManagedPathRefusesMismatchedTrashID(t *testing.T) {
+	st, trash, original, outside := restoreTrashFixture(t)
+	writeForgedTrashManifest(t, trash, "someotherentry", trash.TrashPath)
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}
+
+// CORE-4770: an entry replaced by a symlink must not be followed into the Library.
+func TestRestoreManagedPathRefusesSymlinkedEntry(t *testing.T) {
+	st, trash, original, outside := restoreTrashFixture(t)
+	if err := os.Remove(trash.TrashPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, trash.TrashPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}
+
+// CORE-4770: a trashPath that only matches after cleaning (<dir>/link/../entry)
+// resolves through link, so it must be refused rather than moved.
+func TestRestoreManagedPathRefusesUncleanTrashPath(t *testing.T) {
+	st, trash, original, _ := restoreTrashFixture(t)
+	entryDir := filepath.Dir(trash.TrashPath)
+	outsideDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(outsideDir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(outsideDir, "entry")
+	if err := os.WriteFile(outside, []byte("outside the library"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outsideDir, "sub"), filepath.Join(entryDir, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	writeForgedTrashManifest(t, trash, trash.TrashID, strings.Join([]string{entryDir, "link", "..", "entry"}, string(filepath.Separator)))
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}
+
+// CORE-4770: an entry directory replaced by a symlink to an outside directory
+// holding a self-consistent manifest must not be read or restored from.
+func TestRestoreManagedPathRefusesSymlinkedEntryDir(t *testing.T) {
+	st, trash, original, _ := restoreTrashFixture(t)
+	entryDir := filepath.Dir(trash.TrashPath)
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "entry")
+	if err := os.WriteFile(outside, []byte("outside the library"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"id":%q,"originalPath":%q,"trashPath":%q,"kind":%q,"deletedAt":"2023-11-14T22:13:20Z"}`,
+		trash.TrashID, trash.OriginalPath, trash.TrashPath, trash.Kind)
+	if err := os.WriteFile(filepath.Join(outsideDir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(entryDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, entryDir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	assertRestoreRefusedKeepsOutside(t, st, trash, original, outside)
+}
+
+// CORE-4770: "." joins to the trash root itself; restoring it must be refused
+// and must leave every other entry in place.
+func TestRestoreManagedPathRefusesDotTrashID(t *testing.T) {
+	st, trash, _, _ := restoreTrashFixture(t)
+	trashRoot := filepath.Dir(filepath.Dir(trash.TrashPath))
+	planted := filepath.Join(filepath.Dir(filepath.Dir(trashRoot)), "planted.mkv")
+	if err := os.WriteFile(filepath.Join(trashRoot, "entry"), []byte("planted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"id":%q,"originalPath":%q,"trashPath":%q,"kind":%q,"deletedAt":"2023-11-14T22:13:20Z"}`,
+		filepath.Base(trashRoot), planted, filepath.Join(trashRoot, "entry"), trash.Kind)
+	if err := os.WriteFile(filepath.Join(trashRoot, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RestoreManagedPath(context.Background(), "library-local", ".", store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err == nil {
+		t.Fatal(`RestoreManagedPath accepted trashID ".", want refusal`)
+	}
+	if _, err := os.Lstat(trash.TrashPath); err != nil {
+		t.Fatalf("refused restore removed another trash entry: %v", err)
+	}
+}
+
+// CORE-4770: delete must refuse a trash directory reached through a symlink,
+// since restore and the sweep would refuse the entry it created there.
+func TestDeleteManagedPathRefusesSymlinkedTrashDir(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "library")
+	outsideDir := filepath.Join(base, "outside")
+	for _, dir := range []string{root, outsideDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(root, ".beamfall-trash")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	original := filepath.Join(root, "clip.mkv")
+	if err := os.WriteFile(original, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteManagedPath(ctx, "library-local", original, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err == nil {
+		t.Fatal("DeleteManagedPath accepted a symlinked trash directory, want refusal")
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("refused delete disturbed the original: %q, %v", data, err)
+	}
+	if entries, err := os.ReadDir(outsideDir); err != nil || len(entries) != 0 {
+		t.Fatalf("refused delete wrote outside the Library: %v, %v", entries, err)
+	}
+}
+
+// CORE-4770: an unsafe trash directory in one Library root must not block
+// restoring a real entry from another root.
+func TestRestoreManagedPathSkipsUnsafeTrashInOtherRoot(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	first := filepath.Join(base, "first")
+	second := filepath.Join(base, "second")
+	outsideDir := filepath.Join(base, "outside")
+	for _, dir := range []string{first, second, outsideDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(second, "clip.mkv")
+	if err := os.WriteFile(original, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trash, err := st.DeleteManagedPath(ctx, "library-local", original, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC())
+	if err != nil {
+		t.Fatalf("DeleteManagedPath: %v", err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(first, ".beamfall-trash")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err != nil {
+		t.Fatalf("RestoreManagedPath from the second root: %v", err)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("restored file: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: the sweep needs only when an entry was deleted, not a restorable
+// entry, so expired trash still goes after its Library folder moves (its
+// manifest names the old path) or when its entry is one restore would refuse.
+func TestSweepManagedFileTrashPurgesUnrestorableExpiredEntries(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	oldRoot, newRoot := filepath.Join(base, "old"), filepath.Join(base, "new")
+	if err := os.MkdirAll(oldRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{oldRoot}); err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllLibraries: true}
+	now := time.Unix(1700000000, 0).UTC()
+	deletedAt := now.Add(-store.TrashRetention).Add(-time.Hour)
+	var trashDirs []string
+	for _, name := range []string{"moved.txt", "irregular.txt"} {
+		if err := os.WriteFile(filepath.Join(oldRoot, name), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		trash, err := st.DeleteManagedPath(ctx, "library-local", filepath.Join(oldRoot, name), filter, deletedAt)
+		if err != nil {
+			t.Fatalf("DeleteManagedPath(%s): %v", name, err)
+		}
+		trashDirs = append(trashDirs, filepath.Dir(trash.TrashPath))
+	}
+	// One entry becomes a symlink, which restore refuses.
+	entry := filepath.Join(trashDirs[1], "entry")
+	if err := os.Remove(entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("nowhere", entry); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Rename(oldRoot, newRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{newRoot}); err != nil {
+		t.Fatal(err)
+	}
+	purged, _, err := st.SweepManagedFileTrash(ctx, now)
+	if err != nil {
+		t.Fatalf("SweepManagedFileTrash: %v", err)
+	}
+	if purged != 2 {
+		t.Fatalf("purged = %d, want 2", purged)
+	}
+	for _, dir := range trashDirs {
+		moved := filepath.Join(newRoot, strings.TrimPrefix(dir, oldRoot))
+		if _, err := os.Lstat(moved); !os.IsNotExist(err) {
+			t.Fatalf("expired trash dir %s still present: %v", moved, err)
+		}
+	}
+}
+
+// TestRestoreManagedPathRestoresUnreadableFile proves holding the trash entry
+// open for its identity does not cost restore a file the server can move but
+// not read (CORE-4770).
+func TestRestoreManagedPathRestoresUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: file permissions do not deny reads")
+	}
+	ctx := context.Background()
+	st := storetest.Open(t)
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllLibraries: true}
+	target := filepath.Join(root, "locked.txt")
+	if err := os.WriteFile(target, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	trash, err := st.DeleteManagedPath(ctx, "library-local", target, filter, time.Unix(1700000000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, filter, time.Unix(1700000001, 0)); err != nil {
+		t.Fatalf("restore of an unreadable file: %v", err)
+	}
+	if info, err := os.Lstat(target); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("restored file = %v, %v; want a regular file", info, err)
+	}
+}
+
+// CORE-4770: a malformed manifest in one Library root is refused like a forged
+// one, so it does not block restoring the real entry from another root.
+func TestRestoreManagedPathSkipsMalformedManifestInOtherRoot(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	first := filepath.Join(base, "first")
+	second := filepath.Join(base, "second")
+	for _, dir := range []string{first, second} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(second, "clip.mkv")
+	if err := os.WriteFile(original, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trash, err := st.DeleteManagedPath(ctx, "library-local", original, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC())
+	if err != nil {
+		t.Fatalf("DeleteManagedPath: %v", err)
+	}
+	planted := filepath.Join(first, ".beamfall-trash", "managed-fileops", trash.TrashID)
+	if err := os.MkdirAll(planted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(planted, "manifest.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err != nil {
+		t.Fatalf("RestoreManagedPath from the second root: %v", err)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("restored file: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: files a share client leaves in a trash entry directory do not
+// keep it, manifest-less, where the sweep would never reclaim it.
+func TestRestoreManagedPathRemovesClientLeftovers(t *testing.T) {
+	st, trash, original, _ := restoreTrashFixture(t)
+	entryDir := filepath.Dir(trash.TrashPath)
+	if err := os.WriteFile(filepath.Join(entryDir, ".DS_Store"), []byte("finder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RestoreManagedPath(context.Background(), "library-local", trash.TrashID, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err != nil {
+		t.Fatalf("RestoreManagedPath: %v", err)
+	}
+	if _, err := os.Stat(original); err != nil {
+		t.Fatalf("restored file: %v", err)
+	}
+	if _, err := os.Lstat(entryDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore left its trash entry directory: %v", err)
+	}
+}

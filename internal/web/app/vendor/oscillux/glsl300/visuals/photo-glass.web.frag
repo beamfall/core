@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -752,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -843,7 +860,7 @@ vec3 feedbackTrail(vec3 col, vec2 uv, float decay, float zoom, float rotAmt) {
 // seconds, which swells the light across the frame, so this visual keeps its
 // own colours there (as the calm visuals do); a host's manifest palette still
 // replaces them. The fog and peak roles read the same steady palette.
-vec3 pglPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 31, u); }
+vec3 pglPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 25, u); }
 vec3 pglPalSteadyFog(float t, VisualUniforms u) {
     vec3 c = pglPalSteady(t, u);
     return mix(vec3(luma(c) * 0.62), c, 0.42);
@@ -957,7 +974,7 @@ vec3 pglScreen(vec2 q, vec2 disp, VisualUniforms u, float ia, int taps) {
     // q: screen position in units of its half height, x across, y up from the floor
     // the screen is at least 3:2; a narrower photo is cover-cropped to fill it
     float sa = max(ia, 1.5);
-    vec2 iuv = vec2(0.5 + 0.5 * q.x / sa, 1.0 - 0.5 * q.y);
+    vec2 iuv = vec2(0.5 + 0.5 * q.x / sa, 0.89 - 0.5 * q.y);
     // past its edges the picture carries on mirrored and falls away into the
     // dark, so a wide orbit never finds a hard border
     vec2 e = abs(iuv - 0.5) * 2.0;
@@ -1030,7 +1047,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 ctr = vec3(0.0, 0.55, 1.0);
     float rad = 5.5 + 0.8 * sin(fl.x * 0.017 + 1.0);
     vec3 ro = ctr + vec3(sin(ang) * rad, 0.15 + 0.2 * sin(fl.x * 0.021 + 0.5), -cos(ang) * rad);
-    vec3 ta = vec3(0.2 * sin(ang), 1.75, 1.6);
+    vec3 ta = vec3(0.16 * sin(ang), 1.94, 1.6);
     vec3 rd = osCamera(ro, ta, 0.0, 1.75, p);
     vec3 rd0 = rd;
 
@@ -1111,8 +1128,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             float hk = hash21(twHit.xy + 3.3);
             vec3 hue = pglPal(P, 0.45 + 0.5 * fract((twHit.x + 6.0) / 12.0 + 0.37 * hk));
             // rims alternate between the palette and the photo's complementary accent
-            vec3 rimC = hk > 0.6 ? P.accent : peakWhite(hue, 0.15);
-            col += rimC * rim * (1.5 + 0.25 * u.level + 0.15 * b + 0.55 * osCalmBeat(u));
+            vec3 rimC = mix(hk > 0.6 ? P.accent : peakWhite(hue, 0.15), cl0, 0.24);
+            col += rimC * rim * (1.24 + 0.17 * u.level + 0.44 * b + 0.55 * osCalmBeat(u));
             if (nHit.y < 0.5) {
                 // etched rings up the glass, antialiased to the pixel footprint:
                 // they glow toward the top with the band, and a lit ring climbs
