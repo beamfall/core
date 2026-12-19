@@ -58,6 +58,9 @@ func TestFirstPartyPlayerSpecsResolve(t *testing.T) {
 		if want, ok := wantPrimary[bundle.ID]; ok && !slices.Equal(got.Spec.Transport.Primary, want) {
 			t.Errorf("%s: primary = %v, want %v", bundle.ID, got.Spec.Transport.Primary, want)
 		}
+		if bundle.ID == "audiobook" && got.Spec.Inputs.NextPrevious != "chapter" {
+			t.Errorf("audiobook: next/previous = %q, want chapter", got.Spec.Inputs.NextPrevious)
+		}
 	}
 	for id := range wantSkip {
 		if !declared[id] {
