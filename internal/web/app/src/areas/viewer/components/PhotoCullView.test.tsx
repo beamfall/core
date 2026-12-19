@@ -118,7 +118,7 @@ function openCompareOf(count: number) {
 class FakeIntersectionObserver {
   static live = new Set<FakeIntersectionObserver>();
   readonly targets = new Set<Element>();
-  constructor(private readonly callback: IntersectionObserverCallback) {
+  constructor(readonly callback: IntersectionObserverCallback) {
     FakeIntersectionObserver.live.add(this);
   }
   observe(target: Element) {
@@ -141,10 +141,7 @@ function scrollTo(element: Element) {
     for (const observer of FakeIntersectionObserver.live) {
       if (!observer.targets.has(element)) continue;
       const entry = { isIntersecting: true, target: element } as IntersectionObserverEntry;
-      (observer as unknown as { callback: IntersectionObserverCallback }).callback(
-        [entry],
-        observer as unknown as IntersectionObserver,
-      );
+      observer.callback([entry], observer as unknown as IntersectionObserver);
     }
   });
 }
