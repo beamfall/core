@@ -9,7 +9,7 @@ export const photoCullCompareStrings = {
     photoCullKeyEndLoupe: "Show the pane's own photo",
     photoCullCompareTooMany: "Compare shows at most four photos. Select four or fewer.",
     photoCullCompareTooFew: "Select at least two photos to compare.",
-    photoCullCompareOpened: "Comparing {count} photos",
+    photoCullCompareOpened: "{count, plural, one {Comparing # photo} other {Comparing # photos}}",
     photoCullCompareClosed: "Compare closed",
     photoCullCompareBack: "Back to grid",
     photoCullLock: "Lock zoom and position",
@@ -27,14 +27,14 @@ export const photoCullCompareStrings = {
     photoCullSettingsLead:
       "Picks and rejects stay in this browser for each Library. Ratings are saved to your Profile.",
     photoCullSettingsNone: "No flags are kept in this browser.",
-    photoCullSettingsLibrary: "{library}: {count} flags",
+    photoCullSettingsLibrary: "{library}: {count, plural, one {# flag} other {# flags}}",
     photoCullSettingsUnknownLibrary: "Unavailable Library",
     photoCullSettingsClear: "Clear",
     photoCullSettingsClearConfirm: "Clear picks and rejects for this Library? Ratings stay.",
     photoCullSettingsClearAll: "Clear all flags",
     photoCullSettingsClearAllConfirm:
       "Clear picks and rejects for every Library in this browser? Ratings stay.",
-    photoCullSettingsCleared: "Cleared {count} flags.",
+    photoCullSettingsCleared: "{count, plural, one {Cleared # flag.} other {Cleared # flags.}}",
   },
   fr: {
     photoCullKeyPane: "Passer d'un volet à l'autre",
@@ -46,7 +46,8 @@ export const photoCullCompareStrings = {
     photoCullCompareTooMany:
       "La comparaison affiche au plus quatre photos. Sélectionnez-en quatre ou moins.",
     photoCullCompareTooFew: "Sélectionnez au moins deux photos à comparer.",
-    photoCullCompareOpened: "Comparaison de {count} photos",
+    photoCullCompareOpened:
+      "{count, plural, one {Comparaison de # photo} other {Comparaison de # photos}}",
     photoCullCompareClosed: "Comparaison fermée",
     photoCullCompareBack: "Retour à la grille",
     photoCullLock: "Verrouiller le zoom et la position",
@@ -64,7 +65,7 @@ export const photoCullCompareStrings = {
     photoCullSettingsLead:
       "Les photos retenues et rejetées restent dans ce navigateur pour chaque bibliothèque. Les notes sont enregistrées dans votre profil.",
     photoCullSettingsNone: "Aucun marqueur n'est conservé dans ce navigateur.",
-    photoCullSettingsLibrary: "{library} : {count} marqueurs",
+    photoCullSettingsLibrary: "{library} : {count, plural, one {# marqueur} other {# marqueurs}}",
     photoCullSettingsUnknownLibrary: "Bibliothèque non disponible",
     photoCullSettingsClear: "Effacer",
     photoCullSettingsClearConfirm:
@@ -72,7 +73,8 @@ export const photoCullCompareStrings = {
     photoCullSettingsClearAll: "Effacer tous les marqueurs",
     photoCullSettingsClearAllConfirm:
       "Effacer les photos retenues et rejetées de toutes les bibliothèques dans ce navigateur? Les notes restent.",
-    photoCullSettingsCleared: "{count} marqueurs effacés.",
+    photoCullSettingsCleared:
+      "{count, plural, one {# marqueur effacé.} other {# marqueurs effacés.}}",
   },
   de: {
     photoCullKeyPane: "Zwischen Bereichen wechseln",
@@ -83,7 +85,8 @@ export const photoCullCompareStrings = {
     photoCullKeyEndLoupe: "Eigenes Foto des Bereichs zeigen",
     photoCullCompareTooMany: "Der Vergleich zeigt höchstens vier Fotos. Wähle vier oder weniger.",
     photoCullCompareTooFew: "Wähle mindestens zwei Fotos zum Vergleichen.",
-    photoCullCompareOpened: "{count} Fotos im Vergleich",
+    photoCullCompareOpened:
+      "{count, plural, one {# Foto im Vergleich} other {# Fotos im Vergleich}}",
     photoCullCompareClosed: "Vergleich geschlossen",
     photoCullCompareBack: "Zurück zum Raster",
     photoCullLock: "Zoom und Position sperren",
@@ -101,7 +104,8 @@ export const photoCullCompareStrings = {
     photoCullSettingsLead:
       "Auswahlen und Ablehnungen bleiben je Mediathek in diesem Browser. Bewertungen werden in deinem Profil gespeichert.",
     photoCullSettingsNone: "In diesem Browser sind keine Markierungen gespeichert.",
-    photoCullSettingsLibrary: "{library}: {count} Markierungen",
+    photoCullSettingsLibrary:
+      "{library}: {count, plural, one {# Markierung} other {# Markierungen}}",
     photoCullSettingsUnknownLibrary: "Nicht verfügbare Mediathek",
     photoCullSettingsClear: "Löschen",
     photoCullSettingsClearConfirm:
@@ -109,7 +113,8 @@ export const photoCullCompareStrings = {
     photoCullSettingsClearAll: "Alle Markierungen löschen",
     photoCullSettingsClearAllConfirm:
       "Auswahlen und Ablehnungen aller Mediatheken in diesem Browser löschen? Bewertungen bleiben.",
-    photoCullSettingsCleared: "{count} Markierungen gelöscht.",
+    photoCullSettingsCleared:
+      "{count, plural, one {# Markierung gelöscht.} other {# Markierungen gelöscht.}}",
   },
   es: {
     photoCullKeyPane: "Moverse entre paneles",
@@ -121,7 +126,7 @@ export const photoCullCompareStrings = {
     photoCullCompareTooMany:
       "La comparación muestra como máximo cuatro fotos. Selecciona cuatro o menos.",
     photoCullCompareTooFew: "Selecciona al menos dos fotos para comparar.",
-    photoCullCompareOpened: "Comparando {count} fotos",
+    photoCullCompareOpened: "{count, plural, one {Comparando # foto} other {Comparando # fotos}}",
     photoCullCompareClosed: "Comparación cerrada",
     photoCullCompareBack: "Volver a la cuadrícula",
     photoCullLock: "Bloquear zoom y posición",
@@ -139,7 +144,7 @@ export const photoCullCompareStrings = {
     photoCullSettingsLead:
       "Las fotos elegidas y rechazadas se quedan en este navegador para cada biblioteca. Las calificaciones se guardan en tu perfil.",
     photoCullSettingsNone: "No hay marcas guardadas en este navegador.",
-    photoCullSettingsLibrary: "{library}: {count} marcas",
+    photoCullSettingsLibrary: "{library}: {count, plural, one {# marca} other {# marcas}}",
     photoCullSettingsUnknownLibrary: "Biblioteca no disponible",
     photoCullSettingsClear: "Borrar",
     photoCullSettingsClearConfirm:
@@ -147,7 +152,7 @@ export const photoCullCompareStrings = {
     photoCullSettingsClearAll: "Borrar todas las marcas",
     photoCullSettingsClearAllConfirm:
       "¿Borrar las fotos elegidas y rechazadas de todas las bibliotecas en este navegador? Las calificaciones se mantienen.",
-    photoCullSettingsCleared: "{count} marcas borradas.",
+    photoCullSettingsCleared: "{count, plural, one {# marca borrada.} other {# marcas borradas.}}",
   },
   pt: {
     photoCullKeyPane: "Mover entre painéis",
@@ -159,7 +164,7 @@ export const photoCullCompareStrings = {
     photoCullCompareTooMany:
       "A comparação mostra no máximo quatro fotos. Selecione quatro ou menos.",
     photoCullCompareTooFew: "Selecione pelo menos duas fotos para comparar.",
-    photoCullCompareOpened: "Comparando {count} fotos",
+    photoCullCompareOpened: "{count, plural, one {Comparando # foto} other {Comparando # fotos}}",
     photoCullCompareClosed: "Comparação fechada",
     photoCullCompareBack: "Voltar à grade",
     photoCullLock: "Bloquear zoom e posição",
@@ -177,7 +182,7 @@ export const photoCullCompareStrings = {
     photoCullSettingsLead:
       "As fotos escolhidas e rejeitadas ficam neste navegador para cada biblioteca. As avaliações são salvas no seu perfil.",
     photoCullSettingsNone: "Nenhuma marca está guardada neste navegador.",
-    photoCullSettingsLibrary: "{library}: {count} marcas",
+    photoCullSettingsLibrary: "{library}: {count, plural, one {# marca} other {# marcas}}",
     photoCullSettingsUnknownLibrary: "Biblioteca indisponível",
     photoCullSettingsClear: "Limpar",
     photoCullSettingsClearConfirm:
@@ -185,6 +190,6 @@ export const photoCullCompareStrings = {
     photoCullSettingsClearAll: "Limpar todas as marcas",
     photoCullSettingsClearAllConfirm:
       "Limpar as fotos escolhidas e rejeitadas de todas as bibliotecas neste navegador? As avaliações ficam.",
-    photoCullSettingsCleared: "{count} marcas limpas.",
+    photoCullSettingsCleared: "{count, plural, one {# marca limpa.} other {# marcas limpas.}}",
   },
 } as const;

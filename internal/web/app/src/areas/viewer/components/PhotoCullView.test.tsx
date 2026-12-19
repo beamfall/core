@@ -10,6 +10,8 @@ import {
   photoCullRecordKey,
 } from "@/lib/photoCullStore";
 import { clearViewerCache } from "@/lib/viewerCache";
+import { photoCullStrings } from "@/strings/photo-cull";
+import { photoCullCompareStrings } from "@/strings/photo-cull-compare";
 import { notifyEngagementChanged, useEngagementEpoch } from "../actions/engagementSync";
 import type { LibraryItemsPage } from "../lib/libraryBrowse";
 import { type PhotoCullRatingApi, PhotoCullRatings } from "../lib/photoCull";
@@ -251,6 +253,41 @@ describe("keyboard-culling", () => {
     expect(storage.length).toBe(0);
     expect(screen.getByText(/restricted items are revealed are not kept/)).toBeTruthy();
   });
+
+  it("uses the singular for one photo and one cleared flag", async () => {
+    const { container } = renderView({ items: [photo("a")] });
+    expect(screen.getByTestId("photo-cull-count").textContent).toBe("1 of 1 photo");
+    act(() => card(container, "a").focus());
+    press("p");
+    fireEvent.click(screen.getByRole("button", { name: "Clear flags" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear flags" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("photo-cull-live").textContent).toBe("Cleared 1 flag."),
+    );
+  });
+
+  it.each(["en", "fr", "de", "es", "pt"] as const)(
+    "gives every counted culling line a plural form in %s",
+    (locale) => {
+      const catalog: Record<string, string> = {
+        ...photoCullStrings[locale],
+        ...photoCullCompareStrings[locale],
+      };
+      for (const key of [
+        "photoCullStars",
+        "photoCullCheckingRatings",
+        "photoCullCount",
+        "photoCullCompareAction",
+        "photoCullCleared",
+        "photoCullCompareOpened",
+        "photoCullSettingsLibrary",
+        "photoCullSettingsCleared",
+      ]) {
+        expect(catalog[key], key).toMatch(/\{(count|total), plural, one \{.*\} other \{.*\}\}/);
+      }
+    },
+  );
 
   it("a Revealed view's reset clears its own flags and keeps the Profile's kept record", async () => {
     const key = photoCullRecordKey(SCOPE.server, "p1", "lib1");

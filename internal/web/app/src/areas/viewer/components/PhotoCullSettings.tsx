@@ -40,7 +40,7 @@ export function PhotoCullSettings({ storage }: PhotoCullSettingsProps) {
   }
 
   function cleared(count: number) {
-    setReport(t("photoCullSettingsCleared", { count: String(count) }));
+    setReport(t("photoCullSettingsCleared", { count }));
     setTick((n) => n + 1);
   }
 
@@ -56,7 +56,7 @@ export function PhotoCullSettings({ storage }: PhotoCullSettingsProps) {
               <span className="text-sm text-[var(--text-primary)]">
                 {t("photoCullSettingsLibrary", {
                   library: names.get(libraryID) || t("photoCullSettingsUnknownLibrary"),
-                  count: String(count),
+                  count,
                 })}
               </span>
               <ConfirmButton

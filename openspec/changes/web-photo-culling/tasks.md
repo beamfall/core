@@ -73,6 +73,9 @@
       - Review (2026-12-18): the Picked chip's text uses a new `--direct-ink` role (bg-root dark,
         bg-raised light), 4.5:1 or better on `--state-direct` in both themes; accent-ink was ~3.7:1
         in light. Checked in `border-control.test.ts`.
+      - Review (2026-12-18): every counted line (stars, photo count, rating check, compare,
+        cleared and per-Library flag counts) uses an ICU plural in every locale, so one photo or
+        one flag reads in the singular.
 - [x] 5.4 Tests: the reset dialogs (confirm and cancel) and device removal clearing; Storybook
       states for grid, compare, loupe and the shortcut sheet
       - Reset dialog tests (`PhotoCullSettings.test.tsx`), device-clear scope

@@ -82,7 +82,7 @@ describe("photo cull settings", () => {
   it("lists this Profile's Libraries by name with their flag counts", () => {
     renderSettings();
     expect(screen.getByText("Holidays: 2 flags")).toBeTruthy();
-    expect(screen.getByText("Unavailable Library: 1 flags")).toBeTruthy();
+    expect(screen.getByText("Unavailable Library: 1 flag")).toBeTruthy();
   });
 
   it("cancelling a Library reset removes nothing", async () => {

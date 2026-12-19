@@ -326,7 +326,7 @@ export function PhotoCullView({
       parts.push(
         rating === undefined
           ? t("photoCullRatingUnknown")
-          : t("photoCullStars", { count: String(ratingStars(rating)) }),
+          : t("photoCullStars", { count: ratingStars(rating) }),
       );
       if (ratings.failed(id)) parts.push(t("photoCullRatingFailed"));
       return parts.join(", ");
@@ -348,7 +348,7 @@ export function PhotoCullView({
     const refused = () => setAnnouncement(describe(id));
     if (ratings.rate(id, stars, refused) === "dropped") return;
     setAnnouncement(
-      stars === 0 ? t("photoCullRatingCleared") : t("photoCullStars", { count: String(stars) }),
+      stars === 0 ? t("photoCullRatingCleared") : t("photoCullStars", { count: stars }),
     );
   }
 
@@ -401,7 +401,7 @@ export function PhotoCullView({
     }
     setNotice(null);
     setCompare(openCompare(selection));
-    setAnnouncement(t("photoCullCompareOpened", { count: String(selection.length) }));
+    setAnnouncement(t("photoCullCompareOpened", { count: selection.length }));
   }
 
   const closeCompare = useCallback(() => {
@@ -593,10 +593,10 @@ export function PhotoCullView({
         <p className="text-sm text-[var(--text-muted)]" data-testid="photo-cull-count">
           {result.partial && !readsFailed
             ? t("photoCullCheckingRatings", {
-                known: String(result.known),
-                total: String(result.total),
+                known: result.known,
+                total: result.total,
               })
-            : t("photoCullCount", { count: String(visible.length), total: String(items.length) })}
+            : t("photoCullCount", { count: visible.length, total: items.length })}
         </p>
         <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
           <Button
@@ -605,7 +605,7 @@ export function PhotoCullView({
             disabled={!!compare || compareRefusal(selection.length) === "few"}
             onClick={tryCompare}
           >
-            {t("photoCullCompareAction", { count: String(selection.length) })}
+            {t("photoCullCompareAction", { count: selection.length })}
           </Button>
           <Button variant="outline" size="sm" onClick={openSheet} aria-keyshortcuts="?">
             {t("photoCullShortcutsAction")}
@@ -619,7 +619,7 @@ export function PhotoCullView({
               // Only this view's scope: a Revealed session never clears the kept record.
               const cleared = clearPhotoCullScope(scope, storage);
               setStoreEpoch((epoch) => epoch + 1);
-              setAnnouncement(t("photoCullCleared", { count: String(cleared) }));
+              setAnnouncement(t("photoCullCleared", { count: cleared }));
             }}
           />
           <Button variant="secondary" size="sm" onClick={onExit}>
@@ -1074,9 +1074,7 @@ function ComparePane({
           ? "photoCullFlagRejected"
           : "photoCullFlagNone",
     ),
-    stars === undefined
-      ? t("photoCullRatingUnknown")
-      : t("photoCullStars", { count: String(stars) }),
+    stars === undefined ? t("photoCullRatingUnknown") : t("photoCullStars", { count: stars }),
     ...(failed ? [t("photoCullRatingFailed")] : []),
   ].join(", ");
 

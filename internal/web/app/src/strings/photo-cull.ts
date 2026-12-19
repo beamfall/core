@@ -28,7 +28,7 @@ export const photoCullStrings = {
     photoCullFlagRejected: "Rejected",
     photoCullFlagNone: "Not flagged",
     photoCullRatingUnknown: "Rating not loaded",
-    photoCullStars: "{count} of 5 stars",
+    photoCullStars: "{count, plural, one {# of 5 stars} other {# of 5 stars}}",
     photoCullUnrated: "Unrated",
     photoCullRatingCleared: "Rating cleared",
     photoCullRatingFailed: "Rating not saved",
@@ -36,14 +36,15 @@ export const photoCullStrings = {
       "Some ratings could not be checked, so this list may be incomplete.",
     photoCullFlagLimit: "This device holds all the flags it can. Clear flags for a Library first.",
     photoCullSelectionCleared: "Selection cleared",
-    photoCullCheckingRatings: "Checking ratings: {known} of {total}",
-    photoCullCount: "{count} of {total} photos",
-    photoCullCompareAction: "Compare ({count})",
+    photoCullCheckingRatings:
+      "{total, plural, one {Checking ratings: {known} of #} other {Checking ratings: {known} of #}}",
+    photoCullCount: "{total, plural, one {{count} of # photo} other {{count} of # photos}}",
+    photoCullCompareAction: "{count, plural, one {Compare (#)} other {Compare (#)}}",
     photoCullShortcutsAction: "Shortcuts",
     photoCullClearLibrary: "Clear flags",
     photoCullClearLibraryConfirm:
       "Clear every pick and reject for this Library on this device? Ratings stay; press 0 on a photo to clear its rating.",
-    photoCullCleared: "Cleared {count} flags.",
+    photoCullCleared: "{count, plural, one {Cleared # flag.} other {Cleared # flags.}}",
     photoCullExit: "Done",
     photoCullNotKeptRevealed: "Flags made while restricted items are revealed are not kept.",
     photoCullNotKeptStorage: "This browser cannot keep flags. They last until you leave this page.",
@@ -83,7 +84,7 @@ export const photoCullStrings = {
     photoCullFlagRejected: "Rejetée",
     photoCullFlagNone: "Sans marqueur",
     photoCullRatingUnknown: "Note non chargée",
-    photoCullStars: "{count} étoiles sur 5",
+    photoCullStars: "{count, plural, one {# étoile sur 5} other {# étoiles sur 5}}",
     photoCullUnrated: "Non notée",
     photoCullRatingCleared: "Note effacée",
     photoCullRatingFailed: "Note non enregistrée",
@@ -92,14 +93,15 @@ export const photoCullStrings = {
     photoCullFlagLimit:
       "Cet appareil a atteint le nombre maximal de marqueurs. Effacez d'abord ceux d'une bibliothèque.",
     photoCullSelectionCleared: "Sélection effacée",
-    photoCullCheckingRatings: "Vérification des notes : {known} sur {total}",
-    photoCullCount: "{count} photos sur {total}",
-    photoCullCompareAction: "Comparer ({count})",
+    photoCullCheckingRatings:
+      "{total, plural, one {Vérification des notes : {known} sur #} other {Vérification des notes : {known} sur #}}",
+    photoCullCount: "{total, plural, one {{count} sur # photo} other {{count} sur # photos}}",
+    photoCullCompareAction: "{count, plural, one {Comparer (#)} other {Comparer (#)}}",
     photoCullShortcutsAction: "Raccourcis",
     photoCullClearLibrary: "Effacer les marqueurs",
     photoCullClearLibraryConfirm:
       "Effacer toutes les photos retenues et rejetées de cette bibliothèque sur cet appareil? Les notes restent; appuyez sur 0 sur une photo pour effacer sa note.",
-    photoCullCleared: "{count} marqueurs effacés.",
+    photoCullCleared: "{count, plural, one {# marqueur effacé.} other {# marqueurs effacés.}}",
     photoCullExit: "Terminé",
     photoCullNotKeptRevealed:
       "Les marqueurs posés pendant que les éléments restreints sont révélés ne sont pas conservés.",
@@ -143,7 +145,7 @@ export const photoCullStrings = {
     photoCullFlagRejected: "Abgelehnt",
     photoCullFlagNone: "Nicht markiert",
     photoCullRatingUnknown: "Bewertung nicht geladen",
-    photoCullStars: "{count} von 5 Sternen",
+    photoCullStars: "{count, plural, one {# von 5 Sternen} other {# von 5 Sternen}}",
     photoCullUnrated: "Unbewertet",
     photoCullRatingCleared: "Bewertung gelöscht",
     photoCullRatingFailed: "Bewertung nicht gespeichert",
@@ -152,14 +154,16 @@ export const photoCullStrings = {
     photoCullFlagLimit:
       "Dieses Gerät speichert keine weiteren Markierungen. Lösche zuerst die einer Mediathek.",
     photoCullSelectionCleared: "Auswahl aufgehoben",
-    photoCullCheckingRatings: "Bewertungen werden geprüft: {known} von {total}",
-    photoCullCount: "{count} von {total} Fotos",
-    photoCullCompareAction: "Vergleichen ({count})",
+    photoCullCheckingRatings:
+      "{total, plural, one {Bewertungen werden geprüft: {known} von #} other {Bewertungen werden geprüft: {known} von #}}",
+    photoCullCount: "{total, plural, one {{count} von # Foto} other {{count} von # Fotos}}",
+    photoCullCompareAction: "{count, plural, one {Vergleichen (#)} other {Vergleichen (#)}}",
     photoCullShortcutsAction: "Tastenkürzel",
     photoCullClearLibrary: "Markierungen löschen",
     photoCullClearLibraryConfirm:
       "Alle Auswahlen und Ablehnungen dieser Mediathek auf diesem Gerät löschen? Bewertungen bleiben; drücke 0 auf einem Foto, um seine Bewertung zu löschen.",
-    photoCullCleared: "{count} Markierungen gelöscht.",
+    photoCullCleared:
+      "{count, plural, one {# Markierung gelöscht.} other {# Markierungen gelöscht.}}",
     photoCullExit: "Fertig",
     photoCullNotKeptRevealed:
       "Markierungen, die bei eingeblendeten eingeschränkten Inhalten gesetzt werden, bleiben nicht erhalten.",
@@ -203,7 +207,7 @@ export const photoCullStrings = {
     photoCullFlagRejected: "Rechazada",
     photoCullFlagNone: "Sin marca",
     photoCullRatingUnknown: "Calificación no cargada",
-    photoCullStars: "{count} de 5 estrellas",
+    photoCullStars: "{count, plural, one {# de 5 estrellas} other {# de 5 estrellas}}",
     photoCullUnrated: "Sin calificar",
     photoCullRatingCleared: "Calificación borrada",
     photoCullRatingFailed: "Calificación no guardada",
@@ -212,14 +216,15 @@ export const photoCullStrings = {
     photoCullFlagLimit:
       "Este dispositivo no admite más marcas. Borra primero las de una biblioteca.",
     photoCullSelectionCleared: "Selección borrada",
-    photoCullCheckingRatings: "Comprobando calificaciones: {known} de {total}",
-    photoCullCount: "{count} de {total} fotos",
-    photoCullCompareAction: "Comparar ({count})",
+    photoCullCheckingRatings:
+      "{total, plural, one {Comprobando calificaciones: {known} de #} other {Comprobando calificaciones: {known} de #}}",
+    photoCullCount: "{total, plural, one {{count} de # foto} other {{count} de # fotos}}",
+    photoCullCompareAction: "{count, plural, one {Comparar (#)} other {Comparar (#)}}",
     photoCullShortcutsAction: "Atajos",
     photoCullClearLibrary: "Borrar marcas",
     photoCullClearLibraryConfirm:
       "¿Borrar todas las fotos elegidas y rechazadas de esta biblioteca en este dispositivo? Las calificaciones se mantienen; pulsa 0 en una foto para borrar su calificación.",
-    photoCullCleared: "{count} marcas borradas.",
+    photoCullCleared: "{count, plural, one {# marca borrada.} other {# marcas borradas.}}",
     photoCullExit: "Listo",
     photoCullNotKeptRevealed:
       "Las marcas hechas mientras los elementos restringidos están revelados no se conservan.",
@@ -262,7 +267,7 @@ export const photoCullStrings = {
     photoCullFlagRejected: "Rejeitada",
     photoCullFlagNone: "Sem marca",
     photoCullRatingUnknown: "Avaliação não carregada",
-    photoCullStars: "{count} de 5 estrelas",
+    photoCullStars: "{count, plural, one {# de 5 estrelas} other {# de 5 estrelas}}",
     photoCullUnrated: "Sem avaliação",
     photoCullRatingCleared: "Avaliação limpa",
     photoCullRatingFailed: "Avaliação não salva",
@@ -271,14 +276,15 @@ export const photoCullStrings = {
     photoCullFlagLimit:
       "Este dispositivo não guarda mais marcas. Limpe primeiro as de uma biblioteca.",
     photoCullSelectionCleared: "Seleção limpa",
-    photoCullCheckingRatings: "Verificando avaliações: {known} de {total}",
-    photoCullCount: "{count} de {total} fotos",
-    photoCullCompareAction: "Comparar ({count})",
+    photoCullCheckingRatings:
+      "{total, plural, one {Verificando avaliações: {known} de #} other {Verificando avaliações: {known} de #}}",
+    photoCullCount: "{total, plural, one {{count} de # foto} other {{count} de # fotos}}",
+    photoCullCompareAction: "{count, plural, one {Comparar (#)} other {Comparar (#)}}",
     photoCullShortcutsAction: "Atalhos",
     photoCullClearLibrary: "Limpar marcas",
     photoCullClearLibraryConfirm:
       "Limpar todas as fotos escolhidas e rejeitadas desta biblioteca neste dispositivo? As avaliações ficam; pressione 0 em uma foto para limpar a avaliação.",
-    photoCullCleared: "{count} marcas limpas.",
+    photoCullCleared: "{count, plural, one {# marca limpa.} other {# marcas limpas.}}",
     photoCullExit: "Concluir",
     photoCullNotKeptRevealed:
       "As marcas feitas enquanto itens restritos estão revelados não são mantidas.",
