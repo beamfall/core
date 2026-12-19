@@ -252,6 +252,23 @@ describe("keyboard-culling", () => {
     expect(screen.getByText(/restricted items are revealed are not kept/)).toBeTruthy();
   });
 
+  it("a Revealed view's reset clears its own flags and keeps the Profile's kept record", async () => {
+    const key = photoCullRecordKey(SCOPE.server, "p1", "lib1");
+    storage.setItem(key, JSON.stringify({ v: 1, flags: { c: "pick" } }));
+    const { container } = renderView({ scope: { ...SCOPE, revealed: true } });
+    press("p");
+    press("ArrowRight");
+    press("x");
+    fireEvent.click(screen.getByRole("button", { name: "Clear flags" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear flags" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("photo-cull-live").textContent).toBe("Cleared 2 flags."),
+    );
+    expect(card(container, "a").dataset.flag).toBe("");
+    expect(storage.getItem(key)).toContain('"c":"pick"');
+  });
+
   it("re-reads ratings when engagement changes", async () => {
     api.read.mockImplementation(readRatings);
     const view = renderView();

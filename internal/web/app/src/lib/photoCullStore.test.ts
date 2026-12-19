@@ -3,6 +3,7 @@ import {
   clearPhotoCullDevice,
   clearPhotoCullLibrary,
   clearPhotoCullProfile,
+  clearPhotoCullScope,
   PHOTO_CULL_MAX_FLAGS,
   PHOTO_CULL_PREFIX,
   PhotoCullFlagStore,
@@ -252,6 +253,46 @@ describe("photo cull resets", () => {
     expect(photoCullLibraryCounts(SERVER, "p2", storage)).toEqual([
       { libraryID: "lib1", count: 1 },
     ]);
+  });
+
+  it("counts flags held in memory once, alongside stored ones", () => {
+    const storage = seeded();
+    // lib1 fell back to memory after a full quota, holding m1 again plus m4.
+    storage.full = true;
+    const full = new PhotoCullFlagStore(scope(), storage);
+    full.set("m4", "pick");
+    expect(full.notKept).toBe("unavailable");
+    storage.full = false;
+    new PhotoCullFlagStore(scope({ revealed: true }), storage).set("r1", "pick");
+    expect(clearPhotoCullLibrary(SERVER, "p1", "lib1", storage)).toBe(3);
+    expect(new PhotoCullFlagStore(scope(), storage).size).toBe(0);
+    expect(new PhotoCullFlagStore(scope({ revealed: true }), storage).size).toBe(0);
+  });
+
+  it("counts a blocked browser's in-memory flags", () => {
+    new PhotoCullFlagStore(scope(), null).set("m1", "pick");
+    new PhotoCullFlagStore(scope({ libraryID: "lib2" }), null).set("m2", "pick");
+    new PhotoCullFlagStore(scope({ revealed: true }), null).set("r1", "reject");
+    expect(clearPhotoCullLibrary(SERVER, "p1", "lib2", null)).toBe(1);
+    expect(clearPhotoCullProfile(SERVER, "p1", null)).toBe(2);
+    expect(new PhotoCullFlagStore(scope(), null).size).toBe(0);
+  });
+
+  it("a Revealed view's reset clears only its own flags, never the kept record", () => {
+    const storage = seeded();
+    new PhotoCullFlagStore(scope({ revealed: true }), storage).set("r1", "pick");
+    expect(clearPhotoCullScope(scope({ revealed: true }), storage)).toBe(1);
+    expect(new PhotoCullFlagStore(scope({ revealed: true }), storage).size).toBe(0);
+    expect(new PhotoCullFlagStore(scope(), storage).get("m1")).toBe("pick");
+    expect(photoCullLibraryCounts(SERVER, "p1", storage)).toHaveLength(2);
+  });
+
+  it("a plain view's reset leaves a Revealed session's flags alone", () => {
+    const storage = seeded();
+    new PhotoCullFlagStore(scope({ revealed: true }), storage).set("r1", "pick");
+    expect(clearPhotoCullScope(scope(), storage)).toBe(1);
+    expect(new PhotoCullFlagStore(scope(), storage).size).toBe(0);
+    expect(new PhotoCullFlagStore(scope({ revealed: true }), storage).get("r1")).toBe("pick");
   });
 
   it("device removal leaves no culling record and keeps other storage", () => {

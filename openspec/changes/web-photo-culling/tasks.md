@@ -13,6 +13,9 @@
         with a server segment ahead of Profile and Library so two servers in one browser stay apart.
         A Revealed session's flags are kept in memory only.
 - [x] 1.2 Library, Profile and device resets that touch only `beamfall.photoCull.v1.` keys
+      - Review (2026-12-18): Library and Profile resets also count the in-memory flags they
+        clear; the culling view resets only its own scope (`clearPhotoCullScope`), so a Revealed
+        session never deletes the kept record.
 - [x] 1.3 Tests: round trip; Profile isolation; corrupt record discarded; blocked or full storage
       falls back to memory with a not-kept flag; each reset's scope, leaving other keys and Profiles
       intact; a cancelled reset removes nothing

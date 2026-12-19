@@ -313,21 +313,34 @@ export function photoCullLibraryCounts(
     .filter((entry) => entry.count > 0);
 }
 
-/** Clears one Library's flags for one Profile; returns how many flags were removed. */
-export function clearPhotoCullLibrary(
+function storedIDs(storage: Storage, key: string): Set<string> {
+  return new Set(readRecord(storage, key).flags.keys());
+}
+
+/**
+ * Clears one Library's kept flags for one Profile: the stored record and any flags held in memory
+ * because storage refused them. A photo in both counts once. Revealed flags are left alone.
+ */
+function clearKeptLibrary(
   server: string,
   profileID: string,
   libraryID: string,
-  storage: Storage | null = browserStorage(),
+  storage: Storage | null,
 ): number {
-  for (const revealed of [false, true]) {
-    memory.delete(memoryKey({ server, profileID, libraryID, revealed }));
-  }
-  if (!storage) return 0;
+  const memoryID = memoryKey({ server, profileID, libraryID, revealed: false });
+  const ids = new Set(memory.get(memoryID)?.keys());
+  memory.delete(memoryID);
+  if (!storage) return ids.size;
   const key = photoCullRecordKey(server, profileID, libraryID);
-  const count = flagCount(storage, key);
   try {
+    const stored = storedIDs(storage, key);
     storage.removeItem(key);
+    for (const id of stored) ids.add(id);
+  } catch {
+    // Storage refused: only the in-memory flags went.
+    return ids.size;
+  }
+  try {
     const indexKey = photoCullIndexKey(server, profileID);
     writeIndex(
       storage,
@@ -335,39 +348,88 @@ export function clearPhotoCullLibrary(
       readIndex(storage, indexKey).filter((id) => id !== libraryID),
     );
   } catch {
-    return 0;
+    // The record is gone; a stale index entry lists the Library with no flags and is skipped.
   }
+  return ids.size;
+}
+
+/**
+ * Clears one Library's flags for one Profile, kept and Revealed alike (Profile settings); returns
+ * how many flags were removed, counting those held in memory.
+ */
+export function clearPhotoCullLibrary(
+  server: string,
+  profileID: string,
+  libraryID: string,
+  storage: Storage | null = browserStorage(),
+): number {
+  const revealedID = memoryKey({ server, profileID, libraryID, revealed: true });
+  const revealed = memory.get(revealedID)?.size ?? 0;
+  memory.delete(revealedID);
+  return revealed + clearKeptLibrary(server, profileID, libraryID, storage);
+}
+
+/**
+ * Clears the flags of exactly this culling scope (the culling view's reset). A Revealed scope
+ * clears only its in-memory flags and never the Profile's kept record; a plain scope clears the
+ * kept record and leaves a Revealed session's flags alone. Returns how many flags were removed.
+ */
+export function clearPhotoCullScope(
+  scope: PhotoCullScope,
+  storage: Storage | null = browserStorage(),
+): number {
+  if (!scope.revealed) {
+    return clearKeptLibrary(scope.server, scope.profileID, scope.libraryID, storage);
+  }
+  const revealedID = memoryKey(scope);
+  const count = memory.get(revealedID)?.size ?? 0;
+  memory.delete(revealedID);
   return count;
 }
 
-/** Clears every Library's flags for one Profile on this server; returns the flags removed. */
+/**
+ * Clears every Library's flags for one Profile on this server, kept and Revealed alike; returns
+ * the flags removed, counting those held in memory.
+ */
 export function clearPhotoCullProfile(
   server: string,
   profileID: string,
   storage: Storage | null = browserStorage(),
 ): number {
-  const prefix = `|${profileRecordPrefix(server, profileID)}`;
-  for (const key of [...memory.keys()]) if (key.includes(prefix)) memory.delete(key);
-  if (!storage) return 0;
-  const indexKey = photoCullIndexKey(server, profileID);
   const recordPrefix = profileRecordPrefix(server, profileID);
+  // Photo IDs per record key for kept flags; Revealed flags are a separate set per Library.
+  const kept = new Map<string, Set<string>>();
+  let revealed = 0;
+  for (const [key, flags] of [...memory]) {
+    const split = key.indexOf("|");
+    const recordKey = key.slice(split + 1);
+    if (!recordKey.startsWith(recordPrefix)) continue;
+    if (key.slice(0, split) === "revealed") revealed += flags.size;
+    else kept.set(recordKey, new Set(flags.keys()));
+    memory.delete(key);
+  }
+  const count = () => revealed + [...kept.values()].reduce((sum, ids) => sum + ids.size, 0);
+  if (!storage) return count();
+  const indexKey = photoCullIndexKey(server, profileID);
   const keys = new Set(
     readIndex(storage, indexKey).map((libraryID) =>
       photoCullRecordKey(server, profileID, libraryID),
     ),
   );
   for (const key of storageKeys(storage)) if (key.startsWith(recordPrefix)) keys.add(key);
-  let count = 0;
   try {
     for (const key of keys) {
-      count += flagCount(storage, key);
+      const stored = storedIDs(storage, key);
       storage.removeItem(key);
+      const ids = kept.get(key) ?? new Set<string>();
+      for (const id of stored) ids.add(id);
+      kept.set(key, ids);
     }
     storage.removeItem(indexKey);
   } catch {
     // Report what was removed before storage refused.
   }
-  return count;
+  return count();
 }
 
 /** Removes every culling record of every Profile in this browser (removing this device). */

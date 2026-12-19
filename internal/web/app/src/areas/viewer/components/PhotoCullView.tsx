@@ -23,7 +23,7 @@ import type { SourceItem } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import {
   type CullFlag,
-  clearPhotoCullLibrary,
+  clearPhotoCullScope,
   PhotoCullFlagStore,
   type PhotoCullScope,
 } from "@/lib/photoCullStore";
@@ -616,12 +616,8 @@ export function PhotoCullView({
             variant="destructive"
             size="sm"
             onConfirm={() => {
-              const cleared = clearPhotoCullLibrary(
-                scope.server,
-                scope.profileID,
-                scope.libraryID,
-                storage,
-              );
+              // Only this view's scope: a Revealed session never clears the kept record.
+              const cleared = clearPhotoCullScope(scope, storage);
               setStoreEpoch((epoch) => epoch + 1);
               setAnnouncement(t("photoCullCleared", { count: String(cleared) }));
             }}

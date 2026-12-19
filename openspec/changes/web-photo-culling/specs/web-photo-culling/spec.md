@@ -182,6 +182,17 @@ ratings or any other stored preference.
 - **THEN** that Library's flags for that Profile are gone, its other Libraries' flags, other
   Profiles' flags and all ratings are unchanged, and the cleared count is reported
 
+#### Scenario: Reset in a Revealed session
+
+- **WHEN** a Profile confirms the culling view's reset while restricted items are revealed
+- **THEN** only that session's in-memory flags are cleared and counted, and the Profile's kept
+  flags for the Library are unchanged
+
+#### Scenario: Flags held in memory are counted
+
+- **WHEN** a reset clears flags that were held in memory because storage refused them
+- **THEN** those flags are cleared and included in the reported count, each photo counted once
+
 #### Scenario: Cancelled reset
 
 - **WHEN** the viewer dismisses the confirmation
