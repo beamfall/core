@@ -143,7 +143,8 @@ export const FIXTURE_ENTITY = {
 };
 
 // The catalog's frozen browser clock (catalog.spec.ts FIXED_NOW) plus the server's default
-// 15-minute Admin Session (store.DefaultAdminSessionMinutes).
+// 15-minute Admin Session (store.DefaultAdminSessionMinutes). A catalog state that changes the
+// console's Admin Session length would need its own expiry here.
 const CATALOG_ADMIN_SESSION_EXPIRY = new Date(Date.UTC(2026, 11, 1, 12, 15)).toISOString();
 
 // The server stamps an Admin Session's expiry from its own wall clock (unlock + 15 min), while
@@ -163,9 +164,14 @@ async function routeAdminSessionExpiry(page: Page): Promise<void> {
       return;
     }
     const response = await route.fetch();
-    const body = (await response.json()) as {
-      data?: Record<string, { active?: boolean; expiresAt?: string | null } | null>;
-    };
+    let body: { data?: Record<string, { active?: boolean; expiresAt?: string | null } | null> };
+    try {
+      body = await response.json();
+    } catch {
+      // Not JSON (an error page): pass the server's answer through unchanged.
+      await route.fulfill({ response });
+      return;
+    }
     const session = body.data?.[field];
     if (session?.active && session.expiresAt) session.expiresAt = CATALOG_ADMIN_SESSION_EXPIRY;
     await route.fulfill({ response, json: body });
