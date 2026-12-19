@@ -850,6 +850,7 @@ function CompareView({
 
   const focused = paneTransform(state, state.focus);
   const zoom = (direction: 1 | -1) =>
+    state.loupe === null &&
     onChange(
       transformPane(state, state.focus, (tr) =>
         zoomAt(tr, direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP),
@@ -930,9 +931,11 @@ function CompareView({
               }}
               onFocus={() => onChange(focusPane(state, pane))}
               onHover={(inside) => onHover(inside ? pane : null)}
-              onTransform={(change) =>
-                onChange(transformPane(focusPane(state, pane), pane, change))
-              }
+              onTransform={(change) => {
+                // The loupe is a temporary look: it never changes a pane's saved framing.
+                if (state.loupe !== null) return;
+                onChange(transformPane(focusPane(state, pane), pane, change));
+              }}
             />
           );
         })}

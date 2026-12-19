@@ -549,6 +549,26 @@ describe("ab-loupe", () => {
     expect(paneB()).toBe("b");
   });
 
+  it("keeps pane B's framing when the pointer zooms or drags during the loupe", () => {
+    renderView();
+    openCompareOf(2);
+    press("ArrowRight");
+    const transform = screen.getByTestId("photo-cull-transform-B");
+    const pane = transform.parentElement as HTMLElement;
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 400, height: 300 }),
+    );
+    fireEvent.keyDown(window, { key: "Alt", code: "AltLeft", altKey: true });
+    fireEvent.wheel(pane, { deltaY: -100, clientX: 200, clientY: 150 });
+    fireEvent.pointerDown(pane, { clientX: 200, clientY: 150, pointerId: 1 });
+    fireEvent.pointerMove(pane, { clientX: 100, clientY: 150, pointerId: 1 });
+    fireEvent.pointerUp(pane, { pointerId: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.keyUp(window, { key: "Alt", code: "AltLeft" });
+    expect(scaleOf("B")).toBe(1);
+    expect(Number(transform.dataset.cx)).toBe(0.5);
+  });
+
   it("ends when the window loses focus without a key release", () => {
     const { container } = renderView();
     openCompareOf(2);
