@@ -120,6 +120,25 @@ describe("photo cull settings", () => {
     expect(screen.getByText("No flags are kept in this browser.")).toBeTruthy();
   });
 
+  it("lists and clears flags held only in memory when storage is blocked", async () => {
+    const scope = { server: photoCullServerScope(), profileID: "p1", libraryID: "lib1" };
+    const blocked = new PhotoCullFlagStore({ ...scope, revealed: false }, null);
+    blocked.set("m1", "pick");
+    blocked.set("m2", "reject");
+    new PhotoCullFlagStore({ ...scope, revealed: true }, null).set("r1", "pick");
+    render(
+      <I18nProvider initialLocale="en">
+        <PhotoCullSettings storage={null} />
+      </I18nProvider>,
+    );
+    const row = screen.getByText("Holidays: 3 flags").closest("li") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Clear" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Cleared 3 flags."));
+    expect(screen.getByText("No flags are kept in this browser.")).toBeTruthy();
+  });
+
   it("renders nothing without a Profile", () => {
     session.profileID = null;
     const { container } = renderSettings();

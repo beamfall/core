@@ -204,8 +204,10 @@ ratings or any other stored preference.
 
 #### Scenario: Flags held in memory are counted
 
-- **WHEN** a reset clears flags that were held in memory because storage refused them
-- **THEN** those flags are cleared and included in the reported count, each photo counted once
+- **WHEN** a reset clears flags that were held in memory because storage refused them, or Profile
+  settings lists the Libraries with flags
+- **THEN** those flags are cleared and included in the reported count, each photo counted once,
+  and settings lists a Library with in-memory flags only and offers its reset
 
 #### Scenario: Cancelled reset
 

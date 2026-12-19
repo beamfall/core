@@ -282,6 +282,26 @@ describe("photo cull resets", () => {
     expect(new PhotoCullFlagStore(scope({ revealed: true }), storage).size).toBe(0);
   });
 
+  it("lists Libraries with in-memory flags, counting each photo once", () => {
+    const storage = seeded();
+    storage.full = true;
+    const full = new PhotoCullFlagStore(scope(), storage);
+    full.set("m4", "pick");
+    storage.full = false;
+    new PhotoCullFlagStore(scope({ libraryID: "lib.3" }), null).set("m5", "pick");
+    new PhotoCullFlagStore(scope({ libraryID: "lib2", revealed: true }), null).set("r1", "pick");
+    expect(photoCullLibraryCounts(SERVER, "p1", storage)).toEqual([
+      { libraryID: "lib1", count: 2 },
+      { libraryID: "lib2", count: 3 },
+      { libraryID: "lib.3", count: 1 },
+    ]);
+    expect(photoCullLibraryCounts(SERVER, "p1", null)).toEqual([
+      { libraryID: "lib1", count: 2 },
+      { libraryID: "lib.3", count: 1 },
+      { libraryID: "lib2", count: 1 },
+    ]);
+  });
+
   it("counts a blocked browser's in-memory flags", () => {
     new PhotoCullFlagStore(scope(), null).set("m1", "pick");
     new PhotoCullFlagStore(scope({ libraryID: "lib2" }), null).set("m2", "pick");

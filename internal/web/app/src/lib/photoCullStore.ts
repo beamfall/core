@@ -305,26 +305,48 @@ export class PhotoCullFlagStore {
   }
 }
 
-function flagCount(storage: Storage, key: string): number {
-  return readRecord(storage, key).flags.size;
-}
-
 function profileRecordPrefix(server: string, profileID: string): string {
   return `${RECORD}${segment(server)}.${segment(profileID)}.`;
 }
 
-/** The Libraries this Profile has stored flags for on this server, with their flag counts. */
+/**
+ * The Libraries this Profile has flags for on this server, with their flag counts: stored flags,
+ * flags held in memory because storage refused them (a photo in both counts once) and a Revealed
+ * session's flags. These are the flags `clearPhotoCullLibrary` removes.
+ */
 export function photoCullLibraryCounts(
   server: string,
   profileID: string,
   storage: Storage | null = browserStorage(),
 ): { libraryID: string; count: number }[] {
-  if (!storage) return [];
-  return readIndex(storage, photoCullIndexKey(server, profileID))
-    .map((libraryID) => ({
-      libraryID,
-      count: flagCount(storage, photoCullRecordKey(server, profileID, libraryID)),
-    }))
+  const libraries = new Map<string, { kept: Set<string>; revealed: number }>();
+  const library = (libraryID: string) => {
+    let entry = libraries.get(libraryID);
+    if (!entry) {
+      entry = { kept: new Set(), revealed: 0 };
+      libraries.set(libraryID, entry);
+    }
+    return entry;
+  };
+  if (storage) {
+    for (const libraryID of readIndex(storage, photoCullIndexKey(server, profileID))) {
+      const kept = library(libraryID).kept;
+      const key = photoCullRecordKey(server, profileID, libraryID);
+      for (const id of storedIDs(storage, key)) kept.add(id);
+    }
+  }
+  const recordPrefix = profileRecordPrefix(server, profileID);
+  for (const [key, flags] of memory) {
+    const split = key.indexOf("|");
+    const recordKey = key.slice(split + 1);
+    if (!recordKey.startsWith(recordPrefix)) continue;
+    // The Library segment is URI-encoded with no "." left, so it decodes back to the ID.
+    const entry = library(decodeURIComponent(recordKey.slice(recordPrefix.length)));
+    if (key.slice(0, split) === "revealed") entry.revealed += flags.size;
+    else for (const id of flags.keys()) entry.kept.add(id);
+  }
+  return [...libraries]
+    .map(([libraryID, { kept, revealed }]) => ({ libraryID, count: kept.size + revealed }))
     .filter((entry) => entry.count > 0);
 }
 
