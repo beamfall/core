@@ -24,10 +24,11 @@ ARG OPENSPEC_VERSION
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 
-# ffmpeg and ripgrep as the hosted Linux gate installed them (.github/workflows).
+# ffmpeg and ripgrep as the hosted Linux gate installed them (.github/workflows). bubblewrap is the
+# Linux integration-worker sandbox (internal/integrationhost/sandbox_linux.go).
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends \
-      bash build-essential ca-certificates curl ffmpeg file git jq make perl procps \
+      bash bubblewrap build-essential ca-certificates curl ffmpeg file git jq make perl procps \
       python3 ripgrep rsync shellcheck tzdata unzip xz-utils zip \
  && rm -rf /var/lib/apt/lists/*
 
