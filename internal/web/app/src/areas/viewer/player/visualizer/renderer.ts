@@ -7,6 +7,7 @@
 // Every shader is Oscillux's, unchanged; this file only binds and schedules them. The limiter's
 // passes, clock and targets are the shared host helper in limiter.ts.
 
+import { hardwareWebgl } from "@/lib/softwareWebgl";
 import type { AudioFrame } from "./analysis";
 import { AUDIO_KEYS } from "./analysis";
 import { CadenceGate, GPU_BUDGET_MS } from "./cadence";
@@ -447,14 +448,16 @@ export class Renderer {
    * refused rather than used for decoration.
    */
   static async create(canvas: HTMLCanvasElement, osc: Oscillux): Promise<Renderer | null> {
-    const gl = canvas.getContext("webgl2", {
-      failIfMajorPerformanceCaveat: true,
-      alpha: false,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      preserveDrawingBuffer: false,
-    });
+    const gl = hardwareWebgl(
+      canvas.getContext("webgl2", {
+        failIfMajorPerformanceCaveat: true,
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false,
+      }),
+    );
     if (!gl) return null;
     const [vertex, present, blend, limiter] = await Promise.all([
       shaderSource("visuals/vertex.web.vert"),

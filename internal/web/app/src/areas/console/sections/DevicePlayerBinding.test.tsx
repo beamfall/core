@@ -52,7 +52,7 @@ describe("DevicePlayerBinding", () => {
     const onChanged = renderBinding();
     await user.click(
       screen.getByRole("button", {
-        name: "Use Living room Apple TV as a player display",
+        name: "Use as a player display: Living room Apple TV",
       }),
     );
     const dialog = await screen.findByRole("dialog");
@@ -78,7 +78,7 @@ describe("DevicePlayerBinding", () => {
     });
     await user.click(
       screen.getByRole("button", {
-        name: "Use Living room Apple TV as a player display",
+        name: "Player display: Living room Apple TV",
       }),
     );
     const dialog = await screen.findByRole("dialog");
@@ -93,7 +93,7 @@ describe("DevicePlayerBinding", () => {
     renderBinding({ ...tv, playerProfileID: "pl1", playerDisplayName: "Lounge TV" });
     await user.click(
       screen.getByRole("button", {
-        name: "Use Living room Apple TV as a player display",
+        name: "Player display: Living room Apple TV",
       }),
     );
     const dialog = await screen.findByRole("dialog");
