@@ -125,7 +125,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Channels" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: /^Channels\b/ }));
     expect(screen.queryByText(/folder|preview clips/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /Rescan/ })).toBeNull();
     expect(screen.getByRole("link", { name: "Live source" })).toHaveAttribute(
@@ -171,7 +171,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    await user.click(await screen.findByRole("button", { name: "Radio" }));
+    await user.click(await screen.findByRole("button", { name: /^Radio\b/ }));
     expect(screen.queryByText(/add a folder/i)).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Library folders" })).toBeNull();
     expect(screen.queryByText("Live TV")).toBeNull();
@@ -179,7 +179,7 @@ describe("LibrariesPage folder tree", () => {
       "href",
       "/console/sources#add-source",
     );
-    await user.click(screen.getByRole("button", { name: "Subscriptions" }));
+    await user.click(screen.getByRole("button", { name: /^Subscriptions\b/ }));
     expect(screen.getByRole("textbox", { name: "Library folders" })).toBeVisible();
     expect(screen.queryByRole("switch", { name: "Preview clips" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Rescan/ })).toBeNull();
@@ -214,7 +214,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    expect(await screen.findByRole("button", { name: "Live TV" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /^Live TV\b/ })).toBeVisible();
     expect(screen.queryByText("Channels")).toBeNull();
     expect(screen.getAllByRole("switch", { name: "Preview clips" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Rescan library" })).toHaveLength(2);
@@ -233,7 +233,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    expect(await screen.findByRole("button", { name: "Library" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /^Library\b/ })).toBeVisible();
     expect(screen.getByText("Could not load the media types.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Create Library" })).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: /try again/i }));
@@ -279,12 +279,12 @@ describe("LibrariesPage folder tree", () => {
         </I18nProvider>
       );
       const view = render(page(false));
-      await userEvent.setup().click(await screen.findByRole("button", { name: "News" }));
+      await userEvent.setup().click(await screen.findByRole("button", { name: /^News\b/ }));
       expect(screen.queryByRole("switch", { name: "Preview clips" })).toBeNull();
       expect(screen.queryByRole("button", { name: /rescan/i })).toBeNull();
       if (label === "missing") expect(screen.queryByText("Library folders")).toBeNull();
       view.rerender(page(true));
-      expect(screen.getByRole("button", { name: "News" })).toBeVisible();
+      expect(screen.getByRole("button", { name: /^News\b/ })).toBeVisible();
       expect(screen.queryByText("Library folders")).toBeNull();
     },
   );
@@ -303,7 +303,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    await user.click(await screen.findByRole("button", { name: "News" }));
+    await user.click(await screen.findByRole("button", { name: /^News\b/ }));
     await user.click(screen.getByRole("button", { name: "Remove" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(setLibraryRoots).toHaveBeenCalledWith(saved.id, []);
@@ -368,7 +368,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Saved" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: /^Saved\b/ }));
     expect(screen.getByRole("button", { name: "Rescan library" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Rescan all libraries" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add folder" })).toBeNull();
@@ -403,7 +403,7 @@ describe("LibrariesPage folder tree", () => {
 
   async function openFiles() {
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Library" }));
+    await user.click(await screen.findByRole("button", { name: /^Library\b/ }));
     await user.click(screen.getByText("Manage files on disk"));
   }
 
@@ -416,7 +416,7 @@ describe("LibrariesPage folder tree", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    const row = await screen.findByRole("button", { name: "Library" });
+    const row = await screen.findByRole("button", { name: /^Library\b/ });
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(row).toHaveTextContent("/media");
     expect(screen.queryByRole("button", { name: "Delete library" })).toBeNull();
@@ -448,7 +448,7 @@ describe("LibrariesPage folder tree", () => {
     );
     await openFiles();
     await waitFor(() => expect(fetchFolderTree).toHaveBeenCalledTimes(1));
-    const row = screen.getByRole("button", { name: "Library" });
+    const row = screen.getByRole("button", { name: /^Library\b/ });
     await user.click(row);
     await user.click(row);
     expect(await screen.findByRole("treeitem", { name: /Folder A/ })).toBeVisible();
@@ -616,7 +616,7 @@ describe("LibrariesPage folder tree", () => {
       }),
     );
     await user.click(retry);
-    await user.click(screen.getByRole("button", { name: "Library" }));
+    await user.click(screen.getByRole("button", { name: /^Library\b/ }));
     await user.type(screen.getByRole("textbox", { name: "Library folders" }), "/new");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
@@ -624,7 +624,7 @@ describe("LibrariesPage folder tree", () => {
     );
     await act(async () => finishTypes([]));
     expect(screen.getByText("/new")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Library" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Library\b/ })).toBeVisible();
   });
 
   it("deletes a library from its card and reloads the list (CORE-1486)", async () => {
@@ -650,7 +650,7 @@ describe("LibrariesPage folder tree", () => {
 
     const card = (await screen.findByRole("heading", { name: "Library One" })).closest("article");
     if (!card) throw new Error("library card missing");
-    await user.click(within(card).getByRole("button", { name: "Library One" }));
+    await user.click(within(card).getByRole("button", { name: /^Library One\b/ }));
     await user.click(within(card).getByRole("button", { name: "Delete library" }));
     const dialog = screen.getByRole("alertdialog", { name: "Delete Library One?" });
     await user.click(within(dialog).getByRole("button", { name: "Delete library" }));

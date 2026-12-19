@@ -4,6 +4,7 @@ export const playerDeviceConsoleStrings = {
     consoleDevicePlayerHeading: "Player display",
     consoleDevicePlayerBind: "Use as a player display",
     consoleDevicePlayerBindTitle: "Use {device} as a player display",
+    consoleDevicePlayerButtonLabel: "{action}: {device}",
     consoleDevicePlayerBindLead:
       "The device shows the Player Profile’s Libraries instead of its own sign-in, and its controllers can play on it from their devices.",
     consoleDevicePlayerProfileLabel: "Player Profile",
@@ -21,6 +22,7 @@ export const playerDeviceConsoleStrings = {
     consoleDevicePlayerHeading: "Écran de lecture",
     consoleDevicePlayerBind: "Utiliser comme écran de lecture",
     consoleDevicePlayerBindTitle: "Utiliser {device} comme écran de lecture",
+    consoleDevicePlayerButtonLabel: "{action} : {device}",
     consoleDevicePlayerBindLead:
       "L’appareil affiche les bibliothèques du profil de lecture au lieu de sa propre connexion, et ses contrôleurs peuvent y lancer la lecture depuis leurs appareils.",
     consoleDevicePlayerProfileLabel: "Profil de lecture",
@@ -38,6 +40,7 @@ export const playerDeviceConsoleStrings = {
     consoleDevicePlayerHeading: "Wiedergabebildschirm",
     consoleDevicePlayerBind: "Als Wiedergabebildschirm verwenden",
     consoleDevicePlayerBindTitle: "{device} als Wiedergabebildschirm verwenden",
+    consoleDevicePlayerButtonLabel: "{action}: {device}",
     consoleDevicePlayerBindLead:
       "Das Gerät zeigt statt seiner eigenen Anmeldung die Mediatheken des Wiedergabeprofils, und die Steuernden können von ihren Geräten aus darauf abspielen.",
     consoleDevicePlayerProfileLabel: "Wiedergabeprofil",
@@ -56,6 +59,7 @@ export const playerDeviceConsoleStrings = {
     consoleDevicePlayerHeading: "Pantalla de reproducción",
     consoleDevicePlayerBind: "Usar como pantalla de reproducción",
     consoleDevicePlayerBindTitle: "Usar {device} como pantalla de reproducción",
+    consoleDevicePlayerButtonLabel: "{action}: {device}",
     consoleDevicePlayerBindLead:
       "El dispositivo muestra las bibliotecas del perfil de reproducción en lugar de su propio inicio de sesión, y sus controladores pueden reproducir en él desde sus dispositivos.",
     consoleDevicePlayerProfileLabel: "Perfil de reproducción",
@@ -75,6 +79,7 @@ export const playerDeviceConsoleStrings = {
     consoleDevicePlayerHeading: "Tela de reprodução",
     consoleDevicePlayerBind: "Usar como tela de reprodução",
     consoleDevicePlayerBindTitle: "Usar {device} como tela de reprodução",
+    consoleDevicePlayerButtonLabel: "{action}: {device}",
     consoleDevicePlayerBindLead:
       "O dispositivo mostra as bibliotecas do perfil de reprodução em vez do próprio login, e os controladores podem reproduzir nele pelos próprios dispositivos.",
     consoleDevicePlayerProfileLabel: "Perfil de reprodução",

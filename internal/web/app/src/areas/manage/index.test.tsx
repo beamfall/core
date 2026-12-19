@@ -395,7 +395,7 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
     const user = userEvent.setup();
     render(manageRouter("/manage/libraries", []));
 
-    await user.click(await screen.findByRole("button", { name: "Library" }));
+    await user.click(await screen.findByRole("button", { name: /^Library\b/ }));
     await user.click(await screen.findByText("Manage files on disk"));
     const file = await screen.findByRole("treeitem", { name: /Clip\.mkv/ });
     await user.click(file);

@@ -6,6 +6,7 @@
 // slideshow pass README: the limiter sees the whole slideshow). The DOM slide stays underneath for
 // its alt text and load events, so dropping the canvas is a hard cut.
 
+import { hardwareWebgl } from "@/lib/softwareWebgl";
 import {
   BLACK_CREDIT_MS,
   BLACK_S,
@@ -136,15 +137,17 @@ export function webgl2Available(): boolean {
 /** The calm driver, or null without WebGL2 (the page then hard-cuts). */
 export function createSlideshowDriver(options: SlideshowDriverOptions) {
   const canvas = document.createElement("canvas");
-  const gl = canvas.getContext("webgl2", {
-    alpha: false,
-    antialias: false,
-    depth: false,
-    stencil: false,
-    premultipliedAlpha: false,
-    preserveDrawingBuffer: false,
-    failIfMajorPerformanceCaveat: true,
-  });
+  const gl = hardwareWebgl(
+    canvas.getContext("webgl2", {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      premultipliedAlpha: false,
+      preserveDrawingBuffer: false,
+      failIfMajorPerformanceCaveat: true,
+    }),
+  );
   if (!gl) return null;
   return new SlideshowDriver(canvas, gl, options);
 }

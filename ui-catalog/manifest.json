@@ -25,7 +25,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.signed-out",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/enroll-signed-out-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.enroll.signed-out.mobile",
@@ -53,7 +53,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.signed-out",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/enroll-signed-out-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.enroll.invalid-code.desktop",
@@ -80,7 +80,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.invalid-code",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/enroll-invalid-code-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.enroll.invalid-code.mobile",
@@ -107,7 +107,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.invalid-code",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/enroll-invalid-code-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.populated.desktop",
@@ -137,7 +137,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.populated",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-populated-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.populated.mobile",
@@ -167,7 +167,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.populated",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-populated-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.reveal-locked.desktop",
@@ -197,7 +197,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.reveal-locked",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-reveal-locked-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.reveal-locked.mobile",
@@ -227,7 +227,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.reveal-locked",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-reveal-locked-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.revealed.desktop",
@@ -256,7 +256,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.revealed",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-revealed-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.revealed.mobile",
@@ -285,7 +285,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.revealed",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-revealed-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.managed.desktop",
@@ -313,7 +313,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.managed",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-managed-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.managed.mobile",
@@ -341,7 +341,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.managed",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-managed-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.connection-lost.desktop",
@@ -369,7 +369,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.connection-lost",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-connection-lost-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.browse.connection-lost.mobile",
@@ -397,7 +397,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.connection-lost",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-connection-lost-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.profile.switcher-open.desktop",
@@ -423,7 +423,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#profile.switcher-open",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/profile-switcher-open-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.profile.switcher-open.mobile",
@@ -449,7 +449,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#profile.switcher-open",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/profile-switcher-open-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.reveal.pin-entry.desktop",
@@ -475,7 +475,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-entry",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/reveal-pin-entry-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.reveal.pin-entry.mobile",
@@ -501,7 +501,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-entry",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/reveal-pin-entry-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.reveal.pin-denied.desktop",
@@ -527,7 +527,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-denied",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/reveal-pin-denied-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.reveal.pin-denied.mobile",
@@ -553,7 +553,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-denied",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/reveal-pin-denied-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.entity-detail.populated.desktop",
@@ -582,7 +582,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#entity-detail.populated",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/entity-detail-populated-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.entity-detail.populated.mobile",
@@ -611,7 +611,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#entity-detail.populated",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/entity-detail-populated-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.media-detail.populated.desktop",
@@ -638,7 +638,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#media-detail.populated",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/media-detail-populated-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.media-detail.populated.mobile",
@@ -665,7 +665,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#media-detail.populated",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/media-detail-populated-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.see-all.populated.desktop",
@@ -693,7 +693,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#see-all.populated",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/see-all-populated-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.see-all.populated.mobile",
@@ -721,7 +721,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#see-all.populated",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/see-all-populated-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.search.results.desktop",
@@ -747,7 +747,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.results",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/search-results-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.search.results.mobile",
@@ -773,7 +773,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.results",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/search-results-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.search.empty.desktop",
@@ -800,7 +800,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.empty",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/search-empty-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.search.empty.mobile",
@@ -827,7 +827,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.empty",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/search-empty-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.manage.libraries.desktop",
@@ -856,7 +856,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.libraries",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/manage-libraries-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.manage.libraries.mobile",
@@ -885,7 +885,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.libraries",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/manage-libraries-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.manage.tags.desktop",
@@ -914,7 +914,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.tags",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/manage-tags-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.manage.tags.mobile",
@@ -943,7 +943,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.tags",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/manage-tags-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.promote.code-entry.desktop",
@@ -970,7 +970,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#promote.code-entry",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/promote-code-entry-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.promote.code-entry.mobile",
@@ -997,7 +997,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#promote.code-entry",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/promote-code-entry-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.locked.desktop",
@@ -1023,7 +1023,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.locked",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-locked-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.locked.mobile",
@@ -1049,7 +1049,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.locked",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-locked-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.unlocked.desktop",
@@ -1079,7 +1079,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.unlocked",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-unlocked-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.unlocked.mobile",
@@ -1109,7 +1109,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.unlocked",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-unlocked-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.transport-overlay.desktop",
@@ -1139,7 +1139,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.transport-overlay",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-transport-overlay-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.transport-overlay.mobile",
@@ -1169,7 +1169,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.transport-overlay",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-transport-overlay-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.audio-menu.desktop",
@@ -1196,7 +1196,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.audio-menu",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-audio-menu-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.audio-menu.mobile",
@@ -1223,7 +1223,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.audio-menu",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-audio-menu-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.subtitle-menu.desktop",
@@ -1250,7 +1250,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.subtitle-menu",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-subtitle-menu-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.subtitle-menu.mobile",
@@ -1277,7 +1277,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.subtitle-menu",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-subtitle-menu-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.quality-menu.desktop",
@@ -1305,7 +1305,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.quality-menu",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-quality-menu-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.quality-menu.mobile",
@@ -1333,7 +1333,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.quality-menu",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-quality-menu-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.info-overlay.desktop",
@@ -1361,7 +1361,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.info-overlay",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-info-overlay-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.info-overlay.mobile",
@@ -1389,7 +1389,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.info-overlay",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-info-overlay-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.terminal-hidden.desktop",
@@ -1419,7 +1419,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.terminal-hidden",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-terminal-hidden-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.terminal-hidden.mobile",
@@ -1449,7 +1449,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.terminal-hidden",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-terminal-hidden-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.decoded-frame.desktop",
@@ -1476,7 +1476,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.decoded-frame",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-decoded-frame-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.player.decoded-frame.mobile",
@@ -1503,7 +1503,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.decoded-frame",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-decoded-frame-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.onboarding-wizard.desktop",
@@ -1530,7 +1530,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.onboarding-wizard",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-onboarding-wizard-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.onboarding-wizard.mobile",
@@ -1557,7 +1557,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.onboarding-wizard",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-onboarding-wizard-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.admin-login.desktop",
@@ -1583,7 +1583,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.admin-login",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-admin-login-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.admin-login.mobile",
@@ -1609,7 +1609,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.admin-login",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-admin-login-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.libraries.desktop",
@@ -1636,7 +1636,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.libraries",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-libraries-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.libraries.mobile",
@@ -1663,7 +1663,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.libraries",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-libraries-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.plugins.desktop",
@@ -1691,7 +1691,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.plugins",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-plugins-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.plugins.mobile",
@@ -1719,7 +1719,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.plugins",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-plugins-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.identification.desktop",
@@ -1746,7 +1746,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.identification",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-identification-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.identification.mobile",
@@ -1773,7 +1773,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.identification",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-identification-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.profiles-access.desktop",
@@ -1804,7 +1804,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.profiles-access",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-profiles-access-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.profiles-access.mobile",
@@ -1835,7 +1835,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.profiles-access",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-profiles-access-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.layout-editor.desktop",
@@ -1863,7 +1863,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.layout-editor",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-layout-editor-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.layout-editor.mobile",
@@ -1891,7 +1891,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.layout-editor",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-layout-editor-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.restrictions.desktop",
@@ -1919,7 +1919,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.restrictions",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-restrictions-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.restrictions.mobile",
@@ -1947,7 +1947,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.restrictions",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-restrictions-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.operations-jobs.desktop",
@@ -1977,7 +1977,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-jobs",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-jobs-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.operations-jobs.mobile",
@@ -2007,7 +2007,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-jobs",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-jobs-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.operations-live-sessions.desktop",
@@ -2033,7 +2033,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-live-sessions",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-live-sessions-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.operations-live-sessions.mobile",
@@ -2059,7 +2059,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-live-sessions",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-live-sessions-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.operations-transcode.desktop",
@@ -2086,7 +2086,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-transcode",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-transcode-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.operations-transcode.mobile",
@@ -2113,7 +2113,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-transcode",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-transcode-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.operations-trash.desktop",
@@ -2140,7 +2140,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-trash",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-trash-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.operations-trash.mobile",
@@ -2167,7 +2167,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-trash",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-trash-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.activity.desktop",
@@ -2194,7 +2194,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.activity",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-activity-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.console.activity.mobile",
@@ -2221,7 +2221,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.activity",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-activity-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.mydata.export.desktop",
@@ -2247,7 +2247,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.export",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/mydata-export-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.mydata.export.mobile",
@@ -2273,7 +2273,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.export",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/mydata-export-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.mydata.delete-confirm.desktop",
@@ -2299,7 +2299,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.delete-confirm",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/mydata-delete-confirm-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.mydata.delete-confirm.mobile",
@@ -2325,7 +2325,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.delete-confirm",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/mydata-delete-confirm-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.migration-wizard.empty.desktop",
@@ -2351,7 +2351,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.empty",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/migration-wizard-empty-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.migration-wizard.empty.mobile",
@@ -2377,7 +2377,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.empty",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/migration-wizard-empty-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.migration-wizard.run-confirm.desktop",
@@ -2403,7 +2403,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.run-confirm",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/migration-wizard-run-confirm-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.migration-wizard.run-confirm.mobile",
@@ -2429,7 +2429,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.run-confirm",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/migration-wizard-run-confirm-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.pairing-mint.viewer-code.desktop",
@@ -2456,7 +2456,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.viewer-code",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/pairing-mint-viewer-code-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.pairing-mint.viewer-code.mobile",
@@ -2483,7 +2483,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.viewer-code",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/pairing-mint-viewer-code-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.pairing-mint.manager-code.desktop",
@@ -2510,7 +2510,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.manager-code",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/pairing-mint-manager-code-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.pairing-mint.manager-code.mobile",
@@ -2537,7 +2537,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.manager-code",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/pairing-mint-manager-code-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.pairing-mint.error.desktop",
@@ -2563,7 +2563,7 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.error",
     "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/pairing-mint-error-desktop.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   },
   {
     "id": "web.pairing-mint.error.mobile",
@@ -2589,6 +2589,6 @@
     "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.error",
     "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/pairing-mint-error-mobile.png",
     "status": "captured",
-    "driverSha256": "374f40d54f093361f3810bc0360fb27179bbe31345f1ed5d73af5b1ae6bc12c7"
+    "driverSha256": "a2c9108e8057ab697dad78de5fef2e054a6805e6efd782838a91ec7d3b6c7ebb"
   }
 ]

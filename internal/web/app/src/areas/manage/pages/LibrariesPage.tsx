@@ -589,7 +589,6 @@ function LibraryRow({
           <Button
             type="button"
             variant="ghost"
-            aria-label={library.title}
             aria-expanded={expanded}
             aria-controls={panelID}
             className="group h-auto w-full justify-start gap-3 whitespace-normal px-1 py-2 text-start has-[>svg]:px-1"
