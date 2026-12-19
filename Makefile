@@ -193,6 +193,8 @@ web-strings-rerecord:
 
 # CORE-4736: these self-tests import locked web packages, and `make gate` runs
 # them before gate-entry, so restore the install first; a matching one is reused.
+# A stale install in a shared checkout is reinstalled with `npm ci`, which
+# replaces node_modules under any dev server running from it.
 web-deps:
 	@script/web-deps.sh
 

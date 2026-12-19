@@ -170,6 +170,29 @@ node -e 'const f=process.argv[1];const j=require(f);j.packages["node_modules/fse
 run "$OPT"
 [[ "$RC" -eq 0 && "$(npm_calls)" -eq 0 ]] || fail "a recorded optional package without a directory must not be stale"
 
+# An optional binary for this machine is required: its deletion is stale.
+node -e '
+const f=process.argv[1];const j=require(f);
+j.packages["node_modules/@native/here"]={version:"1.0.0",optional:true,os:[process.platform],cpu:[process.arch]};
+j.packages["node_modules/@native/elsewhere"]={version:"1.0.0",optional:true,os:["!"+process.platform]};
+require("fs").writeFileSync(f,JSON.stringify(j))' "$OPT/package-lock.json"
+node -e '
+const fs=require("fs");const app=process.argv[1];const f=app+"/node_modules/.package-lock.json";const j=require(f);
+j.packages["node_modules/@native/here"]={version:"1.0.0",optional:true};
+j.packages["node_modules/@native/elsewhere"]={version:"1.0.0",optional:true};
+fs.mkdirSync(app+"/node_modules/@native/here",{recursive:true});fs.writeFileSync(app+"/node_modules/@native/here/package.json","{}");
+fs.writeFileSync(f,JSON.stringify(j))' "$OPT"
+run "$OPT"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 0 ]] || fail "an installed native binary and an absent foreign one must be fresh"
+rm -rf "$OPT/node_modules/@native/here"
+FAKE_NPM_FAIL=1 run "$OPT"
+grep -q '@native/here is recorded but its directory is missing' "$TMP/out" || fail "a deleted native binary must be stale"
+# Drop the native entries again so the fake npm can rebuild the install.
+node -e 'const f=process.argv[1];const j=require(f);delete j.packages["node_modules/@native/here"];delete j.packages["node_modules/@native/elsewhere"];require("fs").writeFileSync(f,JSON.stringify(j))' \
+  "$OPT/package-lock.json"
+run "$OPT"
+[[ "$RC" -eq 0 ]] || fail "rebuild after native case failed"
+
 # A lockfile bump on an owned install: reinstalled.
 node -e 'const f=process.argv[1];const j=require(f);j.packages["node_modules/playwright-core"].version="1.52.0";require("fs").writeFileSync(f,JSON.stringify(j))' \
   "$OPT/package-lock.json"

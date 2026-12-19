@@ -10,8 +10,11 @@
 # Stale means package.json declares dependencies the lockfile root does not
 # record, a locked non-optional package is absent (no record in npm's hidden
 # lockfile node_modules/.package-lock.json, or no directory), or an installed
-# version differs from the lockfile. Optional packages are skipped: npm records
-# other platforms' optional binaries without installing them. The package.json
+# version differs from the lockfile. An optional package counts only when it is
+# a native binary for this machine (os/cpu fields select it, no libc, which node
+# cannot tell apart) and npm recorded installing it. npm records other
+# platforms' binaries without directories, and optional packages pulled in by
+# those carry no os/cpu fields at all. The package.json
 # comparison keeps `npm ci`'s lock verification on the reuse path: drift is
 # stale, so `npm ci` runs and refuses the lockfile that disagrees.
 #
@@ -80,8 +83,19 @@ if (fs.existsSync(path.join(app, "package.json"))) {
     }
   }
 }
+// npm's os/cpu lists: plain names allow, "!name" excludes.
+const selects = (list, value) => {
+  if (!Array.isArray(list) || list.length === 0) return true;
+  if (list.includes(`!${value}`)) return false;
+  const allowed = list.filter((item) => !item.startsWith("!"));
+  return allowed.length === 0 || allowed.includes(value);
+};
+const required = (key, entry) =>
+  !entry.optional ||
+  (Boolean(hidden[key]) && !entry.libc && Boolean(entry.os || entry.cpu) &&
+    selects(entry.os, process.platform) && selects(entry.cpu, process.arch));
 for (const [key, entry] of Object.entries(locked)) {
-  if (!key.startsWith("node_modules/") || entry.optional) continue;
+  if (!key.startsWith("node_modules/") || !required(key, entry)) continue;
   const installed = hidden[key];
   // npm's record outlives a package directory deleted after the install.
   if (installed && !fs.existsSync(path.join(app, key, "package.json"))) {
