@@ -78,6 +78,8 @@
 - [x] 4.2 Option/Alt loupe on B panes, ended by keyup, Escape, blur, hidden page or close
       - Review (2026-12-18): a pointer resting on pane A no longer blocks the loupe; the focused
         B pane takes it.
+      - Review (2026-12-18): releasing Alt ends the loupe before the text-field, Ctrl/Meta and
+        dialog guards, so focus moving to a search field or the shortcut sheet cannot strand it.
 - [x] 4.3 Tests: locked transforms across differing resolutions; unlocked independence; Lock-on
       adopts the focused pane; refusals for 1 and 5 photos; the loupe hold/release and blur,
       visibility and Escape cancel paths restore B with an unchanged transform and no writes

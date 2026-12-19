@@ -182,14 +182,21 @@ Turning Lock on SHALL adopt the focused pane's transform for all panes.
 In compare, holding Option (Alt) while a pane other than the first selected photo has focus or the
 pointer SHALL show the first selected photo in that pane at that pane's current transform. Releasing
 Option, pressing Escape, the window losing focus, the page becoming hidden, or compare closing SHALL
-each end the loupe and restore the pane's own photo. The loupe SHALL NOT change any flag, rating or
-transform.
+each end the loupe and restore the pane's own photo. Releasing Option SHALL end the loupe wherever
+focus is, including a text field, a dialog or the shortcut sheet. The loupe SHALL NOT change any
+flag, rating or transform.
 
 #### Scenario: Hold and release
 
 - **WHEN** the viewer holds Option over pane B and then releases it
 - **THEN** pane B shows photo A while Option is held and photo B again after release, at an
   unchanged transform
+
+#### Scenario: Release in a text field
+
+- **WHEN** the viewer holds Option over pane B, focuses a text field or opens the shortcut sheet,
+  and then releases Option
+- **THEN** pane B shows photo B again
 
 #### Scenario: Blur cancels
 

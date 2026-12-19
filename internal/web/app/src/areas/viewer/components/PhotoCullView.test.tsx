@@ -895,6 +895,39 @@ describe("ab-loupe", () => {
     expect(storage.length).toBe(0);
   });
 
+  it("ends on Alt release in a text field, a dialog or with the shortcut sheet open", async () => {
+    const { container } = renderView();
+    openCompareOf(2);
+    press("ArrowRight");
+    const paneB = () =>
+      container.querySelector('figure[data-pane="B"]')?.getAttribute("data-shown");
+    const holdAlt = () => {
+      fireEvent.keyDown(window, { key: "Alt", code: "AltLeft", altKey: true });
+      expect(paneB()).toBe("a");
+    };
+    // The Library search field, clicked while Alt is held.
+    const field = document.body.appendChild(document.createElement("input"));
+    const dialog = document.body.appendChild(document.createElement("div"));
+    dialog.setAttribute("role", "dialog");
+    const inDialog = dialog.appendChild(document.createElement("button"));
+    try {
+      holdAlt();
+      fireEvent.keyUp(field, { key: "Alt", code: "AltLeft" });
+      expect(paneB()).toBe("b");
+      holdAlt();
+      fireEvent.keyUp(inDialog, { key: "Alt", code: "AltLeft" });
+      expect(paneB()).toBe("b");
+    } finally {
+      field.remove();
+      dialog.remove();
+    }
+    holdAlt();
+    fireEvent.click(screen.getByRole("button", { name: "Shortcuts" }));
+    await screen.findByTestId("photo-cull-sheet");
+    fireEvent.keyUp(window, { key: "Alt", code: "AltLeft" });
+    expect(paneB()).toBe("b");
+  });
+
   it("does nothing over pane A", () => {
     const { container } = renderView();
     openCompareOf(2);

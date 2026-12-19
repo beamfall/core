@@ -342,6 +342,13 @@ describe("ab-loupe", () => {
       type: "loupe-end",
     });
     expect(cullKey("loupe", key({ key: "Escape" }))).toEqual({ type: "loupe-end" });
+    // Releasing Alt ends the loupe even in a text field or with Ctrl or Meta still held.
+    const field = document.createElement("input");
+    for (const over of [{ target: field }, { ctrlKey: true }, { metaKey: true }]) {
+      expect(
+        cullKey("loupe", key({ type: "keyup", key: "Alt", code: "AltLeft", ...over })),
+      ).toEqual({ type: "loupe-end" });
+    }
     expect(cullKey("loupe", key({ key: "p", code: "KeyP", altKey: true }))).toBeNull();
     expect(cullKey("compare", key({ key: "π", code: "KeyP", altKey: true }))).toBeNull();
   });

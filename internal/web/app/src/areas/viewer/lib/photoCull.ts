@@ -159,11 +159,12 @@ function digitStars(code: string): number | null {
  * that needs Shift for digits still rates.
  */
 export function cullKey(context: CullContext, k: CullKeyInput): CullAction | null {
+  // Releasing Alt ends the loupe wherever focus went: a held key must never strand it.
+  if (context === "loupe" && k.key === "Alt" && k.type === "keyup") return { type: "loupe-end" };
   if (k.isComposing || k.ctrlKey || k.metaKey) return null;
   if (isEditableTarget(k.target)) return null;
 
   if (context === "loupe") {
-    if (k.key === "Alt" && k.type === "keyup") return { type: "loupe-end" };
     if (k.key === "Escape" && k.type === "keydown") return { type: "loupe-end" };
     return null;
   }

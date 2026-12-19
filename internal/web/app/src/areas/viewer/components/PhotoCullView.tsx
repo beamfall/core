@@ -539,9 +539,12 @@ export function PhotoCullView({
   sheetRef.current = sheetOpen;
   useEffect(() => {
     function onKey(kb: KeyboardEvent) {
-      if (sheetRef.current || kb.defaultPrevented) return;
+      // Releasing Alt ends the loupe even when the sheet or another dialog has the keys.
+      const endsLoupe = contextRef.current === "loupe" && kb.type === "keyup" && kb.key === "Alt";
+      if (!endsLoupe && (sheetRef.current || kb.defaultPrevented)) return;
       // A dialog (the sheet, a reset confirmation) owns its keys.
       if (
+        !endsLoupe &&
         kb.target instanceof Element &&
         kb.target.closest('[role="dialog"], [role="alertdialog"]')
       ) {
