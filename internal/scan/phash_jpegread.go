@@ -10,13 +10,19 @@ import (
 // exceed the buffer limit, so the caller streams the file instead.
 var errJPEGPayloadTooLarge = errors.New("scan: JPEG payload exceeds buffer limit")
 
+// errJPEGNoEnd reports that the marker walk reached EOF before the
+// end-of-image marker. image/jpeg fails on such a file, so the caller streams
+// it to get that error instead of buffering it and decoding it twice.
+var errJPEGNoEnd = errors.New("scan: JPEG has no end-of-image marker")
+
 // readJPEGPayload reads a JPEG from r through its end-of-image marker, so a
 // trailer the decoder never reads (a motion photo's video) is neither read
 // into memory nor kept. It walks marker segments by length, which skips an
 // EXIF thumbnail's own end marker, and scans entropy-coded data for the next
-// marker. Anything it does not recognise, and a file without an end marker,
-// is read through EOF, so the result always holds every byte image/jpeg
-// would read. More than limit bytes returns errJPEGPayloadTooLarge.
+// marker. Anything it does not recognise is read through EOF, so the result
+// always holds every byte image/jpeg would read. More than limit bytes
+// returns errJPEGPayloadTooLarge, and a walk that reaches EOF before the end
+// marker returns errJPEGNoEnd.
 //
 // The first pass only measures the payload; the second allocates it once at
 // its exact size and reads it. The buffer never grows, so the peak memory is
@@ -47,7 +53,7 @@ func jpegPayloadLength(r io.Reader, limit int64) (int64, error) {
 	done, err := p.markers()
 	if err != nil && !errors.Is(err, errJPEGRest) {
 		if errors.Is(err, io.EOF) {
-			return p.n, nil
+			return 0, errJPEGNoEnd
 		}
 		return 0, err
 	}

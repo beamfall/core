@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -95,6 +96,20 @@ func TestImagePHashSampledJPEGMatchesFullDecode(t *testing.T) {
 	if got != fmt.Sprintf("%016x", want) {
 		t.Errorf("ImagePHash = %s, want %016x", got, want)
 	}
+
+	// A file that ends before its end marker fails with image/jpeg's error.
+	truncated := tagged[:len(tagged)*2/3]
+	_, wantErr := jpeg.Decode(bytes.NewReader(truncated))
+	if wantErr == nil {
+		t.Fatal("image/jpeg decoded the truncated file")
+	}
+	truncPath := filepath.Join(t.TempDir(), "truncated.jpg")
+	if err := os.WriteFile(truncPath, truncated, 0o600); err != nil { //nolint:gosec // path is under this test's t.TempDir()
+		t.Fatal(err)
+	}
+	if _, err := ImagePHash(context.Background(), truncPath); err == nil || !strings.Contains(err.Error(), wantErr.Error()) {
+		t.Errorf("truncated ImagePHash error = %v, want image/jpeg's %v", err, wantErr)
+	}
 }
 
 // TestSampleJPEGRouting: small images, where dHash64 reads most pixels, and
@@ -161,8 +176,10 @@ func TestReadJPEGPayloadStopsAtEndMarker(t *testing.T) {
 			}
 		}
 		truncated := data[:len(data)*2/3]
-		if got, err := readJPEGPayload(bytes.NewReader(truncated), 1<<30); err != nil || !bytes.Equal(got, truncated) {
-			t.Errorf("%s/truncated: read %d bytes (%v), want the whole %d", name, len(got), err, len(truncated))
+		// A file that ends before its end marker streams, so image/jpeg
+		// reports its error without the file being buffered first.
+		if _, err := readJPEGPayload(bytes.NewReader(truncated), 1<<30); !errors.Is(err, errJPEGNoEnd) {
+			t.Errorf("%s/truncated: returned %v, want errJPEGNoEnd", name, err)
 		}
 		if _, err := readJPEGPayload(bytes.NewReader(data), int64(len(data)-1)); !errors.Is(err, errJPEGPayloadTooLarge) {
 			t.Errorf("%s: under-sized limit returned %v, want errJPEGPayloadTooLarge", name, err)
