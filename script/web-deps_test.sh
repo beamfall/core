@@ -18,6 +18,7 @@ set -euo pipefail
 printf '%s\n' "$*" >>"$NPM_LOG"
 [[ "$1" == --prefix && "$3" == ci ]] || { echo "unexpected npm call: $*" >&2; exit 2; }
 [[ "${FAKE_NPM_FAIL:-}" == 1 ]] && { echo "npm ci: lockfile out of sync" >&2; exit 1; }
+sleep "${FAKE_NPM_SLEEP:-0}"
 app="$2"
 rm -rf "$app/node_modules"
 mkdir -p "$app/node_modules"
@@ -27,13 +28,17 @@ const fs = require("node:fs");
 const lock = JSON.parse(fs.readFileSync(process.argv[1] + "/package-lock.json", "utf8"));
 const packages = {};
 for (const [k, v] of Object.entries(lock.packages)) {
-  if (k.startsWith("node_modules/") && !v.optional) packages[k] = { version: v.version };
+  if (!k.startsWith("node_modules/") || v.optional) continue;
+  packages[k] = { version: v.version };
+  fs.mkdirSync(process.argv[1] + "/" + k, { recursive: true });
+  fs.writeFileSync(process.argv[1] + "/" + k + "/package.json", "{}");
 }
 fs.writeFileSync(process.argv[1] + "/node_modules/.package-lock.json", JSON.stringify({ packages }));
 ' "$app"
 SH
 chmod +x "$FAKE_NPM"
 export NPM_LOG
+export BEAMFALL_WEB_DEPS_LOCK="$TMP/web-deps.lock"
 
 new_app() {  # new_app <dir>: a lockfile with one required and one optional package
   mkdir -p "$1"
@@ -80,6 +85,27 @@ echo '{"packages":{}}' >"$APP/node_modules/.package-lock.json"
 run "$APP"
 [[ "$RC" -eq 0 && "$(npm_calls)" -eq 1 ]] || fail "missing locked package must reinstall"
 grep -q 'playwright-core is locked but not installed' "$TMP/out" || fail "missing package must be named"
+
+# A package directory deleted after the install, its record intact: reinstalled.
+rm -rf "$APP/node_modules/playwright-core"
+run "$APP"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 1 ]] || fail "deleted package directory must reinstall"
+grep -q 'playwright-core is recorded but its directory is missing' "$TMP/out" || fail "deleted directory must be named"
+[[ -f "$APP/node_modules/playwright-core/package.json" ]] || fail "reinstall must restore the package"
+
+# Two concurrent runs on a clean checkout: one installs, the other waits and reuses.
+CONC="$TMP/concurrent"
+new_app "$CONC"
+: >"$NPM_LOG"
+for n in 1 2; do
+  FAKE_NPM_SLEEP=1 BEAMFALL_WEB_DEPS_APP="$CONC" BEAMFALL_WEB_DEPS_NPM="$FAKE_NPM" \
+    "$ROOT/script/web-deps.sh" >"$TMP/conc$n.out" 2>&1 &
+done
+wait %1 || fail "first concurrent run failed"
+wait %2 || fail "second concurrent run failed"
+[[ "$(npm_calls)" -eq 1 ]] || fail "concurrent runs must install once, got $(npm_calls)"
+cat "$TMP/conc1.out" "$TMP/conc2.out" | grep -q 'reusing locked install' \
+  || fail "the waiting run must reuse the finished install"
 
 # node_modules without npm's hidden lockfile: not trusted, reinstalled.
 rm "$APP/node_modules/.package-lock.json"

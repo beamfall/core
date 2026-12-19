@@ -15,11 +15,29 @@
 #
 # A symlinked node_modules is someone else's install (shared worktree layouts),
 # so a stale one is reported, never rewritten.
+#
+# This runs before gate-entry takes the gate locks, so two gates in one checkout
+# could both run `npm ci` and delete files under each other. The check and the
+# install hold an exclusive per-worktree lock; whoever waits then finds the
+# finished install fresh and reuses it, so no consumer sees a reinstall.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${BEAMFALL_WEB_DEPS_APP:-$ROOT/internal/web/app}"
 NPM="${BEAMFALL_WEB_DEPS_NPM:-npm}"
+
+if [[ -z "${BEAMFALL_WEB_DEPS_LOCKED:-}" ]]; then
+  lock="${BEAMFALL_WEB_DEPS_LOCK:-$(git -C "$ROOT" rev-parse --absolute-git-dir)/web-deps.lock}"
+  # macOS has no flock(1): hold the lock on an inherited descriptor and re-exec.
+  exec python3 -c '
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.set_inheritable(fd, True)
+os.environ["BEAMFALL_WEB_DEPS_LOCKED"] = "1"
+os.execvp(sys.argv[2], sys.argv[2:])
+' "$lock" "$0" "$@"
+fi
 
 # Prints "fresh", or "stale: <reason>" for an install that does not match.
 install_state() {
@@ -39,6 +57,11 @@ const locked = read("package-lock.json").packages ?? {};
 for (const [key, entry] of Object.entries(locked)) {
   if (!key.startsWith("node_modules/")) continue;
   const installed = hidden[key];
+  // npm's record outlives a package directory deleted after the install.
+  if (installed && !fs.existsSync(path.join(app, key, "package.json"))) {
+    console.log(`stale: ${key.slice("node_modules/".length)} is recorded but its directory is missing`);
+    process.exit(0);
+  }
   if (!installed) {
     if (entry.optional) continue;
     console.log(`stale: ${key.slice("node_modules/".length)} is locked but not installed`);
