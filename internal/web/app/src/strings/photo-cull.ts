@@ -4,6 +4,7 @@ export const photoCullStrings = {
     photoCullModeToggle: "Cull",
     photoCullLoading: "Loading photos…",
     photoCullLoadFailed: "Photos could not be loaded for culling.",
+    photoCullReloadFailed: "The photo list could not be refreshed, so it may be out of date.",
     photoCullHeading: "Photo culling",
     photoCullKeyPick: "Pick",
     photoCullKeyReject: "Reject",
@@ -31,7 +32,8 @@ export const photoCullStrings = {
     photoCullUnrated: "Unrated",
     photoCullRatingCleared: "Rating cleared",
     photoCullRatingFailed: "Rating not saved",
-    photoCullRatingsReadFailed: "Some ratings could not be checked, so this list may be incomplete.",
+    photoCullRatingsReadFailed:
+      "Some ratings could not be checked, so this list may be incomplete.",
     photoCullFlagLimit: "This device holds all the flags it can. Clear flags for a Library first.",
     photoCullSelectionCleared: "Selection cleared",
     photoCullCheckingRatings: "Checking ratings: {known} of {total}",
@@ -56,6 +58,8 @@ export const photoCullStrings = {
     photoCullModeToggle: "Trier",
     photoCullLoading: "Chargement des photos…",
     photoCullLoadFailed: "Impossible de charger les photos à trier.",
+    photoCullReloadFailed:
+      "La liste des photos n’a pas pu être actualisée et n’est peut-être plus à jour.",
     photoCullHeading: "Tri des photos",
     photoCullKeyPick: "Retenir",
     photoCullKeyReject: "Rejeter",
@@ -114,6 +118,8 @@ export const photoCullStrings = {
     photoCullModeToggle: "Aussortieren",
     photoCullLoading: "Fotos werden geladen…",
     photoCullLoadFailed: "Die Fotos zum Aussortieren konnten nicht geladen werden.",
+    photoCullReloadFailed:
+      "Die Fotoliste konnte nicht aktualisiert werden und ist möglicherweise veraltet.",
     photoCullHeading: "Fotos aussortieren",
     photoCullKeyPick: "Auswählen",
     photoCullKeyReject: "Ablehnen",
@@ -172,6 +178,8 @@ export const photoCullStrings = {
     photoCullModeToggle: "Descartar",
     photoCullLoading: "Cargando fotos…",
     photoCullLoadFailed: "No se pudieron cargar las fotos para descartar.",
+    photoCullReloadFailed:
+      "No se pudo actualizar la lista de fotos, así que puede estar desactualizada.",
     photoCullHeading: "Descarte de fotos",
     photoCullKeyPick: "Elegir",
     photoCullKeyReject: "Rechazar",
@@ -229,6 +237,8 @@ export const photoCullStrings = {
     photoCullModeToggle: "Triar",
     photoCullLoading: "Carregando fotos…",
     photoCullLoadFailed: "Não foi possível carregar as fotos para triagem.",
+    photoCullReloadFailed:
+      "Não foi possível atualizar a lista de fotos, então ela pode estar desatualizada.",
     photoCullHeading: "Triagem de fotos",
     photoCullKeyPick: "Escolher",
     photoCullKeyReject: "Rejeitar",

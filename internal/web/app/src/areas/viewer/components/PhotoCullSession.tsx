@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { InlineAlert } from "@/components/layout";
+import { InlineAlert, StateView } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { fetchItemState, setRating } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { type PhotoCullScope, photoCullServerScope } from "@/lib/photoCullStore";
+import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import { fetchDirectStream } from "../lib/imageViewer";
 import {
   fetchLibraryItems,
@@ -56,7 +57,8 @@ const imageURL = (mediaID: string) => fetchDirectStream(mediaID);
 type Load =
   | { status: "loading" }
   | { status: "failed" }
-  | { status: "ready"; items: SourceItem[]; capped: boolean };
+  // reloadFailed: a membership reload failed after a successful load; the earlier photos stay.
+  | { status: "ready"; items: SourceItem[]; capped: boolean; reloadFailed?: boolean };
 
 export function PhotoCullSession({
   libraryID,
@@ -115,7 +117,9 @@ export function PhotoCullSession({
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
-    setLoad((current) => (current.status === "ready" ? current : { status: "loading" }));
+    setLoad((current) =>
+      current.status === "ready" ? { ...current, reloadFailed: false } : { status: "loading" },
+    );
     (async () => {
       const collected: SourceItem[] = [];
       // One page past the cap tells a capped gallery apart from one that fits exactly. The
@@ -140,7 +144,10 @@ export function PhotoCullSession({
         if (active) setLoad({ status: "ready", items: set.items, capped: set.capped });
       },
       () => {
-        if (active) setLoad({ status: "failed" });
+        if (!active) return;
+        setLoad((current) =>
+          current.status === "ready" ? { ...current, reloadFailed: true } : { status: "failed" },
+        );
       },
     );
     return () => {
@@ -154,37 +161,53 @@ export function PhotoCullSession({
     [profileID, libraryID, revealed],
   );
 
+  // A fast load shows nothing rather than flashing the loading line; the status region is
+  // there from the start so the line is announced when it appears.
+  const showLoading = useDelayedLoading(load.status === "loading");
+
   if (load.status === "loading") {
     return (
-      <p role="status" className="text-sm text-[var(--text-muted)]">
-        {t("photoCullLoading")}
+      <p role="status" aria-busy="true" className="text-sm text-[var(--text-muted)]">
+        {showLoading ? t("photoCullLoading") : null}
       </p>
     );
   }
   if (load.status === "failed") {
     return (
-      <div className="flex flex-col items-start gap-2">
-        <InlineAlert tone="danger">{t("photoCullLoadFailed")}</InlineAlert>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setRetry((n) => n + 1)}>
-            {t("jobRetryAction")}
-          </Button>
-          <Button variant="secondary" onClick={onExit}>
+      <StateView
+        kind="error"
+        title={t("photoCullLoadFailed")}
+        onRetry={() => setRetry((n) => n + 1)}
+        retryLabel={t("jobRetryAction")}
+        action={
+          <Button variant="secondary" size="sm" onClick={onExit}>
             {t("photoCullExit")}
           </Button>
-        </div>
-      </div>
+        }
+      />
     );
   }
+  // The alert sits in a fixed slot before the view, so showing it never remounts the view and
+  // the culling state (selection, focus, compare) survives a failed reload.
   return (
-    <PhotoCullView
-      items={load.items}
-      capped={load.capped}
-      scope={scope}
-      ratingApi={sessionRatingApi}
-      imageURL={imageURL}
-      engagementEpoch={ratingsEpoch}
-      onExit={onExit}
-    />
+    <>
+      {load.reloadFailed && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <InlineAlert tone="danger">{t("photoCullReloadFailed")}</InlineAlert>
+          <Button variant="outline" size="sm" onClick={() => setRetry((n) => n + 1)}>
+            {t("jobRetryAction")}
+          </Button>
+        </div>
+      )}
+      <PhotoCullView
+        items={load.items}
+        capped={load.capped}
+        scope={scope}
+        ratingApi={sessionRatingApi}
+        imageURL={imageURL}
+        engagementEpoch={ratingsEpoch}
+        onExit={onExit}
+      />
+    </>
   );
 }

@@ -43,6 +43,9 @@
 - [x] 3.2 Filters All, Picks, Rejects, Rated and Unrated, with partial-progress state
       - Review (2026-12-18): a photo the filter hides hands focus to the next shown photo in
         order, or the previous at the end, not the first shown (`focusAfterHide`).
+      - Review (2026-12-18): the session's loading line waits 120 ms (`useDelayedLoading`), a
+        failed first load uses `StateView`, and a failed membership reload keeps the photos with
+        an inline error and Retry.
 - [x] 3.3 Tests: every key in each context; the editable-target, IME, Ctrl/Meta and auto-repeat
       guards; digit `code` matching; the partial filter neither shows nor counts unknown items;
       `?` lists only the context's keys; Escape returns focus

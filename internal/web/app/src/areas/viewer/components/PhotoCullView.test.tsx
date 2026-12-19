@@ -803,12 +803,70 @@ describe("photo cull session", () => {
       resolvers[0](page([photo("secret")]));
     });
     expect(screen.queryByText(/Photo secret/)).toBeNull();
-    expect(screen.getByText("Loading photos…")).toBeTruthy();
+    expect(await screen.findByText("Loading photos…")).toBeTruthy();
     await act(async () => {
       resolvers[1](page([photo("mine")]));
     });
     expect(view.container.querySelector('[data-media-id="mine"]')).toBeTruthy();
     expect(view.container.querySelector('[data-media-id="secret"]')).toBeNull();
+  });
+
+  function plainSession(loadPage: unknown, membershipEpoch = 0) {
+    return wrap(
+      <PhotoCullSession
+        libraryID="lib1"
+        request={{ state: {} as never }}
+        profileID="p1"
+        revealed={false}
+        engagementEpoch={0}
+        membershipEpoch={membershipEpoch}
+        onExit={() => {}}
+        loadPage={loadPage as never}
+      />,
+    );
+  }
+
+  it("holds the loading line back for a fast load", async () => {
+    let resolve: (value: LibraryItemsPage) => void = () => {};
+    const loadPage = vi.fn(() => new Promise<LibraryItemsPage>((done) => (resolve = done)));
+    render(plainSession(loadPage));
+    expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("Loading photos…")).toBeNull();
+    expect(await screen.findByText("Loading photos…")).toBeTruthy();
+    await act(async () => resolve(page([photo("a")])));
+    expect(screen.queryByText("Loading photos…")).toBeNull();
+  });
+
+  it("offers a retry when the first load fails", async () => {
+    const loadPage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(page([photo("a")]));
+    const view = render(plainSession(loadPage));
+    const alert = await screen.findByRole("alert");
+    expect(alert.closest('[data-slot="state-view"]')).toBeTruthy();
+    expect(alert.textContent).toContain("Photos could not be loaded for culling.");
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(view.container.querySelector('[data-media-id="a"]')).toBeTruthy());
+  });
+
+  it("keeps its photos and culling state when a reload fails, and retries in place", async () => {
+    const loadPage = vi.fn(async () => page(["a", "b"].map(photo)));
+    const view = render(plainSession(loadPage));
+    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeTruthy());
+    press(" ", { code: "Space" });
+    loadPage.mockRejectedValueOnce(new Error("offline"));
+    view.rerender(plainSession(loadPage, 1));
+    expect(
+      await screen.findByText("The photo list could not be refreshed, so it may be out of date."),
+    ).toBeTruthy();
+    expect(shownCards(view.container)).toEqual(["a", "b"]);
+    expect(card(view.container, "a").getAttribute("aria-pressed")).toBe("true");
+    loadPage.mockResolvedValue(page([photo("a")]));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(shownCards(view.container)).toEqual(["a"]));
+    expect(screen.queryByText(/could not be refreshed/)).toBeNull();
+    expect(card(view.container, "a").getAttribute("aria-pressed")).toBe("true");
   });
 
   it("reloads its photos when the gallery's membership changes, keeping what still applies", async () => {

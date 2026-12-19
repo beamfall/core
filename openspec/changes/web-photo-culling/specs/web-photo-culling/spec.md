@@ -18,6 +18,13 @@ SHALL be off by default and SHALL NOT add any GraphQL field, mutation or request
 - **WHEN** the session has no acting Profile
 - **THEN** the culling mode control is not offered
 
+#### Scenario: Loading the culling set
+
+- **WHEN** culling mode starts and its photos take longer than a short delay to load
+- **THEN** a loading status appears after the delay, a failed first load shows an error state with
+  Retry and Exit, and a reload that fails after the photos have loaded keeps those photos and the
+  culling state on screen with an inline error and Retry
+
 ### Requirement: Pick, reject and unflag with P, X and U
 
 In culling mode, `P` SHALL mark the focused photo picked, `X` SHALL mark it rejected, and `U` SHALL
