@@ -568,13 +568,9 @@ export function PhotoCullView({
   }, [compare?.loupe]);
 
   const notKept = store.notKept;
-  // Rated and Unrated wait for every rating; once only failed reads are left, stop "Checking"
-  // and offer a retry of just those.
-  const readsFailed =
-    needsAll &&
-    result.partial &&
-    !ratings.readsPending &&
-    items.some((item) => ratings.readFailed(item.id));
+  // Once only failed reads are left, stop "Checking" and offer a retry of just those. A failed
+  // re-read of a rating already shown counts too: that rating may be out of date.
+  const readsFailed = !ratings.readsPending && items.some((item) => ratings.readFailed(item.id));
   const shortcuts = cullShortcuts(compare ? "compare" : "grid", option);
 
   return (

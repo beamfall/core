@@ -41,6 +41,8 @@
         again only when its photos change.
       - Review (2026-12-18): a refused write on a photo whose rating was unknown reads it again
         (a read from before the write asks again when it lands) instead of leaving it unknown.
+      - Review (2026-12-18): the error and Retry show for any failed read, including a failed
+        re-read of a cached rating, not only while Rated or Unrated is partial.
 - [x] 2.3 Tests: 4 then 0 sends 8 then 0; a refused write reverts; overlapping keys send one
       request; odd server ratings round up; invalidation refetches
 

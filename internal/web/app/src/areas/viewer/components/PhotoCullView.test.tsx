@@ -551,6 +551,36 @@ describe("instant-filter", () => {
     expect(screen.queryByText(/Some ratings could not be checked/)).toBeNull();
   });
 
+  it("reports a failed re-read of a rating already shown and retries it", async () => {
+    api.read.mockImplementation(async (id: string) => (id === "b" ? 8 : 0));
+    const view = renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Unrated" }));
+    await waitFor(() => expect(shownCards(view.container)).toEqual(["a", "c", "d", "e", "f"]));
+    api.read.mockImplementation(async (id: string) => {
+      if (id === "c") throw new Error("offline");
+      return id === "b" ? 8 : 0;
+    });
+    view.rerender(
+      wrap(
+        <PhotoCullView
+          items={ITEMS}
+          scope={SCOPE}
+          ratingApi={api}
+          engagementEpoch={1}
+          onExit={() => {}}
+          storage={storage}
+          platform="MacIntel"
+        />,
+      ),
+    );
+    await screen.findByText(/Some ratings could not be checked/);
+    const before = api.read.mock.calls.length;
+    api.read.mockImplementation(async () => 0);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(/Some ratings could not be checked/)).toBeNull());
+    expect(api.read.mock.calls.slice(before).map(([id]) => id)).toEqual(["c"]);
+  });
+
   it("keeps the filter within a scope and forgets it when the viewer cache clears", () => {
     const first = renderView();
     fireEvent.click(screen.getByRole("button", { name: "Picks" }));

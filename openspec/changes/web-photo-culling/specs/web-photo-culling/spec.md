@@ -104,6 +104,13 @@ is unknown SHALL be counted as neither rated nor unrated.
   some ratings could not be checked, and offers a retry that reads only the failed photos again;
   scrolling or zooming does not re-send a failed read
 
+#### Scenario: A shown rating cannot be re-read
+
+- **WHEN** another session's change makes the view re-read ratings it already shows and a re-read
+  fails
+- **THEN** the view keeps showing the earlier rating, says some ratings could not be checked, and
+  offers the same retry, whichever filter is selected
+
 #### Scenario: Filter hides the focused photo
 
 - **WHEN** a flag or rating change makes the filter hide the focused photo
