@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 )
 
 const (
@@ -28,6 +29,11 @@ const (
 	HybridArtifactVersion = "2.0.0"
 	HybridSuite           = "BFOP-HPKE-MLKEM768-P256-HKDF-SHA256-A256GCM-v2"
 	HybridVectorCount     = 14
+	HybridContract        = "ADR-0208 Amendment (CORE-3809 hybrid wrap, CORE-4781)"
+
+	hybridKEMID  = "0x0050"
+	hybridKDFID  = "0x0001"
+	hybridAEADID = "0x0002"
 
 	hybridPublicKeySize    = mlkem.EncapsulationKeySize768 + 65
 	hybridEncapsulatedSize = mlkem.CiphertextSize768 + 65
@@ -87,21 +93,27 @@ var hybridAADFieldOrder = []string{
 	"device_key_thumbprint", "manifest_sha256", "manifest_revision",
 }
 
-var hybridVectorSemantics = []struct{ description, expected string }{
-	{"golden hybrid unwrap with split ML-KEM-768 and P-256 private keys", "accept"},
-	{"hybrid device_kid preimage, label and suite binding", "accept"},
-	{"AAD_wrap v2 golden bytes", "accept"},
-	{"suite and each of the seven AAD_wrap v2 fields perturbed", "reject"},
-	{"hybrid BFKW envelope wrong length", "reject"},
-	{"hybrid BFKW version, suite, flags or magic altered", "reject"},
-	{"hybrid wrapped CEK tag tamper", "reject"},
-	{"ML-KEM-768 ciphertext tamper", "reject"},
-	{"invalid or altered P-256 encapsulation point", "reject"},
-	{"hybrid BFKW envelope digest mismatch", "reject"},
-	{"hybrid envelope device_kid mismatch", "reject"},
-	{"cross-device hybrid unwrap", "reject"},
-	{"hybrid P-256 half differs from the attested device key", "reject"},
-	{"legacy v1 AAD_wrap presented with a hybrid envelope", "reject"},
+// hybridVectorSemantics pins each vector's meaning and, for list vectors,
+// how many cases it carries, so a generator regression cannot silently drop
+// rejection coverage.
+var hybridVectorSemantics = []struct {
+	description, expected string
+	cases                 int
+}{
+	{"golden hybrid unwrap with split ML-KEM-768 and P-256 private keys", "accept", 0},
+	{"hybrid device_kid preimage, label and suite binding", "accept", 0},
+	{"AAD_wrap v2 golden bytes", "accept", 0},
+	{"suite and each of the seven AAD_wrap v2 fields perturbed", "reject", 8},
+	{"hybrid BFKW envelope wrong length", "reject", 2},
+	{"hybrid BFKW version, suite, flags or magic altered", "reject", 5},
+	{"hybrid wrapped CEK tag tamper", "reject", 2},
+	{"ML-KEM-768 ciphertext tamper", "reject", 2},
+	{"invalid or altered P-256 encapsulation point", "reject", 2},
+	{"hybrid BFKW envelope digest mismatch", "reject", 0},
+	{"hybrid envelope device_kid mismatch", "reject", 2},
+	{"cross-device hybrid unwrap", "reject", 0},
+	{"hybrid P-256 half differs from the attested device key", "reject", 0},
+	{"legacy v1 AAD_wrap presented with a hybrid envelope", "reject", 0},
 }
 
 type hybridKeyHalves struct {
@@ -264,7 +276,7 @@ func GenerateHybrid(goldenJSON []byte) ([]byte, error) {
 	if err := decoder.Decode(&golden); err != nil {
 		return nil, fmt.Errorf("decode golden: %w", err)
 	}
-	if golden.Suite != HybridSuite || golden.KEMID != "0x0050" || golden.KDFID != "0x0001" || golden.AEADID != "0x0002" {
+	if golden.Suite != HybridSuite || golden.KEMID != hybridKEMID || golden.KDFID != hybridKDFID || golden.AEADID != hybridAEADID {
 		return nil, errors.New("golden suite identifiers changed")
 	}
 	seed, err := decodeB64("private_seed", golden.PrivateSeed)
@@ -387,7 +399,7 @@ func GenerateHybrid(goldenJSON []byte) ([]byte, error) {
 	}
 	corpus := HybridCorpus{
 		SchemaVersion: 1, Artifact: HybridArtifactName, ArtifactVersion: HybridArtifactVersion,
-		Contract: "ADR-0208 Amendment (CORE-3809 hybrid wrap, CORE-4781)", Suite: HybridSuite,
+		Contract: HybridContract, Suite: HybridSuite,
 		KEMID: golden.KEMID, KDFID: golden.KDFID, AEADID: golden.AEADID, Vectors: vectors,
 	}
 	for index := range corpus.Vectors {
@@ -412,6 +424,10 @@ func DecodeHybrid(encoded []byte) (HybridCorpus, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&corpus); err != nil {
 		return HybridCorpus{}, err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return HybridCorpus{}, errors.New("decode hybrid wrap-vector corpus: trailing JSON")
 	}
 	return corpus, nil
 }
@@ -455,8 +471,10 @@ func vectorPrivateKey(fields map[string]string) (hpke.PrivateKey, error) {
 // VerifyHybrid replays every vector with the reference verifier and requires
 // each accept vector to succeed and each reject case to fail.
 func VerifyHybrid(corpus HybridCorpus) error {
-	if corpus.Artifact != HybridArtifactName || corpus.ArtifactVersion != HybridArtifactVersion ||
-		corpus.Suite != HybridSuite || len(corpus.Vectors) != HybridVectorCount {
+	if corpus.SchemaVersion != 1 || corpus.Artifact != HybridArtifactName ||
+		corpus.ArtifactVersion != HybridArtifactVersion || corpus.Contract != HybridContract ||
+		corpus.Suite != HybridSuite || corpus.KEMID != hybridKEMID || corpus.KDFID != hybridKDFID ||
+		corpus.AEADID != hybridAEADID || len(corpus.Vectors) != HybridVectorCount {
 		return errors.New("hybrid corpus header or vector count changed")
 	}
 	for index, vector := range corpus.Vectors {
@@ -464,9 +482,28 @@ func VerifyHybrid(corpus HybridCorpus) error {
 		if vector.ID != fmt.Sprintf("H%02d", index+1) || vector.Description != want.description || vector.Expected != want.expected {
 			return fmt.Errorf("vector %d semantics changed", index+1)
 		}
+		if err := verifyHybridCaseCount(vector, want.cases); err != nil {
+			return fmt.Errorf("%s: %w", vector.ID, err)
+		}
 		if err := verifyHybridVector(vector); err != nil {
 			return fmt.Errorf("%s: %w", vector.ID, err)
 		}
+	}
+	return nil
+}
+
+// verifyHybridCaseCount requires a list vector to carry exactly its pinned
+// number of cases, and a single-case vector to carry no lists.
+func verifyHybridCaseCount(vector HybridVector, want int) error {
+	got := 0
+	for name, values := range vector.Lists {
+		if name == "envelope_sha256_base64url" {
+			continue
+		}
+		got += len(values)
+	}
+	if got != want {
+		return fmt.Errorf("carries %d cases, want %d", got, want)
 	}
 	return nil
 }
