@@ -21,6 +21,8 @@
         session never deletes the kept record.
       - Review (2026-12-18): `photoCullLibraryCounts` includes in-memory and Revealed flags, so
         Profile settings offers a reset when storage is blocked.
+      - Review (2026-12-18): device removal leaves a `cleared` token; a store opened before it
+        keeps later flags in memory instead of writing a record back from a stale tab.
 - [x] 1.3 Tests: round trip; Profile isolation; corrupt record discarded; blocked or full storage
       falls back to memory with a not-kept flag; each reset's scope, leaving other keys and Profiles
       intact; a cancelled reset removes nothing

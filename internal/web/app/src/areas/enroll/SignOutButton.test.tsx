@@ -61,7 +61,8 @@ describe("SignOutButton", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Remove this device" }));
     await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
-    expect(cullingKeys()).toEqual([]);
+    // Only the sign-out token is left, which stops an open tab writing its record back.
+    expect(cullingKeys()).toEqual(["beamfall.photoCull.v1.cleared"]);
     expect(localStorage.getItem(UNRELATED)).toBe("kept");
   });
 });

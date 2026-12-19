@@ -9,6 +9,7 @@ import {
   PHOTO_CULL_PREFIX,
   PhotoCullFlagStore,
   type PhotoCullScope,
+  photoCullIndexKey,
   photoCullLibraryCounts,
   photoCullRecordKey,
 } from "./photoCullStore";
@@ -331,6 +332,25 @@ describe("photo cull resets", () => {
   it("device removal leaves no culling record and keeps other storage", () => {
     const storage = seeded();
     clearPhotoCullDevice(storage);
-    expect([...storage.data.keys()]).toEqual(["beamfall.prefs.other"]);
+    expect([...storage.data.keys()].sort()).toEqual([
+      "beamfall.photoCull.v1.cleared",
+      "beamfall.prefs.other",
+    ]);
+  });
+
+  it("a tab open before another tab signed out does not write its record back", () => {
+    const storage = seeded();
+    const stale = new PhotoCullFlagStore(scope(), storage);
+    clearPhotoCullDevice(storage);
+    expect(stale.set("m3", "pick")).toBe("ok");
+    expect(stale.get("m3")).toBe("pick");
+    expect(stale.notKept).toBe("unavailable");
+    expect(storage.getItem(photoCullRecordKey(SERVER, "p1", "lib1"))).toBeNull();
+    expect(storage.getItem(photoCullIndexKey(SERVER, "p1"))).toBeNull();
+    // A store opened after the sign-out (the next page) keeps flags as usual.
+    const fresh = new PhotoCullFlagStore(scope({ libraryID: "lib9" }), storage);
+    fresh.set("n1", "reject");
+    expect(fresh.notKept).toBe("");
+    expect(storage.getItem(photoCullRecordKey(SERVER, "p1", "lib9"))).toContain("n1");
   });
 });

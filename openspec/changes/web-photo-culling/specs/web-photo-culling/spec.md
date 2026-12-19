@@ -231,3 +231,8 @@ ratings or any other stored preference.
 
 - **WHEN** the viewer removes this device
 - **THEN** no culling flag record remains in this browser's storage
+
+#### Scenario: Another tab is open at device removal
+
+- **WHEN** a second tab that was open before the device was removed flags a photo
+- **THEN** that tab keeps the flag in memory and reports it as not kept, and no record is written

@@ -9,6 +9,7 @@
 // Keys, every one under the versioned prefix so a reset can never touch anything else:
 //   beamfall.photoCull.v1.rec.<server>.<profile>.<library>  -> { v: 1, flags: { [id]: flag } }
 //   beamfall.photoCull.v1.index.<server>.<profile>          -> [libraryID, ...]
+//   beamfall.photoCull.v1.cleared                           -> token of the last device removal
 // Each segment is URI-encoded with "." escaped, so the separator is unambiguous.
 //
 // A Revealed session never writes: anything it flags may be restricted media, so its flags
@@ -22,6 +23,17 @@ export const PHOTO_CULL_MAX_FLAGS = 20_000;
 
 const RECORD = `${PHOTO_CULL_PREFIX}rec.`;
 const INDEX = `${PHOTO_CULL_PREFIX}index.`;
+// Changes each time this device is removed (sign-out). A store opened before then must not write
+// its record back from a tab that has not yet noticed the sign-out.
+const CLEARED = `${PHOTO_CULL_PREFIX}cleared`;
+
+function clearedToken(storage: Storage): string | null {
+  try {
+    return storage.getItem(CLEARED);
+  } catch {
+    return null;
+  }
+}
 
 export interface PhotoCullScope {
   /** The server this app talks to (its origin and base path). */
@@ -190,12 +202,15 @@ export class PhotoCullFlagStore {
   private readonly storage: Storage | null;
   private readonly flags: Map<string, CullFlag>;
   private notKeptReason: PhotoCullNotKept;
+  /** The device-removal token when this store opened. */
+  private readonly cleared: string | null;
   /** A stored record was unreadable and was discarded when this store opened. */
   readonly discarded: boolean;
 
   constructor(scope: PhotoCullScope, storage: Storage | null = browserStorage()) {
     this.scope = { ...scope };
     this.storage = scope.revealed ? null : storage;
+    this.cleared = this.storage ? clearedToken(this.storage) : null;
     const remembered = memory.get(memoryKey(scope));
     if (scope.revealed) {
       this.notKeptReason = "revealed";
@@ -285,6 +300,13 @@ export class PhotoCullFlagStore {
     if (!this.storage || this.notKeptReason) return;
     const { server, profileID, libraryID } = this.scope;
     const indexKey = photoCullIndexKey(server, profileID);
+    if (clearedToken(this.storage) !== this.cleared) {
+      // Another tab signed out after this store opened: keep this change in memory only, so the
+      // removed device holds no record again.
+      this.notKeptReason = "unavailable";
+      memory.set(memoryKey(this.scope), this.flags);
+      return;
+    }
     try {
       const libraries = readIndex(this.storage, indexKey).filter((id) => id !== libraryID);
       if (this.flags.size === 0) {
@@ -482,6 +504,11 @@ export function clearPhotoCullDevice(storage: Storage | null = browserStorage())
     } catch {
       // Keep going: every other record still goes.
     }
+  }
+  try {
+    storage.setItem(CLEARED, `${Date.now()}.${Math.random().toString(36).slice(2)}`);
+  } catch {
+    // Blocked storage: nothing could be written back either.
   }
   return removed;
 }
