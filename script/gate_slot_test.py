@@ -429,12 +429,14 @@ class GateSlotTest(SlotCase):
         self.assertRegex(lines[1], f"^gate-slot: waiting 1: .* pid {waiter.pid}, [0-9]+s, label android#97 @abc def: ")
         self.assertRegex(lines[2], f"^gate-slot: waiting 2: .* pid {later.pid}, [0-9]+s, label web#12@0f: ")
         self.assertEqual(len(lines), 3)
+        # The holder stays until released, so the waiter's notice naming it
+        # always comes; read it before any release can let the waiter start.
+        notice = waiter.stderr.readline()
+        self.assertIn("label core#336@6d1b8e59", notice)
         for label in ("holder", "waiter", "later"):
             self.release(label).touch()
         self.assertEqual(self.finish(holder)[0], 0)
-        status, errors = self.finish(waiter)
-        self.assertEqual(status, 0)
-        self.assertIn("label core#336@6d1b8e59", errors)
+        self.assertEqual(self.finish(waiter)[0], 0)
         self.assertEqual(self.finish(later)[0], 0)
 
     def test_status_subcommand_matches_the_option(self) -> None:
