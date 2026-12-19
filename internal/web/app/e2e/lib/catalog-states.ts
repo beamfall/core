@@ -50,11 +50,13 @@ async function home(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
 }
 
-// A routed page: goto, then the page's own h1 is the readiness signal.
+// A routed page: goto, then the page's own h1 is the readiness signal, plus `ready` where the
+// page's data arrives after its h1 with no loading placeholder to wait out.
 function routed(
   auth: CatalogAuth,
   path: string,
   setup?: (page: Page) => Promise<void>,
+  ready?: (page: Page) => Promise<void>,
 ): CatalogDriver {
   return {
     auth,
@@ -62,6 +64,7 @@ function routed(
       await setup?.(page);
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+      await ready?.(page);
     },
   };
 }
@@ -204,8 +207,13 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     },
   },
-  "search.results": routed("viewer", "/web/search?q=sample"),
-  "search.empty": routed("viewer", "/web/search?q=zzzznomatch"),
+  // Live search debounces, then asks the server, with no loading placeholder in between.
+  "search.results": routed("viewer", "/web/search?q=sample", undefined, async (page) => {
+    await expect(page.getByRole("heading", { name: "Search results" })).toBeAttached();
+  }),
+  "search.empty": routed("viewer", "/web/search?q=zzzznomatch", undefined, async (page) => {
+    await expect(page.getByText(/^No results for/)).toBeVisible();
+  }),
   "manage.libraries": routed("manager", "/web/manage/libraries"),
   "manage.tags": routed("manager", "/web/manage/tags"),
   "promote.code-entry": routed("viewer", "/web/promote"),
