@@ -22,9 +22,7 @@ export const PLAYER_LOOK_PRESET_IDS = ["studio", "minimal", "centered", "vinyl",
 export type PlayerLookPresetId = (typeof PLAYER_LOOK_PRESET_IDS)[number];
 export type PlayerLookLayout = "side-by-side" | "artwork-right" | "centered" | "compact";
 export type PlayerLookFieldOrder =
-  | "artist-album-title"
-  | "title-artist-album"
-  | "album-artist-title";
+  "artist-album-title" | "title-artist-album" | "album-artist-title";
 export type PlayerLookVerticalAlign = "top" | "center" | "bottom";
 export type PlayerLookTextAlign = "left" | "center" | "right";
 export type PlayerLookArtworkSize = "sm" | "md" | "lg";

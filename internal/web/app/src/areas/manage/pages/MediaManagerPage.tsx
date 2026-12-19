@@ -952,7 +952,6 @@ export function MediaManagerPage() {
                 ref={folderInputRef}
                 type="file"
                 multiple
-                // @ts-expect-error webkitdirectory is standard in Chromium/WebKit/Gecko for folder upload
                 webkitdirectory=""
                 className="hidden"
                 onChange={(e) => {

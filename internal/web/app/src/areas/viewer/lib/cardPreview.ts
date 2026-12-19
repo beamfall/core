@@ -8,9 +8,7 @@ import type { SourceItem } from "@/lib/graphql/types";
 const STILL_ARTWORK_PLUGINS: ReadonlySet<string> = new Set(["filmtv"]);
 
 type ManifestLibraries =
-  | { libraries?: { id: string; pluginID?: string | null }[] | null }
-  | null
-  | undefined;
+  { libraries?: { id: string; pluginID?: string | null }[] | null } | null | undefined;
 
 /**
  * Whether a browse card may play its preview clip (CORE-0391). The same rule

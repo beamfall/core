@@ -1424,7 +1424,7 @@ function FeaturePlayer({
       );
     }
     if (queue?.length)
-      return upcomingItems(
+      return upcomingItems<MusicQueueRow | PlayQueueItem>(
         queue,
         mediaId,
         reorder ? playModes : DEFAULT_PLAY_MODES,
@@ -2257,7 +2257,12 @@ function FeaturePlayer({
   const drawerUpcoming = useMemo(
     () =>
       drawerQueue && reorder
-        ? upcomingItems(drawerQueue, mediaId, playModes, drawerQueue.length)
+        ? upcomingItems<MusicQueueRow | PlayQueueItem>(
+            drawerQueue,
+            mediaId,
+            playModes,
+            drawerQueue.length,
+          )
         : undefined,
     [drawerQueue, mediaId, reorder, playModes],
   );

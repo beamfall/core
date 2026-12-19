@@ -10,7 +10,7 @@
     "diff": "node capture.mjs --diff-only"
   },
   "devDependencies": {
-    "@playwright/test": "^1.49.1",
+    "@playwright/test": "^1.66.1",
     "pixelmatch": "^6.0.0",
     "pngjs": "^7.0.0"
   }

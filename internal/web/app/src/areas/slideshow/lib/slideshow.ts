@@ -12,8 +12,7 @@ export type SlideshowSourceKind = (typeof SLIDESHOW_SOURCE_KINDS)[number];
 
 /** What a slideshow plays: a Collection, or a Source kind over one Library or every Library (""). */
 export type SlideshowSource =
-  | { kind: "collection"; collectionID: string }
-  | { kind: SlideshowSourceKind; libraryID: string };
+  { kind: "collection"; collectionID: string } | { kind: SlideshowSourceKind; libraryID: string };
 
 export const MIN_INTERVAL_SECONDS = 5;
 export const MAX_INTERVAL_SECONDS = 60;

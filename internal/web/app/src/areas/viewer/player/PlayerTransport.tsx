@@ -153,8 +153,7 @@ type OpenKey =
   | "shortcuts"
   | null;
 type GestureFeedback =
-  | { kind: "seek"; side: "left" | "right"; amount: number }
-  | { kind: "volume"; value: number };
+  { kind: "seek"; side: "left" | "right"; amount: number } | { kind: "volume"; value: number };
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const REPEAT_LABELS = {

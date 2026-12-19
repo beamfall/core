@@ -865,14 +865,7 @@ export interface CreateLibraryResult {
 
 /** A library setup field type (ADR-0248); each has one generic renderer. */
 export type LibrarySetupFieldType =
-  | "text"
-  | "url"
-  | "url-list"
-  | "text-list"
-  | "select"
-  | "toggle"
-  | "secret"
-  | "header-list";
+  "text" | "url" | "url-list" | "text-list" | "select" | "toggle" | "secret" | "header-list";
 
 /** A setup field declared as an API credential (graph.LibrarySetupCredentialInfo). */
 export interface LibrarySetupCredentialInfo {
@@ -1729,10 +1722,7 @@ export interface FolderEntryInfo {
 }
 
 export type PathPickerRole =
-  | "libraryRoot"
-  | "incomingFolder"
-  | "downloadDestination"
-  | "backupDestination";
+  "libraryRoot" | "incomingFolder" | "downloadDestination" | "backupDestination";
 
 export interface PathPickerRootInfo {
   name: string;
@@ -3015,13 +3005,7 @@ export type HomeShelfStyle = "shelf" | "grid" | "list";
 export type HomeArtworkSlot = "auto" | "poster" | "landscape" | "square";
 export type HomeRandomSeedMode = "" | "session" | "hourly" | "daily";
 export type HomeShelfSourceType =
-  | "builtin"
-  | "rules"
-  | "playlist"
-  | "collection"
-  | "saved-filter"
-  | "library"
-  | "entity";
+  "builtin" | "rules" | "playlist" | "collection" | "saved-filter" | "library" | "entity";
 
 export interface SmartRuleNode {
   field?: string;

@@ -2009,7 +2009,9 @@ describe("MediaDetailPage", () => {
       ]);
 
       renderAt(["/media/m1"]);
-      expect(await screen.findByRole("link", { name: "Morning Notes" })).toHaveAttribute(
+      // The show is linked from the "Part of" breadcrumb and from the track list heading.
+      const parents = await screen.findByRole("navigation", { name: "Part of" });
+      expect(within(parents).getByRole("link", { name: "Morning Notes" })).toHaveAttribute(
         "href",
         "/entity/show-1",
       );

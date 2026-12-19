@@ -13,9 +13,7 @@ import { displayErrorText, displayPresenceText } from "../remote/PlayOnButton";
 import "../remote/remote.css";
 
 type Lookup =
-  | { kind: "loading" }
-  | { kind: "missing" }
-  | { kind: "found"; display: PlayerDisplayInfo };
+  { kind: "loading" } | { kind: "missing" } | { kind: "found"; display: PlayerDisplayInfo };
 
 const REVALIDATE_MS = 15_000;
 
