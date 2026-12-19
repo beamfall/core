@@ -13,6 +13,7 @@ import {
   fittedBox,
   fittedDelta,
   fittedPoint,
+  focusAfterHide,
   focusPane,
   offersCulling,
   openCompare,
@@ -152,6 +153,24 @@ describe("instant-filter", () => {
     ratings.c = 0;
     ratings.d = 3;
     expect(filterCullSet(items, "unrated", flagOf, ratingOf)).toMatchObject({ partial: false });
+  });
+});
+
+describe("focus after hide", () => {
+  const order = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+  const shown = (...ids: string[]) => ids.map((id) => ({ id }));
+
+  it("picks the next shown photo, the previous at the end, and the first with no place", () => {
+    expect(focusAfterHide(order, shown("a", "c", "e"), "b")).toBe("c");
+    expect(focusAfterHide(order, shown("a", "c"), "e")).toBe("c");
+    expect(focusAfterHide(order, shown("b", "d"), null)).toBe("b");
+    expect(focusAfterHide(order, shown(), "b")).toBeNull();
+  });
+
+  it("uses the last known place when the photo left the set", () => {
+    const after = ["a", "b", "d", "e"].map((id) => ({ id }));
+    expect(focusAfterHide(after, shown("a", "d", "e"), "c", 2)).toBe("d");
+    expect(focusAfterHide(after, shown("a", "b"), "z", 4)).toBe("b");
   });
 });
 

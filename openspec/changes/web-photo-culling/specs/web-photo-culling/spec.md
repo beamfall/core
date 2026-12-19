@@ -81,6 +81,12 @@ is unknown SHALL be counted as neither rated nor unrated.
 - **THEN** the filter shows its progress, and unread photos are neither listed nor counted as
   unrated
 
+#### Scenario: Filter hides the focused photo
+
+- **WHEN** a flag or rating change makes the filter hide the focused photo
+- **THEN** focus moves to the next shown photo in the culling set's order, or to the previous shown
+  photo when the hidden one was the last
+
 #### Scenario: Own rating write echoes back
 
 - **WHEN** the viewer rates a photo under Unrated and the server's `engagement-changed` for that

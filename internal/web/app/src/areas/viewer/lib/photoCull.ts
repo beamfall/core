@@ -202,6 +202,31 @@ export function cullKey(context: CullContext, k: CullKeyInput): CullAction | nul
   return null;
 }
 
+/**
+ * The photo to focus when the filter hides (or the set drops) the focused one: the next shown
+ * photo in the culling set's order, or the previous one when it was the last. `lastIndex` is the
+ * hidden photo's last known place, used when it has left `order` altogether.
+ */
+export function focusAfterHide(
+  order: readonly { id: string }[],
+  shown: readonly { id: string }[],
+  hiddenID: string | null,
+  lastIndex = -1,
+): string | null {
+  if (shown.length === 0) return null;
+  const shownIDs = new Set(shown.map((item) => item.id));
+  const found = hiddenID === null ? -1 : order.findIndex((item) => item.id === hiddenID);
+  const from = found >= 0 ? found + 1 : lastIndex;
+  if (from < 0) return shown[0].id;
+  for (let index = from; index < order.length; index += 1) {
+    if (shownIDs.has(order[index].id)) return order[index].id;
+  }
+  for (let index = Math.min(from, order.length) - 1; index >= 0; index -= 1) {
+    if (shownIDs.has(order[index].id)) return order[index].id;
+  }
+  return shown[0].id;
+}
+
 /** One row of the shortcut sheet: the keys and what they do. */
 export interface CullShortcut {
   keys: string[];

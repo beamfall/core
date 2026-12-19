@@ -411,6 +411,22 @@ describe("instant-filter", () => {
     expect(document.activeElement).toBe(card(container, "b"));
   });
 
+  it("moves focus to the next shown card in order, or the previous one at the end", () => {
+    const { container } = renderView();
+    for (const id of ["a", "c", "e"]) {
+      act(() => card(container, id).focus());
+      press("p");
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Picks" }));
+    act(() => card(container, "c").focus());
+    press("u");
+    expect(shownCards(container)).toEqual(["a", "e"]);
+    expect(document.activeElement).toBe(card(container, "e"));
+    press("u");
+    expect(shownCards(container)).toEqual(["a"]);
+    expect(document.activeElement).toBe(card(container, "a"));
+  });
+
   it("leaves focus on another control when the filter hides the focused card", () => {
     const { container } = renderView();
     press("p");

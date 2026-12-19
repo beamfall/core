@@ -44,6 +44,7 @@ import {
   filterCullSet,
   fittedDelta,
   fittedPoint,
+  focusAfterHide,
   focusPane,
   openCompare,
   optionKeyName,
@@ -288,17 +289,22 @@ export function PhotoCullView({
   // stays true until focus moves to something outside the grid.
   const gridFocused = useRef(false);
 
-  // Focus follows the filter: a photo the filter hides gives focus to the first shown. Browser
-  // focus moves with it only when it was on the hidden card, never away from another control.
+  // Focus follows the filter: a photo the filter hides gives focus to the next shown photo, or
+  // the previous one at the end. Browser focus moves with it only when it was on the hidden
+  // card, never away from another control.
+  const focusedIndex = useRef(-1);
   useEffect(() => {
-    if (focusedID && visible.some((item) => item.id === focusedID)) return;
-    const next = visible[0]?.id ?? null;
+    if (focusedID && visible.some((item) => item.id === focusedID)) {
+      focusedIndex.current = items.findIndex((item) => item.id === focusedID);
+      return;
+    }
+    const next = focusAfterHide(items, visible, focusedID, focusedIndex.current);
     setFocusedID(next);
     const active = document.activeElement;
     const lost =
       !active || active === document.body || (gridRef.current?.contains(active) ?? false);
     if (next && gridFocused.current && lost) cardRefs.current.get(next)?.focus();
-  }, [visible, focusedID]);
+  }, [items, visible, focusedID]);
 
   const describe = useCallback(
     (id: string) => {
