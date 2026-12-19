@@ -334,10 +334,12 @@ the refusal, the reclaim of a dead holder and the coordinator's use of the slot.
 
 **Linux gate host.** A core gate can run on a registered Linux host instead of the Mac (CORE-4852),
 so it no longer waits behind other repositories' gates. `tools/gate/linux-host/` defines the host:
-a container image pinned to the Mac's Go, Node, JDK, Android SDK and linter versions, and
+a container image pinned to core's Go, Node, JDK, Android SDK and linter versions (`check-pins.sh`
+compares them with `go.mod` and the gate workflow), and
 `provision.sh`, which builds it on the host. Hosts are listed in `~/.beamfall/gate-hosts.json`. Each
 host has its own slot on the Mac (`gate-slot.py status --host tower`). `script/gate-host.sh run
---host tower` gates HEAD there and returns its status. `script/gate-host.sh route tower` (or
+--host tower` gates HEAD there and returns its status: the host's steps only, never a landing
+verdict. `script/gate-host.sh route tower` (or
 `auto`) routes the worktree's `make gate`, and so `corvint-tasks gate run --gate gate`: the host
 runs `make gate-linux`, the Mac then runs the macOS-only web UI E2E smoke in its own slot, and the
 gate passes only if both pass for HEAD's tree. The host gates commits only, so a routed gate

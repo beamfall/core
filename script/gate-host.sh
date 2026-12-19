@@ -8,7 +8,8 @@
 #                                         --resolve prints the host it would use now
 #   gate-host.sh run [--host HOST|auto] [--target T]
 #                                         run this checkout's gate for HEAD on HOST and return
-#                                         its status (a merge train calls this per repo)
+#                                         its status; on a remote host that is the host's steps
+#                                         only, never a landing verdict (use a routed `make gate`)
 #   gate-host.sh gate HOST                what `make gate` runs when routed to HOST
 #
 # Hosts come from the registry at BEAMFALL_GATE_HOSTS (default ~/.beamfall/gate-hosts.json;
@@ -149,7 +150,8 @@ run_remote() {
   local pid rc
   ssh "$@" <&0 &
   pid=$!
-  trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 143' INT TERM HUP
+  # $out is remote()'s output file; take it along, since the EXIT trap does not know it.
+  trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "${out:-}" "${out:-}.done"; exit 143' INT TERM HUP
   wait "$pid"; rc=$?
   trap - INT TERM HUP
   return $rc
@@ -370,6 +372,11 @@ PY
         *) die "$host skipped a macOS-only step gate-host.sh cannot run here: ${skip:0:120}; gate on the Mac" 1 ;;
       esac
     done <"$GATE_HOST_MACOS_SKIPS"
+    # Core's gate always reaches the smoke, which only a Mac runs: no SKIP line for it means the
+    # host's report changed shape, and passing would leave the smoke unrun.
+    if [ -z "$e2e" ] && [ "$repo" = beamfall ]; then
+      die "$host did not report skipping the web UI E2E smoke, so it cannot be run here; gate on the Mac" 1
+    fi
     if [ -n "$e2e" ]; then
       python3 "$here/gate-slot.py" enqueue --label "$repo macOS tail" -- \
         make -C "$toplevel" --no-print-directory web-ui-e2e-smoke || exit $?

@@ -42,6 +42,10 @@ the container's `/proc` (`/proc/kcore`, `/proc/sys` and others). The container t
 `--security-opt systempaths=unconfined` (owner decision, 2026-12-19). The gate user is not root
 in the container, so it still cannot write `/proc/sys` or read `/proc/kcore`.
 
+Unraid's kernel has no Landlock, so the local-inference shim cannot confine there. Core's tests
+that need it skip or, for the tree-retirement test, supervise the fixture directly, as on macOS;
+the shim's Landlock path is exercised only on a Linux host whose kernel has Landlock.
+
 `provision.sh` fetches the default profile from moby at `SECCOMP_MOBY_COMMIT`, refuses it unless
 its sha256 is `SECCOMP_MOBY_SHA256`, and writes the result to the host. Since Docker 29 the profile
 lives in the `github.com/moby/profiles` module, which the engine vendors at `SECCOMP_MOBY_PATH`.
@@ -60,7 +64,7 @@ When the host's Docker is updated, refresh the pin to that release:
 ## Gate on it
 
 ```sh
-script/gate-host.sh run --host tower        # gate this checkout's HEAD there; exits with its status
+script/gate-host.sh run --host tower        # gate HEAD there; the host's steps only, not a verdict
 script/gate-host.sh route tower             # route this worktree's `make gate` there
 script/gate-host.sh route auto              # ...or to the first free eligible host, else the Mac
 script/gate-host.sh route --clear           # back to the Mac
