@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/beamfall/core/internal/capabilities"
 )
 
 func TestPrivatePlayout(t *testing.T) {
@@ -72,5 +74,57 @@ func TestPrivatePlayoutFirstBytes(t *testing.T) {
 	}
 	if !rec.Flushed || rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "video/mp2t" || rec.Body.String() != "first packet" {
 		t.Fatal("initial media response was not flushed")
+	}
+}
+
+func TestPrivatePlayoutReleaseStamp(t *testing.T) {
+	version, commit := capabilities.ReleaseVersion, capabilities.ReleaseCommit
+	t.Cleanup(func() { capabilities.ReleaseVersion, capabilities.ReleaseCommit = version, commit })
+	for _, stamp := range [][2]string{{"v1.4.0", ""}, {"development", "abc123"}, {"developmentx", ""}} {
+		capabilities.ReleaseVersion, capabilities.ReleaseCommit = stamp[0], stamp[1]
+		if _, ours, err := Open(t.Context(), Provider.origin+"/deep"); ours || err != nil {
+			t.Fatalf("stamped build %v opened a fixture: %v", stamp, err)
+		}
+	}
+	for _, v := range []string{"development", "development+src.8d6e6781b631"} {
+		capabilities.ReleaseVersion, capabilities.ReleaseCommit = v, ""
+		if !Unstamped() {
+			t.Fatalf("development build %q refused", v)
+		}
+	}
+}
+
+// A viewer that stops reading must not hold a playout slot.
+func TestPrivatePlayoutStalledClient(t *testing.T) {
+	stall := writeStall
+	writeStall = 200 * time.Millisecond
+	t.Cleanup(func() { writeStall = stall })
+	result := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		out := &streamWriter{w: w}
+		chunk := make([]byte, 64<<10)
+		for {
+			if _, err := out.Write(chunk); err != nil {
+				result <- err
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "GET /feed/deep HTTP/1.1\r\nHost: fixture\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("stalled write reported no error")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("stalled viewer still holds the stream")
 	}
 }

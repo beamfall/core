@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"time"
 
@@ -22,7 +23,12 @@ const devLibrary = "library-live-tv-dev"
 const devPlugin = "preview-live"
 
 // DevelopmentBundles adds the private provider only to a full development server.
+// A release-stamped binary refuses the fixtures even when built with the tag.
 func DevelopmentBundles(bundles []plugin.Bundle, h *Hooks) []plugin.Bundle {
+	if !devlive.Unstamped() {
+		slog.Warn("Live TV Dev disabled: release-stamped build")
+		return bundles
+	}
 	if h.LiveSourceProviders == nil {
 		h.LiveSourceProviders = map[string]LiveSourceProviderFactory{}
 	}

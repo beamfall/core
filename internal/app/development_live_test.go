@@ -9,8 +9,19 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/beamfall/core/internal/capabilities"
 	"github.com/beamfall/core/internal/store"
 )
+
+func TestDevelopmentLiveReleaseStamp(t *testing.T) {
+	version := capabilities.ReleaseVersion
+	t.Cleanup(func() { capabilities.ReleaseVersion = version })
+	capabilities.ReleaseVersion = "v1.4.0"
+	hooks := Hooks{}
+	if bundles := DevelopmentBundles(nil, &hooks); len(bundles) != 0 || hooks.LiveSourceProviders[devPlugin] != nil {
+		t.Fatal("release-stamped build registered Live TV Dev")
+	}
+}
 
 func TestDevelopmentLiveUpgrade(t *testing.T) {
 	ctx := t.Context()

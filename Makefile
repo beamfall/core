@@ -319,7 +319,7 @@ build:
 
 test:
 	go test ./...
-	go test -tags beamfall_dev_live ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview)'
+	go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
 
 # ADR-0121: run all fuzz target seed corpora deterministically in the gate.
 fuzz:

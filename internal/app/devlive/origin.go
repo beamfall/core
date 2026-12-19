@@ -10,8 +10,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/beamfall/core/internal/capabilities"
 	"github.com/beamfall/core/internal/scrape"
 )
 
@@ -28,7 +30,18 @@ type localBody struct {
 
 func (b localBody) Close() error { b.cancel(); return b.PipeReader.Close() }
 
+// Unstamped reports whether this binary is a development build. A release
+// stamp wins over the build tag: tags can leak in through GOFLAGS, and the
+// fixtures must never reach a stamped binary.
+func Unstamped() bool {
+	v := capabilities.ReleaseVersion
+	return capabilities.ReleaseCommit == "" && (v == "development" || strings.HasPrefix(v, "development+"))
+}
+
 func Open(ctx context.Context, raw string) (scrape.OriginResponse, bool, error) {
+	if !Unstamped() {
+		return scrape.OriginResponse{}, false, nil
+	}
 	for _, s := range stations {
 		if raw != Provider.origin+"/"+s.key {
 			continue

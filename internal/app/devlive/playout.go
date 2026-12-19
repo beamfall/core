@@ -5,6 +5,7 @@ package devlive
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,14 +13,21 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/beamfall/core/internal/scrape"
 )
 
+// One engine serves every stream, so its connection pool stays bounded.
+var sharedEngine = sync.OnceValue(func() *scrape.Engine { return scrape.New() })
+
+// A viewer that stops reading for this long frees its slot.
+var writeStall = 15 * time.Second
+
 // Stream advances at programme boundaries even when an encoder finishes early.
 func (s station) stream(ctx context.Context, out io.Writer) error {
-	engine := scrape.New()
+	engine := sharedEngine()
 	started := time.Now()
 	for ctx.Err() == nil {
 		now := time.Now()
@@ -48,6 +56,12 @@ type streamWriter struct {
 func (out *streamWriter) Write(data []byte) (int, error) {
 	if len(data) == 0 {
 		return 0, nil
+	}
+	// Rolling deadline: a stalled reader fails the write instead of holding
+	// one of the four slots forever. Recorders in tests do not support it.
+	err := http.NewResponseController(out.w).SetWriteDeadline(time.Now().Add(writeStall))
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return 0, err
 	}
 	if out.started {
 		return out.w.Write(data)
