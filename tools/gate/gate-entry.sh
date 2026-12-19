@@ -17,4 +17,7 @@ fi
 # CORE-1318: cheap, so preflight runs it too instead of finding a stale pin only
 # after a full gate.
 python3 script/consumer-pin-freshness.py
+# CORE-4842: stale sibling checkouts credit feature cells GitHub main does not,
+# so refuse them before taking the slot, in preflight as well.
+make sibling-freshness
 exec python3 tools/gate/gate_latest.py -- tools/gate/gate.sh "$@"

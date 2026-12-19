@@ -1281,7 +1281,7 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
             (repository / relative).write_text("", encoding="utf-8")
         prerequisites = (
             "seeded-red-canary-controls relay-vector-freshness-prove "
-            "relay-vector-freshness"
+            "relay-vector-freshness sibling-freshness"
         )
         # The canonical recipes byte-for-byte, minus prerequisites that need
         # the full repository.

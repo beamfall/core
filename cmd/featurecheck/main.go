@@ -237,6 +237,7 @@ func main() {
 	report := flag.Bool("report", false, "with -release: print per-surface release progress and exit 0 even when cells are unproven")
 	jsonOut := flag.Bool("json", false, "with -release: write the release progress as JSON to stdout and exit 0 even when cells are unproven")
 	record := flag.String("record-release-ratchet", "", "with -release: rewrite the release section of this ratchet file from the measured counts")
+	siblingsFresh := flag.Bool("siblings-fresh", false, "only check that every sibling scan root is at its GitHub main (see "+siblingsMatchEnv+"), then exit")
 	flag.Parse()
 
 	os.Exit(run(runOptions{
@@ -248,6 +249,8 @@ func main() {
 		report:      *report,
 		jsonOut:     *jsonOut,
 		recordPath:  *record,
+
+		siblingsFresh: *siblingsFresh,
 	}, os.Stdout, os.Stderr))
 }
 
@@ -264,9 +267,21 @@ type runOptions struct {
 	jsonOut    bool
 	recordPath string
 	now        func() time.Time
+	// siblingsFresh runs only the sibling freshness check (CORE-4842).
+	siblingsFresh bool
 }
 
 func run(options runOptions, stdout, stderr io.Writer) int {
+	root := siblingsRoot()
+	jobs := resolveScanJobs(scanJobs, root)
+	if options.siblingsFresh {
+		if options.strict || options.strictAreas != "" || options.ratchetPath != "" || options.release != "" ||
+			options.gaps || options.report || options.jsonOut || options.recordPath != "" {
+			fmt.Fprintln(stderr, "featurecheck: -siblings-fresh runs alone")
+			return 2
+		}
+		return checkSiblingFreshness(presentSiblings(scanJobs, jobs), stdout, stderr)
+	}
 	targets, features, err := parseRegistry(registryPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "featurecheck:", err)
@@ -297,7 +312,10 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 		info = stderr
 	}
 	// covered[target] = set of feature ids proven for that target.
-	covered, shared, assessable := scanRoots(scanJobs, info)
+	// CORE-4842: record the commit each sibling credits from. stderr keeps
+	// the ledger on stdout unchanged.
+	logSiblingRevisions(presentSiblings(scanJobs, jobs), stderr)
+	covered, shared, assessable := scanRoots(jobs, info)
 
 	// Tally.
 	var applicable, ok, miss, unassessable int
@@ -432,12 +450,12 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	if options.ratchetPath != "" {
 		if err := checkRatchet(options.ratchetPath, features, targets, assessable, byTarget, decisions, progress, info); err != nil {
 			fmt.Fprintln(stderr, "\nfeaturecheck:", err)
-			if absent := absentRoots(scanJobs); len(absent) > 0 {
+			if absent := absentRoots(jobs); len(absent) > 0 {
 				// CORE-4736: an isolated checkout without its siblings fails here
 				// with counts alone; name the roots that credited nothing.
 				fmt.Fprintf(stderr, "featurecheck: these scan roots are absent and credited nothing: %s\n"+
-					"  check them out beside this repository, or run from a workspace that has them\n",
-					strings.Join(absent, ", "))
+					"  check them out under %s, or set %s to a layout that has them\n",
+					strings.Join(absent, ", "), root, siblingsRootEnv)
 			}
 			failed = true
 		}

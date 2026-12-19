@@ -56,6 +56,7 @@ prerequisites = [
     "python3 script/consumer_pin_freshness_test.py",
     "fi",
     "python3 script/consumer-pin-freshness.py",
+    "make sibling-freshness",
 ]
 canonical_entry = [*preamble, guard_condition, guard, "fi", *prerequisites, coordinator]
 
