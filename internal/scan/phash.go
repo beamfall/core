@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,10 +10,12 @@ import (
 	_ "image/gif"  // still images the standard library decodes (CORE-0308)
 	_ "image/jpeg" // FrameGrab emits JPEG frames
 	_ "image/png"
+	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/scan/jpeglattice"
 )
 
 // FrameGrabber is scan's slice of the FFmpeg seam for perceptual hashing
@@ -65,10 +68,12 @@ var errImageTooLarge = errors.New("scan: image too large to hash")
 
 // ImagePHash computes the same 64-bit dHash PHash stores for video, over a
 // still image's own pixels, as a lowercase 16-hex string (CORE-0308). It is
-// pure Go and deterministic: the standard library decodes JPEG, PNG and GIF;
-// any other container (HEIF, RAW, WebP) returns an error and the caller leaves
-// phash empty. Because the 9×8 grid averages whole cells, a resized or
-// re-encoded copy hashes within a few bits of its original.
+// pure Go and deterministic: JPEG, PNG and GIF decode in Go; any other
+// container (HEIF, RAW, WebP) returns an error and the caller leaves phash
+// empty. Because the 9×8 grid averages whole cells, a resized or re-encoded
+// copy hashes within a few bits of its original. JPEGs up to
+// imagePHashMaxFileBytes decode only the pixels the hash reads (jpegDHash),
+// with the same result as the standard library's full decode.
 func ImagePHash(ctx context.Context, path string) (string, error) {
 	select {
 	case imagePHashSlot <- struct{}{}:
@@ -91,6 +96,57 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 	if _, err := f.Seek(0, 0); err != nil {
 		return "", err
 	}
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if info.Size() > imagePHashMaxFileBytes {
+		return imagePHashStream(f)
+	}
+	data := make([]byte, info.Size())
+	if _, err := io.ReadFull(f, data); err != nil {
+		return "", err
+	}
+	src := bytes.NewReader(data)
+	if _, format, err := image.DecodeConfig(src); err != nil || format != "jpeg" {
+		if _, err := src.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		img, _, err := image.Decode(src)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%016x", dHash64(img)), nil
+	}
+	hash, err := jpegDHash(data, ffmpeg.JPEGOrientation(src, int64(len(data))))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%016x", hash), nil
+}
+
+// jpegDHash hashes an in-memory JPEG as it displays under an EXIF orientation.
+// The sampled decoder reconstructs only the pixels dHash64 reads, bit-identical
+// to image/jpeg's, so the hash equals a full decode's.
+func jpegDHash(data []byte, orientation int) (uint64, error) {
+	img, err := jpeglattice.DecodeSampled(data, dHashSamples(orientation))
+	if err != nil {
+		// Inputs the sampled decoder does not handle exactly (CMYK, RGB,
+		// non-standard subsampling, damaged restart intervals) decode in full.
+		img, err = jpegDecodeFull(data)
+		if err != nil {
+			return 0, err
+		}
+	}
+	return dHash64(orientedImage(img, orientation)), nil
+}
+
+// imagePHashMaxFileBytes bounds the file ImagePHash reads into memory for the
+// sampled JPEG decode; larger files take the streaming decode.
+const imagePHashMaxFileBytes = 256 << 20
+
+// imagePHashStream is the streaming decode for files too large to buffer.
+func imagePHashStream(f *os.File) (string, error) {
 	img, format, err := image.Decode(f)
 	if err != nil {
 		return "", err
@@ -102,6 +158,34 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 		}
 	}
 	return fmt.Sprintf("%016x", dHash64(orientedImage(img, orientation))), nil
+}
+
+// jpegDecodeFull decodes a whole JPEG with the standard library.
+func jpegDecodeFull(data []byte) (image.Image, error) {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	return img, err
+}
+
+// dHashSamples declares the stored pixels dHash64 reads under an EXIF
+// orientation, by running dHash64 itself over an image that records reads, so
+// the sampled decode reconstructs exactly those pixels.
+func dHashSamples(orientation int) jpeglattice.SampleFunc {
+	return func(width, height int, visit func(x, y int)) {
+		dHash64(orientedImage(sampleRecorder{width: width, height: height, visit: visit}, orientation))
+	}
+}
+
+// sampleRecorder is an image whose At reports the position read.
+type sampleRecorder struct {
+	width, height int
+	visit         func(x, y int)
+}
+
+func (r sampleRecorder) ColorModel() color.Model { return color.GrayModel }
+func (r sampleRecorder) Bounds() image.Rectangle { return image.Rect(0, 0, r.width, r.height) }
+func (r sampleRecorder) At(x, y int) color.Color {
+	r.visit(x, y)
+	return color.Gray{}
 }
 
 // orientedImage presents img as it displays under an EXIF orientation (1 to
