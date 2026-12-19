@@ -1555,7 +1555,7 @@ export class Renderer {
 
   // Measures a frame's GPU time from fences polled without waiting (CORE-4757): from its
   // first pass, or from the end of the frame before it if that came later, to its end. That end
-  // is placed between the last check that missed it, before this frame was issued, and the poll
+  // is placed between the last check that missed it (or the first pass, if none did) and the poll
   // that sees it.
   private startProbe(
     end: WebGLSync,
@@ -1573,7 +1573,9 @@ export class Renderer {
       before,
       start: before ? null : issued,
       submitted: now,
-      polled: before ? this.busyCheckedAt : now,
+      // With no frame before, the GPU may have finished while the rest was still being issued:
+      // its end is bounded from the first pass, so a long submission drops the sample.
+      polled: before ? this.busyCheckedAt : issued,
       outKey,
       inKey,
       pixels,

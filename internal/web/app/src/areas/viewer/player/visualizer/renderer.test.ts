@@ -606,6 +606,31 @@ describe("Renderer geometry (CORE-2516)", () => {
       expect(ms()).toBeLessThan(7);
     });
 
+    // Greptile review of PR 320: an idle GPU can finish the frame while the rest is still issued.
+    it("drops an idle frame whose submission took longer than a poll's gap", () => {
+      const { draw, r, costs } = setup();
+      let clock = 1000;
+      const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+      try {
+        // Issuing the flash limiter and the passes after the first takes 12 ms.
+        const limit = (r.limit as (...a: unknown[]) => unknown).bind(r);
+        r.limit = (...a: unknown[]) => {
+          clock += 12;
+          return limit(...a);
+        };
+        draw(640, 360);
+        const probe = r.probe as Probe & { before: unknown };
+        expect(probe.before).toBeNull();
+        expect(probe.polled).toBe(1000);
+        clock += 1;
+        poll(r);
+        expect(r.probe).toBeNull();
+        expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     // Codex review of PR 320: the frame before can end while the probed one is still issued.
     it("drops a queued frame whose frame before ended during a long submission", () => {
       const { draw, r, gpu, costs } = setup();
