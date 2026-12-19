@@ -57,7 +57,8 @@ flight, further rating keys for that photo SHALL be dropped.
 #### Scenario: Refused write reverts
 
 - **WHEN** `setRating` fails for a photo in a read-only Library
-- **THEN** the photo shows its previous rating and an error, and the write is not retried
+- **THEN** the photo shows its previous rating and an error, the failure is announced politely and
+  stays in the photo's accessible name or compare pane status, and the write is not retried
 
 #### Scenario: No overlapping writes
 

@@ -21,6 +21,8 @@
 
 - [x] 2.1 Stars to `setRating` (x2, 0 clears) with an optimistic update, revert on error, and a
       per-item in-flight guard
+      - Review (2026-12-18): a refused write is announced in the live region with the restored
+        state, and "Rating not saved" joins the card's name and the compare pane's status.
 - [x] 2.2 Lazy `itemState` reads, at most 4 in flight, cached and dropped on `engagement-changed`
       - Review (2026-12-18): the session's own write echoed back and dropped every rating. Echo
         credits now tell own echoes apart, a foreign change revalidates stale ratings in place,

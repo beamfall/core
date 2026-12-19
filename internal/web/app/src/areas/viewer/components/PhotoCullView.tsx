@@ -326,6 +326,7 @@ export function PhotoCullView({
           ? t("photoCullRatingUnknown")
           : t("photoCullStars", { count: String(ratingStars(rating)) }),
       );
+      if (ratings.failed(id)) parts.push(t("photoCullRatingFailed"));
       return parts.join(", ");
     },
     [itemByID, store, ratings, t],
@@ -341,7 +342,9 @@ export function PhotoCullView({
   }
 
   function applyRating(id: string, stars: number) {
-    if (ratings.rate(id, stars) === "dropped") return;
+    // A refused write is reverted; announce the photo's restored state and the failure.
+    const refused = () => setAnnouncement(describe(id));
+    if (ratings.rate(id, stars, refused) === "dropped") return;
     setAnnouncement(
       stars === 0 ? t("photoCullRatingCleared") : t("photoCullStars", { count: String(stars) }),
     );
@@ -1058,6 +1061,7 @@ function ComparePane({
     stars === undefined
       ? t("photoCullRatingUnknown")
       : t("photoCullStars", { count: String(stars) }),
+    ...(failed ? [t("photoCullRatingFailed")] : []),
   ].join(", ");
 
   return (

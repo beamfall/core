@@ -602,9 +602,9 @@ export class PhotoCullRatings {
 
   /**
    * Rates a photo (stars 0-5). Returns "dropped" while a write for it is in flight; the key is
-   * not queued.
+   * not queued. `onRefused` runs after a refused write has been reverted.
    */
-  rate(mediaID: string, stars: number): "sent" | "dropped" {
+  rate(mediaID: string, stars: number, onRefused?: () => void): "sent" | "dropped" {
     if (this.disposed || this.writing.has(mediaID)) return "dropped";
     const previous = this.known.get(mediaID);
     const rating = starsRating(stars);
@@ -628,6 +628,7 @@ export class PhotoCullRatings {
         else this.known.set(mediaID, previous);
         this.failedIDs.add(mediaID);
         this.changed();
+        onRefused?.();
       },
     );
     return "sent";

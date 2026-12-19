@@ -194,6 +194,20 @@ describe("keyboard-culling", () => {
     expect(card(container, "b").dataset.flag).toBe("");
   });
 
+  it("announces a refused rating and keeps the failure in the photo's name", async () => {
+    api.write.mockImplementation(async () => {
+      throw new Error("read-only Library");
+    });
+    const { container } = renderView();
+    press("4");
+    await waitFor(() =>
+      expect(screen.getByTestId("photo-cull-live").textContent).toBe(
+        "Photo a, Not flagged, Rating not loaded, Rating not saved",
+      ),
+    );
+    expect(card(container, "a").getAttribute("aria-label")).toContain("Rating not saved");
+  });
+
   it("toggles the focused photo's selection with Space", () => {
     const { container } = renderView();
     press(" ", { code: "Space" });
@@ -520,6 +534,21 @@ describe("synced-compare", () => {
     press("p");
     press("Escape");
     expect(storage.getItem(photoCullRecordKey(SCOPE.server, "p1", "lib1"))).toContain('"b":"pick"');
+  });
+});
+
+describe("compare rating status", () => {
+  it("names a refused rating in the pane's status", async () => {
+    api.write.mockImplementation(async () => {
+      throw new Error("read-only Library");
+    });
+    const { container } = renderView();
+    openCompareOf(2);
+    press("3");
+    const paneA = () =>
+      container.querySelector('figure[data-pane="A"] button[aria-label]') as HTMLElement;
+    await waitFor(() => expect(paneA().getAttribute("aria-label")).toContain("Rating not saved"));
+    expect(screen.getByTestId("photo-cull-live").textContent).toContain("Rating not saved");
   });
 });
 

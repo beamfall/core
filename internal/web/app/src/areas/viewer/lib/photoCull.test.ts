@@ -380,6 +380,26 @@ describe("photo cull ratings", () => {
     expect(ratings.failed("m1")).toBe(true);
   });
 
+  it("calls back after reverting a refused write, and not after a stored one", async () => {
+    let refuse = true;
+    const ratings = new PhotoCullRatings({
+      read: async () => 0,
+      write: async (_id, rating) => {
+        if (refuse) throw new Error("refused");
+        return rating;
+      },
+    });
+    const refused = vi.fn(() => ratings.rating("m1"));
+    ratings.rate("m1", 2, refused);
+    await flush();
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(refused.mock.results[0].value).toBeUndefined();
+    refuse = false;
+    ratings.rate("m1", 3, refused);
+    await flush();
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+
   it("drops overlapping keys while a write is in flight", async () => {
     const pending = deferred<number>();
     const write = vi.fn(() => pending.promise);
