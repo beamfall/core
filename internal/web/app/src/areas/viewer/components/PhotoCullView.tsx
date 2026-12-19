@@ -349,6 +349,10 @@ export function PhotoCullView({
   }
 
   function applyRating(id: string, stars: number) {
+    // The optimistic stars live in the ratings cache, not `useOptimistic` (DESIGN-SYSTEM §3.6):
+    // the Rated and Unrated filters, the echo ledger and "Rating not saved" read that cache
+    // outside render, and React keeps every overlapping transition's optimistic value until the
+    // last write settles, so a refused rating would stay shown while a later photo's write runs.
     // A refused write is reverted; announce the photo's restored state and the failure.
     const refused = () => setAnnouncement(describe(id));
     if (ratings.rate(id, stars, refused) === "dropped") return;
