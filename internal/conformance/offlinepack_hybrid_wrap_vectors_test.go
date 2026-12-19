@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/beamfall/core/internal/offlinepack"
 	"github.com/beamfall/core/tools/wire-contract/wrapvectors"
 )
 
@@ -56,6 +57,27 @@ func TestOfflinePackHybridWrapVectorCorpusFreshness(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := checkHybridWrapRegistryPin(committed, filepath.Join(root, "contracts/registry.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestOfflinePackHybridWrapVectorsMatchProduction replays every v2 vector,
+// accept and reject, through the server's own unwrap and recipient-binding
+// check, so the corpus clients vendor cannot drift from production.
+func TestOfflinePackHybridWrapVectorsMatchProduction(t *testing.T) {
+	committed, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(offlinePackHybridWrapVectorArtifact)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	corpus, err := wrapvectors.DecodeHybrid(committed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	production := wrapvectors.HybridImplementation{
+		Unwrap: offlinepack.UnwrapHybridCEK,
+		Bind:   offlinepack.ValidateHybridRecipientBinding,
+	}
+	if err := wrapvectors.VerifyHybridWith(corpus, production); err != nil {
 		t.Fatal(err)
 	}
 }

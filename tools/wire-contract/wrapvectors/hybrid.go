@@ -470,7 +470,35 @@ func vectorPrivateKey(fields map[string]string) (hpke.PrivateKey, error) {
 
 // VerifyHybrid replays every vector with the reference verifier and requires
 // each accept vector to succeed and each reject case to fail.
+// HybridImplementation is the unwrap and recipient-binding check a corpus is
+// replayed against. VerifyHybrid uses this package's reference; the conformance
+// test replays the same corpus through internal/offlinepack, so the vectors
+// cannot drift from production.
+type HybridImplementation struct {
+	Unwrap func(private hpke.PrivateKey, envelope, aad []byte, expectedKID, expectedDigest string) ([]byte, error)
+	Bind   func(recipientPublicKey, attestedP256PublicKey []byte) error
+}
+
+var referenceHybrid = HybridImplementation{
+	Unwrap: hybridUnwrap,
+	Bind: func(recipient, attested []byte) error {
+		if len(recipient) != hybridPublicKeySize || len(attested) != 65 ||
+			!bytes.Equal(recipient[mlkem.EncapsulationKeySize768:], attested) {
+			return errors.New("hybrid recipient P-256 half does not match the attested key")
+		}
+		return nil
+	},
+}
+
 func VerifyHybrid(corpus HybridCorpus) error {
+	return VerifyHybridWith(corpus, referenceHybrid)
+}
+
+// VerifyHybridWith is VerifyHybrid against another implementation.
+func VerifyHybridWith(corpus HybridCorpus, impl HybridImplementation) error {
+	if impl.Unwrap == nil || impl.Bind == nil {
+		return errors.New("hybrid implementation is incomplete")
+	}
 	if corpus.SchemaVersion != 1 || corpus.Artifact != HybridArtifactName ||
 		corpus.ArtifactVersion != HybridArtifactVersion || corpus.Contract != HybridContract ||
 		corpus.Suite != HybridSuite || corpus.KEMID != hybridKEMID || corpus.KDFID != hybridKDFID ||
@@ -485,7 +513,7 @@ func VerifyHybrid(corpus HybridCorpus) error {
 		if err := verifyHybridCaseCount(vector, want.cases); err != nil {
 			return fmt.Errorf("%s: %w", vector.ID, err)
 		}
-		if err := verifyHybridVector(vector); err != nil {
+		if err := verifyHybridVector(vector, impl); err != nil {
 			return fmt.Errorf("%s: %w", vector.ID, err)
 		}
 	}
@@ -508,7 +536,7 @@ func verifyHybridCaseCount(vector HybridVector, want int) error {
 	return nil
 }
 
-func verifyHybridVector(vector HybridVector) error {
+func verifyHybridVector(vector HybridVector, impl HybridImplementation) error {
 	fields := vector.Fields
 	switch vector.ID {
 	case "H02":
@@ -546,8 +574,13 @@ func verifyHybridVector(vector HybridVector) error {
 		if len(key) != hybridPublicKeySize || len(attested) != 65 {
 			return errors.New("binding vector sizes changed")
 		}
-		if bytes.Equal(key[mlkem.EncapsulationKeySize768:], attested) {
+		if impl.Bind(key, attested) == nil {
 			return errors.New("binding vector must not bind")
+		}
+		// The paired accept: the key's own P-256 half binds, so a checker that
+		// always refuses cannot pass.
+		if err := impl.Bind(key, key[mlkem.EncapsulationKeySize768:]); err != nil {
+			return fmt.Errorf("binding vector's own P-256 half must bind: %w", err)
 		}
 		return nil
 	}
@@ -596,7 +629,7 @@ func verifyHybridVector(vector HybridVector) error {
 		attempts = append(attempts, attempt{envelope, aad, fields["envelope_sha256_base64url"]})
 	}
 	for index, try := range attempts {
-		cek, err := hybridUnwrap(private, try.envelope, try.aad, fields["device_kid"], try.digest)
+		cek, err := impl.Unwrap(private, try.envelope, try.aad, fields["device_kid"], try.digest)
 		if vector.Expected == "accept" {
 			want, decodeErr := hexField(fields, "cek_hex")
 			if err != nil || decodeErr != nil || !bytes.Equal(cek, want) {
