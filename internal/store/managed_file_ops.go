@@ -1261,6 +1261,14 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	} else if !info.Mode().IsRegular() && !info.IsDir() {
 		return ManagedPath{}, rollback(errManagedPathIdentity)
 	}
+	// The handle keeps the move inside the Library root but still follows a
+	// symlink within it, so a target parent swapped for one could have put the
+	// entry somewhere else, even back inside its own trash directory, where the
+	// cleanup below would remove it. Refuse unless every parent is a real
+	// directory (CORE-4770).
+	if err := managedParentsAreDirectories(libraryRoot, originalRel); err != nil {
+		return ManagedPath{}, rollback(err)
+	}
 	// The move went through the pinned handle; if the Library root was renamed
 	// or replaced meanwhile, the catalog would record media at a path that no
 	// longer holds it, so refuse before committing (CORE-4770).
@@ -1276,8 +1284,29 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return ManagedPath{}, rollback(err)
 	}
-	_ = libraryRoot.RemoveAll(trashDirRel)
+	// Remove only the manifest and the then-empty entry directory, never a
+	// tree: if the trash directory was redirected after the checks above, the
+	// cleanup fails rather than deleting what it now names.
+	if err := libraryRoot.Remove(filepath.Join(trashDirRel, "manifest.json")); err == nil {
+		_ = libraryRoot.Remove(trashDirRel)
+	}
 	return ManagedPath{Path: manifest.OriginalPath, Kind: manifest.Kind}, nil
+}
+
+// managedParentsAreDirectories refuses rel unless each of its parent
+// directories inside root is a real directory rather than a symlink, junction
+// or other irregular entry.
+func managedParentsAreDirectories(root *os.Root, rel string) error {
+	for dir := filepath.Dir(rel); dir != "." && dir != string(filepath.Separator); dir = filepath.Dir(dir) {
+		info, err := root.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return errManagedPathIdentity
+		}
+	}
+	return nil
 }
 
 // sameManagedRoot refuses a pinned root handle that no longer names the

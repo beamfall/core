@@ -219,3 +219,156 @@ func TestRestoreManagedPathRollbackFailureReported(t *testing.T) {
 		t.Fatalf("error %q does not say the rollback failed", err)
 	}
 }
+
+// CORE-4770: a target parent swapped for a relative symlink into the entry's own
+// trash directory must be refused, not restored into the trash and then removed
+// with it by the cleanup.
+func TestRestoreManagedPathRaceParentIntoTrashRefused(t *testing.T) {
+	requireSymlinks(t)
+	st, trash, original, _ := restoreRaceFixture(t)
+	parent := filepath.Dir(original)
+	// Built from the Library root as the test spells it, so the relative link
+	// stays inside even where the temp dir resolves elsewhere (macOS /private).
+	entryDir := filepath.Join(managedTrashRoot(filepath.Dir(parent)), trash.TrashID)
+	setRestoreBeforeMove(t, func() {
+		link, err := filepath.Rel(filepath.Dir(parent), entryDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(parent); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(link, parent); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := restoreForRace(st, trash); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("restore through a parent redirected into the trash = %v, want errManagedPathIdentity", err)
+	}
+	if data, err := os.ReadFile(trash.TrashPath); err != nil || string(data) != "media" {
+		t.Fatalf("refused restore lost the trashed media: %q, %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(entryDir, "manifest.json")); err != nil {
+		t.Fatalf("refused restore removed the trash manifest: %v", err)
+	}
+}
+
+// CORE-4770: the cleanup after a restore removes only the manifest and an empty
+// entry directory, never other contents of what the trash path now names.
+func TestRestoreManagedPathCleanupRemovesOnlyManifest(t *testing.T) {
+	st, trash, original, _ := restoreRaceFixture(t)
+	entryDir := filepath.Dir(trash.TrashPath)
+	stray := filepath.Join(entryDir, "stray")
+	setRestoreBeforeMove(t, func() {
+		if err := os.WriteFile(stray, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := restoreForRace(st, trash); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" {
+		t.Fatalf("restore did not put the media back: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(stray); err != nil || string(data) != "keep" {
+		t.Fatalf("restore cleanup removed an unexpected file: %q, %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(entryDir, "manifest.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore cleanup left the manifest: %v", err)
+	}
+}
+
+// verifiedCopyFixture prepares a cross-mount verified-copy move of root/entry,
+// beside a decoy file, and returns the move and the root handle.
+func verifiedCopyFixture(t *testing.T) (managedMove, *os.Root, string) {
+	t.Helper()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	for name, data := range map[string]string{"entry": "real", "decoy": "decoy"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := root.Lstat("entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	move, err := prepareManagedMoveForCapabilities("entry", "clip", info,
+		MountCapabilities{Mount: "a"},
+		MountCapabilities{Mount: "b", AtomicRename: CapabilitySupported, PermissionPreservation: CapabilitySupported})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if move.strategy != managedMoveVerifiedCopy {
+		t.Fatalf("strategy = %v, want verified copy", move.strategy)
+	}
+	return move, root, dir
+}
+
+// publishHookFS runs beforePublish just before the verified copy renames its
+// temporary file into place.
+type publishHookFS struct {
+	rootManagedMoveFS
+	beforePublish func()
+}
+
+func (fsys publishHookFS) Rename(oldname, newname string) error {
+	if fsys.beforePublish != nil {
+		fsys.beforePublish()
+	}
+	return fsys.rootManagedMoveFS.Rename(oldname, newname)
+}
+
+// CORE-4770: a verified-copy source swapped for a symlink must not have the
+// link target's contents published in its place.
+func TestVerifiedCopyRefusesSymlinkSource(t *testing.T) {
+	requireSymlinks(t)
+	move, root, dir := verifiedCopyFixture(t)
+	if err := os.Rename(filepath.Join(dir, "entry"), filepath.Join(dir, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("decoy", filepath.Join(dir, "entry")); err != nil {
+		t.Fatal(err)
+	}
+	published := false
+	fsys := publishHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, beforePublish: func() { published = true }}
+	if err := executeManagedMoveOn(fsys, move, "entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("verified copy of a symlink source = %v, want errManagedPathIdentity", err)
+	}
+	if published {
+		t.Fatal("verified copy published before refusing the symlink source, want refusal when opening it")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verified copy published something for a symlink source: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "decoy")); err != nil || string(data) != "decoy" {
+		t.Fatalf("verified copy disturbed the link target: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: a source replaced during the copy is not removed in place of the
+// file that was copied, and the copy is withdrawn.
+func TestVerifiedCopyKeepsReplacedSource(t *testing.T) {
+	move, root, dir := verifiedCopyFixture(t)
+	fsys := publishHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, beforePublish: func() {
+		if err := os.Rename(filepath.Join(dir, "entry"), filepath.Join(dir, "saved")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "entry"), []byte("replacement"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if err := executeManagedMoveOn(fsys, move, "entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("verified copy with a replaced source = %v, want errManagedPathIdentity", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "entry")); err != nil || string(data) != "replacement" {
+		t.Fatalf("verified copy removed the replacement source: %q, %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verified copy left its published copy after refusing: %v", err)
+	}
+}

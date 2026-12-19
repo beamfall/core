@@ -273,6 +273,17 @@ func executeCaseOnlyRename(fsys managedMoveFS, source, target string) error {
 }
 
 func executeVerifiedCopyMove(fsys managedMoveFS, source, target string) error {
+	// Open follows a symlink, so the entry is first checked to be a regular
+	// file and the opened file then checked to be that same file: a source
+	// swapped for a symlink cannot have another file's contents copied in its
+	// place (CORE-4770).
+	expected, err := fsys.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if !expected.Mode().IsRegular() {
+		return errManagedPathIdentity
+	}
 	sourceFile, err := fsys.Open(source)
 	if err != nil {
 		return err
@@ -281,6 +292,9 @@ func executeVerifiedCopyMove(fsys managedMoveFS, source, target string) error {
 	sourceInfo, err := sourceFile.Stat()
 	if err != nil {
 		return err
+	}
+	if !os.SameFile(expected, sourceInfo) {
+		return errManagedPathIdentity
 	}
 	temporary, temporaryPath, err := fsys.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".move-*")
 	if err != nil {
@@ -330,6 +344,13 @@ func executeVerifiedCopyMove(fsys managedMoveFS, source, target string) error {
 		return err
 	}
 	published = true
+	// Remove the source only while it is still the file that was copied, so a
+	// replacement swapped in during the copy is not deleted in its place.
+	if current, err := fsys.Lstat(source); err != nil {
+		return errors.Join(err, fsys.Remove(target))
+	} else if !os.SameFile(current, sourceInfo) {
+		return errors.Join(errManagedPathIdentity, fsys.Remove(target))
+	}
 	if err := fsys.Remove(source); err != nil {
 		return errors.Join(err, fsys.Remove(target))
 	}
