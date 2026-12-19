@@ -25,6 +25,11 @@ export interface PhotoCullSessionProps {
   profileID: string;
   revealed: boolean;
   engagementEpoch: number;
+  /**
+   * Bumped by the gallery whenever its membership reloads (Hide watched, a rating under a
+   * minimum-rating filter, a hidden item). The session re-reads its photos to match.
+   */
+  membershipEpoch?: number;
   onExit: () => void;
   /** Test seam: replaces the libraryItems read. */
   loadPage?: typeof fetchLibraryItems;
@@ -48,6 +53,7 @@ export function PhotoCullSession({
   profileID,
   revealed,
   engagementEpoch,
+  membershipEpoch = 0,
   onExit,
   loadPage = fetchLibraryItems,
 }: PhotoCullSessionProps) {
@@ -55,11 +61,12 @@ export function PhotoCullSession({
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [retry, setRetry] = useState(0);
 
-  // The parent remounts this on a new query.
+  // The parent remounts this on a new query. A membership change under the same query reloads
+  // in place: the photos on screen stay until the new set arrives, so culling state survives.
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
-    setLoad({ status: "loading" });
+    setLoad((current) => (current.status === "ready" ? current : { status: "loading" }));
     (async () => {
       const collected: SourceItem[] = [];
       // One page past the cap tells a capped gallery apart from one that fits exactly.
@@ -86,7 +93,7 @@ export function PhotoCullSession({
       active = false;
       controller.abort();
     };
-  }, [libraryID, retry]);
+  }, [libraryID, retry, membershipEpoch]);
 
   const scope = useMemo<PhotoCullScope>(
     () => ({ server: photoCullServerScope(), profileID, libraryID, revealed }),

@@ -578,6 +578,7 @@ function LibraryBrowse({
             profileID={cullProfileID}
             revealed={session?.revealed === true}
             engagementEpoch={engagementEpoch}
+            membershipEpoch={refreshTick}
             onExit={() => setCulling(false)}
           />
         )}

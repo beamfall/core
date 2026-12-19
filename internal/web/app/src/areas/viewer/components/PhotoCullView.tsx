@@ -253,6 +253,18 @@ export function PhotoCullView({
     if (compare) ratings.want(compare.ids);
   }, [compare, ratings]);
 
+  // The session can reload a smaller set when the gallery's membership changes. A photo that
+  // left it leaves the selection, and a compare showing one closes.
+  useEffect(() => {
+    setSelection((current) => {
+      const kept = current.filter((id) => itemByID.has(id));
+      return kept.length === current.length ? current : kept;
+    });
+    setCompare((current) =>
+      current && current.ids.some((id) => !itemByID.has(id)) ? null : current,
+    );
+  }, [itemByID]);
+
   // Focus follows the filter: a photo the filter hides gives focus to the first shown.
   useEffect(() => {
     if (focusedID && visible.some((item) => item.id === focusedID)) return;

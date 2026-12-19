@@ -487,6 +487,66 @@ describe("photo cull session", () => {
     expect(view.container.querySelector('[data-media-id="secret"]')).toBeNull();
   });
 
+  it("reloads its photos when the gallery's membership changes, keeping what still applies", async () => {
+    let shown = ["a", "b", "c"];
+    const loadPage = vi.fn(async () => page(shown.map(photo)));
+    const session = (membershipEpoch: number) =>
+      wrap(
+        <PhotoCullSession
+          libraryID="lib1"
+          request={{ state: {} as never }}
+          profileID="p1"
+          revealed={false}
+          engagementEpoch={0}
+          membershipEpoch={membershipEpoch}
+          onExit={() => {}}
+          loadPage={loadPage as never}
+        />,
+      );
+    const view = render(session(0));
+    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeTruthy());
+    // Select a and b, then the gallery drops b (a rating or Hide watched change).
+    press(" ", { code: "Space" });
+    press("ArrowRight");
+    press(" ", { code: "Space" });
+    expect(document.querySelectorAll('[data-media-id][aria-pressed="true"]').length).toBe(2);
+    shown = ["a", "c"];
+    view.rerender(session(1));
+    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeNull());
+    expect(loadPage).toHaveBeenCalledTimes(2);
+    expect(view.container.querySelector('[data-media-id="c"]')).toBeTruthy();
+    const selected = [...document.querySelectorAll('[data-media-id][aria-pressed="true"]')];
+    expect(selected.map((card) => card.getAttribute("data-media-id"))).toEqual(["a"]);
+  });
+
+  it("closes a compare whose photo left the gallery", async () => {
+    let shown = ["a", "b", "c"];
+    const loadPage = vi.fn(async () => page(shown.map(photo)));
+    const session = (membershipEpoch: number) =>
+      wrap(
+        <PhotoCullSession
+          libraryID="lib1"
+          request={{ state: {} as never }}
+          profileID="p1"
+          revealed={false}
+          engagementEpoch={0}
+          membershipEpoch={membershipEpoch}
+          onExit={() => {}}
+          loadPage={loadPage as never}
+        />,
+      );
+    const view = render(session(0));
+    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeTruthy());
+    openCompareOf(2);
+    expect(view.container.querySelector('[data-cull-context="compare"]')).toBeTruthy();
+    shown = ["a", "c"];
+    view.rerender(session(1));
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-cull-context="grid"]')).toBeTruthy(),
+    );
+    expect(view.container.querySelector('[data-media-id="b"]')).toBeNull();
+  });
+
   it("excludes blocked photos from the culling set", async () => {
     const loadPage = vi.fn(async () =>
       page([photo("ok"), { ...photo("blocked"), locked: true } as SourceItem]),
