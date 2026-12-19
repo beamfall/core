@@ -1249,25 +1249,32 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err := executeManagedMoveInRoot(move, libraryRoot, trashRel, originalRel); err != nil {
 		return ManagedPath{}, err
 	}
-	// Validation refused a symlinked entry, but one swapped in afterwards
-	// would be moved as the link itself; put it back rather than publish it.
-	if info, err := libraryRoot.Lstat(originalRel); err != nil || info.Mode()&os.ModeSymlink != 0 {
-		_ = executeManagedMoveInRoot(move, libraryRoot, originalRel, trashRel)
-		if err != nil {
-			return ManagedPath{}, err
-		}
-		return ManagedPath{}, errManagedPathIdentity
+	rollback := func(cause error) error {
+		return rollbackManagedRestore(move, libraryRoot, originalRel, trashRel, cause)
+	}
+	// Validation refused a symlinked or otherwise irregular entry (a Windows
+	// junction reports ModeIrregular, not ModeSymlink), but one swapped in
+	// afterwards would be moved as the link itself; put it back rather than
+	// publish it.
+	if info, err := libraryRoot.Lstat(originalRel); err != nil {
+		return ManagedPath{}, rollback(err)
+	} else if !info.Mode().IsRegular() && !info.IsDir() {
+		return ManagedPath{}, rollback(errManagedPathIdentity)
+	}
+	// The move went through the pinned handle; if the Library root was renamed
+	// or replaced meanwhile, the catalog would record media at a path that no
+	// longer holds it, so refuse before committing (CORE-4770).
+	if err := sameManagedRoot(libraryRoot, root); err != nil {
+		return ManagedPath{}, rollback(err)
 	}
 	foldCase := s.managedPathFoldsCase(manifest.OriginalPath)
 	for _, path := range aliases.spellings(manifest.OriginalPath) {
 		if err := restoreManagedMediaTx(ctx, tx, path, manifest.Kind, foldCase, now); err != nil {
-			_ = executeManagedMoveInRoot(move, libraryRoot, originalRel, trashRel)
-			return ManagedPath{}, err
+			return ManagedPath{}, rollback(err)
 		}
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
-		_ = executeManagedMoveInRoot(move, libraryRoot, originalRel, trashRel)
-		return ManagedPath{}, err
+		return ManagedPath{}, rollback(err)
 	}
 	_ = libraryRoot.RemoveAll(trashDirRel)
 	return ManagedPath{Path: manifest.OriginalPath, Kind: manifest.Kind}, nil
@@ -1289,6 +1296,20 @@ func sameManagedRoot(handle *os.Root, path string) error {
 		return errManagedPathIdentity
 	}
 	return nil
+}
+
+// managedRestoreRollbackMove moves a refused restore back into the trash. Tests
+// replace it to make the rollback fail.
+var managedRestoreRollbackMove = executeManagedMoveInRoot
+
+// rollbackManagedRestore moves the restored entry back to the trash after the
+// restore is refused. A failed rollback is reported with the refusal, naming
+// where the media now is, so the inconsistency is not silently lost.
+func rollbackManagedRestore(move managedMove, root *os.Root, originalRel, trashRel string, cause error) error {
+	if err := managedRestoreRollbackMove(move, root, originalRel, trashRel); err != nil {
+		return errors.Join(cause, fmt.Errorf("restore rollback failed, the entry remains at %q in the Library root instead of the trash: %w", originalRel, err))
+	}
+	return cause
 }
 
 // managedRestoreBeforeMove, when set by a test, runs after RestoreManagedPath
@@ -1669,7 +1690,9 @@ func readManagedTrashManifest(dir string) (managedTrashManifest, error) {
 	// still reclaim; restore then fails on the absent source. A symlinked entry
 	// would let a restore pull its target into the Library.
 	entry, err = root.Lstat(managedTrashEntryName)
-	if err == nil && entry.Mode()&os.ModeSymlink != 0 {
+	// Only a regular file or folder is restorable; a symlink, a Windows
+	// junction (reported as ModeIrregular) or a device is refused.
+	if err == nil && !entry.Mode().IsRegular() && !entry.IsDir() {
 		return managedTrashManifest{}, errManagedPathIdentity
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -160,7 +160,62 @@ func TestRootManagedMoveCreateTempKeepsShortToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = file.Close()
-	if token := strings.TrimPrefix(name, ".clip.mkv.move-"); len(token) == 0 || len(token) > 10 {
+	token, ok := strings.CutPrefix(name, ".clip.mkv.move-")
+	if !ok || len(token) == 0 || len(token) > 10 || strings.Trim(token, "0123456789") != "" {
 		t.Fatalf("temporary name %q has token %q, want 1-10 digits like os.CreateTemp", name, token)
+	}
+	if _, err := root.Lstat(name); err != nil {
+		t.Fatalf("temporary file %q was not created in the root: %v", name, err)
+	}
+}
+
+// CORE-4770: a Library root renamed and replaced after validation must not let
+// restore commit a catalog row for a path that no longer holds the media.
+func TestRestoreManagedPathRaceReplacedRootRefused(t *testing.T) {
+	st, trash, original, _ := restoreRaceFixture(t)
+	root := filepath.Dir(filepath.Dir(original))
+	moved := root + ".moved"
+	setRestoreBeforeMove(t, func() {
+		if err := os.Rename(root, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := restoreForRace(st, trash); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("restore into a replaced Library root = %v, want errManagedPathIdentity", err)
+	}
+	if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore wrote into the replacement root: %v", err)
+	}
+	movedTrash := filepath.Join(managedTrashRoot(moved), trash.TrashID, managedTrashEntryName)
+	if data, err := os.ReadFile(movedTrash); err != nil || string(data) != "media" {
+		t.Fatalf("refused restore did not return the media to the trash: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: when putting a refused restore back fails, the error reports both
+// the refusal and the failed rollback instead of dropping the rollback error.
+func TestRestoreManagedPathRollbackFailureReported(t *testing.T) {
+	st, trash, original, _ := restoreRaceFixture(t)
+	root := filepath.Dir(filepath.Dir(original))
+	rollbackErr := errors.New("injected rollback failure")
+	managedRestoreRollbackMove = func(managedMove, *os.Root, string, string) error { return rollbackErr }
+	t.Cleanup(func() { managedRestoreRollbackMove = executeManagedMoveInRoot })
+	setRestoreBeforeMove(t, func() {
+		if err := os.Rename(root, root+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	})
+	err := restoreForRace(st, trash)
+	if !errors.Is(err, errManagedPathIdentity) || !errors.Is(err, rollbackErr) {
+		t.Fatalf("restore with a failed rollback = %v, want both the refusal and the rollback error", err)
+	}
+	if !strings.Contains(err.Error(), "rollback failed") {
+		t.Fatalf("error %q does not say the rollback failed", err)
 	}
 }
