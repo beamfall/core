@@ -1513,6 +1513,38 @@ const decodeVerifySampleSeconds = 15
 // log tokens: only a decoder data status (decodeVerdict) is "broken", while a
 // signal death, a shim refusal, a resource or system errno, a timeout or a
 // cancellation is an error (CORE-0700).
+// decodeVerifyOffsets returns the start offsets (in seconds) for sampled
+// decode verification (ADR-0180 §3 / ADR-0221 D1): at least 4 windows
+// distributed at fixed fractional offsets (0%, 33%, 66%, and a mandatory tail
+// window ending at EOF) when the duration is long enough that windows do not
+// overlap, degrading cleanly for short clips and unknown durations.
+func decodeVerifyOffsets(durationSeconds int) []int {
+	if durationSeconds <= decodeVerifySampleSeconds {
+		return []int{0}
+	}
+	tail := durationSeconds - decodeVerifySampleSeconds
+	if durationSeconds <= decodeVerifySampleSeconds*2 {
+		return []int{0, tail}
+	}
+	if durationSeconds <= decodeVerifySampleSeconds*4 {
+		mid := durationSeconds / 2
+		if mid > 0 && mid < tail {
+			return []int{0, mid, tail}
+		}
+		return []int{0, tail}
+	}
+	// 4 windows at fixed fractional offsets: 0%, 33%, 66%, and EOF-anchored tail.
+	w1 := durationSeconds / 3
+	w2 := (durationSeconds * 2) / 3
+	if w2 >= tail {
+		w2 = tail - decodeVerifySampleSeconds
+	}
+	if w1 <= 0 || w2 <= w1 || tail <= w2 {
+		return []int{0, durationSeconds / 2, tail}
+	}
+	return []int{0, w1, w2, tail}
+}
+
 func (r *Runner) DecodeVerify(ctx context.Context, src string, durationSeconds int) (broken bool, err error) {
 	if err := checkPath(src); err != nil {
 		return false, err
@@ -1521,18 +1553,7 @@ func (r *Runner) DecodeVerify(ctx context.Context, src string, durationSeconds i
 	if err != nil {
 		return false, fmt.Errorf("ffmpeg is not available: %w", err)
 	}
-	// Sample offsets across the runtime: always the start; the middle and a
-	// near-end window too when the runtime is known and long enough that they
-	// don't overlap the start window. The end window deliberately seeks close to
-	// the tail so a truncated container surfaces as a read error there.
-	offsets := []int{0}
-	if durationSeconds > decodeVerifySampleSeconds*2 {
-		offsets = append(offsets, durationSeconds/2)
-		end := durationSeconds - decodeVerifySampleSeconds
-		if end > durationSeconds/2+decodeVerifySampleSeconds {
-			offsets = append(offsets, end)
-		}
-	}
+	offsets := decodeVerifyOffsets(durationSeconds)
 	for _, offset := range offsets {
 		// -xerror makes the decoder exit non-zero on the first decode error
 		// rather than logging and continuing, so a single bad block anywhere in

@@ -1656,6 +1656,7 @@ func TestDecisionDecodeRejectsUnrecognizedValues(t *testing.T) {
 		DecisionDirectStream,
 		DecisionPrecomputedRendition,
 		DecisionTranscode,
+		DecisionQueued,
 		DecisionUnavailable,
 	}
 	if !slices.Equal(legal, want) {

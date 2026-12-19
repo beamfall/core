@@ -73,6 +73,13 @@ type InfoRequest struct {
 	// (CORE-1353). Published ahead of server support: until the server honours
 	// it, it negotiates as if RetryOf were absent.
 	RetryOf *RetryOf `json:"retryOf,omitempty"`
+	// QueueRetryOf names a terminal saturation-queue queueID to explicitly
+	// retry after its retryAfter window (ADR-0010 §6).
+	QueueRetryOf string `json:"queueRetryOf,omitempty"`
+	// QueueClaimToken presents the opaque claim token from a ready saturation-
+	// queue response to convert the ready reservation into a live transcode
+	// decision (ADR-0010 §6).
+	QueueClaimToken string `json:"queueClaimToken,omitempty"`
 }
 
 // PreviewInfoRequest asks for the card-preview Generated Asset only. It is
@@ -283,6 +290,7 @@ const (
 	DecisionDirectStream         Decision = "direct-stream"
 	DecisionPrecomputedRendition Decision = "precomputed-rendition"
 	DecisionTranscode            Decision = "transcode"
+	DecisionQueued               Decision = "queued"
 	DecisionUnavailable          Decision = "unavailable"
 )
 
@@ -293,6 +301,7 @@ func Decisions() []Decision {
 		DecisionDirectStream,
 		DecisionPrecomputedRendition,
 		DecisionTranscode,
+		DecisionQueued,
 		DecisionUnavailable,
 	}
 }
@@ -304,6 +313,7 @@ func (d Decision) Valid() bool {
 		DecisionDirectStream,
 		DecisionPrecomputedRendition,
 		DecisionTranscode,
+		DecisionQueued,
 		DecisionUnavailable:
 		return true
 	default:
@@ -355,7 +365,10 @@ type InfoResponse struct {
 	// Recovery is the closed-vocabulary recovery hint for an unavailable
 	// decision (CORE-1353). Reason stays free text; clients branch on
 	// Recovery.Outcome and Recovery.Action. Published ahead of server support.
-	Recovery            *Recovery      `json:"recovery,omitempty"`
+	Recovery *Recovery `json:"recovery,omitempty"`
+	// Queue carries the observable saturation-queue state when Decision is
+	// DecisionQueued (ADR-0010 §6). Omitted on all non-queued responses.
+	Queue               *QueueInfo     `json:"queue,omitempty"`
 	StreamTokenRequired bool           `json:"streamTokenRequired"`
 	Streams             []StreamChoice `json:"streams"`
 	Timeline            Timeline       `json:"timeline"`
@@ -1037,11 +1050,61 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 	if err != nil {
 		return InfoResponse{}, err
 	}
+	var queueInfo *QueueInfo
+	if s.sessions != nil && s.sessions.SaturationQueueEnabled() {
+		qKey := QueueKey{SessionID: scope.SessionID, MediaID: store.MediaID(mediaID), ProfileID: scope.ProfileID}
+		claimToken := strings.TrimSpace(req.QueueClaimToken)
+		switch {
+		case main.verdict == DecisionUnavailable && main.media.ID == "":
+			// Authorization, Profile, device, or Reveal failure: drop any
+			// queued row/reservation silently without leaking prior state.
+			s.sessions.DropQueueOnAuthLoss(qKey)
+		case main.verdict == DecisionDirectPlay || main.verdict == DecisionDirectStream || main.verdict == DecisionPrecomputedRendition:
+			// Clause 3: non-transcode fallback ends the queue immediately.
+			s.sessions.ClearQueueOnFallback(qKey)
+		case claimToken != "" && main.verdict != DecisionUnavailable:
+			// An explicit claim token must match a live ready reservation; an
+			// expired or cancelled claim returns its tombstone reason instead of
+			// silently starting outside the claim contract.
+			if ok, reason := s.sessions.ClaimQueue(qKey, claimToken); !ok {
+				main.verdict = DecisionUnavailable
+				main.reason = reason
+				main.streams = []StreamChoice{}
+			}
+		case main.verdict == DecisionUnavailable && main.reason == ReasonTranscodeCapacityReached:
+			if claimToken != "" {
+				if ok, reason := s.sessions.ClaimQueue(qKey, claimToken); ok {
+					// Valid ready reservation: re-negotiate with the claim
+					// admitted so the client receives the normal transcode response.
+					if claimed, claimErr := s.decideWithClaim(ctx, stamp, scope, mediaID, mainSuffix, capability, policy, priority, req.SelectedSubtitleIndex, req.SelectedAudioIndex, strings.TrimSpace(req.SelectedVersion), ov, adjust, claimToken); claimErr == nil {
+						main = claimed
+					}
+				} else {
+					main.verdict = DecisionUnavailable
+					main.reason = reason
+					main.streams = []StreamChoice{}
+				}
+			} else {
+				res := s.sessions.EnqueueOrPoll(qKey, priority, strings.TrimSpace(req.QueueRetryOf))
+				if res.Terminal {
+					main.verdict = DecisionUnavailable
+					main.reason = res.Reason
+					main.streams = []StreamChoice{}
+				} else {
+					main.verdict = DecisionQueued
+					main.reason = ReasonTranscodeCapacityReached
+					main.streams = []StreamChoice{}
+					queueInfo = res.Queue
+				}
+			}
+		}
+	}
 	s.observed.markRemote(observationKey{session: scope.SessionID, media: main.media.ID}, req.RemoteClient)
 	resp := InfoResponse{
 		MediaID:             mediaID,
 		Decision:            main.verdict,
 		Reason:              main.reason,
+		Queue:               queueInfo,
 		StreamTokenRequired: true,
 		Streams:             main.streams,
 		Timeline:            main.timeline,
@@ -1230,6 +1293,10 @@ func (s *Service) PreviewInfo(ctx context.Context, scope auth.Scope, req Preview
 // adjust is the requested pitch shift and tempo change; it applies only to an
 // audio Media served through a transcode, which it then forces.
 func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope, mediaID, suffix string, profile CapabilityProfile, policy store.Profile, priority Priority, selectedSubtitleIndex, selectedAudioIndex *int, selectedVersion string, ov quirkOverlay, adjust ffmpeg.AudioAdjust) (dec decision, err error) {
+	return s.decideWithClaim(ctx, stamp, scope, mediaID, suffix, profile, policy, priority, selectedSubtitleIndex, selectedAudioIndex, selectedVersion, ov, adjust, "")
+}
+
+func (s *Service) decideWithClaim(ctx context.Context, stamp DrainFence, scope auth.Scope, mediaID, suffix string, profile CapabilityProfile, policy store.Profile, priority Priority, selectedSubtitleIndex, selectedAudioIndex *int, selectedVersion string, ov quirkOverlay, adjust ffmpeg.AudioAdjust, claimToken string) (dec decision, err error) {
 	// A locked-mode ceiling keeps above-ceiling Media visible in browse, so
 	// the decision lookup uses the playback filter for every scope (CORE-4554).
 	lookupFilter := scope.PlaybackFilter()
@@ -1288,7 +1355,7 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 		batch.grantID = playerGrant.GrantID
 	}
 	ctx = context.WithValue(ctx, decisionGrantsKey{}, batch)
-	dec, err = s.decideMedia(ctx, op, batch, scope, resumeProfileID, media, suffix, profile, policy, priority, selectedSubtitleIndex, selectedAudioIndex, selectedVersion, ov, adjust)
+	dec, err = s.decideMedia(ctx, op, batch, scope, resumeProfileID, media, suffix, profile, policy, priority, selectedSubtitleIndex, selectedAudioIndex, selectedVersion, ov, adjust, claimToken)
 	if err == nil {
 		if dec.verdict == "unavailable" {
 			dec.timeline.ResumableAudio = false
@@ -1409,7 +1476,7 @@ func (s *Service) preparePlayerPlaybackGrant(ctx context.Context, scope auth.Sco
 	}, true, nil
 }
 
-func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *decisionGrants, scope auth.Scope, resumeProfileID store.ProfileID, media store.Media, suffix string, profile CapabilityProfile, policy store.Profile, priority Priority, selectedSubtitleIndex, selectedAudioIndex *int, selectedVersion string, ov quirkOverlay, adjust ffmpeg.AudioAdjust) (dec decision, err error) {
+func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *decisionGrants, scope auth.Scope, resumeProfileID store.ProfileID, media store.Media, suffix string, profile CapabilityProfile, policy store.Profile, priority Priority, selectedSubtitleIndex, selectedAudioIndex *int, selectedVersion string, ov quirkOverlay, adjust ffmpeg.AudioAdjust, claimToken string) (dec decision, err error) {
 	// A Sealed Library gets no stream, no selector-bearing Parts, and no asset
 	// advertisement (ADR-0098 area 2). Indistinguishable from unavailable on the
 	// wire, exactly like a Library the scope cannot see (Reveal contract).
@@ -1762,6 +1829,10 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// offered anywhere. An honest verdict beats a stream that the server
 	// would refuse to start (ADR-0010: never promise what cannot be served).
 	transcodeRefusal := s.transcodeRefusal(ctx, scope, media.ID, profile, policy, priority)
+	if transcodeRefusal == ReasonTranscodeCapacityReached && claimToken != "" && s.sessions != nil &&
+		s.sessions.HasValidClaim(QueueKey{SessionID: scope.SessionID, MediaID: media.ID, ProfileID: scope.ProfileID}, claimToken) {
+		transcodeRefusal = ""
+	}
 	// Only the direct route has a verified reader for satellite bytes.
 	if origin {
 		transcodeRefusal = "media-unavailable"
@@ -1947,7 +2018,8 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		// still hard-refuses. Membership is server-authoritative (the conductor
 		// roster), so this is not a client-spoofable cap bypass.
 		if transcodeRefusal == "transcode-capacity-reached" && s.roster != nil &&
-			s.roster.SessionInWatchPartyForMedia(scope.SessionID, media.ID) {
+			s.roster.SessionInWatchPartyForMedia(scope.SessionID, media.ID) &&
+			(s.sessions == nil || s.sessions.CanAdmitDegraded(SessionKey{SessionID: scope.SessionID, MediaID: media.ID, ProfileCapability: CapabilityFingerprint(profile)}, priority)) {
 			var hls StreamChoice
 			var err error
 			if s.sessions != nil && s.sessions.HasSharedEncoder(media.ID, file.ContentFingerprint) {

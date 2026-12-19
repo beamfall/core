@@ -71,6 +71,9 @@ func (s *Sessions) releaseEncoderLocked(h *hlsSession) {
 	delete(s.charges, h)
 	h.charged = false
 	h.releaseTranscodeLeaseLocked()
+	if s.queueCfg.Enabled && s.now != nil {
+		s.promoteQueueLocked(s.now())
+	}
 }
 
 func (s *Sessions) profileAllowsLocked(start *encoderStart) bool {
@@ -94,19 +97,21 @@ func (s *Sessions) admitEncoderLocked(start *encoderStart, now time.Time) (*sess
 	if !s.profileAllowsLocked(start) {
 		return nil, ErrTranscodeCapacity
 	}
+	s.sweepQueueLocked(now)
 	cost := sessionSlotCost(h)
-	live := s.admittedCount()
-	if (live == 0 || live+cost <= s.cap) && (h.degraded || s.limitsFitLocked(h, nil)) {
+	used := s.usedCapacityUnitsLocked()
+	if (used == 0 || used+cost <= s.cap) && (h.degraded || s.limitsFitLocked(h, nil)) {
 		s.reserveEncoderLocked(h)
 		return nil, nil
 	}
-	if live <= s.cap || h.degraded {
+	if used <= s.cap || h.degraded {
 		if victim := s.preemptableLocked(h.key, h.priority, now); victim != nil && (h.degraded || s.limitsFitLocked(h, victim)) {
 			victim.run.transfer = start
+			s.enqueuePreemptedVictimLocked(victim, now)
 			return s.transitionLocked(victim, detachSession{cleanupOnRelease: true}).teardown, nil
 		}
 	}
-	if h.degraded {
+	if h.degraded && s.degradedBudgetAllowsLocked(cost) {
 		s.reserveEncoderLocked(h)
 		return nil, nil
 	}

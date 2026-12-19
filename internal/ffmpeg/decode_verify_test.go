@@ -79,3 +79,22 @@ func TestDecodeVerifyMissingBinaryErrors(t *testing.T) {
 		t.Fatal("DecodeVerify reported broken=true with no ffmpeg, want false")
 	}
 }
+
+func TestDecodeVerifyOffsetsFourWindowsWithTail(t *testing.T) {
+	offsets := decodeVerifyOffsets(600)
+	if len(offsets) < 4 {
+		t.Fatalf("decodeVerifyOffsets(600) = %v, want at least 4 windows (ADR-0221 D1)", offsets)
+	}
+	if offsets[0] != 0 {
+		t.Fatalf("first offset = %d, want 0", offsets[0])
+	}
+	wantTail := 600 - decodeVerifySampleSeconds
+	if offsets[len(offsets)-1] != wantTail {
+		t.Fatalf("tail offset = %d, want %d (EOF-anchored tail window)", offsets[len(offsets)-1], wantTail)
+	}
+	for i := 1; i < len(offsets); i++ {
+		if offsets[i] <= offsets[i-1] {
+			t.Fatalf("offsets not strictly increasing: %v", offsets)
+		}
+	}
+}

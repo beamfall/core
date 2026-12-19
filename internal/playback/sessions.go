@@ -868,11 +868,16 @@ type Sessions struct {
 	// prior instance already used.
 	bootNonce string
 
-	mu          sync.Mutex
-	sessions    map[SessionKey]*hlsSession
-	nextID      int
-	cap         int
-	hlsOnDemand bool
+	mu                     sync.Mutex
+	sessions               map[SessionKey]*hlsSession
+	nextID                 int
+	cap                    int
+	degradedPartyBudget    int
+	degradedPartyBudgetSet bool
+	queueCfg               SaturationQueueConfig
+	queueEntries           map[QueueKey]*queueEntry
+	queueSeq               uint64
+	hlsOnDemand            bool
 	// processCap and egressBudgetBPS bound every charged session (zero =
 	// unbounded); see capacity_limits.go.
 	processCap      int
@@ -1217,13 +1222,15 @@ func (s *Sessions) CanAdmitPriority(key SessionKey, priority Priority) bool {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepQueueLocked(now)
 	if session, ok := s.sessions[key]; ok && session.holdsTranscodeLocked() {
 		return true
 	}
-	if s.admittedCount() < s.cap && s.processFreeLocked() {
+	used := s.usedCapacityUnitsLocked()
+	if used < s.cap && s.processFreeLocked() {
 		return true
 	}
-	return s.admittedCount() <= s.cap && s.preemptableLocked(key, priority, now) != nil
+	return used <= s.cap && s.preemptableLocked(key, priority, now) != nil
 }
 
 // SetExternalTranscodes counts encodes outside these sessions against the
