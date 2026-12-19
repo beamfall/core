@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -81,8 +82,11 @@ func Handler() http.Handler {
 	slots := make(chan struct{}, 4)
 	for _, s := range stations {
 		mux.HandleFunc("GET /feed/"+s.key, func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet {
-				w.WriteHeader(http.StatusMethodNotAllowed)
+			// A feed request has no body. Refuse one before taking a slot and
+			// close the connection, so the server never waits to drain it.
+			if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+				w.Header().Set("Connection", "close")
+				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			select {
@@ -136,18 +140,48 @@ func playProgramme(ctx context.Context, engine *scrape.Engine, out io.Writer, it
 	input := httptest.NewServer(mux)
 	defer input.Close()
 	defer input.CloseClientConnections()
+	return encode(ctx, input.URL+path, out, seek, offset)
+}
+
+// encode writes one programme as MPEG-TS from a loopback input URL.
+func encode(ctx context.Context, inputURL string, out io.Writer, seek, offset time.Duration) error {
 	seconds := func(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), 'f', 3, 64) }
 	// Match codecs, geometry and time base across programme changes. Seek
 	// before decoding and pace output so the guide and playout share a clock.
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-loglevel", "error", // #nosec G204 -- fixed argv, generated loopback URL and clock offsets only.
 		"-protocol_whitelist", "http,tcp", "-rw_timeout", "12000000", "-f", "mov",
-		"-ss", seconds(seek), "-re", "-readrate_initial_burst", "6", "-i", input.URL+path,
+		"-ss", seconds(seek), "-re", "-readrate_initial_burst", "6", "-i", inputURL,
 		"-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=854:480:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25",
 		"-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", "50", "-sc_threshold", "0",
 		"-c:a", "aac", "-ar", "48000", "-ac", "2", "-output_ts_offset", seconds(offset), "-muxdelay", "0", "-f", "mpegts", "pipe:1")
 	// The encoder has no need for the server process environment.
 	cmd.Env = []string{"LC_ALL=C"}
 	cmd.Stdout = out
+	diag := &tailBuffer{}
+	cmd.Stderr = diag
 	cmd.WaitDelay = 2 * time.Second
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		if msg := diag.String(); msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+		return err
+	}
+	return nil
+}
+
+// tailBuffer keeps the last bytes of FFmpeg's error output for diagnostics.
+type tailBuffer struct{ data []byte }
+
+const tailLimit = 1024
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.data = append(b.data, p...)
+	if len(b.data) > tailLimit {
+		b.data = b.data[len(b.data)-tailLimit:]
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	return strings.Join(strings.Fields(strings.ToValidUTF8(string(b.data), "")), " ")
 }

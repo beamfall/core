@@ -50,6 +50,8 @@ func Open(ctx context.Context, raw string) (scrape.OriginResponse, bool, error) 
 		if os.Getenv("BEAMFALL_DEV_LIVE_LOCAL") == "1" {
 			child, cancel := context.WithCancel(ctx)
 			reader, writer := io.Pipe()
+			// Cancellation unblocks an encoder write the consumer never reads.
+			context.AfterFunc(child, func() { _ = reader.CloseWithError(child.Err()) })
 			go func() { _ = writer.CloseWithError(s.stream(child, writer)) }()
 			return response(localBody{reader, cancel}), true, nil
 		}

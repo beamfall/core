@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -126,5 +127,60 @@ func TestPrivatePlayoutStalledClient(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("stalled viewer still holds the stream")
+	}
+}
+
+// Requests with bodies are refused before they take one of the four slots.
+func TestPrivatePlayoutRequestBody(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	server := httptest.NewServer(Handler())
+	defer server.Close()
+	for range 4 {
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.WriteString(conn, "GET /feed/deep HTTP/1.1\r\nHost: fixture\r\nContent-Length: 1\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		status := make([]byte, 12)
+		if _, err := io.ReadFull(conn, status); err != nil || string(status) != "HTTP/1.1 400" {
+			t.Fatalf("request with an unsent body: %q, %v", status, err)
+		}
+	}
+	// The encoder is missing, so 502 shows this request took a slot.
+	resp, err := http.Get(server.URL + "/feed/deep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("slot unavailable after refused bodies: %d", resp.StatusCode)
+	}
+}
+
+// Cancelling a local stream releases the encoder even if nothing reads again.
+func TestPrivatePlayoutLocalCancel(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte("#!/bin/sh\nexec /usr/bin/yes\n"), 0o700); err != nil { // #nosec G306 -- the stand-in encoder must be executable.
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("BEAMFALL_DEV_LIVE_LOCAL", "1")
+	ctx, cancel := context.WithCancel(t.Context())
+	stream, ours, err := Open(ctx, Provider.origin+"/deep")
+	if !ours || err != nil {
+		t.Fatalf("local station: %v", err)
+	}
+	defer stream.Body.Close()
+	if _, err := io.ReadFull(stream.Body, make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	time.Sleep(100 * time.Millisecond)
+	if n, err := stream.Body.Read(make([]byte, 16)); err == nil {
+		t.Fatalf("cancelled stream still delivered %d bytes", n)
 	}
 }
