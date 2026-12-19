@@ -190,7 +190,9 @@ func logSiblingRevisions(siblings []sibling, w io.Writer) {
 }
 
 // checkVerifiedHeads refuses when a present sibling's commit is not the one
-// gate entry verified. With siblingsVerifiedEnv unset it checks nothing.
+// gate entry verified, or, as gate entry does, when it has uncommitted or
+// untracked files outside contains mode. With siblingsVerifiedEnv unset it
+// checks nothing.
 func checkVerifiedHeads(siblings []sibling, stderr io.Writer) bool {
 	value, set := os.LookupEnv(siblingsVerifiedEnv)
 	if !set {
@@ -214,6 +216,18 @@ func checkVerifiedHeads(siblings []sibling, stderr io.Writer) bool {
 		case verified[s.name] != head:
 			fmt.Fprintf(stderr, "featurecheck: %s moved from %s to %s since gate entry checked it\n", s.name, verified[s.name], head)
 			ok = false
+		default:
+			dirty, err := dirtyState(s.dir)
+			switch {
+			case err != nil:
+				fmt.Fprintf(stderr, "featurecheck: %s: cannot read the status of %s: %v\n", s.name, s.dir, err)
+				ok = false
+			case dirty != "" && os.Getenv(siblingsMatchEnv) == "contains":
+				fmt.Fprintf(stderr, "featurecheck: warning: %s has uncommitted or untracked files, which the scan reads\n", s.dir)
+			case dirty != "":
+				fmt.Fprintf(stderr, "featurecheck: %s: %s changed since gate entry checked it:\n%s\n", s.name, s.dir, dirty)
+				ok = false
+			}
 		}
 	}
 	return ok

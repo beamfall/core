@@ -43,6 +43,12 @@ func isolateSiblingEnv(t *testing.T) {
 	for _, name := range []string{siblingsRootEnv, siblingsMatchEnv, siblingsRemoteEnv} {
 		t.Setenv(name, "")
 	}
+	// Set, even empty, the verified heads turn the ratchet's check on; gate
+	// entry always exports them. t.Setenv restores the value afterwards.
+	t.Setenv(siblingsVerifiedEnv, "")
+	if err := os.Unsetenv(siblingsVerifiedEnv); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestSiblingsRootOverride covers CORE-4842: with BEAMFALL_SIBLINGS_ROOT set,
@@ -113,12 +119,32 @@ features:
 		{"beamfall-web=0123456789abcdef0123456789abcdef01234567", "beamfall-web moved from 0123456789abcdef0123456789abcdef01234567 to " + head},
 		{"", "beamfall-web at " + web + " was not checked at gate entry"},
 	} {
+		t.Setenv(siblingsMatchEnv, "")
 		t.Setenv(siblingsVerifiedEnv, c.verified)
 		stdout.Reset()
 		stderr.Reset()
 		code := run(runOptions{ratchetPath: ratchet}, &stdout, &stderr)
 		if c.want == "" && code != 0 || c.want != "" && (code != 1 || !strings.Contains(stderr.String(), c.want)) {
 			t.Fatalf("%s=%q: exit = %d, want lacks %q\nstderr:\n%s", siblingsVerifiedEnv, c.verified, code, c.want, stderr.String())
+		}
+	}
+
+	// A file added while the gate waited leaves the commit alone but would be
+	// scanned, so it is refused; contains, as at gate entry, only warns.
+	t.Setenv(siblingsVerifiedEnv, "beamfall-web="+head)
+	if err := os.WriteFile(filepath.Join(web, "late.test.ts"), []byte("// feature:web-late\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		match string
+		code  int
+	}{{"", 1}, {"contains", 0}} {
+		t.Setenv(siblingsMatchEnv, c.match)
+		stdout.Reset()
+		stderr.Reset()
+		code := run(runOptions{ratchetPath: ratchet}, &stdout, &stderr)
+		if code != c.code || !strings.Contains(stderr.String(), "?? late.test.ts") && !strings.Contains(stderr.String(), "warning: "+web) {
+			t.Fatalf("%s=%q with a late file: exit = %d, want %d\nstderr:\n%s", siblingsMatchEnv, c.match, code, c.code, stderr.String())
 		}
 	}
 }
