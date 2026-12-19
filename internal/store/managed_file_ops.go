@@ -1319,9 +1319,13 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	// The manifest is removed through the validated directory's own handle,
 	// and the directory by name only while the name still reaches it, so a
 	// swapped name cannot cost another folder its manifest (CORE-4770).
-	if err := pinned.dir.Remove("manifest.json"); err == nil {
-		if current, err := libraryRoot.Lstat(trashDirRel); err == nil && os.SameFile(current, pinned.dirInfo) {
-			_ = libraryRoot.Remove(trashDirRel)
+	// A manifest replaced since validation is not the restore's to remove, so
+	// it and its entry directory stay.
+	if current, err := pinned.dir.Lstat("manifest.json"); err == nil && os.SameFile(current, pinned.manifestInfo) {
+		if err := pinned.dir.Remove("manifest.json"); err == nil {
+			if current, err := libraryRoot.Lstat(trashDirRel); err == nil && os.SameFile(current, pinned.dirInfo) {
+				_ = libraryRoot.Remove(trashDirRel)
+			}
 		}
 	}
 	return ManagedPath{Path: manifest.OriginalPath, Kind: manifest.Kind}, nil
@@ -1749,6 +1753,9 @@ type pinnedManagedTrashEntry struct {
 	dir      *os.Root
 	dirInfo  fs.FileInfo
 	entry    fs.FileInfo
+	// manifestInfo is the identity of the manifest file that was read, so
+	// cleanup removes that file and not one renamed over it since.
+	manifestInfo fs.FileInfo
 }
 
 // openManagedTrashEntry validates one trash entry as readManagedTrashManifest
@@ -1786,10 +1793,13 @@ func readPinnedManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 	if !entry.Mode().IsRegular() {
 		return pinned, errManagedPathIdentity
 	}
-	data, err := root.ReadFile("manifest.json")
+	// The manifest is read through the file the check above identified, so
+	// its contents and the identity cleanup relies on are one file.
+	data, err := readManagedManifestFile(root, entry)
 	if err != nil {
 		return pinned, err
 	}
+	pinned.manifestInfo = entry
 	var manifest managedTrashManifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return pinned, err
@@ -1824,6 +1834,24 @@ func readPinnedManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 	}
 	pinned.manifest = manifest
 	return pinned, nil
+}
+
+// readManagedManifestFile reads manifest.json from root only while it is still
+// the regular file want identifies.
+func readManagedManifestFile(root *os.Root, want fs.FileInfo) ([]byte, error) {
+	file, err := root.Open("manifest.json")
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(info, want) {
+		return nil, errManagedPathIdentity
+	}
+	return io.ReadAll(file)
 }
 
 // refuseManagedTrashSymlinks refuses an entry directory, or either trash

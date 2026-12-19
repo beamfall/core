@@ -154,6 +154,7 @@ type managedMoveFS interface {
 	Link(oldname, newname string) error
 	Remove(name string) error
 	Open(name string) (*os.File, error)
+	OpenFile(name string, flag int, perm os.FileMode) (*os.File, error)
 	// CreateTemp creates a new file in dir as os.CreateTemp does and returns it
 	// with its name in this filesystem's terms.
 	CreateTemp(dir, pattern string) (*os.File, string, error)
@@ -180,6 +181,11 @@ func (hostManagedMoveFS) Remove(name string) error           { return os.Remove(
 
 //nolint:gosec // name comes from a prepared managed move whose production callers validate or derive it within managed Library/trash roots.
 func (hostManagedMoveFS) Open(name string) (*os.File, error) { return os.Open(name) }
+
+//nolint:gosec // name comes from a prepared managed move whose production callers validate or derive it within managed Library/trash roots.
+func (hostManagedMoveFS) OpenFile(name string, flag int, perm os.FileMode) (*os.File, error) {
+	return os.OpenFile(name, flag, perm)
+}
 func (hostManagedMoveFS) CreateTemp(dir, pattern string) (*os.File, string, error) {
 	file, err := os.CreateTemp(dir, pattern)
 	if err != nil {
@@ -205,6 +211,9 @@ func (fsys rootManagedMoveFS) Link(oldname, newname string) error {
 }
 func (fsys rootManagedMoveFS) Remove(name string) error           { return fsys.root.Remove(name) }
 func (fsys rootManagedMoveFS) Open(name string) (*os.File, error) { return fsys.root.Open(name) }
+func (fsys rootManagedMoveFS) OpenFile(name string, flag int, perm os.FileMode) (*os.File, error) {
+	return fsys.root.OpenFile(name, flag, perm)
+}
 
 // CreateTemp mirrors os.CreateTemp: a random decimal of at most ten digits
 // replacing the last "*" (or appended), created exclusively with mode 0600. The
@@ -262,22 +271,41 @@ func executeManagedMoveOn(fsys managedMoveFS, move managedMove, source, target s
 		return err
 	}
 	// A hard link keeps the inode, so a target that is not the expected file
-	// was linked from a redirected source; withdraw that link and keep the
-	// source.
-	var linked fs.FileInfo
+	// was linked from a redirected source or replaced since. Its identity is
+	// not one the move can vouch for, so it is left in place, as is the
+	// source; only the validated file is ever withdrawn (CORE-4770).
 	if move.source != nil {
-		var err error
-		if linked, err = fsys.Lstat(target); err != nil {
+		if linked, err := fsys.Lstat(target); err != nil {
 			return err
-		}
-		if !os.SameFile(linked, move.source) {
-			return errors.Join(errManagedPathIdentity, withdrawManagedTarget(fsys, target, linked))
+		} else if !os.SameFile(linked, move.source) {
+			return errManagedPathIdentity
 		}
 	}
 	if err := removeManagedMoveSource(fsys, move, source, move.source); err != nil {
-		return errors.Join(err, withdrawManagedTarget(fsys, target, linked))
+		return errors.Join(err, withdrawManagedTarget(fsys, target, move.source))
 	}
 	return nil
+}
+
+// recoverManagedMoveSource recreates a removed source from the open copy, at
+// its name in the pinned source directory when there is one, and never over a
+// file that has appeared there since.
+func recoverManagedMoveSource(fsys managedMoveFS, move managedMove, source string, copy *os.File, perm os.FileMode) error {
+	open, name := fsys.OpenFile, source
+	if move.sourceDir != nil {
+		open, name = move.sourceDir.OpenFile, move.sourceName
+	}
+	recovered, err := open(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := copy.Seek(0, io.SeekStart); err != nil {
+		return errors.Join(err, recovered.Close())
+	}
+	if _, err := io.Copy(recovered, copy); err != nil {
+		return errors.Join(err, recovered.Close())
+	}
+	return errors.Join(recovered.Sync(), recovered.Close())
 }
 
 // withdrawManagedTarget removes a name a move published, but only while it is
@@ -417,22 +445,30 @@ func executeVerifiedCopyMove(fsys managedMoveFS, move managedMove, source, targe
 		return err
 	}
 	published = true
-	// A file renamed into place that is not the open copy was swapped in at
-	// the temporary name; it is left where it is and the source kept.
-	if current, err := fsys.Lstat(target); err != nil {
-		return err
-	} else if !os.SameFile(current, copied) {
-		return errManagedPathIdentity
-	}
 	if size, digest, err := managedMoveDigest(temporary); err != nil {
 		return errors.Join(err, withdrawManagedTarget(fsys, target, copied))
 	} else if size != sourceSize || digest != sourceDigest {
 		return errors.Join(errors.New("managed mutation copy changed before the source was removed"), withdrawManagedTarget(fsys, target, copied))
 	}
+	// The published name is checked after the final hash, immediately before
+	// the source goes: a file that is not the open copy was swapped in at the
+	// temporary name or the target since, so it is left where it is and the
+	// source kept.
+	if current, err := fsys.Lstat(target); err != nil {
+		return err
+	} else if !os.SameFile(current, copied) {
+		return errManagedPathIdentity
+	}
 	// Remove the source only while it is still the file that was copied, so a
 	// replacement swapped in during the copy is not deleted in its place.
 	if err := removeManagedMoveSource(fsys, move, source, sourceInfo); err != nil {
 		return errors.Join(err, withdrawManagedTarget(fsys, target, copied))
+	}
+	// A target replaced in the instant before the source went would leave the
+	// media only in the open copy, so it is written back at the source name
+	// rather than reported as moved.
+	if current, err := fsys.Lstat(target); err != nil || !os.SameFile(current, copied) {
+		return errors.Join(errManagedPathIdentity, err, recoverManagedMoveSource(fsys, move, source, temporary, sourceInfo.Mode().Perm()))
 	}
 	return nil
 }

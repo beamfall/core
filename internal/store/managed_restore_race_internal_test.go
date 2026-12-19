@@ -519,7 +519,7 @@ func TestHardlinkMoveRemovesSourceThroughPinnedDir(t *testing.T) {
 }
 
 // CORE-4770: a hard link made through a source redirected before the move is
-// withdrawn, and neither entry is removed.
+// refused, and nothing is removed.
 func TestHardlinkMoveRefusesRedirectedSource(t *testing.T) {
 	requireSymlinks(t)
 	root, dir, move := pinnedMoveFixture(t, managedMoveHardlink)
@@ -527,10 +527,9 @@ func TestHardlinkMoveRefusesRedirectedSource(t *testing.T) {
 	if err := executeManagedMoveOn(rootManagedMoveFS{root: root}, move, "trash/id/entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
 		t.Fatalf("hard-link move of a redirected source = %v, want errManagedPathIdentity", err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("hard-link move published a redirected source: %v", err)
-	}
-	for _, name := range []string{"trash/decoy/entry", "trash/id.real/entry"} {
+	// The link's identity is not one the move can vouch for, so it is left in
+	// place rather than removed by name; nothing is lost.
+	for _, name := range []string{"clip", "trash/decoy/entry", "trash/id.real/entry"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
 			t.Fatalf("hard-link move removed %s: %v", name, err)
 		}
@@ -616,5 +615,92 @@ func TestVerifiedCopyRefusesChangedPublishedCopy(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "trash/id/entry")); err != nil || string(data) != "real" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("verified copy removed its source after a changed copy: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: a hard-link target replaced right after the link is made is not
+// removed, though its identity is what the cleanup would otherwise trust.
+func TestHardlinkMovePreservesReplacedTarget(t *testing.T) {
+	root, dir, move := pinnedMoveFixture(t, managedMoveHardlink)
+	fsys := linkHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, afterLink: func() {
+		if err := os.Remove(filepath.Join(dir, "clip")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "clip"), []byte("unrelated"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if err := executeManagedMoveOn(fsys, move, "trash/id/entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("hard-link move with a replaced target = %v, want errManagedPathIdentity", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "clip")); err != nil || string(data) != "unrelated" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("hard-link move disturbed the replacement: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "trash/id/entry")); err != nil || string(data) != "real" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("hard-link move removed its source: %q, %v", data, err)
+	}
+}
+
+// sourceRemoveHookFS runs beforeRemove just before a move removes source by
+// name through the filesystem (a move with no pinned source directory).
+type sourceRemoveHookFS struct {
+	rootManagedMoveFS
+	source       string
+	beforeRemove func()
+}
+
+func (fsys sourceRemoveHookFS) Remove(name string) error {
+	if name == fsys.source && fsys.beforeRemove != nil {
+		fsys.beforeRemove()
+	}
+	return fsys.rootManagedMoveFS.Remove(name)
+}
+
+// CORE-4770: a verified-copy target replaced after the final check, as the
+// source is removed, does not lose the media: it is written back at the
+// source name from the open copy, and the replacement is kept.
+func TestVerifiedCopyRecoversSourceWhenTargetLost(t *testing.T) {
+	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
+	move.sourceDir, move.sourceName = nil, ""
+	fsys := sourceRemoveHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, source: "trash/id/entry", beforeRemove: func() {
+		if err := os.Remove(filepath.Join(dir, "clip")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "clip"), []byte("decoy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if err := executeManagedMoveOn(fsys, move, "trash/id/entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("verified copy with a lost target = %v, want errManagedPathIdentity", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "trash/id/entry")); err != nil || string(data) != "real" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("verified copy lost the media: source %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "clip")); err != nil || string(data) != "decoy" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("verified copy disturbed the replacement: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: a manifest replaced after validation is not the restore's to
+// remove, so cleanup keeps it.
+func TestRestoreManagedPathCleanupKeepsReplacedManifest(t *testing.T) {
+	st, trash, original, _ := restoreRaceFixture(t)
+	manifest := filepath.Join(filepath.Dir(trash.TrashPath), "manifest.json")
+	setRestoreBeforeMove(t, func() {
+		if err := os.Remove(manifest); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(manifest, []byte("unrelated"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := restoreForRace(st, trash); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("restore did not put the media back: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(manifest); err != nil || string(data) != "unrelated" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("restore cleanup removed a replaced manifest: %q, %v", data, err)
 	}
 }
