@@ -504,6 +504,15 @@ describe("synced-compare", () => {
     expect(screen.getByText(/at most four photos/)).toBeTruthy();
   });
 
+  it("drops the limit notice once the selection is back within four", () => {
+    const { container } = renderView();
+    openCompareOf(5);
+    expect(screen.getByText(/at most four photos/)).toBeTruthy();
+    press(" ", { code: "Space" });
+    expect(container.querySelectorAll('[data-media-id][aria-pressed="true"]')).toHaveLength(4);
+    expect(screen.queryByText(/at most four photos/)).toBeNull();
+  });
+
   it("flags the focused pane's photo from compare", () => {
     renderView();
     openCompareOf(2);

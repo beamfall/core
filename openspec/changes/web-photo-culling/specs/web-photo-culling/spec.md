@@ -139,7 +139,8 @@ Turning Lock on SHALL adopt the focused pane's transform for all panes.
 #### Scenario: Too many selected
 
 - **WHEN** five photos are selected and the viewer asks to compare
-- **THEN** compare does not open and the viewer is told the limit is four
+- **THEN** compare does not open and the viewer is told the limit is four, and the notice clears
+  once the selection is back within 2 to 4
 
 ### Requirement: Hold Option for the A/B loupe
 

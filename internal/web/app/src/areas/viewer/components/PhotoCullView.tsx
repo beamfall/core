@@ -221,7 +221,7 @@ export function PhotoCullView({
   const [compare, setCompare] = useState<CompareState | null>(null);
   const [hoverPane, setHoverPane] = useState<number | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [notice, setNotice] = useState<string>("");
+  const [notice, setNotice] = useState<StringKey | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const sheetOpener = useRef<HTMLElement | null>(null);
   const cardRefs = useRef(new Map<string, HTMLElement>());
@@ -333,7 +333,7 @@ export function PhotoCullView({
 
   function applyFlag(id: string, flag: CullFlag | null) {
     if (store.set(id, flag) === "limit") {
-      setNotice(t("photoCullFlagLimit"));
+      setNotice("photoCullFlagLimit");
       return;
     }
     setFlagTick((tick) => tick + 1);
@@ -373,17 +373,28 @@ export function PhotoCullView({
     );
   }
 
+  // A compare refusal stops applying once the selection is back within 2-4.
+  const selectionFits = compareRefusal(selection.length) === null;
+  useEffect(() => {
+    if (!selectionFits) return;
+    setNotice((current) =>
+      current === "photoCullCompareTooMany" || current === "photoCullCompareTooFew"
+        ? null
+        : current,
+    );
+  }, [selectionFits]);
+
   function tryCompare() {
     const refusal = compareRefusal(selection.length);
     if (refusal === "many") {
-      setNotice(t("photoCullCompareTooMany"));
+      setNotice("photoCullCompareTooMany");
       return;
     }
     if (refusal === "few") {
-      setNotice(t("photoCullCompareTooFew"));
+      setNotice("photoCullCompareTooFew");
       return;
     }
-    setNotice("");
+    setNotice(null);
     setCompare(openCompare(selection));
     setAnnouncement(t("photoCullCompareOpened", { count: String(selection.length) }));
   }
@@ -617,7 +628,7 @@ export function PhotoCullView({
       )}
       {store.discarded && <InlineAlert tone="info">{t("photoCullDiscarded")}</InlineAlert>}
       {capped && <InlineAlert tone="info">{t("photoCullCapped")}</InlineAlert>}
-      {notice && <InlineAlert tone="warning">{notice}</InlineAlert>}
+      {notice && <InlineAlert tone="warning">{t(notice)}</InlineAlert>}
 
       <p role="status" aria-live="polite" className="sr-only" data-testid="photo-cull-live">
         {announcement}
