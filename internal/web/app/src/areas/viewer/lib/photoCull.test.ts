@@ -8,7 +8,11 @@ import {
   cullKey,
   cullShortcuts,
   endLoupe,
+  FIT,
   filterCullSet,
+  fittedBox,
+  fittedDelta,
+  fittedPoint,
   focusPane,
   offersCulling,
   openCompare,
@@ -247,6 +251,21 @@ describe("lock-zoom-position", () => {
     const panned = panBy(zoomAt(fit, 2), -10, 10);
     expect(panned.cx).toBeCloseTo(0.75);
     expect(panned.cy).toBeCloseTo(0.25);
+  });
+
+  it("measures pointer zoom and pan against the fitted photo, not the pane", () => {
+    const pane = { left: 100, top: 50, width: 400, height: 300 };
+    // A portrait photo (1:2) fits 150 wide and centred; a landscape one (2:1) 400 x 200.
+    expect(fittedBox(pane, 0.5)).toEqual({ left: 225, top: 50, width: 150, height: 300 });
+    expect(fittedBox(pane, 2)).toEqual({ left: 100, top: 100, width: 400, height: 200 });
+    expect(fittedPoint(pane, 0.5, 375, 200)).toEqual([1, 0.5]);
+    expect(fittedPoint(pane, 2, 300, 100)).toEqual([0.5, 0]);
+    // Dragging the full width of the shown photo moves it by its whole width.
+    expect(fittedDelta(pane, 0.5, 150, 30)).toEqual([1, 0.1]);
+    expect(fittedPoint({ ...pane, width: 0, height: 0 }, 0.5, 375, 200)).toEqual([0.5, 0.5]);
+    // The point under the pointer stays put: zooming at the photo's right edge keeps it there.
+    const zoomed = zoomAt(FIT, 2, ...fittedPoint(pane, 0.5, 375, 200));
+    expect(zoomed.cx + (1 - 0.5) / zoomed.scale).toBeCloseTo(1);
   });
 
   it("maps L to lock and +/- to zoom only in compare", () => {

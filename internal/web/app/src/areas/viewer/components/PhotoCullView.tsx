@@ -42,6 +42,8 @@ import {
   cullShortcuts,
   endLoupe,
   filterCullSet,
+  fittedDelta,
+  fittedPoint,
   focusPane,
   openCompare,
   optionKeyName,
@@ -976,16 +978,22 @@ function ComparePane({
   const [aspect, setAspect] = useState(3 / 2);
   const transformRef = useRef(onTransform);
   transformRef.current = onTransform;
+  const aspectRef = useRef(aspect);
+  aspectRef.current = aspect;
 
-  // Wheel zoom must cancel page scroll, which React's passive wheel listener cannot.
+  // Wheel zoom must cancel page scroll, which React's passive wheel listener cannot. Pointer
+  // positions and distances are fractions of the fitted photo, not of the pane around it.
   useEffect(() => {
     const element = viewport.current;
     if (!element) return;
     const onWheel = (wheel: WheelEvent) => {
       wheel.preventDefault();
-      const rect = element.getBoundingClientRect();
-      const px = rect.width ? (wheel.clientX - rect.left) / rect.width : 0.5;
-      const py = rect.height ? (wheel.clientY - rect.top) / rect.height : 0.5;
+      const [px, py] = fittedPoint(
+        element.getBoundingClientRect(),
+        aspectRef.current,
+        wheel.clientX,
+        wheel.clientY,
+      );
       const factor = wheel.deltaY < 0 ? 1.15 : 1 / 1.15;
       transformRef.current((tr) => zoomAt(tr, factor, px, py));
     };
@@ -1002,8 +1010,12 @@ function ComparePane({
     if (!start) return;
     const rect = pointer.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const dx = (pointer.clientX - start.x) / rect.width;
-    const dy = (pointer.clientY - start.y) / rect.height;
+    const [dx, dy] = fittedDelta(
+      rect,
+      aspect,
+      pointer.clientX - start.x,
+      pointer.clientY - start.y,
+    );
     drag.current = { x: pointer.clientX, y: pointer.clientY };
     onTransform((tr) => panBy(tr, dx, dy));
   }

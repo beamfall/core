@@ -302,6 +302,50 @@ export function panBy(t: PaneTransform, dx: number, dy: number): PaneTransform {
   return clampTransform({ scale: t.scale, cx: t.cx - dx / t.scale, cy: t.cy - dy / t.scale });
 }
 
+/** A client-space rectangle (a DOMRect's fields). */
+export interface PaneBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * The box a photo of `aspect` (width / height) fills when fitted whole and centred in `pane`,
+ * before any zoom: what the transforms' fractions are relative to.
+ */
+export function fittedBox(pane: PaneBox, aspect: number): PaneBox {
+  if (!(aspect > 0) || !Number.isFinite(aspect)) return pane;
+  const width = Math.min(pane.width, pane.height * aspect);
+  const height = width / aspect;
+  return {
+    left: pane.left + (pane.width - width) / 2,
+    top: pane.top + (pane.height - height) / 2,
+    width,
+    height,
+  };
+}
+
+/** A client point as fractions of the fitted photo (0-1 across it), for `zoomAt`. */
+export function fittedPoint(pane: PaneBox, aspect: number, x: number, y: number): [number, number] {
+  const box = fittedBox(pane, aspect);
+  return [
+    box.width ? (x - box.left) / box.width : 0.5,
+    box.height ? (y - box.top) / box.height : 0.5,
+  ];
+}
+
+/** A client drag distance as fractions of the fitted photo, for `panBy`. */
+export function fittedDelta(
+  pane: PaneBox,
+  aspect: number,
+  dx: number,
+  dy: number,
+): [number, number] {
+  const box = fittedBox(pane, aspect);
+  return [box.width ? dx / box.width : 0, box.height ? dy / box.height : 0];
+}
+
 /** The pixel point of the source image shown at the pane centre, for a source of w x h. */
 export function centrePixel(t: PaneTransform, width: number, height: number): [number, number] {
   return [t.cx * width, t.cy * height];

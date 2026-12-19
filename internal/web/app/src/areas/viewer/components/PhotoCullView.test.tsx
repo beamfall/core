@@ -499,6 +499,28 @@ describe("lock-zoom-position", () => {
     expect(scaleOf("B")).toBeCloseTo(2.25);
     expect(screen.getByTestId("photo-cull-zoom").textContent).toBe("Zoom 2.3×");
   });
+
+  it("zooms at the pointer's place on a portrait photo, not the pane's", async () => {
+    renderView({ imageURL: async () => "/full.jpg" });
+    openCompareOf(2);
+    const transform = screen.getByTestId("photo-cull-transform-A");
+    const img = await waitFor(() => {
+      const found = transform.querySelector("img");
+      if (!found) throw new Error("no image yet");
+      return found;
+    });
+    Object.defineProperty(img, "naturalWidth", { value: 1000 });
+    Object.defineProperty(img, "naturalHeight", { value: 2000 });
+    fireEvent.load(img);
+    const pane = transform.parentElement as HTMLElement;
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 400, height: 300 }),
+    );
+    // The 1:2 photo fits 150 wide, centred: x 275 is its right edge, which must stay put.
+    fireEvent.wheel(pane, { deltaY: -100, clientX: 275, clientY: 150 });
+    expect(Number(transform.dataset.scale)).toBeCloseTo(1.15);
+    expect(Number(transform.dataset.cx)).toBeCloseTo(1 - 0.5 / 1.15);
+  });
 });
 
 describe("ab-loupe", () => {
