@@ -142,6 +142,10 @@ ENTRYPOINT ["/usr/local/bin/dev-playout"]
 FROM ffmpeg-runtime AS runtime
 
 COPY --from=build /out/beamfall /usr/local/bin/beamfall
+# The binary's license and third-party notices, including the BSD license of
+# the image/jpeg copy in internal/scan/jpeglattice (NOTICE entry 26).
+COPY LICENSE NOTICE /usr/share/doc/beamfall/
+COPY internal/scan/jpeglattice/LICENSE /usr/share/doc/beamfall/licenses/go-image-jpeg.LICENSE
 
 # The apt sources inherited from ffmpeg-runtime point at the pinned snapshot.
 RUN set -eux; \
