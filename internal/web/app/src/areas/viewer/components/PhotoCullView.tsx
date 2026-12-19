@@ -243,8 +243,10 @@ export function PhotoCullView({
 
   // Rated and Unrated need every rating; the other filters read the cards in or near view.
   const needsAll = filter === "rated" || filter === "unrated";
-  // Compare replaces the grid, so closing it mounts new cards to observe.
+  // Compare replaces the grid, so closing it mounts new cards to observe; so does a filter that
+  // shows other photos, even as many. The joined IDs change only when the cards do.
   const comparing = compare !== null;
+  const visibleIDs = visible.map((item) => item.id).join("\n");
   // engagementEpoch re-runs this after an invalidation.
   useEffect(() => {
     if (needsAll || typeof IntersectionObserver === "undefined") {
@@ -263,7 +265,7 @@ export function PhotoCullView({
     );
     for (const card of cardRefs.current.values()) observer.observe(card);
     return () => observer.disconnect();
-  }, [ratings, items, needsAll, visible.length, engagementEpoch, comparing]);
+  }, [ratings, items, needsAll, visibleIDs, engagementEpoch, comparing]);
 
   // engagementEpoch re-asks for the panes' ratings after an invalidation; no card is observed then.
   useEffect(() => {

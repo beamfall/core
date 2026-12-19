@@ -285,6 +285,20 @@ describe("keyboard-culling", () => {
     expect(readsOf("b")).toBe(2);
   });
 
+  it("reads the ratings of cards another filter shows in the same number", () => {
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    const { container } = renderView();
+    press("p");
+    press("ArrowRight");
+    press("x");
+    fireEvent.click(screen.getByRole("button", { name: "Picks" }));
+    expect(shownCards(container)).toEqual(["a"]);
+    fireEvent.click(screen.getByRole("button", { name: "Rejects" }));
+    expect(shownCards(container)).toEqual(["b"]);
+    scrollTo(card(container, "b"));
+    expect(readsOf("b")).toBe(1);
+  });
+
   // main.tsx mounts under StrictMode, which replays effect cleanups once on mount; the ratings
   // reader must survive that replay rather than stay disposed and drop every read and write.
   it("reads, writes and re-reads ratings under StrictMode", async () => {
