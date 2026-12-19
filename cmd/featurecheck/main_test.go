@@ -1213,3 +1213,49 @@ func TestScanMarkersSkipsNestedLaneWorktrees(t *testing.T) {
 		t.Fatalf("a nested lane worktree proved a marker: %v", proven)
 	}
 }
+
+// TestRatchetFailureNamesAbsentRoots covers CORE-4736: an isolated checkout
+// without ../beamfall-web failed the ratchet on counts alone; the failure now
+// names the roots that credited nothing.
+func TestRatchetFailureNamesAbsentRoots(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, dir := range []string{"testing", "internal"} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(registryPath, []byte(strings.TrimSpace(decisionRegistry)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withScanJobs(t, []scanJob{
+		{dir: "internal", ext: "_test.go", targets: []string{"server"}},
+		{dir: "sibling-web", ext: ".test.ts", targets: []string{"web"}},
+		{dir: "sibling-web", ext: ".test.tsx", targets: []string{"web"}},
+		{dir: "sibling-apple", ext: ".swift", targets: []string{"tvos", "iphone", "ipad"}},
+		{dir: "sibling-android", ext: ".kt", targets: []string{"androidtv"}},
+	})
+	if got := absentRoots(scanJobs); strings.Join(got, ",") != "sibling-android,sibling-apple,sibling-web" {
+		t.Fatalf("absentRoots = %v", got)
+	}
+	// Optional roots are absent by design: credit-only kits, and roots whose
+	// requiredUnless fallback exists. Neither is listed.
+	optional := []scanJob{
+		{dir: "sibling-kit", ext: ".swift", targets: []string{"tvos"}, creditOnly: true},
+		{dir: "sibling-split", ext: ".swift", targets: []string{"tvos"}, requiredUnless: "internal"},
+		{dir: "sibling-split-missing", ext: ".swift", targets: []string{"tvos"}, requiredUnless: "no-such-fallback"},
+	}
+	if got := absentRoots(optional); strings.Join(got, ",") != "sibling-split-missing" {
+		t.Fatalf("absentRoots(optional) = %v, want only the root without its fallback", got)
+	}
+	ratchet := filepath.Join(t.TempDir(), "ratchet.json")
+	if err := os.WriteFile(ratchet, []byte(`{"schemaVersion":1,"targets":{"server":{"minProven":1}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run(runOptions{ratchetPath: ratchet}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit = %d, want 1; stderr:\n%s", code, stderr.String())
+	}
+	if want := "these scan roots are absent and credited nothing: sibling-android, sibling-apple, sibling-web"; !strings.Contains(stderr.String(), want) {
+		t.Fatalf("stderr lacks %q:\n%s", want, stderr.String())
+	}
+}

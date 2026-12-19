@@ -333,10 +333,9 @@ expected_batch = [
     'start_parallel_step pid_go_vet "go vet" go vet ./...',
     'wait_parallel "$pid_go_build"',
     'start_parallel_step pid_client_drm "client DRM/EME invariant" script/client-drm-eme-check.sh',
-    'start_parallel_step pid_feature_coverage "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding',
     'wait_parallel "$pid_capability_manifest"',
     'start_parallel_step pid_scenario_ledger "scenario ledger" go run ./cmd/scenariocheck -strict',
-    'wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_feature_coverage" "$pid_scenario_ledger"',
+    'wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_scenario_ledger"',
 ]
 if active_batch != expected_batch:
     raise SystemExit(f"compile budget schedule mismatch: {active_batch!r}")

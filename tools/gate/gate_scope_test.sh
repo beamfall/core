@@ -47,6 +47,13 @@ smoke_steps="$(grep -Ec '^[[:space:]]*run[a-z_]*step .*make web-ui-e2e-smoke([[:
 [[ "$smoke_steps" == "1" ]] \
   || { echo "gate_scope_test: gate.sh must run web-ui-e2e-smoke exactly once (found $smoke_steps)" >&2; exit 1; }
 
+# CORE-4736: the feature-coverage ratchet reads sibling checkouts, so it must run
+# before the multi-minute smoke and diagnose a missing sibling first.
+ratchet_line="$(grep -n '^[[:space:]]*run_step "feature-coverage ratchet"' "$ROOT/tools/gate/gate.sh" | head -1 | cut -d: -f1)"
+smoke_line="$(grep -n '^[[:space:]]*run_macos_step "web UI E2E smoke (pre-gate)"' "$ROOT/tools/gate/gate.sh" | head -1 | cut -d: -f1)"
+[[ -n "$ratchet_line" && -n "$smoke_line" && "$ratchet_line" -lt "$smoke_line" ]] \
+  || { echo "gate_scope_test: the feature-coverage ratchet must run before the web UI E2E smoke (ratchet=${ratchet_line:-none} smoke=${smoke_line:-none})" >&2; exit 1; }
+
 # --- GATE-PREFLIGHT-1: the cheap fail-fast lane ------------------------------
 #
 # `make gate-preflight` exists to return a verdict in minutes instead of paying
