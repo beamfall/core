@@ -1568,13 +1568,19 @@ export class Renderer {
   ): void {
     const now = performance.now();
     this.probeAt = now + PROBE_INTERVAL_MS;
+    // With no frame before, the GPU may have finished the first passes and waited on the rest
+    // while they were still being issued: a submission longer than a poll's gap cannot be
+    // told apart from GPU time, so it is not timed at all.
+    if (!before && now - issued > PROBE_GAP_MS) {
+      this.gl.deleteSync(end);
+      return;
+    }
     this.probe = {
       end,
       before,
       start: before ? null : issued,
       submitted: now,
-      // With no frame before, the GPU may have finished while the rest was still being issued:
-      // its end is bounded from the first pass, so a long submission drops the sample.
+      // With no frame before, its end is bounded from the first pass.
       polled: before ? this.busyCheckedAt : issued,
       outKey,
       inKey,

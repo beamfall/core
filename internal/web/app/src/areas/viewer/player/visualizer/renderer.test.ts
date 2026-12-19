@@ -606,8 +606,9 @@ describe("Renderer geometry (CORE-2516)", () => {
       expect(ms()).toBeLessThan(7);
     });
 
-    // Greptile review of PR 320: an idle GPU can finish the frame while the rest is still issued.
-    it("drops an idle frame whose submission took longer than a poll's gap", () => {
+    // Greptile review of PR 320 and its follow-up review: an idle GPU can finish the first
+    // passes and wait on the rest while they are still issued, whenever its end is seen.
+    it("starts no probe for an idle frame issued over a poll's gap", () => {
       const { draw, r, costs } = setup();
       let clock = 1000;
       const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
@@ -619,13 +620,34 @@ describe("Renderer geometry (CORE-2516)", () => {
           return limit(...a);
         };
         draw(640, 360);
+        expect(r.probe ?? null).toBeNull();
+        clock += 2;
+        poll(r);
+        expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("times an idle frame issued within a poll's gap from its first pass", () => {
+      const { draw, r, ms } = setup();
+      let clock = 1000;
+      const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+      try {
+        const limit = (r.limit as (...a: unknown[]) => unknown).bind(r);
+        r.limit = (...a: unknown[]) => {
+          clock += 3;
+          return limit(...a);
+        };
+        draw(640, 360);
         const probe = r.probe as Probe & { before: unknown };
         expect(probe.before).toBeNull();
         expect(probe.polled).toBe(1000);
-        clock += 1;
+        clock += 2;
         poll(r);
         expect(r.probe).toBeNull();
-        expect(costs.visualMsPerMp(`a|${r.level}`)).toBeUndefined();
+        // Seen halfway between the first pass (1000) and the poll (1005).
+        expect(ms()).toBeCloseTo(2.5, 1);
       } finally {
         now.mockRestore();
       }
