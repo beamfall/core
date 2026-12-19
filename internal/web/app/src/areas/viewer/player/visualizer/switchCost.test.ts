@@ -25,8 +25,11 @@ describe("SwitchCosts", () => {
   const PX = 3840 * 2160;
   // A device whose passes at the canvas size take 5 ms, timed in whole frames.
   const FIXED = 5;
-  const frame = (costs: SwitchCosts, key: string, visualMs: number) =>
+  // A visual measured from two of its own frames, the least a separation uses.
+  const frame = (costs: SwitchCosts, key: string, visualMs: number) => {
     costs.recordFrame(key, FIXED + visualMs, PX, PX);
+    costs.recordFrame(key, FIXED + visualMs, PX, PX);
+  };
   // A switch at `s` per side: both visuals at s^2 of their cost, then the fixed passes.
   const switched = (costs: SwitchCosts, a: string, b: string, sum: number, s: number) =>
     costs.recordSwitch(a, b, FIXED + s * s * sum, s * s * PX, PX);
@@ -69,14 +72,31 @@ describe("SwitchCosts", () => {
     expect(costs.fixedMsPerMp).toBeUndefined();
   });
 
-  it("learns an unmeasured incoming visual from a switch's frames", () => {
+  it("separates the fixed passes once an unmeasured incoming visual's own frames are", () => {
     const costs = new SwitchCosts();
     frame(costs, "a", 10);
-    frame(costs, "b", 2);
     switched(costs, "a", "b", 12, 0.5);
-    switched(costs, "a", "y", 24, 0.5);
-    expect(visualMs(costs, "y")).toBeCloseTo(14);
-    // Nothing is learned without the outgoing cost.
+    expect(costs.fixedMsPerMp).toBeUndefined();
+    costs.recordFrame("b", FIXED + 2, PX, PX);
+    expect(costs.fixedMsPerMp).toBeUndefined();
+    costs.recordFrame("b", FIXED + 2, PX, PX);
+    expect(((costs.fixedMsPerMp ?? 0) * PX) / 1e6).toBeCloseTo(FIXED);
+    expect(visualMs(costs, "b")).toBeCloseTo(2);
+    // Kept frames are used once.
+    costs.recordFrame("b", FIXED + 2, PX, PX);
+    expect(((costs.fixedMsPerMp ?? 0) * PX) / 1e6).toBeCloseTo(FIXED);
+  });
+
+  it("drops kept switch frames when a switch goes to another visual first", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    switched(costs, "a", "b", 12, 0.5);
+    switched(costs, "a", "c", 14, 0.5);
+    frame(costs, "b", 2);
+    expect(costs.fixedMsPerMp).toBeUndefined();
+    frame(costs, "c", 4);
+    expect(((costs.fixedMsPerMp ?? 0) * PX) / 1e6).toBeCloseTo(FIXED);
+    // Nothing is kept or learned without the outgoing cost.
     switched(costs, "x", "z", 24, 0.5);
     expect(costs.visualMsPerMp("z")).toBeUndefined();
   });
@@ -100,7 +120,7 @@ describe("SwitchCosts", () => {
     expect(visualMs(costs, "a")).toBeCloseTo(10);
   });
 
-  it("learns no incoming visual before the fixed passes are separated", () => {
+  it("learns an incoming visual only from its own frames", () => {
     const costs = new SwitchCosts();
     frame(costs, "a", 10);
     switched(costs, "a", "y", 24, 0.5);

@@ -878,6 +878,9 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     const probe = !fading && !started && !this.probe && performance.now() >= this.probeAt;
     const before = this.takeBusyFrame(probe);
+    // A probed frame on an idle GPU is timed from here, before its first pass is issued: the
+    // driver may start it before the frame's last command (CORE-4757).
+    const issued = probe ? performance.now() : 0;
 
     // 1. The visual at its render size, reading its previous frame; during a switch the
     // outgoing one too, and with both the blend: at the render size, or at a lower scale for a
@@ -946,6 +949,7 @@ export class Renderer {
       this.startProbe(
         gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) as WebGLSync,
         before,
+        issued,
         blended ? this.costKey(this.outgoing as Layer) : null,
         this.costKey(layer),
         rW * rH,
@@ -1532,10 +1536,11 @@ export class Renderer {
   }
 
   // Measures a frame's GPU time from fences polled without waiting (CORE-4757): from its
-  // submission, or from the end of the frame before it if that came later, to its end.
+  // first pass, or from the end of the frame before it if that came later, to its end.
   private startProbe(
     end: WebGLSync,
     before: WebGLSync | null,
+    issued: number,
     outKey: string | null,
     inKey: string,
     pixels: number,
@@ -1546,7 +1551,7 @@ export class Renderer {
     this.probe = {
       end,
       before,
-      start: before ? null : now,
+      start: before ? null : issued,
       submitted: now,
       polled: now,
       outKey,

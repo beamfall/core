@@ -69,9 +69,24 @@ interface Frame {
 
 const valid = (n: number) => Number.isFinite(n) && n > 0;
 
+// A switch frame kept until its incoming visual's own frames are measured.
+interface PendingSwitch {
+  outKey: string;
+  ms: number;
+  pixels: number;
+  canvas: number;
+}
+
+/** Switch frames kept for one incoming visual, and the own frames it needs first. */
+const PENDING_LIMIT = 8;
+const PENDING_FRAMES = 2;
+
 export class SwitchCosts {
   private readonly frames = new Map<string, Frame>();
   private fixedEstimate: Estimate | undefined;
+  // Switch frames into a visual not yet measured. Once its own frames are, they separate the
+  // fixed passes: a walk through visuals not seen before has no other switch that can.
+  private pending: { inKey: string; switches: PendingSwitch[] } | undefined;
 
   private get fixed(): number | undefined {
     return this.fixedEstimate?.value;
@@ -94,46 +109,47 @@ export class SwitchCosts {
   recordFrame(key: string, ms: number, pixels: number, canvas: number): void {
     if (!valid(ms) || !valid(pixels) || !valid(canvas)) return;
     const previous = this.frames.get(key);
-    this.frames.set(key, {
-      total: blend(previous?.total, (ms * 1e6) / canvas),
-      ratio: pixels / canvas,
-    });
+    const total = blend(previous?.total, (ms * 1e6) / canvas);
+    this.frames.set(key, { total, ratio: pixels / canvas });
+    const pending = this.pending;
+    if (pending?.inKey !== key || total.samples < PENDING_FRAMES) return;
+    this.pending = undefined;
+    for (const s of pending.switches) this.recordSwitch(s.outKey, key, s.ms, s.pixels, s.canvas);
   }
 
   /**
    * A switch frame: both visuals and the blend over `pixels` render pixels each, then the
    * passes at the canvas size, in `ms`. With both visuals' own frames known it separates the
-   * fixed passes. With only the outgoing one and the fixed passes known the rest is the
-   * incoming one's (the blend, a single texture pass, is folded in, which errs towards a lower
-   * scale). Before the fixed passes are known it learns nothing: at a lower scale their share
-   * of the frame does not scale with the visuals, so the incoming visual would be misjudged and
-   * a later separation with it skewed.
+   * fixed passes; until the incoming visual's are, it keeps the frame for that. The incoming
+   * visual's cost comes from its own frames only: at a lower scale the fixed passes' share of
+   * a switch frame does not scale with the visuals, so a switch would misjudge it.
    */
   recordSwitch(outKey: string, inKey: string, ms: number, pixels: number, canvas: number): void {
+    if (inKey === outKey) return;
     const out = this.frames.get(outKey);
     if (!out || !valid(ms) || !valid(pixels) || !valid(canvas)) return;
-    const total = (ms * 1e6) / canvas;
-    const ratio = pixels / canvas;
     const incoming = this.frames.get(inKey);
-    if (incoming) {
-      if (inKey === outKey) return;
-      // total = f + ratio * ((out.total - f) / out.ratio + (in.total - f) / in.ratio)
-      const share = ratio / out.ratio + ratio / incoming.ratio;
-      if (1 - share < SEPARATION) return;
-      const sample =
-        (total - ratio * (out.total.value / out.ratio + incoming.total.value / incoming.ratio)) /
-        (1 - share);
-      // A sample outside what either visual's whole frame allows is noise, not a cost.
-      if (!(sample > 0) || sample > Math.min(out.total.value, incoming.total.value)) return;
-      this.fixedEstimate = blend(this.fixedEstimate, sample);
+    if (!incoming || incoming.total.samples < PENDING_FRAMES) {
+      this.keep(outKey, inKey, ms, pixels, canvas);
       return;
     }
-    const f = this.fixed;
-    if (f === undefined) return;
-    const visual = (total - f) / ratio - (out.total.value - f) / out.ratio;
-    if (visual > 0) {
-      this.frames.set(inKey, { total: blend(undefined, f + visual * out.ratio), ratio: out.ratio });
-    }
+    const total = (ms * 1e6) / canvas;
+    const ratio = pixels / canvas;
+    // total = f + ratio * ((out.total - f) / out.ratio + (in.total - f) / in.ratio)
+    const share = ratio / out.ratio + ratio / incoming.ratio;
+    if (1 - share < SEPARATION) return;
+    const sample =
+      (total - ratio * (out.total.value / out.ratio + incoming.total.value / incoming.ratio)) /
+      (1 - share);
+    // A sample outside what either visual's whole frame allows is noise, not a cost.
+    if (!(sample > 0) || sample > Math.min(out.total.value, incoming.total.value)) return;
+    this.fixedEstimate = blend(this.fixedEstimate, sample);
+  }
+
+  private keep(outKey: string, inKey: string, ms: number, pixels: number, canvas: number): void {
+    if (this.pending?.inKey !== inKey) this.pending = { inKey, switches: [] };
+    const { switches } = this.pending;
+    if (switches.length < PENDING_LIMIT) switches.push({ outKey, ms, pixels, canvas });
   }
 
   /**

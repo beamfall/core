@@ -523,11 +523,14 @@ describe("Renderer geometry (CORE-2516)", () => {
       probe.polled = now - 2;
     };
 
-    it("times a frame from its submission to its end, never waiting", () => {
+    it("times a frame from before its first pass to its end, never waiting", () => {
       const { draw, r, waits, costs, ms } = setup();
+      const issued = performance.now();
       draw(640, 360);
       const probe = r.probe as Probe;
-      expect(probe.start).toBe(probe.submitted);
+      // From before the visual pass, not from the end of the draw call.
+      expect(probe.start).toBeGreaterThanOrEqual(issued);
+      expect(probe.start).toBeLessThan(probe.submitted);
       age(probe, 10);
       poll(r);
       expect(r.probe).toBeNull();
