@@ -113,11 +113,15 @@ export const test = base.extend<
     },
     { scope: "worker" },
   ],
-  // A project's use.storageState is the option this fixture receives as its
-  // storageState argument, so the viewer projects' viewer.json path is swapped
-  // here (viewer-device.spec fails without it). A value given to test.use, or
-  // a context a spec builds with browser.newContext, skips this fixture: such
-  // a spec asks for workerDeviceState itself.
+  // A project's use.storageState does not replace this fixture: Playwright
+  // applies config overrides to the base fixture that declares the option,
+  // and this redefinition (which inherits option: true) wraps that, so the
+  // project's viewer.json, manager.json or console.json path arrives here as
+  // the storageState argument and is swapped for this worker's own device.
+  // viewer-device.spec checks the default viewer, manager and Console
+  // contexts and fails when they keep the shared device. A value given to
+  // test.use, or a context a spec builds with browser.newContext, skips this
+  // fixture: such a spec asks for workerDeviceState itself.
   storageState: async ({ storageState, workerDeviceState }, use) => {
     const device = sharedDeviceOf(storageState);
     await use(device ? await workerDeviceState(device) : storageState);
