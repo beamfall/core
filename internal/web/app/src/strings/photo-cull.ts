@@ -31,6 +31,7 @@ export const photoCullStrings = {
     photoCullUnrated: "Unrated",
     photoCullRatingCleared: "Rating cleared",
     photoCullRatingFailed: "Rating not saved",
+    photoCullRatingsReadFailed: "Some ratings could not be checked, so this list may be incomplete.",
     photoCullFlagLimit: "This device holds all the flags it can. Clear flags for a Library first.",
     photoCullSelectionCleared: "Selection cleared",
     photoCullCheckingRatings: "Checking ratings: {known} of {total}",
@@ -82,6 +83,8 @@ export const photoCullStrings = {
     photoCullUnrated: "Non notée",
     photoCullRatingCleared: "Note effacée",
     photoCullRatingFailed: "Note non enregistrée",
+    photoCullRatingsReadFailed:
+      "Certaines notes n’ont pas pu être vérifiées; cette liste peut donc être incomplète.",
     photoCullFlagLimit:
       "Cet appareil a atteint le nombre maximal de marqueurs. Effacez d'abord ceux d'une bibliothèque.",
     photoCullSelectionCleared: "Sélection effacée",
@@ -138,6 +141,8 @@ export const photoCullStrings = {
     photoCullUnrated: "Unbewertet",
     photoCullRatingCleared: "Bewertung gelöscht",
     photoCullRatingFailed: "Bewertung nicht gespeichert",
+    photoCullRatingsReadFailed:
+      "Einige Bewertungen konnten nicht geprüft werden, daher ist diese Liste möglicherweise unvollständig.",
     photoCullFlagLimit:
       "Dieses Gerät speichert keine weiteren Markierungen. Lösche zuerst die einer Mediathek.",
     photoCullSelectionCleared: "Auswahl aufgehoben",
@@ -194,6 +199,8 @@ export const photoCullStrings = {
     photoCullUnrated: "Sin calificar",
     photoCullRatingCleared: "Calificación borrada",
     photoCullRatingFailed: "Calificación no guardada",
+    photoCullRatingsReadFailed:
+      "No se pudieron comprobar algunas calificaciones, así que esta lista puede estar incompleta.",
     photoCullFlagLimit:
       "Este dispositivo no admite más marcas. Borra primero las de una biblioteca.",
     photoCullSelectionCleared: "Selección borrada",
@@ -249,6 +256,8 @@ export const photoCullStrings = {
     photoCullUnrated: "Sem avaliação",
     photoCullRatingCleared: "Avaliação limpa",
     photoCullRatingFailed: "Avaliação não salva",
+    photoCullRatingsReadFailed:
+      "Não foi possível verificar algumas avaliações, por isso esta lista pode estar incompleta.",
     photoCullFlagLimit:
       "Este dispositivo não guarda mais marcas. Limpe primeiro as de uma biblioteca.",
     photoCullSelectionCleared: "Seleção limpa",

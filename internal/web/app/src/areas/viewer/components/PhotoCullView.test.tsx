@@ -12,7 +12,7 @@ import {
 import { clearViewerCache } from "@/lib/viewerCache";
 import { notifyEngagementChanged, useEngagementEpoch } from "../actions/engagementSync";
 import type { LibraryItemsPage } from "../lib/libraryBrowse";
-import type { PhotoCullRatingApi } from "../lib/photoCull";
+import { type PhotoCullRatingApi, PhotoCullRatings } from "../lib/photoCull";
 import { PhotoCullSession } from "./PhotoCullSession";
 import { forgetPhotoCullFilter, PhotoCullView } from "./PhotoCullView";
 
@@ -305,6 +305,22 @@ describe("keyboard-culling", () => {
     expect(readsOf("b")).toBe(2);
   });
 
+  it("asks for the panes' ratings once, not on every zoom", () => {
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    const want = vi.spyOn(PhotoCullRatings.prototype, "want");
+    try {
+      renderView();
+      openCompareOf(2);
+      const asked = want.mock.calls.length;
+      press("+", { shiftKey: true });
+      press("-");
+      expect(scaleOf("A")).toBe(1);
+      expect(want.mock.calls.length).toBe(asked);
+    } finally {
+      want.mockRestore();
+    }
+  });
+
   it("reads the ratings of cards another filter shows in the same number", () => {
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
     const { container } = renderView();
@@ -460,6 +476,25 @@ describe("instant-filter", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unrated" }));
     expect(shownCards(container)).toEqual([]);
     expect(screen.getByTestId("photo-cull-count").textContent).toBe("Checking ratings: 0 of 6");
+  });
+
+  it("stops checking once only failed reads are left and retries just those", async () => {
+    api.read.mockImplementation(async (id: string) => {
+      if (id === "c") throw new Error("offline");
+      return id === "b" ? 8 : 0;
+    });
+    const { container } = renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Unrated" }));
+    const alert = await screen.findByText(/Some ratings could not be checked/);
+    expect(alert.closest('[role="alert"]')).toBeTruthy();
+    expect(shownCards(container)).toEqual(["a", "d", "e", "f"]);
+    expect(screen.getByTestId("photo-cull-count").textContent).toBe("4 of 6 photos");
+    const before = api.read.mock.calls.length;
+    api.read.mockImplementation(async () => 0);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(shownCards(container)).toEqual(["a", "c", "d", "e", "f"]));
+    expect(api.read.mock.calls.slice(before).map(([id]) => id)).toEqual(["c"]);
+    expect(screen.queryByText(/Some ratings could not be checked/)).toBeNull();
   });
 
   it("keeps the filter within a scope and forgets it when the viewer cache clears", () => {

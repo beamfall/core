@@ -511,6 +511,8 @@ export class PhotoCullRatings {
   /** Known ratings another session may have changed; shown until their re-read answers. */
   private readonly stale = new Set<string>();
   private readonly failedIDs = new Set<string>();
+  /** Photos whose read failed; not re-read until retryFailedReads or an invalidation. */
+  private readonly readFailedIDs = new Set<string>();
   private readonly queue: string[] = [];
   private readonly queued = new Set<string>();
   private readonly reading = new Set<string>();
@@ -552,15 +554,44 @@ export class PhotoCullRatings {
     return this.writing.has(mediaID);
   }
 
+  /** True when this photo's last read failed and no value has arrived since. */
+  readFailed(mediaID: string): boolean {
+    return this.readFailedIDs.has(mediaID);
+  }
+
+  /** True while any read is queued or in flight. */
+  get readsPending(): boolean {
+    return this.queue.length > 0 || this.reading.size > 0;
+  }
+
+  /** Asks again for only the reads that failed. */
+  retryFailedReads(): void {
+    if (this.disposed || this.readFailedIDs.size === 0) return;
+    const ids = [...this.readFailedIDs];
+    this.readFailedIDs.clear();
+    this.want(ids);
+    this.changed();
+  }
+
   private fresh(id: string): boolean {
     return this.known.has(id) && !this.stale.has(id);
   }
 
-  /** Asks for the ratings of these photos; fresh, queued and in-flight ones are skipped. */
+  /**
+   * Asks for the ratings of these photos; fresh, queued, in-flight and read-failed ones are
+   * skipped, so a failing read is not retried on every scroll or zoom.
+   */
   want(ids: Iterable<string>): void {
     if (this.disposed) return;
     for (const id of ids) {
-      if (this.fresh(id) || this.queued.has(id) || this.reading.has(id)) continue;
+      if (
+        this.fresh(id) ||
+        this.queued.has(id) ||
+        this.reading.has(id) ||
+        this.readFailedIDs.has(id)
+      ) {
+        continue;
+      }
       this.queued.add(id);
       this.queue.push(id);
     }
@@ -580,16 +611,25 @@ export class PhotoCullRatings {
         .then(
           (rating) => {
             if (this.disposed || generation !== this.generation) return;
+            // Settled before listeners hear of it, so readsPending is already current.
+            this.reading.delete(id);
             // A write in flight owns the value until it settles, and a read started before a
             // write never replaces what that write stored.
             if (!this.writing.has(id) && (this.writes.get(id) ?? 0) === writes) {
               this.known.set(id, rating);
               this.stale.delete(id);
             }
+            this.readFailedIDs.delete(id);
             this.changed();
           },
           () => {
-            // An unread rating stays unknown: never shown as unrated or hidden as rated.
+            // An aborted or superseded read is not a failure: invalidate re-asks for it. A real
+            // failure leaves the rating unknown (never shown as unrated or hidden as rated) and
+            // is recorded so the view can stop waiting and offer a retry.
+            if (this.disposed || generation !== this.generation) return;
+            this.reading.delete(id);
+            this.readFailedIDs.add(id);
+            this.changed();
           },
         )
         .finally(() => {
@@ -619,6 +659,7 @@ export class PhotoCullRatings {
         this.writing.delete(mediaID);
         this.known.set(mediaID, stored);
         this.stale.delete(mediaID);
+        this.readFailedIDs.delete(mediaID);
         this.changed();
       },
       () => {
@@ -644,6 +685,8 @@ export class PhotoCullRatings {
     this.controller.abort();
     this.controller = new AbortController();
     for (const id of this.known.keys()) if (!this.writing.has(id)) this.stale.add(id);
+    // Another change is a fresh chance for a read that failed.
+    this.readFailedIDs.clear();
     this.queue.length = 0;
     this.queued.clear();
     this.reading.clear();

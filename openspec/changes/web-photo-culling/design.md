@@ -38,6 +38,10 @@ rejects are browser-local.
   keys for that item until the write settles, the same guard the viewer uses for favourites.
 - Reads use `itemState`, called lazily for cards in or near the viewport and for every compare
   pane, with at most 4 requests in flight. Results are cached for the culling session.
+- A failed read (not an aborted or superseded one) is recorded and not re-sent on later asks.
+  Under Rated or Unrated, once only failed reads remain the view shows an error with a Retry that
+  re-asks just those; an invalidation also clears the record. Compare asks for its panes' ratings
+  only when the compared photos change, not on every zoom, pan or loupe.
 - `engagement-changed` carries no origin, and the server appends it before `setRating` answers, so
   the session's own writes echo back. Each write holds an echo credit from send until 5 seconds
   after it succeeds (a refused write gives it back), and each epoch step claims one. A step with

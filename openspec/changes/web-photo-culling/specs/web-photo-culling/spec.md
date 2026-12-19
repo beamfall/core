@@ -82,6 +82,13 @@ is unknown SHALL be counted as neither rated nor unrated.
 - **THEN** the filter shows its progress, and unread photos are neither listed nor counted as
   unrated
 
+#### Scenario: A rating cannot be read
+
+- **WHEN** Rated or Unrated is selected and some `itemState` reads fail while the rest answer
+- **THEN** the filter stops reporting progress, lists only the photos whose rating is known, says
+  some ratings could not be checked, and offers a retry that reads only the failed photos again;
+  scrolling or zooming does not re-send a failed read
+
 #### Scenario: Filter hides the focused photo
 
 - **WHEN** a flag or rating change makes the filter hide the focused photo

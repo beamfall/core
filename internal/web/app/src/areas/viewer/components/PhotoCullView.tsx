@@ -269,9 +269,11 @@ export function PhotoCullView({
   }, [ratings, items, needsAll, visibleIDs, engagementEpoch, comparing]);
 
   // engagementEpoch re-asks for the panes' ratings after an invalidation; no card is observed then.
+  // Keyed on the panes' photos, so a zoom, pan or loupe does not ask again.
+  const compareIDs = compare?.ids.join("\n") ?? "";
   useEffect(() => {
-    if (compare) ratings.want(compare.ids);
-  }, [compare, ratings, engagementEpoch]);
+    if (compareIDs) ratings.want(compareIDs.split("\n"));
+  }, [compareIDs, ratings, engagementEpoch]);
 
   // The session can reload a smaller set when the gallery's membership changes. A photo that
   // left it leaves the selection, and a compare showing one closes.
@@ -566,6 +568,13 @@ export function PhotoCullView({
   }, [compare?.loupe]);
 
   const notKept = store.notKept;
+  // Rated and Unrated wait for every rating; once only failed reads are left, stop "Checking"
+  // and offer a retry of just those.
+  const readsFailed =
+    needsAll &&
+    result.partial &&
+    !ratings.readsPending &&
+    items.some((item) => ratings.readFailed(item.id));
   const shortcuts = cullShortcuts(compare ? "compare" : "grid", option);
 
   return (
@@ -582,7 +591,7 @@ export function PhotoCullView({
           onChange={setFilter}
         />
         <p className="text-sm text-[var(--text-muted)]" data-testid="photo-cull-count">
-          {result.partial
+          {result.partial && !readsFailed
             ? t("photoCullCheckingRatings", {
                 known: String(result.known),
                 total: String(result.total),
@@ -632,6 +641,14 @@ export function PhotoCullView({
       {store.discarded && <InlineAlert tone="info">{t("photoCullDiscarded")}</InlineAlert>}
       {capped && <InlineAlert tone="info">{t("photoCullCapped")}</InlineAlert>}
       {notice && <InlineAlert tone="warning">{t(notice)}</InlineAlert>}
+      {readsFailed && (
+        <div className="flex flex-wrap items-center gap-2">
+          <InlineAlert tone="danger">{t("photoCullRatingsReadFailed")}</InlineAlert>
+          <Button variant="outline" size="sm" onClick={() => ratings.retryFailedReads()}>
+            {t("jobRetryAction")}
+          </Button>
+        </div>
+      )}
 
       <p role="status" aria-live="polite" className="sr-only" data-testid="photo-cull-live">
         {announcement}

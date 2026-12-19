@@ -28,6 +28,9 @@
         credits now tell own echoes apart, a foreign change revalidates stale ratings in place,
         and an echo-only membership reload is skipped. Tests: own echo keeps ratings, reads and
         photos; a foreign change keeps the list while re-reading and reloads; echo ledger units.
+      - Review (2026-12-18): a failed read is recorded (aborted or superseded reads are not), so
+        "Checking ratings" ends with an error and a Retry of only the failed reads; compare asks
+        again only when its photos change.
 - [x] 2.3 Tests: 4 then 0 sends 8 then 0; a refused write reverts; overlapping keys send one
       request; odd server ratings round up; invalidation refetches
 

@@ -400,6 +400,41 @@ describe("photo cull ratings", () => {
     expect(refused).toHaveBeenCalledTimes(1);
   });
 
+  it("records a failed read, skips it on later asks, and retries only the failures", async () => {
+    const read = vi.fn(async (id: string) => {
+      if (id === "b") throw new Error("offline");
+      return 4;
+    });
+    const ratings = new PhotoCullRatings({ read, write: async (_id, rating) => rating });
+    ratings.want(["a", "b"]);
+    await flush();
+    expect(ratings.readFailed("b")).toBe(true);
+    expect(ratings.readFailed("a")).toBe(false);
+    expect(ratings.readsPending).toBe(false);
+    ratings.want(["a", "b"]);
+    expect(read).toHaveBeenCalledTimes(2);
+    read.mockImplementation(async () => 6);
+    ratings.retryFailedReads();
+    expect(read.mock.calls.map(([id]) => id)).toEqual(["a", "b", "b"]);
+    await flush();
+    expect(ratings.readFailed("b")).toBe(false);
+    expect(ratings.rating("b")).toBe(6);
+  });
+
+  it("does not record a read that an invalidation aborted as failed", async () => {
+    const ratings = new PhotoCullRatings({
+      read: (_id, signal) =>
+        new Promise<number>((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+      write: async (_id, rating) => rating,
+    });
+    ratings.want(["a"]);
+    ratings.invalidate();
+    await flush();
+    expect(ratings.readFailed("a")).toBe(false);
+  });
+
   it("drops overlapping keys while a write is in flight", async () => {
     const pending = deferred<number>();
     const write = vi.fn(() => pending.promise);
