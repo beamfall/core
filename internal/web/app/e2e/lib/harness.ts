@@ -169,6 +169,24 @@ export async function openAdminSession(
   return body?.data?.verifyAdminSession?.active === true;
 }
 
+// openAdminSession with a bounded retry, for browsers test workers enroll at
+// once. The server runs two admin-password checks at a time and refuses one that
+// waits over 2 s for a slot (auth.CheckAdminPassword), so a correct password can
+// still be refused while other workers' checks run. Each check counts against the
+// Profile until one succeeds, so keep the tries few.
+const ADMIN_SESSION_TRIES = 4;
+
+export async function openAdminSessionRetrying(
+  baseURL: string,
+  cookies: EnrolledCookies,
+): Promise<boolean> {
+  for (let attempt = 0; ; attempt++) {
+    if (await openAdminSession(baseURL, cookies)) return true;
+    if (attempt + 1 >= ADMIN_SESSION_TRIES) return false;
+    await new Promise((settle) => setTimeout(settle, 500 * 2 ** attempt));
+  }
+}
+
 export async function graphqlWithSeedManager(
   baseURL: string,
   query: string,

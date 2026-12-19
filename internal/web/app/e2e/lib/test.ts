@@ -1,7 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type BrowserContext, test as base, type PlaywrightTestOptions } from "@playwright/test";
-import { enrollRole, openAdminSession, storageStateFor, switchEnrolledProfile } from "./harness";
+import {
+  enrollRole,
+  openAdminSessionRetrying,
+  storageStateFor,
+  switchEnrolledProfile,
+} from "./harness";
 import { harnessAuthDir, harnessState } from "./spec";
 
 export * from "@playwright/test";
@@ -74,7 +79,7 @@ async function enrollDevice(device: HarnessDevice, workerIndex: number): Promise
   if (device === "console") {
     // Like global-setup's Console browser: unlocked only where the server has
     // an admin password (console.spec skips its unlocked checks otherwise).
-    if (adminAvailable && !(await openAdminSession(baseURL, cookies))) {
+    if (adminAvailable && !(await openAdminSessionRetrying(baseURL, cookies))) {
       throw new Error("could not open an Admin Session for this worker's Console browser");
     }
   } else if (device === "managed-viewer" || device === "managed-manager") {
