@@ -37,11 +37,15 @@ The player SHALL predict each switch's GPU cost from per-visual and fixed-pass t
 
 #### Scenario: Timing a frame
 - **WHEN** the player measures a frame's GPU time
-- **THEN** it times the frame from before its first pass is issued, or from the end of the frame the GPU was still drawing, to the end of its own passes
+- **THEN** it times the frame from when its first pass is flushed to the GPU, or from the end of the frame the GPU was still drawing, to the end of its own passes
 - **AND** discards a time it saw only after a late poll, or that it cannot tell from the frame before
 
 #### Scenario: A visual not yet measured
-- **WHEN** the incoming visual has not been drawn on this device
-- **THEN** the player assumes it costs as much as the outgoing visual
+- **WHEN** either visual of a switch has not been measured on this device, including after a rapid change
+- **THEN** the player assumes it costs as much as the costliest visual it has measured, and renders at the current render size only when nothing has been measured
 - **AND** learns its cost from its own frames
-- **AND** once the incoming visual's own frames are measured, the switch frames it recorded tell the passes at the canvas size apart from the visuals
+- **AND** once the incoming visual's own frames are measured, the switch frames it recorded tell the passes at the canvas size apart from the visuals as one measurement
+
+#### Scenario: A light visual against the passes at the canvas size
+- **WHEN** the estimate of the passes at the canvas size leaves a visual's measured frame little or nothing of its own
+- **THEN** the player counts at least a quarter of that frame as the visual's own cost, so no visual is predicted free
