@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image/jpeg"
 	"os"
@@ -69,7 +70,7 @@ func TestImagePHashSampledJPEGMatchesFullDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := buf.Bytes()
-	if !sampleJPEG(1200, 900, int64(len(data))+64) {
+	if !sampleJPEG(1200, 900) {
 		t.Fatal("test image would not take the sampled decode")
 	}
 	path := filepath.Join(t.TempDir(), "tagged.jpg")
@@ -94,24 +95,55 @@ func TestImagePHashSampledJPEGMatchesFullDecode(t *testing.T) {
 	}
 }
 
-// TestSampleJPEGRouting: small images, where dHash64 reads most pixels, and
-// files far larger than their pixels (appended video) take the streaming
-// decode; ordinary photos take the sampled decode.
+// TestSampleJPEGRouting: small images, where dHash64 reads most pixels, take
+// the streaming decode; ordinary photos take the sampled decode.
 func TestSampleJPEGRouting(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		width, height int
-		size          int64
 		want          bool
 	}{
-		{"thumbnail", 160, 120, 10 << 10, false},
-		{"narrow panorama", 8000, 500, 4 << 20, false},
-		{"photo", 4032, 3024, 4 << 20, true},
-		{"motion photo", 4032, 3024, 60 << 20, false},
-		{"over the buffer cap", 8192, 8192, 300 << 20, false},
+		{"thumbnail", 160, 120, false},
+		{"narrow panorama", 8000, 500, false},
+		{"photo", 4032, 3024, true},
 	} {
-		if got := sampleJPEG(tc.width, tc.height, tc.size); got != tc.want {
+		if got := sampleJPEG(tc.width, tc.height); got != tc.want {
 			t.Errorf("%s: sampleJPEG = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if got := jpegPayloadLimit(8192, 8192); got != 193<<20 {
+		t.Errorf("jpegPayloadLimit at the pixel bound = %d, want 193 MiB", got)
+	}
+}
+
+// TestReadJPEGPayloadStopsAtEndMarker: the buffered read keeps every byte
+// image/jpeg reads and drops an appended trailer, including after an EXIF
+// thumbnail whose own end marker must not end the read.
+func TestReadJPEGPayloadStopsAtEndMarker(t *testing.T) {
+	trailer := bytes.Repeat([]byte("ftypmp42 video "), 4096)
+	var thumb bytes.Buffer
+	if err := jpeg.Encode(&thumb, photoImage(32, 24, 1.0), nil); err != nil {
+		t.Fatal(err)
+	}
+	app1 := append([]byte("Exif\x00\x00"), thumb.Bytes()...)
+	exif := append([]byte{0xFF, 0xE1, byte((len(app1) + 2) >> 8), byte(len(app1) + 2)}, app1...) // #nosec G115 -- a short test segment fits two bytes.
+	for name, data := range jpegFixtures(t) {
+		withThumb := append(append(append([]byte{}, data[:2]...), exif...), data[2:]...)
+		for label, payload := range map[string][]byte{name: data, name + "/thumbnail": withThumb} {
+			got, err := readJPEGPayload(bytes.NewReader(append(append([]byte{}, payload...), trailer...)), 1<<30)
+			if err != nil {
+				t.Fatalf("%s: %v", label, err)
+			}
+			if !bytes.Equal(got, payload) {
+				t.Errorf("%s: read %d bytes, want the %d-byte JPEG", label, len(got), len(payload))
+			}
+		}
+		truncated := data[:len(data)*2/3]
+		if got, err := readJPEGPayload(bytes.NewReader(truncated), 1<<30); err != nil || !bytes.Equal(got, truncated) {
+			t.Errorf("%s/truncated: read %d bytes (%v), want the whole %d", name, len(got), err, len(truncated))
+		}
+		if _, err := readJPEGPayload(bytes.NewReader(data), int64(len(data)-1)); !errors.Is(err, errJPEGPayloadTooLarge) {
+			t.Errorf("%s: under-sized limit returned %v, want errJPEGPayloadTooLarge", name, err)
 		}
 	}
 }

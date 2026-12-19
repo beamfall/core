@@ -10,7 +10,6 @@ import (
 	_ "image/gif"  // still images the standard library decodes (CORE-0308)
 	_ "image/jpeg" // FrameGrab emits JPEG frames
 	_ "image/png"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -71,9 +70,9 @@ var errImageTooLarge = errors.New("scan: image too large to hash")
 // pure Go and deterministic: JPEG, PNG and GIF decode in Go; any other
 // container (HEIF, RAW, WebP) returns an error and the caller leaves phash
 // empty. Because the 9×8 grid averages whole cells, a resized or re-encoded
-// copy hashes within a few bits of its original. JPEGs up to
-// imagePHashMaxFileBytes decode only the pixels the hash reads (jpegDHash),
-// with the same result as the standard library's full decode.
+// copy hashes within a few bits of its original. JPEGs at least
+// sampleJPEGMinSide pixels on each side decode only the pixels the hash reads
+// (jpegDHash), with the same result as the standard library's full decode.
 func ImagePHash(ctx context.Context, path string) (string, error) {
 	select {
 	case imagePHashSlot <- struct{}{}:
@@ -99,15 +98,17 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 	if format != "jpeg" {
 		return imagePHashStream(f)
 	}
-	info, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !sampleJPEG(config.Width, config.Height, info.Size()) {
+	if !sampleJPEG(config.Width, config.Height) {
 		return imagePHashStream(f)
 	}
-	data := make([]byte, info.Size())
-	if _, err := io.ReadFull(f, data); err != nil {
+	data, err := readJPEGPayload(f, jpegPayloadLimit(config.Width, config.Height))
+	if errors.Is(err, errJPEGPayloadTooLarge) {
+		if _, err := f.Seek(0, 0); err != nil {
+			return "", err
+		}
+		return imagePHashStream(f)
+	}
+	if err != nil {
 		return "", err
 	}
 	hash, err := jpegDHash(data, ffmpeg.JPEGOrientation(bytes.NewReader(data), int64(len(data))))
@@ -133,32 +134,30 @@ func jpegDHash(data []byte, orientation int) (uint64, error) {
 	return dHash64(orientedImage(img, orientation)), nil
 }
 
-// imagePHashMaxFileBytes bounds the file ImagePHash reads into memory for the
-// sampled JPEG decode; larger files take the streaming decode.
-const imagePHashMaxFileBytes = 256 << 20
-
 // sampleJPEGMinSide is the shorter side below which dHash64 reads most of a
 // JPEG's pixels (cells under two strides wide), so a sampled decode saves
 // nothing over the streaming decode.
 const sampleJPEGMinSide = 2 * 9 * dHashCellSamples
 
 // sampleJPEGMaxBytesPerPixel, plus sampleJPEGMetadataBytes, bounds a buffered
-// JPEG's file size by its pixel count. A larger file carries a trailer the
-// decoder never reads, such as a motion photo's video, so it streams instead.
+// JPEG's payload by its pixel count, so the buffer stays proportionate to the
+// image it decodes; an unusually dense JPEG streams instead.
 const (
 	sampleJPEGMaxBytesPerPixel = 3
 	sampleJPEGMetadataBytes    = 1 << 20
 )
 
-// sampleJPEG reports whether a JPEG of the given stored size and file size
-// takes the buffered, sampled decode rather than the streaming decode. Both
-// produce the same hash; this only picks the cheaper one.
-func sampleJPEG(width, height int, fileSize int64) bool {
-	if min(width, height) < sampleJPEGMinSide {
-		return false
-	}
-	limit := min(imagePHashMaxFileBytes, sampleJPEGMaxBytesPerPixel*int64(width)*int64(height)+sampleJPEGMetadataBytes)
-	return fileSize <= limit
+// sampleJPEG reports whether a JPEG of the given stored size takes the
+// buffered, sampled decode rather than the streaming decode. Both produce the
+// same hash; this only picks the cheaper one.
+func sampleJPEG(width, height int) bool {
+	return min(width, height) >= sampleJPEGMinSide
+}
+
+// jpegPayloadLimit is the most bytes ImagePHash buffers for a JPEG of the
+// given stored size; under imagePHashMaxPixels it stays below 193 MiB.
+func jpegPayloadLimit(width, height int) int64 {
+	return sampleJPEGMaxBytesPerPixel*int64(width)*int64(height) + sampleJPEGMetadataBytes
 }
 
 // imagePHashStream is the standard library's streaming decode, for PNG, GIF
