@@ -468,6 +468,7 @@ class GateSlotTest(SlotCase):
             ["enqueue", "--"],
             ["enqueue", "--label"],
             ["enqueue", "--label", "--", "true"],
+            ["enqueue", "--label", "--no-wait", "--", "true"],
             ["status", "extra"],
             ["--status", "--", "true"],
         ):

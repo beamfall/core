@@ -31,7 +31,7 @@ A caller that already runs under the holder (a nested gate) does not queue.
 Exit status: COMMAND's own; 69 with GATE_SLOT_BUSY when --no-wait (or
 BEAMFALL_GATE_SLOT_NOWAIT=1) finds the slot held; 128+signal when interrupted
 while waiting; 64 for usage errors; 127 when COMMAND cannot be started; 70 when
---status cannot read the queue.
+status (or --status) cannot read the queue.
 """
 
 from __future__ import annotations
@@ -512,7 +512,9 @@ def main() -> int:
         option = arguments.pop(0)
         if option == "--no-wait":
             no_wait = True
-        elif option == "--label" and arguments and arguments[0] != "--":
+        elif option == "--label" and arguments and not arguments[0].startswith("--"):
+            # A value that looks like an option is a missing label, not a
+            # label: "--label --no-wait" must not swallow --no-wait.
             label = arguments.pop(0)
         elif option.startswith("--label="):
             label = option.removeprefix("--label=")
