@@ -102,7 +102,7 @@ func (h *Handler) similarMedia(ctx context.Context, scope auth.Scope, req reques
 	}
 	filter := scope.LibraryFilter()
 	if _, err := h.store.Media(ctx, mediaID, filter); err != nil {
-		return nil, clientError("unknown media")
+		return nil, classifyMediaLookupErr(err)
 	}
 	limit := boundedIntVar(req, "limit", similarDefaultLimit, similarMaxLimit)
 	// Read the store's full window so Mute suppression trims after ranking

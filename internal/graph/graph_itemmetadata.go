@@ -150,7 +150,7 @@ func (h *Handler) logMediaActivity(ctx context.Context, scope auth.Scope, kind s
 func (h *Handler) mediaMetadataInfo(ctx context.Context, scope auth.Scope, mediaID store.MediaID) (MediaMetadataInfo, error) {
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
 	if err != nil {
-		return MediaMetadataInfo{}, clientError("unknown media")
+		return MediaMetadataInfo{}, classifyMediaLookupErr(err)
 	}
 	sortTitle, err := h.store.MediaSortTitle(ctx, mediaID, scope.LibraryFilter())
 	if err != nil {

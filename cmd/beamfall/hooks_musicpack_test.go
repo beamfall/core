@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"testing"
 	"time"
 
@@ -119,6 +120,45 @@ func TestMusicPackStationBuildLeavesNoRowWhenGeneratorUnavailable(t *testing.T) 
 	}
 	if len(packs) != 0 {
 		t.Fatalf("packs = %d, want 0", len(packs))
+	}
+}
+
+func TestFirstPartyHooksOmitStationPackWithoutGenerator(t *testing.T) {
+	hooks := firstPartyHooks()
+	for _, hook := range hooks.OfflinePackResolvers {
+		if hook.Kind == music.PackKindStation {
+			t.Fatalf("firstPartyHooks registered %q without a station generator", music.PackKindStation)
+		}
+	}
+	st := storetest.Open(t)
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, err := offlinepack.NewAuthority("spki-sha256(test)", "test-key", privateKey, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := offlinepack.NewService(st, authority, time.Now)
+	service.SetPackRoot(t.TempDir())
+	service.SetDeviceKeyAttestationVerifier(musicPackAttester{})
+	deviceKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RegisterDeviceKey(t.Context(), "device-tv", deviceKey.PublicKey().Bytes(), []byte("attested")); err != nil {
+		t.Fatal(err)
+	}
+	for _, hook := range hooks.OfflinePackResolvers {
+		if hook.PluginID == music.PluginID {
+			service.RegisterResolver(hook.Kind, hook.New(st))
+		}
+	}
+	if _, err := service.BuildPack(context.Background(), packAuthScope(), offlinepack.BuildPackRequest{
+		TargetKind: music.PackKindStation,
+		TargetRef:  "station-1",
+	}); !errors.Is(err, offlinepack.ErrUnknownTargetKind) {
+		t.Fatalf("BuildPack(station) err = %v, want ErrUnknownTargetKind", err)
 	}
 }
 

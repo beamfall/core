@@ -183,7 +183,13 @@ func addMusicHooks(hooks *app.Hooks) {
 		},
 		app.ScrobbleAdapterHook{PluginID: music.PluginID, Service: music.ServiceListenBrainz, Factory: music.ListenBrainzScrobbleFactory},
 	)
+	// Only register operational Music pack resolvers: the Station play-queue
+	// generator is nil here, so omit PackKindStation rather than advertising
+	// a pack target that cannot build (CORE-0702, CORE-4214).
 	for kind, resolver := range music.PackResolvers(nil) {
+		if kind == music.PackKindStation {
+			continue
+		}
 		kind, resolver := kind, resolver
 		hooks.OfflinePackResolvers = append(hooks.OfflinePackResolvers, app.OfflinePackResolverHook{
 			PluginID: music.PluginID,

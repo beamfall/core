@@ -73,8 +73,8 @@ func TestFirstPartyHooksComposeProductionPluginBehavior(t *testing.T) {
 	if want := len(books.PackResolvers()); want == 0 || audiobookResolvers != want {
 		t.Fatalf("audiobook offline pack resolver hooks = %d, want %d", audiobookResolvers, want)
 	}
-	if others := len(hooks.OfflinePackResolvers) - filmtvResolvers - audiobookResolvers; others != 4 {
-		t.Fatalf("other offline pack resolver hooks = %d, want 4", others)
+	if others := len(hooks.OfflinePackResolvers) - filmtvResolvers - audiobookResolvers; others != 3 {
+		t.Fatalf("other offline pack resolver hooks = %d, want 3", others)
 	}
 	if len(hooks.ScrobbleAdapters) != 3 {
 		t.Fatalf("scrobble adapter hooks = %d, want 3", len(hooks.ScrobbleAdapters))

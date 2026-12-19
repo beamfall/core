@@ -133,7 +133,7 @@ func (h *Handler) relatedMedia(ctx context.Context, scope auth.Scope, req reques
 	filter := scope.LibraryFilter()
 	media, err := h.store.Media(ctx, mediaID, filter)
 	if err != nil {
-		return nil, clientError("unknown media")
+		return nil, classifyMediaLookupErr(err)
 	}
 	limit := boundedIntVar(req, "limit", relatedDefaultLimit, relatedMaxLimit)
 	categories, people := relatedSignals(h.mediaCredits(ctx, scope, mediaID))

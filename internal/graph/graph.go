@@ -6755,6 +6755,27 @@ func (h *Handler) mediaInfo(ctx context.Context, scope auth.Scope, media store.M
 	}, nil
 }
 
+// classifyMediaLookupErr maps a missing or hidden Media error to the stable
+// "unknown media" client error (NOT_FOUND, preserving Reveal/denial of
+// existence) while letting real store failures propagate as INTERNAL
+// (CORE-0702, CORE-4215).
+func classifyMediaLookupErr(err error) error {
+	if errors.Is(err, store.ValidationError("media not found")) {
+		return clientError("unknown media")
+	}
+	return err
+}
+
+// classifyEntityLookupErr maps a missing or hidden Entity error to the stable
+// "unknown entity" client error (NOT_FOUND) while letting real store failures
+// propagate as INTERNAL (CORE-0702, CORE-4215).
+func classifyEntityLookupErr(err error) error {
+	if store.IsEntityNotFound(err) {
+		return clientError("unknown entity")
+	}
+	return err
+}
+
 func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (MediaInfo, error) {
 	mediaID := store.MediaID(trimmedVariable(req, "id"))
 	if mediaID == "" {
@@ -6765,7 +6786,7 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	}
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
 	if err != nil {
-		return MediaInfo{}, clientError("unknown media")
+		return MediaInfo{}, classifyMediaLookupErr(err)
 	}
 	info, err := h.mediaInfo(ctx, scope, media)
 	if err != nil {
@@ -7235,7 +7256,7 @@ func (h *Handler) entityQuery(ctx context.Context, scope auth.Scope, req request
 	}
 	entity, err := h.store.Entity(ctx, store.EntityID(id), scope.LibraryFilter())
 	if err != nil {
-		return EntityDetailInfo{}, clientError("unknown entity")
+		return EntityDetailInfo{}, classifyEntityLookupErr(err)
 	}
 	info := EntityDetailInfo{
 		EntityInfo:   entityInfo(entity, h.entityKindSpec(ctx, entity.LibraryID, entity.Kind)),
@@ -7359,7 +7380,7 @@ func (h *Handler) mediaFieldsQuery(ctx context.Context, scope auth.Scope, req re
 	}
 	fields, err := h.store.MediaFields(ctx, store.MediaID(mediaID), scope.LibraryFilter())
 	if err != nil {
-		return nil, clientError("unknown media")
+		return nil, classifyMediaLookupErr(err)
 	}
 	declared := h.declaredMediaFields(ctx, store.MediaID(mediaID))
 	specs := make(map[string]plugin.FieldSpec, len(declared))
@@ -7811,7 +7832,7 @@ func (h *Handler) mediaForEntity(ctx context.Context, scope auth.Scope, req requ
 	// container lists every member (CORE-2475).
 	items, err := h.store.MediaForEntityPage(ctx, store.EntityID(entityID), scope.LibraryFilter())
 	if err != nil {
-		return nil, clientError("unknown entity")
+		return nil, classifyEntityLookupErr(err)
 	}
 	if boolVar(req, "rollUp") {
 		if items, err = h.rollUpContainers(ctx, scope.LibraryFilter(), store.EntityID(entityID), items); err != nil {

@@ -56,7 +56,7 @@ func (h *Handler) mediaLyrics(ctx context.Context, scope auth.Scope, req request
 	}
 	media, err := h.store.Media(ctx, mediaID, scope.PlaybackFilter())
 	if err != nil {
-		return empty, clientError("unknown media")
+		return empty, classifyMediaLookupErr(err)
 	}
 	if transcript, ok := h.storedTranscript(ctx, mediaID, scope); ok {
 		return lyricsInfo(transcript, lyricsSourceDocument), nil

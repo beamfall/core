@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"strings"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/playback"
@@ -70,7 +71,7 @@ func (h *Handler) mediaFiles(ctx context.Context, scope auth.Scope, req request)
 	// a locked ceiling refuses them (CORE-4554).
 	files, err := h.store.MediaFilesForMedia(ctx, mediaID, scope.PlaybackFilter())
 	if err != nil {
-		return nil, clientError("unknown media")
+		return nil, classifyMediaLookupErr(err)
 	}
 	out := make([]MediaFileInfo, len(files))
 	for i, file := range files {
@@ -92,11 +93,11 @@ func (h *Handler) mediaTracks(ctx context.Context, scope auth.Scope, req request
 	}
 	files, err := h.store.MediaFilesForMedia(ctx, mediaID, scope.PlaybackFilter())
 	if err != nil {
-		return MediaTracksInfo{}, clientError("unknown media")
+		return MediaTracksInfo{}, classifyMediaLookupErr(err)
 	}
 	media, err := h.store.Media(ctx, mediaID, scope.PlaybackFilter())
 	if err != nil {
-		return MediaTracksInfo{}, clientError("unknown media")
+		return MediaTracksInfo{}, classifyMediaLookupErr(err)
 	}
 	versions, err := playback.ListTracks(ctx, h.store, media, files)
 	if err != nil {
@@ -115,7 +116,7 @@ func (h *Handler) entityRelations(ctx context.Context, scope auth.Scope, req req
 	offset := boundedNonNegativeInt(nonNegativeIntVar(req, "offset"), curationOffsetMax)
 	rows, err := h.store.EntityRelationRows(ctx, entityID, relation, scope.LibraryFilter(), limit, offset)
 	if err != nil {
-		return nil, clientError("unknown entity")
+		return nil, classifyEntityLookupErr(err)
 	}
 	mediaIDs := make([]store.MediaID, 0, len(rows))
 	for _, row := range rows {
@@ -181,7 +182,10 @@ func (h *Handler) mediaRelations(ctx context.Context, scope auth.Scope, req requ
 	offset := boundedNonNegativeInt(nonNegativeIntVar(req, "offset"), curationOffsetMax)
 	related, err := h.store.MediaRelationsOf(ctx, mediaID, relation, scope.LibraryFilter(), limit, offset)
 	if err != nil {
-		return nil, clientError("unknown media")
+		if strings.HasPrefix(err.Error(), "unknown media relation") {
+			return nil, clientError(err.Error())
+		}
+		return nil, classifyMediaLookupErr(err)
 	}
 	ids := make([]store.MediaID, len(related))
 	for i := range related {

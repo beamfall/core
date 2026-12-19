@@ -133,6 +133,9 @@ func TestFirstPartyOfflinePackHooksHaveExactPluginAndResolverIdentities(t *testi
 	}
 	want := map[string]wantHook{}
 	for kind, resolver := range music.PackResolvers(nil) {
+		if kind == music.PackKindStation {
+			continue
+		}
 		want[kind] = wantHook{plugin: music.PluginID, inner: resolver}
 	}
 	for kind, resolver := range filmtv.PackResolvers() {
