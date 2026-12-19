@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
 	"image/jpeg"
 	"os"
 	"path/filepath"
@@ -70,7 +72,7 @@ func TestImagePHashSampledJPEGMatchesFullDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := buf.Bytes()
-	if !sampleJPEG(1600, 1200) {
+	if !sampleJPEG(image.Config{ColorModel: color.YCbCrModel, Width: 1600, Height: 1200}) {
 		t.Fatal("test image would not take the sampled decode")
 	}
 	path := filepath.Join(t.TempDir(), "tagged.jpg")
@@ -95,20 +97,25 @@ func TestImagePHashSampledJPEGMatchesFullDecode(t *testing.T) {
 	}
 }
 
-// TestSampleJPEGRouting: small images, where dHash64 reads most pixels, take
-// the streaming decode; ordinary photos take the sampled decode.
+// TestSampleJPEGRouting: small images, where dHash64 reads most pixels, and
+// color models the sampled decoder refuses take the streaming decode;
+// ordinary photos take the sampled decode.
 func TestSampleJPEGRouting(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
+		model         color.Model
 		width, height int
 		want          bool
 	}{
-		{"thumbnail", 160, 120, false},
-		{"narrow panorama", 8000, 500, false},
-		{"small photo", 1024, 768, false},
-		{"photo", 4032, 3024, true},
+		{"thumbnail", color.YCbCrModel, 160, 120, false},
+		{"narrow panorama", color.YCbCrModel, 8000, 500, false},
+		{"small photo", color.YCbCrModel, 1024, 768, false},
+		{"photo", color.YCbCrModel, 4032, 3024, true},
+		{"gray photo", color.GrayModel, 4032, 3024, true},
+		{"RGB photo", color.RGBAModel, 4032, 3024, false},
+		{"CMYK photo", color.CMYKModel, 4032, 3024, false},
 	} {
-		if got := sampleJPEG(tc.width, tc.height); got != tc.want {
+		if got := sampleJPEG(image.Config{ColorModel: tc.model, Width: tc.width, Height: tc.height}); got != tc.want {
 			t.Errorf("%s: sampleJPEG = %v, want %v", tc.name, got, tc.want)
 		}
 	}

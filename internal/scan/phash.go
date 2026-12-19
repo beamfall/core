@@ -98,7 +98,7 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 	if format != "jpeg" {
 		return imagePHashStream(f)
 	}
-	if !sampleJPEG(config.Width, config.Height) {
+	if !sampleJPEG(config) {
 		return imagePHashStream(f)
 	}
 	data, err := readJPEGPayload(f, jpegPayloadLimit(config.Width, config.Height))
@@ -149,11 +149,16 @@ const (
 	sampleJPEGMetadataBytes    = 1 << 20
 )
 
-// sampleJPEG reports whether a JPEG of the given stored size takes the
-// buffered, sampled decode rather than the streaming decode. Both produce the
-// same hash; this only picks the cheaper one.
-func sampleJPEG(width, height int) bool {
-	return min(width, height) >= sampleJPEGMinSide
+// sampleJPEG reports whether a JPEG takes the buffered, sampled decode rather
+// than the streaming decode. Both produce the same hash; this only picks the
+// cheaper one. The sampled decoder handles only gray and YCbCr frames, so an
+// RGB or CMYK JPEG, which it would always refuse, streams without being
+// buffered first.
+func sampleJPEG(config image.Config) bool {
+	if config.ColorModel != color.GrayModel && config.ColorModel != color.YCbCrModel {
+		return false
+	}
+	return min(config.Width, config.Height) >= sampleJPEGMinSide
 }
 
 // jpegPayloadLimit is the most bytes ImagePHash buffers for a JPEG of the
