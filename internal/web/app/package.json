@@ -48,7 +48,7 @@
     "tailwind-merge": "^2.6.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.2.7",
+    "@biomejs/biome": "2.6.11",
     "@playwright/test": "^1.66.1",
     "@storybook/addon-a11y": "^11.0.7",
     "@storybook/addon-docs": "^11.0.7",
