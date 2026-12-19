@@ -410,17 +410,20 @@ export function PhotoCullView({
     setAnnouncement(t("photoCullCompareClosed"));
   }, [t]);
 
-  // Return focus to the grid's focused card once compare closes.
+  // Move focus to the focused pane (A) once compare opens, since the card that had it is gone,
+  // and return it to the grid's focused card once compare closes.
   const hadCompare = useRef(false);
+  const compareFocus = compare?.focus;
   useEffect(() => {
-    if (compare) {
+    if (compareFocus !== undefined) {
+      if (!hadCompare.current) paneRefs.current[compareFocus]?.focus();
       hadCompare.current = true;
       return;
     }
     if (!hadCompare.current) return;
     hadCompare.current = false;
     if (focusedID) cardRefs.current.get(focusedID)?.focus();
-  }, [compare, focusedID]);
+  }, [compareFocus, focusedID]);
 
   const context: CullContext = compare ? (compare.loupe !== null ? "loupe" : "compare") : "grid";
 

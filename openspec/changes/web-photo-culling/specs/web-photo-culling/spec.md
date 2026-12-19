@@ -155,6 +155,11 @@ With Lock on, which SHALL be the default, a zoom or pan in any pane SHALL apply 
 scale and normalised centre to every pane. With Lock off, each pane SHALL move independently.
 Turning Lock on SHALL adopt the focused pane's transform for all panes.
 
+#### Scenario: Focus moves into compare
+
+- **WHEN** the viewer opens compare from the grid
+- **THEN** focus moves to the first pane, and closing compare returns it to the grid's focused photo
+
 #### Scenario: Locked zoom on different resolutions
 
 - **WHEN** Lock is on and the viewer zooms to 3x on the centre of a 6000-pixel photo beside a

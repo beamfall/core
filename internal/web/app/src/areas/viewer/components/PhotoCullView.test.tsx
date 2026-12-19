@@ -647,6 +647,8 @@ describe("synced-compare", () => {
     openCompareOf(3);
     const panes = container.querySelectorAll("figure[data-pane]");
     expect([...panes].map((pane) => pane.getAttribute("data-shown"))).toEqual(["a", "b", "c"]);
+    // The selected card that had focus is gone; pane A's button takes it.
+    expect(document.activeElement).toBe(panes[0].querySelector("button"));
     press("Escape");
     await waitFor(() => expect(container.querySelector("figure[data-pane]")).toBeNull());
     expect(shownCards(container)).toHaveLength(6);
