@@ -18,7 +18,7 @@ During active pointer, keyboard or scrolling interaction, the player SHALL defer
 - **AND** a stable picture can again be held after the change finishes
 
 ### Requirement: Visual switches fit the device's frame budget
-The player SHALL predict each switch's GPU cost from per-visual and fixed-pass times it measures on the device with fences it polls without waiting. A switch whose prediction exceeds a 60 Hz frame SHALL render both visuals and the blend at a lower render scale that fits, never below half, for that switch only. Detail, trails, audio response and the passes at the canvas size SHALL be unchanged.
+The player SHALL predict each switch's GPU cost from per-visual, blend and fixed-pass times it measures on the device with fences it polls without waiting. A switch whose prediction exceeds a 60 Hz frame SHALL render both visuals and the blend at a lower render scale that fits, never below half, for that switch only. Detail, trails, audio response and the passes at the canvas size SHALL be unchanged.
 
 #### Scenario: A switch between light visuals
 - **WHEN** the listener changes between two visuals whose predicted switch fits the frame budget
@@ -45,6 +45,15 @@ The player SHALL predict each switch's GPU cost from per-visual and fixed-pass t
 - **THEN** the player assumes it costs as much as the costliest visual it has measured, and renders at the current render size only when nothing has been measured
 - **AND** learns its cost from its own frames
 - **AND** once the incoming visual's own frames are measured, the switch frames it recorded tell the passes at the canvas size apart from the visuals as one measurement
+
+#### Scenario: Telling the blend apart from the passes at the canvas size
+- **WHEN** the player has measured switches at two or more render scales
+- **THEN** it fits the passes at the canvas size and the blend, which renders at the switch's scale, as separate costs from those switches
+- **AND** it predicts a switch at any scale with the blend's cost at that scale
+
+#### Scenario: Switches measured at one render scale only
+- **WHEN** every switch the player has measured ran at the same render scale, so the blend and the passes at the canvas size cannot be told apart
+- **THEN** it predicts a switch at another scale with whichever share between them costs more at that scale, so the prediction never errs low
 
 #### Scenario: A light visual against the passes at the canvas size
 - **WHEN** the estimate of the passes at the canvas size leaves a visual's measured frame little or nothing of its own
