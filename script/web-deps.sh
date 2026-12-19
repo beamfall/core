@@ -11,10 +11,11 @@
 # record, a locked non-optional package is absent (no record in npm's hidden
 # lockfile node_modules/.package-lock.json, or no directory), or an installed
 # version differs from the lockfile. An optional package counts only when it is
-# a native binary for this machine (os/cpu fields select it, no libc, which node
-# cannot tell apart) and npm recorded installing it. npm records other
-# platforms' binaries without directories, and optional packages pulled in by
-# those carry no os/cpu fields at all. The package.json
+# a native binary for this machine: os/cpu fields select it and it names no
+# libc. npm records other platforms' binaries without directories, and optional
+# packages pulled in by those carry no os/cpu fields at all. On Linux the
+# lockfile carries no libc, so glibc and musl builds look alike and npm installs
+# only one; there a binary counts only when npm recorded installing it. The package.json
 # comparison keeps `npm ci`'s lock verification on the reuse path: drift is
 # stale, so `npm ci` runs and refuses the lockfile that disagrees.
 #
@@ -92,7 +93,8 @@ const selects = (list, value) => {
 };
 const required = (key, entry) =>
   !entry.optional ||
-  (Boolean(hidden[key]) && !entry.libc && Boolean(entry.os || entry.cpu) &&
+  ((process.platform !== "linux" || Boolean(hidden[key])) && !entry.libc &&
+    Boolean(entry.os || entry.cpu) &&
     selects(entry.os, process.platform) && selects(entry.cpu, process.arch));
 for (const [key, entry] of Object.entries(locked)) {
   if (!key.startsWith("node_modules/") || !required(key, entry)) continue;
@@ -144,8 +146,9 @@ else
   echo "web-deps: no install; installing from package-lock.json"
 fi
 
-# --include=dev: NODE_ENV=production or omit=dev would leave the gate's tools out.
-"$NPM" --prefix "$APP" ci --include=dev --no-audit --no-fund
+# --include=dev and --include=optional: NODE_ENV=production or an omit setting
+# would leave the gate's tools or this machine's native binaries out.
+"$NPM" --prefix "$APP" ci --include=dev --include=optional --no-audit --no-fund
 
 state="$(install_state)"
 if [[ "$state" != fresh ]]; then

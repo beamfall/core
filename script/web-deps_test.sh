@@ -66,7 +66,7 @@ new_app "$APP"
 run "$APP"
 [[ "$RC" -eq 0 ]] || { cat "$TMP/out" >&2; fail "clean install failed"; }
 [[ "$(npm_calls)" -eq 1 ]] || fail "clean checkout must run npm ci once"
-grep -q -- '--prefix .* ci --include=dev --no-audit --no-fund' "$NPM_LOG" || fail "install must be npm ci"
+grep -q -- '--prefix .* ci --include=dev --include=optional --no-audit --no-fund' "$NPM_LOG" || fail "install must be npm ci"
 
 # Warm install: reused, npm never runs. A missing optional package is fine.
 run "$APP"
@@ -188,6 +188,14 @@ run "$OPT"
 rm -rf "$OPT/node_modules/@native/here"
 FAKE_NPM_FAIL=1 run "$OPT"
 grep -q '@native/here is recorded but its directory is missing' "$TMP/out" || fail "a deleted native binary must be stale"
+# An install made without optional packages (omit=optional) never recorded the
+# binary; outside Linux that is still stale.
+if [[ "$(uname -s)" != Linux ]]; then
+  node -e 'const f=process.argv[1];const j=require(f);delete j.packages["node_modules/@native/here"];require("fs").writeFileSync(f,JSON.stringify(j))' \
+    "$OPT/node_modules/.package-lock.json"
+  FAKE_NPM_FAIL=1 run "$OPT"
+  grep -q '@native/here is locked but not installed' "$TMP/out" || fail "an omitted native binary must be stale"
+fi
 # Drop the native entries again so the fake npm can rebuild the install.
 node -e 'const f=process.argv[1];const j=require(f);delete j.packages["node_modules/@native/here"];delete j.packages["node_modules/@native/elsewhere"];require("fs").writeFileSync(f,JSON.stringify(j))' \
   "$OPT/package-lock.json"
@@ -218,7 +226,7 @@ RC=$?
 set -e
 [[ "$RC" -ne 0 && "$(npm_calls)" -eq 1 ]] || fail "package.json drift must reach npm ci and fail"
 grep -q 'devDependencies.playwright-core is 1.51.0 in package.json' "$TMP/out" || fail "drift must be named"
-grep -q -- '--include=dev' "$NPM_LOG" || fail "npm ci must include dev dependencies"
+grep -q -- '--include=dev --include=optional' "$NPM_LOG" || fail "npm ci must include dev and optional dependencies"
 
 # No lockfile: refuse.
 mkdir -p "$TMP/nolock"
