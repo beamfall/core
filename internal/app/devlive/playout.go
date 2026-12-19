@@ -104,11 +104,6 @@ func Handler() http.Handler {
 				w.WriteHeader(http.StatusMethodNotAllowed)
 				return
 			}
-			// A feed request has no body. Refuse one before taking a slot.
-			if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-				refuseBody(w)
-				return
-			}
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
@@ -125,7 +120,15 @@ func Handler() http.Handler {
 			}
 		})
 	}
-	return mux
+	// No route takes a body. Refuse one on every method and path, before
+	// routing, so neither a slot nor a connection waits on it.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+			refuseBody(w)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // Keep FFmpeg's input local. Core checks the public source and each redirect

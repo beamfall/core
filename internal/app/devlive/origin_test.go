@@ -136,19 +136,19 @@ func TestPrivatePlayoutRequestBody(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	server := httptest.NewServer(Handler())
 	defer server.Close()
-	for range 4 {
+	for _, line := range []string{"GET /feed/deep", "GET /feed/deep", "HEAD /feed/deep", "POST /feed/deep", "PUT /unknown", "GET /feed/deep"} {
 		conn, err := net.Dial("tcp", server.Listener.Addr().String())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Close()
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, err := io.WriteString(conn, "GET /feed/deep HTTP/1.1\r\nHost: fixture\r\nContent-Length: 1\r\n\r\n"); err != nil {
+		if _, err := io.WriteString(conn, line+" HTTP/1.1\r\nHost: fixture\r\nContent-Length: 1\r\n\r\n"); err != nil {
 			t.Fatal(err)
 		}
 		reply, err := io.ReadAll(conn)
 		if err != nil || !strings.HasPrefix(string(reply), "HTTP/1.1 400") {
-			t.Fatalf("request with an unsent body was not refused and closed: %q, %v", reply, err)
+			t.Fatalf("%s with an unsent body was not refused and closed: %q, %v", line, reply, err)
 		}
 	}
 	for range 4 {
