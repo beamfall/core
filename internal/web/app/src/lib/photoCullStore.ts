@@ -352,8 +352,7 @@ export function photoCullLibraryCounts(
   };
   const recordPrefix = profileRecordPrefix(server, profileID);
   // The Library segment is URI-encoded with no "." left, so it decodes back to the ID.
-  const libraryOf = (recordKey: string) =>
-    decodeURIComponent(recordKey.slice(recordPrefix.length));
+  const libraryOf = (recordKey: string) => decodeURIComponent(recordKey.slice(recordPrefix.length));
   if (storage) {
     // The index and a scan of the record keys, as `clearPhotoCullProfile` does: a record whose
     // index write failed on a full quota is still listed, so its reset stays reachable.
