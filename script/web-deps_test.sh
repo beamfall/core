@@ -141,6 +141,26 @@ run "$LINKED"
 grep -q 'symlink to a shared install' "$TMP/out" || fail "symlink refusal must say why"
 [[ -f "$SHARED/node_modules/.package-lock.json" ]] || fail "shared install was modified"
 
+# A dangling shared link: refused, never installed through.
+DANGLING="$TMP/dangling"
+new_app "$DANGLING"
+ln -s "$TMP/no-such-install" "$DANGLING/node_modules"
+run "$DANGLING"
+[[ "$RC" -ne 0 && "$(npm_calls)" -eq 0 ]] || fail "dangling shared link must be refused without npm"
+grep -q 'shared install that does not exist' "$TMP/out" || fail "dangling link refusal must say why"
+[[ ! -e "$TMP/no-such-install" ]] || fail "dangling link target was created"
+
+# Outside git with no lock override: falls back to a temp lock and still works.
+NOGIT="$TMP/nogit"
+mkdir -p "$NOGIT/script"
+/bin/cp -f "$ROOT/script/web-deps.sh" "$NOGIT/script/"
+new_app "$NOGIT/app"
+: >"$NPM_LOG"
+(unset BEAMFALL_WEB_DEPS_LOCK; GIT_CEILING_DIRECTORIES="$TMP" BEAMFALL_WEB_DEPS_APP="$NOGIT/app" \
+  BEAMFALL_WEB_DEPS_NPM="$FAKE_NPM" "$NOGIT/script/web-deps.sh") >"$TMP/out" 2>&1 \
+  || fail "a checkout without git must still install: $(cat "$TMP/out")"
+[[ "$(npm_calls)" -eq 1 ]] || fail "no-git install must run npm once"
+
 # No lockfile: refuse.
 mkdir -p "$TMP/nolock"
 run "$TMP/nolock"

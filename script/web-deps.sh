@@ -27,7 +27,15 @@ APP="${BEAMFALL_WEB_DEPS_APP:-$ROOT/internal/web/app}"
 NPM="${BEAMFALL_WEB_DEPS_NPM:-npm}"
 
 if [[ -z "${BEAMFALL_WEB_DEPS_LOCKED:-}" ]]; then
-  lock="${BEAMFALL_WEB_DEPS_LOCK:-$(git -C "$ROOT" rev-parse --absolute-git-dir)/web-deps.lock}"
+  lock="${BEAMFALL_WEB_DEPS_LOCK:-}"
+  if [[ -z "$lock" ]]; then
+    # Per worktree when there is git; otherwise one lock per checkout path.
+    if gitdir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)"; then
+      lock="$gitdir/web-deps.lock"
+    else
+      lock="${TMPDIR:-/tmp}/beamfall-web-deps-$(printf '%s' "$APP" | cksum | cut -d' ' -f1).lock"
+    fi
+  fi
   # macOS has no flock(1): hold the lock on an inherited descriptor and re-exec.
   exec python3 -c '
 import fcntl, os, sys
@@ -80,6 +88,12 @@ JS
 
 if [[ ! -f "$APP/package-lock.json" ]]; then
   echo "web-deps: $APP/package-lock.json is missing" >&2
+  exit 1
+fi
+
+if [[ -L "$APP/node_modules" && ! -e "$APP/node_modules" ]]; then
+  echo "web-deps: $APP/node_modules is a symlink to a shared install that does not exist" >&2
+  echo "web-deps: restore that install, or remove the link so this checkout installs its own" >&2
   exit 1
 fi
 
