@@ -8,13 +8,7 @@
 export const PARTY_GUEST_HEADER = "X-Beamfall-Party-Guest";
 
 export type PartyEntryState =
-  | "pending"
-  | "waiting"
-  | "current"
-  | "done"
-  | "removed"
-  | "declined"
-  | "skipped";
+  "pending" | "waiting" | "current" | "done" | "removed" | "declined" | "skipped";
 
 /** The guest view of a PartyEntry: the server sends only these fields to guests. */
 export interface PartyGuestEntry {

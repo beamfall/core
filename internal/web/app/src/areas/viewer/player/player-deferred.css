@@ -1128,13 +1128,13 @@
    sticky :hover on touch screens. Open lyrics stay readable: only the artwork
    and the words / listening controls dim. --- */
 main:has(> .bf-player-stage.is-chrome-dim):not(
-    :has(
-        .bf-player-bar :focus-visible,
-        .bf-player-stage :focus-visible,
-        .bf-queue-drawer,
-        [aria-expanded="true"]
-      )
-  ) {
+  :has(
+    .bf-player-bar :focus-visible,
+    .bf-player-stage :focus-visible,
+    .bf-queue-drawer,
+    [aria-expanded="true"]
+  )
+) {
   --bf-idle-chrome: 0.04;
   --bf-idle-card: 0.82;
   --bf-idle-timeline: 0.48;
@@ -1146,11 +1146,11 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
 
 @media (hover: hover) {
   main:has(> .bf-player-stage.is-chrome-dim):has(
-      .bf-player-bar:hover,
-      .bf-transport:hover,
-      .bf-audio-info:hover,
-      .bf-player-stage :is(button, a):hover
-    ) {
+    .bf-player-bar:hover,
+    .bf-transport:hover,
+    .bf-audio-info:hover,
+    .bf-player-stage :is(button, a):hover
+  ) {
     --bf-idle-chrome: initial;
     --bf-idle-card: initial;
     --bf-idle-timeline: initial;
@@ -1230,32 +1230,32 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 @media not all and (pointer: fine) {
   main:has(> .bf-player-stage.is-chrome-dim):not(
       :has(
-          .bf-player-bar :focus-visible,
-          .bf-player-stage :focus-visible,
-          .bf-queue-drawer,
-          [aria-expanded="true"]
-        )
+        .bf-player-bar :focus-visible,
+        .bf-player-stage :focus-visible,
+        .bf-queue-drawer,
+        [aria-expanded="true"]
+      )
     )
     > .bf-player-bar
     > *,
   main:has(> .bf-player-stage.is-chrome-dim):not(
       :has(
-          .bf-player-bar :focus-visible,
-          .bf-player-stage :focus-visible,
-          .bf-queue-drawer,
-          [aria-expanded="true"]
-        )
+        .bf-player-bar :focus-visible,
+        .bf-player-stage :focus-visible,
+        .bf-queue-drawer,
+        [aria-expanded="true"]
+      )
     )
     > .bf-player-stage
     .bf-transport
     *,
   main:has(> .bf-player-stage.is-chrome-dim):not(
       :has(
-          .bf-player-bar :focus-visible,
-          .bf-player-stage :focus-visible,
-          .bf-queue-drawer,
-          [aria-expanded="true"]
-        )
+        .bf-player-bar :focus-visible,
+        .bf-player-stage :focus-visible,
+        .bf-queue-drawer,
+        [aria-expanded="true"]
+      )
     )
     > .bf-player-stage
     .bf-audio-info
@@ -1664,7 +1664,8 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 }
 
 /* flap: letters and lines roll down into place like a split-flap board. */
-.bf-audio-meta[data-words="flap"] :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+.bf-audio-meta[data-words="flap"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
   .bf-audio-line {
   transform-origin: 50% 0;
   animation-name: bf-audio-line-flap;
@@ -1724,7 +1725,8 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 }
 
 /* fade: the reduced-motion crossfade, opacity only. */
-.bf-audio-meta[data-words="fade"] :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+.bf-audio-meta[data-words="fade"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
   .bf-audio-line {
   animation: bf-audio-fade-in 400ms var(--ease-standard) both;
   animation-delay: 160ms;
@@ -1736,7 +1738,8 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 }
 
 /* none: static initial render without mount transitions (Storybook previews). */
-.bf-audio-meta[data-words="none"] :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+.bf-audio-meta[data-words="none"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
   :is(.bf-audio-line, .bf-audio-char),
 .bf-audio-stage[data-words="none"] .bf-audio-art-layer {
   animation: none;

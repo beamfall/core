@@ -88,11 +88,7 @@ export interface RadioTuning {
 }
 
 export type SmartStationPresetID =
-  | "time-of-day"
-  | "forgotten-favorites"
-  | "deep-cuts"
-  | "heavy-rotation"
-  | "library-neighborhoods";
+  "time-of-day" | "forgotten-favorites" | "deep-cuts" | "heavy-rotation" | "library-neighborhoods";
 
 export interface SmartStationPreset {
   id: SmartStationPresetID;

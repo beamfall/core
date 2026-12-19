@@ -14,7 +14,8 @@
       ellipse at 88% 110%,
       color-mix(in oklab, var(--tone) 38%, transparent),
       transparent 68%
-    ), linear-gradient(115deg, var(--bg-surface) 16%, var(--bg-raised));
+    ),
+    linear-gradient(115deg, var(--bg-surface) 16%, var(--bg-raised));
   color: var(--text);
   container-type: inline-size;
 }

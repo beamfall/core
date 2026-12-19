@@ -7,13 +7,7 @@ import { graphql } from "@/lib/api";
 
 export type PartyFairness = "round-robin" | "fifo";
 export type PartyEntryState =
-  | "pending"
-  | "waiting"
-  | "current"
-  | "done"
-  | "removed"
-  | "declined"
-  | "skipped";
+  "pending" | "waiting" | "current" | "done" | "removed" | "declined" | "skipped";
 export type PartyPlaybackState = "playing" | "paused";
 export type PartyScreenKind = "popout" | "joined";
 export type PartyScreenCarrier = "local" | "relay";

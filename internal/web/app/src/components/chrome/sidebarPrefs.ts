@@ -17,9 +17,7 @@ export interface SidebarLibraryGroup {
 }
 
 export type SidebarLayoutItem =
-  | { type: "library"; id: string }
-  | { type: "group"; id: string }
-  | { type: "divider"; id: string };
+  { type: "library"; id: string } | { type: "group"; id: string } | { type: "divider"; id: string };
 
 export interface SidebarLibraryPrefs {
   /** Library IDs in the Profile's order; unnamed libraries follow in server order. */

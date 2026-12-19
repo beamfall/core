@@ -20,7 +20,6 @@ import "./workbench.css";
 
 import { HelpTip } from "./HelpTip";
 
-export { HelpTip };
 export { PathPickerField } from "./PathPickerField";
 export {
   formatMinuteOfDay,
@@ -30,6 +29,7 @@ export {
   presetOptions,
   TimeOfDaySelect,
 } from "./PresetSelect";
+export { HelpTip };
 
 export type StatusTone = "neutral" | "green" | "amber" | "red" | "cyan" | "iris";
 
