@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -80,7 +80,9 @@ func (out *streamWriter) Write(data []byte) (int, error) {
 // a stream: net/http ignores the deadline on its background read.
 var readLimit = 10 * time.Second
 
-// Server is the helper's HTTP server. The read limit closes connections that
+// Server is the helper's HTTP server. The write limit bounds error responses
+// to a client that stops reading; streamWriter moves the deadline on before
+// each stream write, so it never ends a stream that is being read. The read limit closes connections that
 // stall mid-request on paths that never reach Handler, such as an unsupported
 // Expect header; with the general OPTIONS handler off, OPTIONS * reaches
 // Handler's body refusal.
@@ -89,6 +91,7 @@ func Server() *http.Server {
 		Handler:                      Handler(),
 		ReadHeaderTimeout:            5 * time.Second,
 		ReadTimeout:                  readLimit,
+		WriteTimeout:                 writeStall,
 		IdleTimeout:                  15 * time.Second,
 		DisableGeneralOptionsHandler: true,
 	}
@@ -178,11 +181,20 @@ func playProgramme(ctx context.Context, engine *scrape.Engine, out io.Writer, it
 	path := "/" + rand.Text() + ".mp4"
 	mux := http.NewServeMux()
 	mux.Handle("GET "+path, previewRanges(engine, item.url))
-	input := httptest.NewServer(mux)
+	// Bind explicitly: httptest panics on a failed bind, which would take
+	// down the whole server from a local tune's goroutine.
+	listener, err := listenLoopback()
+	if err != nil {
+		return fmt.Errorf("programme input: %w", err)
+	}
+	input := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = input.Serve(listener) }()
 	defer input.Close()
-	defer input.CloseClientConnections()
-	return encode(ctx, input.URL+path, out, seek, offset)
+	return encode(ctx, "http://"+listener.Addr().String()+path, out, seek, offset)
 }
+
+// listenLoopback binds the per-programme input server.
+var listenLoopback = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
 
 // encode writes one programme as MPEG-TS from a loopback input URL.
 func encode(ctx context.Context, inputURL string, out io.Writer, seek, offset time.Duration) error {

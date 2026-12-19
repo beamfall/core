@@ -4,6 +4,7 @@ package devlive
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -140,7 +141,7 @@ func requestLine(line string) string {
 	return line + " HTTP/1.1"
 }
 
-// A stream outlives the server's read limit.
+// A stream that is being read outlives the server's read and write limits.
 func TestPrivatePlayoutReadLimit(t *testing.T) {
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte("#!/bin/sh\nexec /usr/bin/yes\n"), 0o700); err != nil { // #nosec G306 -- the stand-in encoder must be executable.
@@ -150,6 +151,9 @@ func TestPrivatePlayoutReadLimit(t *testing.T) {
 	previous := readLimit
 	readLimit = 200 * time.Millisecond
 	t.Cleanup(func() { readLimit = previous })
+	previousStall := writeStall
+	writeStall = 200 * time.Millisecond
+	t.Cleanup(func() { writeStall = previousStall })
 	server := productionServer(t)
 	resp, err := http.Get(server.URL + "/feed/deep")
 	if err != nil {
@@ -242,5 +246,46 @@ func TestPrivatePlayoutLocalCancel(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if n, err := stream.Body.Read(make([]byte, 16)); err == nil {
 		t.Fatalf("cancelled stream still delivered %d bytes", n)
+	}
+}
+
+// A client that pipelines requests and never reads their responses is cut
+// off at the write limit instead of holding a server goroutine.
+func TestPrivatePlayoutStalledErrorReader(t *testing.T) {
+	previous := writeStall
+	writeStall = 200 * time.Millisecond
+	t.Cleanup(func() { writeStall = previous })
+	server := productionServer(t)
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	go func() {
+		_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		request := []byte("GET /unknown HTTP/1.1\r\nHost: fixture\r\n\r\n")
+		for range 50000 {
+			if _, err := conn.Write(request); err != nil {
+				return
+			}
+		}
+	}()
+	time.Sleep(10 * writeStall)
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err = io.Copy(io.Discard, conn)
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		t.Fatal("server kept a stalled reader's connection open")
+	}
+}
+
+// A failed loopback bind fails the programme instead of panicking.
+func TestPrivatePlayoutInputBindFailure(t *testing.T) {
+	previous := listenLoopback
+	listenLoopback = func() (net.Listener, error) { return nil, errors.New("no ports left") }
+	t.Cleanup(func() { listenLoopback = previous })
+	err := playProgramme(t.Context(), sharedEngine(), io.Discard, stations[0].programmes[0], 0, 0)
+	if err == nil || !strings.Contains(err.Error(), "no ports left") {
+		t.Fatalf("bind failure: %v", err)
 	}
 }
