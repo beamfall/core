@@ -11,6 +11,10 @@
 
 schemaVersion: 1
 
+# iphoneduo (CORE-2615) is intentionally omitted here until cmd/scenariocheck
+# supports surface-scoped markers or Duo-simulator attribution (CORE-1038),
+# because repo-level Apple scanning would falsely credit iphoneduo from
+# slab-iPhone or shared Apple tests.
 targets: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
 
 scenarios:

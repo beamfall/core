@@ -215,3 +215,110 @@ func TestSiblingWebRootCreditsWebMarkers(t *testing.T) {
 		t.Errorf("absent beamfall-web credited web: %v", covered["web"])
 	}
 }
+
+// TestIPhoneDuoAttribution verifies CORE-2615: plain feature:<id> markers in
+// shared Apple tests or BeamfallMobile tests do not credit iphoneduo, while
+// feature:<id>@iphoneduo, Duo-simulator test paths (BeamfallDuo* /
+// BeamfallMobileDuo*), and tests targeting the iPhone Duo simulator device
+// type do.
+func TestIPhoneDuoAttribution(t *testing.T) {
+	root := t.TempDir()
+	apple := filepath.Join(root, "beamfall-apple")
+	kit := filepath.Join(root, "beamfall-apple-ui")
+	files := map[string]string{
+		filepath.Join(apple, "Tests", "BeamfallKitTests", "SharedTests.swift"):            "// feature:plain-shared\n// feature:scoped-duo@iphoneduo",
+		filepath.Join(apple, "Tests", "BeamfallMobileE2E", "HomeUITests.swift"):           "// feature:mobile-only",
+		filepath.Join(apple, "Tests", "BeamfallTVE2E", "TVUITests.swift"):                 "// feature:tv-only",
+		filepath.Join(apple, "Tests", "BeamfallDuoE2E", "FoldSmokeTests.swift"):           "// feature:duo-dir-proof",
+		filepath.Join(apple, "Tests", "BeamfallMobileDuoE2E", "UnfoldTests.swift"):        "// feature:mobile-duo-dir-proof",
+		filepath.Join(apple, "Tests", "BeamfallMobileE2E", "DuoSimDeviceTypeTests.swift"): "// " + duoSimulatorDeviceType + "\n// feature:duo-sim-device-proof",
+		filepath.Join(kit, "Tests", "BeamfallKitTests", "KitDuoTests.swift"):              "// feature:kit-duo@iphoneduo\n// feature:kit-plain",
+	}
+	for path, body := range files {
+		writeSwift(t, path, body)
+	}
+	jobs := []scanJob{
+		{dir: apple, ext: ".swift", targets: []string{"tvos", "iphone", duoSurface, "ipad", "macos"}, surfaces: appleSurfaceDirs},
+		{dir: kit, ext: ".swift", targets: []string{"tvos", "iphone", duoSurface, "ipad", "macos"}, surfaces: appleSurfaceDirs, creditOnly: true},
+	}
+	var out strings.Builder
+	covered, shared, assessable := scanRoots(jobs, &out)
+	if !assessable[duoSurface] {
+		t.Fatalf("iphoneduo not assessable: %v", assessable)
+	}
+
+	// Plain markers in shared Apple tests, BeamfallMobile, BeamfallTV, and UI kit must NOT prove iphoneduo.
+	for _, id := range []string{"plain-shared", "mobile-only", "tv-only", "kit-plain"} {
+		if covered[duoSurface][id] {
+			t.Errorf("plain marker %q wrongly proved iphoneduo", id)
+		}
+	}
+	// BeamfallMobile still proves iphone and ipad, not iphoneduo.
+	if !covered["iphone"]["mobile-only"] || !covered["ipad"]["mobile-only"] {
+		t.Errorf("mobile-only should prove iphone and ipad: covered=%v", covered)
+	}
+	// Shared Apple tests still record iphoneduo as shared-only (not proven).
+	if !shared[duoSurface]["plain-shared"] || !shared[duoSurface]["kit-plain"] {
+		t.Errorf("shared Apple tests should record iphoneduo in shared: %v", shared[duoSurface])
+	}
+
+	// Scoped @iphoneduo markers, Duo test directories, and Duo simulator device-type tests MUST prove iphoneduo only.
+	for _, id := range []string{"scoped-duo", "duo-dir-proof", "mobile-duo-dir-proof", "duo-sim-device-proof", "kit-duo"} {
+		if !covered[duoSurface][id] {
+			t.Errorf("%q did not prove iphoneduo: covered[iphoneduo]=%v", id, covered[duoSurface])
+		}
+		for _, other := range []string{"iphone", "ipad", "tvos", "macos"} {
+			if covered[other][id] {
+				t.Errorf("Duo proof %q wrongly credited %s", id, other)
+			}
+		}
+	}
+}
+
+// TestRunReportsIPhoneDuoSurface verifies that featurecheck prints iphoneduo
+// in both PER-TARGET and PER-SURFACE DECISIONS when listed in testing/features.yaml.
+func TestRunReportsIPhoneDuoSurface(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeSwift(t, registryPath, strings.TrimSpace(`
+schemaVersion: 1
+targets: [server, iphone, iphoneduo]
+features:
+  - id: fold-shell
+    area: client
+    summary: Adaptive shell
+    adr: ["0092"]
+    applies: [iphone, iphoneduo]
+    status: partial
+    tickets:
+      iphoneduo: CORE-1032
+  - id: desktop-only
+    area: client
+    summary: Server only
+    adr: ["0092"]
+    applies: [server]
+    status: shipped
+    unsupported:
+      iphone: Server only.
+      iphoneduo: Server only.
+`))
+	writeSwift(t, filepath.Join("apple", "Tests", "BeamfallMobileE2E", "ShellTests.swift"), "// feature:fold-shell")
+	withScanJobs(t, []scanJob{
+		{dir: "internal", ext: "_test.go", targets: []string{"server"}},
+		{dir: "apple", ext: ".swift", targets: []string{"iphone", duoSurface}, surfaces: appleSurfaceDirs},
+	})
+	var stdout, stderr strings.Builder
+	if code := run(runOptions{}, &stdout, &stderr); code != 0 {
+		t.Fatalf("run = %d, stderr %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"  iphone: applicable=1 proven=1 missing=0 unassessable=0",
+		"  iphoneduo: applicable=1 proven=0 missing=1 unassessable=0",
+		"  iphone: supported=1 planned=0 unsupported=1 undecided=0 unticketed=0",
+		"  iphoneduo: supported=0 planned=1 unsupported=1 undecided=0 unticketed=0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, out)
+		}
+	}
+}

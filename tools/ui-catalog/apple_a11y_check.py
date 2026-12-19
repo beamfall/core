@@ -38,6 +38,8 @@ def visual(surface: str, screen: str, state: str) -> tuple[Requirement, ...]:
     return tuple(Requirement(surface, screen, state, a11y) for a11y in ("large-text", "reduce-motion", "high-contrast"))
 
 
+# iphoneduo (CORE-2615) is intentionally not yet in APPLE7_REQUIREMENTS until
+# Duo UI-catalog captures land under CORE-1037 / CORE-1038.
 APPLE7_REQUIREMENTS: tuple[Requirement, ...] = (
     *visual("iphone", "browse", "populated"),
     *visual("iphone", "player", "transport-overlay"),

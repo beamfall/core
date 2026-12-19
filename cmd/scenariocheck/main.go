@@ -59,6 +59,11 @@ var scanJobs = []scanJob{
 	{dir: "internal", suffixes: []string{"_test.go"}, targets: []string{"server"}},
 	{dir: "script", suffixes: []string{".sh", ".py"}, targets: []string{"server"}},
 	{dir: "internal/web/app", suffixes: []string{".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"}, targets: []string{"web"}},
+	// iphoneduo (CORE-2615) is intentionally excluded from scenariocheck's
+	// Apple scanJobs: scenariocheck credits markers repo-wide without surface
+	// scoping, which would falsely credit iphoneduo from slab-iPhone or shared
+	// Apple tests. Add iphoneduo here once scenariocheck supports surface-scoped
+	// markers or Duo-simulator attribution (CORE-1038).
 	{dir: "../beamfall-apple", suffixes: []string{".swift"}, targets: []string{"tvos", "iphone", "ipad", "macos"}},
 	{dir: "../beamfall-apple-mobile-tv", suffixes: []string{".swift"}, targets: []string{"tvos", "iphone", "ipad"}, requiredUnless: "../beamfall-apple/Apps/BeamfallMobile"},
 	{dir: "../beamfall-android", suffixes: []string{".kt"}, targets: []string{"androidtv", "androidmobile"}},

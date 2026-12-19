@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any
 
 
+# iphoneduo (CORE-2615) is intentionally not yet required here: no iPhone Duo
+# UI-catalog screenshots or hierarchies are captured yet. Add "iphoneduo" once
+# Duo simulator capture lands under CORE-1037 / CORE-1038.
 REQUIRED_SURFACES = {
     "apple": ("iphone", "ipad", "tvos", "macos"),
     "android": ("androidtv", "androidmobile"),

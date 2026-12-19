@@ -46,6 +46,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -177,12 +178,25 @@ type surfaceDir struct {
 	targets []string
 }
 
+// duoSurface is the iPhone Duo surface target (CORE-2615). It does not
+// inherit repo-level or BeamfallMobile credit; proofs require an explicit
+// @iphoneduo scope, a Duo-specific test directory, or the Duo simulator device
+// type below.
+const (
+	duoSurface             = "iphoneduo"
+	duoSimulatorDeviceType = "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
+)
+
 // appleSurfaceDirs are the Apple app, extension and test targets that build
 // for one platform family. Everything else (BeamfallKitTests, the UI kits) is
-// shared across tvOS, iPhone, iPad and macOS.
+// shared across tvOS, iPhone, iPhone Duo, iPad and macOS. BeamfallDuo and
+// BeamfallMobileDuo precede BeamfallMobile so Duo test targets credit only
+// iphoneduo, while plain BeamfallMobile tests credit only iphone and ipad.
 var appleSurfaceDirs = []surfaceDir{
 	{prefix: "BeamfallTV", targets: []string{"tvos"}},
 	{prefix: "BeamfallTopShelf", targets: []string{"tvos"}},
+	{prefix: "BeamfallDuo", targets: []string{duoSurface}},
+	{prefix: "BeamfallMobileDuo", targets: []string{duoSurface}},
 	{prefix: "BeamfallMobile", targets: []string{"iphone", "ipad"}},
 	{prefix: "BeamfallManager", targets: []string{"macos"}},
 	{prefix: "BeamfallViewer", targets: []string{"macos"}},
@@ -210,9 +224,9 @@ var scanJobs = []scanJob{
 	// web cell with no ticket stays an open gap instead of passing (CORE-4316).
 	{dir: "../beamfall-web", ext: ".test.ts", targets: []string{"web"}},
 	{dir: "../beamfall-web", ext: ".test.tsx", targets: []string{"web"}},
-	{dir: "../beamfall-apple", ext: ".swift", targets: []string{"tvos", "iphone", "ipad", "macos"}, surfaces: appleSurfaceDirs},
-	{dir: "../beamfall-apple-mobile-tv", ext: ".swift", targets: []string{"tvos", "iphone", "ipad"}, requiredUnless: "../beamfall-apple/Apps/BeamfallMobile", surfaces: appleSurfaceDirs},
-	{dir: "../beamfall-apple-ui", ext: ".swift", targets: []string{"tvos", "iphone", "ipad", "macos"}, surfaces: appleSurfaceDirs, creditOnly: true},
+	{dir: "../beamfall-apple", ext: ".swift", targets: []string{"tvos", "iphone", duoSurface, "ipad", "macos"}, surfaces: appleSurfaceDirs},
+	{dir: "../beamfall-apple-mobile-tv", ext: ".swift", targets: []string{"tvos", "iphone", duoSurface, "ipad"}, requiredUnless: "../beamfall-apple/Apps/BeamfallMobile", surfaces: appleSurfaceDirs},
+	{dir: "../beamfall-apple-ui", ext: ".swift", targets: []string{"tvos", "iphone", duoSurface, "ipad", "macos"}, surfaces: appleSurfaceDirs, creditOnly: true},
 	{dir: "../beamfall-android", ext: ".kt", targets: []string{"androidtv", "androidmobile"}, surfaces: androidSurfaceDirs},
 	{dir: "../beamfall-android-ui", ext: ".kt", targets: []string{"androidtv", "androidmobile"}, surfaces: androidSurfaceDirs, creditOnly: true},
 	{dir: "../beamfall-windows", ext: ".cs", targets: []string{"windows"}},
@@ -784,8 +798,9 @@ func scanMarkers(job scanJob) (proven, shared map[string]map[string]bool) {
 		if readErr != nil {
 			return nil
 		}
+		hasDuoSim := bytes.Contains(data, []byte(duoSimulatorDeviceType))
 		for _, m := range markerRE.FindAllSubmatch(data, -1) {
-			targets, attributable := job.creditTargets(rel, string(m[2]))
+			targets, attributable := job.creditTargetsForSource(rel, string(m[2]), hasDuoSim)
 			cells := shared
 			if attributable {
 				cells = proven
@@ -809,11 +824,20 @@ func scanMarkers(job scanJob) (proven, shared map[string]map[string]bool) {
 // single-target root does. A marker in a test shared by a multi-surface root
 // proves no surface on its own: it returns every root target, unattributed.
 func (job scanJob) creditTargets(rel, scope string) (targets []string, attributable bool) {
+	return job.creditTargetsForSource(rel, scope, false)
+}
+
+func (job scanJob) creditTargetsForSource(rel, scope string, hasDuoSim bool) (targets []string, attributable bool) {
 	if scope != "" {
 		return intersect(job.targets, strings.Split(scope, ",")), true
 	}
 	if len(job.targets) == 1 {
 		return job.targets, true
+	}
+	if hasDuoSim {
+		if duo := intersect(job.targets, []string{duoSurface}); len(duo) > 0 {
+			return duo, true
+		}
 	}
 	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
 		for _, sd := range job.surfaces {

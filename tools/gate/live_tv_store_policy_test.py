@@ -51,6 +51,7 @@ class LiveTVStorePolicyTest(unittest.TestCase):
       tvos: [app-store]
       androidtv: [google-play, direct]
       iphone: [app-store]
+      iphoneduo: [app-store]
       ipad: [app-store]
       androidmobile: [google-play, direct]
       macos: [app-store, direct]

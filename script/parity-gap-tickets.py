@@ -46,6 +46,7 @@ SURFACE_NAMES = {
     "tvos": "Apple TV",
     "androidtv": "Android TV",
     "iphone": "iPhone",
+    "iphoneduo": "iPhone Duo",
     "ipad": "iPad",
     "androidmobile": "Android phone",
     "macos": "macOS",

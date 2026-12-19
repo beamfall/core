@@ -154,6 +154,7 @@ def check_core(core: Path) -> None:
         "tvos": "[app-store]",
         "androidtv": "[google-play, direct]",
         "iphone": "[app-store]",
+        "iphoneduo": "[app-store]",
         "ipad": "[app-store]",
         "androidmobile": "[google-play, direct]",
         "macos": "[app-store, direct]",
