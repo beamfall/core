@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { type ReactNode, StrictMode, useEffect, useRef, useState } from "react";
+import { Profiler, type ReactNode, StrictMode, useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DECLARED_LOCALE_TAGS } from "@/l10n/locales";
 import { fetchItemState, setRating } from "@/lib/graphql";
@@ -483,6 +483,40 @@ describe("instant-filter", () => {
     await waitFor(() => expect(shownCards(container)).toEqual(["b"]));
     fireEvent.click(within(filters).getByRole("button", { name: "Unrated" }));
     expect(shownCards(container)).toEqual(["a", "c", "d", "e", "f"]);
+  });
+
+  it("answers the filter control first and renders the grid after it", () => {
+    // Each commit's filter button state and card count: a deferred grid commits the pressed
+    // Picks button while the previous cards still show, then the filtered grid.
+    const commits: [boolean, number][] = [];
+    const { container } = render(
+      <Profiler
+        id="cull"
+        onRender={() => {
+          const picks = document.querySelector('[role="group"] button[aria-pressed="true"]');
+          commits.push([picks?.textContent === "Picks", shownCards(document.body).length]);
+        }}
+      >
+        {wrap(
+          <PhotoCullView
+            items={ITEMS}
+            scope={SCOPE}
+            ratingApi={api}
+            engagementEpoch={0}
+            onExit={() => {}}
+            storage={storage}
+            platform="MacIntel"
+          />,
+        )}
+      </Profiler>,
+    );
+    press("p");
+    commits.length = 0;
+    const filters = screen.getByRole("group", { name: "Show" });
+    fireEvent.click(within(filters).getByRole("button", { name: "Picks" }));
+    expect(commits).toContainEqual([true, ITEMS.length]);
+    expect(commits.at(-1)).toEqual([true, 1]);
+    expect(container.querySelector("ul")?.getAttribute("aria-busy")).toBeNull();
   });
 
   it("moves focus to the first shown card when the filter hides the focused one", () => {

@@ -2,6 +2,7 @@ import { Lock, LockOpen, ZoomIn, ZoomOut } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -231,7 +232,11 @@ export function PhotoCullView({
   const itemByID = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const flagOf = useCallback((id: string) => store.get(id), [store]);
   const ratingOf = useCallback((id: string) => ratings.rating(id), [ratings]);
-  const result = filterCullSet(items, filter, flagOf, ratingOf);
+  // The control answers at once; the grid of up to a thousand cards follows as a non-urgent
+  // render, keeping the previous cards until the new set is ready.
+  const shownFilter = useDeferredValue(filter);
+  const filterPending = shownFilter !== filter;
+  const result = filterCullSet(items, shownFilter, flagOf, ratingOf);
   const visible = result.items;
 
   // Declared before the reads below so a changed epoch drops the cache before they re-ask.
@@ -243,7 +248,7 @@ export function PhotoCullView({
   }, [engagementEpoch, ratings]);
 
   // Rated and Unrated need every rating; the other filters read the cards in or near view.
-  const needsAll = filter === "rated" || filter === "unrated";
+  const needsAll = shownFilter === "rated" || shownFilter === "unrated";
   // Compare replaces the grid, so closing it mounts new cards to observe; so does a filter that
   // shows other photos, even as many. The joined IDs change only when the cards do.
   const comparing = compare !== null;
@@ -668,6 +673,7 @@ export function PhotoCullView({
         <ul
           ref={gridRef}
           aria-label={t("photoCullGridLabel")}
+          aria-busy={filterPending || undefined}
           onFocus={() => {
             gridFocused.current = true;
           }}

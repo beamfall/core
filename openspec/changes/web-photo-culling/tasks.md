@@ -59,6 +59,8 @@
       - Review (2026-12-18): the session's loading line waits 120 ms (`useDelayedLoading`), a
         failed first load uses `StateView`, and a failed membership reload keeps the photos with
         an inline error and Retry.
+      - Review (2026-12-18): the grid follows the filter through `useDeferredValue`, so the
+        control answers first and the previous cards stay (`aria-busy`) until the new set renders.
 - [x] 3.3 Tests: every key in each context; the editable-target, IME, Ctrl/Meta and auto-repeat
       guards; digit `code` matching; the partial filter neither shows nor counts unknown items;
       `?` lists only the context's keys; Escape returns focus
