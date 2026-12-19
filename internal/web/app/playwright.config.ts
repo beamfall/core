@@ -31,7 +31,12 @@ const visualBaselineDir = join(import.meta.dirname, "e2e", "goldens");
 // Playwright 1.66 gave the Desktop Chrome descriptor a fixed 1920x1080 screen. Without one, the
 // screen follows each project's viewport, as under 1.49, which the finish-parity rendering
 // contract (e2e/smoke.spec.ts) pins; so every desktop Chromium project drops it.
-const { screen: _fixedScreen, ...desktopChrome } = devices["Desktop Chrome"];
+// DeviceDescriptor's type omits `screen`, though the 1.66 runtime value carries it.
+const { screen: _fixedScreen, ...desktopChrome } = devices[
+  "Desktop Chrome"
+] as (typeof devices)[string] & {
+  screen?: { width: number; height: number };
+};
 const archivedVisualBaselineDir = join(
   import.meta.dirname,
   "..",
