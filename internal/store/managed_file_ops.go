@@ -1111,11 +1111,11 @@ func purgeExpiredManagedTrash(trashRoot string, now time.Time) (int, error) {
 		if !entry.IsDir() {
 			continue
 		}
-		manifest, err := readManagedTrashManifest(filepath.Join(trashRoot, entry.Name()))
+		deletedAt, err := readManagedTrashExpiry(root, entry.Name())
 		if err != nil {
 			continue
 		}
-		if manifest.DeletedAt.Add(TrashRetention).After(now) {
+		if deletedAt.Add(TrashRetention).After(now) {
 			continue
 		}
 		current, err := root.Lstat(entry.Name())
@@ -1165,9 +1165,7 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 		if libraryRoot != nil {
 			_ = libraryRoot.Close()
 		}
-		if pinned.dir != nil {
-			_ = pinned.dir.Close()
-		}
+		pinned.close()
 	}()
 	for _, candidateRoot := range roots {
 		candidateDir := filepath.Join(managedTrashRoot(candidateRoot), trashID)
@@ -1181,7 +1179,7 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 		candidate, err := openManagedTrashEntry(candidateDir)
 		if err == nil {
 			if err = sameManagedRoot(candidateHandle, candidateRoot); err != nil {
-				_ = candidate.dir.Close()
+				candidate.close()
 			}
 		}
 		if err == nil {
@@ -1229,12 +1227,19 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err != nil {
 		return ManagedPath{}, err
 	}
-	// A rollback moves the restored copy back, so only the forward move is
-	// bound to the validated entry.
+	// A rollback moves the restored file back, so the forward move is bound to
+	// the validated entry and the rollback, below, to what the move published.
 	rollbackMove := move
+	var copied managedPublished
+	defer func() {
+		if copied.file != nil {
+			_ = copied.file.Close()
+		}
+	}()
 	move.source = pinned.entry
 	move.sourceDir = pinned.dir
 	move.sourceName = managedTrashEntryName
+	move.published = &copied
 	// The move, its rollback and the trash cleanup act through the pinned
 	// handle on the Library root with root-relative names, not on the absolute
 	// paths checked above. A trash entry, trash directory or target parent
@@ -1272,6 +1277,18 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err := executeManagedMoveInRoot(move, libraryRoot, trashRel, originalRel); err != nil {
 		return ManagedPath{}, err
 	}
+	// A rename or hard link keeps the validated entry's inode; a verified copy
+	// published a new file whose open handle it handed back. Either way that
+	// identity, not the path, is what was restored and what a rollback may
+	// move back.
+	restored := pinned.entry
+	if move.strategy == managedMoveVerifiedCopy {
+		restored = copied.info
+	}
+	if managedRestoreAfterMove != nil {
+		managedRestoreAfterMove()
+	}
+	rollbackMove.source = restored
 	rollback := func(cause error) error {
 		return rollbackManagedRestore(rollbackMove, libraryRoot, originalRel, trashRel, cause)
 	}
@@ -1283,11 +1300,9 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 		return ManagedPath{}, rollback(err)
 	} else if !info.Mode().IsRegular() && !info.IsDir() {
 		return ManagedPath{}, rollback(errManagedPathIdentity)
-	} else if move.strategy != managedMoveVerifiedCopy && !os.SameFile(info, pinned.entry) {
-		// A rename or hard link keeps the inode, so anything else at the
-		// target was not the validated entry, whatever path the move took.
-		// A verified copy checked the source it opened against it, and the
-		// published target against the copy it wrote, instead.
+	} else if restored == nil || !os.SameFile(info, restored) {
+		// Anything else at the target was not what the move published,
+		// whatever path the move took; the rollback refuses to move it.
 		return ManagedPath{}, rollback(errManagedPathIdentity)
 	}
 	// The handle keeps the move inside the Library root but still follows a
@@ -1395,6 +1410,14 @@ var managedRestoreRollbackMove = executeManagedMoveInRoot
 // restore is refused. A failed rollback is reported with the refusal, naming
 // where the media now is, so the inconsistency is not silently lost.
 func rollbackManagedRestore(move managedMove, root *os.Root, originalRel, trashRel string, cause error) error {
+	// Only the file the restore published goes back to the trash: one swapped
+	// in at its name since is not the restore's to move, and would otherwise be
+	// left for the retention sweep to delete (CORE-4770).
+	if current, err := root.Lstat(originalRel); err != nil {
+		return errors.Join(cause, fmt.Errorf("restore rollback refused, %q is unreadable: %w", originalRel, err))
+	} else if move.source == nil || !os.SameFile(current, move.source) {
+		return errors.Join(cause, fmt.Errorf("restore rollback refused, %q no longer holds the restored entry: %w", originalRel, errManagedPathIdentity))
+	}
 	if err := managedRestoreRollbackMove(move, root, originalRel, trashRel); err != nil {
 		return errors.Join(cause, fmt.Errorf("restore rollback failed, the entry remains at %q in the Library root instead of the trash: %w", originalRel, err))
 	}
@@ -1405,6 +1428,11 @@ func rollbackManagedRestore(move managedMove, root *os.Root, originalRel, trashR
 // has validated its trash entry and before it moves anything, so a test can
 // swap the filesystem in that window.
 var managedRestoreBeforeMove func()
+
+// managedRestoreAfterMove, when set by a test, runs right after
+// RestoreManagedPath has moved the entry and before it checks what it
+// published.
+var managedRestoreAfterMove func()
 
 // managedRootRelative names path relative to root for an os.Root handle on
 // root, refusing a path that is root itself or lies outside it.
@@ -1739,7 +1767,7 @@ func readManagedTrashManifest(dir string) (managedTrashManifest, error) {
 	if err != nil {
 		return managedTrashManifest{}, err
 	}
-	_ = pinned.dir.Close()
+	pinned.close()
 	return pinned.manifest, nil
 }
 
@@ -1754,17 +1782,30 @@ type pinnedManagedTrashEntry struct {
 	dirInfo  fs.FileInfo
 	entry    fs.FileInfo
 	// manifestInfo is the identity of the manifest file that was read, so
-	// cleanup removes that file and not one renamed over it since.
+	// cleanup removes that file and not one renamed over it since;
+	// manifestFile keeps it open so that identity cannot be reused meanwhile.
 	manifestInfo fs.FileInfo
+	manifestFile *os.File
+}
+
+// close releases the handles a pinned entry holds.
+func (pinned *pinnedManagedTrashEntry) close() {
+	if pinned.manifestFile != nil {
+		_ = pinned.manifestFile.Close()
+		pinned.manifestFile = nil
+	}
+	if pinned.dir != nil {
+		_ = pinned.dir.Close()
+		pinned.dir = nil
+	}
 }
 
 // openManagedTrashEntry validates one trash entry as readManagedTrashManifest
 // describes and returns it pinned. The caller closes the returned dir handle.
 func openManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 	pinned, err := readPinnedManagedTrashEntry(dir)
-	if err != nil && pinned.dir != nil {
-		_ = pinned.dir.Close()
-		pinned.dir = nil
+	if err != nil {
+		pinned.close()
 	}
 	return pinned, err
 }
@@ -1795,11 +1836,11 @@ func readPinnedManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 	}
 	// The manifest is read through the file the check above identified, so
 	// its contents and the identity cleanup relies on are one file.
-	data, err := readManagedManifestFile(root, entry)
+	file, data, err := openManagedManifestFile(root, entry)
 	if err != nil {
 		return pinned, err
 	}
-	pinned.manifestInfo = entry
+	pinned.manifestInfo, pinned.manifestFile = entry, file
 	var manifest managedTrashManifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return pinned, err
@@ -1836,22 +1877,59 @@ func readPinnedManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 	return pinned, nil
 }
 
-// readManagedManifestFile reads manifest.json from root only while it is still
-// the regular file want identifies.
-func readManagedManifestFile(root *os.Root, want fs.FileInfo) ([]byte, error) {
+// openManagedManifestFile reads manifest.json from root only while it is still
+// the regular file want identifies, and returns it still open; the caller
+// closes it.
+func openManagedManifestFile(root *os.Root, want fs.FileInfo) (*os.File, []byte, error) {
 	file, err := root.Open("manifest.json")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return nil, nil, errors.Join(err, file.Close())
 	}
 	if !info.Mode().IsRegular() || !os.SameFile(info, want) {
-		return nil, errManagedPathIdentity
+		return nil, nil, errors.Join(errManagedPathIdentity, file.Close())
 	}
-	return io.ReadAll(file)
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil, nil, errors.Join(err, file.Close())
+	}
+	return file, data, nil
+}
+
+// readManagedTrashExpiry reads when the trash entry name under trashRoot was
+// deleted. The sweep needs only that, not a restorable entry: a manifest
+// written before its Library folder moved, or beside an entry restore would
+// refuse, must still expire. The manifest is read through the trash root
+// handle and its name is not followed if it is a symlink.
+func readManagedTrashExpiry(trashRoot *os.Root, name string) (time.Time, error) {
+	dir, err := trashRoot.OpenRoot(name)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer dir.Close()
+	entry, err := dir.Lstat("manifest.json")
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !entry.Mode().IsRegular() {
+		return time.Time{}, errManagedPathIdentity
+	}
+	file, data, err := openManagedManifestFile(dir, entry)
+	if err != nil {
+		return time.Time{}, err
+	}
+	_ = file.Close()
+	var manifest managedTrashManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return time.Time{}, err
+	}
+	if manifest.ID == "" || manifest.OriginalPath == "" || manifest.TrashPath == "" || manifest.Kind == "" {
+		return time.Time{}, ValidationError("managed trash manifest is invalid")
+	}
+	return manifest.DeletedAt, nil
 }
 
 // refuseManagedTrashSymlinks refuses an entry directory, or either trash

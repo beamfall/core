@@ -1227,3 +1227,60 @@ func TestRestoreManagedPathSkipsUnsafeTrashInOtherRoot(t *testing.T) {
 		t.Fatalf("restored file: %q, %v", data, err)
 	}
 }
+
+// CORE-4770: the sweep needs only when an entry was deleted, not a restorable
+// entry, so expired trash still goes after its Library folder moves (its
+// manifest names the old path) or when its entry is one restore would refuse.
+func TestSweepManagedFileTrashPurgesUnrestorableExpiredEntries(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	oldRoot, newRoot := filepath.Join(base, "old"), filepath.Join(base, "new")
+	if err := os.MkdirAll(oldRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{oldRoot}); err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllLibraries: true}
+	now := time.Unix(1700000000, 0).UTC()
+	deletedAt := now.Add(-store.TrashRetention).Add(-time.Hour)
+	var trashDirs []string
+	for _, name := range []string{"moved.txt", "irregular.txt"} {
+		if err := os.WriteFile(filepath.Join(oldRoot, name), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		trash, err := st.DeleteManagedPath(ctx, "library-local", filepath.Join(oldRoot, name), filter, deletedAt)
+		if err != nil {
+			t.Fatalf("DeleteManagedPath(%s): %v", name, err)
+		}
+		trashDirs = append(trashDirs, filepath.Dir(trash.TrashPath))
+	}
+	// One entry becomes a symlink, which restore refuses.
+	entry := filepath.Join(trashDirs[1], "entry")
+	if err := os.Remove(entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("nowhere", entry); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Rename(oldRoot, newRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{newRoot}); err != nil {
+		t.Fatal(err)
+	}
+	purged, _, err := st.SweepManagedFileTrash(ctx, now)
+	if err != nil {
+		t.Fatalf("SweepManagedFileTrash: %v", err)
+	}
+	if purged != 2 {
+		t.Fatalf("purged = %d, want 2", purged)
+	}
+	for _, dir := range trashDirs {
+		moved := filepath.Join(newRoot, strings.TrimPrefix(dir, oldRoot))
+		if _, err := os.Lstat(moved); !os.IsNotExist(err) {
+			t.Fatalf("expired trash dir %s still present: %v", moved, err)
+		}
+	}
+}

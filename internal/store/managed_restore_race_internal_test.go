@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -702,5 +703,81 @@ func TestRestoreManagedPathCleanupKeepsReplacedManifest(t *testing.T) {
 	}
 	if data, err := os.ReadFile(manifest); err != nil || string(data) != "unrelated" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("restore cleanup removed a replaced manifest: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: a file swapped in at the restored name after the move is not what
+// the restore published, so the rollback refuses to move it into the trash,
+// where the sweep would eventually delete it.
+func TestRestoreManagedPathRollbackRefusesReplacement(t *testing.T) {
+	st, trash, original, _ := restoreRaceFixture(t)
+	setRestoreBeforeMove(t, func() {})
+	managedRestoreAfterMove = func() {
+		if err := os.Rename(original, original+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(original, []byte("unrelated"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { managedRestoreAfterMove = nil })
+	if err := restoreForRace(st, trash); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("restore over a replaced target = %v, want errManagedPathIdentity", err)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "unrelated" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("rollback moved the replacement: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(original + ".moved"); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("restored media lost: %q, %v", data, err)
+	}
+	if _, err := os.Lstat(trash.TrashPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rollback put something in the trash: %v", err)
+	}
+}
+
+// targetLstatHookFS runs afterCheck once, right after the nth Lstat of target
+// returns, so a test can replace target just after a move checks it.
+type targetLstatHookFS struct {
+	rootManagedMoveFS
+	target     string
+	n          int
+	calls      *int
+	afterCheck func()
+}
+
+func (fsys targetLstatHookFS) Lstat(name string) (fs.FileInfo, error) {
+	info, err := fsys.rootManagedMoveFS.Lstat(name)
+	if name == fsys.target {
+		*fsys.calls++
+		if *fsys.calls == fsys.n {
+			fsys.afterCheck()
+		}
+	}
+	return info, err
+}
+
+// CORE-4770: when a verified copy's target is replaced right after its final
+// check, the source removed through the pinned directory is written back
+// there from the open copy, and the replacement is kept.
+func TestVerifiedCopyRecoversPinnedSourceWhenTargetLost(t *testing.T) {
+	root, dir, move := pinnedMoveFixture(t, managedMoveVerifiedCopy)
+	calls := 0
+	// Lstat(target): before the move, before publishing, then the final check.
+	fsys := targetLstatHookFS{rootManagedMoveFS: rootManagedMoveFS{root: root}, target: "clip", n: 3, calls: &calls, afterCheck: func() {
+		if err := os.Remove(filepath.Join(dir, "clip")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "clip"), []byte("decoy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if err := executeManagedMoveOn(fsys, move, "trash/id/entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("verified copy with a lost target = %v, want errManagedPathIdentity", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "trash/id/entry")); err != nil || string(data) != "real" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("verified copy lost the media: source %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "clip")); err != nil || string(data) != "decoy" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("verified copy disturbed the replacement: %q, %v", data, err)
 	}
 }

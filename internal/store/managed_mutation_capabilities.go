@@ -36,6 +36,11 @@ type managedMove struct {
 	// after validation cannot cost another file its contents (CORE-4770).
 	sourceDir  *os.Root
 	sourceName string
+	// published, when set, receives the identity of the file a verified copy
+	// published and its still-open handle, which the caller then owns and
+	// closes. Keeping it open keeps that identity from being reused, so the
+	// caller can tell its own copy from a later replacement (CORE-4770).
+	published *managedPublished
 }
 
 func (s *Store) prepareManagedMove(source, target string) (managedMove, error) {
@@ -287,6 +292,13 @@ func executeManagedMoveOn(fsys managedMoveFS, move managedMove, source, target s
 	return nil
 }
 
+// managedPublished is the file a verified copy published: its identity and an
+// open handle that pins it.
+type managedPublished struct {
+	info fs.FileInfo
+	file *os.File
+}
+
 // recoverManagedMoveSource recreates a removed source from the open copy, at
 // its name in the pinned source directory when there is one, and never over a
 // file that has appeared there since.
@@ -401,9 +413,11 @@ func executeVerifiedCopyMove(fsys managedMoveFS, move managedMove, source, targe
 		_ = fsys.Remove(temporaryPath)
 		return err
 	}
-	published := false
+	published, handedOff := false, false
 	defer func() {
-		_ = temporary.Close()
+		if !handedOff {
+			_ = temporary.Close()
+		}
 		if !published {
 			_ = withdrawManagedTarget(fsys, temporaryPath, copied)
 		}
@@ -421,11 +435,10 @@ func executeVerifiedCopyMove(fsys managedMoveFS, move managedMove, source, targe
 	if err != nil {
 		return err
 	}
+	// The source stays open until it is removed, so the identity its removal
+	// is checked against cannot be reused by a replacement meanwhile.
 	sourceSize, sourceDigest, err := managedMoveDigest(sourceFile)
 	if err != nil {
-		return err
-	}
-	if err := sourceFile.Close(); err != nil {
 		return err
 	}
 	if sourceSize != targetSize || sourceDigest != targetDigest {
@@ -469,6 +482,10 @@ func executeVerifiedCopyMove(fsys managedMoveFS, move managedMove, source, targe
 	// rather than reported as moved.
 	if current, err := fsys.Lstat(target); err != nil || !os.SameFile(current, copied) {
 		return errors.Join(errManagedPathIdentity, err, recoverManagedMoveSource(fsys, move, source, temporary, sourceInfo.Mode().Perm()))
+	}
+	if move.published != nil {
+		move.published.info, move.published.file = copied, temporary
+		handedOff = true
 	}
 	return nil
 }
