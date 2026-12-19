@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# CORE-4736: script/web-deps.sh installs locked web packages when the install is
+# missing or stale, reuses a matching one, and never rewrites a shared symlink.
+# A stand-in npm records each call and writes the install a real `npm ci` would.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/web-deps-test.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+fail() { echo "web-deps_test: $*" >&2; exit 1; }
+
+NPM_LOG="$TMP/npm.log"
+FAKE_NPM="$TMP/npm"
+cat >"$FAKE_NPM" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$NPM_LOG"
+[[ "$1" == --prefix && "$3" == ci ]] || { echo "unexpected npm call: $*" >&2; exit 2; }
+[[ "${FAKE_NPM_FAIL:-}" == 1 ]] && { echo "npm ci: lockfile out of sync" >&2; exit 1; }
+app="$2"
+rm -rf "$app/node_modules"
+mkdir -p "$app/node_modules"
+# npm's hidden lockfile lists what is installed: everything locked for this platform.
+node -e '
+const fs = require("node:fs");
+const lock = JSON.parse(fs.readFileSync(process.argv[1] + "/package-lock.json", "utf8"));
+const packages = {};
+for (const [k, v] of Object.entries(lock.packages)) {
+  if (k.startsWith("node_modules/") && !v.optional) packages[k] = { version: v.version };
+}
+fs.writeFileSync(process.argv[1] + "/node_modules/.package-lock.json", JSON.stringify({ packages }));
+' "$app"
+SH
+chmod +x "$FAKE_NPM"
+export NPM_LOG
+
+new_app() {  # new_app <dir>: a lockfile with one required and one optional package
+  mkdir -p "$1"
+  cat >"$1/package-lock.json" <<'JSON'
+{"lockfileVersion":3,"packages":{"":{"name":"app"},
+ "node_modules/playwright-core":{"version":"1.50.0"},
+ "node_modules/fsevents":{"version":"2.3.3","optional":true}}}
+JSON
+}
+
+run() {  # run <app> -> sets RC, output in $TMP/out
+  : >"$NPM_LOG"
+  set +e
+  BEAMFALL_WEB_DEPS_APP="$1" BEAMFALL_WEB_DEPS_NPM="$FAKE_NPM" \
+    "$ROOT/script/web-deps.sh" >"$TMP/out" 2>&1
+  RC=$?
+  set -e
+}
+
+npm_calls() { wc -l <"$NPM_LOG" | tr -d ' '; }
+
+# Clean checkout: no node_modules, so npm ci runs once.
+APP="$TMP/clean"
+new_app "$APP"
+run "$APP"
+[[ "$RC" -eq 0 ]] || { cat "$TMP/out" >&2; fail "clean install failed"; }
+[[ "$(npm_calls)" -eq 1 ]] || fail "clean checkout must run npm ci once"
+grep -q -- '--prefix .* ci --no-audit --no-fund' "$NPM_LOG" || fail "install must be npm ci"
+
+# Warm install: reused, npm never runs. A missing optional package is fine.
+run "$APP"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 0 ]] || fail "matching install must be reused without npm"
+grep -q 'reusing locked install' "$TMP/out" || fail "reuse must be reported"
+
+# Stale version: reinstalled from the lockfile.
+node -e 'const f=process.argv[1];const j=require(f);j.packages["node_modules/playwright-core"].version="1.49.0";require("fs").writeFileSync(f,JSON.stringify(j))' \
+  "$APP/node_modules/.package-lock.json"
+run "$APP"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 1 ]] || fail "stale version must reinstall"
+grep -q 'playwright-core is 1.49.0, lockfile pins 1.50.0' "$TMP/out" || fail "stale version must be named"
+
+# Missing package (a partial install): reinstalled.
+echo '{"packages":{}}' >"$APP/node_modules/.package-lock.json"
+run "$APP"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 1 ]] || fail "missing locked package must reinstall"
+grep -q 'playwright-core is locked but not installed' "$TMP/out" || fail "missing package must be named"
+
+# node_modules without npm's hidden lockfile: not trusted, reinstalled.
+rm "$APP/node_modules/.package-lock.json"
+run "$APP"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 1 ]] || fail "install without hidden lockfile must reinstall"
+
+# Lock verification stays with npm ci: its refusal fails the step.
+rm -rf "$APP/node_modules"
+: >"$NPM_LOG"
+set +e
+FAKE_NPM_FAIL=1 BEAMFALL_WEB_DEPS_APP="$APP" BEAMFALL_WEB_DEPS_NPM="$FAKE_NPM" \
+  "$ROOT/script/web-deps.sh" >"$TMP/out" 2>&1
+RC=$?
+set -e
+[[ "$RC" -ne 0 ]] || fail "an npm ci refusal must fail the step"
+
+# Shared symlinked install: reused when it matches, never rewritten when stale.
+SHARED="$TMP/shared"
+new_app "$SHARED"
+run "$SHARED"
+LINKED="$TMP/linked"
+new_app "$LINKED"
+ln -s "$SHARED/node_modules" "$LINKED/node_modules"
+run "$LINKED"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 0 ]] || fail "matching shared install must be reused"
+node -e 'const f=process.argv[1];const j=require(f);j.packages["node_modules/playwright-core"].version="1.51.0";require("fs").writeFileSync(f,JSON.stringify(j))' \
+  "$LINKED/package-lock.json"
+run "$LINKED"
+[[ "$RC" -ne 0 && "$(npm_calls)" -eq 0 ]] || fail "stale shared install must be refused without npm"
+grep -q 'symlink to a shared install' "$TMP/out" || fail "symlink refusal must say why"
+[[ -f "$SHARED/node_modules/.package-lock.json" ]] || fail "shared install was modified"
+
+# No lockfile: refuse.
+mkdir -p "$TMP/nolock"
+run "$TMP/nolock"
+[[ "$RC" -ne 0 && "$(npm_calls)" -eq 0 ]] || fail "missing package-lock.json must be refused"
+
+echo "web-deps test: passed"

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# CORE-4736: restore the locked web dependencies before their first consumer.
+#
+# `make gate` runs web-ui-e2e-runner-test before gate-entry, and that target
+# imports packages from internal/web/app/node_modules (playwright-core among
+# them). A clean worktree has no install, so the gate died on
+# ERR_MODULE_NOT_FOUND minutes in. This installs from package-lock.json when the
+# tree is missing or stale and reuses a matching install untouched.
+#
+# Stale means a locked, non-optional package is absent or a package's installed
+# version differs from the lockfile, read from npm's own hidden lockfile
+# (node_modules/.package-lock.json). Optional packages for other platforms are
+# legitimately absent. `npm ci` keeps lock verification: it refuses a lockfile
+# that disagrees with package.json.
+#
+# A symlinked node_modules is someone else's install (shared worktree layouts),
+# so a stale one is reported, never rewritten.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP="${BEAMFALL_WEB_DEPS_APP:-$ROOT/internal/web/app}"
+NPM="${BEAMFALL_WEB_DEPS_NPM:-npm}"
+
+# Prints "fresh", or "stale: <reason>" for an install that does not match.
+install_state() {
+  node - "$APP" <<'JS'
+const fs = require("node:fs");
+const path = require("node:path");
+const app = process.argv[2];
+const read = (file) => JSON.parse(fs.readFileSync(path.join(app, file), "utf8"));
+let hidden;
+try {
+  hidden = read("node_modules/.package-lock.json").packages ?? {};
+} catch {
+  console.log("stale: node_modules/.package-lock.json is missing or unreadable");
+  process.exit(0);
+}
+const locked = read("package-lock.json").packages ?? {};
+for (const [key, entry] of Object.entries(locked)) {
+  if (!key.startsWith("node_modules/")) continue;
+  const installed = hidden[key];
+  if (!installed) {
+    if (entry.optional) continue;
+    console.log(`stale: ${key.slice("node_modules/".length)} is locked but not installed`);
+    process.exit(0);
+  }
+  if (installed.version !== entry.version) {
+    console.log(
+      `stale: ${key.slice("node_modules/".length)} is ${installed.version}, lockfile pins ${entry.version}`,
+    );
+    process.exit(0);
+  }
+}
+console.log("fresh");
+JS
+}
+
+if [[ ! -f "$APP/package-lock.json" ]]; then
+  echo "web-deps: $APP/package-lock.json is missing" >&2
+  exit 1
+fi
+
+if [[ -e "$APP/node_modules" ]]; then
+  state="$(install_state)"
+  if [[ "$state" == fresh ]]; then
+    echo "web-deps: reusing locked install"
+    exit 0
+  fi
+  if [[ -L "$APP/node_modules" ]]; then
+    echo "web-deps: $APP/node_modules is a symlink to a shared install that is ${state}" >&2
+    echo "web-deps: refresh that install, or remove the link so this checkout installs its own" >&2
+    exit 1
+  fi
+  echo "web-deps: ${state}; reinstalling from package-lock.json"
+else
+  echo "web-deps: no install; installing from package-lock.json"
+fi
+
+"$NPM" --prefix "$APP" ci --no-audit --no-fund
+
+state="$(install_state)"
+if [[ "$state" != fresh ]]; then
+  echo "web-deps: install still ${state} after npm ci" >&2
+  exit 1
+fi
+echo "web-deps: installed locked dependencies"

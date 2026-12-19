@@ -432,6 +432,13 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	if options.ratchetPath != "" {
 		if err := checkRatchet(options.ratchetPath, features, targets, assessable, byTarget, decisions, progress, info); err != nil {
 			fmt.Fprintln(stderr, "\nfeaturecheck:", err)
+			if absent := absentRoots(scanJobs); len(absent) > 0 {
+				// CORE-4736: an isolated checkout without its siblings fails here
+				// with counts alone; name the roots that credited nothing.
+				fmt.Fprintf(stderr, "featurecheck: these scan roots are absent and credited nothing: %s\n"+
+					"  check them out beside this repository, or run from a workspace that has them\n",
+					strings.Join(absent, ", "))
+			}
 			failed = true
 		}
 	}
@@ -707,6 +714,23 @@ func scanRoots(jobs []scanJob, stdout io.Writer) (covered, shared map[string]map
 		delete(assessable, tgt)
 	}
 	return covered, shared, assessable
+}
+
+// absentRoots lists, sorted and once each, the scan roots that do not exist.
+func absentRoots(jobs []scanJob) []string {
+	seen := map[string]bool{}
+	var absent []string
+	for _, job := range jobs {
+		if seen[job.dir] {
+			continue
+		}
+		seen[job.dir] = true
+		if _, err := os.Stat(job.dir); err != nil {
+			absent = append(absent, job.dir)
+		}
+	}
+	sort.Strings(absent)
+	return absent
 }
 
 func mergeCells(into, from map[string]map[string]bool) {
