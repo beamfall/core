@@ -1100,6 +1100,9 @@ func purgeExpiredManagedTrash(trashRoot string, now time.Time) (int, error) {
 	} else if err != nil {
 		return 0, err
 	}
+	if managedTrashSweepBeforeOpen != nil {
+		managedTrashSweepBeforeOpen()
+	}
 	root, err := openManagedDir(trashRoot)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -1108,6 +1111,13 @@ func purgeExpiredManagedTrash(trashRoot string, now time.Time) (int, error) {
 		return 0, err
 	}
 	defer root.Close()
+	// The open follows a symlink swapped in after the check above, so the
+	// names are checked again and the opened directory must be the one the
+	// trash path now names: a handle on any other folder is skipped
+	// (CORE-4770).
+	if same, err := managedTrashRootStillNamed(root, trashRoot); err != nil || !same {
+		return 0, err
+	}
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -1515,6 +1525,10 @@ func rollbackManagedRestore(move managedMove, root *os.Root, originalRel, trashR
 	}
 	return cause
 }
+
+// managedTrashSweepBeforeOpen, when set by a test, runs between the sweep's
+// symlink check of a trash root and its open.
+var managedTrashSweepBeforeOpen func()
 
 // managedRestoreBeforeMove, when set by a test, runs after RestoreManagedPath
 // has validated its trash entry and before it moves anything, so a test can
@@ -2087,6 +2101,28 @@ func refuseManagedTrashAncestorSymlinks(trashRoot string) error {
 		}
 	}
 	return nil
+}
+
+// managedTrashRootStillNamed reports whether root, opened from trashRoot, is
+// the directory trashRoot names now with no symlink in its last two
+// components. A vanished or linked trash path reports false without error.
+func managedTrashRootStillNamed(root *os.Root, trashRoot string) (bool, error) {
+	if err := refuseManagedTrashAncestorSymlinks(trashRoot); errors.Is(err, errManagedPathIdentity) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	named, err := os.Lstat(trashRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		return false, err
+	}
+	return named.IsDir() && os.SameFile(named, opened), nil
 }
 
 // validateManagedTrashID accepts only the form newManagedTrashID generates.

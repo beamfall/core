@@ -948,3 +948,46 @@ func TestPurgeExpiredManagedTrashRefusesSymlinkedTrashRoot(t *testing.T) {
 		t.Fatalf("sweep followed a symlinked trash root: %v", err)
 	}
 }
+
+// CORE-4770: a trash root swapped for a symlink between the sweep's check and
+// its open is skipped; the folder the link names keeps its expired entries.
+func TestPurgeExpiredManagedTrashSkipsTrashRootSwappedBeforeOpen(t *testing.T) {
+	requireSymlinks(t)
+	base := t.TempDir()
+	elsewhere := filepath.Join(base, "elsewhere")
+	victim := filepath.Join(elsewhere, "victim")
+	if err := os.MkdirAll(victim, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(managedTrashManifest{ID: "victim", OriginalPath: "clip", TrashPath: "victim/entry", Kind: "file", DeletedAt: time.Unix(1, 0).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(victim, "manifest.json"), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trashRoot := managedTrashRoot(filepath.Join(base, "library"))
+	if err := os.MkdirAll(trashRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	managedTrashSweepBeforeOpen = func() {
+		ran = true
+		if err := os.Rename(trashRoot, trashRoot+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, trashRoot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { managedTrashSweepBeforeOpen = nil })
+	if purged, err := purgeExpiredManagedTrash(trashRoot, time.Unix(1700000000, 0).UTC()); err != nil || purged != 0 {
+		t.Fatalf("purge = %d, %v; want the swapped trash skipped", purged, err)
+	}
+	if !ran {
+		t.Fatal("sweep did not reach its open")
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("sweep followed a trash root swapped before its open: %v", err)
+	}
+}
