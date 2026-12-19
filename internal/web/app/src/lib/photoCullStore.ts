@@ -213,6 +213,7 @@ export class PhotoCullFlagStore {
 
   /** Sets or (with null) clears one photo's flag. A new flag past the bound is refused. */
   set(mediaID: string, flag: CullFlag | null): PhotoCullSetResult {
+    this.refresh();
     if (flag === null) {
       if (!this.flags.delete(mediaID)) return "ok";
     } else {
@@ -222,6 +223,18 @@ export class PhotoCullFlagStore {
     }
     this.persist();
     return "ok";
+  }
+
+  /**
+   * Another tab may have flagged photos or reset this Library since this store opened. Each change
+   * applies to the latest stored record, so a stale tab never restores flags a reset removed or
+   * drops another tab's flags.
+   */
+  private refresh(): void {
+    if (!this.storage || this.notKeptReason) return;
+    const latest = readRecord(this.storage, this.recordKey()).flags;
+    this.flags.clear();
+    for (const [id, flag] of latest) this.flags.set(id, flag);
   }
 
   private persist(): void {

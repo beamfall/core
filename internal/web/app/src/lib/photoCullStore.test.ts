@@ -137,6 +137,35 @@ describe("photo cull flag store", () => {
   });
 });
 
+describe("photo cull stores in two tabs", () => {
+  const stored = (storage: TestStorage) =>
+    JSON.parse(storage.getItem(photoCullRecordKey(SERVER, "p1", "lib1")) ?? "null")?.flags ?? null;
+
+  it("a stale tab does not restore flags another tab reset", () => {
+    const storage = new TestStorage();
+    const first = new PhotoCullFlagStore(scope(), storage);
+    first.set("m1", "pick");
+    first.set("m2", "reject");
+    const stale = new PhotoCullFlagStore(scope(), storage);
+    expect(clearPhotoCullLibrary(SERVER, "p1", "lib1", storage)).toBe(2);
+    expect(stale.set("m3", "pick")).toBe("ok");
+    expect(stored(storage)).toEqual({ m3: "pick" });
+    expect(stale.get("m1")).toBeUndefined();
+    expect(photoCullLibraryCounts(SERVER, "p1", storage)).toEqual([{ libraryID: "lib1", count: 1 }]);
+  });
+
+  it("keeps another tab's flag when this tab writes", () => {
+    const storage = new TestStorage();
+    const left = new PhotoCullFlagStore(scope(), storage);
+    const right = new PhotoCullFlagStore(scope(), storage);
+    left.set("m1", "pick");
+    right.set("m2", "reject");
+    expect(stored(storage)).toEqual({ m1: "pick", m2: "reject" });
+    left.set("m2", null);
+    expect(stored(storage)).toEqual({ m1: "pick" });
+  });
+});
+
 describe("photo cull resets", () => {
   function seeded() {
     const storage = new TestStorage();
