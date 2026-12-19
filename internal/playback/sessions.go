@@ -172,6 +172,10 @@ const (
 // awaited artifact has exited without producing it.
 var errEncoderExited = errors.New("live transcode exited")
 
+// errSessionChanged is waitForArtifact's signal that session state visible to
+// waiters changed (publish, start, generation change, tail, or teardown).
+var errSessionChanged = errors.New("playback session changed")
+
 // errEncoderFailing is returned once crash recovery is exhausted: the
 // encoder keeps dying and the restart budget is spent.
 var errEncoderFailing = errors.New("live transcode keeps failing")
@@ -463,6 +467,18 @@ func (r *encoderRun) exitedChan() <-chan struct{} {
 	return r.exited
 }
 
+func (r *encoderRun) hasExited() bool {
+	if r == nil || r.exited == nil {
+		return false
+	}
+	select {
+	case <-r.exited:
+		return true
+	default:
+		return false
+	}
+}
+
 // ErrTranscodeCapacity is returned when admission control cannot start
 // another transcode: every slot is held by an actively-streaming session.
 var ErrTranscodeCapacity = errors.New("transcode capacity reached")
@@ -592,7 +608,16 @@ type hlsSession struct {
 	// start is held while ensureRung stops a replaced process and spawns
 	// the next one with mu released. The session keeps its transcode slot and
 	// lease meanwhile.
-	start       *encoderStart
+	start *encoderStart
+	// lastStart records the most recent failed encoderStart on this session
+	// until the next start begins or a run launches, so a waiter waking after
+	// a replacement launch failure still observes its error. Guarded by
+	// Sessions.mu.
+	lastStart *encoderStart
+	// changed is closed and replaced whenever session state visible to waiters
+	// changes (publish, start, generation change, run exit, tail, teardown).
+	// Guarded by Sessions.mu.
+	changed     chan struct{}
 	baseSegment int
 	// frontier caches the highest produced segment for the current
 	// (proc, baseSegment) generation so the common seek-lookahead check needs no
@@ -684,6 +709,33 @@ type hlsSession struct {
 // source end.
 func (h *hlsSession) beyondSourceEndLocked(rung Rung, segment int) bool {
 	return h.sourceEndKnown && h.segmentStart(rung, segment) >= h.sourceEnd
+}
+
+// changedChanLocked returns the session's current change-notification channel.
+// Callers hold Sessions.mu.
+func (h *hlsSession) changedChanLocked() <-chan struct{} {
+	if h.changed == nil {
+		h.changed = make(chan struct{})
+	}
+	return h.changed
+}
+
+// notifyChangedLocked rotates h.changed, waking every session waiter.
+// Callers hold Sessions.mu.
+func (h *hlsSession) notifyChangedLocked() {
+	if h.changed != nil {
+		close(h.changed)
+		h.changed = nil
+	}
+}
+
+func (s *Sessions) notifySessionChanged(session *hlsSession) {
+	if session == nil {
+		return
+	}
+	s.mu.Lock()
+	session.notifyChangedLocked()
+	s.mu.Unlock()
 }
 
 // keyframeTimeline returns the session's keyframe layout for rung, or nil
@@ -1767,22 +1819,147 @@ func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *
 	return artifact, nil
 }
 
-// waitForEncoder waits for path while watching the encoder run that should
-// produce it. An encoder that crashes under the wait is restarted at the
-// requested segment inside this request (at most maxRequestEncoderRestarts
-// times, and within the session's crash-restart budget); an encoder that hit
-// end of input fails the request at once instead of letting it wait out its
-// budget; an encoder the server stopped (switch, seek, teardown) hands the
-// request to whatever the session runs next (see followRung).
-func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, demand *segmentDemand) (artifactObservation, error) {
+// startErrorForWaiter reports whether a completed encoderStart's error should
+// be delivered to a waiter for (rung, segment). Another request's context
+// cancellation or a source-end bound past this segment does not fail this
+// waiter.
+func (s *Sessions) startErrorForWaiter(session *hlsSession, rung Rung, segment int, start *encoderStart) error {
+	if start == nil || start.err == nil {
+		return nil
+	}
+	if errors.Is(start.err, context.Canceled) || errors.Is(start.err, context.DeadlineExceeded) {
+		return nil
+	}
+	if errors.Is(start.err, ErrSourceEnded) && segment >= 0 && !s.beyondSourceEnd(session, rung, segment) {
+		return nil
+	}
+	return start.err
+}
+
+// waitForEncoder waits for path while watching the session and the encoder run
+// that should produce it. Waiters are session-owned: each wait watches path
+// plus session.changed (which rotates on publish, start, generation change,
+// exit, tail, and teardown). A replacement launch failure is passed through
+// session.start / session.lastStart; an encoder that crashes under the wait is
+// restarted at the requested segment inside this request (at most
+// maxRequestEncoderRestarts times, and within the session's crash-restart
+// budget); an encoder that hit end of input fails the request at once instead
+// of letting it wait out its budget; an encoder the server stopped (switch,
+// seek, teardown) hands the request to whatever the session runs next (see
+// followRung). It returns the run it was watching when returning so
+// waitWhileEncoderProgresses follows the current run across replacements.
+func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, demand *segmentDemand) (artifactObservation, *encoderRun, error) {
 	restarts := 0
 	writes := true // run is expected to write path
+	var seenStart *encoderStart
 	for {
+		if artifact, ready := s.readyArtifact(session, path); ready {
+			return artifact, run, nil
+		}
+		s.mu.Lock()
+		if session.state != sessionRunning {
+			s.mu.Unlock()
+			return artifactObservation{}, run, ErrSessionEvicted
+		}
+		if pending := session.start; pending != nil {
+			s.mu.Unlock()
+			if err := waitEncoderOwner(ctx, session, pending.done); err != nil {
+				return artifactObservation{}, run, err
+			}
+			seenStart = pending
+			if err := s.startErrorForWaiter(session, rung, segment, pending); err != nil {
+				return artifactObservation{}, run, err
+			}
+			var err error
+			if run, writes, err = s.followRung(ctx, key, session, rung, segment, path, &seenStart); err != nil {
+				return artifactObservation{}, run, err
+			}
+			if writes {
+				s.noteDemand(demand, session, rung, run)
+			} else {
+				demand.attach(nil)
+			}
+			continue
+		}
+		if failed := session.lastStart; failed != nil && failed != seenStart && session.proc == nil {
+			seenStart = failed
+			s.mu.Unlock()
+			if err := s.startErrorForWaiter(session, rung, segment, failed); err != nil {
+				return artifactObservation{}, run, err
+			}
+			var err error
+			if run, writes, err = s.followRung(ctx, key, session, rung, segment, path, &seenStart); err != nil {
+				return artifactObservation{}, run, err
+			}
+			if writes {
+				s.noteDemand(demand, session, rung, run)
+			} else {
+				demand.attach(nil)
+			}
+			continue
+		}
+		if run != nil && run.hasExited() {
+			stale := session.run != run || session.writing != nil && session.writing != run
+			s.mu.Unlock()
+			if !writes || run.outcome == exitStopped {
+				// A run that was never going to write path, or that the server
+				// stopped, says nothing about path: follow the session's next run.
+				var err error
+				if run, writes, err = s.followRung(ctx, key, session, rung, segment, path, &seenStart); err != nil {
+					return artifactObservation{}, run, err
+				}
+				if writes {
+					s.noteDemand(demand, session, rung, run)
+				} else {
+					// A run that will not write path serves nobody's request.
+					demand.attach(nil)
+				}
+				continue
+			}
+			if stale {
+				return artifactObservation{}, run, ErrArtifactChanged
+			}
+			switch run.outcome {
+			case exitEndOfInput:
+				if isSegment && s.beyondSourceEnd(session, rung, segment) {
+					return artifactObservation{}, run, ErrSourceEnded
+				}
+				return artifactObservation{}, run, errEncoderEnded
+			default:
+				if restarts >= maxRequestEncoderRestarts {
+					return artifactObservation{}, run, errEncoderFailing
+				}
+				restarts++
+				var err error
+				if run, err = s.ensureRung(ctx, key, session, rung, segment, path, false); err != nil {
+					return artifactObservation{}, run, err
+				}
+				writes = true
+				s.noteDemand(demand, session, rung, run)
+				slog.Warn("restarted live transcode at the requested segment",
+					"media", key.MediaID, "rung", rung.ID, "segment", segment, "attempt", restarts)
+				continue
+			}
+		}
+		if session.proc != nil && session.run != nil && session.run != run && (run == nil || !writes) {
+			run = session.run
+			writes = session.emitsRungLocked(rung.ID) && session.baseSegment <= max(segment, 0)
+			s.mu.Unlock()
+			if writes {
+				s.noteDemand(demand, session, rung, run)
+			} else {
+				demand.attach(nil)
+			}
+			continue
+		}
+		changed := session.changedChanLocked()
+		s.mu.Unlock()
+
 		if run != nil {
 			run.waiting.Add(1)
 			if err := s.resumeEncoder(run); err != nil {
 				run.waiting.Add(-1)
-				return artifactObservation{}, err
+				return artifactObservation{}, run, err
 			}
 		}
 		var artifact artifactObservation
@@ -1793,62 +1970,21 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 		}
 		var err error
 		if session.live != nil {
-			err = waitForLiveSession(ctx, session.live, path, run.exitedChan(), session.scratch.cutoff, readyFn)
+			err = waitForLiveSession(ctx, session.live, path, run.exitedChan(), changed, session.scratch.cutoff, readyFn)
 		} else {
 			var commits func() <-chan struct{}
 			if session.segMem != nil {
 				commits = session.segMem.WaitChan
 			}
-			err = s.watcherForSession(session).wait(ctx, path, run.exitedChan(), session.scratch.cutoff, readyFn, commits)
+			err = s.watcherForSession(session).wait(ctx, path, run.exitedChan(), changed, session.scratch.cutoff, readyFn, commits)
 		}
 		if run != nil {
 			run.waiting.Add(-1)
 		}
-		if !errors.Is(err, errEncoderExited) {
-			return artifact, err
-		}
-		s.mu.Lock()
-		live := session.state == sessionRunning
-		stale := session.run != run || session.writing != nil && session.writing != run
-		s.mu.Unlock()
-		if !live {
-			return artifactObservation{}, ErrSessionEvicted
-		}
-		if !writes || run.outcome == exitStopped {
-			// A run that was never going to write path, or that the server
-			// stopped, says nothing about path: follow the session's next run.
-			if run, writes, err = s.followRung(ctx, key, session, rung, segment, path); err != nil {
-				return artifactObservation{}, err
-			}
-			if writes {
-				s.noteDemand(demand, session, rung, run)
-			} else {
-				// A run that will not write path serves nobody's request.
-				demand.attach(nil)
-			}
+		if errors.Is(err, errSessionChanged) || errors.Is(err, errEncoderExited) {
 			continue
 		}
-		if stale {
-			return artifactObservation{}, ErrArtifactChanged
-		}
-		switch run.outcome {
-		case exitEndOfInput:
-			if isSegment && s.beyondSourceEnd(session, rung, segment) {
-				return artifactObservation{}, ErrSourceEnded
-			}
-			return artifactObservation{}, errEncoderEnded
-		default:
-			if restarts >= maxRequestEncoderRestarts {
-				return artifactObservation{}, errEncoderFailing
-			}
-			restarts++
-			if run, err = s.ensureRung(ctx, key, session, rung, segment, path, false); err != nil {
-				return artifactObservation{}, err
-			}
-			s.noteDemand(demand, session, rung, run)
-			slog.Warn("restarted live transcode at the requested segment",
-				"media", key.MediaID, "rung", rung.ID, "segment", segment, "attempt", restarts)
-		}
+		return artifact, run, err
 	}
 }
 
@@ -1867,7 +2003,7 @@ var errFollowLive = errors.New("playback: encoder went live while following")
 // instead of waiting out its budget for a file nobody will write. writes
 // reports whether the returned run is expected to write path; a nil run with
 // writes set means path is already ready.
-func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, path string) (run *encoderRun, writes bool, err error) {
+func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, path string, seenStart **encoderStart) (run *encoderRun, writes bool, err error) {
 	for {
 		if s.rungArtifactReady(session, path) {
 			return nil, true, nil
@@ -1882,7 +2018,27 @@ func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsS
 			if err := waitEncoderOwner(ctx, session, pending.done); err != nil {
 				return nil, false, err
 			}
+			if seenStart != nil {
+				*seenStart = pending
+			}
+			if err := s.startErrorForWaiter(session, rung, segment, pending); err != nil {
+				return nil, false, err
+			}
 			continue
+		}
+		if failed := session.lastStart; failed != nil && (seenStart == nil || failed != *seenStart) && session.proc == nil {
+			if seenStart != nil {
+				*seenStart = failed
+			}
+			s.mu.Unlock()
+			if err := s.startErrorForWaiter(session, rung, segment, failed); err != nil {
+				return nil, false, err
+			}
+			continue
+		}
+		if tail := session.tailCoversLocked(rung.ID, segment); tail != nil {
+			s.mu.Unlock()
+			return tail, true, nil
 		}
 		if session.proc != nil {
 			run = session.run
@@ -1904,21 +2060,19 @@ func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsS
 // waitWhileEncoderProgresses runs waitForEncoder in budget-long windows. When
 // a window expires on a segment and the session is healthy but behind the
 // playhead, the request keeps waiting for the bytes instead of failing into a
-// retryable 503 (CORE-0044). Healthy means the session's encoder for rung was
-// this request's run for the whole window, that run started at or before the
+// retryable 503 (CORE-0044). Healthy means the session's current encoder for
+// rung is the run the waiter is following, that run started at or before the
 // requested segment, and it wrote a segment during the window. Anything else,
-// such as a stalled run, a run another request replaced or restarted, or a run
-// started past the segment, fails as before. A run writes its segments in
-// order from its base, and the request is at most seekLookaheadSegments past
-// the frontier, or as far as the run's measured pace covers within
-// PostSeekTranscodeLatencyBudget, when the wait starts, so the number of extra
-// windows is bounded.
+// such as a stalled run or a run started past the segment, fails as before.
+// A run writes its segments in order from its base, and the request is at most
+// seekLookaheadSegments past the frontier, or as far as the run's measured
+// pace covers within PostSeekTranscodeLatencyBudget, when the wait starts, so
+// the number of extra windows is bounded.
 func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, budget time.Duration, demand *segmentDemand) (artifactObservation, error) {
 	for {
 		windowStart := time.Now()
-		current, _, tracked := s.rungEncoder(session, rung)
 		waitCtx, cancel := context.WithTimeout(ctx, budget)
-		artifact, err := s.waitForEncoder(waitCtx, key, session, rung, segment, isSegment, path, run, demand)
+		artifact, next, err := s.waitForEncoder(waitCtx, key, session, rung, segment, isSegment, path, run, demand)
 		cancel()
 		if err == nil || !isSegment || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
 			return artifact, err
@@ -1927,10 +2081,11 @@ func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKe
 			s.windowExpired()
 		}
 		after, base, stillTracked := s.rungEncoder(session, rung)
-		if !tracked || !stillTracked || current != run || after != run || base > segment ||
+		if !stillTracked || next == nil || after != next || base > segment ||
 			!session.segmentWrittenSinceIn(s.sessionMediaDir(session), rung.ID, base, windowStart) {
 			return artifactObservation{}, err
 		}
+		run = next
 	}
 }
 
@@ -2567,6 +2722,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 		run := &encoderRun{session: session, ctx: runCtx, cancel: cancel, reaped: make(chan struct{}), exited: make(chan struct{})}
 		start := &encoderStart{ctx: ctx, session: session, run: run, done: make(chan struct{})}
 		session.start = start
+		session.lastStart = nil
 		s.starting++
 		stopOld := session.proc != nil
 		if stopOld {
@@ -2575,6 +2731,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			old.carry = start
 			old.stopIssued = true
 		}
+		session.notifyChangedLocked()
 		s.mu.Unlock()
 		launched, err := s.startEncoder(ctx, key, start, old, stopOld, rung, segment, requested != initRequest)
 		s.finishEncoderStart(start, err)
@@ -2613,7 +2770,7 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 	var stage *encoderStage
 	if s.stagesOutput(session) {
 		var err error
-		if stage, rendition, err = s.openEncoderStage(rungDir, segment, rendition); err != nil {
+		if stage, rendition, err = s.openEncoderStage(rungDir, segment, rendition, func() { s.notifySessionChanged(session) }); err != nil {
 			return nil, err
 		}
 		outDir = stage.dir
@@ -3020,6 +3177,7 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		if owner.writing == run {
 			owner.writing = nil
 		}
+		owner.notifyChangedLocked()
 		close(run.exited)
 		s.mu.Unlock()
 
@@ -3114,6 +3272,7 @@ func (s *Sessions) settleStagedExit(session *hlsSession, run *encoderRun, rung R
 	}
 	owner.tail = &stageTail{run: run, rung: rung.ID}
 	st.tail.Store(true)
+	owner.notifyChangedLocked()
 	return listed, listedOK, true
 }
 
@@ -3131,6 +3290,7 @@ func (s *Sessions) awaitTail(key SessionKey, run *encoderRun) {
 	s.mu.Lock()
 	if owner := run.session; owner != nil && owner.tail != nil && owner.tail.run == run {
 		owner.tail = nil
+		owner.notifyChangedLocked()
 	}
 	s.mu.Unlock()
 	if err := st.finish(); err != nil {
@@ -3587,7 +3747,7 @@ func waitForArtifact(ctx context.Context, path string, exited, cutoff <-chan str
 	}
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
-		return pollForArtifact(ctx, path, exited, cutoff, ready)
+		return pollForArtifact(ctx, path, exited, nil, cutoff, ready)
 	}
 	defer watcher.Close()
 	// Arm the watch on the parent dir BEFORE the post-arm stat: a file that
@@ -3596,7 +3756,7 @@ func waitForArtifact(ctx context.Context, path string, exited, cutoff <-chan str
 	// where an event is missed and the file already exists — the classic
 	// inotify setup race.
 	if err := watcher.Add(filepath.Dir(path)); err != nil {
-		return pollForArtifact(ctx, path, exited, cutoff, ready)
+		return pollForArtifact(ctx, path, exited, nil, cutoff, ready)
 	}
 	if ready(path) {
 		return nil // appeared during arm
@@ -3639,7 +3799,7 @@ func waitForArtifact(ctx context.Context, path string, exited, cutoff <-chan str
 				settleC = settle.C
 			}
 		case <-watcher.Errors:
-			return pollForArtifact(ctx, path, exited, cutoff, ready) // watch broke; degrade to polling
+			return pollForArtifact(ctx, path, exited, nil, cutoff, ready) // watch broke; degrade to polling
 		case <-settleC:
 			settleC = nil
 			if ready(path) {
@@ -3657,12 +3817,13 @@ func waitForArtifact(ctx context.Context, path string, exited, cutoff <-chan str
 // preserving waitForFile's exact contract (ready → nil, deadline → "stream not
 // ready", cancel → ctx.Err()) when an fsnotify watch cannot be established.
 func pollForFile(ctx context.Context, path string) error {
-	return pollForArtifact(ctx, path, nil, nil, fileReady)
+	return pollForArtifact(ctx, path, nil, nil, nil, fileReady)
 }
 
 // pollForArtifact is pollForFile that also returns errEncoderExited once
-// exited closes with path still not ready.
-func pollForArtifact(ctx context.Context, path string, exited, cutoff <-chan struct{}, ready func(string) bool) error {
+// exited closes with path still not ready, or errSessionChanged when changed
+// closes.
+func pollForArtifact(ctx context.Context, path string, exited, changed, cutoff <-chan struct{}, ready func(string) bool) error {
 	deadline := time.Now().Add(fileWaitTimeout)
 	for {
 		if ready(path) {
@@ -3681,6 +3842,11 @@ func pollForArtifact(ctx context.Context, path string, exited, cutoff <-chan str
 				return nil
 			}
 			return errEncoderExited
+		case <-changed:
+			if ready(path) {
+				return nil
+			}
+			return errSessionChanged
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

@@ -134,6 +134,7 @@ func (s *Sessions) transitionLocked(session *hlsSession, change any) transitionR
 		s.revocations[session] = t
 		session.state = sessionRevoking
 		session.teardown = t
+		session.notifyChangedLocked()
 		return transitionResult{accepted: true, teardown: t}
 	case *sessionTeardown:
 		if session.state != sessionRevoking || session.teardown != change {

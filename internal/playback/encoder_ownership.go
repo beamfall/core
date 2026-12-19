@@ -153,6 +153,8 @@ func (s *Sessions) handoffEncoder(key SessionKey, start *encoderStart, proc *ffm
 		h.baseSegment, h.frontier = segment, segment-1
 		h.started = true
 		h.resumeSeconds = 0
+		h.lastStart = nil
+		h.notifyChangedLocked()
 		s.registerSharedLeaderLocked(h, rung)
 	} else {
 		run.acceptReasonLocked(exitStopped)
@@ -199,8 +201,14 @@ func (s *Sessions) finishEncoderStart(start *encoderStart, err error) {
 	}
 	h.start = nil
 	start.err = err
+	if err != nil {
+		h.lastStart = start
+	} else {
+		h.lastStart = nil
+	}
 	s.starting--
 	close(start.done)
+	h.notifyChangedLocked()
 	s.wakeCloseLocked()
 }
 
@@ -530,6 +538,7 @@ func (s *Sessions) settleUnspawned(run *encoderRun) {
 		if h.writing == run {
 			h.writing = nil
 		}
+		h.notifyChangedLocked()
 		close(run.exited)
 		s.mu.Unlock()
 	}()

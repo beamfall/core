@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2871,5 +2872,374 @@ func TestDeliveredBandwidthFollowsDeliveryNotLastAccess(t *testing.T) {
 	got, _, transcoded := sessions.deliveredBandwidth("s", "m")
 	if !transcoded || got != 2000 {
 		t.Fatalf("deliveredBandwidth = %d (transcoded %v), want the last delivered rung's 2000", got, transcoded)
+	}
+}
+
+func waitCondition(t *testing.T, ctx context.Context, what string, cond func() bool) {
+	t.Helper()
+	for {
+		if cond() {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %s: %v", what, ctx.Err())
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+}
+
+func writeTestSegmentNow(t *testing.T, dir string, segment int) {
+	t.Helper()
+	path := filepath.Join(dir, fmt.Sprintf("seg%05d.m4s", segment))
+	if err := os.WriteFile(path, []byte("m4s"), 0o600); err != nil {
+		t.Fatalf("write seg%05d: %v", segment, err)
+	}
+	now := time.Now()
+	if err := os.Chtimes(path, now, now); err != nil {
+		t.Fatalf("chtimes seg%05d: %v", segment, err)
+	}
+}
+
+// TestSessionsUncachedRewindReattachesPendingFetch proves an uncached rewind
+// replaces the encoder and reattaches an outstanding pending fetch to the
+// replacement run without dropping it or restarting the encoder (CORE-2642).
+func TestSessionsUncachedRewindReattachesPendingFetch(t *testing.T) {
+	t.Parallel()
+	transcoder := &fakeTranscoder{holdChild: true, segmentsToLay: 1}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	const window = 600 * time.Millisecond
+	sessions.waitWindow = window
+	t.Cleanup(func() { _ = sessions.Close() })
+	key := SessionKey{SessionID: "session-waiter-rewind", MediaID: "media-waiter-rewind"}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	fetch := func(segment int) (string, error) {
+		return sessions.FilePath(ctx, key, fakeSourcePath, 600, 1280, 720, false, fmt.Sprintf("720p/seg%05d.m4s", segment))
+	}
+	if _, err := fetch(12); err != nil {
+		t.Fatalf("seg12: %v", err)
+	}
+	session := registeredSession(t, sessions, key)
+	rung, ok := session.rung("720p")
+	if !ok {
+		t.Fatal("no 720p rung")
+	}
+	initial, _, _ := sessions.rungEncoder(session, rung)
+	if initial == nil {
+		t.Fatal("expected live initial run")
+	}
+
+	type fetchOut struct {
+		path string
+		err  error
+	}
+	request13 := make(chan fetchOut, 1)
+	go func() {
+		p, err := fetch(13)
+		request13 <- fetchOut{p, err}
+	}()
+	waitCondition(t, ctx, "seg13 waiting on initial run", func() bool { return initial.waiting.Load() == 1 })
+
+	path, err := fetch(2)
+	if err != nil {
+		t.Fatalf("rewind seg2: %v", err)
+	}
+	rewind, _, _ := sessions.rungEncoder(session, rung)
+	if rewind == nil || rewind == initial {
+		t.Fatal("rewind did not replace the run")
+	}
+	waitCondition(t, ctx, "seg13 reattached to rewind run", func() bool { return rewind.waiting.Load() == 1 })
+
+	dir := filepath.Dir(path)
+	for seg := 3; seg <= 6; seg++ {
+		writeTestSegmentNow(t, dir, seg)
+	}
+	select {
+	case out := <-request13:
+		t.Fatalf("pending segment returned before its replacement produced it: %+v", out)
+	case <-time.After(window + 50*time.Millisecond):
+	}
+	for seg := 7; seg <= 13; seg++ {
+		writeTestSegmentNow(t, dir, seg)
+	}
+	out := <-request13
+	if out.err != nil || filepath.Base(out.path) != "seg00013.m4s" {
+		t.Fatalf("replacement did not deliver outstanding segment 13: %+v", out)
+	}
+	if starts := transcoder.segmentStartsSnapshot(); !slices.Equal(starts, []int{12, 2}) {
+		t.Fatalf("encoder starts = %v, want [12 2]", starts)
+	}
+}
+
+// TestSessionsTwoSeeksReattachAndWakePendingFetch proves a pending fetch
+// skipped by a forward seek stays registered on the session and reattaches
+// when a second seek (rewind) starts a run that covers it (CORE-2642).
+func TestSessionsTwoSeeksReattachAndWakePendingFetch(t *testing.T) {
+	t.Parallel()
+	transcoder := &fakeTranscoder{holdChild: true, segmentsToLay: 1}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	t.Cleanup(func() { _ = sessions.Close() })
+	key := SessionKey{SessionID: "session-waiter-twoseeks", MediaID: "media-waiter-twoseeks"}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	fetch := func(segment int) (string, error) {
+		return sessions.FilePath(ctx, key, fakeSourcePath, 600, 1280, 720, false, fmt.Sprintf("720p/seg%05d.m4s", segment))
+	}
+	if _, err := fetch(12); err != nil {
+		t.Fatalf("seg12: %v", err)
+	}
+	session := registeredSession(t, sessions, key)
+	rung, ok := session.rung("720p")
+	if !ok {
+		t.Fatal("no 720p rung")
+	}
+	initial, _, _ := sessions.rungEncoder(session, rung)
+	request13 := make(chan error, 1)
+	go func() {
+		_, err := fetch(13)
+		request13 <- err
+	}()
+	waitCondition(t, ctx, "seg13 waiting on initial run", func() bool { return initial.waiting.Load() == 1 })
+
+	if _, err := fetch(100); err != nil {
+		t.Fatalf("seek seg100: %v", err)
+	}
+	select {
+	case <-initial.exited:
+	case <-ctx.Done():
+		t.Fatal("original run did not exit")
+	}
+	waitCondition(t, ctx, "seg13 detached from initial run", func() bool { return initial.waiting.Load() == 0 })
+	select {
+	case err := <-request13:
+		t.Fatalf("pending request returned before the rewind: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	path, err := fetch(2)
+	if err != nil {
+		t.Fatalf("rewind seg2: %v", err)
+	}
+	rewind, _, _ := sessions.rungEncoder(session, rung)
+	waitCondition(t, ctx, "seg13 reattached to rewind run", func() bool { return rewind.waiting.Load() == 1 })
+
+	dir := filepath.Dir(path)
+	for seg := 3; seg <= 13; seg++ {
+		writeTestSegmentNow(t, dir, seg)
+	}
+	if err := <-request13; err != nil {
+		t.Fatalf("rewind did not deliver outstanding segment 13: %v", err)
+	}
+	if starts := transcoder.segmentStartsSnapshot(); !slices.Equal(starts, []int{12, 100, 2}) {
+		t.Fatalf("encoder starts = %v, want [12 100 2]", starts)
+	}
+}
+
+// TestSessionsCloseEvictsPendingFetchSkippedBySeek proves Close wakes and
+// evicts a pending fetch left behind by a forward seek, drains cleanly, and
+// refuses late artifact waits on the closed session (CORE-2642).
+func TestSessionsCloseEvictsPendingFetchSkippedBySeek(t *testing.T) {
+	t.Parallel()
+	transcoder := &fakeTranscoder{holdChild: true, segmentsToLay: 1}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	t.Cleanup(func() { _ = sessions.Close() })
+	key := SessionKey{SessionID: "session-waiter-close", MediaID: "media-waiter-close"}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	fetch := func(segment int) (string, error) {
+		return sessions.FilePath(ctx, key, fakeSourcePath, 600, 1280, 720, false, fmt.Sprintf("720p/seg%05d.m4s", segment))
+	}
+	if _, err := fetch(12); err != nil {
+		t.Fatalf("seg12: %v", err)
+	}
+	session := registeredSession(t, sessions, key)
+	rung, ok := session.rung("720p")
+	if !ok {
+		t.Fatal("no 720p rung")
+	}
+	old, _, _ := sessions.rungEncoder(session, rung)
+	request13 := make(chan error, 1)
+	go func() {
+		_, err := fetch(13)
+		request13 <- err
+	}()
+	waitCondition(t, ctx, "seg13 waiting on old run", func() bool { return old.waiting.Load() == 1 })
+
+	if _, err := fetch(100); err != nil {
+		t.Fatalf("seek seg100: %v", err)
+	}
+	select {
+	case <-old.exited:
+	case <-ctx.Done():
+		t.Fatal("replaced encoder did not exit")
+	}
+	waitCondition(t, ctx, "seg13 detached from old run", func() bool { return old.waiting.Load() == 0 })
+	select {
+	case err := <-request13:
+		t.Fatalf("pending request returned before eviction: %v", err)
+	default:
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		sessions.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not drain the pending fetch")
+	}
+	select {
+	case err := <-request13:
+		if !errors.Is(err, ErrSessionEvicted) {
+			t.Fatalf("pending segment 13: %v, want ErrSessionEvicted", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("segment 13 is still waiting after Close")
+	}
+	if _, err := os.Stat(session.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("session scratch after Close: %v", err)
+	}
+	// An init request reaching waitForEncoder without a run after teardown
+	// must also see eviction immediately.
+	initCtx, cancelInit := context.WithTimeout(ctx, time.Second)
+	defer cancelInit()
+	_, _, err := sessions.waitForEncoder(initCtx, key, session, rung, initRequest, false,
+		filepath.Join(session.dir, "720p", initSegmentName), nil, nil)
+	if !errors.Is(err, ErrSessionEvicted) {
+		t.Fatalf("late init wait: %v, want ErrSessionEvicted", err)
+	}
+}
+
+// TestSessionsReplacementLaunchFailureReachesPendingFetch proves a failed
+// replacement launch propagates its error through starting to pending fetches
+// and releases the governor lease (CORE-2642).
+func TestSessionsReplacementLaunchFailureReachesPendingFetch(t *testing.T) {
+	t.Parallel()
+	launchErr := errors.New("replacement encoder launch failed")
+	var launches atomic.Int32
+	transcoder := &fakeTranscoder{
+		holdChild:     true,
+		segmentsToLay: 1,
+		launch: func(ctx context.Context) (*ffmpeg.HLSProcess, error) {
+			if launches.Add(1) == 2 {
+				return nil, launchErr
+			}
+			return ffmpeg.StartHLSCommand(exec.CommandContext(ctx, "sleep", "60"))
+		},
+	}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	t.Cleanup(func() { _ = sessions.Close() })
+	g := governor.New()
+	sessions.SetGovernor(g)
+	key := SessionKey{SessionID: "session-waiter-launchfail", MediaID: "media-waiter-launchfail"}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	fetch := func(segment int) (string, error) {
+		return sessions.FilePath(ctx, key, fakeSourcePath, 600, 1280, 720, false, fmt.Sprintf("720p/seg%05d.m4s", segment))
+	}
+	if _, err := fetch(12); err != nil {
+		t.Fatalf("seg12: %v", err)
+	}
+	session := registeredSession(t, sessions, key)
+	rung, ok := session.rung("720p")
+	if !ok {
+		t.Fatal("no 720p rung")
+	}
+	run, _, _ := sessions.rungEncoder(session, rung)
+	pending := make(chan error, 1)
+	go func() {
+		_, err := fetch(13)
+		pending <- err
+	}()
+	waitCondition(t, ctx, "seg13 waiting on initial run", func() bool { return run.waiting.Load() == 1 })
+
+	if _, err := fetch(2); !errors.Is(err, launchErr) {
+		t.Fatalf("replacement request = %v, want %v", err, launchErr)
+	}
+	select {
+	case err := <-pending:
+		if !errors.Is(err, launchErr) {
+			t.Fatalf("outstanding request = %v, want %v", err, launchErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("outstanding request did not receive the replacement launch error")
+	}
+	if got := g.ActiveTranscodes(); got != 0 {
+		t.Fatalf("governor leases after failed replacement = %d, want 0", got)
+	}
+}
+
+// TestSessionsReplacementWindowFollowsCurrentRun proves waitWhileEncoderProgresses
+// tracks the replacement run across multiple wait windows rather than comparing
+// against the original run that was replaced (CORE-2642).
+func TestSessionsReplacementWindowFollowsCurrentRun(t *testing.T) {
+	t.Parallel()
+	transcoder := &fakeTranscoder{holdChild: true, segmentsToLay: 1}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	sessions.waitWindow = 250 * time.Millisecond
+	t.Cleanup(func() { _ = sessions.Close() })
+	key := SessionKey{SessionID: "session-waiter-window", MediaID: "media-waiter-window"}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	fetch := func(segment int) (string, error) {
+		return sessions.FilePath(ctx, key, fakeSourcePath, 600, 1280, 720, false, fmt.Sprintf("720p/seg%05d.m4s", segment))
+	}
+	first, err := fetch(12)
+	if err != nil {
+		t.Fatalf("seg12: %v", err)
+	}
+	dir := filepath.Dir(first)
+	session := registeredSession(t, sessions, key)
+	rung, ok := session.rung("720p")
+	if !ok {
+		t.Fatal("no 720p rung")
+	}
+	initial, _, _ := sessions.rungEncoder(session, rung)
+
+	var windows atomic.Int32
+	sessions.windowExpired = func() {
+		// Only advance once the replacement run at segment 2 is in place so
+		// each window checks the replacement run's progress.
+		_, base, tracked := sessions.rungEncoder(session, rung)
+		if !tracked || base != 2 {
+			return
+		}
+		switch windows.Add(1) {
+		case 1:
+			writeTestSegmentNow(t, dir, 3)
+		case 2:
+			writeTestSegmentNow(t, dir, 4)
+		default:
+			writeTestSegmentNow(t, dir, 13)
+		}
+	}
+
+	request13 := make(chan error, 1)
+	go func() {
+		_, err := fetch(13)
+		request13 <- err
+	}()
+	waitCondition(t, ctx, "seg13 waiting on initial run", func() bool { return initial.waiting.Load() == 1 })
+
+	if _, err := fetch(2); err != nil {
+		t.Fatalf("rewind seg2: %v", err)
+	}
+
+	if err := <-request13; err != nil {
+		t.Fatalf("seg13 behind progressing replacement run failed: %v", err)
+	}
+	if got := windows.Load(); got < 3 {
+		t.Fatalf("windows elapsed = %d, want at least 3", got)
+	}
+	if starts := transcoder.segmentStartsSnapshot(); !slices.Equal(starts, []int{12, 2}) {
+		t.Fatalf("encoder starts = %v, want [12 2]", starts)
 	}
 }

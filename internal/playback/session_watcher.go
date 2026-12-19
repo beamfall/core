@@ -132,13 +132,14 @@ func (w *sessionWatcher) pump(fw *fsnotify.Watcher) {
 // wait blocks until ready(path), waking on file events in path's directory.
 // A non-nil commits also wakes it: it returns a channel closed on the next
 // segment published in segment memory, which writes no file (CORE-4030).
-func (w *sessionWatcher) wait(ctx context.Context, path string, exited, cutoff <-chan struct{}, ready func(string) bool, commits func() <-chan struct{}) error {
+// A non-nil changed wakes it on session-level state changes.
+func (w *sessionWatcher) wait(ctx context.Context, path string, exited, changed, cutoff <-chan struct{}, ready func(string) bool, commits func() <-chan struct{}) error {
 	if ready(path) {
 		return nil
 	}
 	ch, ok := w.arm(filepath.Dir(path))
 	if !ok {
-		return pollForArtifact(ctx, path, exited, cutoff, ready)
+		return pollForArtifact(ctx, path, exited, changed, cutoff, ready)
 	}
 	var committed <-chan struct{}
 	if commits != nil {
@@ -170,6 +171,11 @@ func (w *sessionWatcher) wait(ctx context.Context, path string, exited, cutoff <
 				return nil
 			}
 			return errEncoderExited
+		case <-changed:
+			if ready(path) {
+				return nil
+			}
+			return errSessionChanged
 		case <-ch:
 			if ready(path) {
 				return nil
@@ -200,7 +206,7 @@ func (w *sessionWatcher) wait(ctx context.Context, path string, exited, cutoff <
 	}
 }
 
-func waitForLiveSession(ctx context.Context, live *encderiv.LiveSession, path string, exited, cutoff <-chan struct{}, ready func(string) bool) error {
+func waitForLiveSession(ctx context.Context, live *encderiv.LiveSession, path string, exited, changed, cutoff <-chan struct{}, ready func(string) bool) error {
 	if ready(path) {
 		return nil
 	}
@@ -225,6 +231,11 @@ func waitForLiveSession(ctx context.Context, live *encderiv.LiveSession, path st
 				return nil
 			}
 			return errEncoderExited
+		case <-changed:
+			if ready(path) {
+				return nil
+			}
+			return errSessionChanged
 		case <-ch:
 			if ready(path) {
 				return nil

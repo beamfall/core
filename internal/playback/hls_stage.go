@@ -80,6 +80,9 @@ type encoderStage struct {
 	// (CORE-2641). Its limit becomes the publication limit when L7a
 	// activates pacing.
 	demand *stageDemand
+	// onPublish, when set, runs after init or segments are published so
+	// session-owned waiters wake immediately.
+	onPublish func()
 
 	proc   atomic.Pointer[ffmpeg.HLSProcess]
 	failed atomic.Bool
@@ -149,7 +152,7 @@ func (s *Sessions) stagesOutput(session *hlsSession) bool {
 // watcher. A composed timed-text picture is copied into the stage, since the
 // encoder reads it from its output directory. The caller must finish the
 // stage.
-func (s *Sessions) openEncoderStage(rungDir string, base int, rendition ffmpeg.Rendition) (*encoderStage, ffmpeg.Rendition, error) {
+func (s *Sessions) openEncoderStage(rungDir string, base int, rendition ffmpeg.Rendition, onPublish func()) (*encoderStage, ffmpeg.Rendition, error) {
 	root, err := os.OpenRoot(rungDir)
 	if err != nil {
 		return nil, rendition, err
@@ -172,6 +175,7 @@ func (s *Sessions) openEncoderStage(rungDir string, base int, rendition ffmpeg.R
 		base:         base,
 		limit:        noDemandLimit,
 		demand:       newStageDemand(base),
+		onPublish:    onPublish,
 		stop:         make(chan struct{}),
 		done:         make(chan struct{}),
 		kick:         make(chan chan struct{}),
@@ -362,13 +366,34 @@ func (st *encoderStage) drain() error {
 	if !st.sawMedia {
 		return nil
 	}
+	published := false
 	if !st.initPublished {
 		if err := st.pub.CopyInit(); err != nil {
 			return err
 		}
 		st.initPublished = true
+		published = true
 	}
-	return st.pub.Publish(st.limit)
+	beforePublic := 0
+	for _, c := range st.pub.commits {
+		if c.public {
+			beforePublic++
+		}
+	}
+	err = st.pub.Publish(st.limit)
+	if !published {
+		afterPublic := 0
+		for _, c := range st.pub.commits {
+			if c.public {
+				afterPublic++
+			}
+		}
+		published = afterPublic > beforePublic
+	}
+	if published && st.onPublish != nil {
+		st.onPublish()
+	}
+	return err
 }
 
 // summarize refreshes view from the validated-commit set. Only the watcher
