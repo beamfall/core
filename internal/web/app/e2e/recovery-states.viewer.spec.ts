@@ -133,13 +133,10 @@ for (const width of WIDTHS) {
     });
 
     test.describe("console", () => {
+      // A value given to test.use replaces the storageState fixture, so this
+      // asks for its worker's own Console browser (CORE-4643).
       test.use({
-        storageState: join(
-          import.meta.dirname,
-          ".auth",
-          process.env.BEAMFALL_E2E_PORT ?? "8830",
-          "console.json",
-        ),
+        storageState: async ({ workerDeviceState }, use) => use(await workerDeviceState("console")),
       });
 
       test(`the Admin Session read shows the unlock card's skeleton ${width.name}`, async ({

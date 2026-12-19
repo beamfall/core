@@ -231,6 +231,8 @@ async function bootServer(baseURL: string): Promise<{ pid: number; dataDir: stri
 
 export default async function globalSetup(_config: FullConfig): Promise<void> {
   mkdirSync(AUTH_DIR, { recursive: true });
+  // Per-worker device records (e2e/lib/test.ts) belong to one run.
+  rmSync(join(AUTH_DIR, "worker-devices"), { recursive: true, force: true });
 
   // Reuse an externally-provided server when BEAMFALL_E2E_URL is set; otherwise
   // boot our own with the admin password so the Console lane is exercised.

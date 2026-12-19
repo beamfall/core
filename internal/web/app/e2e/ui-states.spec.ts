@@ -395,11 +395,10 @@ const UNENROLLED: StorageState = { cookies: [], origins: [] };
 
 async function asRole(
   browser: Browser,
-  state: string | StorageState,
+  storageState: StorageState,
 ): Promise<{ page: Page; close: () => Promise<void> }> {
-  const storageState = typeof state === "string" ? join(harnessAuthDir(), state) : state;
   const context = await browser.newContext({ storageState });
-  if (state !== UNENROLLED) await markProfilePicked(context);
+  if (storageState !== UNENROLLED) await markProfilePicked(context);
   const page = await context.newPage();
   return { page, close: () => context.close() };
 }

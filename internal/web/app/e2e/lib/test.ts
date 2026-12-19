@@ -1,6 +1,7 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type BrowserContext, test as base, type PlaywrightTestOptions } from "@playwright/test";
-import { enrollRole, storageStateFor, switchEnrolledProfile } from "./harness";
+import { enrollRole, openAdminSession, storageStateFor, switchEnrolledProfile } from "./harness";
 import { harnessAuthDir, harnessState } from "./spec";
 
 export * from "@playwright/test";
@@ -33,17 +34,30 @@ export function sharedViewerStatePath(): string {
 
 // The browsers global-setup enrolls that every worker would otherwise share,
 // named by their storageState files. The Profile ones exist only on a
-// self-booted server.
-export type HarnessDevice = "viewer" | "managed-viewer" | "managed-manager" | "non-owner-viewer";
-const HARNESS_DEVICES: readonly HarnessDevice[] = [
+// self-booted server; console is a manager with an Admin Session open.
+const HARNESS_DEVICES = [
   "viewer",
+  "manager",
+  "console",
   "managed-viewer",
   "managed-manager",
   "non-owner-viewer",
-];
+] as const;
+export type HarnessDevice = (typeof HARNESS_DEVICES)[number];
 
 export function sharedDeviceStatePath(device: HarnessDevice): string {
   return join(harnessAuthDir(), `${device}.json`);
+}
+
+// Where each worker records the device it enrolled per kind, as
+// `<kind>-<workerIndex>` holding the device ID; global-setup clears it per run.
+// viewer-device.spec reads it to prove workers hold different devices.
+export function workerDeviceRecordDir(): string {
+  return join(harnessAuthDir(), "worker-devices");
+}
+
+export function deviceIDOf(state: { cookies: { name: string; value: string }[] }) {
+  return state.cookies.find((cookie) => cookie.name === "beamfall_device")?.value;
 }
 
 function sharedDeviceOf(storageState: unknown): HarnessDevice | undefined {
@@ -53,17 +67,26 @@ function sharedDeviceOf(storageState: unknown): HarnessDevice | undefined {
 }
 
 // Enroll a new browser the way global-setup enrolls the shared one.
-async function enrollDevice(device: HarnessDevice): Promise<StorageState> {
-  const { baseURL, nonOwnerProfile } = harnessState();
-  const role = device === "managed-manager" ? "manager" : "viewer";
+async function enrollDevice(device: HarnessDevice, workerIndex: number): Promise<StorageState> {
+  const { baseURL, adminAvailable, nonOwnerProfile } = harnessState();
+  const role = device.endsWith("viewer") ? "viewer" : "manager";
   const cookies = await enrollRole(baseURL, role);
-  if (device === "managed-viewer" || device === "managed-manager") {
+  if (device === "console") {
+    // Like global-setup's Console browser: unlocked only where the server has
+    // an admin password (console.spec skips its unlocked checks otherwise).
+    if (adminAvailable && !(await openAdminSession(baseURL, cookies))) {
+      throw new Error("could not open an Admin Session for this worker's Console browser");
+    }
+  } else if (device === "managed-viewer" || device === "managed-manager") {
     await switchEnrolledProfile(baseURL, cookies, "profile-managed");
   } else if (device === "non-owner-viewer") {
     if (!nonOwnerProfile) throw new Error("the harness seeded no non-owner Profile");
     await switchEnrolledProfile(baseURL, cookies, nonOwnerProfile.id, nonOwnerProfile.pin);
   }
-  return storageStateFor(baseURL, cookies);
+  const state = storageStateFor(baseURL, cookies);
+  mkdirSync(workerDeviceRecordDir(), { recursive: true });
+  writeFileSync(join(workerDeviceRecordDir(), `${device}-${workerIndex}`), deviceIDOf(state) ?? "");
+  return state;
 }
 
 export const test = base.extend<
@@ -72,12 +95,12 @@ export const test = base.extend<
 >({
   profilePicked: [true, { option: true }],
   workerDeviceState: [
-    async ({}, use) => {
+    async ({}, use, workerInfo) => {
       const states = new Map<HarnessDevice, Promise<StorageState>>();
       await use((device = "viewer") => {
         let state = states.get(device);
         if (!state) {
-          state = enrollDevice(device);
+          state = enrollDevice(device, workerInfo.workerIndex);
           states.set(device, state);
         }
         return state;

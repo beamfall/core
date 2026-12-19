@@ -6,7 +6,7 @@
 // the pixel comparison runs on darwin only; every other host keeps the functional checks.
 
 import { hideBuildLabel } from "./lib/archived-visual-parity";
-import { authStatePath, CATALOG_DRIVERS, readManifest } from "./lib/catalog-states";
+import { CATALOG_DRIVERS, readManifest } from "./lib/catalog-states";
 import { expect, type Page, test } from "./lib/test";
 import { routeVolatileData } from "./lib/ui-fixtures";
 import { onVisualParityHost } from "./lib/visual-parity";
@@ -50,16 +50,14 @@ test("manifest lists exactly the driven states at both viewports", async ({}, te
 
 for (const [key, driver] of Object.entries(CATALOG_DRIVERS)) {
   test.describe(key, () => {
-    // A value given to test.use replaces the storageState fixture, so a viewer state
-    // asks for its worker's own viewer device here (CORE-4643).
-    if (driver.auth === "viewer") {
-      test.use({
-        storageState: async ({ workerDeviceState }, use) => use(await workerDeviceState()),
-      });
+    // A value given to test.use replaces the storageState fixture, so a signed-in
+    // state asks for its worker's own device here (CORE-4643).
+    const auth = driver.auth;
+    if (auth === "none") {
+      test.use({ storageState: { cookies: [], origins: [] } });
     } else {
       test.use({
-        storageState:
-          driver.auth === "none" ? { cookies: [], origins: [] } : authStatePath(driver.auth),
+        storageState: async ({ workerDeviceState }, use) => use(await workerDeviceState(auth)),
       });
     }
     test(key, async ({ page }, testInfo) => {
