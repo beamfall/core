@@ -625,6 +625,11 @@ export class PhotoCullRatings {
             if (!this.writing.has(id) && (this.writes.get(id) ?? 0) === writes) {
               this.known.set(id, rating);
               this.stale.delete(id);
+            } else if (!this.writing.has(id) && !this.known.has(id)) {
+              // A write started after this read was refused with no rating to restore: this
+              // answer may predate it, so ask again rather than leave the rating unknown.
+              this.queued.add(id);
+              this.queue.push(id);
             }
             this.readFailedIDs.delete(id);
             this.changed();
@@ -672,9 +677,14 @@ export class PhotoCullRatings {
       () => {
         if (this.disposed) return;
         this.writing.delete(mediaID);
-        if (previous === undefined) this.known.delete(mediaID);
-        else this.known.set(mediaID, previous);
         this.failedIDs.add(mediaID);
+        if (previous === undefined) {
+          // Nothing to restore: read the rating again (a read in flight re-asks when it lands).
+          this.known.delete(mediaID);
+          this.want([mediaID]);
+        } else {
+          this.known.set(mediaID, previous);
+        }
         this.changed();
         onRefused?.();
       },

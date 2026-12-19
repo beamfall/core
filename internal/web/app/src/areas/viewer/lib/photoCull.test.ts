@@ -410,6 +410,47 @@ describe("photo cull ratings", () => {
     expect(refused).toHaveBeenCalledTimes(1);
   });
 
+  it("reads a photo's rating again after a refused write with nothing to restore", async () => {
+    const read = vi.fn(async () => 6);
+    const ratings = new PhotoCullRatings({
+      read,
+      write: async () => {
+        throw new Error("refused");
+      },
+    });
+    ratings.rate("m1", 2);
+    await flush();
+    expect(ratings.failed("m1")).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(ratings.rating("m1")).toBe(6);
+    expect(ratings.readsPending).toBe(false);
+  });
+
+  it("asks again when a read from before a refused write lands with nothing to restore", async () => {
+    const reads: ReturnType<typeof deferred<number>>[] = [];
+    const write = deferred<number>();
+    const ratings = new PhotoCullRatings({
+      read: () => {
+        const done = deferred<number>();
+        reads.push(done);
+        return done.promise;
+      },
+      write: () => write.promise,
+    });
+    ratings.want(["m1"]);
+    ratings.rate("m1", 3);
+    write.reject(new Error("refused"));
+    await flush();
+    expect(reads).toHaveLength(1);
+    reads[0].resolve(2);
+    await flush();
+    expect(reads).toHaveLength(2);
+    reads[1].resolve(4);
+    await flush();
+    expect(ratings.rating("m1")).toBe(4);
+  });
+
   it("records a failed read, skips it on later asks, and retries only the failures", async () => {
     const read = vi.fn(async (id: string) => {
       if (id === "b") throw new Error("offline");

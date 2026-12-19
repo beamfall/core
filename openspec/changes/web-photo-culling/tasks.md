@@ -39,6 +39,8 @@
       - Review (2026-12-18): a failed read is recorded (aborted or superseded reads are not), so
         "Checking ratings" ends with an error and a Retry of only the failed reads; compare asks
         again only when its photos change.
+      - Review (2026-12-18): a refused write on a photo whose rating was unknown reads it again
+        (a read from before the write asks again when it lands) instead of leaving it unknown.
 - [x] 2.3 Tests: 4 then 0 sends 8 then 0; a refused write reverts; overlapping keys send one
       request; odd server ratings round up; invalidation refetches
 
