@@ -1,5 +1,5 @@
 import { join, resolve } from "node:path";
-import { type BrowserContext, type PlaywrightTestOptions, test as base } from "@playwright/test";
+import { type BrowserContext, test as base, type PlaywrightTestOptions } from "@playwright/test";
 import { enrollRole, storageStateFor } from "./harness";
 import { harnessAuthDir, harnessState } from "./spec";
 
@@ -24,7 +24,7 @@ export async function markProfilePicked(context: BrowserContext): Promise<void> 
   }, PROFILE_PICKED_KEY);
 }
 
-type StorageState = Exclude<PlaywrightTestOptions["storageState"], undefined>;
+export type StorageState = Exclude<PlaywrightTestOptions["storageState"], undefined>;
 
 // The storageState global-setup writes for the enrolled viewer browser.
 export function sharedViewerStatePath(): string {

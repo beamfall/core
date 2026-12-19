@@ -50,10 +50,18 @@ test("manifest lists exactly the driven states at both viewports", async ({}, te
 
 for (const [key, driver] of Object.entries(CATALOG_DRIVERS)) {
   test.describe(key, () => {
-    test.use({
-      storageState:
-        driver.auth === "none" ? { cookies: [], origins: [] } : authStatePath(driver.auth),
-    });
+    // A value given to test.use replaces the storageState fixture, so a viewer state
+    // asks for its worker's own viewer device here (CORE-4643).
+    if (driver.auth === "viewer") {
+      test.use({
+        storageState: async ({ workerViewerState }, use) => use(await workerViewerState()),
+      });
+    } else {
+      test.use({
+        storageState:
+          driver.auth === "none" ? { cookies: [], origins: [] } : authStatePath(driver.auth),
+      });
+    }
     test(key, async ({ page }, testInfo) => {
       await page.clock.setFixedTime(FIXED_NOW);
       await routeVolatileData(page);

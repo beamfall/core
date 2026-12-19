@@ -14,7 +14,14 @@ import {
   expectNoHorizontalDocumentOverflow,
   harnessAuthDir,
 } from "./lib/spec";
-import { type Browser, expect, markProfilePicked, type Page, test } from "./lib/test";
+import {
+  type Browser,
+  expect,
+  markProfilePicked,
+  type Page,
+  type StorageState,
+  test,
+} from "./lib/test";
 import {
   FIXTURE_COLLECTION,
   FIXTURE_ENTITY,
@@ -381,14 +388,18 @@ test.describe("UI state inventory enroll golden", () => {
   });
 });
 
-// Each role is a storage state global-setup writes; the default seeded Profile is the owner.
+// Each role is a storage state global-setup writes, or an enrolled one (the worker's
+// own viewer device, never the shared viewer.json: CORE-4643); the default seeded
+// Profile is the owner. Only the empty state stays unenrolled.
+const UNENROLLED: StorageState = { cookies: [], origins: [] };
+
 async function asRole(
   browser: Browser,
-  state: string | { cookies: []; origins: [] },
+  state: string | StorageState,
 ): Promise<{ page: Page; close: () => Promise<void> }> {
   const storageState = typeof state === "string" ? join(harnessAuthDir(), state) : state;
   const context = await browser.newContext({ storageState });
-  if (typeof state === "string") await markProfilePicked(context);
+  if (state !== UNENROLLED) await markProfilePicked(context);
   const page = await context.newPage();
   return { page, close: () => context.close() };
 }
@@ -432,8 +443,11 @@ test.describe("UI state inventory roles", () => {
     }
   });
 
-  test("a viewer device is turned away from Manage", async ({ browser }, testInfo) => {
-    const { page, close } = await asRole(browser, "viewer.json");
+  test("a viewer device is turned away from Manage", async ({
+    browser,
+    workerViewerState,
+  }, testInfo) => {
+    const { page, close } = await asRole(browser, await workerViewerState());
     try {
       await page.goto("/web/manage/libraries");
       await expect(page).toHaveURL(/\/web\/?$/);
@@ -447,7 +461,7 @@ test.describe("UI state inventory roles", () => {
   test("an unenrolled browser lands on enroll, or on setup for a fresh server", async ({
     browser,
   }, testInfo) => {
-    const { page, close } = await asRole(browser, { cookies: [], origins: [] });
+    const { page, close } = await asRole(browser, UNENROLLED);
     try {
       await page.goto("/web/");
       await expect(page).toHaveURL(/\/web\/enroll$/);
