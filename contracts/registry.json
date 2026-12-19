@@ -194,6 +194,18 @@
       "knownDrift": []
     },
     {
+      "boundary": "offline-pack-hybrid-wrap-vectors",
+      "producer": "beamfall",
+      "artifact": "internal/conformance/testdata/offlinepack-wrap/v2.0.0/vectors.json",
+      "artifactSHA256": "ae653b639458255f19e746064e8127ede5290476933c30af19af0931660a1bf8",
+      "version": "2.0.0",
+      "activeArtifactVersion": "2.0.0",
+      "license": "AGPL",
+      "consumers": ["beamfall-apple", "beamfall-android-ui"],
+      "conformanceTest": "internal/conformance/offlinepack_hybrid_wrap_vectors_test.go (CORE-4781: regenerates H01-H14 from internal/offlinepack/testdata/hybrid_wrap_v2.json, replays each vector with split ML-KEM-768 and P-256 keys, and checks the registry pin)",
+      "knownDrift": []
+    },
+    {
       "boundary": "player-spec",
       "producer": "beamfall",
       "artifact": "contracts/player-spec/v1/",
