@@ -660,6 +660,7 @@ export function PhotoCullView({
           failedOf={(id) => ratings.failed(id)}
           paneRefs={paneRefs}
           onChange={setCompare}
+          onUpdate={(update) => setCompare((current) => (current ? update(current) : current))}
           onHover={setHoverPane}
           onClose={closeCompare}
         />
@@ -850,6 +851,7 @@ function CompareView({
   failedOf,
   paneRefs,
   onChange,
+  onUpdate,
   onHover,
   onClose,
 }: {
@@ -862,6 +864,8 @@ function CompareView({
   failedOf: (id: string) => boolean;
   paneRefs: React.RefObject<(HTMLElement | null)[]>;
   onChange: (next: CompareState) => void;
+  /** Applies a change to the latest state, so fast wheel and drag input never lose a step. */
+  onUpdate: (update: (current: CompareState) => CompareState) => void;
   onHover: (pane: number | null) => void;
   onClose: () => void;
 }) {
@@ -968,11 +972,14 @@ function CompareView({
               }}
               onFocus={() => onChange(focusPane(state, pane))}
               onHover={(inside) => onHover(inside ? pane : null)}
-              onTransform={(change) => {
-                // The loupe is a temporary look: it never changes a pane's saved framing.
-                if (state.loupe !== null) return;
-                onChange(transformPane(focusPane(state, pane), pane, change));
-              }}
+              onTransform={(change) =>
+                onUpdate((current) =>
+                  // The loupe is a temporary look: it never changes a pane's saved framing.
+                  current.loupe !== null
+                    ? current
+                    : transformPane(focusPane(current, pane), pane, change),
+                )
+              }
             />
           );
         })}

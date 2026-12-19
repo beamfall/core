@@ -71,6 +71,8 @@
       - Review (2026-12-18): opening compare moves focus to pane A's button.
       - Review (2026-12-18): a pane's image follows the artwork loading rule: `dominantColor`
         backdrop, `data-loaded` on load or when already cached, reset when the loupe swaps it.
+      - Review (2026-12-18): wheel zoom and drag pan apply to the latest compare state, so
+        input that arrives before a render keeps every step.
 - [x] 4.2 Option/Alt loupe on B panes, ended by keyup, Escape, blur, hidden page or close
       - Review (2026-12-18): a pointer resting on pane A no longer blocks the loupe; the focused
         B pane takes it.

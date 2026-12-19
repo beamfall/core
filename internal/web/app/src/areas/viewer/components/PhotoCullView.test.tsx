@@ -732,6 +732,23 @@ describe("lock-zoom-position", () => {
     expect(img.dataset.loaded).toBe("true");
   });
 
+  it("keeps every zoom step when wheel events arrive before a render", async () => {
+    renderView();
+    openCompareOf(2);
+    const transform = screen.getByTestId("photo-cull-transform-A");
+    const pane = transform.parentElement as HTMLElement;
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 200 }),
+    );
+    // Dispatched outside act, so React has not rendered between the two.
+    const wheel = () =>
+      new WheelEvent("wheel", { deltaY: -100, clientX: 150, clientY: 100, cancelable: true });
+    pane.dispatchEvent(wheel());
+    pane.dispatchEvent(wheel());
+    await act(async () => {});
+    expect(Number(transform.dataset.scale)).toBeCloseTo(1.15 * 1.15);
+  });
+
   it("zooms at the pointer's place on a portrait photo, not the pane's", async () => {
     renderView({ imageURL: async () => "/full.jpg" });
     openCompareOf(2);
