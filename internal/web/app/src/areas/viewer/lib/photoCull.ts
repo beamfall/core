@@ -398,6 +398,8 @@ export class PhotoCullRatings {
   private readonly queued = new Set<string>();
   private readonly reading = new Set<string>();
   private readonly writing = new Set<string>();
+  /** Writes started per photo; a read started before the latest write is stale even once it settles. */
+  private readonly writes = new Map<string, number>();
   private controller = new AbortController();
   private generation = 0;
   private disposed = false;
@@ -451,13 +453,17 @@ export class PhotoCullRatings {
       if (this.known.has(id)) continue;
       this.reading.add(id);
       const generation = this.generation;
+      const writes = this.writes.get(id) ?? 0;
       this.api
         .read(id, this.controller.signal)
         .then(
           (rating) => {
             if (this.disposed || generation !== this.generation) return;
-            // A write in flight owns the value until it settles.
-            if (!this.writing.has(id)) this.known.set(id, rating);
+            // A write in flight owns the value until it settles, and a read started before a
+            // write never replaces what that write stored.
+            if (!this.writing.has(id) && (this.writes.get(id) ?? 0) === writes) {
+              this.known.set(id, rating);
+            }
             this.changed();
           },
           () => {
@@ -481,6 +487,7 @@ export class PhotoCullRatings {
     const previous = this.known.get(mediaID);
     const rating = starsRating(stars);
     this.writing.add(mediaID);
+    this.writes.set(mediaID, (this.writes.get(mediaID) ?? 0) + 1);
     this.failedIDs.delete(mediaID);
     this.known.set(mediaID, rating);
     this.changed();

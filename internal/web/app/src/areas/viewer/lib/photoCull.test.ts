@@ -352,6 +352,20 @@ describe("photo cull ratings", () => {
     expect(ratings.rating("m1")).toBe(6);
   });
 
+  it("never lets a read started before a write replace the stored rating", async () => {
+    const read = deferred<number>();
+    const write = deferred<number>();
+    const ratings = new PhotoCullRatings({ read: () => read.promise, write: () => write.promise });
+    ratings.want(["m1"]);
+    ratings.rate("m1", 3);
+    write.resolve(6);
+    await flush();
+    expect(ratings.rating("m1")).toBe(6);
+    read.resolve(2);
+    await flush();
+    expect(ratings.rating("m1")).toBe(6);
+  });
+
   it("keeps at most four reads in flight", async () => {
     const reads: { id: string; done: ReturnType<typeof deferred<number>> }[] = [];
     const ratings = new PhotoCullRatings({
