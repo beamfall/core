@@ -275,6 +275,10 @@ REMOTE
   if [ "$rc" -eq 0 ] && ! grep -qx "tree=$tree" "$out"; then
     echo "gate-host: the host did not report gating tree $tree" >&2; rc=4
   fi
+  # `gate` runs the steps the host skipped as macOS-only here: hand it their SKIP lines.
+  if [ -n "${GATE_HOST_MACOS_SKIPS:-}" ]; then
+    grep -E '^SKIP .*needs a macOS host' "$out" >"$GATE_HOST_MACOS_SKIPS"
+  fi
   rm -f "$out" "$out.done"
   return "$rc"
 }
@@ -333,10 +337,23 @@ PY
     require_clean
     tree=$(git -C "$toplevel" rev-parse 'HEAD^{tree}')
     echo "gate-host: gating $(git -C "$toplevel" rev-parse --short HEAD) (tree $tree) on $host, then the macOS-only steps here"
+    GATE_HOST_MACOS_SKIPS=$(mktemp "${TMPDIR:-/tmp}/gate-host-skips.XXXXXX") || exit 3
+    export GATE_HOST_MACOS_SKIPS
+    trap 'rm -f "$GATE_HOST_MACOS_SKIPS"' EXIT
     run_on "$host" "$target" || exit $?
-    # The macOS-only steps gate.sh skips on Linux (run_macos_step), in this machine's slot.
-    python3 "$here/gate-slot.py" enqueue --label "$repo macOS tail" -- \
-      make -C "$toplevel" --no-print-directory web-ui-e2e-smoke || exit $?
+    # The steps gate.sh skipped there as macOS-only (run_macos_step), run here in this machine's
+    # slot. A skipped step this script does not know fails the gate rather than going unrun.
+    tail_targets=()
+    while IFS= read -r skip; do
+      case $skip in
+        "SKIP web UI E2E smoke "*) tail_targets+=(web-ui-e2e-smoke) ;;
+        *) die "$host skipped a macOS-only step gate-host.sh cannot run here: ${skip:0:120}; gate on the Mac" 1 ;;
+      esac
+    done <"$GATE_HOST_MACOS_SKIPS"
+    for t in "${tail_targets[@]}"; do
+      python3 "$here/gate-slot.py" enqueue --label "$repo macOS tail" -- \
+        make -C "$toplevel" --no-print-directory "$t" || exit $?
+    done
     require_clean
     [ "$(git -C "$toplevel" rev-parse 'HEAD^{tree}')" = "$tree" ] ||
       die "HEAD moved while the gate ran; gate the new head" 2
