@@ -151,7 +151,9 @@ describe("photo cull stores in two tabs", () => {
     expect(stale.set("m3", "pick")).toBe("ok");
     expect(stored(storage)).toEqual({ m3: "pick" });
     expect(stale.get("m1")).toBeUndefined();
-    expect(photoCullLibraryCounts(SERVER, "p1", storage)).toEqual([{ libraryID: "lib1", count: 1 }]);
+    expect(photoCullLibraryCounts(SERVER, "p1", storage)).toEqual([
+      { libraryID: "lib1", count: 1 },
+    ]);
   });
 
   it("keeps another tab's flag when this tab writes", () => {
