@@ -86,7 +86,7 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	config, _, err := image.DecodeConfig(f)
+	config, format, err := image.DecodeConfig(f)
 	if err != nil {
 		return "", err
 	}
@@ -95,6 +95,9 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 	}
 	if _, err := f.Seek(0, 0); err != nil {
 		return "", err
+	}
+	if format != "jpeg" {
+		return imagePHashStream(f)
 	}
 	info, err := f.Stat()
 	if err != nil {
@@ -107,18 +110,7 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 	if _, err := io.ReadFull(f, data); err != nil {
 		return "", err
 	}
-	src := bytes.NewReader(data)
-	if _, format, err := image.DecodeConfig(src); err != nil || format != "jpeg" {
-		if _, err := src.Seek(0, io.SeekStart); err != nil {
-			return "", err
-		}
-		img, _, err := image.Decode(src)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("%016x", dHash64(img)), nil
-	}
-	hash, err := jpegDHash(data, ffmpeg.JPEGOrientation(src, int64(len(data))))
+	hash, err := jpegDHash(data, ffmpeg.JPEGOrientation(bytes.NewReader(data), int64(len(data))))
 	if err != nil {
 		return "", err
 	}
@@ -145,7 +137,8 @@ func jpegDHash(data []byte, orientation int) (uint64, error) {
 // sampled JPEG decode; larger files take the streaming decode.
 const imagePHashMaxFileBytes = 256 << 20
 
-// imagePHashStream is the streaming decode for files too large to buffer.
+// imagePHashStream is the standard library's streaming decode, for PNG, GIF
+// and JPEGs too large to buffer.
 func imagePHashStream(f *os.File) (string, error) {
 	img, format, err := image.Decode(f)
 	if err != nil {

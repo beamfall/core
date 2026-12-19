@@ -89,7 +89,7 @@ func (d *decoder) receiveExtend(t uint8) (int32, error) {
 	d.bits.n -= int32(t)
 	d.bits.m >>= t
 	s := int32(1) << t
-	x := int32(d.bits.a>>uint8(d.bits.n)) & (s - 1)
+	x := int32(d.bits.a>>uint8(d.bits.n)) & (s - 1) //nolint:gosec // as image/jpeg: 0 <= bits.n <= 32 and the mask keeps t <= 16 bits
 
 	// This adjustment, assuming two's complement, is a branchless equivalent of:
 	//
@@ -160,7 +160,7 @@ func (d *decoder) processDHT(n int) error {
 				// whose codeLength's high bits matches code.
 				// The high 8 bits of lutValue are the encoded value.
 				// The low 8 bits are 1 plus the codeLength.
-				base := uint8(code << (7 - i))
+				base := uint8(code << (7 - i)) //nolint:gosec // as image/jpeg: codes of length i+1 <= 8 fit a byte
 				lutValue := uint16(h.vals[x])<<8 | uint16(2+i)
 				for k := uint8(0); k < 1<<(7-i); k++ {
 					h.lut[base|k] = lutValue
@@ -211,7 +211,7 @@ func (d *decoder) decodeHuffman(h *huffman) (uint8, error) {
 			goto slowPath
 		}
 	}
-	if v := h.lut[(d.bits.a>>uint32(d.bits.n-lutSize))&0xff]; v != 0 {
+	if v := h.lut[(d.bits.a>>uint32(d.bits.n-lutSize))&0xff]; v != 0 { //nolint:gosec // as image/jpeg: bits.n >= lutSize on this path
 		n := (v & 0xff) - 1
 		d.bits.n -= int32(n)
 		d.bits.m >>= n
@@ -256,9 +256,9 @@ func (d *decoder) decodeBits(n int32) (uint32, error) {
 			return 0, err
 		}
 	}
-	ret := d.bits.a >> uint32(d.bits.n-n)
-	ret &= (1 << uint32(n)) - 1
+	ret := d.bits.a >> uint32(d.bits.n-n) //nolint:gosec // as image/jpeg: ensureNBits made bits.n >= n >= 0
+	ret &= (1 << uint32(n)) - 1           //nolint:gosec // as image/jpeg: callers pass 0 <= n <= 16
 	d.bits.n -= n
-	d.bits.m >>= uint32(n)
+	d.bits.m >>= uint32(n) //nolint:gosec // as image/jpeg: callers pass 0 <= n <= 16
 	return ret, nil
 }

@@ -52,7 +52,7 @@ type input struct {
 
 func readFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", name))
+	data, err := os.ReadFile(filepath.Join("testdata", name)) //nolint:gosec // committed fixture names
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func encoded(t *testing.T) []input {
 		gray := image.NewGray(rgba.Rect)
 		for y := 0; y < size.Y; y++ {
 			for x := 0; x < size.X; x++ {
-				c := color.RGBA{uint8(x * 37), uint8(y * 23), uint8((x ^ y) * 11), 255}
+				c := color.RGBA{uint8(x * 37), uint8(y * 23), uint8((x ^ y) * 11), 255} //nolint:gosec // the pattern wraps on purpose
 				rgba.SetRGBA(x, y, c)
 				gray.SetGray(x, y, color.Gray{c.G ^ c.R})
 			}
@@ -104,7 +104,7 @@ func encoded(t *testing.T) []input {
 // fill bytes or preceded by junk, at the first, middle and last marker.
 func damaged(t *testing.T) []input {
 	t.Helper()
-	rng := rand.New(rand.NewSource(7))
+	rng := rand.New(rand.NewSource(7)) //nolint:gosec // deterministic test corruption
 	var out []input
 	for _, name := range parallelFixtures {
 		data := readFixture(t, name)
@@ -211,11 +211,8 @@ func TestDecodeSampledMatchesStdlib(t *testing.T) {
 		}
 		var points []image.Point
 		sample := func(width, height int, visit func(x, y int)) {
-			rng := rand.New(rand.NewSource(int64(width*131 + height)))
-			points = points[:0]
-			for _, p := range []image.Point{{0, 0}, {width - 1, height - 1}, {width - 1, 0}, {0, height - 1}} {
-				points = append(points, p)
-			}
+			rng := rand.New(rand.NewSource(int64(width*131 + height))) //nolint:gosec // deterministic sample points
+			points = append(points[:0], image.Pt(0, 0), image.Pt(width-1, height-1), image.Pt(width-1, 0), image.Pt(0, height-1))
 			for i := 0; i < 64; i++ {
 				points = append(points, image.Pt(rng.Intn(width), rng.Intn(height)))
 			}
@@ -271,4 +268,20 @@ func sameImage(a, b image.Image) bool {
 		return ok && x.Rect == y.Rect && x.Stride == y.Stride && bytes.Equal(x.Pix, y.Pix)
 	}
 	return false
+}
+
+// TestRefusedLayoutsAllocateNoImage: a sampled decode refuses CMYK, RGB and
+// flex layouts before allocating the destination, so the image/jpeg fallback
+// is the only full-frame allocation.
+func TestRefusedLayoutsAllocateNoImage(t *testing.T) {
+	corner := func(_, _ int, visit func(x, y int)) { visit(0, 0) }
+	for _, name := range append(append([]string{}, fullOnlyFixtures...), refusedFixtures...) {
+		d := &decoder{sample: corner, workers: 1}
+		if _, err := d.decode(readFixture(t, name), false); !errors.Is(err, errNotHandled) {
+			t.Fatalf("%s: want errNotHandled, got %v", name, err)
+		}
+		if d.img1 != nil || d.img3 != nil || d.blackPix != nil {
+			t.Errorf("%s: allocated a destination before refusing", name)
+		}
+	}
 }

@@ -198,7 +198,7 @@ func (d *decoder) decodeMCUs(scan []scanComp, mxx, from, to int) error {
 									if err != nil {
 										return err
 									}
-									d.eobRun |= uint16(bits)
+									d.eobRun |= uint16(bits) //nolint:gosec // as image/jpeg: decodeBits(val0) with val0 <= 14 returns fewer than 16 bits
 								}
 								d.eobRun--
 								break

@@ -16,15 +16,32 @@ func (d *decoder) makeImg(mxx, myy int) {
 		return
 	}
 
+	subsampleRatio, flex := d.subsampling()
+	d.flex = flex
+
+	m := image.NewYCbCr(image.Rect(0, 0, 8*d.maxH*mxx, 8*d.maxV*myy), subsampleRatio)
+	d.img3 = m.SubImage(image.Rect(0, 0, d.width, d.height)).(*image.YCbCr)
+
+	if d.nComp == 4 {
+		h3, v3 := d.comp[3].h, d.comp[3].v
+		d.blackPix = make([]byte, 8*h3*mxx*8*v3*myy)
+		d.blackStride = 8 * h3 * mxx
+	}
+}
+
+// subsampling reports the destination's subsample ratio, or flex for a
+// non-standard layout. It is split out of makeImg so a sampled decode can
+// refuse flex layouts before allocating.
+func (d *decoder) subsampling() (subsampleRatio image.YCbCrSubsampleRatio, flex bool) {
 	// Determine if we need flex mode for non-standard subsampling.
 	// Flex mode is needed when:
 	// - Cb and Cr have different sampling factors, or
 	// - The Y component doesn't have the maximum sampling factors, or
 	// - The ratio doesn't match any standard YCbCrSubsampleRatio.
-	subsampleRatio := image.YCbCrSubsampleRatio444
+	subsampleRatio = image.YCbCrSubsampleRatio444
 	if d.comp[1].h != d.comp[2].h || d.comp[1].v != d.comp[2].v ||
 		d.maxH != d.comp[0].h || d.maxV != d.comp[0].v {
-		d.flex = true
+		flex = true
 	} else {
 		hRatio := d.maxH / d.comp[1].h
 		vRatio := d.maxV / d.comp[1].v
@@ -42,18 +59,10 @@ func (d *decoder) makeImg(mxx, myy int) {
 		case 0x42:
 			subsampleRatio = image.YCbCrSubsampleRatio410
 		default:
-			d.flex = true
+			flex = true
 		}
 	}
-
-	m := image.NewYCbCr(image.Rect(0, 0, 8*d.maxH*mxx, 8*d.maxV*myy), subsampleRatio)
-	d.img3 = m.SubImage(image.Rect(0, 0, d.width, d.height)).(*image.YCbCr)
-
-	if d.nComp == 4 {
-		h3, v3 := d.comp[3].h, d.comp[3].v
-		d.blackPix = make([]byte, 8*h3*mxx*8*v3*myy)
-		d.blackStride = 8 * h3 * mxx
-	}
+	return subsampleRatio, flex
 }
 
 // scanComp is one component of a scan (named for jpeglattice's workers).
@@ -161,6 +170,9 @@ func (d *decoder) processSOS(n int) error {
 	mxx := (d.width + 8*d.maxH - 1) / (8 * d.maxH)
 	myy := (d.height + 8*d.maxV - 1) / (8 * d.maxV)
 	if d.img1 == nil && d.img3 == nil {
+		if d.sample != nil && !d.sampledLayout() {
+			return errNotHandled
+		}
 		d.makeImg(mxx, myy)
 		if d.sample != nil {
 			if err := d.buildLattice(); err != nil {
@@ -300,7 +312,7 @@ func (d *decoder) processSOS(n int) error {
 											if err != nil {
 												return err
 											}
-											d.eobRun |= uint16(bits)
+											d.eobRun |= uint16(bits) //nolint:gosec // as image/jpeg: decodeBits(val0) with val0 <= 14 returns fewer than 16 bits
 										}
 										d.eobRun--
 										break
@@ -397,7 +409,7 @@ func (d *decoder) refine(b *block, h *huffman, zigStart, zigEnd, delta int32) er
 						if err != nil {
 							return err
 						}
-						d.eobRun |= uint16(bits)
+						d.eobRun |= uint16(bits) //nolint:gosec // as image/jpeg: decodeBits(val0) with val0 <= 14 returns fewer than 16 bits
 					}
 					break loop
 				}

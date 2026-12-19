@@ -145,7 +145,7 @@ const (
 )
 
 func c(x uint64, bits int) int32 {
-	return int32((x + (1 << (59 - bits))) >> (60 - bits))
+	return int32((x + (1 << (59 - bits))) >> (60 - bits)) //nolint:gosec // as image/jpeg: fixed-point constants below 2^61 keep the result within int32
 }
 
 // fdct implements the forward DCT.

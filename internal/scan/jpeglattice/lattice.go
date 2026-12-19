@@ -49,11 +49,25 @@ type lattice struct {
 	rowMask [maxComponents][]uint8
 }
 
+// sampledLayout reports whether a sampled decode handles this frame: gray or
+// standard-subsampled YCbCr. It runs before the destination is allocated, so a
+// refused layout (CMYK, RGB, 2 components, flex subsampling) costs no pixels.
+func (d *decoder) sampledLayout() bool {
+	switch d.nComp {
+	case 1:
+		return true
+	case 3:
+		_, flex := d.subsampling()
+		return !d.isRGB() && !flex
+	}
+	return false
+}
+
 // buildLattice runs once the destination image exists. It records every
 // sampled pixel's position in each component plane, using the image's own
 // offset arithmetic so the mapping is exactly the one reconstructBlock writes.
 func (d *decoder) buildLattice() error {
-	if d.flex || d.nComp == 2 || d.nComp == 4 || (d.nComp == 3 && d.isRGB()) {
+	if d.flex || !d.sampledLayout() {
 		return errNotHandled
 	}
 	l := &lattice{}
