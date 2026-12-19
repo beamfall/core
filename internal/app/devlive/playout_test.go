@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/beamfall/core/internal/scrape"
 )
 
 // clip writes a test-pattern MP4 of the given length, or skips without FFmpeg.
@@ -42,15 +44,18 @@ func serveClip(t *testing.T, path string) string {
 	return server.URL + "/clip.mp4"
 }
 
-// Two programmes played back to back, as the schedule airs them, join into
-// one MPEG-TS whose video timestamps keep rising across the boundary.
+// loopbackEngine lets playProgramme's range proxy read a test server.
+var loopbackEngine = scrape.New(scrape.WithInsecureLoopback())
+
+// Two programmes played back to back through the range proxy, as the schedule
+// airs them, join into one MPEG-TS whose video timestamps keep rising across the boundary.
 func TestPrivatePlayoutEncodeBoundary(t *testing.T) {
 	url := serveClip(t, clip(t, "2"))
 	var stream bytes.Buffer
 	for i, offset := range []time.Duration{0, 2 * time.Second} {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		before := stream.Len()
-		err := encode(ctx, url, &stream, 0, offset)
+		err := playProgramme(ctx, loopbackEngine, &stream, programme{title: "fixture", url: url, seconds: 2}, 0, offset)
 		cancel()
 		if err != nil {
 			t.Fatalf("programme %d: %v", i, err)
@@ -98,7 +103,7 @@ func TestPrivatePlayoutEncodeDeadline(t *testing.T) {
 	defer cancel()
 	var out bytes.Buffer
 	started := time.Now()
-	_ = encode(ctx, url, &out, 0, 0)
+	_ = playProgramme(ctx, loopbackEngine, &out, programme{title: "fixture", url: url, seconds: 30}, 0, 0)
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		t.Fatalf("encoder ended before its deadline after %v", time.Since(started))
 	}
