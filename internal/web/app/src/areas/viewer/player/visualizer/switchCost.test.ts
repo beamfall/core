@@ -30,9 +30,18 @@ describe("SwitchCosts", () => {
     costs.recordFrame(key, FIXED + visualMs, PX, PX);
     costs.recordFrame(key, FIXED + visualMs, PX, PX);
   };
-  // A switch at `s` per side: both visuals at s^2 of their cost, then the fixed passes.
-  const switched = (costs: SwitchCosts, a: string, b: string, sum: number, s: number) =>
-    costs.recordSwitch(a, b, FIXED + s * s * sum, s * s * PX, PX);
+  // A switch at `s` per side: both visuals and the blend at s^2 of their cost, then the fixed
+  // passes.
+  const switched = (
+    costs: SwitchCosts,
+    a: string,
+    b: string,
+    sum: number,
+    s: number,
+    blendMs = 0,
+  ) => costs.recordSwitch(a, b, FIXED + s * s * (sum + blendMs), s * s * PX, PX);
+  const fixedMs = (costs: SwitchCosts) => ((costs.fixedMsPerMp ?? Number.NaN) * PX) / 1e6;
+  const blendMs = (costs: SwitchCosts) => ((costs.blendMsPerMp ?? Number.NaN) * PX) / 1e6;
   const visualMs = (costs: SwitchCosts, key: string) =>
     ((costs.visualMsPerMp(key) ?? Number.NaN) * PX) / 1e6;
 
@@ -88,7 +97,11 @@ describe("SwitchCosts", () => {
     expect(((costs.fixedMsPerMp ?? 0) * PX) / 1e6).toBeCloseTo(FIXED);
     expect(visualMs(costs, "a")).toBeCloseTo(10);
     expect(visualMs(costs, "b")).toBeCloseTo(2);
-    // 5 + s^2 * 12 <= 15 holds at 0.9.
+    // One scale cannot tell the fixed passes from a blend of 10 ms and none: 32 * s^2 <= 15.
+    expect(costs.scale("a", "b", PX, PX)).toBe(0.6);
+    // A second scale can: 5 + s^2 * 12 <= 15 holds at 0.9.
+    switched(costs, "a", "b", 12, 0.7);
+    expect(blendMs(costs)).toBeCloseTo(0);
     expect(costs.scale("a", "b", PX, PX)).toBe(0.9);
     // A light pair keeps the render size.
     frame(costs, "c", 3);
@@ -168,6 +181,43 @@ describe("SwitchCosts", () => {
     switched(costs, "a", "b", 12, 0.5);
     expect(((costs.fixedMsPerMp ?? 0) * PX) / 1e6).toBeCloseTo(FIXED);
   });
+
+  // CORE-4757: the blend renders at the switch's scale, so counting it with the passes at the
+  // canvas size predicts a switch at a larger scale too cheap.
+  it("fits the blend apart from the fixed passes once switches ran at two scales", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 4);
+    frame(costs, "b", 4);
+    switched(costs, "a", "b", 8, 0.5, 4);
+    switched(costs, "a", "b", 8, 0.7, 4);
+    expect(fixedMs(costs)).toBeCloseTo(FIXED);
+    expect(blendMs(costs)).toBeCloseTo(4);
+    // 5 + 8 + 4 = 17 does not fit at the render size; 5 + 0.81 * 12 does at 0.9.
+    expect(costs.scale("a", "b", PX, PX)).toBe(0.9);
+  });
+
+  it("tells the blend from the fixed passes with switches at the render size", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 4);
+    frame(costs, "b", 4);
+    switched(costs, "a", "b", 8, 1, 4);
+    switched(costs, "a", "b", 8, 0.5, 4);
+    expect(fixedMs(costs)).toBeCloseTo(FIXED);
+    expect(blendMs(costs)).toBeCloseTo(4);
+  });
+
+  it.each([0, 4, 12])(
+    "never predicts a switch too cheap from switches at one scale, with a %i ms blend",
+    (blendCost) => {
+      const costs = new SwitchCosts();
+      frame(costs, "a", 4);
+      frame(costs, "b", 4);
+      switched(costs, "a", "b", 8, 0.5, blendCost);
+      expect(costs.blendMsPerMp).toBeUndefined();
+      const s = costs.scale("a", "b", PX, PX);
+      expect(FIXED + s * s * (8 + blendCost)).toBeLessThanOrEqual(SWITCH_BUDGET_MS);
+    },
+  );
 
   it("scales the fixed passes with the canvas", () => {
     const costs = new SwitchCosts();

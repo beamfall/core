@@ -9,10 +9,12 @@
 //
 // The renderer times whole frames with fences it polls without waiting. Fences inside a frame
 // cannot split it: Chrome on ANGLE Metal reports every fence of a frame signalled at once, flush
-// or not. So a frame's time is modelled as T = f * canvasMp + v * renderMp, with f the passes at
-// the canvas size and v the visual, both in ms per million pixels. A frame of one visual gives
-// that visual's total. A switch frame at a lower scale draws the two visuals again at fewer
-// pixels, which with both their totals known separates f from v.
+// or not. So a frame of one visual is modelled as T = f * canvasMp + v * renderMp, with f the
+// passes at the canvas size and v the visual, both in ms per million pixels; a switch frame adds
+// the other visual and the blend, b * switchMp, at the switch's scale. A frame of one visual
+// gives that visual's total. Less the two visuals' totals at its scale, a switch frame leaves
+// f * (1 - share) + b * ratio: switches at two scales tell f from b. Until then the prediction
+// takes whichever share between them costs more at the scale it predicts.
 
 /** The share of a 60 Hz frame a switch may predict, leaving room for the page and compositor. */
 export const SWITCH_BUDGET_MS = (1000 / 60) * 0.9;
@@ -27,9 +29,12 @@ const SETTLED = 4;
 /** A settled estimate clamps a sample to this factor of itself either way, so a stalled poll or
  * a burst of other GPU work moves it only a step. */
 const OUTLIER = 2;
-/** The least share of a switch frame's pixel cost that must differ from the two visuals' own
- * frames for it to separate the fixed passes: near a scale of 0.7 per side it cannot. */
+/** The least share of a switch frame that the fixed passes' own pixels make up for a single
+ * scale's switches to report them: near a scale of 0.7 per side they cannot. */
 const SEPARATION = 0.25;
+/** How far apart, as 1 - cos^2 of the angle between them, two scales' switches must be to fit
+ * the fixed passes and the blend apart. */
+const DISTINCT = 0.05;
 /** The least share of a visual's own measured frame counted as its cost, whatever the fixed
  * passes' estimate: an estimate that leaves a visual nothing would predict a switch free. */
 const VISUAL_FLOOR = 0.25;
@@ -72,6 +77,90 @@ interface Frame {
 
 const valid = (n: number) => Number.isFinite(n) && n > 0;
 
+// A switch frame less its two visuals' own frames at its scale, per million canvas pixels:
+// y = f * x1 + b * x2, with x1 = 1 - share and x2 = its render pixels per canvas pixel.
+interface Residual {
+  x1: number;
+  x2: number;
+  y: number;
+}
+
+// The running mean of one scale step's residuals: samples weigh alike until SETTLED, then EMA,
+// and a settled step moves only a step on an outlier.
+interface Step {
+  mean: Residual;
+  samples: number;
+}
+
+function addStep(step: Step | undefined, r: Residual): Step {
+  if (!step) return { mean: r, samples: 1 };
+  const samples = step.samples + 1;
+  const w = samples <= SETTLED ? 1 / samples : EMA;
+  const { mean } = step;
+  const span = Math.abs(mean.y) * (OUTLIER - 1);
+  const y =
+    samples <= SETTLED || span === 0 ? r.y : Math.min(mean.y + span, Math.max(mean.y - span, r.y));
+  return {
+    mean: {
+      x1: mean.x1 + w * (r.x1 - mean.x1),
+      x2: mean.x2 + w * (r.x2 - mean.x2),
+      y: mean.y + w * (y - mean.y),
+    },
+    samples,
+  };
+}
+
+// The fixed passes, f in ms per million canvas pixels, and the blend, b in ms per million
+// switch render pixels.
+interface Split {
+  f: number;
+  b: number;
+}
+
+// The splits a residual allows with f in [0, fMax] and b >= 0: the ends of a segment, or none.
+function segment(r: Residual, fMax: number): Split[] {
+  const bAt = (f: number) => (r.y - f * r.x1) / r.x2;
+  // b(f) >= 0 holds for f <= y / x1 when x1 > 0, f >= y / x1 when x1 < 0, and wherever y >= 0
+  // when x1 is 0.
+  let lo = 0;
+  let hi = fMax;
+  if (r.x1 > 0) hi = Math.min(hi, r.y / r.x1);
+  else if (r.x1 < 0) lo = Math.max(lo, r.y / r.x1);
+  else if (r.y < 0) return [];
+  if (!(hi >= lo)) return [];
+  return [
+    { f: lo, b: Math.max(0, bAt(lo)) },
+    { f: hi, b: Math.max(0, bAt(hi)) },
+  ];
+}
+
+// The least-squares split over two or more scale steps, with f in [0, fMax] and b >= 0; none
+// when the steps lie too near one direction to tell f from b.
+function fit(steps: Residual[], fMax: number): Split | undefined {
+  let s11 = 0;
+  let s12 = 0;
+  let s22 = 0;
+  let s1y = 0;
+  let s2y = 0;
+  for (const { x1, x2, y } of steps) {
+    s11 += x1 * x1;
+    s12 += x1 * x2;
+    s22 += x2 * x2;
+    s1y += x1 * y;
+    s2y += x2 * y;
+  }
+  const det = s11 * s22 - s12 * s12;
+  if (!(s11 > 0 && s22 > 0) || det / (s11 * s22) < DISTINCT) return undefined;
+  const clampF = (f: number) => Math.min(fMax, Math.max(0, f));
+  const sse = ({ f, b }: Split) => steps.reduce((e, r) => e + (r.y - f * r.x1 - b * r.x2) ** 2, 0);
+  const free = { f: (s1y * s22 - s2y * s12) / det, b: (s2y * s11 - s1y * s12) / det };
+  if (free.f >= 0 && free.f <= fMax && free.b >= 0) return free;
+  // On a bound: the best split along each edge of the feasible region.
+  const edges: Split[] = [0, fMax].map((f) => ({ f, b: Math.max(0, (s2y - f * s12) / s22) }));
+  edges.push({ f: clampF(s1y / s11), b: 0 });
+  return edges.reduce((best, e) => (sse(e) < sse(best) ? e : best));
+}
+
 // A switch frame kept until its incoming visual's own frames are measured.
 interface PendingSwitch {
   outKey: string;
@@ -86,13 +175,47 @@ const PENDING_FRAMES = 2;
 
 export class SwitchCosts {
   private readonly frames = new Map<string, Frame>();
-  private fixedEstimate: Estimate | undefined;
-  // Switch frames into a visual not yet measured. Once its own frames are, they separate the
-  // fixed passes: a walk through visuals not seen before has no other switch that can.
+  // Switch residuals by scale step, keyed by their share of the two visuals' own frames.
+  private readonly steps = new Map<number, Step>();
+  // Switch frames into a visual not yet measured. Once its own frames are, they become a
+  // residual: a walk through visuals not seen before has no other switch that gives one.
   private pending: { inKey: string; switches: PendingSwitch[] } | undefined;
 
+  // No fixed cost exceeds the cheapest whole frame of one visual.
+  private fMax(): number {
+    let least = Number.POSITIVE_INFINITY;
+    for (const frame of this.frames.values()) least = Math.min(least, frame.total.value);
+    return least;
+  }
+
+  // The splits a prediction considers: the fit once two scales tell f from b; while one scale
+  // cannot, the ends of what it allows; with no switch measured, everything is the visuals'.
+  private splits(): Split[] {
+    const residuals = [...this.steps.values()].map((s) => s.mean);
+    if (residuals.length === 0) return [{ f: 0, b: 0 }];
+    const fMax = this.fMax();
+    const fitted = residuals.length > 1 ? fit(residuals, fMax) : undefined;
+    if (fitted) return [fitted];
+    // One direction only: its mean, weighted alike per step.
+    const n = residuals.length;
+    const mean = residuals.reduce(
+      (m, r) => ({ x1: m.x1 + r.x1 / n, x2: m.x2 + r.x2 / n, y: m.y + r.y / n }),
+      { x1: 0, x2: 0, y: 0 },
+    );
+    const ends = segment(mean, fMax);
+    return ends.length > 0 ? ends : [{ f: 0, b: 0 }];
+  }
+
+  // The fixed passes as reported: fitted, or from one scale's switches at the end that gives
+  // the visuals the least, once their own pixels make up enough of the frame to tell.
   private get fixed(): number | undefined {
-    return this.fixedEstimate?.value;
+    const residuals = [...this.steps.values()].map((s) => s.mean);
+    if (residuals.length === 0) return undefined;
+    const fitted = residuals.length > 1 ? fit(residuals, this.fMax()) : undefined;
+    if (fitted) return fitted.f;
+    if (residuals.length > 1 || residuals[0].x1 < SEPARATION) return undefined;
+    const ends = segment(residuals[0], this.fMax());
+    return ends.length > 0 ? ends[1].f : undefined;
   }
 
   /** The passes at the canvas size, in ms per million canvas pixels, once separated. */
@@ -100,21 +223,32 @@ export class SwitchCosts {
     return this.fixed;
   }
 
+  /** The blend, in ms per million switch render pixels, once switches at two scales tell it
+   * from the passes at the canvas size. */
+  get blendMsPerMp(): number | undefined {
+    const residuals = [...this.steps.values()].map((s) => s.mean);
+    return residuals.length > 1 ? fit(residuals, this.fMax())?.b : undefined;
+  }
+
   /** A visual's own cost, in ms per million render pixels. Until the fixed passes are
    * separated it includes them, which errs towards a lower scale; after, it is never less than
    * VISUAL_FLOOR of the visual's frame. */
   visualMsPerMp(key: string): number | undefined {
+    return this.visualAt(key, this.fixed ?? 0);
+  }
+
+  private visualAt(key: string, f: number): number | undefined {
     const frame = this.frames.get(key);
     if (!frame) return undefined;
     const total = frame.total.value;
-    return Math.max(total * VISUAL_FLOOR, total - (this.fixed ?? 0)) / frame.ratio;
+    return Math.max(total * VISUAL_FLOOR, total - f) / frame.ratio;
   }
 
-  // The costliest measured visual, assumed for one not yet measured.
-  private costliest(): number | undefined {
+  // The costliest measured visual with fixed passes f, assumed for one not yet measured.
+  private costliest(f: number): number | undefined {
     let most: number | undefined;
     for (const key of this.frames.keys()) {
-      const cost = this.visualMsPerMp(key);
+      const cost = this.visualAt(key, f);
       if (cost !== undefined && (most === undefined || cost > most)) most = cost;
     }
     return most;
@@ -130,18 +264,24 @@ export class SwitchCosts {
     if (pending?.inKey !== key || total.samples < PENDING_FRAMES) return;
     this.pending = undefined;
     // The kept frames share one early estimate of this visual, so together they are one sample.
-    const samples = pending.switches
-      .map((s) => this.separate(s.outKey, key, s.ms, s.pixels, s.canvas))
-      .filter((n): n is number => n !== undefined);
-    if (samples.length === 0) return;
-    const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
-    this.fixedEstimate = blend(this.fixedEstimate, mean);
+    const residuals = pending.switches
+      .map((s) => this.residual(s.outKey, key, s.ms, s.pixels, s.canvas))
+      .filter((r): r is Residual => r !== undefined);
+    if (residuals.length === 0) return;
+    const n = residuals.length;
+    this.add(
+      residuals.reduce((m, r) => ({ x1: m.x1 + r.x1 / n, x2: m.x2 + r.x2 / n, y: m.y + r.y / n }), {
+        x1: 0,
+        x2: 0,
+        y: 0,
+      }),
+    );
   }
 
   /**
    * A switch frame: both visuals and the blend over `pixels` render pixels each, then the
-   * passes at the canvas size, in `ms`. With both visuals' own frames known it separates the
-   * fixed passes; until the incoming visual's are, it keeps the frame for that. The incoming
+   * passes at the canvas size, in `ms`. With both visuals' own frames known it adds a residual
+   * at its scale; until the incoming visual's are, it keeps the frame for that. The incoming
    * visual's cost comes from its own frames only: at a lower scale the fixed passes' share of
    * a switch frame does not scale with the visuals, so a switch would misjudge it.
    */
@@ -154,32 +294,41 @@ export class SwitchCosts {
       this.keep(outKey, inKey, ms, pixels, canvas);
       return;
     }
-    const sample = this.separate(outKey, inKey, ms, pixels, canvas);
-    if (sample !== undefined) this.fixedEstimate = blend(this.fixedEstimate, sample);
+    const r = this.residual(outKey, inKey, ms, pixels, canvas);
+    if (r) this.add(r);
   }
 
-  // The fixed passes' cost a switch frame gives with both visuals' own frames known.
-  private separate(
+  private add(r: Residual): void {
+    // Scale steps differ in share by at least 0.2 (2 s^2 per side): a key per step.
+    const key = Math.round((1 - r.x1) * 20);
+    this.steps.set(key, addStep(this.steps.get(key), r));
+  }
+
+  // A switch frame less its two visuals' own frames, with both known.
+  private residual(
     outKey: string,
     inKey: string,
     ms: number,
     pixels: number,
     canvas: number,
-  ): number | undefined {
+  ): Residual | undefined {
     const out = this.frames.get(outKey);
     const incoming = this.frames.get(inKey);
     if (!out || !incoming) return undefined;
     const total = (ms * 1e6) / canvas;
     const ratio = pixels / canvas;
-    // total = f + ratio * ((out.total - f) / out.ratio + (in.total - f) / in.ratio)
+    // total = f + ratio * ((out.total - f) / out.ratio + (in.total - f) / in.ratio + b)
     const share = ratio / out.ratio + ratio / incoming.ratio;
-    if (1 - share < SEPARATION) return undefined;
-    const sample =
-      (total - ratio * (out.total.value / out.ratio + incoming.total.value / incoming.ratio)) /
-      (1 - share);
-    // A sample outside what either visual's whole frame allows is noise, not a cost.
-    if (!(sample > 0) || sample > Math.min(out.total.value, incoming.total.value)) return undefined;
-    return sample;
+    const r = {
+      x1: 1 - share,
+      x2: ratio,
+      y: total - ratio * (out.total.value / out.ratio + incoming.total.value / incoming.ratio),
+    };
+    // A residual no fixed cost within either visual's whole frame and no blend could leave is
+    // noise, not a cost.
+    if (!Number.isFinite(r.y) || r.y > total) return undefined;
+    if (segment(r, Math.min(out.total.value, incoming.total.value)).length === 0) return undefined;
+    return r;
   }
 
   private keep(outKey: string, inKey: string, ms: number, pixels: number, canvas: number): void {
@@ -190,14 +339,20 @@ export class SwitchCosts {
 
   /**
    * The scale for a switch from outKey to inKey at `pixels` render pixels on a canvas of
-   * `canvas` pixels. A visual not yet measured, as after a rapid change, is assumed to cost as
-   * much as the costliest one measured; 1 while none is.
+   * `canvas` pixels: the lowest any split the measurements allow calls for. A visual not yet
+   * measured, as after a rapid change, is assumed to cost as much as the costliest one
+   * measured; 1 while none is.
    */
   scale(outKey: string, inKey: string, pixels: number, canvas: number): number {
-    const costliest = this.costliest();
-    if (costliest === undefined) return 1;
-    const out = this.visualMsPerMp(outKey) ?? costliest;
-    const incoming = this.visualMsPerMp(inKey) ?? costliest;
-    return switchScale(((this.fixed ?? 0) * canvas) / 1e6, ((out + incoming) * pixels) / 1e6);
+    if (this.frames.size === 0) return 1;
+    let scale = 1;
+    for (const { f, b } of this.splits()) {
+      const costliest = this.costliest(f) as number;
+      const out = this.visualAt(outKey, f) ?? costliest;
+      const incoming = this.visualAt(inKey, f) ?? costliest;
+      const s = switchScale((f * canvas) / 1e6, ((out + incoming + b) * pixels) / 1e6);
+      scale = Math.min(scale, s);
+    }
+    return scale;
   }
 }

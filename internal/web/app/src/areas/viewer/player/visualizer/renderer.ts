@@ -1524,7 +1524,15 @@ export class Renderer {
       r = { targets, renderWidth: w, renderHeight: h, active: false };
       this.reduced = r;
     }
-    this.copy(size.feedback[0], size.renderWidth, size.renderHeight, r.targets[2], w, h);
+    // Targets kept from an earlier switch may be smaller than this one asked for: fill them whole.
+    this.copy(
+      size.feedback[0],
+      size.renderWidth,
+      size.renderHeight,
+      r.targets[2],
+      r.renderWidth,
+      r.renderHeight,
+    );
     this.clearFeedback([r.targets[0], r.targets[1]]);
     r.active = true;
   }

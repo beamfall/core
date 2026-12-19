@@ -480,7 +480,7 @@ describe("Renderer geometry (CORE-2516)", () => {
   // CORE-4757: allocating at the start of a switch stalls it, so targets kept from an earlier
   // switch serve a later one that may render larger, and the scale only steps down.
   it("reuses a switch's lower-scale targets for a later switch that fits them", () => {
-    const { draw, r, count } = make();
+    const { draw, r, count, blits } = make();
     draw(640, 360);
     const size = r.size as { renderWidth: number; renderHeight: number };
     const priv = Renderer.prototype as unknown as Record<string, (...a: unknown[]) => void>;
@@ -491,6 +491,17 @@ describe("Renderer geometry (CORE-2516)", () => {
     priv.startReduced.call(r, size, 0.9);
     expect(reduced()).toBe(first);
     expect(count.textures).toBe(textures);
+    // The outgoing frame fills the kept targets whole, not the larger size this switch asked for.
+    expect(blits.at(-1)).toEqual([
+      0,
+      0,
+      size.renderWidth,
+      size.renderHeight,
+      0,
+      0,
+      first.renderWidth,
+      first.renderHeight,
+    ]);
     // A switch that needs fewer pixels steps down once.
     priv.startReduced.call(r, size, 0.5);
     expect(reduced()).not.toBe(first);
