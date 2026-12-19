@@ -90,7 +90,7 @@ func TestRestoreManagedPathRaceSwappedTrashDirStaysInRoot(t *testing.T) {
 	if err := restoreForRace(st, trash); err == nil {
 		t.Fatal("restore followed a trash directory swapped out of the Library, want refusal")
 	}
-	if data, err := os.ReadFile(filepath.Join(outsideDir, managedTrashEntryName)); err != nil || string(data) != "outside the library" {
+	if data, err := os.ReadFile(filepath.Join(outsideDir, managedTrashEntryName)); err != nil || string(data) != "outside the library" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("restore disturbed the file outside the Library: %q, %v", data, err)
 	}
 	if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) {
@@ -118,7 +118,7 @@ func TestRestoreManagedPathRaceSwappedTargetParentStaysInRoot(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(outsideDir, filepath.Base(original))); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("restore wrote the media outside the Library: %v", err)
 	}
-	if data, err := os.ReadFile(trash.TrashPath); err != nil || string(data) != "media" {
+	if data, err := os.ReadFile(trash.TrashPath); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("refused restore lost the trashed media: %q, %v", data, err)
 	}
 }
@@ -142,7 +142,7 @@ func TestRestoreManagedPathRaceSwappedEntrySymlinkNotPublished(t *testing.T) {
 	if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("refused restore left something at the Library path: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(outsideDir, managedTrashEntryName)); err != nil || string(data) != "outside the library" {
+	if data, err := os.ReadFile(filepath.Join(outsideDir, managedTrashEntryName)); err != nil || string(data) != "outside the library" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("restore disturbed the file outside the Library: %q, %v", data, err)
 	}
 }
@@ -190,7 +190,7 @@ func TestRestoreManagedPathRaceReplacedRootRefused(t *testing.T) {
 		t.Fatalf("restore wrote into the replacement root: %v", err)
 	}
 	movedTrash := filepath.Join(managedTrashRoot(moved), trash.TrashID, managedTrashEntryName)
-	if data, err := os.ReadFile(movedTrash); err != nil || string(data) != "media" {
+	if data, err := os.ReadFile(movedTrash); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("refused restore did not return the media to the trash: %q, %v", data, err)
 	}
 }
@@ -245,7 +245,7 @@ func TestRestoreManagedPathRaceParentIntoTrashRefused(t *testing.T) {
 	if err := restoreForRace(st, trash); !errors.Is(err, errManagedPathIdentity) {
 		t.Fatalf("restore through a parent redirected into the trash = %v, want errManagedPathIdentity", err)
 	}
-	if data, err := os.ReadFile(trash.TrashPath); err != nil || string(data) != "media" {
+	if data, err := os.ReadFile(trash.TrashPath); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("refused restore lost the trashed media: %q, %v", data, err)
 	}
 	if _, err := os.Lstat(filepath.Join(entryDir, "manifest.json")); err != nil {
@@ -267,10 +267,10 @@ func TestRestoreManagedPathCleanupRemovesOnlyManifest(t *testing.T) {
 	if err := restoreForRace(st, trash); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	if data, err := os.ReadFile(original); err != nil || string(data) != "media" {
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("restore did not put the media back: %q, %v", data, err)
 	}
-	if data, err := os.ReadFile(stray); err != nil || string(data) != "keep" {
+	if data, err := os.ReadFile(stray); err != nil || string(data) != "keep" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("restore cleanup removed an unexpected file: %q, %v", data, err)
 	}
 	if _, err := os.Lstat(filepath.Join(entryDir, "manifest.json")); !errors.Is(err, os.ErrNotExist) {
@@ -345,7 +345,7 @@ func TestVerifiedCopyRefusesSymlinkSource(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("verified copy published something for a symlink source: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "decoy")); err != nil || string(data) != "decoy" {
+	if data, err := os.ReadFile(filepath.Join(dir, "decoy")); err != nil || string(data) != "decoy" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("verified copy disturbed the link target: %q, %v", data, err)
 	}
 }
@@ -365,7 +365,7 @@ func TestVerifiedCopyKeepsReplacedSource(t *testing.T) {
 	if err := executeManagedMoveOn(fsys, move, "entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
 		t.Fatalf("verified copy with a replaced source = %v, want errManagedPathIdentity", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "entry")); err != nil || string(data) != "replacement" {
+	if data, err := os.ReadFile(filepath.Join(dir, "entry")); err != nil || string(data) != "replacement" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("verified copy removed the replacement source: %q, %v", data, err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {

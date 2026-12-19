@@ -1060,7 +1060,7 @@ func assertRestoreRefusedKeepsOutside(t *testing.T, st *store.Store, trash store
 	if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("refused restore wrote the Library path: %v", err)
 	}
-	if data, err := os.ReadFile(outside); err != nil || string(data) != "outside the library" {
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "outside the library" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("refused restore disturbed the file outside the Library: %q, %v", data, err)
 	}
 }
@@ -1184,7 +1184,7 @@ func TestDeleteManagedPathRefusesSymlinkedTrashDir(t *testing.T) {
 	if _, err := st.DeleteManagedPath(ctx, "library-local", original, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err == nil {
 		t.Fatal("DeleteManagedPath accepted a symlinked trash directory, want refusal")
 	}
-	if data, err := os.ReadFile(original); err != nil || string(data) != "media" {
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("refused delete disturbed the original: %q, %v", data, err)
 	}
 	if entries, err := os.ReadDir(outsideDir); err != nil || len(entries) != 0 {
@@ -1223,7 +1223,7 @@ func TestRestoreManagedPathSkipsUnsafeTrashInOtherRoot(t *testing.T) {
 	if _, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err != nil {
 		t.Fatalf("RestoreManagedPath from the second root: %v", err)
 	}
-	if data, err := os.ReadFile(original); err != nil || string(data) != "media" {
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
 		t.Fatalf("restored file: %q, %v", data, err)
 	}
 }

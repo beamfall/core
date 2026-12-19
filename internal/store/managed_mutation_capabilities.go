@@ -205,7 +205,7 @@ func (fsys rootManagedMoveFS) CreateTemp(dir, pattern string) (*os.File, string,
 		prefix, suffix = pattern[:i], pattern[i+1:]
 	}
 	for range 10000 {
-		name := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+suffix)
+		name := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+suffix) //nolint:gosec // G404: uniqueness comes from O_EXCL inside the os.Root, as in os.CreateTemp; the name is not a secret.
 		file, err := fsys.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
 			continue
