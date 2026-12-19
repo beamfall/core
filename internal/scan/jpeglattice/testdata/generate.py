@@ -23,7 +23,7 @@ def cj(name, args, src=ppm):
     r = subprocess.run(['cjpeg', '-quality', '85', *args, src], stdin=subprocess.DEVNULL, capture_output=True, check=True)
     open(name, 'wb').write(r.stdout)
 with tmp:
-    for tag, sf in [('444', '1x1'), ('422', '2x1'), ('420', '2x2'), ('440', '1x2'), ('411', '4x1')]:
+    for tag, sf in [('444', '1x1'), ('422', '2x1'), ('420', '2x2'), ('440', '1x2'), ('411', '4x1'), ('410', '4x2')]:
         cj(f'{tag}-rst1.jpg', ['-sample', sf, '-restart', '1'])
         cj(f'{tag}-rst3b.jpg', ['-sample', sf, '-restart', '3B', '-optimize'])
     cj('420-norst.jpg', ['-sample', '2x2'])
