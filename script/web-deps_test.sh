@@ -66,7 +66,7 @@ new_app "$APP"
 run "$APP"
 [[ "$RC" -eq 0 ]] || { cat "$TMP/out" >&2; fail "clean install failed"; }
 [[ "$(npm_calls)" -eq 1 ]] || fail "clean checkout must run npm ci once"
-grep -q -- '--prefix .* ci --no-audit --no-fund' "$NPM_LOG" || fail "install must be npm ci"
+grep -q -- '--prefix .* ci --include=dev --no-audit --no-fund' "$NPM_LOG" || fail "install must be npm ci"
 
 # Warm install: reused, npm never runs. A missing optional package is fine.
 run "$APP"
@@ -160,6 +160,41 @@ new_app "$NOGIT/app"
   BEAMFALL_WEB_DEPS_NPM="$FAKE_NPM" "$NOGIT/script/web-deps.sh") >"$TMP/out" 2>&1 \
   || fail "a checkout without git must still install: $(cat "$TMP/out")"
 [[ "$(npm_calls)" -eq 1 ]] || fail "no-git install must run npm once"
+
+# Optional packages for other platforms recorded without a directory: still fresh.
+OPT="$TMP/optional"
+new_app "$OPT"
+run "$OPT"
+node -e 'const f=process.argv[1];const j=require(f);j.packages["node_modules/fsevents"]={version:"2.3.3",optional:true};require("fs").writeFileSync(f,JSON.stringify(j))' \
+  "$OPT/node_modules/.package-lock.json"
+run "$OPT"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 0 ]] || fail "a recorded optional package without a directory must not be stale"
+
+# A lockfile bump on an owned install: reinstalled.
+node -e 'const f=process.argv[1];const j=require(f);j.packages["node_modules/playwright-core"].version="1.52.0";require("fs").writeFileSync(f,JSON.stringify(j))' \
+  "$OPT/package-lock.json"
+run "$OPT"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 1 ]] || fail "a lockfile bump must reinstall"
+
+# package.json drift from the lockfile root: stale, so npm ci runs and refuses it.
+DRIFT="$TMP/drift"
+new_app "$DRIFT"
+node -e 'const f=process.argv[1];const j=require(f);j.packages[""].devDependencies={"playwright-core":"1.50.0"};require("fs").writeFileSync(f,JSON.stringify(j))' \
+  "$DRIFT/package-lock.json"
+echo '{"name":"app","devDependencies":{"playwright-core":"1.50.0"}}' >"$DRIFT/package.json"
+run "$DRIFT"
+run "$DRIFT"
+[[ "$RC" -eq 0 && "$(npm_calls)" -eq 0 ]] || fail "matching package.json must reuse the install"
+echo '{"name":"app","devDependencies":{"playwright-core":"1.51.0"}}' >"$DRIFT/package.json"
+: >"$NPM_LOG"
+set +e
+FAKE_NPM_FAIL=1 BEAMFALL_WEB_DEPS_APP="$DRIFT" BEAMFALL_WEB_DEPS_NPM="$FAKE_NPM" \
+  "$ROOT/script/web-deps.sh" >"$TMP/out" 2>&1
+RC=$?
+set -e
+[[ "$RC" -ne 0 && "$(npm_calls)" -eq 1 ]] || fail "package.json drift must reach npm ci and fail"
+grep -q 'package.json devDependencies.playwright-core is 1.51.0' "$TMP/out" || fail "drift must be named"
+grep -q -- '--include=dev' "$NPM_LOG" || fail "npm ci must include dev dependencies"
 
 # No lockfile: refuse.
 mkdir -p "$TMP/nolock"

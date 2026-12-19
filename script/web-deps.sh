@@ -7,19 +7,22 @@
 # ERR_MODULE_NOT_FOUND minutes in. This installs from package-lock.json when the
 # tree is missing or stale and reuses a matching install untouched.
 #
-# Stale means a locked, non-optional package is absent or a package's installed
-# version differs from the lockfile, read from npm's own hidden lockfile
-# (node_modules/.package-lock.json). Optional packages for other platforms are
-# legitimately absent. `npm ci` keeps lock verification: it refuses a lockfile
-# that disagrees with package.json.
+# Stale means package.json declares dependencies the lockfile root does not
+# record, a locked non-optional package is absent (no record in npm's hidden
+# lockfile node_modules/.package-lock.json, or no directory), or an installed
+# version differs from the lockfile. Optional packages are skipped: npm records
+# other platforms' optional binaries without installing them. The package.json
+# comparison keeps `npm ci`'s lock verification on the reuse path: drift is
+# stale, so `npm ci` runs and refuses the lockfile that disagrees.
 #
 # A symlinked node_modules is someone else's install (shared worktree layouts),
 # so a stale one is reported, never rewritten.
 #
 # This runs before gate-entry takes the gate locks, so two gates in one checkout
 # could both run `npm ci` and delete files under each other. The check and the
-# install hold an exclusive per-worktree lock; whoever waits then finds the
-# finished install fresh and reuses it, so no consumer sees a reinstall.
+# install hold an exclusive per-worktree lock, so concurrent web-deps runs
+# install once and the waiter reuses the result. It does not cover other npm
+# installs or a consumer already running against a stale tree.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -62,8 +65,23 @@ try {
   process.exit(0);
 }
 const locked = read("package-lock.json").packages ?? {};
+if (fs.existsSync(path.join(app, "package.json"))) {
+  const manifest = read("package.json");
+  const root = locked[""] ?? {};
+  for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+    const want = manifest[field] ?? {};
+    const have = root[field] ?? {};
+    const keys = new Set([...Object.keys(want), ...Object.keys(have)]);
+    for (const name of keys) {
+      if (want[name] !== have[name]) {
+        console.log(`stale: package.json ${field}.${name} is ${want[name] ?? "absent"}, lockfile records ${have[name] ?? "absent"}`);
+        process.exit(0);
+      }
+    }
+  }
+}
 for (const [key, entry] of Object.entries(locked)) {
-  if (!key.startsWith("node_modules/")) continue;
+  if (!key.startsWith("node_modules/") || entry.optional) continue;
   const installed = hidden[key];
   // npm's record outlives a package directory deleted after the install.
   if (installed && !fs.existsSync(path.join(app, key, "package.json"))) {
@@ -71,7 +89,6 @@ for (const [key, entry] of Object.entries(locked)) {
     process.exit(0);
   }
   if (!installed) {
-    if (entry.optional) continue;
     console.log(`stale: ${key.slice("node_modules/".length)} is locked but not installed`);
     process.exit(0);
   }
@@ -113,7 +130,8 @@ else
   echo "web-deps: no install; installing from package-lock.json"
 fi
 
-"$NPM" --prefix "$APP" ci --no-audit --no-fund
+# --include=dev: NODE_ENV=production or omit=dev would leave the gate's tools out.
+"$NPM" --prefix "$APP" ci --include=dev --no-audit --no-fund
 
 state="$(install_state)"
 if [[ "$state" != fresh ]]; then

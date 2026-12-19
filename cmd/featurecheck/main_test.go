@@ -1237,6 +1237,16 @@ func TestRatchetFailureNamesAbsentRoots(t *testing.T) {
 	if got := absentRoots(scanJobs); strings.Join(got, ",") != "sibling-android,sibling-apple,sibling-web" {
 		t.Fatalf("absentRoots = %v", got)
 	}
+	// Optional roots are absent by design: credit-only kits, and roots whose
+	// requiredUnless fallback exists. Neither is listed.
+	optional := []scanJob{
+		{dir: "sibling-kit", ext: ".swift", targets: []string{"tvos"}, creditOnly: true},
+		{dir: "sibling-split", ext: ".swift", targets: []string{"tvos"}, requiredUnless: "internal"},
+		{dir: "sibling-split-missing", ext: ".swift", targets: []string{"tvos"}, requiredUnless: "no-such-fallback"},
+	}
+	if got := absentRoots(optional); strings.Join(got, ",") != "sibling-split-missing" {
+		t.Fatalf("absentRoots(optional) = %v, want only the root without its fallback", got)
+	}
 	ratchet := filepath.Join(t.TempDir(), "ratchet.json")
 	if err := os.WriteFile(ratchet, []byte(`{"schemaVersion":1,"targets":{"server":{"minProven":1}}}`), 0o600); err != nil {
 		t.Fatal(err)

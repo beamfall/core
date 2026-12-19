@@ -716,13 +716,20 @@ func scanRoots(jobs []scanJob, stdout io.Writer) (covered, shared map[string]map
 	return covered, shared, assessable
 }
 
-// absentRoots lists, sorted and once each, the scan roots that do not exist.
+// absentRoots lists, sorted and once each, the required scan roots that do
+// not exist. Credit-only roots and roots whose requiredUnless path exists are
+// optional, so their absence explains no failure and is not listed.
 func absentRoots(jobs []scanJob) []string {
 	seen := map[string]bool{}
 	var absent []string
 	for _, job := range jobs {
-		if seen[job.dir] {
+		if seen[job.dir] || job.creditOnly {
 			continue
+		}
+		if job.requiredUnless != "" {
+			if _, err := os.Stat(job.requiredUnless); err == nil {
+				continue
+			}
 		}
 		seen[job.dir] = true
 		if _, err := os.Stat(job.dir); err != nil {
