@@ -1228,7 +1228,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		st,
 		authService,
 		tokenService,
-		scrapeEngine,
+		proxyOrigin(scrapeEngine),
 		filepath.Join(cfg.DataDir, "proxy-archive"),
 	)
 	if err != nil {
