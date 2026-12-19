@@ -1,5 +1,6 @@
 # Regenerates the jpeglattice test fixtures (needs libjpeg-turbo cjpeg and
-# ImageMagick): python3 generate.py <this directory>
+# ImageMagick): python3 generate.py <this directory>, then refresh the manifest
+# with shasum -a 256 *.jpg > SHA256SUMS.
 import math, subprocess, sys, os, tempfile
 os.chdir(sys.argv[1])
 W, H = 157, 101  # odd sizes exercise partial MCUs

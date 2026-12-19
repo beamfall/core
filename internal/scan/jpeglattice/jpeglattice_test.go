@@ -2,6 +2,8 @@ package jpeglattice
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -57,6 +59,37 @@ func readFixture(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// TestFixturesMatchManifest checks the committed JPEG fixtures against
+// testdata/SHA256SUMS, so a missing, extra or regenerated fixture is caught.
+// Run generate.py and rewrite the manifest (shasum -a 256 *.jpg) together.
+func TestFixturesMatchManifest(t *testing.T) {
+	manifest := string(readFixture(t, "SHA256SUMS"))
+	listed := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(manifest), "\n") {
+		sum, name, ok := strings.Cut(line, "  ")
+		if !ok {
+			t.Fatalf("SHA256SUMS: malformed line %q", line)
+		}
+		listed[name] = true
+		got := sha256.Sum256(readFixture(t, name))
+		if hex.EncodeToString(got[:]) != sum {
+			t.Errorf("%s: sha256 %x, manifest says %s", name, got, sum)
+		}
+	}
+	paths, err := filepath.Glob(filepath.Join("testdata", "*.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		if !listed[filepath.Base(p)] {
+			t.Errorf("%s is not in SHA256SUMS", filepath.Base(p))
+		}
+	}
+	if len(listed) != len(paths) {
+		t.Errorf("SHA256SUMS lists %d fixtures, testdata has %d", len(listed), len(paths))
+	}
 }
 
 func fixtures(t *testing.T) []input {
