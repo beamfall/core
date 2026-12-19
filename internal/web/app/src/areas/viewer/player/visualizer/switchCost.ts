@@ -78,15 +78,18 @@ interface Frame {
 const valid = (n: number) => Number.isFinite(n) && n > 0;
 
 // A switch frame less its two visuals' own frames at its scale, per million canvas pixels:
-// y = f * x1 + b * x2, with x1 = 1 - share and x2 = its render pixels per canvas pixel.
+// y = f * x1 + b * x2, with x1 = 1 - share and x2 = its render pixels per canvas pixel. `total`
+// is the switch frame itself, which bounds how far one sample moves a settled step.
 interface Residual {
   x1: number;
   x2: number;
   y: number;
+  total: number;
 }
 
 // The running mean of one scale step's residuals: samples weigh alike until SETTLED, then EMA,
-// and a settled step moves only a step on an outlier.
+// and a settled step moves only a step on an outlier. The step is a share of the switch frame, not
+// of y, which may sit near or cross zero: a step bounded by |y| could never change its sign.
 interface Step {
   mean: Residual;
   samples: number;
@@ -97,17 +100,33 @@ function addStep(step: Step | undefined, r: Residual): Step {
   const samples = step.samples + 1;
   const w = samples <= SETTLED ? 1 / samples : EMA;
   const { mean } = step;
-  const span = Math.abs(mean.y) * (OUTLIER - 1);
-  const y =
-    samples <= SETTLED || span === 0 ? r.y : Math.min(mean.y + span, Math.max(mean.y - span, r.y));
+  const settled = samples > SETTLED;
+  const clamp = (v: number, at: number, span: number) =>
+    settled ? Math.min(at + span, Math.max(at - span, v)) : v;
+  const span = mean.total * (OUTLIER - 1);
   return {
     mean: {
       x1: mean.x1 + w * (r.x1 - mean.x1),
       x2: mean.x2 + w * (r.x2 - mean.x2),
-      y: mean.y + w * (y - mean.y),
+      y: mean.y + w * (clamp(r.y, mean.y, span) - mean.y),
+      total: mean.total + w * (clamp(r.total, mean.total, span) - mean.total),
     },
     samples,
   };
+}
+
+// The mean of residuals, each weighted alike.
+function meanOf(residuals: Residual[]): Residual {
+  const n = residuals.length;
+  return residuals.reduce(
+    (m, r) => ({
+      x1: m.x1 + r.x1 / n,
+      x2: m.x2 + r.x2 / n,
+      y: m.y + r.y / n,
+      total: m.total + r.total / n,
+    }),
+    { x1: 0, x2: 0, y: 0, total: 0 },
+  );
 }
 
 // The fixed passes, f in ms per million canvas pixels, and the blend, b in ms per million
@@ -197,11 +216,7 @@ export class SwitchCosts {
     const fitted = residuals.length > 1 ? fit(residuals, fMax) : undefined;
     if (fitted) return [fitted];
     // One direction only: its mean, weighted alike per step.
-    const n = residuals.length;
-    const mean = residuals.reduce(
-      (m, r) => ({ x1: m.x1 + r.x1 / n, x2: m.x2 + r.x2 / n, y: m.y + r.y / n }),
-      { x1: 0, x2: 0, y: 0 },
-    );
+    const mean = meanOf(residuals);
     const ends = segment(mean, fMax);
     return ends.length > 0 ? ends : [{ f: 0, b: 0 }];
   }
@@ -268,14 +283,7 @@ export class SwitchCosts {
       .map((s) => this.residual(s.outKey, key, s.ms, s.pixels, s.canvas))
       .filter((r): r is Residual => r !== undefined);
     if (residuals.length === 0) return;
-    const n = residuals.length;
-    this.add(
-      residuals.reduce((m, r) => ({ x1: m.x1 + r.x1 / n, x2: m.x2 + r.x2 / n, y: m.y + r.y / n }), {
-        x1: 0,
-        x2: 0,
-        y: 0,
-      }),
-    );
+    this.add(meanOf(residuals));
   }
 
   /**
@@ -323,6 +331,7 @@ export class SwitchCosts {
       x1: 1 - share,
       x2: ratio,
       y: total - ratio * (out.total.value / out.ratio + incoming.total.value / incoming.ratio),
+      total,
     };
     // A residual no fixed cost within either visual's whole frame and no blend could leave is
     // noise, not a cost.

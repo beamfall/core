@@ -219,6 +219,19 @@ describe("SwitchCosts", () => {
     },
   );
 
+  // A settled step near zero must still follow switches that cost more for long.
+  it("follows a sustained change in switch cost across zero", () => {
+    const costs = new SwitchCosts();
+    for (const key of ["a", "b"]) {
+      costs.recordFrame(key, 5, PX, PX);
+      costs.recordFrame(key, 5, PX, PX);
+    }
+    for (let i = 0; i < 4; i++) costs.recordSwitch("a", "b", 8, PX, PX);
+    expect(costs.scale("a", "b", PX, PX)).toBe(1);
+    for (let i = 0; i < 100; i++) costs.recordSwitch("a", "b", 17, PX, PX);
+    expect(costs.scale("a", "b", PX, PX)).toBeLessThan(1);
+  });
+
   it("scales the fixed passes with the canvas", () => {
     const costs = new SwitchCosts();
     frame(costs, "a", 10);
