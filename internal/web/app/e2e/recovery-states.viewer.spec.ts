@@ -12,6 +12,8 @@ const WIDTHS = [
   { name: "narrow", viewport: { width: 390, height: 844 } },
 ] as const;
 
+const PAUSED_AT = Date.parse("2026-01-01T00:00:00Z");
+
 // Answer CurrentSession with `reply` and pass every other request through.
 async function routeSession(page: Page, reply: "abort" | "hang"): Promise<void> {
   await page.route("**/api/graphql", async (route) => {
@@ -51,6 +53,15 @@ for (const width of WIDTHS) {
       page,
     }, testInfo) => {
       const errors = collectFatalErrors(page);
+      // The page also retries a failed connection by itself on a backoff timer
+      // (ViewerSessionError). On a loaded machine that retry could recover the
+      // page between the unroute and the click below, unmounting the button
+      // mid-click. Pause the page's timers before it loads, while none is
+      // pending, so only Try again can recover it. The page is still blank, so
+      // the minute the pause skips fires nothing; it only has to land in the
+      // future however slowly this line is reached.
+      await page.clock.install({ time: PAUSED_AT });
+      await page.clock.pauseAt(PAUSED_AT + 60_000);
       await routeSession(page, "abort");
       await page.goto("/web/");
       const alert = page.getByRole("alert");

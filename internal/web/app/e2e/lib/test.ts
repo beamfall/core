@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type BrowserContext, test as base, type PlaywrightTestOptions } from "@playwright/test";
 import { enrollRole, openAdminSession, storageStateFor, switchEnrolledProfile } from "./harness";
@@ -66,45 +66,8 @@ function sharedDeviceOf(storageState: unknown): HarnessDevice | undefined {
   return HARNESS_DEVICES.find((device) => path === sharedDeviceStatePath(device));
 }
 
-// Run fn while holding a lock shared by every worker. The server throttles
-// enrollment per source address after five attempts it has reserved but not yet
-// redeemed (internal/pairing enrollBackoff), so six workers enrolling at once
-// from localhost would see a 429; one at a time, each redeem resets the count.
-async function withEnrollLock<T>(fn: () => Promise<T>): Promise<T> {
-  const lock = join(harnessAuthDir(), "enroll.lock");
-  const deadline = Date.now() + 120_000;
-  for (;;) {
-    try {
-      closeSync(openSync(lock, "wx"));
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      // A worker killed mid-enrollment leaves its lock behind.
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > 60_000) rmSync(lock, { force: true });
-      } catch {
-        // Released between the open and the stat.
-      }
-      if (Date.now() > deadline) throw new Error(`timed out waiting for ${lock}`);
-      await new Promise((settle) => setTimeout(settle, 50));
-    }
-  }
-  try {
-    return await fn();
-  } finally {
-    rmSync(lock, { force: true });
-  }
-}
-
 // Enroll a new browser the way global-setup enrolls the shared one.
-function enrollDevice(device: HarnessDevice, workerIndex: number): Promise<StorageState> {
-  return withEnrollLock(() => enrollDeviceUnlocked(device, workerIndex));
-}
-
-async function enrollDeviceUnlocked(
-  device: HarnessDevice,
-  workerIndex: number,
-): Promise<StorageState> {
+async function enrollDevice(device: HarnessDevice, workerIndex: number): Promise<StorageState> {
   const { baseURL, adminAvailable, nonOwnerProfile } = harnessState();
   const role = device.endsWith("viewer") ? "viewer" : "manager";
   const cookies = await enrollRole(baseURL, role);

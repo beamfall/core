@@ -63,16 +63,30 @@ async function mintPairingCode(baseURL: string, deviceRole: "viewer" | "manager"
 // credential cookies the server set. Reads Set-Cookie directly because the
 // HttpOnly cookies are not JS-readable in a real browser, but the enroll
 // response carries them on the wire here.
+// About twelve seconds of waiting in all, well inside a test's 30 s timeout.
+const ENROLL_THROTTLE_RETRIES = 8;
+
 async function enrollBrowser(
   baseURL: string,
   code: string,
   deviceName: string,
 ): Promise<EnrolledCookies> {
-  const res = await fetch(`${baseURL}/api/web/enroll`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", [CSRF_HEADER]: "1" },
-    body: JSON.stringify({ code, deviceName }),
-  });
+  // Each worker enrolls its own browsers (lib/test.ts), all from this one
+  // address. The server allows five enrollments per address in flight before it
+  // throttles the next with a 429 for BaseDelay (2 s) (internal/pairing
+  // enrollBackoff); a throttled request is not counted, and each successful
+  // redeem clears the run, so waiting and trying again succeeds.
+  let res: Response;
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(`${baseURL}/api/web/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", [CSRF_HEADER]: "1" },
+      body: JSON.stringify({ code, deviceName }),
+    });
+    if (res.status !== 429 || attempt >= ENROLL_THROTTLE_RETRIES) break;
+    await res.body?.cancel();
+    await new Promise((settle) => setTimeout(settle, Math.min(250 * 2 ** attempt, 2_000)));
+  }
   const body = await res.text();
   if (res.status !== 201) {
     throw new Error(`enroll (${deviceName}) failed: ${res.status} ${body}`);
