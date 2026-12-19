@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/beamfall/core/internal/playerspec"
@@ -10,11 +11,15 @@ import (
 
 // TestFirstPartyPlayerSpecsResolve pins the compiled-in plugins' declared
 // Player Specs (ADR-0246, CORE-3884): every bundle that declares specs
-// resolves to its own spec as a Bundled plugin, without a fallback, and the
-// long-form audio plugins land on the 15/30 skip pair they inherit.
-// internal/app reads these through the registry this package composes.
+// resolves to its own spec as a Bundled plugin, without a fallback. Podcasts
+// keep the 15/30 skip pair they inherit; audiobook declares 30/30 and a
+// transport row with chapter buttons (CORE-3929). internal/app reads these
+// through the registry this package composes.
 func TestFirstPartyPlayerSpecsResolve(t *testing.T) {
-	wantSkip := map[plugin.ID][2]int{"podcasts": {15, 30}, "audiobook": {15, 30}}
+	wantSkip := map[plugin.ID][2]int{"podcasts": {15, 30}, "audiobook": {30, 30}}
+	wantPrimary := map[plugin.ID][]string{
+		"audiobook": {"previous-chapter", "skip-back", "play-pause", "skip-forward", "next-chapter"},
+	}
 	declared := map[plugin.ID]bool{}
 	for _, bundle := range firstPartyBundles() {
 		if len(bundle.PlayerSpecs) == 0 {
@@ -50,10 +55,13 @@ func TestFirstPartyPlayerSpecsResolve(t *testing.T) {
 		if want, ok := wantSkip[bundle.ID]; ok && (got.Spec.Skip.Back != want[0] || got.Spec.Skip.Forward != want[1]) {
 			t.Errorf("%s: skip = %+v, want %d/%d", bundle.ID, got.Spec.Skip, want[0], want[1])
 		}
+		if want, ok := wantPrimary[bundle.ID]; ok && !slices.Equal(got.Spec.Transport.Primary, want) {
+			t.Errorf("%s: primary = %v, want %v", bundle.ID, got.Spec.Transport.Primary, want)
+		}
 	}
 	for id := range wantSkip {
 		if !declared[id] {
-			t.Errorf("%s declares no Player Spec; the 15/30 default now comes from it", id)
+			t.Errorf("%s declares no Player Spec; its skip pair now comes from it", id)
 		}
 	}
 }

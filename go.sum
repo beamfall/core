@@ -2,8 +2,8 @@ github.com/agnivade/levenshtein v1.2.2 h1:fI8RgiztYX1Nn5pBHHqQ9EMCCklhrmXqPRIedF
 github.com/agnivade/levenshtein v1.2.2/go.mod h1:QVVI16kDrtSuwcpd0p1+xMC6Z/VfhtCyDIjcwga4/DU=
 github.com/beamfall/plugin-archive v0.2.1 h1:ttc6i82gP/upv9Zc6LO8RyPc+BI5FU6jgx7RK0TGdcE=
 github.com/beamfall/plugin-archive v0.2.1/go.mod h1:kG+T+CbZ71AgeiNDjKDGw0XUQfamu0+5vgtZEwwXdfU=
-github.com/beamfall/plugin-audiobook v0.1.28 h1:r+Nd/BKBFMTduoMnCYJ9PLyvZWCPo8ve8umDdRELAUE=
-github.com/beamfall/plugin-audiobook v0.1.28/go.mod h1:5c3WwLCebvorekik0EQAohOQdUn4mDANR4/K4Eg3VU4=
+github.com/beamfall/plugin-audiobook v0.1.29 h1:Khqr4X1yAfdk+XDDuCTvcUeqK7Bsr6I9a1PtJyJf29Q=
+github.com/beamfall/plugin-audiobook v0.1.29/go.mod h1:sibLXTnkiBsPSfLc1DpxP84KgSuvlnElFuzisK+jCBI=
 github.com/beamfall/plugin-enrichment v0.1.0 h1:3OTQGqQFauFhjTJefpPCX7C4UNZheCLiw2+2kJoKDIw=
 github.com/beamfall/plugin-enrichment v0.1.0/go.mod h1:ZqxoNHMHG0mzZHyP7q3oVjqI/ct6QkMaYnDzq++YlIc=
 github.com/beamfall/plugin-filmtv v0.1.39 h1:emmMZeF5QZHEi2nVYti4cRuEyr0kLN39JPML0RP2eSU=
