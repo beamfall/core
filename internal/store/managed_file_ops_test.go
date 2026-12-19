@@ -1284,3 +1284,36 @@ func TestSweepManagedFileTrashPurgesUnrestorableExpiredEntries(t *testing.T) {
 		}
 	}
 }
+
+// TestRestoreManagedPathRestoresUnreadableFile proves holding the trash entry
+// open for its identity does not cost restore a file the server can move but
+// not read (CORE-4770).
+func TestRestoreManagedPathRestoresUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: file permissions do not deny reads")
+	}
+	ctx := context.Background()
+	st := storetest.Open(t)
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllLibraries: true}
+	target := filepath.Join(root, "locked.txt")
+	if err := os.WriteFile(target, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	trash, err := st.DeleteManagedPath(ctx, "library-local", target, filter, time.Unix(1700000000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, filter, time.Unix(1700000001, 0)); err != nil {
+		t.Fatalf("restore of an unreadable file: %v", err)
+	}
+	if info, err := os.Lstat(target); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("restored file = %v, %v; want a regular file", info, err)
+	}
+}

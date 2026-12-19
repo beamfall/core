@@ -892,3 +892,27 @@ func TestOpenManagedTrashEntryHoldsEntry(t *testing.T) {
 		t.Fatalf("held entry differs from the validated one: %v", err)
 	}
 }
+
+// CORE-4770: the sweep applies restore's manifest ID check, so a manifest
+// naming another entry is not Core's and its directory is not purged.
+func TestPurgeExpiredManagedTrashKeepsMismatchedID(t *testing.T) {
+	trashRoot := t.TempDir()
+	entryDir := filepath.Join(trashRoot, "expired")
+	if err := os.Mkdir(entryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(managedTrashManifest{ID: "other", OriginalPath: "clip", TrashPath: "expired/entry", Kind: "file", DeletedAt: time.Unix(1, 0).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(entryDir, "manifest.json"), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	purged, err := purgeExpiredManagedTrash(trashRoot, time.Unix(1700000000, 0).UTC())
+	if err != nil || purged != 0 {
+		t.Fatalf("purge = %d, %v; want 0, nil", purged, err)
+	}
+	if _, err := os.Stat(filepath.Join(entryDir, "manifest.json")); err != nil {
+		t.Fatalf("sweep purged an entry whose manifest names another: %v", err)
+	}
+}

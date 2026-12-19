@@ -1138,7 +1138,7 @@ func purgeExpiredManagedTrashEntry(trashRoot *os.Root, name string, now time.Tim
 	if err != nil {
 		return false, nil
 	}
-	deletedAt, err := readManagedTrashExpiry(dir)
+	deletedAt, err := readManagedTrashExpiry(dir, name)
 	if err != nil || deletedAt.Add(TrashRetention).After(now) {
 		return false, nil
 	}
@@ -1926,17 +1926,23 @@ func readPinnedManagedTrashEntry(dir string) (pinnedManagedTrashEntry, error) {
 		return pinned, err
 	}
 	if err == nil {
+		// Holding the entry open needs read access, which a rename or hard link
+		// does not: a file the server could trash but not read stays
+		// restorable, checked by identity alone.
 		file, err := root.OpenFile(managedTrashEntryName, os.O_RDONLY|oNonblock, 0)
-		if err != nil {
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+		case err != nil:
 			return pinned, err
-		}
-		pinned.entryFile = file
-		opened, err := file.Stat()
-		if err != nil {
-			return pinned, err
-		}
-		if !os.SameFile(opened, entry) {
-			return pinned, errManagedPathIdentity
+		default:
+			pinned.entryFile = file
+			opened, err := file.Stat()
+			if err != nil {
+				return pinned, err
+			}
+			if !os.SameFile(opened, entry) {
+				return pinned, errManagedPathIdentity
+			}
 		}
 		pinned.entry = entry
 	}
@@ -1969,9 +1975,13 @@ func openManagedManifestFile(root *os.Root, want fs.FileInfo) (*os.File, []byte,
 // readManagedTrashExpiry reads when the trash entry dir holds was deleted. The
 // sweep needs only that, not a restorable entry: a manifest written before its
 // Library folder moved, or beside an entry restore would refuse, must still
-// expire. The manifest is read through the entry directory's handle and its
-// name is not followed if it is a symlink.
-func readManagedTrashExpiry(dir *os.Root) (time.Time, error) {
+// expire. So of restore's manifest checks it applies those a move cannot
+// invalidate: the fields are present and the ID is the directory's own name.
+// TrashPath is absolute and changes when the Library moves; the sweep never
+// acts on it, removing only the directory it read. The manifest is read
+// through the entry directory's handle and its name is not followed if it is
+// a symlink.
+func readManagedTrashExpiry(dir *os.Root, name string) (time.Time, error) {
 	entry, err := dir.Lstat("manifest.json")
 	if err != nil {
 		return time.Time{}, err
@@ -1990,6 +2000,9 @@ func readManagedTrashExpiry(dir *os.Root) (time.Time, error) {
 	}
 	if manifest.ID == "" || manifest.OriginalPath == "" || manifest.TrashPath == "" || manifest.Kind == "" {
 		return time.Time{}, ValidationError("managed trash manifest is invalid")
+	}
+	if manifest.ID != name {
+		return time.Time{}, ValidationError("managed trash manifest does not match its entry")
 	}
 	return manifest.DeletedAt, nil
 }
