@@ -11,6 +11,7 @@ import { assignAudiobookStrings } from "./assign-audiobook";
 import { assignLibraryStrings } from "./assign-library";
 import { assignPartsStrings } from "./assign-parts";
 import { castStrings } from "./cast";
+import { modeStrings } from "./catalog-modes";
 import { opsStrings } from "./catalog-ops";
 import { collectionMarkerStrings } from "./collections-markers";
 import { collectionMarkerEditorStrings } from "./collections-markers-editor";
@@ -39,7 +40,6 @@ import { migrationUnmatchedStrings } from "./migration-unmatched";
 import { migrationUnmatchedBatchStrings } from "./migration-unmatched-batch";
 import { miniPlayerStrings } from "./mini-player";
 import { onboardingStrings } from "./onboarding";
-import { partyStrings } from "./party";
 import { pickerStrings } from "./pickers";
 import { playerDeviceConsoleStrings } from "./player-devices-console";
 import { playerDisplayStrings } from "./player-displays";
@@ -55,7 +55,6 @@ import { profileDeviceStrings } from "./profiles-devices";
 import { profileDevicePairingStrings } from "./profiles-devices-pairing";
 import { profileDeviceRequestStrings } from "./profiles-devices-requests";
 import { providerKeyStrings } from "./provider-keys";
-import { radioStrings } from "./radio";
 import { recoveryStateStrings } from "./recovery-states";
 import { remoteAccessStrings } from "./remote-access";
 import { remoteAccessMappingStrings } from "./remote-access-mapping";
@@ -186,8 +185,7 @@ export const en = {
   ...appearanceStrings.en,
   ...themeStudioStrings.en,
   ...themeStudioKnobStrings.en,
-  ...partyStrings.en,
-  ...radioStrings.en,
+  ...modeStrings.en,
 } as const;
 
 export const fr = {
@@ -283,8 +281,7 @@ export const fr = {
   ...appearanceStrings.fr,
   ...themeStudioStrings.fr,
   ...themeStudioKnobStrings.fr,
-  ...partyStrings.fr,
-  ...radioStrings.fr,
+  ...modeStrings.fr,
 } as const;
 
 export const de = {
@@ -380,8 +377,7 @@ export const de = {
   ...appearanceStrings.de,
   ...themeStudioStrings.de,
   ...themeStudioKnobStrings.de,
-  ...partyStrings.de,
-  ...radioStrings.de,
+  ...modeStrings.de,
 } as const;
 
 export const es = {
@@ -477,8 +473,7 @@ export const es = {
   ...appearanceStrings.es,
   ...themeStudioStrings.es,
   ...themeStudioKnobStrings.es,
-  ...partyStrings.es,
-  ...radioStrings.es,
+  ...modeStrings.es,
 } as const;
 
 export const pt = {
@@ -574,6 +569,5 @@ export const pt = {
   ...appearanceStrings.pt,
   ...themeStudioStrings.pt,
   ...themeStudioKnobStrings.pt,
-  ...partyStrings.pt,
-  ...radioStrings.pt,
+  ...modeStrings.pt,
 } as const;

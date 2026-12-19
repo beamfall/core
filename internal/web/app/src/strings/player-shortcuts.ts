@@ -3,6 +3,8 @@ export const playerShortcutStrings = {
   en: {
     keyboardShortcuts: "Keyboard shortcuts",
     keySpace: "Space",
+    keyShift: "Shift",
+    keyEscape: "Esc",
     shortcutPlayPause: "Play or pause",
     shortcutJump: "Back or forward 10 seconds",
     shortcutSkip: "Back or forward {seconds} seconds",
@@ -23,6 +25,8 @@ export const playerShortcutStrings = {
   fr: {
     keyboardShortcuts: "Raccourcis clavier",
     keySpace: "Espace",
+    keyShift: "Maj",
+    keyEscape: "Échap",
     shortcutPlayPause: "Lecture ou pause",
     shortcutJump: "Reculer ou avancer de 10 secondes",
     shortcutSkip: "Reculer ou avancer de {seconds} secondes",
@@ -43,6 +47,8 @@ export const playerShortcutStrings = {
   de: {
     keyboardShortcuts: "Tastenkürzel",
     keySpace: "Leertaste",
+    keyShift: "Umschalt",
+    keyEscape: "Esc",
     shortcutPlayPause: "Wiedergabe oder Pause",
     shortcutJump: "10 Sekunden zurück oder vor",
     shortcutSkip: "{seconds} Sekunden zurück oder vor",
@@ -63,6 +69,8 @@ export const playerShortcutStrings = {
   es: {
     keyboardShortcuts: "Atajos de teclado",
     keySpace: "Espacio",
+    keyShift: "Mayús",
+    keyEscape: "Esc",
     shortcutPlayPause: "Reproducir o pausar",
     shortcutJump: "Retroceder o avanzar 10 segundos",
     shortcutSkip: "Retroceder o avanzar {seconds} segundos",
@@ -83,6 +91,8 @@ export const playerShortcutStrings = {
   pt: {
     keyboardShortcuts: "Atalhos de teclado",
     keySpace: "Espaço",
+    keyShift: "Shift",
+    keyEscape: "Esc",
     shortcutPlayPause: "Reproduzir ou pausar",
     shortcutJump: "Recuar ou avançar 10 segundos",
     shortcutSkip: "Recuar ou avançar {seconds} segundos",

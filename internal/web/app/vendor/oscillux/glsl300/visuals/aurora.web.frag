@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -752,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -881,56 +898,89 @@ float auCrag(vec2 p, float fine) {
 }
 
 // Valley walls rise beyond the lake shore into ridged, snow-capped peaks.
-float auTerrainBase(vec2 p, int oct, float fine) {
-    float dx = abs(p.x - auPath(p.y));
-    float wall = min(max(dx - 50.0, 0.0) * 0.42, 30.0);
-    float r = 0.0;
-    float a = 1.0;
-    float wgt = 1.0;
+// The march and the normal stencil must agree on the same ridges. The
+// fifth octave and the crags only contribute to shading. Keep the first
+// four octaves explicit because this is the inner loop of both marches.
+float auHeight(vec2 p, float dx, int oct, float fine) {
+    if (dx <= 30.0) return -4.0;
     vec2 q = p * 0.010 + vec2(3.7, 1.3);
-    for (int i = 0; i < 6; i++) {
-        if (i >= oct) break;
-        float n = 1.0 - abs(2.0 * vnoise(q) - 1.0);
-        n *= n;
-        // finer octaves only where the coarser ones made a ridge: sharp
-        // arêtes and smooth cirques instead of uniform lumps
-        r += a * n * wgt;
-        wgt = saturate(n * 1.7);
+    float n0 = sq(1.0 - abs(2.0 * vnoise(q) - 1.0));
+    q = FBM_OCTAVE * q;
+    float n1 = sq(1.0 - abs(2.0 * vnoise(q) - 1.0));
+    float r = n0 + 0.52 * n1 * saturate(n0 * 1.7);
+    if (oct > 2) {
         q = FBM_OCTAVE * q;
-        a *= 0.52;
+        float n2 = sq(1.0 - abs(2.0 * vnoise(q) - 1.0));
+        r += 0.2704 * n2 * saturate(n1 * 1.7);
+        if (oct > 3) {
+            q = FBM_OCTAVE * q;
+            float n3 = sq(1.0 - abs(2.0 * vnoise(q) - 1.0));
+            r += 0.140608 * n3 * saturate(n2 * 1.7);
+            if (oct > 4) {
+                float n4 = sq(1.0 - abs(2.0 * vnoise(FBM_OCTAVE * q) - 1.0));
+                r += 0.07311616 * n4 * saturate(n3 * 1.7);
+            }
+        }
     }
-    float env = smoothstep(30.0, 110.0, dx);
+    float wall = min(max(dx - 50.0, 0.0) * 0.42, 30.0);
     float crag = dx > 40.0 && fine >= 0.0 ? auCrag(p, fine) * smoothstep(40.0, 70.0, dx) : 0.0;
-    return osSmin(wall - 4.0 + r * 52.0 * env + crag, 70.0, 6.0);
+    return osSmin(wall - 4.0 + r * 52.0 * smoothstep(30.0, 110.0, dx) + crag, 70.0, 6.0);
 }
 
-// the march skips the crags (a few units at most): they only shape the normals
-float auTerrain(vec2 p, int oct) { return auTerrainBase(p, oct, -1.0); }
+float auTerrainBase(vec2 p, int oct, float fine) {
+    return auHeight(p, abs(p.x - auPath(p.y)), oct, fine);
+}
 
 float auMarch(vec3 ro, vec3 rd, float tmax, int n, int oct) {
-    float t = 0.5;
+    // The lake extends at least 39 units to either side (the ridge sum
+    // is below 1.931, hence the height there is still below zero).
+    // The centre line has slope at most 0.435.
+    float slope = max(abs(rd.x) + 0.435 * abs(rd.z), 1e-5);
+    float bank = max(0.0, 39.0 - abs(ro.x - auPath(ro.z))) / slope;
+    if (bank > tmax || (rd.y > 0.0 && ro.y + rd.y * bank > 72.0)) return -1.0;
+    float t = max(0.5, bank);
+    // Bound the crest using all four marching octaves at full strength.
+    // The envelope's maximum slope is 0.42 + 102 * 1.5 / 80.
+    float closeRate = 2.34 * slope - rd.y;
     float tPrev = t;
-    float hit = 0.0;
-    for (int i = 0; i < 110; i++) {
+    bool hit = false;
+    float nearGap = 0.0, farGap = 0.0;
+    for (int i = 0; i < 35; i++) {
         if (i >= n) break;
         vec3 p = ro + rd * t;
         // above every peak and climbing: nothing left to hit
         if (p.y > 72.0 && rd.y > 0.0) break;
-        float dh = p.y - auTerrain(p.xz, oct);
-        if (dh < 0.003 * t) { hit = 1.0; break; }
+        float dx = abs(p.x - auPath(p.z));
+        float edge = smoothstep(30.0, 110.0, dx);
+        float top = min(max(dx - 50.0, 0.0) * 0.42, 30.0) - 4.0 + 102.0 * edge;
+        if (p.y > top + 2.0) {
+            if (closeRate <= 0.0) break;
+            nearGap = p.y - top;
+            tPrev = t;
+            t += max((p.y - top) / closeRate, (39.0 - dx) / slope);
+            if (t > tmax) break;
+            continue;
+        }
+        float dh = p.y - auHeight(p.xz, dx, oct, -1.0);
+        if (dh < 0.003 * t) { hit = true; farGap = dh; break; }
+        nearGap = dh;
         tPrev = t;
-        // the lake bed is flat within 30 of the path, which bends at most
-        // 0.43 per unit: a safe horizontal stride across it
-        float open = (30.0 - abs(p.x - auPath(p.z))) * 0.69;
-        t += max(max(dh * 0.45, open), 0.05 + 0.0075 * t);
+        float open = (39.0 - dx) / slope;
+        t += max(max(dh * 0.92, open), 0.09 + 0.022 * t);
         if (t > tmax) break;
     }
-    if (hit < 0.5) return -1.0;
-    for (int i = 0; i < 4; i++) {
+    if (!hit) return -1.0;
+    // Bisect a bracketed hit, then interpolate the residual instead
+    // of paying for another complete height evaluation.
+    if (farGap >= 0.0) return t;
+    for (int i = 0; i < 2; i++) {
         float tm = 0.5 * (t + tPrev);
         vec3 p = ro + rd * tm;
-        if (p.y - auTerrain(p.xz, oct) < 0.0) t = tm; else tPrev = tm;
+        float gap = p.y - auTerrainBase(p.xz, oct, -1.0);
+        if (gap < 0.0) { t = tm; farGap = gap; }
+        else { tPrev = tm; nearGap = gap; }
     }
+    t = mix(tPrev, t, nearGap / max(nearGap - farGap, 1e-5));
     return t;
 }
 
@@ -954,6 +1004,7 @@ float auCurtain(vec2 xz, float hn, float flow, vec2 w, float folds, float sway, 
     rim = exp(-hl * hl * 900.0);
     // the rays reach up by the spectrum, which repeats along every fold, so
     // the curtains draw the music across the sky as rays of light
+    if (sheet < 0.001 || hl < -0.015) return 0.0;
     float bnd = auSpec(abs(fract(along * 0.16) * 2.0 - 1.0), sa, sb);
     float reach = 0.75 + 0.35 * bnd;
     float vert = smoothstep(-0.015, 0.02, hl) * exp(-max(hl, 0.0) * 2.4 / reach);
@@ -989,7 +1040,7 @@ vec3 auAurora(vec3 ro, vec3 rd, VisualUniforms u, float flow, int n, float dithe
     float bp = saturate(u.beatPhase);
     float front = 1.15 * safePow(bp, 0.7);
     float bAmp = 0.15 * smoothstep(0.0, 0.2, bp) * (1.0 - bp) + 0.12 * u.beat;
-    for (int i = 0; i < 56; i++) {
+    for (int i = 0; i < 12; i++) {
         if (i >= n) break;
         float hn = (float(i) + dither) / float(n);
         float h = 55.0 + span * hn * hn;      // layers bunch at the rim
@@ -1046,7 +1097,8 @@ vec3 auSky(vec3 ro, vec3 rd, VisualUniforms u, float flow, int n, float dither, 
 vec3 auRock(vec3 p, vec3 rd, float dist, VisualUniforms u, float flow, float energy, int oct, vec4 sa, vec4 sb,
             float shim) {
     float e = 0.06 + 0.003 * dist;
-    float fine = oct > 3 ? saturate(1.6 - dist * 0.006) : 0.0;
+    // The reflected image is already filtered by the lake ripples.
+    float fine = oct > 3 ? saturate(1.6 - dist * 0.006) : -1.0;
     float hc = auTerrainBase(p.xz, oct, fine);
     vec3 n = normalize(vec3(hc - auTerrainBase(p.xz + vec2(e, 0.0), oct, fine), e,
                             hc - auTerrainBase(p.xz + vec2(0.0, e), oct, fine)));
@@ -1107,18 +1159,19 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
     // curtain drift: steady, with the flight's surges
     float flow = mod(u.time, 600.0) * mix(0.2, 0.5, u.param1) + fl.x * 0.008;
-    int n = osSteps(14.0, 32.0, detail);
+    int n = osSteps(8.0, 11.0, detail);
     vec4 lv4 = vec4(saturate(u.level));
     vec4 sA = mix(lv4, vec4(bandAt(u, 0.0), bandAt(u, 1.0 / 7.0), bandAt(u, 2.0 / 7.0), bandAt(u, 3.0 / 7.0)), 0.3);
     vec4 sB = mix(lv4, vec4(bandAt(u, 4.0 / 7.0), bandAt(u, 5.0 / 7.0), bandAt(u, 6.0 / 7.0), bandAt(u, 1.0)), 0.3);
     float rush = saturate((fl.y - 1.0) / 3.5);
     // the rays shimmer every few seconds, a little faster as a build gathers
     float shim = mod(u.time, 600.0) * 0.15 + fl.x * 0.015;
-    float dither = hash21(floor(uv * u.resolution) + vec2(0.37, 0.71));
+    // Interleave neighbouring ray samples to avoid clumps of bright noise.
+    float dither = fract(52.9829189 * fract(dot(floor(uv * u.resolution), vec2(0.06711056, 0.00583715))));
     float xb = saturate(0.5 + 0.42 * rd.x / max(abs(rd.z) + abs(rd.y), 0.2));
     float energy = bandAt(u, 0.04 + 0.7 * xb) * 0.06 + 0.6 * u.level;
     int oct = detail > 0.5 ? 4 : 3;
-    int steps = osSteps(36.0, 66.0, detail);
+    int steps = osSteps(22.0, 32.0, detail);
 
     float tw = rd.y < 0.0 ? -ro.y / rd.y : 1e5;
     float t = auMarch(ro, rd, min(tw, 420.0), steps, oct);
@@ -1140,13 +1193,13 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 rr = reflect(rd, wn);
         rr.y = abs(rr.y);
         float fres = 0.2 + 0.8 * pow(1.0 - saturate(-rd.y), 4.0);
-        float t2 = auMarch(pos + vec3(0.0, 0.01, 0.0), rr, 380.0, osSteps(16.0, 28.0, detail), 3);
+        float t2 = auMarch(pos + vec3(0.0, 0.01, 0.0), rr, 380.0, osSteps(11.0, 16.0, detail), detail > 0.45 ? 3 : 2);
         vec3 refl;
         if (t2 > 0.0) {
             refl = auRock(pos + rr * t2, rr, t2 + tw, u, flow, energy, 3, sA, sB, shim);
             refl = mix(refl, haze, 1.0 - exp(-t2 * 0.006));
         } else {
-            refl = auSky(pos, rr, u, flow, max(n / 2, 10), dither, energy, sA, sB, shim, rush);
+            refl = auSky(pos, rr, u, flow, max(n / 2, 6), dither, energy, sA, sB, shim, rush);
         }
         col = refl * fres + vec3(0.001, 0.002, 0.004);
         tt = tw * 0.5;

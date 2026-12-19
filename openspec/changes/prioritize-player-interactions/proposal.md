@@ -1,0 +1,3 @@
+# Prioritize player controls during visual playback
+
+CORE-4757. At 3840 × 2160 a visual and its safety passes can occupy more than a refresh interval. Controls and audio take priority. Briefly defer new background frames during interaction, while preserving the last limited picture and existing geometry and safety handling. Refresh the Oscillux pin once verified release assets are available. Heavy visuals at 4K cost more than a 60 Hz frame on their own, so a switch between two of them cannot fit at full scale. The owner chose an adaptive switch (2026-12-18): measure each visual's GPU cost on the device and render a switch that would not fit at a lower scale for its 1.2 s only, keeping detail and every safety pass.

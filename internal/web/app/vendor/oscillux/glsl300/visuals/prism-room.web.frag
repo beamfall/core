@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -750,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -1049,6 +1066,7 @@ vec3 prVolume(vec3 ro, vec3 rd, float seg, float dist, PrScene sc, int lamps, fl
         float tt = clamp(dot(to, rd), 0.0, seg);
         vec3 ov = to - rd * tt;
         float o2 = dot(ov, ov);
+        if (o2 > 2.25 && (dist + tt) * sc.pix < 0.22) continue;
         float e = 0.45 * saturate(u.level) + 0.15 * bandAt(u, 0.05 + 0.85 * lp.w);
         float w = max(0.05, (dist + tt) * sc.pix * 1.4);
         float k = 0.05 / w;
@@ -1175,8 +1193,13 @@ vec3 prTrace(vec3 ro, vec3 rd, vec3 thr0, float dist0, float ior, int maxB, int 
         // satellites only near the eye; deeper in the mirror lattice only the
         // central prism repeats, which keeps the kaleidoscope legible
         float np = bnc < 3 ? sc.count : 0.0;
+        // All prisms fit in a cylinder of radius 2.15 and height 1.75.
+        float tc = clamp(-dot(ro.xz, rd.xz) / max(dot(rd.xz, rd.xz), 1e-8), 0.0, tR);
+        if (length(ro.xz + rd.xz * tc) > 2.16 || min(ro.y, ro.y + rd.y * tR) > 1.76) np = -1.0;
         for (int i = 0; i < 7; i++) {
             if (float(i) > np) break;
+            // Each satellite stands at most 0.90 high. Bound the finite segment.
+            if (i > 0 && min(ro.y, ro.y + rd.y * tP) > 0.91) break;
             vec3 c; float ang, rin, h;
             prPrismParams(i, sc, c, ang, rin, h);
             float tN, tF; vec3 nN, nF;
@@ -1293,7 +1316,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float kb = u.beatCount + smoothstep(0.0, 1.0, saturate(u.beatPhase));
     float dev = 0.7 + 0.12 * sin(tw * 0.023) + 0.03 * sin(kb * 2.39996) + 0.045 * cBeat;
     sc.fanDir = vec2(inc.x * cos(dev) - inc.y * sin(dev), inc.x * sin(dev) + inc.y * cos(dev));
-    sc.fanE = (0.8 + 0.1 * u.level + 0.28 * cBeat) * (1.0 + 0.15 * rush);
+    sc.fanE = (0.64 + 0.12 * u.mid + 0.19 * u.treble + 0.29 * cBeat) * (1.0 + 0.15 * rush);
     float bp = saturate(u.beatPhase);
     sc.ringR = 0.5 + 3.2 * safePow(bp, 0.6);
     sc.ringA = exp(-bp * 3.0) * (0.14 + 0.32 * cBeat);
@@ -1319,8 +1342,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     sc.tint1 = mix(vec3(0.44), prDeep(palVisual(0.7, u)) * 0.44, 0.16);
     sc.tint2 = mix(vec3(0.44), prDeep(palVisual(0.9, u)) * 0.44, 0.16);
 
-    int maxB = osSteps(3.0, 5.0, detail);
-    int lamps = osSteps(2.0, 4.0, detail);
+    int maxB = osSteps(2.0, 4.0, detail);
+    int lamps = osSteps(1.0, 4.0, detail);
     // passes: the eye's path; then, where it first meets glass, one path per
     // colour channel's index (dispersion) and the reflection off the face.
     // One loop keeps a single copy of the trace in the compiled shader.
@@ -1335,7 +1358,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 prd = rd;
         vec3 thr = vec3(1.0);
         float d0 = 0.0;
-        int mb = role == 0 ? maxB : maxB - 2;
+        int mb = role == 0 ? maxB : max(maxB - 2, 1);
         float ior = role == 1 ? 1.46 : (role == 2 ? 1.54 : 1.5);
         if (role == 3) {
             prd = reflect(rd, fn);

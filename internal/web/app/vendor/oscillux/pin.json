@@ -1,21 +1,21 @@
 {
-  "release": "v0.2.28",
-  "rev": "6250a8bed17211adbfbaeab3566015e67c786851",
+  "release": "v0.2.30",
+  "rev": "86f773d54e891e443b81e84149a3b058bdd491a5",
   "license": "AGPL-3.0-only",
-  "source": "https://github.com/beamfall/oscillux/releases/tag/v0.2.28",
+  "source": "https://github.com/beamfall/oscillux/releases/tag/v0.2.30",
   "assets": {
     "oscillux-glsl300.zip": {
-      "sha256": "9ce869367e26930ee817d3c3ce3a4f407c658c2fe756f38752cc6f844f4625eb",
+      "sha256": "b04e987b1d4bd7c98d3657742f47c750e4526776e29708e9bb58722b3e82e117",
       "vendoredAs": "glsl300/",
       "subset": "index.json, post/present.frag, switch/switch.frag, limiter/*.frag, slideshow/slideshow.frag, visuals/vertex.web.vert and all 63 visuals/*.web.frag, byte-identical to the zip; legal/ holds the release's LICENSE and LICENSING.md"
     },
     "oscillux-wasm.tgz": {
-      "sha256": "3304a0bea4ce2ac0b99dc06b14887201f05b13e7f9407a5203d38539e9d5be98",
+      "sha256": "4d9abd552f49d6996a8b9b12a5efd9f5f86de37d90e7bf725b7d4597e47aacd5",
       "vendoredAs": "wasm/",
       "subset": "the whole package/ directory, byte-identical"
     },
-    "oscillux-v0.2.28.manifest.json": {
-      "sha256": "6655c41ae1391a561812df2c154703834ef8eba85a42646bdab2d057e1e67f51"
+    "oscillux-v0.2.30.manifest.json": {
+      "sha256": "f8222acf0ae3e37d18e6dc715f0dae0371ca0160bab976792b89c9501a643131"
     }
   }
 }
