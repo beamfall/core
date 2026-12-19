@@ -372,3 +372,70 @@ func TestVerifiedCopyKeepsReplacedSource(t *testing.T) {
 		t.Fatalf("verified copy left its published copy after refusing: %v", err)
 	}
 }
+
+// CORE-4770: a trash entry directory swapped after validation for a relative
+// symlink to another folder INSIDE the Library must not let restore move that
+// folder's file to the original path, nor let cleanup remove its manifest.
+func TestRestoreManagedPathRaceSwappedTrashDirInsideRootRefused(t *testing.T) {
+	requireSymlinks(t)
+	st, trash, original, _ := restoreRaceFixture(t)
+	entryDir := filepath.Dir(trash.TrashPath)
+	// A sibling folder in the trash directory needs no ".." in the link, so the
+	// rooted move follows it rather than refusing an escape.
+	decoyDir := filepath.Join(filepath.Dir(entryDir), "decoy")
+	if err := os.MkdirAll(decoyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	decoyEntry := filepath.Join(decoyDir, managedTrashEntryName)
+	decoyManifest := filepath.Join(decoyDir, "manifest.json")
+	for _, path := range []string{decoyEntry, decoyManifest} {
+		if err := os.WriteFile(path, []byte("unrelated"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRestoreBeforeMove(t, func() {
+		if err := os.Rename(entryDir, entryDir+".real"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Base(decoyDir), entryDir); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := restoreForRace(st, trash); err == nil {
+		t.Fatal("restore moved a file reached through a swapped in-Library trash directory, want refusal")
+	}
+	for _, path := range []string{decoyEntry, decoyManifest} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "unrelated" { //nolint:gosec // G304: test-owned temp directory.
+			t.Fatalf("restore disturbed the unrelated folder at %s: %q, %v", path, data, err)
+		}
+	}
+	if _, err := os.Lstat(original); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore published an unrelated file at the original path: %v", err)
+	}
+}
+
+// CORE-4770: a verified copy bound to the validated entry refuses a regular
+// file that replaced it under the same name, and copies nothing.
+func TestVerifiedCopyRefusesReplacedPinnedSource(t *testing.T) {
+	move, root, dir := verifiedCopyFixture(t)
+	validated, err := root.Lstat("entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	move.source = validated
+	if err := os.Rename(filepath.Join(dir, "entry"), filepath.Join(dir, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "decoy"), filepath.Join(dir, "entry")); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeManagedMoveOn(rootManagedMoveFS{root: root}, move, "entry", "clip"); !errors.Is(err, errManagedPathIdentity) {
+		t.Fatalf("verified copy of a replaced source = %v, want errManagedPathIdentity", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "clip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verified copy published a replaced source: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "entry")); err != nil || string(data) != "decoy" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("verified copy disturbed the replacement: %q, %v", data, err)
+	}
+}

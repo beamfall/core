@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -25,6 +26,10 @@ const (
 type managedMove struct {
 	strategy managedMoveStrategy
 	caseOnly bool
+	// source, when set, is the identity the moved file must have. A verified
+	// copy compares the file it opens against it, so a source name redirected
+	// after validation cannot copy another file (CORE-4770).
+	source fs.FileInfo
 }
 
 func (s *Store) prepareManagedMove(source, target string) (managedMove, error) {
@@ -245,7 +250,7 @@ func executeManagedMoveOn(fsys managedMoveFS, move managedMove, source, target s
 		return fsys.Rename(source, target)
 	}
 	if move.strategy == managedMoveVerifiedCopy {
-		return executeVerifiedCopyMove(fsys, source, target)
+		return executeVerifiedCopyMove(fsys, move.source, source, target)
 	}
 	if err := fsys.Link(source, target); err != nil {
 		return err
@@ -272,7 +277,7 @@ func executeCaseOnlyRename(fsys managedMoveFS, source, target string) error {
 	return nil
 }
 
-func executeVerifiedCopyMove(fsys managedMoveFS, source, target string) error {
+func executeVerifiedCopyMove(fsys managedMoveFS, pinned fs.FileInfo, source, target string) error {
 	// Open follows a symlink, so the entry is first checked to be a regular
 	// file and the opened file then checked to be that same file: a source
 	// swapped for a symlink cannot have another file's contents copied in its
@@ -293,7 +298,7 @@ func executeVerifiedCopyMove(fsys managedMoveFS, source, target string) error {
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(expected, sourceInfo) {
+	if !os.SameFile(expected, sourceInfo) || (pinned != nil && !os.SameFile(pinned, sourceInfo)) {
 		return errManagedPathIdentity
 	}
 	temporary, temporaryPath, err := fsys.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".move-*")
