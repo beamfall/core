@@ -3,11 +3,11 @@
 package store
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -59,13 +59,14 @@ func openSharingDelete(name string) (*os.File, error) {
 // names it, that can be renamed while open: a verified-copy move publishes
 // its copy by renaming it while it is still open (CORE-4770).
 func createTempSharingDelete(dir, pattern string) (*os.File, error) {
-	prefix, suffix, _ := strings.Cut(pattern, "*")
+	prefix, suffix := pattern, ""
+	if i := strings.LastIndex(pattern, "*"); i >= 0 {
+		prefix, suffix = pattern[:i], pattern[i+1:]
+	}
 	for range 10000 {
-		var random [8]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return nil, err
-		}
-		name := filepath.Join(dir, prefix+hex.EncodeToString(random[:])+suffix)
+		// The same at-most-ten-digit token os.CreateTemp uses, so a temporary
+		// name is no longer than the one it replaced.
+		name := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+suffix) //nolint:gosec // G404: uniqueness comes from CREATE_NEW, as in os.CreateTemp; the name is not a secret.
 		file, err := openWindowsFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.CREATE_NEW)
 		if errors.Is(err, os.ErrExist) {
 			continue
@@ -75,8 +76,15 @@ func createTempSharingDelete(dir, pattern string) (*os.File, error) {
 	return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(dir, pattern), Err: os.ErrExist}
 }
 
+// openWindowsFile opens name through its extended-length form, as os.Open
+// does, so deep Library paths open without long-path support enabled. The
+// returned file keeps name as its Name.
 func openWindowsFile(name string, access, disposition uint32) (*os.File, error) {
-	path, err := windows.UTF16PtrFromString(name)
+	extended, err := normalizeWindowsPath(name)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: name, Err: err}
+	}
+	path, err := windows.UTF16PtrFromString(extended)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}
