@@ -295,7 +295,10 @@ GET /source/ffmpeg, with its SHA-256 in the X-Checksum-SHA256 header.
     huffman.go, dct.go; decodeMCUs in parallel.go and parts of lattice.go
     derive from it). It decodes only the pixels a perceptual hash reads and
     decodes restart intervals in parallel. The full license text is in
-    internal/scan/jpeglattice/LICENSE.
+    internal/scan/jpeglattice/LICENSE in the source, licenses/
+    go-image-jpeg.LICENSE in release archives and
+    /usr/share/doc/beamfall/licenses/go-image-jpeg.LICENSE in the container
+    image.
 
 -------------------------------------------------------------------------------
 

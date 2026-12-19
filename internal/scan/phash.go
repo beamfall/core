@@ -101,11 +101,7 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 	if !sampleJPEG(config.Width, config.Height) {
 		return imagePHashStream(f)
 	}
-	info, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	data, err := readJPEGPayload(f, jpegPayloadLimit(config.Width, config.Height), info.Size())
+	data, err := readJPEGPayload(f, jpegPayloadLimit(config.Width, config.Height))
 	if errors.Is(err, errJPEGPayloadTooLarge) {
 		if _, err := f.Seek(0, 0); err != nil {
 			return "", err
