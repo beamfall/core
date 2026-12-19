@@ -108,9 +108,8 @@ describe("SettingsMenuIntro", () => {
     );
     cleanup();
     renderIntro("manage");
-    expect(
-      screen.getByRole("link", { name: "Changing server settings? Go to the Console" }),
-    ).toHaveAttribute("href", "/console");
+    expect(screen.getByText("Organize media")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Console" })).toHaveAttribute("href", "/console");
   });
 
   it("opens a found setting and brings it into view with focus", async () => {

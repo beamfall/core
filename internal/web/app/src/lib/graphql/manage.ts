@@ -101,7 +101,7 @@ import type {
 // --- Libraries ------------------------------------------------------------
 
 const LIBRARIES_QUERY =
-  "query Libraries { libraries { id title pluginID previewClips showOnHome restricted roots icon iconChoice defaultIcon sourceHealth { state lastSuccessAt } } }";
+  "query Libraries { libraries { id title pluginID mediaClasses capabilities previewClips showOnHome restricted roots icon iconChoice defaultIcon sourceHealth { state lastSuccessAt } } }";
 
 /** Libraries — the manageable Library list with roots + preview-clip toggle. */
 export async function fetchLibraries(signal?: AbortSignal): Promise<LibraryInfo[]> {

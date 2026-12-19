@@ -34,7 +34,7 @@ export function KaraokeLibraryView({ libraryID }: { libraryID: string }) {
   const t = useT();
   const { session, loadError, notice, serverNow, run } = usePartyHost();
   return (
-    <div className="bf-karaoke">
+    <div className="bf-karaoke bf-show-desk">
       <KaraokeSongbook libraryID={libraryID} session={session} run={run} />
       <aside className="bf-karaoke-rail" aria-label={t("karaokeRailLabel")}>
         {notice && (
@@ -54,13 +54,13 @@ export function KaraokeLibraryView({ libraryID }: { libraryID: string }) {
           <PartyStart libraryID={libraryID} run={run} />
         ) : (
           <>
+            <Link to="/party" className="bf-party-link bf-karaoke-full">
+              <MonitorUp aria-hidden size={18} /> {t("karaokeFullControls")}
+            </Link>
             <PartyJoin session={session} run={run} />
             <OnStage session={session} run={run} serverNow={serverNow} />
             <PartyRotation session={session} run={run} />
             <PartyPeople session={session} run={run} />
-            <Link to="/party" className="bf-party-link bf-karaoke-full">
-              {t("karaokeFullControls")}
-            </Link>
           </>
         )}
       </aside>

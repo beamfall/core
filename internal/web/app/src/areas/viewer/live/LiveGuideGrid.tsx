@@ -175,7 +175,7 @@ export function LiveGuideGrid({
           {t("liveTvLater")}
           <ChevronRight aria-hidden />
         </Button>
-        <span className="text-muted bf-live-guide-span" aria-live="polite">
+        <span className="text-[var(--text-secondary)] bf-live-guide-span" aria-live="polite">
           {t("liveTvTimeRange", { start: time(from), end: time(to) })}
         </span>
       </div>
@@ -273,7 +273,7 @@ export function LiveGuideGrid({
         </div>
       )}
       {schedule?.truncated && (
-        <p className="text-muted bf-live-note">{t("liveTvGuideTruncated")}</p>
+        <p className="text-[var(--text-secondary)] bf-live-note">{t("liveTvGuideTruncated")}</p>
       )}
       {selected && (
         <LiveSlotDetail
@@ -318,13 +318,13 @@ function LiveSlotDetail({
           {slotTitle(slot, t("liveTvWithheld"))}
         </h2>
         {!slot.withheld && slot.subtitle && <p className="text-secondary">{slot.subtitle}</p>}
-        <p className="text-muted bf-live-detail-meta">
+        <p className="text-[var(--text-secondary)] bf-live-detail-meta">
           {[source?.title, range, slot.rating].filter(Boolean).join(" · ")}
         </p>
         {!slot.withheld && slot.summary && <p className="text-secondary">{slot.summary}</p>}
         <div className="bf-live-detail-actions">
           {source?.locked ? (
-            <span className="bf-live-locked text-muted">
+            <span className="bf-live-locked text-[var(--text-secondary)]">
               <Lock aria-hidden />
               {t("liveTvLocked")}
             </span>
@@ -333,7 +333,7 @@ function LiveSlotDetail({
               {t("liveTvWatchLive")}
             </Button>
           ) : upcoming ? (
-            <span className="text-muted">
+            <span className="text-[var(--text-secondary)]">
               {t("liveTvStartsAt", { time: time(slotStart(slot)) })}
             </span>
           ) : null}

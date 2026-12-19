@@ -249,3 +249,39 @@ describe("SectionView shelf arrows (CWEB-12)", () => {
     expect(container.querySelectorAll(".bf-shelf-arrow[hidden]")).toHaveLength(2);
   });
 });
+
+describe("library spotlight", () => {
+  function mount(list: SourceItem[]) {
+    return render(
+      <I18nProvider>
+        <MemoryRouter>
+          <SectionView
+            section={{ ...grid, kind: "shelf" }}
+            items={list}
+            spotlight
+            libraryStyle="audiobook"
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  }
+  it("keeps locked titles out of the spotlight and wraps through eligible picks", () => {
+    const list = items(3);
+    list[0].locked = true;
+    list[2].engagement = { positionSeconds: 180, durationSeconds: 600 };
+    const view = mount(list);
+    const stage = view.container.querySelector<HTMLElement>(".bf-library-stage");
+    if (!stage) throw new Error("Missing spotlight");
+    const heading = within(stage).getByRole("heading");
+    expect(heading).toHaveTextContent("Item 2");
+    const next = stage.querySelectorAll(".bf-stage-paging button")[1];
+    fireEvent.click(next);
+    expect(heading).toHaveTextContent("Item 1");
+    fireEvent.click(next);
+    expect(heading).toHaveTextContent("Item 2");
+  });
+  it("offers no new playback route for an entirely restricted shelf", () => {
+    const view = mount(items(2).map((item) => ({ ...item, locked: true })));
+    expect(view.container.querySelector(".bf-library-stage")).toBeNull();
+  });
+});

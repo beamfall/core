@@ -584,22 +584,22 @@ func TestOfflinePacksExposesLiveTranscodeProgressAndSpeed(t *testing.T) {
 		close(release)
 		t.Fatal("transcoder was not entered within 30s")
 	}
-	packs := listOfflinePackBuilds(t, handler)
-	if len(packs) != 1 || packs[0].ID != created.ID || packs[0].State != "building" {
-		close(release)
-		<-done
-		t.Fatalf("offlinePacks while transcoding = %+v, want building %q", packs, created.ID)
-	}
-	if packs[0].Progress <= 0 || packs[0].Progress >= 1 || packs[0].TranscodeSpeed != 14.1 {
-		close(release)
-		<-done
-		t.Fatalf("live telemetry = %+v, want 0 < progress < 1 and transcodeSpeed 14.1", packs[0])
-	}
-
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatalf("RunOne: %v", err)
-	}
+	// Release and join even if the query helper exits via t.Fatal.
+	func() {
+		defer func() {
+			close(release)
+			if err := <-done; err != nil {
+				t.Errorf("RunOne: %v", err)
+			}
+		}()
+		packs := listOfflinePackBuilds(t, handler)
+		if len(packs) != 1 || packs[0].ID != created.ID || packs[0].State != "building" {
+			t.Fatalf("offlinePacks while transcoding = %+v, want building %q", packs, created.ID)
+		}
+		if packs[0].Progress <= 0 || packs[0].Progress >= 1 || packs[0].TranscodeSpeed != 14.1 {
+			t.Fatalf("live telemetry = %+v, want 0 < progress < 1 and transcodeSpeed 14.1", packs[0])
+		}
+	}()
 
 	data, errs := post(t, handler, `{"query":"query { offlinePacks { id state progress transcodeSpeed } }"}`, authorizeViewer)
 	if len(errs) != 0 {
@@ -608,7 +608,7 @@ func TestOfflinePacksExposesLiveTranscodeProgressAndSpeed(t *testing.T) {
 	if bytes.Contains(data["offlinePacks"], []byte(`"transcodeSpeed"`)) {
 		t.Fatalf("sealed pack JSON unexpectedly includes transcodeSpeed: %s", data["offlinePacks"])
 	}
-	packs = listOfflinePackBuilds(t, handler)
+	packs := listOfflinePackBuilds(t, handler)
 	if len(packs) != 1 || packs[0].State != "ready" || packs[0].Progress != 1 || packs[0].TranscodeSpeed != 0 {
 		t.Fatalf("offlinePacks after sealing = %+v, want ready with progress 1 and transcodeSpeed 0", packs)
 	}
