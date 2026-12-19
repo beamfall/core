@@ -35,10 +35,14 @@ vi.mock("@/lib/session", () => ({
 function QueueButton({
   onPlay,
   currentID = "track-202",
+  currentCredits,
+  onAppendToQueue,
   fallbackRows,
 }: {
   onPlay: () => void;
   currentID?: string;
+  currentCredits?: React.ComponentProps<typeof MusicQueuePanel>["currentCredits"];
+  onAppendToQueue?: React.ComponentProps<typeof MusicQueuePanel>["onAppendToQueue"];
   fallbackRows?: React.ComponentProps<typeof MusicQueuePanel>["fallbackRows"];
 }) {
   const [open, setOpen] = useState(false);
@@ -51,6 +55,8 @@ function QueueButton({
       open={open}
       onOpenChange={setOpen}
       currentID={currentID}
+      currentCredits={currentCredits}
+      onAppendToQueue={onAppendToQueue}
       onPlay={onPlay}
       onRetry={() => void refresh()}
       queue={view}
@@ -1131,5 +1137,231 @@ describe("MusicQueuePanel", () => {
     expect(
       within(serverPanel).getByRole("button", { name: "Remove Server Two" }),
     ).toBeInTheDocument();
+  });
+
+  it("explores eligible related audio without mutating on browse and appends explicitly (CORE-4702)", async () => {
+    resetQueueCoordinatorForTest();
+    resetPlayNextForTest();
+    let serverRows = [
+      { id: "track-now", title: "Now Playing", mediaClass: "audio" },
+      { id: "track-up", title: "Already Upcoming", mediaClass: "audio" },
+    ];
+    const mutations: string[] = [];
+    const requests = vi.fn(async (_path: string, request?: RequestInit) => {
+      const body = JSON.parse(String(request?.body ?? "{}"));
+      if (body.query.startsWith("mutation")) {
+        mutations.push(body.query);
+      }
+      if (body.query.includes("query MusicQueue")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              currentSession: { profileID: viewer.profileID, revealed: viewer.revealed },
+              sourceItems: serverRows,
+              playQueue: {
+                currentEntryID: "e-1",
+                entries: serverRows.map((row, idx) => ({ id: `e-${idx + 1}`, mediaID: row.id })),
+              },
+            },
+          }),
+        );
+      }
+      if (body.query.includes("relatedMedia(")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              relatedMedia: [
+                { id: "track-now", kind: "media", title: "Now Playing", mediaClass: "audio" },
+                { id: "vid-1", kind: "media", title: "Music Video", mediaClass: "video" },
+                {
+                  id: "locked-1",
+                  kind: "media",
+                  title: "Locked Song",
+                  mediaClass: "audio",
+                  locked: true,
+                },
+                {
+                  id: "alone-1",
+                  kind: "media",
+                  title: "Plays Alone",
+                  mediaClass: "audio",
+                  playsAlone: true,
+                },
+                { id: "track-up", kind: "media", title: "Already Upcoming", mediaClass: "audio" },
+                {
+                  id: "rel-1",
+                  kind: "media",
+                  title: "Related Track One",
+                  mediaClass: "audio",
+                  byline: ["Artist A"],
+                },
+              ],
+            },
+          }),
+        );
+      }
+      if (body.query.includes("sourceItems(")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              sourceItems: [
+                {
+                  id: "lead-1",
+                  kind: "media",
+                  title: "Lead Artist Track",
+                  mediaClass: "audio",
+                  byline: ["Artist A"],
+                },
+              ],
+            },
+          }),
+        );
+      }
+      if (body.query.includes("queueAdd(")) {
+        const addedID = body.variables.mediaID as string;
+        serverRows = [
+          ...serverRows,
+          { id: addedID, title: "Related Track One", mediaClass: "audio" },
+        ];
+        return new Response(JSON.stringify({ data: { queueAdd: { id: "e-3" } } }));
+      }
+      return page([]);
+    });
+    vi.stubGlobal("fetch", requests);
+
+    const onPlay = vi.fn();
+    render(
+      <I18nProvider initialLocale="en">
+        <QueueButton
+          onPlay={onPlay}
+          currentID="track-now"
+          currentCredits={[
+            {
+              entityID: "artist-a",
+              title: "Artist A",
+              kind: "artist",
+              archetype: "person",
+              relation: "performed",
+            },
+          ]}
+        />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    const panel = screen.getByRole("dialog", { name: STRINGS.en.musicQueueTitle });
+    expect(await within(panel).findByText("Now Playing")).toBeInTheDocument();
+    // Opening on Queue tab makes zero discovery reads and zero mutations.
+    expect(mutations).toHaveLength(0);
+    expect(requests).toHaveBeenCalledTimes(1);
+
+    // Switching to Related discovers eligible audio with zero mutations.
+    fireEvent.click(within(panel).getByRole("tab", { name: STRINGS.en.musicQueueTabRelated }));
+    expect(await within(panel).findByText("Related Track One")).toBeInTheDocument();
+    expect(within(panel).getByText("Lead Artist Track")).toBeInTheDocument();
+    expect(within(panel).queryByText("Music Video")).toBeNull();
+    expect(within(panel).queryByText("Locked Song")).toBeNull();
+    expect(within(panel).queryByText("Plays Alone")).toBeNull();
+    expect(mutations).toHaveLength(0);
+    expect(
+      within(panel).getByRole("button", {
+        name: "Already Upcoming is already in the queue",
+      }),
+    ).toBeDisabled();
+
+    // Explicitly appending a related track mutates via the existing queue path without invoking onPlay.
+    fireEvent.click(
+      within(panel).getByRole("button", {
+        name: "Add Related Track One to queue",
+      }),
+    );
+    await waitFor(() => {
+      expect(within(panel).getByRole("status")).toHaveTextContent(
+        "Related Track One added to the queue.",
+      );
+    });
+    expect(mutations).toHaveLength(1);
+    expect(onPlay).not.toHaveBeenCalled();
+    expect(
+      within(panel).getByRole("button", {
+        name: "Related Track One is already in the queue",
+      }),
+    ).toBeDisabled();
+
+    // Switching back to Queue shows the appended track in server order.
+    fireEvent.click(within(panel).getByRole("tab", { name: STRINGS.en.musicQueueTabQueue }));
+    expect(within(panel).getByText("Related Track One")).toBeInTheDocument();
+  });
+
+  it("uses onAppendToQueue when provided and supports retry on related read failure (CORE-4702)", async () => {
+    let failRelated = true;
+    const requests = vi.fn(async (_path: string, request?: RequestInit) => {
+      const body = JSON.parse(String(request?.body ?? "{}"));
+      if (body.query.includes("query MusicQueue")) {
+        return page([{ id: "track-now", title: "Now Playing", mediaClass: "audio" }]);
+      }
+      if (body.query.includes("relatedMedia(")) {
+        if (failRelated) return new Response("error", { status: 500 });
+        return new Response(
+          JSON.stringify({
+            data: {
+              relatedMedia: [
+                { id: "rel-2", kind: "media", title: "Recovered Track", mediaClass: "audio" },
+              ],
+            },
+          }),
+        );
+      }
+      return page([]);
+    });
+    vi.stubGlobal("fetch", requests);
+    const onAppendToQueue = vi.fn(async () => true);
+
+    render(
+      <I18nProvider initialLocale="en">
+        <QueueButton onPlay={vi.fn()} currentID="track-now" onAppendToQueue={onAppendToQueue} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    const panel = screen.getByRole("dialog", { name: STRINGS.en.musicQueueTitle });
+    expect(await within(panel).findByText("Now Playing")).toBeInTheDocument();
+
+    fireEvent.click(within(panel).getByRole("tab", { name: STRINGS.en.musicQueueTabRelated }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(
+      STRINGS.en.musicQueueRelatedFailed,
+    );
+
+    failRelated = false;
+    fireEvent.click(within(panel).getByRole("button", { name: STRINGS.en.tryAgain }));
+    expect(await within(panel).findByText("Recovered Track")).toBeInTheDocument();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Add Recovered Track to queue" }));
+    await waitFor(() => {
+      expect(onAppendToQueue).toHaveBeenCalledWith({
+        id: "rel-2",
+        title: "Recovered Track",
+        mediaClass: "audio",
+      });
+    });
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      "Recovered Track added to the queue.",
+    );
+  });
+
+  it("ships localized related-queue strings in every offered locale (CORE-4702)", () => {
+    const keys = [
+      "musicQueueTabQueue",
+      "musicQueueTabRelated",
+      "musicQueueRelatedEmpty",
+      "musicQueueRelatedFailed",
+      "musicQueueAppendRelated",
+      "musicQueueInQueue",
+    ] as const;
+    for (const locale of OFFERED_LOCALE_TAGS) {
+      const bundle = STRINGS[locale as keyof typeof STRINGS];
+      for (const key of keys) {
+        expect(bundle[key]).toBeTruthy();
+      }
+    }
   });
 });

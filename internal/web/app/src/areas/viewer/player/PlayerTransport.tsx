@@ -202,6 +202,8 @@ export function PlayerTransport({
   onPlayMusicQueue,
   musicQueue,
   musicQueueFallback,
+  musicQueueCredits,
+  onAppendMusicQueue,
   onMusicQueueOpenChange,
   onRetryMusicQueue,
   musicQueueOpen = false,
@@ -290,6 +292,8 @@ export function PlayerTransport({
   musicQueueOpen?: boolean;
   musicQueue?: React.ComponentProps<typeof MusicQueuePanel>["queue"];
   musicQueueFallback?: React.ComponentProps<typeof MusicQueuePanel>["fallbackRows"];
+  musicQueueCredits?: React.ComponentProps<typeof MusicQueuePanel>["currentCredits"];
+  onAppendMusicQueue?: React.ComponentProps<typeof MusicQueuePanel>["onAppendToQueue"];
   onMusicQueueOpenChange?: (open: boolean) => void;
   /** Suppress prefetch of playback-info's next item when the server queue excludes it. */
   serverQueueNextID?: string;
@@ -1584,6 +1588,8 @@ export function PlayerTransport({
         onPlay={onPlayMusicQueue}
         onRetry={onRetryMusicQueue}
         currentID={mediaID}
+        currentCredits={musicQueueCredits}
+        onAppendToQueue={onAppendMusicQueue}
         queue={musicQueue}
         fallbackRows={musicQueueFallback}
       />

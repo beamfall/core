@@ -3368,6 +3368,12 @@ function FeaturePlayer({
                 musicQueueOpen={musicQueueOpen}
                 musicQueue={musicQueue}
                 musicQueueFallback={musicQueueFallback}
+                musicQueueCredits={stage.credits}
+                onAppendMusicQueue={
+                  isAudio && profileID && !partyLeads
+                    ? (item) => handleQueueAction(item, identity, "end")
+                    : undefined
+                }
                 onMusicQueueOpenChange={setMusicQueueOpen}
                 serverQueueNextID={serverQueueRun ? (issuedNext?.mediaID ?? "") : undefined}
                 audioStage={showAudioStage}

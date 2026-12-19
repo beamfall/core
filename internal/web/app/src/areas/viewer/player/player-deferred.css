@@ -697,6 +697,103 @@
   color: var(--on-scrim-muted);
 }
 
+.bf-music-queue-tabs-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bf-music-queue-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--on-scrim) 8%, transparent);
+}
+
+.bf-music-queue-tab {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: color-mix(in oklab, var(--on-scrim) 70%, var(--on-scrim-muted));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.bf-music-queue-tab:hover {
+  color: var(--on-scrim);
+}
+
+.bf-music-queue-tab[data-active],
+.bf-music-queue-tab[aria-selected="true"] {
+  background: color-mix(in oklab, var(--accent) 22%, transparent);
+  color: var(--on-scrim);
+}
+
+.bf-music-queue-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.bf-music-queue-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bf-music-queue-related-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(44vh, 19rem);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.bf-music-queue-related-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 4px 6px 4px 8px;
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  line-height: 18px;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.bf-music-queue-related-row:hover {
+  background: color-mix(in oklab, var(--on-scrim) 6%, transparent);
+}
+
+.bf-music-queue-related-meta {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bf-music-queue-related-byline {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 15px;
+  color: color-mix(in oklab, var(--on-scrim) 58%, var(--on-scrim-muted));
+}
+
 /* Info overlay: a definition list of honest route detail. */
 .bf-info-rows {
   display: grid;

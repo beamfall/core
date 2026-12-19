@@ -32,6 +32,7 @@ import {
   fetchPlaybackAdjustmentRanges,
   fetchPlaybackMarkers,
   fetchPrePlayQueue,
+  fetchRelatedMedia,
   leaveWatchParty,
   leaveWatchPartyKeepalive,
   reportWatchPartyLeadPosition,
@@ -2854,6 +2855,75 @@ describe("PlayerPage server Play Queue", () => {
     );
     expect(within(panel).getByText("Album Track 1")).not.toHaveAttribute("aria-current");
     expect(within(panel).queryByText(STRINGS.en.musicQueueEmpty)).toBeNull();
+  });
+
+  it("explores related audio inside Play Queue and appends without interrupting playback or lyrics (CORE-4702)", async () => {
+    await mockWithRealTransport();
+    rows = [a, b];
+    const relAudio = {
+      id: "track-rel",
+      kind: "media",
+      title: "Related Audio Track",
+      mediaClass: "audio",
+      byline: ["Credited Artist"],
+    };
+    const relVideo = {
+      id: "vid-rel",
+      kind: "media",
+      title: "Related Video",
+      mediaClass: "video",
+    };
+    vi.mocked(fetchRelatedMedia).mockResolvedValueOnce([relVideo, relAudio]);
+    const mutations: Array<{ query: string; variables: unknown }> = [];
+    const baseGraphql = graphql.getMockImplementation();
+    graphql.mockImplementation(async (query, variables, signal, options) => {
+      if (query.trimStart().startsWith("mutation")) {
+        mutations.push({ query, variables });
+        if (query.includes("queueAdd")) {
+          rows = [...rows, { id: relAudio.id, title: relAudio.title, mediaClass: "audio" }];
+          return { queueAdd: { id: "e-rel" } };
+        }
+      }
+      return baseGraphql ? baseGraphql(query, variables, signal, options) : readQueue();
+    });
+
+    renderQueue(b.id, "", "?playQueue=profile-a");
+    await waitFor(() => expect(playingID()).toBe(b.id));
+    const originalVideo = stageVideo();
+
+    // Open lyrics alongside the audio stage, then open Play Queue.
+    const lyricsButton = await screen.findByRole("button", { name: STRINGS.en.lyrics });
+    fireEvent.click(lyricsButton);
+    expect(lyricsButton).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(await screen.findByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    const panel = await screen.findByRole("dialog", { name: STRINGS.en.musicQueueTitle });
+    expect(await within(panel).findByText("B")).toHaveAttribute("aria-current", "true");
+    expect(mutations).toHaveLength(0);
+
+    // Switch to Related: discovers eligible audio without editing the queue.
+    fireEvent.click(within(panel).getByRole("tab", { name: STRINGS.en.musicQueueTabRelated }));
+    expect(await within(panel).findByText("Related Audio Track")).toBeInTheDocument();
+    expect(within(panel).queryByText("Related Video")).toBeNull();
+    expect(mutations).toHaveLength(0);
+
+    // Explicitly append the related track: mutates via the existing queue and preserves playback + lyrics.
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Add Related Audio Track to queue" }),
+    );
+    await waitFor(() => {
+      expect(within(panel).getByRole("status")).toHaveTextContent(
+        "Related Audio Track added to the queue.",
+      );
+    });
+    expect(mutations).toHaveLength(1);
+    expect(stageVideo()).toBe(originalVideo);
+    expect(playingID()).toBe(b.id);
+    expect(lyricsButton).toHaveAttribute("aria-pressed", "true");
+
+    // Switching back to Queue shows the appended track.
+    fireEvent.click(within(panel).getByRole("tab", { name: STRINGS.en.musicQueueTabQueue }));
+    expect(within(panel).getByText("Related Audio Track")).toBeInTheDocument();
   });
 
   it("keeps the docked track and retries when the ended read fails", async () => {
