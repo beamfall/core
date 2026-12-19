@@ -138,6 +138,7 @@ excluded = {
     "go test + line-coverage ratchet",
     "playback transcode latency budgets",
     "pinned FFmpeg tone-map conformance",
+    "Live TV Dev tagged tests",
     "race-prove",
     "race-short",
     "certification demo server test",
