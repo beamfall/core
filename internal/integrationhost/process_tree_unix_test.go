@@ -138,9 +138,13 @@ func TestLocalInferenceCancellationRetiresCompleteTree(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	done := make(chan error, 1)
-	if runtime.GOOS == "darwin" {
+	if !localInferenceShimEnforceable() {
 		// sandbox-exec cannot read the separately built fixture from its private
-		// test directory; exercise the identical tree supervisor directly.
+		// test directory, and a linux kernel without landlock makes the shim
+		// refuse the launch; exercise the identical tree supervisor directly.
+		if runtime.GOOS == "linux" {
+			t.Log("landlock is unavailable on this kernel; supervising the fixture without the shim")
+		}
 		// #nosec G204 -- treeWorkerPath and all arguments are test-owned.
 		cmd := exec.CommandContext(ctx, treeWorkerPath, req.Args...)
 		go func() { done <- superviseWorker(ctx, cmd, nil) }()
