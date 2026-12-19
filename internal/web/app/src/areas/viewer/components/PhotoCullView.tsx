@@ -270,10 +270,20 @@ export function PhotoCullView({
     );
   }, [itemByID]);
 
-  // Focus follows the filter: a photo the filter hides gives focus to the first shown.
+  // Whether keyboard focus is on a card. Removing the focused card fires no blur, so this
+  // stays true until focus moves to something outside the grid.
+  const gridFocused = useRef(false);
+
+  // Focus follows the filter: a photo the filter hides gives focus to the first shown. Browser
+  // focus moves with it only when it was on the hidden card, never away from another control.
   useEffect(() => {
     if (focusedID && visible.some((item) => item.id === focusedID)) return;
-    setFocusedID(visible[0]?.id ?? null);
+    const next = visible[0]?.id ?? null;
+    setFocusedID(next);
+    const active = document.activeElement;
+    const lost =
+      !active || active === document.body || (gridRef.current?.contains(active) ?? false);
+    if (next && gridFocused.current && lost) cardRefs.current.get(next)?.focus();
   }, [visible, focusedID]);
 
   const describe = useCallback(
@@ -607,6 +617,14 @@ export function PhotoCullView({
         <ul
           ref={gridRef}
           aria-label={t("photoCullGridLabel")}
+          onFocus={() => {
+            gridFocused.current = true;
+          }}
+          onBlur={(blur) => {
+            if (!blur.currentTarget.contains(blur.relatedTarget as Node | null)) {
+              gridFocused.current = false;
+            }
+          }}
           className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-3 p-0"
         >
           {visible.map((item) => (

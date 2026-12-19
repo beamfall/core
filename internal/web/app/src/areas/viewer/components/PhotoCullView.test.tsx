@@ -373,6 +373,32 @@ describe("instant-filter", () => {
     expect(shownCards(container)).toEqual(["a", "c", "d", "e", "f"]);
   });
 
+  it("moves focus to the first shown card when the filter hides the focused one", () => {
+    const { container } = renderView();
+    press("p");
+    press("ArrowRight");
+    press("p");
+    fireEvent.click(screen.getByRole("button", { name: "Picks" }));
+    act(() => card(container, "a").focus());
+    press("u");
+    expect(shownCards(container)).toEqual(["b"]);
+    expect(document.activeElement).toBe(card(container, "b"));
+  });
+
+  it("leaves focus on another control when the filter hides the focused card", () => {
+    const { container } = renderView();
+    press("p");
+    press("ArrowRight");
+    press("p");
+    fireEvent.click(screen.getByRole("button", { name: "Picks" }));
+    act(() => card(container, "a").focus());
+    const shortcuts = screen.getByRole("button", { name: "Shortcuts" });
+    act(() => shortcuts.focus());
+    press("u");
+    expect(shownCards(container)).toEqual(["b"]);
+    expect(document.activeElement).toBe(shortcuts);
+  });
+
   it("reports progress instead of a false empty while ratings load", () => {
     const { container } = renderView();
     fireEvent.click(screen.getByRole("button", { name: "Unrated" }));
