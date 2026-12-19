@@ -97,12 +97,15 @@ grep -q 'playwright-core is recorded but its directory is missing' "$TMP/out" ||
 CONC="$TMP/concurrent"
 new_app "$CONC"
 : >"$NPM_LOG"
+pids=()
 for n in 1 2; do
   FAKE_NPM_SLEEP=1 BEAMFALL_WEB_DEPS_APP="$CONC" BEAMFALL_WEB_DEPS_NPM="$FAKE_NPM" \
     "$ROOT/script/web-deps.sh" >"$TMP/conc$n.out" 2>&1 &
+  pids+=("$!")
 done
-wait %1 || fail "first concurrent run failed"
-wait %2 || fail "second concurrent run failed"
+# Wait on process IDs: a job spec can vanish once its job is reaped.
+wait "${pids[0]}" || fail "first concurrent run failed"
+wait "${pids[1]}" || fail "second concurrent run failed"
 [[ "$(npm_calls)" -eq 1 ]] || fail "concurrent runs must install once, got $(npm_calls)"
 cat "$TMP/conc1.out" "$TMP/conc2.out" | grep -q 'reusing locked install' \
   || fail "the waiting run must reuse the finished install"
