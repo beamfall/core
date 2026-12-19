@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Sibling client checkouts credit feature cells, so a stale one credits or
@@ -28,6 +30,13 @@ const (
 	siblingsRemoteEnv     = "BEAMFALL_SIBLINGS_REMOTE_PREFIX"
 	defaultSiblingsRemote = "git@github.com:beamfall/"
 	siblingDirPrefix      = "../"
+	// siblingsVerifiedEnv holds the name=sha lines -siblings-fresh printed.
+	// tools/gate/gate-entry.sh exports it before waiting for the gate slot, so
+	// the ratchet refuses a sibling that moved while the gate waited.
+	siblingsVerifiedEnv = "BEAMFALL_SIBLINGS_VERIFIED"
+	// remoteTimeout bounds one ls-remote, so a stalled connection or an SSH
+	// prompt fails the check instead of hanging gate entry.
+	remoteTimeout = 60 * time.Second
 )
 
 // siblingsRoot is the directory the ../beamfall-* scan roots resolve in.
@@ -73,25 +82,48 @@ func presentSiblings(original, resolved []scanJob) []sibling {
 	seen := map[string]bool{}
 	var present []sibling
 	for i, job := range resolved {
-		if !strings.HasPrefix(original[i].dir, siblingDirPrefix) || seen[job.dir] {
+		if !strings.HasPrefix(original[i].dir, siblingDirPrefix) {
 			continue
 		}
-		seen[job.dir] = true
 		if _, err := os.Stat(job.dir); err != nil {
 			continue
 		}
-		present = append(present, sibling{dir: job.dir, name: filepath.Base(original[i].dir)})
+		// The repository is the first folder after ../, even for a scan root
+		// inside it.
+		name, _, _ := strings.Cut(strings.TrimPrefix(original[i].dir, siblingDirPrefix), "/")
+		top := siblingTop(job.dir, original[i].dir, name)
+		if seen[top] {
+			continue
+		}
+		seen[top] = true
+		present = append(present, sibling{dir: top, name: name})
 	}
 	sort.Slice(present, func(a, b int) bool { return present[a].name < present[b].name })
 	return present
 }
 
+// siblingTop is the checkout a resolved scan root belongs to: the resolved
+// root itself, or its ancestor that matches ../<name> when the root is a
+// folder inside the repository.
+func siblingTop(resolved, original, name string) string {
+	inner := strings.TrimPrefix(strings.TrimPrefix(original, siblingDirPrefix), name)
+	return strings.TrimSuffix(resolved, filepath.FromSlash(inner))
+}
+
 // gitOutput runs git in dir and returns its trimmed stdout, or an error that
 // carries git's stderr.
 func gitOutput(dir string, args ...string) (string, error) {
-	command := exec.Command("git", args...)
+	return gitOutputContext(context.Background(), dir, args...)
+}
+
+func gitOutputContext(ctx context.Context, dir string, args ...string) (string, error) {
+	command := exec.CommandContext(ctx, "git", args...)
 	command.Dir = dir
+	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	out, err := command.Output()
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("git %s: %w", args[0], ctx.Err())
+	}
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
@@ -116,10 +148,28 @@ func siblingHead(dir string) (string, error) {
 	return gitOutput(dir, "rev-parse", "--verify", "HEAD^{commit}")
 }
 
+// sameDir compares two paths after making them absolute, since git reports
+// the top of a checkout as an absolute path and scan roots are relative.
 func sameDir(a, b string) bool {
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	return errA == nil && errB == nil && ra == rb
+	return realPath(a) != "" && realPath(a) == realPath(b)
+}
+
+func realPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return ""
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return ""
+	}
+	return real
+}
+
+// dirtyState is git's short status of a checkout, untracked files included,
+// since the scan reads them too. Empty means clean.
+func dirtyState(dir string) (string, error) {
+	return gitOutput(dir, "status", "--porcelain")
 }
 
 // logSiblingRevisions writes the commit each present sibling root credits
@@ -131,13 +181,49 @@ func logSiblingRevisions(siblings []sibling, w io.Writer) {
 			fmt.Fprintf(w, "featurecheck: scan root %s has no commit to record: %v\n", s.dir, err)
 			continue
 		}
-		fmt.Fprintf(w, "featurecheck: scan root %s at %s\n", s.dir, head)
+		note := ""
+		if dirty, err := dirtyState(s.dir); err != nil || dirty != "" {
+			note = " with uncommitted changes"
+		}
+		fmt.Fprintf(w, "featurecheck: scan root %s at %s%s\n", s.dir, head, note)
 	}
+}
+
+// checkVerifiedHeads refuses when a present sibling's commit is not the one
+// gate entry verified. With siblingsVerifiedEnv unset it checks nothing.
+func checkVerifiedHeads(siblings []sibling, stderr io.Writer) bool {
+	value, set := os.LookupEnv(siblingsVerifiedEnv)
+	if !set {
+		return true
+	}
+	verified := map[string]string{}
+	for _, field := range strings.Fields(value) {
+		name, sha, _ := strings.Cut(field, "=")
+		verified[name] = sha
+	}
+	ok := true
+	for _, s := range siblings {
+		head, err := siblingHead(s.dir)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stderr, "featurecheck: %s: cannot read the commit at %s: %v\n", s.name, s.dir, err)
+			ok = false
+		case verified[s.name] == "":
+			fmt.Fprintf(stderr, "featurecheck: %s at %s was not checked at gate entry\n", s.name, s.dir)
+			ok = false
+		case verified[s.name] != head:
+			fmt.Fprintf(stderr, "featurecheck: %s moved from %s to %s since gate entry checked it\n", s.name, verified[s.name], head)
+			ok = false
+		}
+	}
+	return ok
 }
 
 // remoteMain asks a sibling's remote repository for its main commit.
 func remoteMain(url string) (string, error) {
-	out, err := gitOutput(".", "ls-remote", "--exit-code", url, "refs/heads/main")
+	ctx, cancel := context.WithTimeout(context.Background(), remoteTimeout)
+	defer cancel()
+	out, err := gitOutputContext(ctx, ".", "ls-remote", "--exit-code", url, "refs/heads/main")
 	if err != nil {
 		return "", err
 	}
@@ -157,7 +243,8 @@ func containsCommit(dir, commit, head string) bool {
 
 // checkSiblingFreshness compares every present sibling root with its main on
 // GitHub. It returns 0 when all are fresh, 1 when one is stale and 2 when one
-// cannot be checked.
+// cannot be checked. On 0 it writes name=sha for each sibling to stdout, the
+// value gate entry exports as siblingsVerifiedEnv; its notes go to stderr.
 func checkSiblingFreshness(siblings []sibling, stdout, stderr io.Writer) int {
 	mode := os.Getenv(siblingsMatchEnv)
 	switch mode {
@@ -173,6 +260,7 @@ func checkSiblingFreshness(siblings []sibling, stdout, stderr io.Writer) int {
 		prefix = defaultSiblingsRemote
 	}
 	status := 0
+	var heads []string
 	for _, s := range siblings {
 		url := prefix + strings.TrimPrefix(s.name, "beamfall-") + ".git"
 		head, err := siblingHead(s.dir)
@@ -183,15 +271,17 @@ func checkSiblingFreshness(siblings []sibling, stdout, stderr io.Writer) int {
 		}
 		main, err := remoteMain(url)
 		if err != nil {
-			fmt.Fprintf(stderr, "featurecheck: %s: cannot read main from %s: %v\n", s.name, url, err)
+			fmt.Fprintf(stderr, "featurecheck: %s: cannot read main from %s: %v\n"+
+				"  (set %s to a remote prefix this machine can read, such as https://github.com/beamfall/)\n",
+				s.name, url, err, siblingsRemoteEnv)
 			status = max(status, 2)
 			continue
 		}
 		switch {
 		case head == main:
-			fmt.Fprintf(stdout, "featurecheck: %s at %s is GitHub main\n", s.name, head)
+			fmt.Fprintf(stderr, "featurecheck: %s at %s is GitHub main\n", s.name, head)
 		case mode == "contains" && containsCommit(s.dir, main, head):
-			fmt.Fprintf(stdout, "featurecheck: %s at %s contains GitHub main %s\n", s.name, head, main)
+			fmt.Fprintf(stderr, "featurecheck: %s at %s contains GitHub main %s (%s=contains)\n", s.name, head, main, siblingsMatchEnv)
 		default:
 			relation := "is not"
 			if mode == "contains" {
@@ -201,8 +291,25 @@ func checkSiblingFreshness(siblings []sibling, stdout, stderr io.Writer) int {
 			status = max(status, 1)
 			continue
 		}
-		if dirty, err := gitOutput(s.dir, "status", "--porcelain", "--untracked-files=no"); err == nil && dirty != "" {
-			fmt.Fprintf(stderr, "featurecheck: warning: %s has uncommitted changes to tracked files, which the scan reads\n", s.dir)
+		// The scan reads the working tree, so uncommitted or untracked files
+		// credit cells main does not. A merge-train layout may carry a change
+		// under test in a linked worktree, so contains only warns.
+		dirty, err := dirtyState(s.dir)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stderr, "featurecheck: %s: cannot read the status of %s: %v\n", s.name, s.dir, err)
+			status = max(status, 2)
+		case dirty != "" && mode == "contains":
+			fmt.Fprintf(stderr, "featurecheck: warning: %s has uncommitted or untracked files, which the scan reads\n", s.dir)
+		case dirty != "":
+			fmt.Fprintf(stderr, "featurecheck: %s: %s has uncommitted or untracked files, which the scan would credit:\n%s\n", s.name, s.dir, dirty)
+			status = max(status, 1)
+		}
+		heads = append(heads, s.name+"="+head)
+	}
+	if status == 0 {
+		for _, line := range heads {
+			fmt.Fprintln(stdout, line)
 		}
 	}
 	if status == 1 {

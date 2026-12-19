@@ -314,7 +314,11 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	// covered[target] = set of feature ids proven for that target.
 	// CORE-4842: record the commit each sibling credits from. stderr keeps
 	// the ledger on stdout unchanged.
-	logSiblingRevisions(presentSiblings(scanJobs, jobs), stderr)
+	siblings := presentSiblings(scanJobs, jobs)
+	logSiblingRevisions(siblings, stderr)
+	if !checkVerifiedHeads(siblings, stderr) {
+		return 1
+	}
 	covered, shared, assessable := scanRoots(jobs, info)
 
 	// Tally.

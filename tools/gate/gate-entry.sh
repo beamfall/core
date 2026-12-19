@@ -18,6 +18,9 @@ fi
 # after a full gate.
 python3 script/consumer-pin-freshness.py
 # CORE-4842: stale sibling checkouts credit feature cells GitHub main does not,
-# so refuse them before taking the slot, in preflight as well.
-make sibling-freshness
+# so refuse them before taking the slot, in preflight as well. The name=sha
+# lines it prints let the ratchet refuse a sibling that moves while the gate
+# waits for the slot.
+BEAMFALL_SIBLINGS_VERIFIED="$(make -s --no-print-directory sibling-freshness)"
+export BEAMFALL_SIBLINGS_VERIFIED
 exec python3 tools/gate/gate_latest.py -- tools/gate/gate.sh "$@"

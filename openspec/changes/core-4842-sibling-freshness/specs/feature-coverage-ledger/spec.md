@@ -17,8 +17,8 @@ scan root it reads to stderr before scanning.
 Before taking the gate slot, the gate SHALL check every present sibling scan root against its
 GitHub main and SHALL refuse to start, naming the repository, when a sibling's HEAD is not that
 commit. With `BEAMFALL_SIBLINGS_MATCH=contains` the check SHALL instead require HEAD to contain
-GitHub main. When the remote cannot be read or the root is not a checkout, the check SHALL fail
-rather than pass.
+GitHub main. When the remote cannot be read within a time limit or the root is not a checkout,
+the check SHALL fail rather than pass.
 
 #### Scenario: Stale shared checkout
 
@@ -30,3 +30,19 @@ rather than pass.
 - **WHEN** `BEAMFALL_SIBLINGS_MATCH=contains` and a sibling's HEAD is a merge of GitHub main and a
   PR under test
 - **THEN** the check passes
+
+### Requirement: The gate scans only the sibling commits it verified
+
+Uncommitted or untracked files in a sibling SHALL fail the freshness check, and SHALL only warn
+under `BEAMFALL_SIBLINGS_MATCH=contains`. The gate SHALL pass the commits it verified to the
+coverage ratchet, which SHALL refuse a sibling whose commit has changed since.
+
+#### Scenario: Untracked test file
+
+- **WHEN** a sibling holds an untracked test file
+- **THEN** the freshness check fails and lists the file
+
+#### Scenario: Sibling moves while the gate waits
+
+- **WHEN** a sibling checkout changes commit after gate entry checked it
+- **THEN** the coverage ratchet fails, naming the sibling and both commits

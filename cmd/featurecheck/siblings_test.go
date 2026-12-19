@@ -105,6 +105,36 @@ features:
 	if want := "featurecheck: scan root " + web + " at " + head + "\n"; !strings.Contains(stderr.String(), want) {
 		t.Fatalf("stderr lacks %q:\n%s", want, stderr.String())
 	}
+
+	// Gate entry exports the heads it verified; a sibling that moved while
+	// the gate waited for the slot is refused.
+	for _, c := range []struct{ verified, want string }{
+		{"beamfall-web=" + head, ""},
+		{"beamfall-web=0123456789abcdef0123456789abcdef01234567", "beamfall-web moved from 0123456789abcdef0123456789abcdef01234567 to " + head},
+		{"", "beamfall-web at " + web + " was not checked at gate entry"},
+	} {
+		t.Setenv(siblingsVerifiedEnv, c.verified)
+		stdout.Reset()
+		stderr.Reset()
+		code := run(runOptions{ratchetPath: ratchet}, &stdout, &stderr)
+		if c.want == "" && code != 0 || c.want != "" && (code != 1 || !strings.Contains(stderr.String(), c.want)) {
+			t.Fatalf("%s=%q: exit = %d, want lacks %q\nstderr:\n%s", siblingsVerifiedEnv, c.verified, code, c.want, stderr.String())
+		}
+	}
+}
+
+// TestPresentSiblingsNamesTheRepository covers a scan root inside a sibling:
+// it is checked as its repository, once.
+func TestPresentSiblingsNamesTheRepository(t *testing.T) {
+	layout := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(layout, "beamfall-apple", "Apps", "Mobile"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	original := []scanJob{{dir: "internal"}, {dir: "../beamfall-apple/Apps/Mobile"}, {dir: "../beamfall-apple"}, {dir: "../beamfall-web"}}
+	got := presentSiblings(original, resolveScanJobs(original, layout))
+	if len(got) != 1 || got[0].name != "beamfall-apple" || got[0].dir != filepath.Join(layout, "beamfall-apple") {
+		t.Fatalf("presentSiblings = %+v", got)
+	}
 }
 
 func TestResolveScanJobsLeavesTheDefaultLayoutAlone(t *testing.T) {
@@ -181,10 +211,25 @@ func TestSiblingFreshnessEqual(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("fresh sibling: exit = %d, want 0\nstderr:\n%s", code, stderr)
 	}
-	// One line per sibling, though two jobs scan it; the absent android root
-	// is not checked.
-	if want := "featurecheck: beamfall-web at " + head + " is GitHub main\n"; stdout != want {
+	// One name=sha line per sibling, though two jobs scan it; the absent
+	// android root is not checked.
+	if want := "beamfall-web=" + head + "\n"; stdout != want {
 		t.Fatalf("stdout = %q, want %q", stdout, want)
+	}
+	if want := "featurecheck: beamfall-web at " + head + " is GitHub main\n"; !strings.Contains(stderr, want) {
+		t.Fatalf("stderr lacks %q:\n%s", want, stderr)
+	}
+
+	// An untracked file would credit cells main does not have.
+	extra := filepath.Join(f.sibling, "extra.test.ts")
+	if err := os.WriteFile(extra, []byte("// feature:x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := runFreshness(t, ""); code != 1 || stdout != "" || !strings.Contains(stderr, "?? extra.test.ts") {
+		t.Fatalf("untracked file: exit = %d, want 1, stdout %q\nstderr:\n%s", code, stdout, stderr)
+	}
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
 	}
 
 	main := f.advanceRemote(t)
@@ -223,8 +268,28 @@ func TestSiblingFreshnessContains(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("train layout under contains: exit = %d, want 0\nstderr:\n%s", code, stderr)
 	}
-	if want := "featurecheck: beamfall-web at " + train + " contains GitHub main " + main + "\n"; stdout != want {
+	if want := "beamfall-web=" + train + "\n"; stdout != want {
 		t.Fatalf("stdout = %q, want %q", stdout, want)
+	}
+	if want := "featurecheck: beamfall-web at " + train + " contains GitHub main " + main; !strings.Contains(stderr, want) {
+		t.Fatalf("stderr lacks %q:\n%s", want, stderr)
+	}
+}
+
+// TestSiblingFreshnessDefaultLayout covers siblings beside the checkout, the
+// relative ../ roots git reports as absolute paths.
+func TestSiblingFreshnessDefaultLayout(t *testing.T) {
+	f := newSiblingFreshnessFixture(t)
+	core := filepath.Join(filepath.Dir(f.sibling), "beamfall")
+	if err := os.Mkdir(core, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(core)
+	for _, root := range []string{"", ".."} {
+		t.Setenv(siblingsRootEnv, root)
+		if code, stdout, stderr := runFreshness(t, ""); code != 0 || !strings.HasPrefix(stdout, "beamfall-web=") {
+			t.Fatalf("%s=%q: exit = %d, want 0\nstdout: %q\nstderr:\n%s", siblingsRootEnv, root, code, stdout, stderr)
+		}
 	}
 }
 
