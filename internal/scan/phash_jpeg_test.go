@@ -61,11 +61,16 @@ func TestJPEGDHashMatchesFullDecode(t *testing.T) {
 }
 
 // TestImagePHashSampledJPEGMatchesFullDecode drives the file path: a tagged
-// restart-interval JPEG hashes as its full decode under that orientation.
+// JPEG large enough for the sampled decode hashes as its full decode under
+// that orientation.
 func TestImagePHashSampledJPEGMatchesFullDecode(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("jpeglattice", "testdata", "420-rst1.jpg"))
-	if err != nil {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, photoImage(1200, 900, 1.0), &jpeg.Options{Quality: 90}); err != nil {
 		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	if !sampleJPEG(1200, 900, int64(len(data))+64) {
+		t.Fatal("test image would not take the sampled decode")
 	}
 	path := filepath.Join(t.TempDir(), "tagged.jpg")
 	if err := os.WriteFile(path, data, 0o600); err != nil { //nolint:gosec // path is under this test's t.TempDir()
@@ -86,5 +91,27 @@ func TestImagePHashSampledJPEGMatchesFullDecode(t *testing.T) {
 	}
 	if got != fmt.Sprintf("%016x", want) {
 		t.Errorf("ImagePHash = %s, want %016x", got, want)
+	}
+}
+
+// TestSampleJPEGRouting: small images, where dHash64 reads most pixels, and
+// files far larger than their pixels (appended video) take the streaming
+// decode; ordinary photos take the sampled decode.
+func TestSampleJPEGRouting(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		width, height int
+		size          int64
+		want          bool
+	}{
+		{"thumbnail", 160, 120, 10 << 10, false},
+		{"narrow panorama", 8000, 500, 4 << 20, false},
+		{"photo", 4032, 3024, 4 << 20, true},
+		{"motion photo", 4032, 3024, 60 << 20, false},
+		{"over the buffer cap", 8192, 8192, 300 << 20, false},
+	} {
+		if got := sampleJPEG(tc.width, tc.height, tc.size); got != tc.want {
+			t.Errorf("%s: sampleJPEG = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

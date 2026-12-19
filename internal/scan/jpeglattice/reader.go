@@ -6,9 +6,8 @@
 // image/jpeg decoder (reader.go, scan.go, huffman.go and dct.go) that decodes
 // an in-memory JPEG for sampling only: it reconstructs just the pixels a
 // caller declares it will read, and decodes restart intervals in parallel.
-// Every reconstructed pixel is bit-identical to image/jpeg's. Pixels outside
-// the declared sample set are left zero, so the result must never be shown
-// or stored. Any input it does not handle exactly returns an error, and the
+// Every declared pixel is bit-identical to image/jpeg's. Other pixels are
+// unspecified, so the result must never be shown or stored. Any input it does not handle exactly returns an error, and the
 // caller falls back to image/jpeg.
 //
 // JPEG is defined in ITU-T T.81: https://www.w3.org/Graphics/JPEG/itu-t81.pdf.

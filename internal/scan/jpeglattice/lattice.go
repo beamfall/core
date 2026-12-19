@@ -23,7 +23,9 @@ var errNotHandled = errors.New("jpeglattice: input not handled")
 const maxWorkers = 4
 
 // DecodeSampled decodes data, reconstructing only the pixels sample declares.
-// Those pixels match image/jpeg exactly; all others are zero. Any error,
+// Those pixels match image/jpeg exactly; all others are unspecified (rows and
+// columns are tracked separately, so some undeclared pixels are reconstructed
+// and the rest are zero). Any error,
 // including inputs the package does not handle (CMYK, RGB, non-standard
 // subsampling), means the caller must decode with image/jpeg instead.
 func DecodeSampled(data []byte, sample SampleFunc) (image.Image, error) {

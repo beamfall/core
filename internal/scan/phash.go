@@ -103,7 +103,7 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if info.Size() > imagePHashMaxFileBytes {
+	if !sampleJPEG(config.Width, config.Height, info.Size()) {
 		return imagePHashStream(f)
 	}
 	data := make([]byte, info.Size())
@@ -136,6 +136,30 @@ func jpegDHash(data []byte, orientation int) (uint64, error) {
 // imagePHashMaxFileBytes bounds the file ImagePHash reads into memory for the
 // sampled JPEG decode; larger files take the streaming decode.
 const imagePHashMaxFileBytes = 256 << 20
+
+// sampleJPEGMinSide is the shorter side below which dHash64 reads most of a
+// JPEG's pixels (cells under two strides wide), so a sampled decode saves
+// nothing over the streaming decode.
+const sampleJPEGMinSide = 2 * 9 * dHashCellSamples
+
+// sampleJPEGMaxBytesPerPixel, plus sampleJPEGMetadataBytes, bounds a buffered
+// JPEG's file size by its pixel count. A larger file carries a trailer the
+// decoder never reads, such as a motion photo's video, so it streams instead.
+const (
+	sampleJPEGMaxBytesPerPixel = 3
+	sampleJPEGMetadataBytes    = 1 << 20
+)
+
+// sampleJPEG reports whether a JPEG of the given stored size and file size
+// takes the buffered, sampled decode rather than the streaming decode. Both
+// produce the same hash; this only picks the cheaper one.
+func sampleJPEG(width, height int, fileSize int64) bool {
+	if min(width, height) < sampleJPEGMinSide {
+		return false
+	}
+	limit := min(imagePHashMaxFileBytes, sampleJPEGMaxBytesPerPixel*int64(width)*int64(height)+sampleJPEGMetadataBytes)
+	return fileSize <= limit
+}
 
 // imagePHashStream is the standard library's streaming decode, for PNG, GIF
 // and JPEGs too large to buffer.
