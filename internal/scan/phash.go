@@ -55,7 +55,12 @@ func PHash(ctx context.Context, grabber FrameGrabber, path string, durationSecon
 }
 
 // imagePHashMaxPixels bounds the still images ImagePHash decodes, so one
-// panorama cannot take a worker's memory (a decoded 64 MP JPEG is ~96 MB).
+// panorama cannot take a worker's memory. A decoded 64 MP JPEG is ~96 MB at
+// 4:2:0 and ~192 MB at 4:4:4. A buffered JPEG (jpegDHash) also holds its
+// payload, under 193 MiB, and one the sampled decoder rejects after
+// allocating its frame decodes again in full, so a damaged file can briefly
+// hold two frames until the first is collected. imagePHashSlot multiplies
+// this per-slot peak.
 const imagePHashMaxPixels = 64 << 20
 
 // imagePHashSlot bounds how many still images decode at once across scan

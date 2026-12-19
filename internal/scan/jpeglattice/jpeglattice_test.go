@@ -24,8 +24,8 @@ import (
 
 // handledFixtures are the fixtures the package must decode itself.
 var handledFixtures = []string{
-	"410-rst1.jpg", "410-rst3b.jpg", "411-rst1.jpg", "411-rst3b.jpg", "420-norst.jpg", "420-progressive.jpg",
-	"420-rst1.jpg", "420-rst3b.jpg", "422-rst1.jpg", "422-rst3b.jpg",
+	"410-rst1.jpg", "410-rst3b.jpg", "411-rst1.jpg", "411-rst3b.jpg", "420-large-rst7.jpg", "420-norst.jpg",
+	"420-progressive.jpg", "420-rst1.jpg", "420-rst3b.jpg", "422-rst1.jpg", "422-rst3b.jpg",
 	"440-rst1.jpg", "440-rst3b.jpg", "444-rst1.jpg", "444-rst3b.jpg",
 	"gray-rst1.jpg",
 }
@@ -33,8 +33,8 @@ var handledFixtures = []string{
 // parallelFixtures are the handled fixtures whose scan is sequential,
 // interleaved and has restart intervals, so a multi-worker decode splits it.
 var parallelFixtures = []string{
-	"410-rst1.jpg", "410-rst3b.jpg", "411-rst1.jpg", "411-rst3b.jpg", "420-rst1.jpg", "420-rst3b.jpg",
-	"422-rst1.jpg", "422-rst3b.jpg", "440-rst1.jpg", "440-rst3b.jpg",
+	"410-rst1.jpg", "410-rst3b.jpg", "411-rst1.jpg", "411-rst3b.jpg", "420-large-rst7.jpg", "420-rst1.jpg",
+	"420-rst3b.jpg", "422-rst1.jpg", "422-rst3b.jpg", "440-rst1.jpg", "440-rst3b.jpg",
 	"444-rst1.jpg", "444-rst3b.jpg",
 }
 

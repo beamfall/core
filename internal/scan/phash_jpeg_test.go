@@ -112,6 +112,46 @@ func TestImagePHashSampledJPEGMatchesFullDecode(t *testing.T) {
 	}
 }
 
+// TestImagePHashLargeRestartFixture drives the production path for a photo
+// encoded with restart intervals: ImagePHash buffers it, the lattice skips
+// most blocks and the scan splits across workers, and the hash still equals
+// the full decode's under each EXIF orientation.
+func TestImagePHashLargeRestartFixture(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("jpeglattice", "testdata", "420-large-rst7.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sampleJPEG(config) {
+		t.Fatalf("%dx%d fixture would not take the sampled decode", config.Width, config.Height)
+	}
+	for _, orientation := range []byte{1, 3, 6, 8} {
+		path := filepath.Join(t.TempDir(), "large.jpg")
+		if err := os.WriteFile(path, data, 0o600); err != nil { //nolint:gosec // path is under this test's t.TempDir()
+			t.Fatal(err)
+		}
+		withEXIFOrientation(t, path, orientation)
+		tagged, err := os.ReadFile(path) // #nosec G304 -- path is under this test's t.TempDir().
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := fullDecodeDHash(tagged, int(orientation))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ImagePHash(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != fmt.Sprintf("%016x", want) {
+			t.Errorf("orientation %d: ImagePHash = %s, want %016x", orientation, got, want)
+		}
+	}
+}
+
 // TestSampleJPEGRouting: small images, where dHash64 reads most pixels, and
 // color models the sampled decoder refuses take the streaming decode;
 // ordinary photos take the sampled decode.

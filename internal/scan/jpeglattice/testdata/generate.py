@@ -34,3 +34,23 @@ with tmp:
     cj('gray-rst1.jpg', ['-restart', '1'], pgm)
     cj('rgb-rst1.jpg', ['-rgb', '-restart', '1'])
     subprocess.run(['magick', ppm, '-colorspace', 'CMYK', '-quality', '85', 'cmyk.jpg'], stdin=subprocess.DEVNULL, check=True)
+
+# One photo-sized fixture: its short side reaches the scan package's
+# sampleJPEGMinSide (1152), so ImagePHash takes the sampled decode, where the
+# lattice skips most blocks, and its restart intervals split across workers.
+LW, LH = 1157, 1153
+def large_px(x, y):
+    r = int(127 + 120 * math.sin(x / 37.0) * math.cos(y / 53.0))
+    g = (x * 255) // (LW - 1)
+    b = 255 if ((x // 47) + (y // 31)) % 2 else 30 + (y * 200) // (LH - 1)
+    return r, g, b
+large = bytearray()
+for y in range(LH):
+    for x in range(LW):
+        large += bytes(large_px(x, y))
+with tempfile.TemporaryDirectory() as ltmp:
+    lppm = os.path.join(ltmp, 'large.ppm')
+    open(lppm, 'wb').write(b'P6\n%d %d\n255\n' % (LW, LH) + large)
+    r = subprocess.run(['cjpeg', '-quality', '75', '-sample', '2x2', '-restart', '7', '-optimize', lppm],
+                       stdin=subprocess.DEVNULL, capture_output=True, check=True)
+    open('420-large-rst7.jpg', 'wb').write(r.stdout)
