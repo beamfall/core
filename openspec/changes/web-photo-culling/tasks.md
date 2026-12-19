@@ -87,6 +87,8 @@
 - [x] 5.1 Photo culling section in Profile settings with confirmed Library and all-Libraries
       resets that report the count
       - Review (2026-12-18): each Library is a `SettingRow` (count as title, Clear as control).
+      - Review (2026-12-18): the counts scan the Profile's record keys as well as the index, so
+        a record whose index write failed on a full quota is listed and can be cleared.
 - [x] 5.2 Device removal clears all culling records before the reload
 - [x] 5.3 Strings in every shipped locale, including fr-CA; aria labels and a polite live region
       - Review (2026-12-18): the Picked chip's text uses a new `--direct-ink` role (bg-root dark,

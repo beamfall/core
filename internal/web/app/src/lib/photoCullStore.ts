@@ -350,20 +350,28 @@ export function photoCullLibraryCounts(
     }
     return entry;
   };
+  const recordPrefix = profileRecordPrefix(server, profileID);
+  // The Library segment is URI-encoded with no "." left, so it decodes back to the ID.
+  const libraryOf = (recordKey: string) =>
+    decodeURIComponent(recordKey.slice(recordPrefix.length));
   if (storage) {
-    for (const libraryID of readIndex(storage, photoCullIndexKey(server, profileID))) {
+    // The index and a scan of the record keys, as `clearPhotoCullProfile` does: a record whose
+    // index write failed on a full quota is still listed, so its reset stays reachable.
+    const libraryIDs = new Set(readIndex(storage, photoCullIndexKey(server, profileID)));
+    for (const key of storageKeys(storage)) {
+      if (key.startsWith(recordPrefix)) libraryIDs.add(libraryOf(key));
+    }
+    for (const libraryID of libraryIDs) {
       const kept = library(libraryID).kept;
       const key = photoCullRecordKey(server, profileID, libraryID);
       for (const id of storedIDs(storage, key)) kept.add(id);
     }
   }
-  const recordPrefix = profileRecordPrefix(server, profileID);
   for (const [key, flags] of memory) {
     const split = key.indexOf("|");
     const recordKey = key.slice(split + 1);
     if (!recordKey.startsWith(recordPrefix)) continue;
-    // The Library segment is URI-encoded with no "." left, so it decodes back to the ID.
-    const entry = library(decodeURIComponent(recordKey.slice(recordPrefix.length)));
+    const entry = library(libraryOf(recordKey));
     if (key.slice(0, split) === "revealed") entry.revealed += flags.size;
     else for (const id of flags.keys()) entry.kept.add(id);
   }

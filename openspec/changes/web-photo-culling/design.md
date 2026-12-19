@@ -20,7 +20,9 @@ rejects are browser-local.
 - Key: `beamfall.photoCull.v1.<profileID>.<libraryID>`. The value is
   `{ v: 1, flags: { [mediaID]: "pick" | "reject" } }`, and a cleared flag deletes its entry.
 - An index key `beamfall.photoCull.v1.index.<profileID>` lists the Library IDs with records, so a
-  Profile-wide reset deletes exactly those keys and nothing else. The device-wide reset deletes
+  Profile-wide reset deletes exactly those keys and nothing else. The settings counts and the
+  Profile-wide reset also scan the Profile's record-key prefix, so a record whose index write
+  failed is still listed and removed. The device-wide reset deletes
   every key with the `beamfall.photoCull.v1.` prefix.
 - Bounds: at most 20,000 flags per Library record. Past the bound, a new flag is refused with a
   message, never silently dropped. A record that fails to parse or validate is removed and treated

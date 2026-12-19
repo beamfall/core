@@ -269,6 +269,27 @@ describe("photo cull resets", () => {
     ]);
   });
 
+  it("lists and clears a record whose index entry was never written", () => {
+    const storage = seeded();
+    // The record was saved, then the index write failed on a full quota; the page reloaded.
+    const orphan = photoCullRecordKey(SERVER, "p1", "lib.3");
+    storage.setItem(orphan, JSON.stringify({ v: 1, flags: { m7: "pick", m8: "reject" } }));
+    expect(photoCullLibraryCounts(SERVER, "p1", storage)).toEqual([
+      { libraryID: "lib1", count: 1 },
+      { libraryID: "lib2", count: 2 },
+      { libraryID: "lib.3", count: 2 },
+    ]);
+    expect(photoCullLibraryCounts(SERVER, "p2", storage)).toEqual([
+      { libraryID: "lib1", count: 1 },
+    ]);
+    expect(clearPhotoCullLibrary(SERVER, "p1", "lib.3", storage)).toBe(2);
+    expect(storage.getItem(orphan)).toBeNull();
+    expect(photoCullLibraryCounts(SERVER, "p1", storage)).toEqual([
+      { libraryID: "lib1", count: 1 },
+      { libraryID: "lib2", count: 2 },
+    ]);
+  });
+
   it("counts flags held in memory once, alongside stored ones", () => {
     const storage = seeded();
     // lib1 fell back to memory after a full quota, holding m1 again plus m4.
