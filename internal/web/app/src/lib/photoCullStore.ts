@@ -80,14 +80,15 @@ function isFlag(value: unknown): value is CullFlag {
 function readRecord(
   storage: Storage,
   key: string,
-): { flags: Map<string, CullFlag>; discarded: boolean } {
+): { flags: Map<string, CullFlag>; discarded: boolean; unreadable: boolean } {
   let raw: string | null;
   try {
     raw = storage.getItem(key);
   } catch {
-    return { flags: new Map(), discarded: false };
+    // Unreadable is not the same as absent: callers holding flags keep them.
+    return { flags: new Map(), discarded: false, unreadable: true };
   }
-  if (raw === null) return { flags: new Map(), discarded: false };
+  if (raw === null) return { flags: new Map(), discarded: false, unreadable: false };
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
@@ -103,7 +104,11 @@ function readRecord(
           entries.length <= PHOTO_CULL_MAX_FLAGS &&
           entries.every(([id, flag]) => id.length > 0 && isFlag(flag))
         ) {
-          return { flags: new Map(entries as [string, CullFlag][]), discarded: false };
+          return {
+            flags: new Map(entries as [string, CullFlag][]),
+            discarded: false,
+            unreadable: false,
+          };
         }
       }
     }
@@ -115,7 +120,7 @@ function readRecord(
   } catch {
     // Nothing more can be done; the record is still not trusted.
   }
-  return { flags: new Map(), discarded: true };
+  return { flags: new Map(), discarded: true, unreadable: false };
 }
 
 function readIndex(storage: Storage, key: string): string[] {
@@ -232,7 +237,10 @@ export class PhotoCullFlagStore {
    */
   private refresh(): void {
     if (!this.storage || this.notKeptReason) return;
-    const latest = readRecord(this.storage, this.recordKey()).flags;
+    const read = readRecord(this.storage, this.recordKey());
+    // A failed read says nothing about the record, so keep the flags already loaded.
+    if (read.unreadable) return;
+    const latest = read.flags;
     this.flags.clear();
     for (const [id, flag] of latest) this.flags.set(id, flag);
   }

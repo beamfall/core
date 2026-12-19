@@ -16,6 +16,7 @@ import { clearViewerCache } from "./viewerCache";
 class TestStorage implements Storage {
   readonly data = new Map<string, string>();
   full = false;
+  unreadable = false;
   get length() {
     return this.data.size;
   }
@@ -23,6 +24,7 @@ class TestStorage implements Storage {
     this.data.clear();
   }
   getItem(key: string) {
+    if (this.unreadable) throw new DOMException("denied", "SecurityError");
     return this.data.get(key) ?? null;
   }
   key(index: number) {
@@ -154,6 +156,20 @@ describe("photo cull stores in two tabs", () => {
     expect(photoCullLibraryCounts(SERVER, "p1", storage)).toEqual([
       { libraryID: "lib1", count: 1 },
     ]);
+  });
+
+  it("keeps the flags it loaded when storage becomes unreadable between edits", () => {
+    const storage = new TestStorage();
+    const store = new PhotoCullFlagStore(scope(), storage);
+    store.set("m1", "pick");
+    store.set("m2", "reject");
+    storage.unreadable = true;
+    storage.full = true;
+    store.set("m3", "pick");
+    expect(store.get("m1")).toBe("pick");
+    expect(store.get("m2")).toBe("reject");
+    expect(store.get("m3")).toBe("pick");
+    expect(store.size).toBe(3);
   });
 
   it("keeps another tab's flag when this tab writes", () => {
