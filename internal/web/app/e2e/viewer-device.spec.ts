@@ -1,6 +1,14 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type BrowserContext, expect, type Page, sharedViewerStatePath, test } from "./lib/test";
+import {
+  type BrowserContext,
+  expect,
+  markProfilePicked,
+  type Page,
+  sharedDeviceStatePath,
+  sharedViewerStatePath,
+  test,
+} from "./lib/test";
 
 // CORE-4643: a device holds one session, and each Playwright context is a
 // separate cookie jar. Contexts on the shared viewer device in workers running
@@ -12,8 +20,8 @@ type Cookie = { name: string; value: string };
 const deviceOf = (cookies: Cookie[]) =>
   cookies.find((cookie) => cookie.name === "beamfall_device")?.value;
 
-function sharedDevice(): string | undefined {
-  const state = JSON.parse(readFileSync(sharedViewerStatePath(), "utf8")) as { cookies: Cookie[] };
+function sharedDevice(path = sharedViewerStatePath()): string | undefined {
+  const state = JSON.parse(readFileSync(path, "utf8")) as { cookies: Cookie[] };
   return deviceOf(state.cookies);
 }
 
@@ -32,6 +40,34 @@ test("the default viewer context does not share the global viewer device", async
   const own = await ownDevice(page, context);
   expect(own, "this context's device is its worker's own").not.toBe(sharedDevice());
 });
+
+// The Profile browsers specs build their own contexts for (auth-matrix,
+// ui-states) are per worker too, still on the Profile global-setup gave them.
+for (const [device, profile] of [
+  ["managed-viewer", "Managed"],
+  ["managed-manager", "Managed"],
+  ["non-owner-viewer", "Non Owner"],
+] as const) {
+  test(`the ${device} browser is a device of the worker's own`, async ({
+    browser,
+    workerDeviceState,
+  }) => {
+    const shared = sharedDeviceStatePath(device);
+    test.skip(!existsSync(shared), "global-setup seeds Profile browsers on its own server only");
+    const context = await browser.newContext({ storageState: await workerDeviceState(device) });
+    try {
+      await markProfilePicked(context);
+      const page = await context.newPage();
+      await page.goto("/web/");
+      await expect(page.getByRole("button", { name: `Profile menu for ${profile}` })).toBeVisible();
+      const own = deviceOf(await context.cookies());
+      expect(own, "this context holds an enrolled device").toBeTruthy();
+      expect(own, "this context's device is its worker's own").not.toBe(sharedDevice(shared));
+    } finally {
+      await context.close();
+    }
+  });
+}
 
 // A single replacement device handed to every worker would pass the check above
 // and still race. Two tests run in parallel, so each lands in a different

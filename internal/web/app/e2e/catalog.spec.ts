@@ -54,7 +54,7 @@ for (const [key, driver] of Object.entries(CATALOG_DRIVERS)) {
     // asks for its worker's own viewer device here (CORE-4643).
     if (driver.auth === "viewer") {
       test.use({
-        storageState: async ({ workerViewerState }, use) => use(await workerViewerState()),
+        storageState: async ({ workerDeviceState }, use) => use(await workerDeviceState()),
       });
     } else {
       test.use({

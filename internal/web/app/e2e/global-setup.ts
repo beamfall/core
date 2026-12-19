@@ -72,6 +72,7 @@ interface HarnessState {
   selfBooted: boolean;
   pid?: number;
   dataDir?: string;
+  nonOwnerProfile?: { id: string; pin: string };
 }
 
 const smokeGate = process.env.BEAMFALL_WEB_E2E_SMOKE_GATE === "1";
@@ -265,6 +266,7 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
   writeFileSync(VIEWER_STATE, JSON.stringify(storageStateFor(baseURL, viewer)));
   writeFileSync(MANAGER_STATE, JSON.stringify(storageStateFor(baseURL, manager)));
 
+  let nonOwnerProfile: HarnessState["nonOwnerProfile"];
   if (!externalURL) {
     const nonOwnerPIN = "2468";
     const nonOwnerProfileID = await createSeedAdultProfile(baseURL, "Non Owner", nonOwnerPIN);
@@ -274,6 +276,8 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
     await switchEnrolledProfile(baseURL, managedManager, "profile-managed");
     const nonOwnerViewer = await enrollRole(baseURL, "viewer");
     await switchEnrolledProfile(baseURL, nonOwnerViewer, nonOwnerProfileID, nonOwnerPIN);
+    // Each test worker enrolls its own devices for these Profiles (e2e/lib/test.ts).
+    nonOwnerProfile = { id: nonOwnerProfileID, pin: nonOwnerPIN };
 
     writeFileSync(MANAGED_VIEWER_STATE, JSON.stringify(storageStateFor(baseURL, managedViewer)));
     writeFileSync(MANAGED_MANAGER_STATE, JSON.stringify(storageStateFor(baseURL, managedManager)));
@@ -298,6 +302,7 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
     selfBooted: !externalURL,
     pid: boot?.pid,
     dataDir: boot?.dataDir,
+    nonOwnerProfile,
   };
   writeFileSync(STATE_FILE, JSON.stringify(state));
 

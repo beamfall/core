@@ -426,12 +426,12 @@ test.describe("UI state inventory roles", () => {
     );
   });
 
-  test("other Profiles see the viewer home", async ({ browser }, testInfo) => {
-    for (const [state, id] of [
-      ["non-owner-viewer.json", "area:viewer@role:adult-non-owner"],
-      ["managed-viewer.json", "area:viewer@role:managed"],
+  test("other Profiles see the viewer home", async ({ browser, workerDeviceState }, testInfo) => {
+    for (const [device, id] of [
+      ["non-owner-viewer", "area:viewer@role:adult-non-owner"],
+      ["managed-viewer", "area:viewer@role:managed"],
     ] as const) {
-      const { page, close } = await asRole(browser, state);
+      const { page, close } = await asRole(browser, await workerDeviceState(device));
       try {
         await page.goto("/web/");
         await expect(page).toHaveURL(/\/web\/?$/);
@@ -445,9 +445,9 @@ test.describe("UI state inventory roles", () => {
 
   test("a viewer device is turned away from Manage", async ({
     browser,
-    workerViewerState,
+    workerDeviceState,
   }, testInfo) => {
-    const { page, close } = await asRole(browser, await workerViewerState());
+    const { page, close } = await asRole(browser, await workerDeviceState());
     try {
       await page.goto("/web/manage/libraries");
       await expect(page).toHaveURL(/\/web\/?$/);

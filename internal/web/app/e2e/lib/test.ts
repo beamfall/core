@@ -1,6 +1,6 @@
 import { join, resolve } from "node:path";
 import { type BrowserContext, test as base, type PlaywrightTestOptions } from "@playwright/test";
-import { enrollRole, storageStateFor } from "./harness";
+import { enrollRole, storageStateFor, switchEnrolledProfile } from "./harness";
 import { harnessAuthDir, harnessState } from "./spec";
 
 export * from "@playwright/test";
@@ -28,35 +28,58 @@ export type StorageState = Exclude<PlaywrightTestOptions["storageState"], undefi
 
 // The storageState global-setup writes for the enrolled viewer browser.
 export function sharedViewerStatePath(): string {
-  return join(harnessAuthDir(), "viewer.json");
+  return sharedDeviceStatePath("viewer");
 }
 
-// Every spec's default context has answered the picker, so specs about other
-// pages land where they navigate. A spec about the picker itself opts out
-// with test.use({ profilePicked: false }).
-//
-// A project whose storageState is the shared viewer browser gets a viewer
-// device of its own per worker instead (CORE-4643). Every context is a
-// separate cookie jar, and a device holds one session: a context that renews
-// the device's session (each fresh context does once the stored session is
-// gone) deletes the session every other context of that device holds. Workers
-// running at once on one device therefore end each other's sessions, and the
-// victim's event stream reconnect is refused, its session reloads, and the new
-// identity epoch aborts whatever request was in flight. Tests in one worker run
-// one after another, so they can share the worker's device.
+// The browsers global-setup enrolls that every worker would otherwise share,
+// named by their storageState files. The Profile ones exist only on a
+// self-booted server.
+export type HarnessDevice = "viewer" | "managed-viewer" | "managed-manager" | "non-owner-viewer";
+const HARNESS_DEVICES: readonly HarnessDevice[] = [
+  "viewer",
+  "managed-viewer",
+  "managed-manager",
+  "non-owner-viewer",
+];
+
+export function sharedDeviceStatePath(device: HarnessDevice): string {
+  return join(harnessAuthDir(), `${device}.json`);
+}
+
+function sharedDeviceOf(storageState: unknown): HarnessDevice | undefined {
+  if (typeof storageState !== "string") return undefined;
+  const path = resolve(storageState);
+  return HARNESS_DEVICES.find((device) => path === sharedDeviceStatePath(device));
+}
+
+// Enroll a new browser the way global-setup enrolls the shared one.
+async function enrollDevice(device: HarnessDevice): Promise<StorageState> {
+  const { baseURL, nonOwnerProfile } = harnessState();
+  const role = device === "managed-manager" ? "manager" : "viewer";
+  const cookies = await enrollRole(baseURL, role);
+  if (device === "managed-viewer" || device === "managed-manager") {
+    await switchEnrolledProfile(baseURL, cookies, "profile-managed");
+  } else if (device === "non-owner-viewer") {
+    if (!nonOwnerProfile) throw new Error("the harness seeded no non-owner Profile");
+    await switchEnrolledProfile(baseURL, cookies, nonOwnerProfile.id, nonOwnerProfile.pin);
+  }
+  return storageStateFor(baseURL, cookies);
+}
+
 export const test = base.extend<
   { profilePicked: boolean },
-  { workerViewerState: () => Promise<StorageState> }
+  { workerDeviceState: (device?: HarnessDevice) => Promise<StorageState> }
 >({
   profilePicked: [true, { option: true }],
-  workerViewerState: [
+  workerDeviceState: [
     async ({}, use) => {
-      let state: Promise<StorageState> | undefined;
-      await use(() => {
-        state ??= (async () => {
-          const { baseURL } = harnessState();
-          return storageStateFor(baseURL, await enrollRole(baseURL, "viewer"));
-        })();
+      const states = new Map<HarnessDevice, Promise<StorageState>>();
+      await use((device = "viewer") => {
+        let state = states.get(device);
+        if (!state) {
+          state = enrollDevice(device);
+          states.set(device, state);
+        }
         return state;
       });
     },
@@ -64,12 +87,12 @@ export const test = base.extend<
   ],
   // A project's use.storageState is the option this fixture receives as its
   // storageState argument, so the viewer projects' viewer.json path is swapped
-  // here (viewer-device.spec fails without it). A value given to test.use
-  // instead replaces this fixture: such a spec asks for workerViewerState itself.
-  storageState: async ({ storageState, workerViewerState }, use) => {
-    const shared =
-      typeof storageState === "string" && resolve(storageState) === sharedViewerStatePath();
-    await use(shared ? await workerViewerState() : storageState);
+  // here (viewer-device.spec fails without it). A value given to test.use, or
+  // a context a spec builds with browser.newContext, skips this fixture: such
+  // a spec asks for workerDeviceState itself.
+  storageState: async ({ storageState, workerDeviceState }, use) => {
+    const device = sharedDeviceOf(storageState);
+    await use(device ? await workerDeviceState(device) : storageState);
   },
   context: async ({ context, profilePicked }, use) => {
     if (profilePicked) await markProfilePicked(context);
