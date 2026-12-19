@@ -926,6 +926,14 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	if source.Path == root {
 		return ManagedTrash{}, ValidationError("library root cannot be deleted")
 	}
+	// Restore brings back only a regular file or folder, so anything else (a
+	// FIFO, socket or device) is refused here rather than trashed beyond
+	// recovery: destruction stays recoverable (CORE-4770).
+	if info, err := os.Lstat(source.Path); err != nil {
+		return ManagedTrash{}, err
+	} else if !info.Mode().IsRegular() && !info.IsDir() {
+		return ManagedTrash{}, ValidationError("only files and folders can be deleted")
+	}
 	aliases, err := s.managedRootAliasesLocked(ctx, libraryID, root)
 	if err != nil {
 		return ManagedTrash{}, err
