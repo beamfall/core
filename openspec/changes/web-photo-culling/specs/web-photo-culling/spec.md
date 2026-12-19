@@ -7,6 +7,12 @@ a session with an acting Profile, and only over items the session can already re
 SHALL be off by default and SHALL NOT add any GraphQL field, mutation or request type beyond
 `libraryItems`, `itemState`, `setRating` and the existing direct image streams.
 
+#### Scenario: Changing the gallery query
+
+- **WHEN** the viewer changes the gallery's search, sort or filter while culling
+- **THEN** the previous photos stay on screen, marked busy, until the new set loads and replaces
+  them, and selected photos still in the new set stay selected
+
 #### Scenario: Only readable items
 
 - **WHEN** a viewer turns on culling mode in a Photos Library

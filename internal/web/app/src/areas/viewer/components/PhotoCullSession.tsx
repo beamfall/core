@@ -21,13 +21,19 @@ import {
 import { PhotoCullView } from "./PhotoCullView";
 
 // Loads one culling session's photos with the session's own libraryItems read and hands them
-// to PhotoCullView. The gallery keys this component by viewer identity, Library and query, so
-// a Profile, Reveal or sign-in change unmounts it: its reads abort and any late result is
-// dropped by the `active` flag, never shown to the next identity.
+// to PhotoCullView. The gallery keys this component by viewer identity and Library, so a
+// Profile, Reveal or sign-in change unmounts it: its reads abort and any late result is dropped
+// by the `active` flag, never shown to the next identity. A new search, sort or filter reloads
+// in place instead (DESIGN-SYSTEM "Keep Previous Data on Filter / Sort / Search").
 
 export interface PhotoCullSessionProps {
   libraryID: string;
   request: Omit<LibraryItemsRequest, "limit" | "offset" | "libraryID">;
+  /**
+   * Names the gallery's query (search, sort and filters). A change reloads the photos in place:
+   * the previous photos stay, marked busy, until the new set arrives.
+   */
+  queryKey?: string;
   profileID: string;
   revealed: boolean;
   engagementEpoch: number;
@@ -58,11 +64,19 @@ type Load =
   | { status: "loading" }
   | { status: "failed" }
   // reloadFailed: a membership reload failed after a successful load; the earlier photos stay.
-  | { status: "ready"; items: SourceItem[]; capped: boolean; reloadFailed?: boolean };
+  // reloading: a reload is in flight; the photos on screen are the previous set.
+  | {
+      status: "ready";
+      items: SourceItem[];
+      capped: boolean;
+      reloadFailed?: boolean;
+      reloading?: boolean;
+    };
 
 export function PhotoCullSession({
   libraryID,
   request,
+  queryKey = "",
   profileID,
   revealed,
   engagementEpoch,
@@ -112,13 +126,15 @@ export function PhotoCullSession({
     setReload((n) => n + 1);
   }, [membershipEpoch, membershipEngagementOnly]);
 
-  // The parent remounts this on a new query. A membership change under the same query reloads
-  // in place: the photos on screen stay until the new set arrives, so culling state survives.
+  // A new query or a membership change reloads in place: the photos on screen stay until the
+  // new set arrives, so culling state survives for the photos still in it.
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
     setLoad((current) =>
-      current.status === "ready" ? { ...current, reloadFailed: false } : { status: "loading" },
+      current.status === "ready"
+        ? { ...current, reloadFailed: false, reloading: true }
+        : { status: "loading" },
     );
     (async () => {
       const collected: SourceItem[] = [];
@@ -146,7 +162,9 @@ export function PhotoCullSession({
       () => {
         if (!active) return;
         setLoad((current) =>
-          current.status === "ready" ? { ...current, reloadFailed: true } : { status: "failed" },
+          current.status === "ready"
+            ? { ...current, reloadFailed: true, reloading: false }
+            : { status: "failed" },
         );
       },
     );
@@ -154,7 +172,7 @@ export function PhotoCullSession({
       active = false;
       controller.abort();
     };
-  }, [libraryID, retry, reload]);
+  }, [libraryID, queryKey, retry, reload]);
 
   const scope = useMemo<PhotoCullScope>(
     () => ({ server: photoCullServerScope(), profileID, libraryID, revealed }),
@@ -190,7 +208,7 @@ export function PhotoCullSession({
   // The alert sits in a fixed slot before the view, so showing it never remounts the view and
   // the culling state (selection, focus, compare) survives a failed reload.
   return (
-    <>
+    <div aria-busy={load.reloading || undefined}>
       {load.reloadFailed && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <InlineAlert tone="danger">{t("photoCullReloadFailed")}</InlineAlert>
@@ -208,6 +226,6 @@ export function PhotoCullSession({
         engagementEpoch={ratingsEpoch}
         onExit={onExit}
       />
-    </>
+    </div>
   );
 }

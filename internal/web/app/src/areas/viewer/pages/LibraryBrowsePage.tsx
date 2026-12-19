@@ -574,9 +574,10 @@ function LibraryBrowse({
 
         {cullingOn && (
           <PhotoCullSession
-            key={`${identity}|${libraryID}|${stateKey}`}
+            key={`${identity}|${libraryID}`}
             libraryID={libraryID}
             request={{ state, timelineField }}
+            queryKey={stateKey}
             profileID={cullProfileID}
             revealed={session?.revealed === true}
             engagementEpoch={engagementEpoch}

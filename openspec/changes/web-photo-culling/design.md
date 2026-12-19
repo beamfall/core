@@ -58,6 +58,12 @@ rejects are browser-local.
 
 - The culling set is the gallery's loaded items, at most 1,000 (the existing page sizes, stopped
   at the cap with a notice).
+- A new search, sort or filter in the gallery reloads the set in place, as a membership change
+  does: the session stays mounted and the previous photos stay on screen, marked busy, until the
+  new read succeeds, then are replaced. Selected photos still in the new set stay selected and
+  the rest leave the selection; a compare whose photo left closes; focus moves to the next shown
+  photo if the focused one left. Flags are kept per Library and do not change. A failed read
+  keeps the previous photos with the inline error and Retry.
 - Picks and Rejects come from the local store. Rated and Unrated need each item's rating, so the
   ratings for the whole set are fetched under the same concurrency bound. Until they finish, the
   filter is marked partial ("Checking ratings: n of m") and an unknown item is neither shown as

@@ -1096,6 +1096,35 @@ describe("photo cull session", () => {
     expect(selected.map((card) => card.getAttribute("data-media-id"))).toEqual(["a"]);
   });
 
+  it("reloads in place on a new gallery query, keeping the selection still in the set", async () => {
+    let shown = ["a", "b", "c"];
+    const loadPage = vi.fn(async () => page(shown.map(photo)));
+    const session = (queryKey: string) =>
+      wrap(
+        <PhotoCullSession
+          libraryID="lib1"
+          request={{ state: {} as never }}
+          queryKey={queryKey}
+          profileID="p1"
+          revealed={false}
+          engagementEpoch={0}
+          onExit={() => {}}
+          loadPage={loadPage as never}
+        />,
+      );
+    const view = render(session("q="));
+    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeTruthy());
+    press(" ", { code: "Space" });
+    press("ArrowRight");
+    press(" ", { code: "Space" });
+    shown = ["a", "c"];
+    view.rerender(session("q=dune"));
+    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeNull());
+    expect(loadPage).toHaveBeenCalledTimes(2);
+    const selected = [...document.querySelectorAll('[data-media-id][aria-pressed="true"]')];
+    expect(selected.map((card) => card.getAttribute("data-media-id"))).toEqual(["a"]);
+  });
+
   it("closes a compare whose photo left the gallery", async () => {
     let shown = ["a", "b", "c"];
     const loadPage = vi.fn(async () => page(shown.map(photo)));
