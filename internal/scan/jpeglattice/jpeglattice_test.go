@@ -26,8 +26,8 @@ import (
 var handledFixtures = []string{
 	"410-rst1.jpg", "410-rst3b.jpg", "411-rst1.jpg", "411-rst3b.jpg", "420-large-rst7.jpg", "420-norst.jpg",
 	"420-progressive.jpg", "420-rst1.jpg", "420-rst3b.jpg", "422-rst1.jpg", "422-rst3b.jpg",
-	"440-rst1.jpg", "440-rst3b.jpg", "444-rst1.jpg", "444-rst3b.jpg",
-	"gray-rst1.jpg",
+	"440-rst1.jpg", "440-rst3b.jpg", "444-progressive-rst1.jpg", "444-rst1.jpg", "444-rst3b.jpg",
+	"gray-progressive-rst1.jpg", "gray-rst1.jpg",
 }
 
 // parallelFixtures are the handled fixtures whose scan is sequential,

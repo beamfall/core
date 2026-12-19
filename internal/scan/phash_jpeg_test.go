@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,63 @@ func TestJPEGDHashMatchesFullDecode(t *testing.T) {
 		for label, in := range inputs {
 			for orientation := 0; orientation <= 8; orientation++ {
 				want, wantErr := fullDecodeDHash(in, orientation)
+				got, err := jpegDHash(in, orientation)
+				if fmt.Sprint(err) != fmt.Sprint(wantErr) || got != want {
+					t.Errorf("%s orientation %d: got %016x (%v), want %016x (%v)", label, orientation, got, err, want, wantErr)
+				}
+			}
+		}
+	}
+}
+
+// damagedJPEGs corrupts a restart-interval JPEG deterministically: flipped
+// bits in the scan, and restart markers deleted, renumbered, preceded by fill
+// bytes or by junk. Each copy must hash, or fail, as image/jpeg does.
+func damagedJPEGs(t *testing.T, name string, data []byte) map[string][]byte {
+	t.Helper()
+	sos := bytes.Index(data, []byte{0xFF, 0xDA})
+	var rst []int
+	for i := max(sos, 0); i+1 < len(data); i++ {
+		if data[i] == 0xFF && data[i+1] >= 0xD0 && data[i+1] <= 0xD7 {
+			rst = append(rst, i)
+		}
+	}
+	if sos < 0 || len(rst) < 3 {
+		t.Fatalf("%s: want a scan with restart markers", name)
+	}
+	out := map[string][]byte{}
+	rng := rand.New(rand.NewSource(11)) //nolint:gosec // deterministic test corruption
+	for k := range 6 {
+		b := bytes.Clone(data)
+		b[sos+20+rng.Intn(len(data)-sos-22)] ^= 1 << rng.Intn(8)
+		out[fmt.Sprintf("%s/bitflip-%d", name, k)] = b
+	}
+	for k, at := range []int{rst[0], rst[len(rst)/2], rst[len(rst)-1]} {
+		out[fmt.Sprintf("%s/rst-deleted-%d", name, k)] = append(bytes.Clone(data[:at]), data[at+2:]...)
+		b := bytes.Clone(data)
+		b[at+1] = 0xD0 + (b[at+1]-0xD0+3)%8
+		out[fmt.Sprintf("%s/rst-renumbered-%d", name, k)] = b
+		out[fmt.Sprintf("%s/rst-fill-%d", name, k)] = append(append(bytes.Clone(data[:at]), 0xFF, 0xFF, 0xFF), data[at:]...)
+		out[fmt.Sprintf("%s/rst-junk-%d", name, k)] = append(append(bytes.Clone(data[:at]), 0x12, 0x34), data[at:]...)
+	}
+	return out
+}
+
+// TestJPEGDHashDamagedMatchesFullDecode: damaged copies of restart-interval
+// fixtures, including the photo-sized one that takes the parallel sampled
+// decode, hash or fail exactly as a full image/jpeg decode does under every
+// EXIF orientation.
+func TestJPEGDHashDamagedMatchesFullDecode(t *testing.T) {
+	fixtures := jpegFixtures(t)
+	for _, name := range []string{"420-large-rst7.jpg", "420-rst1.jpg", "411-rst3b.jpg"} {
+		for label, in := range damagedJPEGs(t, name, fixtures[name]) {
+			// One full decode serves every orientation's expected hash.
+			full, wantErr := jpeg.Decode(bytes.NewReader(in))
+			for orientation := 0; orientation <= 8; orientation++ {
+				var want uint64
+				if wantErr == nil {
+					want = dHash64(orientedImage(full, orientation))
+				}
 				got, err := jpegDHash(in, orientation)
 				if fmt.Sprint(err) != fmt.Sprint(wantErr) || got != want {
 					t.Errorf("%s orientation %d: got %016x (%v), want %016x (%v)", label, orientation, got, err, want, wantErr)

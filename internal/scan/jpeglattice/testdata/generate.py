@@ -28,6 +28,9 @@ with tmp:
         cj(f'{tag}-rst3b.jpg', ['-sample', sf, '-restart', '3B', '-optimize'])
     cj('420-norst.jpg', ['-sample', '2x2'])
     cj('420-progressive.jpg', ['-sample', '2x2', '-progressive'])
+    # Progressive scans with restart intervals that image/jpeg accepts.
+    cj('444-progressive-rst1.jpg', ['-sample', '1x1', '-progressive', '-restart', '1'])
+    cj('gray-progressive-rst1.jpg', ['-progressive', '-restart', '1'], pgm)
     # image/jpeg rejects this progressive scan with restart intervals; the package must too.
     cj('420-progressive-rst1.jpg', ['-sample', '2x2', '-progressive', '-restart', '1'])
     cj('flex-rst1.jpg', ['-sample', '2x2,1x1,2x1', '-restart', '1'])
