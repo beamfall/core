@@ -38,6 +38,9 @@ export interface EnrolledCookies {
   deviceSecret: string;
 }
 
+// About eight seconds of waiting in all, inside a test's 30 s timeout.
+const MINT_REOPEN_RETRIES = 6;
+
 // Mint a one-time pairing code for the given role using the seeded manager
 // header credential. Throws with the server's body on any non-201.
 async function mintPairingCode(baseURL: string, deviceRole: "viewer" | "manager"): Promise<string> {
@@ -53,15 +56,24 @@ async function mintPairingCode(baseURL: string, deviceRole: "viewer" | "manager"
       },
       body: JSON.stringify({ deviceRole }),
     });
+  // Minting needs the seed manager's Admin Session (pairing.CreateCode), which
+  // global-setup opens and which lapses after 15 minutes. Test workers enroll
+  // their own browsers throughout the run (lib/test.ts), so on a 403 reopen it
+  // and mint again. Every worker shares that one session, so several may reopen
+  // it at once: the server runs two password checks at a time and refuses one
+  // that waits over 2 s, and it counts each check against the Profile until one
+  // succeeds (auth.CheckAdminPassword). A reopen can therefore fail while
+  // another worker's succeeds, so a failed reopen only waits and mints again.
   let res = await mint();
-  if (res.status === 403) {
-    // Minting needs the seed manager's Admin Session (pairing.CreateCode), which
-    // global-setup opens and which lapses after 15 minutes. Test workers enroll
-    // their own browsers throughout the run (lib/test.ts), so reopen it and mint
-    // again. Admin backoff counts only failed passwords, so concurrent reopens
-    // are not throttled.
+  for (let attempt = 0; res.status === 403 && attempt < MINT_REOPEN_RETRIES; attempt++) {
     await res.body?.cancel();
-    await openSeedAdminSession(baseURL);
+    const reopened = await openSeedAdminSession(baseURL).then(
+      () => true,
+      () => false,
+    );
+    if (!reopened) {
+      await new Promise((settle) => setTimeout(settle, Math.min(250 * 2 ** attempt, 2_000)));
+    }
     res = await mint();
   }
   const body = await res.text();

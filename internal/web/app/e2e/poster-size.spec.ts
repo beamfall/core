@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { collectFatalErrors } from "./lib/spec";
+import { collectFatalErrors, harnessState } from "./lib/spec";
 import { expect, test } from "./lib/test";
 
 // CORE-2468: the S/M/L poster size control on a library grid. Smaller sizes
@@ -25,17 +25,20 @@ async function gridColumns(page: Page): Promise<number> {
   );
 }
 
+// The size roams with the Profile (CORE-2914), so a pick in this file would
+// reach every other worker's browser on the default Profile, and their Home and
+// grid goldens, while it runs. Pick on the worker's own Non Owner browser
+// instead: no other spec saves a poster size, so the default Profile's stays
+// unset. An external server (BEAMFALL_E2E_URL) has no Non Owner Profile seeded,
+// so there the worker's own default viewer stands in.
+test.use({
+  storageState: async ({ workerDeviceState }, use) => {
+    const device = harnessState().nonOwnerProfile ? "non-owner-viewer" : "viewer";
+    await use(await workerDeviceState(device));
+  },
+});
+
 test.describe("poster size", () => {
-  // The size roams with the Profile (CORE-2914), so a pick here would reach
-  // every other worker's browser on the default Profile, and their Home and
-  // grid goldens, while this spec runs. Pick on the worker's own Non Owner
-  // browser instead: no other spec saves a poster size, so the default
-  // Profile's stays unset.
-  test.use({
-    storageState: async ({ workerDeviceState }, use) => {
-      await use(await workerDeviceState("non-owner-viewer"));
-    },
-  });
   // Auto-fill counts step at fixed widths, so pick one where Large, Medium and
   // Small each land on a different count beside the default 200px sidebar
   // (CORE-2734); at 1280 Large and Medium both fit six.
