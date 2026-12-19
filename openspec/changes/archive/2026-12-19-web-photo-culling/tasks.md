@@ -124,5 +124,5 @@
         reviewed the automated preview screenshots. A manual pass on the shared preview is still open.
 - [x] 6.3 `openspec validate web-photo-culling --strict`
       - 2026-12-18: valid; `openspec validate --all --strict` 410 passed, 0 failed.
-- [ ] 6.4 `make gate` on the PR head
-- [ ] 6.5 `openspec archive web-photo-culling` after landing, before completing CORE-4759
+- [x] 6.4 `make gate` on the PR head
+- [x] 6.5 `openspec archive web-photo-culling` after landing, before completing CORE-4759
