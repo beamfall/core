@@ -41,17 +41,29 @@ export interface EnrolledCookies {
 // Mint a one-time pairing code for the given role using the seeded manager
 // header credential. Throws with the server's body on any non-201.
 async function mintPairingCode(baseURL: string, deviceRole: "viewer" | "manager"): Promise<string> {
-  const res = await fetch(`${baseURL}/api/pairing-codes`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      [CSRF_HEADER]: "1",
-      "X-Beamfall-Session": SEED_MANAGER.session,
-      "X-Beamfall-Device": SEED_MANAGER.device,
-      "X-Beamfall-Device-Secret": SEED_MANAGER.secret,
-    },
-    body: JSON.stringify({ deviceRole }),
-  });
+  const mint = () =>
+    fetch(`${baseURL}/api/pairing-codes`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        [CSRF_HEADER]: "1",
+        "X-Beamfall-Session": SEED_MANAGER.session,
+        "X-Beamfall-Device": SEED_MANAGER.device,
+        "X-Beamfall-Device-Secret": SEED_MANAGER.secret,
+      },
+      body: JSON.stringify({ deviceRole }),
+    });
+  let res = await mint();
+  if (res.status === 403) {
+    // Minting needs the seed manager's Admin Session (pairing.CreateCode), which
+    // global-setup opens and which lapses after 15 minutes. Test workers enroll
+    // their own browsers throughout the run (lib/test.ts), so reopen it and mint
+    // again. Admin backoff counts only failed passwords, so concurrent reopens
+    // are not throttled.
+    await res.body?.cancel();
+    await openSeedAdminSession(baseURL);
+    res = await mint();
+  }
   const body = await res.text();
   if (res.status !== 201) {
     throw new Error(`mint pairing code (${deviceRole}) failed: ${res.status} ${body}`);
@@ -168,7 +180,7 @@ export async function graphqlWithSeedManager(
   return body.data;
 }
 
-export async function designateSeedOwner(baseURL: string): Promise<void> {
+async function openSeedAdminSession(baseURL: string): Promise<void> {
   const admin = (await graphqlWithSeedManager(
     baseURL,
     "mutation V($password: String!) { verifyAdminSession(password: $password) { active } }",
@@ -177,6 +189,10 @@ export async function designateSeedOwner(baseURL: string): Promise<void> {
   if (admin.verifyAdminSession?.active !== true) {
     throw new Error("seed manager could not open the bootstrap Admin Session");
   }
+}
+
+export async function designateSeedOwner(baseURL: string): Promise<void> {
+  await openSeedAdminSession(baseURL);
 
   const owner = (await graphqlWithSeedManager(
     baseURL,

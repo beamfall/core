@@ -68,11 +68,19 @@ for (const width of WIDTHS) {
       await expect(alert).toContainText("Could not reach the server.");
       await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
       await expect(page.getByText("Failed to fetch")).toHaveCount(0);
+      // The paused clock also holds the frames and fade that lift the splash
+      // (handOffSplash). Run it far enough to clear the splash but well short of
+      // the 2 s retry.
+      await page.clock.runFor(1_000);
+      await expect(page.locator("#bf-splash")).toHaveCount(0);
       await capture(page, testInfo, "unreachable");
       // Recovery works once the server answers again.
       await page.unroute("**/api/graphql");
       await page.getByRole("button", { name: "Try again" }).click();
       await expect(page.getByRole("alert")).toHaveCount(0);
+      // The alert also clears while the retry is still loading; the profile menu
+      // shows only once the session has loaded.
+      await expect(page.getByRole("button", { name: /^Profile menu for / })).toBeVisible();
       // The browser logs the request this test aborts; anything else is a crash.
       const unexpected = errors.filter((e) => !/Failed to load resource: net::ERR_/.test(e));
       expect(unexpected, unexpected.join("\n")).toEqual([]);

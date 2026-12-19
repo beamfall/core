@@ -26,6 +26,16 @@ async function gridColumns(page: Page): Promise<number> {
 }
 
 test.describe("poster size", () => {
+  // The size roams with the Profile (CORE-2914), so a pick here would reach
+  // every other worker's browser on the default Profile, and their Home and
+  // grid goldens, while this spec runs. Pick on the worker's own Non Owner
+  // browser instead: no other spec saves a poster size, so the default
+  // Profile's stays unset.
+  test.use({
+    storageState: async ({ workerDeviceState }, use) => {
+      await use(await workerDeviceState("non-owner-viewer"));
+    },
+  });
   // Auto-fill counts step at fixed widths, so pick one where Large, Medium and
   // Small each land on a different count beside the default 200px sidebar
   // (CORE-2734); at 1280 Large and Medium both fit six.
