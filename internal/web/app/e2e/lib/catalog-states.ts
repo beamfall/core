@@ -6,7 +6,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPlayer } from "./player-fixture";
-import { harnessAuthDir } from "./spec";
 import { expect, type Locator, type Page } from "./test";
 import { FIXTURE_ENTITY, routeFreshSetup, routeOperation } from "./ui-fixtures";
 
@@ -24,9 +23,6 @@ const pairingOriginMask = (page: Page): Locator[] => [
   page.locator(".console-secret-row").filter({ hasText: "/enroll" }),
   page.locator("figure").filter({ hasText: "scan this" }),
 ];
-
-export const authStatePath = (auth: Exclude<CatalogAuth, "none">): string =>
-  join(harnessAuthDir(), `${auth}.json`);
 
 // Patch fields of the current session read, so a seeded device shows as locked, revealed or
 // managed without a second enrolled device.

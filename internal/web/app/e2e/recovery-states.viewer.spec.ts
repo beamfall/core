@@ -12,6 +12,8 @@ const WIDTHS = [
   { name: "narrow", viewport: { width: 390, height: 844 } },
 ] as const;
 
+const PAUSED_AT = Date.parse("2026-01-01T00:00:00Z");
+
 // Answer CurrentSession with `reply` and pass every other request through.
 async function routeSession(page: Page, reply: "abort" | "hang"): Promise<void> {
   await page.route("**/api/graphql", async (route) => {
@@ -51,17 +53,34 @@ for (const width of WIDTHS) {
       page,
     }, testInfo) => {
       const errors = collectFatalErrors(page);
+      // The page also retries a failed connection by itself on a backoff timer
+      // (ViewerSessionError). On a loaded machine that retry could recover the
+      // page between the unroute and the click below, unmounting the button
+      // mid-click. Pause the page's timers before it loads, while none is
+      // pending, so only Try again can recover it. The page is still blank, so
+      // the minute the pause skips fires nothing; it only has to land in the
+      // future however slowly this line is reached.
+      await page.clock.install({ time: PAUSED_AT });
+      await page.clock.pauseAt(PAUSED_AT + 60_000);
       await routeSession(page, "abort");
       await page.goto("/web/");
       const alert = page.getByRole("alert");
       await expect(alert).toContainText("Could not reach the server.");
       await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
       await expect(page.getByText("Failed to fetch")).toHaveCount(0);
+      // The paused clock also holds the frames and fade that lift the splash
+      // (handOffSplash). Run it far enough to clear the splash but well short of
+      // the 2 s retry.
+      await page.clock.runFor(1_000);
+      await expect(page.locator("#bf-splash")).toHaveCount(0);
       await capture(page, testInfo, "unreachable");
       // Recovery works once the server answers again.
       await page.unroute("**/api/graphql");
       await page.getByRole("button", { name: "Try again" }).click();
       await expect(page.getByRole("alert")).toHaveCount(0);
+      // The alert also clears while the retry is still loading; the profile menu
+      // shows only once the session has loaded.
+      await expect(page.getByRole("button", { name: /^Profile menu for / })).toBeVisible();
       // The browser logs the request this test aborts; anything else is a crash.
       const unexpected = errors.filter((e) => !/Failed to load resource: net::ERR_/.test(e));
       expect(unexpected, unexpected.join("\n")).toEqual([]);
@@ -133,13 +152,10 @@ for (const width of WIDTHS) {
     });
 
     test.describe("console", () => {
+      // A value given to test.use replaces the storageState fixture, so this
+      // asks for its worker's own Console browser (CORE-4643).
       test.use({
-        storageState: join(
-          import.meta.dirname,
-          ".auth",
-          process.env.BEAMFALL_E2E_PORT ?? "8830",
-          "console.json",
-        ),
+        storageState: async ({ workerDeviceState }, use) => use(await workerDeviceState("console")),
       });
 
       test(`the Admin Session read shows the unlock card's skeleton ${width.name}`, async ({
