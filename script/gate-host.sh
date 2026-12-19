@@ -192,8 +192,11 @@ remote() {
   done
 
   out=$(mktemp "${TMPDIR:-/tmp}/gate-host.XXXXXX") || exit 3
-  run_remote -o BatchMode=yes -o ServerAliveInterval=30 "$ssh_target" bash -s -- \
-      "$host" "$root" "$repo" "$sha" "$tree" "${main:-}" "$pins" "$gate_target" "$prepare" "${cpus:-}" "${memory:-}" \
+  # ssh joins its arguments into one command line for the remote shell: quote each one.
+  local args
+  args=$(printf '%q ' "$host" "$root" "$repo" "$sha" "$tree" "${main:-}" "$pins" "$gate_target" \
+    "$prepare" "${cpus:-}" "${memory:-}")
+  run_remote -o BatchMode=yes -o ServerAliveInterval=30 "$ssh_target" "bash -s -- $args" \
       > >(tee "$out"; : >"$out.done") <<'REMOTE'
 # Braces: bash reads the whole script before running any of it, so no step can read the rest of
 # this script as its stdin (CORE-4291).
@@ -257,8 +260,9 @@ echo "== $PREPARE"; $PREPARE || exit $?
 echo "== make $TARGET"; exec make "$TARGET"' </dev/null >"$log" 2>&1 &
 docker_pid=$!
 tail -n +1 -f --pid="$docker_pid" "$log" &
+tail_pid=$!
 wait "$docker_pid"; rc=$?
-wait
+wait "$tail_pid"
 grep -E '^SKIP ' "$log" | cut -c1-200
 echo "gate-host $host $repo $sha rc=$rc seconds=$(( $(date +%s) - start )) log=$host:$log"
 exit $rc
@@ -283,6 +287,9 @@ run_on() {
     "$0" __remote "$host" "$gate_target"
 }
 
+# One function, so bash parses the whole dispatch before running it: a script edited while a gate
+# runs from it must not change what that gate does next.
+main() {
 cmd=${1:-}; [ $# -gt 0 ] && shift
 case $cmd in
   hosts)
@@ -337,3 +344,5 @@ PY
   __remote) recipe "$repo" || exit 2; remote "$1" "$2" ;;
   *) usage ;;
 esac
+}
+main "$@"
