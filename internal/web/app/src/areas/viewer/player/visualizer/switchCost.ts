@@ -207,12 +207,19 @@ export class SwitchCosts {
     return least;
   }
 
+  // The steps' means that some split allows with the fixed passes under fMax. A cheaper visual
+  // measured later lowers fMax and can leave a step that needed more fixed cost than that, a
+  // switch timed too fast, which would otherwise drag the fit's blend to zero.
+  private residuals(fMax: number): Residual[] {
+    return [...this.steps.values()].map((s) => s.mean).filter((r) => segment(r, fMax).length > 0);
+  }
+
   // The splits a prediction considers: the fit once two scales tell f from b; while one scale
   // cannot, the ends of what it allows; with no switch measured, everything is the visuals'.
   private splits(): Split[] {
-    const residuals = [...this.steps.values()].map((s) => s.mean);
-    if (residuals.length === 0) return [{ f: 0, b: 0 }];
     const fMax = this.fMax();
+    const residuals = this.residuals(fMax);
+    if (residuals.length === 0) return [{ f: 0, b: 0 }];
     const fitted = residuals.length > 1 ? fit(residuals, fMax) : undefined;
     if (fitted) return [fitted];
     // One direction only: its mean, weighted alike per step.
@@ -224,12 +231,13 @@ export class SwitchCosts {
   // The fixed passes as reported: fitted, or from one scale's switches at the end that gives
   // the visuals the least, once their own pixels make up enough of the frame to tell.
   private get fixed(): number | undefined {
-    const residuals = [...this.steps.values()].map((s) => s.mean);
+    const fMax = this.fMax();
+    const residuals = this.residuals(fMax);
     if (residuals.length === 0) return undefined;
-    const fitted = residuals.length > 1 ? fit(residuals, this.fMax()) : undefined;
+    const fitted = residuals.length > 1 ? fit(residuals, fMax) : undefined;
     if (fitted) return fitted.f;
     if (residuals.length > 1 || residuals[0].x1 < SEPARATION) return undefined;
-    const ends = segment(residuals[0], this.fMax());
+    const ends = segment(residuals[0], fMax);
     return ends.length > 0 ? ends[1].f : undefined;
   }
 
@@ -241,8 +249,9 @@ export class SwitchCosts {
   /** The blend, in ms per million switch render pixels, once switches at two scales tell it
    * from the passes at the canvas size. */
   get blendMsPerMp(): number | undefined {
-    const residuals = [...this.steps.values()].map((s) => s.mean);
-    return residuals.length > 1 ? fit(residuals, this.fMax())?.b : undefined;
+    const fMax = this.fMax();
+    const residuals = this.residuals(fMax);
+    return residuals.length > 1 ? fit(residuals, fMax)?.b : undefined;
   }
 
   /** A visual's own cost, in ms per million render pixels. Until the fixed passes are
@@ -335,10 +344,10 @@ export class SwitchCosts {
       y: total - ratio * (out.total.value / out.ratio + incoming.total.value / incoming.ratio),
       total,
     };
-    // A residual no fixed cost within either visual's whole frame and no blend could leave is
+    // A residual no fixed cost within any visual's whole frame and no blend could leave is
     // noise, not a cost.
     if (!Number.isFinite(r.y) || r.y > total) return undefined;
-    if (segment(r, Math.min(out.total.value, incoming.total.value)).length === 0) return undefined;
+    if (segment(r, this.fMax()).length === 0) return undefined;
     return r;
   }
 

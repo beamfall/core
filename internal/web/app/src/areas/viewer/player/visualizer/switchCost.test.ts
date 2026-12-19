@@ -225,6 +225,27 @@ describe("SwitchCosts", () => {
     expect(blendMs(costs)).toBeCloseTo(4);
   });
 
+  // Codex review of PR 320: a switch too fast for the fixed passes the cheapest visual allows
+  // must not drag the fitted blend to zero, whichever is measured first.
+  it.each([
+    ["before", true],
+    ["after", false],
+  ])("ignores a switch faster than the cheapest visual allows, measured %s it", (_, first) => {
+    const costs = new SwitchCosts();
+    const cheap = () => frame(costs, "c", 2 - FIXED);
+    if (first) cheap();
+    frame(costs, "a", 10 - FIXED);
+    frame(costs, "b", 10 - FIXED);
+    // At least 18 ms in truth (20 less at most 2 of fixed passes): a noisy 14 ms.
+    costs.recordSwitch("a", "b", 14, PX, PX);
+    if (!first) cheap();
+    // A half-scale switch with no blend cost to speak of.
+    costs.recordSwitch("a", "b", 8, PX / 4, PX);
+    // A switch of the two 10 ms visuals at full size costs at least 18 ms against a 15 ms
+    // budget: the noisy frame must not make 0.9 look affordable.
+    expect(costs.scale("a", "b", PX, PX)).toBeLessThan(0.9);
+  });
+
   it.each([0, 4, 12])(
     "never predicts a switch too cheap from switches at one scale, with a %i ms blend",
     (blendCost) => {
