@@ -44,6 +44,8 @@
 - [x] 4.1 Selection limited to 2-4, compare view, shared or per-pane normalised transforms with
       clamping, and Lock toggle semantics
 - [x] 4.2 Option/Alt loupe on B panes, ended by keyup, Escape, blur, hidden page or close
+      - Review (2026-12-18): a pointer resting on pane A no longer blocks the loupe; the focused
+        B pane takes it.
 - [x] 4.3 Tests: locked transforms across differing resolutions; unlocked independence; Lock-on
       adopts the focused pane; refusals for 1 and 5 photos; the loupe hold/release and blur,
       visibility and Escape cancel paths restore B with an unchanged transform and no writes

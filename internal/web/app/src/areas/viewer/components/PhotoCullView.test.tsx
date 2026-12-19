@@ -571,6 +571,19 @@ describe("ab-loupe", () => {
     expect(paneB()).toBe("b");
   });
 
+  it("uses the focused B pane when the pointer rests on pane A", () => {
+    const { container } = renderView();
+    openCompareOf(2);
+    press("ArrowRight");
+    const figure = (letter: string) =>
+      container.querySelector(`figure[data-pane="${letter}"]`) as HTMLElement;
+    fireEvent.pointerEnter(figure("A"));
+    fireEvent.keyDown(window, { key: "Alt", code: "AltLeft", altKey: true });
+    expect(figure("B").getAttribute("data-shown")).toBe("a");
+    fireEvent.keyUp(window, { key: "Alt", code: "AltLeft" });
+    expect(figure("B").getAttribute("data-shown")).toBe("b");
+  });
+
   it("keeps pane B's framing when the pointer zooms or drags during the loupe", () => {
     renderView();
     openCompareOf(2);

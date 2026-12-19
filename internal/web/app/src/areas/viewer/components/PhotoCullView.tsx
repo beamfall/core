@@ -445,7 +445,8 @@ export function PhotoCullView({
           return;
         case "loupe-start": {
           kb.preventDefault();
-          const pane = hoverPane ?? compare.focus;
+          // Pane A cannot show itself, so a pointer resting on it defers to the focused pane.
+          const pane = hoverPane !== null && hoverPane > 0 ? hoverPane : compare.focus;
           const next = startLoupe(compare, pane);
           if (next !== compare) {
             setCompare(next);
