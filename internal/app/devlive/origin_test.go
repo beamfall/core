@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,9 +146,19 @@ func TestPrivatePlayoutRequestBody(t *testing.T) {
 		if _, err := io.WriteString(conn, "GET /feed/deep HTTP/1.1\r\nHost: fixture\r\nContent-Length: 1\r\n\r\n"); err != nil {
 			t.Fatal(err)
 		}
-		status := make([]byte, 12)
-		if _, err := io.ReadFull(conn, status); err != nil || string(status) != "HTTP/1.1 400" {
-			t.Fatalf("request with an unsent body: %q, %v", status, err)
+		reply, err := io.ReadAll(conn)
+		if err != nil || !strings.HasPrefix(string(reply), "HTTP/1.1 400") {
+			t.Fatalf("request with an unsent body was not refused and closed: %q, %v", reply, err)
+		}
+	}
+	for range 4 {
+		resp, err := http.Head(server.URL + "/feed/deep")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("HEAD feed request: %d", resp.StatusCode)
 		}
 	}
 	// The encoder is missing, so 502 shows this request took a slot.
@@ -157,7 +168,7 @@ func TestPrivatePlayoutRequestBody(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway {
-		t.Fatalf("slot unavailable after refused bodies: %d", resp.StatusCode)
+		t.Fatalf("slot unavailable after refused requests: %d", resp.StatusCode)
 	}
 }
 

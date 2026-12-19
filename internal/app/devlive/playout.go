@@ -76,17 +76,37 @@ func (out *streamWriter) Write(data []byte) (int, error) {
 	return n, err
 }
 
+// refuseBody answers 400 and closes the connection at once. Returning from
+// the handler would let net/http wait, unbounded, to drain an unsent body.
+func refuseBody(w http.ResponseWriter) {
+	conn, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		w.Header().Set("Connection", "close")
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	defer conn.Close()
+	_ = conn.SetWriteDeadline(time.Now().Add(writeStall))
+	_, _ = buf.WriteString("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+	_ = buf.Flush()
+}
+
 // Handler serves only the fixed station keys over the private socket.
 func Handler() http.Handler {
 	mux := http.NewServeMux()
 	slots := make(chan struct{}, 4)
 	for _, s := range stations {
 		mux.HandleFunc("GET /feed/"+s.key, func(w http.ResponseWriter, r *http.Request) {
-			// A feed request has no body. Refuse one before taking a slot and
-			// close the connection, so the server never waits to drain it.
+			// ServeMux also routes HEAD here, and HEAD discards writes, so the
+			// stall deadline could never free its slot.
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", http.MethodGet)
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			// A feed request has no body. Refuse one before taking a slot.
 			if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-				w.Header().Set("Connection", "close")
-				w.WriteHeader(http.StatusBadRequest)
+				refuseBody(w)
 				return
 			}
 			select {

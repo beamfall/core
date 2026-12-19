@@ -11,56 +11,102 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// Two programmes encoded back to back, as at a programme boundary, both yield
-// MPEG-TS on one clock, and a programme's deadline stops its encoder.
-func TestPrivatePlayoutEncodeBoundary(t *testing.T) {
+// clip writes a test-pattern MP4 of the given length, or skips without FFmpeg.
+func clip(t *testing.T, seconds string) string {
+	t.Helper()
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not installed")
 	}
-	clip := filepath.Join(t.TempDir(), "clip.mp4")
+	path := filepath.Join(t.TempDir(), "clip.mp4")
 	gen := exec.Command("ffmpeg", "-nostdin", "-loglevel", "error", // #nosec G204 -- fixed test argv.
 		"-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440",
-		"-t", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", clip)
+		"-t", seconds, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", path)
 	if out, err := gen.CombinedOutput(); err != nil {
 		t.Skipf("cannot generate fixture clip: %v %s", err, out)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFile(w, r, clip)
-	}))
-	defer server.Close()
+	return path
+}
 
+func serveClip(t *testing.T, path string) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, path)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + "/clip.mp4"
+}
+
+// Two programmes played back to back, as the schedule airs them, join into
+// one MPEG-TS whose video timestamps keep rising across the boundary.
+func TestPrivatePlayoutEncodeBoundary(t *testing.T) {
+	url := serveClip(t, clip(t, "2"))
 	var stream bytes.Buffer
-	for i, offset := range []time.Duration{0, 1500 * time.Millisecond} {
-		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+	for i, offset := range []time.Duration{0, 2 * time.Second} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		before := stream.Len()
-		started := time.Now()
-		err := encode(ctx, server.URL+"/clip.mp4", &stream, 0, offset)
+		err := encode(ctx, url, &stream, 0, offset)
 		cancel()
-		if ctx.Err() == nil {
-			t.Fatalf("programme %d ended before its deadline: %v", i, err)
-		}
-		if elapsed := time.Since(started); elapsed > 5*time.Second {
-			t.Fatalf("programme %d encoder outlived its deadline by %v", i, elapsed)
+		if err != nil {
+			t.Fatalf("programme %d: %v", i, err)
 		}
 		chunk := stream.Bytes()[before:]
 		if len(chunk) < 188 || chunk[0] != 0x47 {
 			t.Fatalf("programme %d produced no MPEG-TS (%d bytes)", i, len(chunk))
 		}
 	}
-	if _, err := exec.LookPath("ffprobe"); err == nil {
-		joined := filepath.Join(t.TempDir(), "joined.ts")
-		if err := os.WriteFile(joined, stream.Bytes(), 0o600); err != nil {
-			t.Fatal(err)
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		return
+	}
+	joined := filepath.Join(t.TempDir(), "joined.ts")
+	if err := os.WriteFile(joined, stream.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := exec.Command("ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", joined).Output() // #nosec G204 -- fixed test argv.
+	if err != nil || !strings.Contains(string(probe), "h264") || !strings.Contains(string(probe), "aac") {
+		t.Fatalf("joined stream is not h264/aac: %q %v", probe, err)
+	}
+	packets, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=dts_time", "-of", "csv=p=0", joined).Output() // #nosec G204 -- fixed test argv.
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, count := -1.0, 0
+	for _, line := range strings.Fields(string(packets)) {
+		dts, err := strconv.ParseFloat(strings.TrimSuffix(line, ","), 64)
+		if err != nil {
+			continue
 		}
-		probe, err := exec.Command("ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", joined).Output() // #nosec G204 -- fixed test argv.
-		if err != nil || !strings.Contains(string(probe), "h264") || !strings.Contains(string(probe), "aac") {
-			t.Fatalf("joined stream is not h264/aac: %q %v", probe, err)
+		if dts <= last {
+			t.Fatalf("video dts went back at packet %d: %.3f after %.3f", count, dts, last)
 		}
+		last, count = dts, count+1
+	}
+	if last < 3.5 {
+		t.Fatalf("second programme did not follow the first: last dts %.3f over %d packets", last, count)
+	}
+}
+
+// A programme that overruns its slot is stopped at the slot's deadline.
+func TestPrivatePlayoutEncodeDeadline(t *testing.T) {
+	url := serveClip(t, clip(t, "30"))
+	ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+	defer cancel()
+	var out bytes.Buffer
+	started := time.Now()
+	_ = encode(ctx, url, &out, 0, 0)
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("encoder ended before its deadline after %v", time.Since(started))
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("encoder outlived its deadline by %v", elapsed)
+	}
+	if out.Len() < 188 || out.Bytes()[0] != 0x47 {
+		t.Fatalf("no MPEG-TS before the deadline (%d bytes)", out.Len())
 	}
 }
 
