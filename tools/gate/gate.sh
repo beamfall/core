@@ -1619,6 +1619,10 @@ preflight_scoped_step() { run_scoped_step "$@"; }
 
 run_gate_preflight_steps() {
   preflight_step "tone-map Docker precondition" tonemap_docker_precondition
+  # CORE-1318: a cheap check that used to surface only after a ~25 min gate.
+  # Consumer-pin freshness also runs in preflight now, from gate-entry.sh.
+  # CORE-4736: ordered as in run_outer_checks, before the web smoke.
+  preflight_step "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding
   preflight_step "release workflow pins check" make release-workflow-pins-check
   preflight_step "contract registry check" python3 script/check-contract-registry.py
   preflight_step "quarantine manifest" script/check-quarantine.sh
@@ -1640,9 +1644,6 @@ run_gate_preflight_steps() {
   preflight_step "gofmt" bash -c 'unformatted=$(gofmt -l cmd internal tools 2>/dev/null || true); if [[ -n "$unformatted" ]]; then echo "gofmt needed:" >&2; echo "$unformatted" >&2; exit 1; fi'
   preflight_step "golangci-lint (staticcheck + gosec)" make lint
   preflight_step "client DRM/EME invariant" script/client-drm-eme-check.sh
-  # CORE-1318: a cheap check that used to surface only after a ~25 min gate.
-  # Consumer-pin freshness also runs in preflight now, from gate-entry.sh.
-  preflight_step "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding
   preflight_step "scenario ledger" go run ./cmd/scenariocheck -strict
   preflight_step "E2E smoke (io-ops ledger)" go run ./cmd/ioe2e check
   preflight_step "egress silent-gap linter" go run ./cmd/ioe2e egress-lint
@@ -1693,6 +1694,17 @@ run_outer_checks() {
   # CORE-2049: instant precondition first, so a missing Docker daemon fails in
   # seconds instead of after the multi-minute smoke.
   run_step "tone-map Docker precondition" tonemap_docker_precondition
+  # ADR-0121 Pillar A: the feature-coverage ratchet is the per-target
+  # anti-regression floor committed in testing/feature-coverage-ratchet.json.
+  # Per-area strictness fails closed on any missing cell in a named area. API,
+  # ingest, legal, and onboarding are 100% today, so locking them costs nothing
+  # and is strictly stronger than the ratchet's aggregate per-target count: one
+  # proven cell cannot be silently traded for a newly proven cell. Adding an area
+  # requires that area to be at 100%, or the gate goes red.
+  # CORE-4736: the ratchet reads sibling client checkouts (../beamfall-web and
+  # others), so a missing sibling fails here in seconds instead of after the
+  # smoke. Same command and strictness as before; it only runs earlier.
+  run_step "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding
   run_macos_step "web UI E2E smoke (pre-gate)" webe2e make web-ui-e2e-smoke
   run_step "release workflow pins check" make release-workflow-pins-check
   full_gate_only_step "vulnerability check" make vuln-check
@@ -1768,17 +1780,9 @@ start_parallel_step pid_go_vet "go vet" go vet ./...
 wait_parallel "$pid_go_build"
 start_parallel_step pid_client_drm "client DRM/EME invariant" script/client-drm-eme-check.sh
 
-# ADR-0121 Pillar A: the feature-coverage ratchet is the per-target
-# anti-regression floor committed in testing/feature-coverage-ratchet.json.
-# Per-area strictness fails closed on any missing cell in a named area. API,
-# ingest, legal, and onboarding are 100% today, so locking them costs nothing
-# and is strictly stronger than the ratchet's aggregate per-target count: one
-# proven cell cannot be silently traded for a newly proven cell. Adding an area
-# requires that area to be at 100%, or the gate goes red.
-start_parallel_step pid_feature_coverage "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding
 wait_parallel "$pid_capability_manifest"
 start_parallel_step pid_scenario_ledger "scenario ledger" go run ./cmd/scenariocheck -strict
-wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_feature_coverage" "$pid_scenario_ledger"
+wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_scenario_ledger"
 
 # ADR-0121 §4: per-package line-coverage floor — fails if any package drops
 # below its committed floor in testing/coverage-floor.json. Seeded 3pp below
