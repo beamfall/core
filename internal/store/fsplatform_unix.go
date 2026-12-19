@@ -30,3 +30,15 @@ func linkUploadAt(part string, dirFile *os.File, name string) error {
 // oNonblock keeps an open of an entry checked as a regular file or folder
 // from blocking if a FIFO or device is swapped in at its name first.
 const oNonblock = syscall.O_NONBLOCK
+
+// openSharingDelete opens name for reading. Unix lets an open file be renamed
+// or removed, so it is a plain open here.
+func openSharingDelete(name string) (*os.File, error) {
+	return os.Open(name) //nolint:gosec // callers pass a prepared managed move path.
+}
+
+// createTempSharingDelete creates a new temporary file in dir, as
+// os.CreateTemp does.
+func createTempSharingDelete(dir, pattern string) (*os.File, error) {
+	return os.CreateTemp(dir, pattern)
+}

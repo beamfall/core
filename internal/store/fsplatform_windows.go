@@ -3,7 +3,12 @@
 package store
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -37,3 +42,47 @@ func linkUploadAt(_ string, _ *os.File, _ string) error {
 // oNonblock is zero on Windows, where opening a swapped-in device or pipe name
 // through an os.Root does not block the way a Unix FIFO does.
 const oNonblock = 0
+
+// sharingAll lets other handles read, write, rename and delete the file while
+// this one is open, as os.Root opens do. os.Open and os.CreateTemp omit
+// FILE_SHARE_DELETE, so a file they hold open cannot be renamed or removed.
+const sharingAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+
+// openSharingDelete opens name for reading so that it can still be renamed or
+// removed while open: a verified-copy move holds its source open until the
+// source is removed (CORE-4770).
+func openSharingDelete(name string) (*os.File, error) {
+	return openWindowsFile(name, windows.GENERIC_READ, windows.OPEN_EXISTING)
+}
+
+// createTempSharingDelete creates a new file in dir, named as os.CreateTemp
+// names it, that can be renamed while open: a verified-copy move publishes
+// its copy by renaming it while it is still open (CORE-4770).
+func createTempSharingDelete(dir, pattern string) (*os.File, error) {
+	prefix, suffix, _ := strings.Cut(pattern, "*")
+	for range 10000 {
+		var random [8]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return nil, err
+		}
+		name := filepath.Join(dir, prefix+hex.EncodeToString(random[:])+suffix)
+		file, err := openWindowsFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.CREATE_NEW)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		return file, err
+	}
+	return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(dir, pattern), Err: os.ErrExist}
+}
+
+func openWindowsFile(name string, access, disposition uint32) (*os.File, error) {
+	path, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: name, Err: err}
+	}
+	handle, err := windows.CreateFile(path, access, sharingAll, nil, disposition, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: name, Err: err}
+	}
+	return os.NewFile(uintptr(handle), name), nil
+}

@@ -184,15 +184,17 @@ func (fsys hostManagedMoveFS) Rename(oldname, newname string) error {
 func (hostManagedMoveFS) Link(oldname, newname string) error { return os.Link(oldname, newname) }
 func (hostManagedMoveFS) Remove(name string) error           { return os.Remove(name) }
 
-//nolint:gosec // name comes from a prepared managed move whose production callers validate or derive it within managed Library/trash roots.
-func (hostManagedMoveFS) Open(name string) (*os.File, error) { return os.Open(name) }
+// Open and CreateTemp return files that can be renamed or removed while open,
+// on Windows too: a verified-copy move publishes its copy and removes its
+// source while holding both open (CORE-4770).
+func (hostManagedMoveFS) Open(name string) (*os.File, error) { return openSharingDelete(name) }
 
 //nolint:gosec // name comes from a prepared managed move whose production callers validate or derive it within managed Library/trash roots.
 func (hostManagedMoveFS) OpenFile(name string, flag int, perm os.FileMode) (*os.File, error) {
 	return os.OpenFile(name, flag, perm)
 }
 func (hostManagedMoveFS) CreateTemp(dir, pattern string) (*os.File, string, error) {
-	file, err := os.CreateTemp(dir, pattern)
+	file, err := createTempSharingDelete(dir, pattern)
 	if err != nil {
 		return nil, "", err
 	}
