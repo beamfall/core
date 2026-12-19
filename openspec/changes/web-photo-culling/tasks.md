@@ -43,6 +43,8 @@
 - [x] 3.2 Filters All, Picks, Rejects, Rated and Unrated, with partial-progress state
       - Review (2026-12-18): a photo the filter hides hands focus to the next shown photo in
         order, or the previous at the end, not the first shown (`focusAfterHide`).
+      - Review (2026-12-18): the shortcut sheet names Space, Shift and Escape through catalog
+        keys (`keySpace`, `keyShift`, `keyEscape`), not English literals.
       - Review (2026-12-18): the session's loading line waits 120 ms (`useDelayedLoading`), a
         failed first load uses `StateView`, and a failed membership reload keeps the photos with
         an inline error and Retry.

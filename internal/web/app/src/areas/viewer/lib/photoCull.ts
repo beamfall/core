@@ -227,9 +227,16 @@ export function focusAfterHide(
   return shown[0].id;
 }
 
+/** A key cap: literal text (a letter, digit, arrow or symbol) or a localized key name. */
+export type CullKey = string | { name: "keySpace" | "keyShift" | "keyEscape" };
+
+const SPACE: CullKey = { name: "keySpace" };
+const SHIFT: CullKey = { name: "keyShift" };
+const ESCAPE: CullKey = { name: "keyEscape" };
+
 /** One row of the shortcut sheet: the keys and what they do. */
 export interface CullShortcut {
-  keys: string[];
+  keys: CullKey[];
   label: StringKey;
 }
 
@@ -246,11 +253,11 @@ export function cullShortcuts(context: CullContext, option: string): CullShortcu
     return [
       ...common,
       { keys: ["←", "→", "↑", "↓"], label: "photoCullKeyMove" },
-      { keys: ["Space"], label: "photoCullKeySelect" },
-      { keys: ["Shift", "←", "→"], label: "photoCullKeyExtend" },
+      { keys: [SPACE], label: "photoCullKeySelect" },
+      { keys: [SHIFT, "←", "→"], label: "photoCullKeyExtend" },
       { keys: ["C"], label: "photoCullKeyCompare" },
       { keys: ["?"], label: "photoCullKeySheet" },
-      { keys: ["Esc"], label: "photoCullKeyClearSelection" },
+      { keys: [ESCAPE], label: "photoCullKeyClearSelection" },
     ];
   }
   if (context === "compare") {
@@ -261,10 +268,10 @@ export function cullShortcuts(context: CullContext, option: string): CullShortcu
       { keys: ["+", "−"], label: "photoCullKeyZoom" },
       { keys: [option], label: "photoCullKeyLoupe" },
       { keys: ["?"], label: "photoCullKeySheet" },
-      { keys: ["Esc"], label: "photoCullKeyExitCompare" },
+      { keys: [ESCAPE], label: "photoCullKeyExitCompare" },
     ];
   }
-  return [{ keys: ["Esc"], label: "photoCullKeyEndLoupe" }];
+  return [{ keys: [ESCAPE], label: "photoCullKeyEndLoupe" }];
 }
 
 /** "Option" on Apple platforms, "Alt" elsewhere. */

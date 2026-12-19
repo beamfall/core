@@ -714,14 +714,17 @@ export function PhotoCullView({
             {shortcuts.map((shortcut) => (
               <div key={shortcut.label} className="contents">
                 <dt className="flex gap-1">
-                  {shortcut.keys.map((name) => (
-                    <kbd
-                      key={name}
-                      className="rounded-[var(--radius-control)] border border-[var(--border-control)] px-1.5 font-mono text-xs"
-                    >
-                      {name}
-                    </kbd>
-                  ))}
+                  {shortcut.keys.map((key) => {
+                    const name = typeof key === "string" ? key : t(key.name);
+                    return (
+                      <kbd
+                        key={name}
+                        className="rounded-[var(--radius-control)] border border-[var(--border-control)] px-1.5 font-mono text-xs"
+                      >
+                        {name}
+                      </kbd>
+                    );
+                  })}
                 </dt>
                 <dd className="m-0 text-[var(--text-secondary)]">
                   {t(shortcut.label, { option })}

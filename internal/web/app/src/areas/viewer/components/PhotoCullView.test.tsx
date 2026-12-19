@@ -542,6 +542,28 @@ describe("cheat-sheet", () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
+  it("names Space, Shift and Escape in the reader's language", async () => {
+    render(
+      <I18nProvider initialLocale="fr">
+        <PhotoCullView
+          items={ITEMS}
+          scope={SCOPE}
+          ratingApi={api}
+          engagementEpoch={0}
+          onExit={() => {}}
+          storage={storage}
+          platform="MacIntel"
+        />
+      </I18nProvider>,
+    );
+    press("?", { shiftKey: true });
+    const sheet = await screen.findByTestId("photo-cull-sheet");
+    const caps = [...sheet.querySelectorAll("kbd")].map((kbd) => kbd.textContent);
+    expect(caps).toEqual(expect.arrayContaining(["Espace", "Maj", "Échap"]));
+    expect(caps).not.toContain("Space");
+    expect(caps).not.toContain("Esc");
+  });
+
   it("lists compare shortcuts with the platform's modifier name", async () => {
     renderView();
     openCompareOf(2);

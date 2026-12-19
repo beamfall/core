@@ -188,6 +188,16 @@ describe("cheat-sheet", () => {
     expect(cullShortcuts("loupe", "Alt").map((s) => s.label)).toEqual(["photoCullKeyEndLoupe"]);
   });
 
+  it("names Space, Shift and Escape by catalog key, never as English text", () => {
+    const keys = (["grid", "compare", "loupe"] as const).flatMap((context) =>
+      cullShortcuts(context, "Alt").flatMap((s) => s.keys),
+    );
+    expect(keys).toContainEqual({ name: "keySpace" });
+    expect(keys).toContainEqual({ name: "keyShift" });
+    expect(keys).toContainEqual({ name: "keyEscape" });
+    for (const english of ["Space", "Shift", "Esc", "Escape"]) expect(keys).not.toContain(english);
+  });
+
   it("names Option on Apple platforms and Alt elsewhere", () => {
     expect(optionKeyName("MacIntel")).toBe("Option");
     expect(optionKeyName("macOS")).toBe("Option");
