@@ -200,7 +200,8 @@ fi
 # build of each package for this machine is enough and none is stale.
 node -e '
 const f=process.argv[1];const j=require(f);
-delete j.packages["node_modules/@native/elsewhere"];
+// Start from no other native fixture: on a Linux host @native/here is one too.
+delete j.packages["node_modules/@native/here"];delete j.packages["node_modules/@native/elsewhere"];
 j.packages["node_modules/@native/tool-linux"]={version:"1.0.0",optional:true,os:["linux"],cpu:[process.arch]};
 j.packages["node_modules/@native/tool-linux-musl"]={version:"1.0.0",optional:true,os:["linux"],cpu:[process.arch]};
 require("fs").writeFileSync(f,JSON.stringify(j))' "$OPT/package-lock.json"
