@@ -4,7 +4,6 @@
 // carry "UI state inventory" so the smoke runs them once, in its unfiltered run, where the
 // coverage reporter reads them.
 
-import { join } from "node:path";
 import { gotoScreen } from "./lib/screens";
 import {
   applyLargeText,
@@ -12,7 +11,6 @@ import {
   expectForcedColorsActive,
   expectLargeTextApplied,
   expectNoHorizontalDocumentOverflow,
-  harnessAuthDir,
 } from "./lib/spec";
 import {
   type Browser,
