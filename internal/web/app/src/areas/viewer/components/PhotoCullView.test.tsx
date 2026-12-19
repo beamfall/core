@@ -621,6 +621,33 @@ describe("photo cull session", () => {
     return { total, items } as unknown as LibraryItemsPage;
   }
 
+  it("says culling is capped when a mixed gallery has items past the read bound", async () => {
+    const video = (id: string) => ({ ...photo(id), mediaClass: "video" }) as SourceItem;
+    const loadPage = vi.fn(async (request: { offset?: number; limit?: number }) => {
+      const offset = request.offset ?? 0;
+      const items = Array.from({ length: request.limit ?? 100 }, (_, index) =>
+        index ? video(`v${offset + index}`) : photo(`p${offset}`),
+      );
+      return page(items, 5_000);
+    });
+    render(
+      wrap(
+        <PhotoCullSession
+          libraryID="lib1"
+          request={{ state: {} as never }}
+          profileID="p1"
+          revealed={false}
+          engagementEpoch={0}
+          onExit={() => {}}
+          loadPage={loadPage as never}
+        />,
+      ),
+    );
+    await waitFor(() => expect(screen.getByText(/Culling covers the first/)).toBeTruthy());
+    // Eleven pages of one photo and 99 videos each: 11 photos, far under the photo cap.
+    expect(document.querySelectorAll("[data-media-id]")).toHaveLength(11);
+  });
+
   it("drops a load that finishes after an identity switch", async () => {
     const resolvers: ((value: LibraryItemsPage) => void)[] = [];
     const signals: AbortSignal[] = [];

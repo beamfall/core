@@ -69,7 +69,10 @@ export function PhotoCullSession({
     setLoad((current) => (current.status === "ready" ? current : { status: "loading" }));
     (async () => {
       const collected: SourceItem[] = [];
-      // One page past the cap tells a capped gallery apart from one that fits exactly.
+      // One page past the cap tells a capped gallery apart from one that fits exactly. The
+      // bound counts gallery items, not photos, so a mixed gallery can end the read with
+      // items unread: that is capped too, so the notice says photos may be missing.
+      let unread = true;
       for (let offset = 0; offset <= PHOTO_CULL_MAX_ITEMS; offset += LIBRARY_BROWSE_PAGE) {
         const page = await loadPage(
           { ...request, libraryID, limit: LIBRARY_BROWSE_PAGE, offset },
@@ -77,10 +80,12 @@ export function PhotoCullSession({
         );
         collected.push(...page.items);
         if (page.items.length < LIBRARY_BROWSE_PAGE || offset + page.items.length >= page.total) {
+          unread = false;
           break;
         }
       }
-      return cullingSet(collected);
+      const set = cullingSet(collected);
+      return { items: set.items, capped: set.capped || unread };
     })().then(
       (set) => {
         if (active) setLoad({ status: "ready", items: set.items, capped: set.capped });
