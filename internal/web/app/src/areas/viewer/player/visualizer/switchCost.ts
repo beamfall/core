@@ -30,6 +30,9 @@ const OUTLIER = 2;
 /** The least share of a switch frame's pixel cost that must differ from the two visuals' own
  * frames for it to separate the fixed passes: near a scale of 0.7 per side it cannot. */
 const SEPARATION = 0.25;
+/** The least share of a visual's own measured frame counted as its cost, whatever the fixed
+ * passes' estimate: an estimate that leaves a visual nothing would predict a switch free. */
+const VISUAL_FLOOR = 0.25;
 
 /**
  * The largest scale step at which the fixed passes plus both visuals and the blend, which cost
@@ -98,11 +101,23 @@ export class SwitchCosts {
   }
 
   /** A visual's own cost, in ms per million render pixels. Until the fixed passes are
-   * separated it includes them, which errs towards a lower scale. */
+   * separated it includes them, which errs towards a lower scale; after, it is never less than
+   * VISUAL_FLOOR of the visual's frame. */
   visualMsPerMp(key: string): number | undefined {
     const frame = this.frames.get(key);
     if (!frame) return undefined;
-    return Math.max(0, frame.total.value - (this.fixed ?? 0)) / frame.ratio;
+    const total = frame.total.value;
+    return Math.max(total * VISUAL_FLOOR, total - (this.fixed ?? 0)) / frame.ratio;
+  }
+
+  // The costliest measured visual, assumed for one not yet measured.
+  private costliest(): number | undefined {
+    let most: number | undefined;
+    for (const key of this.frames.keys()) {
+      const cost = this.visualMsPerMp(key);
+      if (cost !== undefined && (most === undefined || cost > most)) most = cost;
+    }
+    return most;
   }
 
   /** A frame of one visual: `ms` for `pixels` render pixels on a canvas of `canvas` pixels. */
@@ -114,7 +129,13 @@ export class SwitchCosts {
     const pending = this.pending;
     if (pending?.inKey !== key || total.samples < PENDING_FRAMES) return;
     this.pending = undefined;
-    for (const s of pending.switches) this.recordSwitch(s.outKey, key, s.ms, s.pixels, s.canvas);
+    // The kept frames share one early estimate of this visual, so together they are one sample.
+    const samples = pending.switches
+      .map((s) => this.separate(s.outKey, key, s.ms, s.pixels, s.canvas))
+      .filter((n): n is number => n !== undefined);
+    if (samples.length === 0) return;
+    const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
+    this.fixedEstimate = blend(this.fixedEstimate, mean);
   }
 
   /**
@@ -133,17 +154,32 @@ export class SwitchCosts {
       this.keep(outKey, inKey, ms, pixels, canvas);
       return;
     }
+    const sample = this.separate(outKey, inKey, ms, pixels, canvas);
+    if (sample !== undefined) this.fixedEstimate = blend(this.fixedEstimate, sample);
+  }
+
+  // The fixed passes' cost a switch frame gives with both visuals' own frames known.
+  private separate(
+    outKey: string,
+    inKey: string,
+    ms: number,
+    pixels: number,
+    canvas: number,
+  ): number | undefined {
+    const out = this.frames.get(outKey);
+    const incoming = this.frames.get(inKey);
+    if (!out || !incoming) return undefined;
     const total = (ms * 1e6) / canvas;
     const ratio = pixels / canvas;
     // total = f + ratio * ((out.total - f) / out.ratio + (in.total - f) / in.ratio)
     const share = ratio / out.ratio + ratio / incoming.ratio;
-    if (1 - share < SEPARATION) return;
+    if (1 - share < SEPARATION) return undefined;
     const sample =
       (total - ratio * (out.total.value / out.ratio + incoming.total.value / incoming.ratio)) /
       (1 - share);
     // A sample outside what either visual's whole frame allows is noise, not a cost.
-    if (!(sample > 0) || sample > Math.min(out.total.value, incoming.total.value)) return;
-    this.fixedEstimate = blend(this.fixedEstimate, sample);
+    if (!(sample > 0) || sample > Math.min(out.total.value, incoming.total.value)) return undefined;
+    return sample;
   }
 
   private keep(outKey: string, inKey: string, ms: number, pixels: number, canvas: number): void {
@@ -154,13 +190,14 @@ export class SwitchCosts {
 
   /**
    * The scale for a switch from outKey to inKey at `pixels` render pixels on a canvas of
-   * `canvas` pixels: 1 while the outgoing visual is unmeasured. An unmeasured incoming visual
-   * is assumed to cost as much as the outgoing one.
+   * `canvas` pixels. A visual not yet measured, as after a rapid change, is assumed to cost as
+   * much as the costliest one measured; 1 while none is.
    */
   scale(outKey: string, inKey: string, pixels: number, canvas: number): number {
-    const out = this.visualMsPerMp(outKey);
-    if (out === undefined) return 1;
-    const incoming = this.visualMsPerMp(inKey) ?? out;
+    const costliest = this.costliest();
+    if (costliest === undefined) return 1;
+    const out = this.visualMsPerMp(outKey) ?? costliest;
+    const incoming = this.visualMsPerMp(inKey) ?? costliest;
     return switchScale(((this.fixed ?? 0) * canvas) / 1e6, ((out + incoming) * pixels) / 1e6);
   }
 }

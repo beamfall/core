@@ -878,9 +878,6 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     const probe = !fading && !started && !this.probe && performance.now() >= this.probeAt;
     const before = this.takeBusyFrame(probe);
-    // A probed frame on an idle GPU is timed from here, before its first pass is issued: the
-    // driver may start it before the frame's last command (CORE-4757).
-    const issued = probe ? performance.now() : 0;
 
     // 1. The visual at its render size, reading its previous frame; during a switch the
     // outgoing one too, and with both the blend: at the render size, or at a lower scale for a
@@ -892,6 +889,13 @@ export class Renderer {
     const targets = blending && reduced?.active ? reduced.targets : size.feedback;
     const [prev, next, outgoing] = targets;
     this.drawVisual(layer, prev, next, rW, rH, dt, audio, reducedMotion);
+    // A probed frame on an idle GPU is timed from its first pass's flush: the GPU starts then,
+    // while the rest of the frame is still being issued, and not before (CORE-4757).
+    let issued = 0;
+    if (probe && !before) {
+      gl.flush();
+      issued = performance.now();
+    }
     targets[0] = next;
     targets[1] = prev;
     let shown = next;

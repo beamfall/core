@@ -36,8 +36,39 @@ describe("SwitchCosts", () => {
   const visualMs = (costs: SwitchCosts, key: string) =>
     ((costs.visualMsPerMp(key) ?? Number.NaN) * PX) / 1e6;
 
-  it("keeps the render size until the outgoing visual is measured", () => {
+  it("keeps the render size until any visual is measured", () => {
     expect(new SwitchCosts().scale("a", "b", PX, PX)).toBe(1);
+  });
+
+  it("assumes a visual not yet measured costs as much as the costliest measured", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    frame(costs, "b", 2);
+    // A rapid change out of unmeasured "x": 15 + 7 assumed; s^2 * 22 <= 15 first holds at 0.8.
+    expect(costs.scale("x", "b", PX, PX)).toBe(0.8);
+    expect(costs.scale("x", "y", PX, PX)).toBe(costs.scale("a", "a2", PX, PX));
+  });
+
+  it("never predicts a visual free, whatever the fixed passes' estimate", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    frame(costs, "b", 2);
+    switched(costs, "a", "b", 12, 0.5);
+    // A frame no costlier than the fixed passes still counts a quarter as the visual's own.
+    frame(costs, "c", 0);
+    expect(visualMs(costs, "c")).toBeCloseTo(FIXED / 4);
+  });
+
+  it("counts the switch frames kept for a visual as one sample", () => {
+    const costs = new SwitchCosts();
+    frame(costs, "a", 10);
+    switched(costs, "a", "b", 12, 0.5);
+    switched(costs, "a", "b", 12, 0.5);
+    frame(costs, "b", 2);
+    expect(((costs.fixedMsPerMp ?? 0) * PX) / 1e6).toBeCloseTo(FIXED);
+    // A frame that separates 7 ms: 7 * 0.5 + 0.25 * (15 + 7) = 9. One earlier sample: (5 + 7) / 2.
+    costs.recordSwitch("a", "b", 9, 0.25 * PX, PX);
+    expect(((costs.fixedMsPerMp ?? 0) * PX) / 1e6).toBeCloseTo(6);
   });
 
   it("counts the fixed passes as the visual's until a switch separates them", () => {
