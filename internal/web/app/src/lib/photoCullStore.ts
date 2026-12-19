@@ -237,6 +237,27 @@ export class PhotoCullFlagStore {
     for (const [id, flag] of latest) this.flags.set(id, flag);
   }
 
+  /**
+   * Calls `listener` after another tab changes this Library's record, resets this Profile's
+   * index or clears storage, once this store has re-read the latest record. Returns the
+   * unsubscribe. A store that keeps its flags in memory has nothing to follow.
+   */
+  subscribe(listener: () => void): () => void {
+    if (!this.storage || typeof window === "undefined") return () => {};
+    const recordKey = this.recordKey();
+    const indexKey = photoCullIndexKey(this.scope.server, this.scope.profileID);
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea && event.storageArea !== this.storage) return;
+      // A null key is a whole-storage clear.
+      if (event.key !== null && event.key !== recordKey && event.key !== indexKey) return;
+      if (this.notKeptReason) return;
+      this.refresh();
+      listener();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }
+
   private persist(): void {
     if (!this.storage || this.notKeptReason) return;
     const { server, profileID, libraryID } = this.scope;

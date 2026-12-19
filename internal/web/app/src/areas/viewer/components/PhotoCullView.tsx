@@ -171,6 +171,8 @@ export function PhotoCullView({
     [key, storage, storeEpoch],
   );
   const [, setFlagTick] = useState(0);
+  // Another tab culling the same Library, or a reset there, shows here at once.
+  useEffect(() => store.subscribe(() => setFlagTick((tick) => tick + 1)), [store]);
 
   // The reader belongs to the mounted effect, not to a memo: StrictMode (main.tsx) runs the
   // cleanup once on mount, so a reader found disposed is replaced, never reused, and the

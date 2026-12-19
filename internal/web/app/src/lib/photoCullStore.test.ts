@@ -166,6 +166,39 @@ describe("photo cull stores in two tabs", () => {
     left.set("m2", null);
     expect(stored(storage)).toEqual({ m1: "pick" });
   });
+
+  it("refreshes an open store when another tab changes its record or clears storage", () => {
+    const storage = new TestStorage();
+    const left = new PhotoCullFlagStore(scope(), storage);
+    const right = new PhotoCullFlagStore(scope(), storage);
+    const other = new PhotoCullFlagStore(scope({ libraryID: "lib2" }), storage);
+    let changes = 0;
+    const stop = right.subscribe(() => {
+      changes += 1;
+    });
+    left.set("m1", "pick");
+    other.set("m9", "pick");
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: photoCullRecordKey(SERVER, "p1", "lib2") }),
+    );
+    expect(changes).toBe(0);
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: photoCullRecordKey(SERVER, "p1", "lib1") }),
+    );
+    expect(changes).toBe(1);
+    expect(right.get("m1")).toBe("pick");
+    storage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(changes).toBe(2);
+    expect(right.get("m1")).toBeUndefined();
+    stop();
+    left.set("m2", "reject");
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: photoCullRecordKey(SERVER, "p1", "lib1") }),
+    );
+    expect(changes).toBe(2);
+    expect(right.get("m2")).toBeUndefined();
+  });
 });
 
 describe("photo cull resets", () => {

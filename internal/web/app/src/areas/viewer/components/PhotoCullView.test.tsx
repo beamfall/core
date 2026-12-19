@@ -167,6 +167,16 @@ describe("keyboard-culling", () => {
     field.remove();
   });
 
+  it("shows a flag another tab saved for this Library", () => {
+    const { container } = renderView();
+    const key = photoCullRecordKey(SCOPE.server, "p1", "lib1");
+    storage.setItem(key, JSON.stringify({ v: 1, flags: { c: "pick" } }));
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    expect(card(container, "c").dataset.flag).toBe("pick");
+  });
+
   it("says a Revealed session's flags are not kept and writes nothing", () => {
     const { container } = renderView({ scope: { ...SCOPE, revealed: true } });
     press("p");
