@@ -2,7 +2,6 @@ package scan
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
 	"io"
 )
@@ -18,12 +17,20 @@ var errJPEGPayloadTooLarge = errors.New("scan: JPEG payload exceeds buffer limit
 // marker. Anything it does not recognise, and a file without an end marker,
 // is read through EOF, so the buffer always holds every byte image/jpeg would
 // read. More than limit bytes returns errJPEGPayloadTooLarge.
-func readJPEGPayload(r io.Reader, limit int64) ([]byte, error) {
-	p := &jpegPayload{r: bufio.NewReaderSize(r, 64<<10), limit: limit}
+// sizeHint, the file's size, keeps the starting buffer no larger than the
+// file.
+func readJPEGPayload(r io.Reader, limit, sizeHint int64) ([]byte, error) {
+	return readJPEGPayloadFrom(r, limit, min(max(sizeHint, 1), jpegPayloadInitialCap))
+}
+
+// readJPEGPayloadFrom is readJPEGPayload with a chosen starting capacity, so
+// tests exercise buffer growth on small inputs.
+func readJPEGPayloadFrom(r io.Reader, limit, initialCap int64) ([]byte, error) {
+	p := &jpegPayload{r: bufio.NewReaderSize(r, 64<<10), limit: limit, buf: make([]byte, 0, min(limit, initialCap))}
 	done, err := p.markers()
 	if err != nil && !errors.Is(err, errJPEGRest) {
 		if errors.Is(err, io.EOF) {
-			return p.buf.Bytes(), nil
+			return p.buf, nil
 		}
 		return nil, err
 	}
@@ -32,16 +39,37 @@ func readJPEGPayload(r io.Reader, limit int64) ([]byte, error) {
 			return nil, err
 		}
 	}
-	return p.buf.Bytes(), nil
+	return p.buf, nil
 }
 
 // errJPEGRest marks a layout readJPEGPayload leaves to a read through EOF.
 var errJPEGRest = errors.New("scan: read JPEG through EOF")
 
+// jpegPayloadInitialCap is the buffer's starting capacity; it doubles from
+// there, clamped to the limit.
+const jpegPayloadInitialCap = 4 << 20
+
+// jpegPayload accumulates the bytes read. Its capacity never exceeds limit:
+// growth doubles but is clamped, so the live buffer stays within the budget
+// jpegPayloadLimit states.
 type jpegPayload struct {
 	r     *bufio.Reader
-	buf   bytes.Buffer
+	buf   []byte
 	limit int64
+}
+
+// grow makes room for at least one more byte, or reports the limit reached.
+func (p *jpegPayload) grow() error {
+	if len(p.buf) < cap(p.buf) {
+		return nil
+	}
+	if int64(len(p.buf)) >= p.limit {
+		return errJPEGPayloadTooLarge
+	}
+	next := make([]byte, len(p.buf), min(p.limit, max(2*int64(cap(p.buf)), 1)))
+	copy(next, p.buf)
+	p.buf = next
+	return nil
 }
 
 func (p *jpegPayload) byte() (byte, error) {
@@ -49,22 +77,32 @@ func (p *jpegPayload) byte() (byte, error) {
 	if err != nil {
 		return 0, err
 	}
-	if int64(p.buf.Len()) >= p.limit {
-		return 0, errJPEGPayloadTooLarge
+	if err := p.grow(); err != nil {
+		return 0, err
 	}
-	p.buf.WriteByte(b)
+	p.buf = append(p.buf, b)
 	return b, nil
 }
 
 // rest copies the remainder of r, within the limit.
 func (p *jpegPayload) rest() error {
-	if _, err := io.Copy(&p.buf, io.LimitReader(p.r, p.limit-int64(p.buf.Len())+1)); err != nil {
-		return err
+	for {
+		if err := p.grow(); err != nil {
+			// Full at the limit: only EOF keeps the payload within it.
+			if _, err := p.r.ReadByte(); errors.Is(err, io.EOF) {
+				return nil
+			}
+			return errJPEGPayloadTooLarge
+		}
+		n, err := p.r.Read(p.buf[len(p.buf):cap(p.buf)])
+		p.buf = p.buf[:len(p.buf)+n]
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 	}
-	if int64(p.buf.Len()) > p.limit {
-		return errJPEGPayloadTooLarge
-	}
-	return nil
 }
 
 // markers walks the marker structure; done reports that the end marker was

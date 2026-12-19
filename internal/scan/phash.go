@@ -101,7 +101,11 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 	if !sampleJPEG(config.Width, config.Height) {
 		return imagePHashStream(f)
 	}
-	data, err := readJPEGPayload(f, jpegPayloadLimit(config.Width, config.Height))
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	data, err := readJPEGPayload(f, jpegPayloadLimit(config.Width, config.Height), info.Size())
 	if errors.Is(err, errJPEGPayloadTooLarge) {
 		if _, err := f.Seek(0, 0); err != nil {
 			return "", err
@@ -134,10 +138,12 @@ func jpegDHash(data []byte, orientation int) (uint64, error) {
 	return dHash64(orientedImage(img, orientation)), nil
 }
 
-// sampleJPEGMinSide is the shorter side below which dHash64 reads most of a
-// JPEG's pixels (cells under two strides wide), so a sampled decode saves
-// nothing over the streaming decode.
-const sampleJPEGMinSide = 2 * 9 * dHashCellSamples
+// sampleJPEGMinSide is the shorter side below which the sampled decode does
+// not beat the streaming decode: dHash64's cells are under four strides wide,
+// so the lattice still covers nearly every 8×8 block. Measured on arm64 with
+// quality-90 4:3 JPEGs, the two tie at a 1024 px short side and the sampled
+// decode is faster from 1280 px.
+const sampleJPEGMinSide = 4 * 9 * dHashCellSamples
 
 // sampleJPEGMaxBytesPerPixel, plus sampleJPEGMetadataBytes, bounds a buffered
 // JPEG's payload by its pixel count, so the buffer stays proportionate to the
