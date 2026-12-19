@@ -57,6 +57,9 @@
       resets that report the count
 - [x] 5.2 Device removal clears all culling records before the reload
 - [x] 5.3 Strings in every shipped locale, including fr-CA; aria labels and a polite live region
+      - Review (2026-12-18): the Picked chip's text uses a new `--direct-ink` role (bg-root dark,
+        bg-raised light), 4.5:1 or better on `--state-direct` in both themes; accent-ink was ~3.7:1
+        in light. Checked in `border-control.test.ts`.
 - [x] 5.4 Tests: the reset dialogs (confirm and cancel) and device removal clearing; Storybook
       states for grid, compare, loupe and the shortcut sheet
       - Reset dialog tests (`PhotoCullSettings.test.tsx`), device-clear scope

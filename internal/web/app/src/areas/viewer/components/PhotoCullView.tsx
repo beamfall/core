@@ -726,7 +726,7 @@ function FlagText({ flag }: { flag: CullFlag | undefined }) {
     <span
       className={`rounded-[var(--radius-control)] px-1.5 text-xs font-medium ${
         flag === "pick"
-          ? "bg-[var(--state-direct)] text-[var(--accent-ink)]"
+          ? "bg-[var(--state-direct)] text-[var(--direct-ink)]"
           : "bg-[var(--state-danger)] text-[var(--danger-ink)]"
       }`}
     >
