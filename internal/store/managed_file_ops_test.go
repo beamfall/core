@@ -1317,3 +1317,61 @@ func TestRestoreManagedPathRestoresUnreadableFile(t *testing.T) {
 		t.Fatalf("restored file = %v, %v; want a regular file", info, err)
 	}
 }
+
+// CORE-4770: a malformed manifest in one Library root is refused like a forged
+// one, so it does not block restoring the real entry from another root.
+func TestRestoreManagedPathSkipsMalformedManifestInOtherRoot(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	base := t.TempDir()
+	first := filepath.Join(base, "first")
+	second := filepath.Join(base, "second")
+	for _, dir := range []string{first, second} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(second, "clip.mkv")
+	if err := os.WriteFile(original, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trash, err := st.DeleteManagedPath(ctx, "library-local", original, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC())
+	if err != nil {
+		t.Fatalf("DeleteManagedPath: %v", err)
+	}
+	planted := filepath.Join(first, ".beamfall-trash", "managed-fileops", trash.TrashID)
+	if err := os.MkdirAll(planted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(planted, "manifest.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err != nil {
+		t.Fatalf("RestoreManagedPath from the second root: %v", err)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "media" { //nolint:gosec // G304: test-owned temp directory.
+		t.Fatalf("restored file: %q, %v", data, err)
+	}
+}
+
+// CORE-4770: files a share client leaves in a trash entry directory do not
+// keep it, manifest-less, where the sweep would never reclaim it.
+func TestRestoreManagedPathRemovesClientLeftovers(t *testing.T) {
+	st, trash, original, _ := restoreTrashFixture(t)
+	entryDir := filepath.Dir(trash.TrashPath)
+	if err := os.WriteFile(filepath.Join(entryDir, ".DS_Store"), []byte("finder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RestoreManagedPath(context.Background(), "library-local", trash.TrashID, store.LibraryFilter{AllLibraries: true}, time.Unix(1700000000, 0).UTC()); err != nil {
+		t.Fatalf("RestoreManagedPath: %v", err)
+	}
+	if _, err := os.Stat(original); err != nil {
+		t.Fatalf("restored file: %v", err)
+	}
+	if _, err := os.Lstat(entryDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore left its trash entry directory: %v", err)
+	}
+}
