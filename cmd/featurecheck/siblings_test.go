@@ -12,7 +12,7 @@ import (
 // gitIn runs git in dir for a test fixture and returns its trimmed output.
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	command := exec.Command("git", append([]string{"-c", "user.name=Featurecheck Test", "-c", "user.email=featurecheck@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	command := exec.Command("git", append([]string{"-c", "user.name=Featurecheck Test", "-c", "user.email=featurecheck@example.invalid", "-c", "commit.gpgsign=false"}, args...)...) // #nosec G204 G702 -- test runs git on its own temp fixture
 	command.Dir = dir
 	out, err := command.CombinedOutput()
 	if err != nil {

@@ -117,7 +117,7 @@ func gitOutput(dir string, args ...string) (string, error) {
 }
 
 func gitOutputContext(ctx context.Context, dir string, args ...string) (string, error) {
-	command := exec.CommandContext(ctx, "git", args...)
+	command := exec.CommandContext(ctx, "git", args...) // #nosec G204 G702 -- fixed git binary; args are featurecheck's own git subcommands, not user input
 	command.Dir = dir
 	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	// On the deadline stop git's children too (ssh for ls-remote), and stop
