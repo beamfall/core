@@ -76,6 +76,24 @@ func (out *streamWriter) Write(data []byte) (int, error) {
 	return n, err
 }
 
+// readLimit bounds how long the helper reads one request. It does not limit
+// a stream: net/http ignores the deadline on its background read.
+var readLimit = 10 * time.Second
+
+// Server is the helper's HTTP server. The read limit closes connections that
+// stall mid-request on paths that never reach Handler, such as an unsupported
+// Expect header; with the general OPTIONS handler off, OPTIONS * reaches
+// Handler's body refusal.
+func Server() *http.Server {
+	return &http.Server{
+		Handler:                      Handler(),
+		ReadHeaderTimeout:            5 * time.Second,
+		ReadTimeout:                  readLimit,
+		IdleTimeout:                  15 * time.Second,
+		DisableGeneralOptionsHandler: true,
+	}
+}
+
 // refuseBody answers 400 and closes the connection at once. Returning from
 // the handler would let net/http wait, unbounded, to drain an unsent body.
 func refuseBody(w http.ResponseWriter) {

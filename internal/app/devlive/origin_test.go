@@ -132,22 +132,71 @@ func TestPrivatePlayoutStalledClient(t *testing.T) {
 }
 
 // Requests with bodies are refused before they take one of the four slots.
+// requestLine completes a request line that names no protocol.
+func requestLine(line string) string {
+	if strings.Contains(line, "HTTP/1.1") {
+		return line
+	}
+	return line + " HTTP/1.1"
+}
+
+// A stream outlives the server's read limit.
+func TestPrivatePlayoutReadLimit(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte("#!/bin/sh\nexec /usr/bin/yes\n"), 0o700); err != nil { // #nosec G306 -- the stand-in encoder must be executable.
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	previous := readLimit
+	readLimit = 200 * time.Millisecond
+	t.Cleanup(func() { readLimit = previous })
+	server := productionServer(t)
+	resp, err := http.Get(server.URL + "/feed/deep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	// Keep reading well past the limit: buffered bytes alone cannot last.
+	buf := make([]byte, 64<<10)
+	for until := time.Now().Add(5 * readLimit); time.Now().Before(until); {
+		if _, err := io.ReadFull(resp.Body, buf); err != nil {
+			t.Fatalf("stream ended at the read limit: %v", err)
+		}
+	}
+}
+
+// productionServer serves Handler with the helper's own server settings.
+func productionServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewUnstartedServer(nil)
+	server.Config = Server()
+	server.Start()
+	t.Cleanup(server.Close)
+	return server
+}
+
 func TestPrivatePlayoutRequestBody(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	server := httptest.NewServer(Handler())
-	defer server.Close()
-	for _, line := range []string{"GET /feed/deep", "GET /feed/deep", "HEAD /feed/deep", "POST /feed/deep", "PUT /unknown", "GET /feed/deep"} {
+	previous := readLimit
+	readLimit = 300 * time.Millisecond
+	t.Cleanup(func() { readLimit = previous })
+	server := productionServer(t)
+	for _, line := range []string{"GET /feed/deep", "GET /feed/deep", "HEAD /feed/deep", "POST /feed/deep", "PUT /unknown", "OPTIONS *", "POST /feed/deep HTTP/1.1\r\nExpect: unsupported", "GET /feed/deep"} {
 		conn, err := net.Dial("tcp", server.Listener.Addr().String())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Close()
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, err := io.WriteString(conn, line+" HTTP/1.1\r\nHost: fixture\r\nContent-Length: 1\r\n\r\n"); err != nil {
+		if _, err := io.WriteString(conn, requestLine(line)+"\r\nHost: fixture\r\nContent-Length: 1\r\n\r\n"); err != nil {
 			t.Fatal(err)
 		}
 		reply, err := io.ReadAll(conn)
-		if err != nil || !strings.HasPrefix(string(reply), "HTTP/1.1 400") {
+		want := "HTTP/1.1 400"
+		if strings.Contains(line, "Expect") {
+			want = "HTTP/1.1 417"
+		}
+		if err != nil || !strings.HasPrefix(string(reply), want) {
 			t.Fatalf("%s with an unsent body was not refused and closed: %q, %v", line, reply, err)
 		}
 	}

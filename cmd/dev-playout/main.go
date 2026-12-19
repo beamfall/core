@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"syscall"
 	"time"
@@ -36,6 +35,5 @@ func main() {
 	if err = os.Chmod(path, 0600); err != nil {
 		log.Fatal(err)
 	}
-	server := http.Server{ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, Handler: devlive.Handler()}
-	log.Fatal(server.Serve(l))
+	log.Fatal(devlive.Server().Serve(l))
 }
