@@ -142,11 +142,42 @@ export const FIXTURE_ENTITY = {
   fields: [],
 };
 
+// The catalog's frozen browser clock (catalog.spec.ts FIXED_NOW) plus the server's default
+// 15-minute Admin Session (store.DefaultAdminSessionMinutes).
+const CATALOG_ADMIN_SESSION_EXPIRY = new Date(Date.UTC(2026, 11, 1, 12, 15)).toISOString();
+
+// The server stamps an Admin Session's expiry from its own wall clock (unlock + 15 min), while
+// the page counts the top-bar badge down from the frozen catalog clock, so "N days left" grew by
+// one every day. Keep the server's answer (active or not) and move only an open session's
+// expiry onto the frozen clock.
+async function routeAdminSessionExpiry(page: Page): Promise<void> {
+  await page.route("**/api/graphql", async (route) => {
+    const query = (route.request().postDataJSON() as { query?: string } | null)?.query ?? "";
+    const field = /\bquery AdminSession\b/.test(query)
+      ? "adminSession"
+      : /\bmutation VerifyAdminSession\b/.test(query)
+        ? "verifyAdminSession"
+        : null;
+    if (field === null) {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      data?: Record<string, { active?: boolean; expiresAt?: string | null } | null>;
+    };
+    const session = body.data?.[field];
+    if (session?.active && session.expiresAt) session.expiresAt = CATALOG_ADMIN_SESSION_EXPIRY;
+    await route.fulfill({ response, json: body });
+  });
+}
+
 // The seeded server's activity log, device list and engagement summary grow with every test that
 // enrols a device or mints a code, and carry real-clock times. A catalog shot must not depend on
 // how many tests ran before it, so these three reads are fixed.
 export async function routeVolatileData(page: Page): Promise<void> {
   const at = (hours: number) => new Date(Date.UTC(2026, 11, 1, 12 - hours)).toISOString();
+  await routeAdminSessionExpiry(page);
   await routeOperation(page, "ActivityRecords", {
     data: {
       activityLog: [
