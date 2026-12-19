@@ -257,6 +257,28 @@ describe("keyboard-culling", () => {
     expect(readsOf("e")).toBe(1);
   });
 
+  it("re-reads the compared photos' ratings when engagement changes in compare", () => {
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    const view = renderView();
+    openCompareOf(2);
+    expect(readsOf("a")).toBe(1);
+    view.rerender(
+      wrap(
+        <PhotoCullView
+          items={ITEMS}
+          scope={SCOPE}
+          ratingApi={api}
+          engagementEpoch={1}
+          onExit={() => {}}
+          storage={storage}
+          platform="MacIntel"
+        />,
+      ),
+    );
+    expect(readsOf("a")).toBe(2);
+    expect(readsOf("b")).toBe(2);
+  });
+
   // main.tsx mounts under StrictMode, which replays effect cleanups once on mount; the ratings
   // reader must survive that replay rather than stay disposed and drop every read and write.
   it("reads, writes and re-reads ratings under StrictMode", async () => {

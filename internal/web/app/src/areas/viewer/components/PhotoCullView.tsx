@@ -253,9 +253,10 @@ export function PhotoCullView({
     return () => observer.disconnect();
   }, [ratings, items, needsAll, visible.length, engagementEpoch, comparing]);
 
+  // engagementEpoch re-asks for the panes' ratings after an invalidation; no card is observed then.
   useEffect(() => {
     if (compare) ratings.want(compare.ids);
-  }, [compare, ratings]);
+  }, [compare, ratings, engagementEpoch]);
 
   // The session can reload a smaller set when the gallery's membership changes. A photo that
   // left it leaves the selection, and a compare showing one closes.
