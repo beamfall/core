@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type ReactNode, StrictMode, useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DECLARED_LOCALE_TAGS } from "@/l10n/locales";
 import { fetchItemState, setRating } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
@@ -267,12 +268,13 @@ describe("keyboard-culling", () => {
     );
   });
 
-  it.each(["en", "fr", "de", "es", "pt"] as const)(
+  it.each(DECLARED_LOCALE_TAGS)(
     "gives every counted culling line a plural form in %s",
     (locale) => {
+      const catalogs = (table: object) => (table as Record<string, Record<string, string>>)[locale];
       const catalog: Record<string, string> = {
-        ...photoCullStrings[locale],
-        ...photoCullCompareStrings[locale],
+        ...catalogs(photoCullStrings),
+        ...catalogs(photoCullCompareStrings),
       };
       for (const key of [
         "photoCullStars",
