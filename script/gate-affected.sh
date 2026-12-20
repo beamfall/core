@@ -45,10 +45,20 @@ echo "gate-affected: base $base ($base_request)"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/gate-affected.XXXXXX")"
 child=""
+prior_job=""
 # A signal trap that returns lets the shell resume, so each signal exits with
 # 128+N; EXIT cleans up. corvint kills its own process groups on the signal.
+# CORE-4889: a signal can land after the run forks but before child=$! records
+# it. There child is "pending"; a $! that moved past the value recorded before
+# the fork names the new corvint. If $! has not moved, the fork has not happened
+# and exiting here prevents it.
 interrupt() {
   trap - "$1"
+  if [ "$child" = pending ]; then
+    child=""
+    set +u # $! is unbound under set -u until the first job (and bash 3.2 rejects ${!:-})
+    [ "$!" = "$prior_job" ] || child="$!"
+  fi
   if [ -n "$child" ]; then
     kill -s "$1" "$child" 2> /dev/null || true
     wait "$child" 2> /dev/null || true
@@ -64,7 +74,16 @@ trap 'interrupt TERM 143' TERM
 "$corvint" test --base "$base" --dry-run --summary --manifest "$work/manifest.json"
 
 status=0
+set +u # see interrupt
+prior_job="$!"
+set -u
+child=pending
 "$corvint" test --base "$base" --manifest "$work/manifest.json" &
+# Test-only: GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK=SIG signals this script between
+# the fork and the pid capture (CORE-4889).
+if [ -n "${GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK:-}" ]; then
+  kill -s "$GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK" "$$"
+fi
 child=$!
 wait "$child" || status=$?
 child=""

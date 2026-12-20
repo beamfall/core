@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # CORE-0944: script/gate-affected.sh against a stub corvint and a stub make —
 # BASE resolution and refusal, the dry-run/run manifest binding, exit-status
-# passthrough, the gate-preflight dedupe and signal exit codes.
+# passthrough, the gate-preflight dedupe and signal exit codes, including a
+# signal between the run's fork and its pid capture (CORE-4889).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,11 +48,17 @@ if [ "$dry" = 1 ]; then
   python3 -c 'import json,sys; json.dump({"units":[{"unit":u} for u in sys.argv[2].split()]}, open(sys.argv[1],"w"))' "$manifest" "${STUB_UNITS:-}"
   exit 0
 fi
-[ -f "$manifest" ] || { echo "stub: bound manifest missing" >&2; exit 9; }
+# STUB_SKIP_MANIFEST: the fork-window case, where the script's cleanup can delete
+# the manifest before the stub reads it; the stub must not exit on its own there.
+[ -n "${STUB_SKIP_MANIFEST:-}" ] || [ -f "$manifest" ] || { echo "stub: bound manifest missing" >&2; exit 9; }
 if [ -n "${STUB_SLEEP:-}" ]; then
-  trap 'echo "corvint got TERM" >> "$STUB_LOG"; exit 143' TERM
+  sleep "$STUB_SLEEP" &
+  sleeper=$!
+  trap 'echo "corvint got TERM" >> "$STUB_LOG"; kill "$sleeper"; exit 143' TERM
+  trap 'echo "corvint got HUP" >> "$STUB_LOG"; kill "$sleeper"; exit 129' HUP
+  echo "$sleeper" > "$STUB_READY.sleeper"
   echo ready > "$STUB_READY"
-  sleep "$STUB_SLEEP" & wait $!
+  wait "$sleeper"
 fi
 exit "${STUB_STATUS:-0}"
 STUB
@@ -115,5 +122,26 @@ status=0
 wait "$pid" || status=$?
 [ "$status" = 143 ] || fail "TERM must exit 143 (got $status)"
 grep -q 'corvint got TERM' "$STUB_LOG" || fail "TERM not forwarded to corvint"
+
+# CORE-4889: a signal between the run's fork and its pid capture still reaches
+# corvint. The hook signals the script right after the fork, usually before the
+# stub sets its traps, so the forwarded signal kills it outright; a stub the
+# script lost track of would instead sleep on past the script's exit.
+for sig in TERM:143 HUP:129; do
+  name="${sig%%:*}"
+  : > "$STUB_LOG"
+  rm -f "$STUB_READY" "$STUB_READY.sleeper"
+  status=0
+  (cd "$repo" && STUB_UNITS="go:example/pkg" STUB_SLEEP=30 STUB_SKIP_MANIFEST=1 \
+    GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK="$name" exec script/gate-affected.sh) > "$TMP/out" 2>&1 || status=$?
+  [ "$status" = "${sig##*:}" ] || fail "$name between fork and pid capture must exit ${sig##*:} (got $status): $(cat "$TMP/out")"
+  sleep 0.5
+  if pgrep -f "$TMP/bin/corvint" > /dev/null; then
+    [ ! -s "$STUB_READY.sleeper" ] || kill "$(cat "$STUB_READY.sleeper")" 2> /dev/null || true
+    pkill -f "$TMP/bin/corvint" || true
+    fail "$name between fork and pid capture did not reach corvint"
+  fi
+  ! grep -q '^make' "$STUB_LOG" || fail "gate-preflight ran after $name"
+done
 
 echo "gate-affected_test: PASS"
