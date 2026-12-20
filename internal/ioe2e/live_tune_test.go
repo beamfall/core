@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -183,15 +185,12 @@ func serveLive(t *testing.T, manager *livetune.Manager, key livetune.Key, viewer
 
 // TestLiveTuneSurroundJourney packages a surround rendition through the real
 // FFmpeg live HLS packager and probes its init and first segment for 5.1
-// E-AC-3 audio (CORE-4891).
+// E-AC-3 audio that keeps every source channel (CORE-4891).
 //
 // io:ffmpeg-start-live-hls
 func TestLiveTuneSurroundJourney(t *testing.T) {
 	runner := newRunner(t)
-	clip, err := os.ReadFile(fixtures(t).Path("bars_mpegts"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	clip := surroundClip(t)
 	logs := &lockedBuffer{mu: make(chan struct{}, 1)}
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -245,5 +244,67 @@ func TestLiveTuneSurroundJourney(t *testing.T) {
 		if audio == nil || audio.Codec != "eac3" || audio.Channels != 6 {
 			t.Fatalf("%s audio = %+v, want 6-channel eac3", rendition, audio)
 		}
+		// A mono or stereo fold-down upmixed back to 5.1 leaves channels
+		// silent; every source channel carries its own tone, so all six must
+		// still be audible.
+		for channel, level := range channelRMS(t, path) {
+			if level < -40 {
+				t.Errorf("%s channel %d RMS = %.1f dB, want the source tone", rendition, channel+1, level)
+			}
+		}
 	}
+}
+
+// surroundClip synthesizes a two-second MPEG-TS clip with AC-3 5.1 audio in
+// which each channel carries a distinct tone (80 Hz on the LFE).
+func surroundClip(t *testing.T) []byte {
+	t.Helper()
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatalf("ffmpeg not found: %v", err)
+	}
+	args := []string{"-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25"}
+	for _, hz := range []string{"300", "500", "700", "80", "900", "1100"} {
+		args = append(args, "-f", "lavfi", "-i", "sine=f="+hz+":duration=2")
+	}
+	dst := filepath.Join(t.TempDir(), "surround.ts")
+	args = append(args,
+		"-filter_complex", "[1:a][2:a][3:a][4:a][5:a][6:a]join=inputs=6:channel_layout=5.1[a]",
+		"-map", "0:v", "-map", "[a]",
+		"-c:v", "mpeg2video", "-c:a", "ac3", "-b:a", "384k",
+		"-f", "mpegts", "-y", dst)
+	if out, err := exec.CommandContext(ctx(t), ffmpegPath, args...).CombinedOutput(); err != nil {
+		t.Fatalf("synthesize 5.1 clip: %v\n%s", err, strings.TrimSpace(string(out)))
+	}
+	clip, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return clip
+}
+
+// channelRMS returns the RMS level in dB of each audio channel in path.
+func channelRMS(t *testing.T, path string) []float64 {
+	t.Helper()
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatalf("ffmpeg not found: %v", err)
+	}
+	out, err := exec.CommandContext(ctx(t), ffmpegPath, "-nostats", "-i", path,
+		"-af", "astats=measure_overall=none:measure_perchannel=RMS_level", "-f", "null", "-").CombinedOutput()
+	if err != nil {
+		t.Fatalf("astats: %v\n%s", err, out)
+	}
+	var levels []float64
+	for _, m := range regexp.MustCompile(`RMS level dB: (\S+)`).FindAllStringSubmatch(string(out), -1) {
+		level, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			level = -200 // "-inf": a silent channel
+		}
+		levels = append(levels, level)
+	}
+	if len(levels) != 6 {
+		t.Fatalf("astats reported %d channels, want 6:\n%s", len(levels), out)
+	}
+	return levels
 }
