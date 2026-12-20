@@ -1259,3 +1259,132 @@ func TestRatchetFailureNamesAbsentRoots(t *testing.T) {
 		t.Fatalf("stderr lacks %q:\n%s", want, stderr.String())
 	}
 }
+
+// TestRatchetMissingSiblingIsNotARegression covers CORE-4787 and the
+// clean-checkout canary (beamfall/core#297): web stays assessable from Core's
+// own app tests while ../beamfall-web is absent, so cells only that sibling
+// proves looked unproven and unticketed and the ratchet reported a regression.
+func TestRatchetMissingSiblingIsNotARegression(t *testing.T) {
+	const ratchet = `{"schemaVersion":1,"targets":{"web":{"minProven":1,"maxUnticketed":0}}}`
+	setup := func(t *testing.T, sibling string) string {
+		t.Helper()
+		t.Chdir(t.TempDir())
+		for _, dir := range []string{"testing", "internal", "web"} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(registryPath, []byte(strings.TrimSpace(decisionRegistry)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Core's web app proves watch-party; only the sibling proves search-keyword.
+		if err := os.WriteFile(filepath.Join("web", "party.test.ts"), []byte("// feature:watch-party\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		switch sibling {
+		case "proves":
+			if err := os.MkdirAll("sibling-web", 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join("sibling-web", "search.test.ts"), []byte("// feature:search-keyword\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		case "empty":
+			if err := os.MkdirAll("sibling-web", 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path := filepath.Join("testing", "ratchet.json")
+		if err := os.WriteFile(path, []byte(ratchet), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		withScanJobs(t, []scanJob{
+			{dir: "internal", ext: "_test.go", targets: []string{"server"}},
+			{dir: "web", ext: ".test.ts", targets: []string{"web"}},
+			{dir: "sibling-web", ext: ".test.ts", targets: []string{"web"}},
+			{dir: "sibling-kit", ext: ".test.ts", targets: []string{"web"}, creditOnly: true},
+			{dir: "apple", ext: "Tests.swift", targets: []string{"tvos", "iphone", "ipad"}},
+			{dir: "android", ext: "Test.kt", targets: []string{"androidtv"}},
+		})
+		return path
+	}
+	tests := []struct {
+		name         string
+		sibling      string
+		allowMissing bool
+		wantCode     int
+		wantStdout   []string
+		wantStderr   []string
+		absent       []string
+	}{
+		{
+			name:     "absent sibling is a distinct missing-checkout failure",
+			wantCode: 1,
+			wantStderr: []string{
+				"missing sibling checkout (not a ratchet regression):",
+				"web: sibling root(s) not found: sibling-web; their proofs were not counted, so unticketed=1 against maxUnticketed=0 cannot be judged",
+			},
+			absent: []string{"coverage ratchet failed", "sibling-kit"},
+		},
+		{
+			name:         "absent sibling is skipped under -allow-missing-repos",
+			allowMissing: true,
+			wantCode:     0,
+			wantStdout: []string{
+				"RATCHET ok web: proven=1 minProven=1",
+				"RATCHET skip web: unticketed=1 maxUnticketed=0 not assessable, sibling root(s) absent: sibling-web (-allow-missing-repos)",
+			},
+			absent: []string{"missing sibling checkout"},
+		},
+		{
+			name:       "present sibling credits its proof",
+			sibling:    "proves",
+			wantCode:   0,
+			wantStdout: []string{"RATCHET ok web: unticketed=0 maxUnticketed=0"},
+		},
+		{
+			name:         "present sibling without the proof is still a regression",
+			sibling:      "empty",
+			allowMissing: true,
+			wantCode:     1,
+			wantStderr:   []string{"coverage ratchet failed:", "web unticketed=1 above ratchet maxUnticketed=0"},
+			absent:       []string{"missing sibling checkout"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := setup(t, tt.sibling)
+			var stdout, stderr bytes.Buffer
+			code := run(runOptions{ratchetPath: path, allowMissing: tt.allowMissing}, &stdout, &stderr)
+			if code != tt.wantCode {
+				t.Fatalf("run() code = %d, want %d\nstdout:\n%s\nstderr:\n%s", code, tt.wantCode, stdout.String(), stderr.String())
+			}
+			for _, want := range tt.wantStdout {
+				if !strings.Contains(stdout.String(), want) {
+					t.Errorf("stdout missing %q:\n%s", want, stdout.String())
+				}
+			}
+			for _, want := range tt.wantStderr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr missing %q:\n%s", want, stderr.String())
+				}
+			}
+			for _, absent := range tt.absent {
+				if strings.Contains(stdout.String()+stderr.String(), absent) {
+					t.Errorf("output unexpectedly contains %q:\nstdout:\n%s\nstderr:\n%s", absent, stdout.String(), stderr.String())
+				}
+			}
+		})
+	}
+
+	t.Run("the waiver needs -ratchet", func(t *testing.T) {
+		setup(t, "")
+		var stdout, stderr bytes.Buffer
+		if code := run(runOptions{allowMissing: true}, &stdout, &stderr); code != 2 {
+			t.Fatalf("run() code = %d, want 2; stderr:\n%s", code, stderr.String())
+		}
+		if want := "-allow-missing-repos only applies to -ratchet"; !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr lacks %q:\n%s", want, stderr.String())
+		}
+	})
+}

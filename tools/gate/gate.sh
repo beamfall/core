@@ -327,6 +327,23 @@ gate_release_mode() {
   [[ "${GATE_MODE:-}" == "release" || "${GITHUB_WORKFLOW:-}" == "release-gate" ]]
 }
 
+# feature_coverage_ratchet runs the ADR-0121 coverage ratchet. CORE-4787: a
+# core-only checkout (the clean-checkout canary) sets ALLOW_MISSING_NATIVE_REPOS=1;
+# featurecheck then skips the unticketed ceiling of a surface whose sibling root
+# is absent instead of failing it as a missing checkout. Release mode refuses
+# that waiver, as ui-catalog-native-evidence-check does.
+feature_coverage_ratchet() {
+  local args=(-ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding)
+  if [[ "${ALLOW_MISSING_NATIVE_REPOS:-0}" == 1 ]]; then
+    if gate_release_mode; then
+      echo "ERROR: release mode cannot waive missing native repos (ALLOW_MISSING_NATIVE_REPOS=1)" >&2
+      return 1
+    fi
+    args+=(-allow-missing-repos)
+  fi
+  go run ./cmd/featurecheck "${args[@]}"
+}
+
 validate_gate_mode() {
   case "${GATE_MODE:-}" in
     ""|normal|release) ;;
@@ -1622,7 +1639,7 @@ run_gate_preflight_steps() {
   # CORE-1318: a cheap check that used to surface only after a ~25 min gate.
   # Consumer-pin freshness also runs in preflight now, from gate-entry.sh.
   # CORE-4736: ordered as in run_outer_checks, before the web smoke.
-  preflight_step "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding
+  preflight_step "feature-coverage ratchet" feature_coverage_ratchet
   preflight_step "release workflow pins check" make release-workflow-pins-check
   preflight_step "contract registry check" python3 script/check-contract-registry.py
   preflight_step "quarantine manifest" script/check-quarantine.sh
@@ -1704,7 +1721,7 @@ run_outer_checks() {
   # CORE-4736: the ratchet reads sibling client checkouts (../beamfall-web and
   # others), so a missing sibling fails here in seconds instead of after the
   # smoke. Same command and strictness as before; it only runs earlier.
-  run_step "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding
+  run_step "feature-coverage ratchet" feature_coverage_ratchet
   run_macos_step "web UI E2E smoke (pre-gate)" webe2e make web-ui-e2e-smoke
   run_step "release workflow pins check" make release-workflow-pins-check
   full_gate_only_step "vulnerability check" make vuln-check
