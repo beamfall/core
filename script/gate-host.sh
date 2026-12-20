@@ -61,9 +61,9 @@ recipe() {
       # Every sibling the Mac's gate reads, so a sibling's absence never turns a step into a skip.
       siblings=". beamfall-web beamfall-design-system beamfall-apple beamfall-apple-ui"
       siblings="$siblings beamfall-android beamfall-android-ui beamfall-windows beamfall-relay"
-      # Read when present (the App Store firewall scan skips a missing one): shipped whenever this
-      # machine has them, so the host scans what the Mac would.
-      optional="beamfall-tizen beamfall-roku beamfall-webos"
+      # Read when present (the App Store firewall and secret scans skip a missing one): shipped
+      # whenever this machine has them, so the host scans what the Mac would.
+      optional="beamfall-apple-mobile-tv beamfall-tizen beamfall-roku beamfall-webos"
       prepare="npm --prefix internal/web/app ci --no-audit --no-fund"
       target=gate-linux ;;
     *) return 1 ;;
@@ -217,6 +217,12 @@ remote() {
   # A checkout at main would name the same destination twice, which git refuses.
   [ -z "$main" ] || [ "$main" = "$sha" ] || refspecs+=("$main:refs/gate/$main")
   push "$toplevel" "$repo" "${refspecs[@]}"
+  # consumer-pin-freshness excuses a consumer ahead of this branch only while the publication sits
+  # on some other branch (git log --remotes): ship the remote branches this checkout knows, as the
+  # Mac's check would read them, and drop the ones it no longer has.
+  GIT_SSH_COMMAND="ssh ${ssh_opts[*]}" git -C "$toplevel" push -q -f --prune \
+    "ssh://$ssh_target$root/repos/$repo.git" '+refs/remotes/origin/*:refs/gate-origin/*' ||
+    die "push of $repo branches to $host failed"
   pins="$repo=$sha"
   local name
   for sib in $siblings; do
@@ -315,15 +321,21 @@ set -uo pipefail
 for pin in ${PINS//,/ }; do
   name=${pin%%=*} rev=${pin##*=} dir=/work/${pin%%=*}
   [ "$name" = beamfall-workspace ] && dir=/work
+  # (-b: an unborn main would refuse the fetch into refs/heads/main below.)
   # Fresh git metadata every run: an earlier gate could leave hooks, config or filters in .git
   # that change files at checkout. The objects stay in the read-only mirror (alternates).
-  rm -rf "$dir/.git" && git init -q "$dir" &&
+  rm -rf "$dir/.git" && git init -q -b gate-init "$dir" &&
     echo "/repos/$name.git/objects" >"$dir/.git/objects/info/alternates" || exit 3
   refs=("+refs/gate/$rev:refs/gate/$rev")
   # Both main refs, as in a Mac checkout: gate.sh scopes steps by the diff from main and treats
   # a missing refs/heads/main as an unprovable range, which runs every scoped step.
   [ "$name" = "$REPO" ] && [ -n "$MAIN" ] &&
     refs+=("+refs/gate/$MAIN:refs/remotes/origin/main" "+refs/gate/$MAIN:refs/heads/main")
+  # The remote branches first; the main refs below then overwrite origin/main with MAIN.
+  if [ "$name" = "$REPO" ]; then
+    git -C "$dir" fetch -q "/repos/$name.git" "+refs/gate-origin/*:refs/remotes/origin/*" ||
+      { echo "cannot fetch $name branches"; exit 3; }
+  fi
   git -C "$dir" fetch -q "/repos/$name.git" "${refs[@]}" || { echo "cannot fetch $name"; exit 3; }
   git -C "$dir" checkout -q -f --detach "$rev" || exit 3
   # The fresh index makes files an earlier commit tracked untracked: clean removes them. The

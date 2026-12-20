@@ -97,8 +97,11 @@ Limits:
   `GATE_HEAD_SHA` (a merge train's own sibling layout or scope range) stays on the Mac: a routed
   `make gate` ignores the route, and `run` or `gate` refuse it. `run --host local` gates here even in
   a routed worktree.
-- Siblings the gate reads only when present (`beamfall-tizen`, `beamfall-roku`, `beamfall-webos`, for
-  the App Store firewall scan) are shipped whenever the Mac's workspace has them.
+- Siblings the gate reads only when present (`beamfall-apple-mobile-tv`, `beamfall-tizen`,
+  `beamfall-roku`, `beamfall-webos`, for the App Store firewall and secret scans) are shipped whenever
+  the Mac's workspace has them.
+- The repo's remote branches (`refs/remotes/origin/*` on the Mac) are shipped too: the consumer pin
+  check reads them to find a pending publication.
 - Any `GATE_MODE` other than `normal` stays on the Mac.
 - A release gate (`GATE_MODE=release`) is never split: a routed worktree gates it on the Mac, and
   `run` or `gate` refuse it.
