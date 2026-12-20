@@ -115,19 +115,28 @@ func siblingTop(resolved, original, name string) string {
 	return strings.TrimSuffix(resolved, filepath.FromSlash(inner))
 }
 
-// gitOutput runs git in dir and returns its trimmed stdout, or an error that
-// carries git's stderr.
+// gitOutput runs a local git command in dir and returns its trimmed stdout,
+// or an error that carries git's stderr. It stays in featurecheck's process
+// group, so a gate stopped by a group signal stops it too.
 func gitOutput(dir string, args ...string) (string, error) {
-	return gitOutputContext(context.Background(), dir, args...)
+	return runGit(context.Background(), false, dir, args...)
 }
 
-func gitOutputContext(ctx context.Context, dir string, args ...string) (string, error) {
+// remoteGitOutput is gitOutput for a command that may start ssh (ls-remote):
+// it runs in its own process group, killed whole when ctx ends, so ssh cannot
+// outlive the deadline or an interrupted gate.
+func remoteGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGit(ctx, true, dir, args...)
+}
+
+func runGit(ctx context.Context, ownGroup bool, dir string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, "git", args...) // #nosec G204 G702 -- fixed git binary; args are featurecheck's own git subcommands, not user input
 	command.Dir = dir
 	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	// On the deadline stop git's children too (ssh for ls-remote), and stop
-	// waiting for pipes a lingering child still holds.
-	stopProcessGroup(command)
+	if ownGroup {
+		stopProcessGroup(command)
+	}
+	// Stop waiting for pipes a lingering child still holds.
 	command.WaitDelay = 5 * time.Second
 	out, err := command.Output()
 	if ctx.Err() != nil {
@@ -298,7 +307,7 @@ func checkVerifiedHeads(siblings []sibling, stderr io.Writer) bool {
 func remoteMain(ctx context.Context, url string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()
-	out, err := gitOutputContext(ctx, ".", "ls-remote", "--exit-code", url, "refs/heads/main")
+	out, err := remoteGitOutput(ctx, ".", "ls-remote", "--exit-code", url, "refs/heads/main")
 	if err != nil {
 		return "", err
 	}
@@ -334,9 +343,9 @@ func checkSiblingFreshness(siblings []sibling, stdout, stderr io.Writer) int {
 	if prefix == "" {
 		prefix = defaultSiblingsRemote
 	}
-	// git runs in its own process group (stopProcessGroup), outside the one
-	// the gate stops on interruption, so a termination signal cancels it here
-	// and featurecheck kills that group before it exits.
+	// ls-remote runs in its own process group (remoteGitOutput), outside the
+	// one the gate stops on interruption, so a termination signal cancels it
+	// here and featurecheck kills that group before it exits.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	status := 0
