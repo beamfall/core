@@ -674,5 +674,192 @@ class CoordinatorSlotTest(SlotCase):
         self.assertEqual(self.finish(holder)[0], 0)
 
 
+class PregateReceiptTest(SlotCase):
+    def add_pregate_makefile(self, repository: Path) -> None:
+        (repository / "Makefile").write_text("pregate:\n\t@true\n", encoding="utf-8")
+        self.git(repository, "add", "Makefile")
+        self.git(repository, "commit", "-q", "-m", "add pregate target")
+
+    def pregate(self, *arguments: str, cwd: Path | None = None, **environment: str) -> tuple[int, str, str]:
+        result = subprocess.run(
+            [sys.executable, str(SLOT), "pregate", *arguments],
+            cwd=cwd or self.repository,
+            env={**self.environment, **environment},
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
+        return result.returncode, result.stdout, result.stderr
+
+    def test_enqueue_refuses_without_receipt_when_makefile_defines_pregate(self) -> None:
+        self.add_pregate_makefile(self.repository)
+        self.release("blocked").touch()
+        status, errors = self.finish(self.slot(*self.holding("blocked"), options=("enqueue",)))
+        self.assertEqual(status, 65, errors)
+        self.assertIn("PREGATE_REQUIRED", errors)
+        self.assertEqual(self.seen(), [])
+        self.assertEqual(self.entries(), [])
+
+    def test_pregate_runs_without_waiting_for_slot_and_allows_enqueue(self) -> None:
+        self.add_pregate_makefile(self.repository)
+        other = self.fixture_repository("other")
+        holder = self.slot(*self.holding("holder"), cwd=other)
+        self.wait_started("holder")
+
+        # Pregate runs immediately while the machine slot is held by another repo.
+        code, _out, err = self.pregate("--", sys.executable, "-c", "print('pregate ok')")
+        self.assertEqual(code, 0, err)
+
+        check_code, check_out, check_err = self.pregate("--check")
+        self.assertEqual(check_code, 0, check_err)
+        self.assertIn("pregate receipt valid", check_out)
+
+        self.release("holder").touch()
+        self.assertEqual(self.finish(holder)[0], 0)
+
+        self.release("allowed").touch()
+        status, errors = self.finish(self.slot(*self.holding("allowed"), options=("enqueue",)))
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.seen(), ["holder start", "holder end", "allowed start", "allowed end"])
+
+    def test_stale_receipt_after_new_commit_or_worktree_edit_is_refused(self) -> None:
+        self.add_pregate_makefile(self.repository)
+        code, _out, err = self.pregate("--record")
+        self.assertEqual(code, 0, err)
+
+        # Modifying a tracked file invalidates the receipt.
+        makefile = self.repository / "Makefile"
+        original = makefile.read_text(encoding="utf-8")
+        makefile.write_text(original + "# dirty edit\n", encoding="utf-8")
+        self.release("dirty").touch()
+        status, errors = self.finish(self.slot(*self.holding("dirty"), options=("enqueue",)))
+        self.assertEqual(status, 65, errors)
+        self.assertIn("PREGATE_REQUIRED", errors)
+        self.assertIn("working tree changed", errors)
+
+        # Committing a new HEAD invalidates the prior commit's receipt.
+        self.git(self.repository, "add", "Makefile")
+        self.git(self.repository, "commit", "-q", "-m", "second commit")
+        self.release("newhead").touch()
+        status, errors = self.finish(self.slot(*self.holding("newhead"), options=("enqueue",)))
+        self.assertEqual(status, 65, errors)
+        self.assertIn("PREGATE_REQUIRED", errors)
+        self.assertIn("not current HEAD", errors)
+
+        # Recording a fresh receipt at the new HEAD allows enqueue.
+        code, _out, err = self.pregate("--record")
+        self.assertEqual(code, 0, err)
+        self.release("fresh").touch()
+        status, errors = self.finish(self.slot(*self.holding("fresh"), options=("enqueue",)))
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.seen(), ["fresh start", "fresh end"])
+
+    def test_failing_pregate_revokes_existing_receipt(self) -> None:
+        self.add_pregate_makefile(self.repository)
+        code, _out, err = self.pregate("--record")
+        self.assertEqual(code, 0, err)
+
+        fail_code, _out, _err = self.pregate("--", sys.executable, "-c", "raise SystemExit(7)")
+        self.assertEqual(fail_code, 7)
+
+        check_code, _out, check_err = self.pregate("--check")
+        self.assertEqual(check_code, 65)
+        self.assertIn("PREGATE_REQUIRED", check_err)
+
+        self.release("revoked").touch()
+        status, errors = self.finish(self.slot(*self.holding("revoked"), options=("enqueue",)))
+        self.assertEqual(status, 65, errors)
+        self.assertIn("PREGATE_REQUIRED", errors)
+
+    def test_receipt_for_one_repo_does_not_satisfy_another(self) -> None:
+        other = self.fixture_repository("other")
+        self.add_pregate_makefile(self.repository)
+        self.add_pregate_makefile(other)
+
+        code, _out, err = self.pregate("--record", cwd=self.repository)
+        self.assertEqual(code, 0, err)
+
+        self.release("other").touch()
+        status, errors = self.finish(self.slot(*self.holding("other"), options=("enqueue",), cwd=other))
+        self.assertEqual(status, 65, errors)
+        self.assertIn("PREGATE_REQUIRED", errors)
+
+    def test_require_and_no_require_pregate_flags_and_env(self) -> None:
+        # Without Makefile, --require-pregate and env=1 still enforce.
+        self.release("flag").touch()
+        status, errors = self.finish(
+            self.slot(*self.holding("flag"), options=("enqueue", "--require-pregate"))
+        )
+        self.assertEqual(status, 65, errors)
+        self.assertIn("PREGATE_REQUIRED", errors)
+
+        status, errors = self.finish(
+            self.slot(*self.holding("flag"), options=("enqueue",), BEAMFALL_GATE_SLOT_REQUIRE_PREGATE="1")
+        )
+        self.assertEqual(status, 65, errors)
+        self.assertIn("PREGATE_REQUIRED", errors)
+
+        # With Makefile, --no-require-pregate and env=0 bypass enforcement.
+        self.add_pregate_makefile(self.repository)
+        self.release("optout1").touch()
+        status, errors = self.finish(
+            self.slot(*self.holding("optout1"), options=("enqueue", "--no-require-pregate"))
+        )
+        self.assertEqual(status, 0, errors)
+
+        self.release("optout2").touch()
+        status, errors = self.finish(
+            self.slot(*self.holding("optout2"), options=("enqueue",), BEAMFALL_GATE_SLOT_REQUIRE_PREGATE="0")
+        )
+        self.assertEqual(status, 0, errors)
+
+    def test_coordinator_refuses_gate_without_pregate_receipt_and_allows_after_pregate(self) -> None:
+        self.add_pregate_makefile(self.repository)
+        self.release("gate").touch()
+        status, errors = self.finish(self.gate(*self.holding("gate")))
+        self.assertEqual(status, 65, errors)
+        self.assertIn("PREGATE_REQUIRED", errors)
+        self.assertEqual(self.seen(), [])
+
+        code, _out, err = self.pregate("--record")
+        self.assertEqual(code, 0, err)
+        status, errors = self.finish(self.gate(*self.holding("gate")))
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.seen(), ["gate start", "gate end"])
+
+    def test_reentrant_caller_not_blocked_by_pregate(self) -> None:
+        self.add_pregate_makefile(self.repository)
+        code, _out, err = self.pregate("--record")
+        self.assertEqual(code, 0, err)
+
+        nested = [
+            sys.executable,
+            str(SLOT),
+            "enqueue",
+            "--require-pregate",
+            "--",
+            *self.holding("inner"),
+        ]
+        # Remove receipt inside outer command before invoking nested enqueue:
+        # re-entrant caller must still proceed without being blocked.
+        outer_script = (
+            "import subprocess, sys; "
+            f"subprocess.run([sys.executable, {str(SLOT)!r}, 'pregate', '--', sys.executable, '-c', 'raise SystemExit(1)']); "
+            f"raise SystemExit(subprocess.run({nested!r}).returncode)"
+        )
+        self.release("inner").touch()
+        status, errors = self.finish(
+            self.slot(sys.executable, "-c", outer_script, options=("enqueue",))
+        )
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.seen(), ["inner start", "inner end"])
+
+    def test_pregate_usage_errors(self) -> None:
+        for bad in ((), ("--unknown",), ("--",), ("--record", "--check")):
+            code, _out, err = self.pregate(*bad)
+            self.assertEqual(code, 64, (bad, err))
+            self.assertIn("usage:", err)
+
+
 if __name__ == "__main__":
     unittest.main()

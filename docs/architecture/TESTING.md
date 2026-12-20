@@ -330,7 +330,18 @@ not queue): the cheap checks run first and stop at the first red, then the rest 
 and without a core checkout the gate says so and runs without it. beamfall-android takes its own
 repository gate capacity inside the slot. Each proves that with its own `<repo>/script/gate_slot_test.sh`.
 `script/gate_slot_test.py` proves the order,
-the refusal, the reclaim of a dead holder and the coordinator's use of the slot.
+the refusal, the reclaim of a dead holder, pregate receipt enforcement and the coordinator's use of the slot.
+
+**Fast pre-gate receipts (CORE-4846).** `make pregate` runs a repository's fast format, lint and
+static ratchet/policy checks (no build-heavy lanes) outside the machine gate slot through
+`python3 script/gate-slot.py pregate -- ...`, recording a receipt bound to the repository root,
+full `HEAD` SHA and working-tree fingerprint under `~/.beamfall/gate-slot/pregate/`. A failing
+pregate revokes any prior receipt for that repository. When pregate enforcement is active
+(`--require-pregate`, `BEAMFALL_GATE_SLOT_REQUIRE_PREGATE=1`, or automatically for any repository
+whose `Makefile` defines `pregate:` unless disabled via `--no-require-pregate` or
+`BEAMFALL_GATE_SLOT_REQUIRE_PREGATE=0`), `gate-slot.py enqueue` and `tools/gate/gate_latest.py`
+refuse to enqueue without a matching passing receipt (exit 65, `PREGATE_REQUIRED`) before touching
+the queue. `python3 script/gate-slot.py pregate --check` checks the current checkout's receipt.
 
 ## 10. Web UI E2E goldens
 

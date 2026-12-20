@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Hold the one machine-wide gate slot, first come first served (CORE-1470).
 
-    gate-slot.py enqueue [--label LABEL] [--no-wait] -- COMMAND [ARG ...]
+    gate-slot.py enqueue [--label LABEL] [--no-wait] [--require-pregate|--no-require-pregate] -- COMMAND [ARG ...]
+    gate-slot.py pregate -- COMMAND [ARG ...]
+    gate-slot.py pregate --record | --check
     gate-slot.py status
-    gate-slot.py [--label LABEL] [--no-wait] -- COMMAND [ARG ...]   (same as enqueue)
+    gate-slot.py [--label LABEL] [--no-wait] [--require-pregate|--no-require-pregate] -- COMMAND [ARG ...]   (same as enqueue)
     gate-slot.py --status                                           (same as status)
 
 Every repository's full gate takes the same per-user queue, so only one runs on
@@ -12,6 +14,15 @@ soon as the one ahead of it ends (CORE-4845): no session hands the slot to
 another. A caller that has to wait prints who holds the slot and its own place
 in the queue. `status` lists the holder and every waiter in order, with how
 long each has run or waited.
+
+`pregate -- COMMAND` runs a fast pre-gate without taking the machine gate slot
+and records a receipt bound to the repository's current HEAD and working tree
+under `<slot-dir>/pregate/` on exit 0 (CORE-4846); a non-zero exit revokes any
+existing receipt for that repository. When pregate enforcement is active
+(`--require-pregate`, BEAMFALL_GATE_SLOT_REQUIRE_PREGATE=1, or automatically for
+any repository whose Makefile defines a `pregate:` target unless disabled with
+`--no-require-pregate` or BEAMFALL_GATE_SLOT_REQUIRE_PREGATE=0), `enqueue`
+refuses to join the queue unless a matching passing pregate receipt exists.
 
 LABEL names the run for people reading `status`, for example core#336@6d1b8e59.
 Without --label, BEAMFALL_GATE_SLOT_LABEL supplies it, so a gate that reaches
@@ -28,10 +39,12 @@ exactly as long as COMMAND lives.
 
 A caller that already runs under the holder (a nested gate) does not queue.
 
-Exit status: COMMAND's own; 69 with GATE_SLOT_BUSY when --no-wait (or
+Exit status: COMMAND's own; 65 with PREGATE_REQUIRED when enqueue (or
+`pregate --check`) finds no passing pregate receipt for the current HEAD and
+working tree; 69 with GATE_SLOT_BUSY when --no-wait (or
 BEAMFALL_GATE_SLOT_NOWAIT=1) finds the slot held; 128+signal when interrupted
 while waiting; 64 for usage errors; 127 when COMMAND cannot be started; 70 when
-status (or --status) cannot read the queue.
+status (or --status) or pregate --record cannot access the store.
 """
 
 from __future__ import annotations
@@ -39,9 +52,11 @@ from __future__ import annotations
 import calendar
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -52,6 +67,8 @@ SLOT_DIR = "BEAMFALL_GATE_SLOT_DIR"
 SLOT_NOWAIT = "BEAMFALL_GATE_SLOT_NOWAIT"
 SLOT_HELD = "BEAMFALL_GATE_SLOT_HELD"
 SLOT_LABEL = "BEAMFALL_GATE_SLOT_LABEL"
+SLOT_REQUIRE_PREGATE = "BEAMFALL_GATE_SLOT_REQUIRE_PREGATE"
+PREGATE_EXIT = 65
 BUSY_EXIT = 69
 POLL_SECONDS = 0.5
 NOTICE_SECONDS = 30.0
@@ -176,6 +193,132 @@ def _git(cwd: Path, *arguments: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def _git_bytes(cwd: Path, *arguments: str) -> bytes | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(cwd), *arguments],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def canonical_repo_root(cwd: Path) -> str:
+    toplevel = _git(cwd, "rev-parse", "--show-toplevel")
+    if toplevel:
+        try:
+            return str(Path(toplevel).resolve())
+        except OSError:
+            return toplevel
+    try:
+        return str(cwd.resolve())
+    except OSError:
+        return str(cwd)
+
+
+def _is_ephemeral_artifact(rel_path: str) -> bool:
+    parts = Path(rel_path).parts
+    return (
+        "__pycache__" in parts
+        or (len(parts) > 0 and parts[0] == ".agent-evidence")
+        or rel_path.endswith((".pyc", ".pyo"))
+    )
+
+
+def worktree_fingerprint(cwd: Path) -> str:
+    """Hash tracked diffs and non-ignored untracked files under cwd."""
+    digest = hashlib.sha256()
+    status_bytes = _git_bytes(cwd, "status", "--porcelain=v1", "--untracked-files=all", "-z")
+    if status_bytes is None:
+        return ""
+    digest.update(b"status\0")
+    entries = [item for item in status_bytes.split(b"\0") if item]
+    index = 0
+    while index < len(entries):
+        entry = entries[index]
+        index += 1
+        code = entry[:2]
+        path_bytes = entry[3:]
+        rel = os.fsdecode(path_bytes)
+        # Rename/copy records carry a second NUL-terminated path.
+        extra: bytes | None = None
+        if code[:1] in (b"R", b"C") or code[1:2] in (b"R", b"C"):
+            if index < len(entries):
+                extra = entries[index]
+                index += 1
+        if code == b"??" and _is_ephemeral_artifact(rel):
+            continue
+        digest.update(entry)
+        digest.update(b"\0")
+        if extra is not None:
+            digest.update(extra)
+            digest.update(b"\0")
+    diff_bytes = _git_bytes(cwd, "diff", "HEAD")
+    if diff_bytes is not None:
+        digest.update(b"\0diff\0")
+        digest.update(diff_bytes)
+    untracked = _git_bytes(cwd, "ls-files", "--others", "--exclude-standard", "-z")
+    if untracked:
+        root = Path(canonical_repo_root(cwd))
+        digest.update(b"\0untracked\0")
+        for raw_rel in sorted(p for p in untracked.split(b"\0") if p):
+            rel = os.fsdecode(raw_rel)
+            if _is_ephemeral_artifact(rel):
+                continue
+            digest.update(raw_rel)
+            digest.update(b"\0")
+            candidate = root / rel
+            try:
+                if candidate.is_symlink():
+                    digest.update(b"symlink:")
+                    digest.update(os.fsencode(os.readlink(candidate)))
+                elif candidate.is_file():
+                    digest.update(b"file:")
+                    digest.update(candidate.read_bytes())
+                else:
+                    digest.update(b"other")
+            except OSError:
+                digest.update(b"unreadable")
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def pregate_identity(cwd: Path) -> dict[str, str]:
+    repo = canonical_repo_root(cwd)
+    head = _git(cwd, "rev-parse", "HEAD")
+    return {
+        "repo": repo,
+        "head": head,
+        "worktree_hash": worktree_fingerprint(cwd) if head else "",
+    }
+
+
+def repo_has_pregate_target(repo_root: str) -> bool:
+    makefile = Path(repo_root) / "Makefile"
+    try:
+        content = makefile.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return any(re.match(r"^pregate\s*:", line) for line in content.splitlines())
+
+
+def should_require_pregate(cwd: Path, explicit: bool | None = None) -> bool:
+    if explicit is not None:
+        return explicit
+    configured = os.environ.get(SLOT_REQUIRE_PREGATE)
+    if configured == "1":
+        return True
+    if configured == "0":
+        return False
+    return repo_has_pregate_target(canonical_repo_root(cwd))
+
+
+class PregateRequiredError(Exception):
+    """Raised when enqueue is refused because no passing pregate receipt matches HEAD."""
+
+
 def clean_label(label: str | None) -> str:
     """One line of at most LABEL_WIDTH characters; empty when there is none."""
     text = " ".join((label or "").split())
@@ -230,9 +373,66 @@ class Store:
     def __init__(self, directory: Path | None = None) -> None:
         self.directory = Path(directory) if directory is not None else slot_directory()
         self.queue = self.directory / "queue"
+        self.pregate = self.directory / "pregate"
 
     def prepare(self) -> None:
         self.queue.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.pregate.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def pregate_path(self, repo: str) -> Path:
+        key = hashlib.sha256(repo.encode("utf-8")).hexdigest()[:32]
+        return self.pregate / f"{key}.json"
+
+    def record_pregate(self, cwd: Path, command: list[str] | None = None) -> dict:
+        identity = pregate_identity(cwd)
+        receipt = {
+            **identity,
+            "recorded_at": time.time(),
+            "command": " ".join(command) if command else "",
+        }
+        self.prepare()
+        with self.locked():
+            self.write(self.pregate_path(identity["repo"]), receipt)
+        return receipt
+
+    def clear_pregate(self, cwd: Path) -> None:
+        repo = canonical_repo_root(cwd)
+        if not self.pregate.is_dir():
+            return
+        with self.locked():
+            self.pregate_path(repo).unlink(missing_ok=True)
+
+    def read_pregate(self, repo: str) -> dict | None:
+        path = self.pregate_path(repo)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def verify_pregate(self, cwd: Path) -> tuple[bool, str]:
+        identity = pregate_identity(cwd)
+        repo = identity["repo"]
+        head = identity["head"]
+        short_head = head[:9] if head else "no head"
+        receipt = self.read_pregate(repo)
+        if receipt is None:
+            return False, f"no passing pregate receipt for {repo} ({short_head}); run 'make pregate' first"
+        recorded_head = str(receipt.get("head") or "")
+        if recorded_head != head:
+            recorded_short = recorded_head[:9] if recorded_head else "no head"
+            return (
+                False,
+                f"pregate receipt for {repo} is for {recorded_short}, not current HEAD {short_head}; "
+                "run 'make pregate' first",
+            )
+        if str(receipt.get("worktree_hash") or "") != identity["worktree_hash"]:
+            return (
+                False,
+                f"working tree changed since pregate receipt for {repo} ({short_head}); "
+                "run 'make pregate' first",
+            )
+        return True, ""
 
     @contextmanager
     def locked(self):
@@ -329,17 +529,30 @@ class Slot:
         cwd: Path | None = None,
         directory: Path | None = None,
         label: str | None = None,
+        require_pregate: bool | None = None,
     ) -> None:
         self.store = Store(directory)
-        self.caller = describe_caller(Path(cwd) if cwd is not None else Path.cwd(), command, label)
+        self.cwd = Path(cwd) if cwd is not None else Path.cwd()
+        self.caller = describe_caller(self.cwd, command, label)
+        self.require_pregate = require_pregate
         self.path: Path | None = None
         self.entry: dict | None = None
+
+    def check_pregate(self) -> None:
+        if not should_require_pregate(self.cwd, self.require_pregate):
+            return
+        ok, reason = self.store.verify_pregate(self.cwd)
+        if not ok:
+            raise PregateRequiredError(reason)
 
     def join(self, only_if_free: bool = False) -> dict | None:
         """Take a place at the back of the queue.
 
         With only_if_free, a held slot is left alone and its holder returned.
+        Raises PregateRequiredError before touching the queue when pregate
+        enforcement is active and no matching passing receipt exists.
         """
+        self.check_pregate()
         self.store.prepare()
         start = own_start()
         with self.store.locked():
@@ -419,7 +632,55 @@ def status() -> int:
     return 0
 
 
-def run(command: list[str], no_wait: bool, label: str | None = None) -> int:
+def run_pregate(command: list[str] | None, mode: str) -> int:
+    store = Store()
+    cwd = Path.cwd()
+    if mode == "check":
+        ok, reason = store.verify_pregate(cwd)
+        if not ok:
+            say(f"PREGATE_REQUIRED {reason}")
+            return PREGATE_EXIT
+        identity = pregate_identity(cwd)
+        short_head = identity["head"][:9] if identity["head"] else "no head"
+        print(f"gate-slot: pregate receipt valid for {identity['repo']} ({short_head})")
+        return 0
+    if mode == "record":
+        try:
+            receipt = store.record_pregate(cwd)
+        except OSError as error:
+            say(f"slot store unusable ({error})")
+            return 70
+        short_head = receipt["head"][:9] if receipt["head"] else "no head"
+        print(f"gate-slot: recorded pregate receipt for {receipt['repo']} ({short_head})")
+        return 0
+    assert command
+    try:
+        completed = subprocess.run(command)
+    except OSError as error:
+        say(f"cannot run {command[0]}: {error}")
+        return 127
+    if completed.returncode != 0:
+        try:
+            store.clear_pregate(cwd)
+        except OSError:
+            pass
+        return 128 + (-completed.returncode) if completed.returncode < 0 else completed.returncode
+    try:
+        receipt = store.record_pregate(cwd, command)
+    except OSError as error:
+        say(f"slot store unusable ({error})")
+        return 70
+    short_head = receipt["head"][:9] if receipt["head"] else "no head"
+    say(f"recorded pregate receipt for {receipt['repo']} ({short_head})")
+    return 0
+
+
+def run(
+    command: list[str],
+    no_wait: bool,
+    label: str | None = None,
+    require_pregate: bool | None = None,
+) -> int:
     received_signal = 0
 
     def remember_signal(signum: int, _frame: object) -> None:
@@ -437,11 +698,14 @@ def run(command: list[str], no_wait: bool, label: str | None = None) -> int:
         if holder is not None:
             say(f"already under the slot held by {describe(holder)}; running")
         else:
-            slot = Slot(command, label=label)
+            slot = Slot(command, label=label, require_pregate=require_pregate)
             holder = slot.join(only_if_free=no_wait)
             if holder is not None:
                 say(f"GATE_SLOT_BUSY held by {describe(holder)}")
                 return BUSY_EXIT
+    except PregateRequiredError as error:
+        say(f"PREGATE_REQUIRED {error}")
+        return PREGATE_EXIT
     except OSError as error:
         say(f"slot store unusable ({error}); running without the machine slot")
         slot = None
@@ -499,19 +763,36 @@ def run(command: list[str], no_wait: bool, label: str | None = None) -> int:
 def main() -> int:
     arguments = sys.argv[1:]
     usage = (
-        f"usage: {sys.argv[0]} [enqueue] [--label LABEL] [--no-wait] -- COMMAND [ARG ...]"
+        f"usage: {sys.argv[0]} [enqueue] [--label LABEL] [--no-wait] "
+        f"[--require-pregate|--no-require-pregate] -- COMMAND [ARG ...]"
+        f" | {sys.argv[0]} pregate (--record | --check | -- COMMAND [ARG ...])"
         f" | {sys.argv[0]} status"
     )
     if arguments in (["status"], ["--status"]):
         return status()
+    if arguments[:1] == ["pregate"]:
+        rest = arguments[1:]
+        if rest == ["--check"]:
+            return run_pregate(None, "check")
+        if rest == ["--record"]:
+            return run_pregate(None, "record")
+        if rest[:1] == ["--"] and len(rest) > 1:
+            return run_pregate(rest[1:], "run")
+        print(usage, file=sys.stderr)
+        return 64
     if arguments[:1] == ["enqueue"]:
         arguments.pop(0)
     no_wait = os.environ.get(SLOT_NOWAIT) == "1"
     label = None
+    require_pregate: bool | None = None
     while arguments and arguments[0] != "--":
         option = arguments.pop(0)
         if option == "--no-wait":
             no_wait = True
+        elif option == "--require-pregate":
+            require_pregate = True
+        elif option == "--no-require-pregate":
+            require_pregate = False
         elif option == "--label" and arguments and not arguments[0].startswith("--"):
             # A value that looks like an option is a missing label, not a
             # label: "--label --no-wait" must not swallow --no-wait.
@@ -525,7 +806,7 @@ def main() -> int:
     if not command:
         print(usage, file=sys.stderr)
         return 64
-    return run(command, no_wait, label)
+    return run(command, no_wait, label, require_pregate)
 
 
 if __name__ == "__main__":

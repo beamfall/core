@@ -248,7 +248,11 @@ def take_machine_slot(
             )
             return True, None
         slot = gate_slot.Slot(command, cwd=ROOT)
-        slot.join()
+        try:
+            slot.join()
+        except gate_slot.PregateRequiredError as error:
+            print(f"gate: PREGATE_REQUIRED {error}", file=sys.stderr, flush=True)
+            return gate_slot.PREGATE_EXIT, None
         locks.callback(slot.leave)
         started = time.monotonic()
         last_notice, noticed_at = None, 0.0
@@ -491,6 +495,8 @@ def supervise(command: list[str]) -> int:
                 generation_path,
                 lambda: bool(received_signal),
             )
+            if isinstance(proceed, int) and not isinstance(proceed, bool):
+                return proceed
             if not proceed:
                 if received_signal:
                     return 128 + received_signal
