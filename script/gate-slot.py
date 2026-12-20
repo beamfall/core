@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Hold the one machine-wide gate slot, first come first served (CORE-1470).
 
-    gate-slot.py enqueue [--label LABEL] [--no-wait] -- COMMAND [ARG ...]
-    gate-slot.py status
+    gate-slot.py enqueue [--host HOST] [--label LABEL] [--no-wait] -- COMMAND [ARG ...]
+    gate-slot.py status [--host HOST]
     gate-slot.py [--label LABEL] [--no-wait] -- COMMAND [ARG ...]   (same as enqueue)
     gate-slot.py --status                                           (same as status)
 
@@ -12,6 +12,12 @@ soon as the one ahead of it ends (CORE-4845): no session hands the slot to
 another. A caller that has to wait prints who holds the slot and its own place
 in the queue. `status` lists the holder and every waiter in order, with how
 long each has run or waited.
+
+HOST names another machine that runs gates (CORE-4852): each gate host has its
+own queue beside this machine's, so a gate sent to that host waits only for
+gates on that host. The caller still runs here and holds the host's slot for as
+long as its command (the remote gate) lives. HOST is a short lower-case name
+such as tower; "local" means this machine's own queue.
 
 LABEL names the run for people reading `status`, for example core#336@6d1b8e59.
 Without --label, BEAMFALL_GATE_SLOT_LABEL supplies it, so a gate that reaches
@@ -41,6 +47,7 @@ from contextlib import contextmanager
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -62,11 +69,19 @@ COMMAND_WIDTH = 120
 LABEL_WIDTH = 80
 
 
+HOST_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+LOCAL_HOST = "local"
+# The gate host a run queues for; set once by main() from --host.
+_host = LOCAL_HOST
+
+
 def slot_directory() -> Path:
     configured = os.environ.get(SLOT_DIR)
-    if configured:
-        return Path(configured)
-    return Path.home() / ".beamfall" / "gate-slot"
+    base = Path(configured) if configured else Path.home() / ".beamfall" / "gate-slot"
+    if _host == LOCAL_HOST:
+        return base
+    # A sibling of the local queue, so BEAMFALL_GATE_SLOT_DIR moves both.
+    return base.with_name(f"{base.name}@{_host}")
 
 
 def _ps(*arguments: str) -> str | None:
@@ -410,12 +425,13 @@ def status() -> int:
         return 70
     for note in notes:
         say(note)
+    name = "gate-slot" if _host == LOCAL_HOST else f"gate-slot@{_host}"
     if not entries:
-        print("gate-slot: free")
+        print(f"{name}: free")
         return 0
-    print(f"gate-slot: held by {describe(entries[0])}")
+    print(f"{name}: held by {describe(entries[0])}")
     for position, entry in enumerate(entries[1:], start=1):
-        print(f"gate-slot: waiting {position}: {describe(entry)}")
+        print(f"{name}: waiting {position}: {describe(entry)}")
     return 0
 
 
@@ -496,13 +512,32 @@ def run(command: list[str], no_wait: bool, label: str | None = None) -> int:
     return 70
 
 
+def take_host(option: str, arguments: list[str]) -> bool:
+    """Consume a --host option into _host; False when it is malformed."""
+    global _host
+    if option == "--host" and arguments:
+        value = arguments.pop(0)
+    elif option.startswith("--host="):
+        value = option.removeprefix("--host=")
+    else:
+        return False
+    if not HOST_NAME.fullmatch(value):
+        return False
+    _host = value
+    return True
+
+
 def main() -> int:
     arguments = sys.argv[1:]
     usage = (
-        f"usage: {sys.argv[0]} [enqueue] [--label LABEL] [--no-wait] -- COMMAND [ARG ...]"
-        f" | {sys.argv[0]} status"
+        f"usage: {sys.argv[0]} [enqueue] [--host HOST] [--label LABEL] [--no-wait] -- COMMAND [ARG ...]"
+        f" | {sys.argv[0]} status [--host HOST]"
     )
-    if arguments in (["status"], ["--status"]):
+    if arguments[:1] in (["status"], ["--status"]):
+        options = arguments[1:]
+        if options and not (take_host(options.pop(0), options) and not options):
+            print(usage, file=sys.stderr)
+            return 64
         return status()
     if arguments[:1] == ["enqueue"]:
         arguments.pop(0)
@@ -512,6 +547,10 @@ def main() -> int:
         option = arguments.pop(0)
         if option == "--no-wait":
             no_wait = True
+        elif option.startswith("--host"):
+            if not take_host(option, arguments):
+                print(usage, file=sys.stderr)
+                return 64
         elif option == "--label" and arguments and not arguments[0].startswith("--"):
             # A value that looks like an option is a missing label, not a
             # label: "--label --no-wait" must not swallow --no-wait.

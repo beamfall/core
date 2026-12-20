@@ -262,16 +262,22 @@ func TestPrivatePlayoutStalledErrorReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	// Pipeline requests without reading until the server gives up on the
+	// connection. A fixed count is not enough: a cold server can answer all of
+	// them into the socket buffers without its writes ever stalling (CORE-4859).
+	// The write deadline bounds a server that never stalls.
+	wrote := make(chan struct{})
 	go func() {
-		_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		defer close(wrote)
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		request := []byte("GET /unknown HTTP/1.1\r\nHost: fixture\r\n\r\n")
-		for range 50000 {
+		for {
 			if _, err := conn.Write(request); err != nil {
 				return
 			}
 		}
 	}()
-	time.Sleep(10 * writeStall)
+	<-wrote
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	_, err = io.Copy(io.Discard, conn)
 	var ne net.Error

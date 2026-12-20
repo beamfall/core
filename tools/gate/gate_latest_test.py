@@ -610,6 +610,63 @@ class GateLatestTest(unittest.TestCase):
         for label in ("first", "second", "third"):
             self.assert_default_cache_persists(label)
 
+    def test_routed_gate_skips_capacity_but_keeps_latest_wins(self) -> None:
+        """CORE-4852: a gate routed to a Linux host does not wait for the Mac's
+        repository capacity, and a newer gate of the worktree still cancels it."""
+        common_dir = Path(
+            self.git(self.repository, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        ).resolve()
+        capacity = (common_dir / "beamfall-gate.capacity.lock").open("a+b")
+        self.addCleanup(capacity.close)
+        fcntl.flock(capacity, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        state = self.directory / "routed-state"
+        routed_command, routed_environment = self.invocation(state, "exit", "routed", 60, 0)
+        routed_environment["GATE_LATEST_ROUTED"] = "1"
+        routed = subprocess.Popen(routed_command, env=routed_environment)
+        self.addCleanup(self.cleanup_invocation, routed)
+        self.wait_for(lambda: self.event_seen("start routed"), "routed gate waited for capacity")
+
+        local_command, local_environment = self.invocation(state, "exit", "local", 0, 0)
+        local = subprocess.Popen(local_command, env=local_environment)
+        self.addCleanup(self.cleanup_invocation, local)
+        self.assertEqual(routed.wait(timeout=10), 75)
+        self.assertFalse(self.event_seen("start local"), "local gate ran without capacity")
+        fcntl.flock(capacity, fcntl.LOCK_UN)
+        self.assertEqual(local.wait(timeout=30), 0)
+        self.assertTrue(self.event_seen("start local"))
+
+    def test_routed_gate_skips_machine_slot(self) -> None:
+        """CORE-4852: a routed gate holds its host's slot, not the Mac's: it
+        starts while another gate holds the machine slot."""
+        slot_script = self.repository / "script/gate-slot.py"
+        slot_script.parent.mkdir()
+        shutil.copy2(Path(__file__).resolve().parents[2] / "script/gate-slot.py", slot_script)
+        slot_environment = os.environ.copy()
+        for name in ("BEAMFALL_GATE_SLOT_HELD", "BEAMFALL_GATE_SLOT_NOWAIT"):
+            slot_environment.pop(name, None)
+        slot_environment["BEAMFALL_GATE_SLOT_DIR"] = str(self.directory / "slot")
+        held = self.directory / "slot-held"
+        holder = subprocess.Popen(
+            [sys.executable, str(slot_script), "enqueue", "--",
+             sys.executable, "-c",
+             f"import pathlib, time; pathlib.Path({str(held)!r}).touch(); time.sleep(60)"],
+            env=slot_environment,
+        )
+        self.addCleanup(lambda: (holder.terminate(), holder.wait(timeout=10)))
+        self.wait_for(held.exists, "the slot holder did not start")
+
+        command, environment = self.invocation(self.directory / "slot-state", "exit", "routed", 0, 0)
+        environment.update(
+            {k: v for k, v in slot_environment.items() if k == "BEAMFALL_GATE_SLOT_DIR"},
+            GATE_LATEST_ROUTED="1",
+        )
+        for name in ("BEAMFALL_GATE_SLOT_HELD", "BEAMFALL_GATE_SLOT_NOWAIT"):
+            environment.pop(name, None)
+        self.assertEqual(subprocess.run(command, env=environment, timeout=30).returncode, 0)
+        self.assertTrue(self.event_seen("start routed"))
+        self.assertIsNone(holder.poll(), "the slot holder ended early")
+
     def test_outer_checks_execute_once_for_winning_generation(self) -> None:
         state = self.directory / "outer-state"
         old_command, old_environment = self.invocation(
@@ -1264,6 +1321,7 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
             "tools/gate/gate_latest.py",
             "script/gate-capacity.py",
             "script/gate-fixture-guard.py",
+            "script/gate-host.sh",
             "script/run-with-evidence.sh",
             "script/test-process-supervisor.py",
         ):

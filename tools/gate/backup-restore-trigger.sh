@@ -24,6 +24,7 @@ fi
 
 for path in "${paths[@]}"; do
   case "$path" in
+    go.mod|go.sum|\
     internal/store/migrate/*|\
     internal/store/*backup*|\
     internal/store/sqlite*|\

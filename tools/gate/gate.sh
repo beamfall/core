@@ -1262,6 +1262,7 @@ run_support_orchestration_tests() {
     python3 script/gate_capacity_test.py &&
     python3 script/gate_disk_space_test.py &&
     python3 script/gate_slot_test.py &&
+    script/gate_host_test.sh &&
     python3 tools/gate/gate_latest_test.py &&
     tools/gate/web_runner_test.sh &&
     tools/gate/design-token-drift_test.sh &&
@@ -1579,10 +1580,26 @@ macos_host() {
   [ "$(uname -s 2>/dev/null)" = Darwin ]
 }
 
+# run_compose_step NAME CMD...: a step that renders Docker Compose files. `make gate-linux`
+# (GATE_LINUX=1) on a host without Compose, such as the Docker-less gate host, hands it to the Mac
+# with a SKIP line that script/gate-host.sh runs there; every other gate still requires Compose.
+run_compose_step() {
+  local name="$1"
+  shift
+  if [[ "${GATE_LINUX:-0}" == "1" ]] && ! docker compose version >/dev/null 2>&1; then
+    gate_metric "$name" skip 0 0 "scope:compose:no-compose"
+    echo "SKIP $name elapsed_s=0 (needs a macOS host: no Docker Compose here to render the public stack; a routed gate runs it on the Mac, a bare gate-linux leaves it unrun)"
+  else
+    run_step "$name" "$@"
+  fi
+}
+
 run_macos_step() {
   local name="$1" scope="$2"
   shift 2
-  if macos_host || gate_release_mode; then
+  # Out of scope it skips as on macOS, so a routed gate (script/gate-host.sh) hands the Mac only
+  # a smoke the change can reach.
+  if macos_host || gate_release_mode || ! scope_matches "$scope"; then
     run_scoped_step "$name" "$scope" "$@"
   else
     gate_metric "$name" skip 0 0 "scope:$scope:not-macos"
@@ -1954,7 +1971,7 @@ run_step "backup restore drill scope gate selftest" tools/gate/backup-restore-dr
 # It is a script so the same single-line command registers in the preflight lane.
 run_step "backup restore drill (PR-scoped)" tools/gate/backup-restore-drill-pr.sh
 
-run_step "internet-exposure gate" tools/gate/internet-exposure.sh
+run_compose_step "internet-exposure gate" tools/gate/internet-exposure.sh
 run_step "openspec validate gate" tools/gate/openspec-validate.sh
 
 run_scoped_step "design token drift gate" web node tools/gate/design-token-drift.mjs

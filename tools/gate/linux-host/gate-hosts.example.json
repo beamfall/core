@@ -1,0 +1,20 @@
+{
+  "hosts": {
+    "mac": {
+      "kind": "local",
+      "repos": [
+        "*"
+      ]
+    },
+    "tower": {
+      "kind": "ssh",
+      "ssh": "root@tower.example",
+      "root": "/mnt/cache/appdata/beamfall-gate",
+      "cpus": 10,
+      "memory": "24g",
+      "repos": [
+        "beamfall"
+      ]
+    }
+  }
+}

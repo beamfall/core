@@ -25,12 +25,14 @@ awk '/^docker_daemon_available\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS
 awk '/^run_docker_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^macos_host\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^run_macos_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
+awk '/^run_compose_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^tonemap_docker_precondition\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^feature_coverage_ratchet\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 grep -q 'gate_release_mode()' "$FUNCS" && grep -q 'changed_paths()' "$FUNCS" \
   && grep -q 'configure_race_short_scope()' "$FUNCS" && grep -q 'scope_matches()' "$FUNCS" \
   && grep -q 'run_scoped_step()' "$FUNCS" && grep -q 'run_docker_step()' "$FUNCS" \
   && grep -q 'macos_host()' "$FUNCS" && grep -q 'run_macos_step()' "$FUNCS" \
+  && grep -q 'run_compose_step()' "$FUNCS" \
   && grep -q 'docker_daemon_available()' "$FUNCS" && grep -q 'tonemap_docker_precondition()' "$FUNCS" \
   && grep -q 'feature_coverage_ratchet()' "$FUNCS" \
   || { echo "gate_scope_test: could not extract functions from gate.sh" >&2; exit 1; }
@@ -135,6 +137,7 @@ patterns = (
     re.compile(r'^run_scoped_step "([^"$]+)" \S+ (.+)$'),
     re.compile(r'^run_docker_step "([^"$]+)" \S+ (.+)$'),
     re.compile(r'^run_macos_step "([^"$]+)" \S+ (.+)$'),
+    re.compile(r'^run_compose_step "([^"$]+)" (.+)$'),
     re.compile(r'^start_parallel_step \S+ "([^"$]+)" (.+)$'),
 )
 inventory = []
@@ -852,7 +855,9 @@ run_dispatch() {  # run_dispatch <logfile> <outfile> [env assignments...]
   local log="$1" out="$2"
   shift 2
   : >"$log"
-  env -u GATE_PREFLIGHT BEAMFALL_GATE_CAPACITY_HELD=1 GATE_PROCESS_SUPERVISED=1 \
+  # GATE_LINUX comes from `make gate-linux`; it would turn the compose step into a SKIP
+  # on a host without Compose, so the stubbed full gate would never record it.
+  env -u GATE_PREFLIGHT -u GATE_LINUX BEAMFALL_GATE_CAPACITY_HELD=1 GATE_PROCESS_SUPERVISED=1 \
     BEAMFALL_GATE_FIXTURE_GUARDED=1 \
     AGENT_EVIDENCE_DIR="$TMP/dispatch-evidence" GATE_DISPATCH_LOG="$log" \
     "$@" "$DISPATCH_GATE" >"$out" 2>&1
@@ -1105,7 +1110,17 @@ smoke_step="web UI E2E smoke (pre-gate)"
   || fail "web smoke must run on macOS for a web change"
 grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e' <<<"$(smoke_dispatch yes docs/note.md)" \
   || fail "web smoke on macOS must keep its webe2e scope skip for an unrelated change"
-for candidate in "" docs/note.md internal/web/app/src/main.tsx Makefile; do
+# Off macOS a change the smoke cannot reach keeps the ordinary scope skip (CORE-4852: a routed
+# gate then runs no smoke on the Mac); the rest skip as macOS-only.
+for candidate in "" docs/note.md; do
+  output="$(smoke_dispatch no "$candidate")"
+  grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e' <<<"$output" \
+    || fail "web smoke off macOS must keep its webe2e scope skip: ${candidate:-<no diff>}"
+  grep -Fqx "SKIP $smoke_step elapsed_s=0 (no webe2e changes)" <<<"$output" \
+    || fail "web smoke off macOS out of scope did not print the scope SKIP: ${candidate:-<no diff>}"
+  if grep -q '^RUN' <<<"$output"; then fail "web smoke ran off macOS: ${candidate:-<no diff>}"; fi
+done
+for candidate in internal/web/app/src/main.tsx Makefile; do
   output="$(smoke_dispatch no "$candidate")"
   grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e:not-macos' <<<"$output" \
     || fail "web smoke off macOS did not record scope SKIP evidence: ${candidate:-<no diff>}"

@@ -747,9 +747,12 @@ func TestUnixOutputAbortReleasesSlotWaiters(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Revoke deadlocked after Abort")
 	}
-	if n := goroutinesIn("encderiv.(*unixOutput)."); n != 0 {
-		t.Fatalf("%d unixOutput goroutines left after Revoke", n)
-	}
+	// serve signals loops.Done in a deferred call, so Revoke's Wait can return
+	// while a serve goroutine is still unwinding: wait for the frames to go
+	// rather than counting once. A goroutine that never exits still fails.
+	waitUntil(t, "unixOutput goroutines to exit after Revoke", func() bool {
+		return goroutinesIn("encderiv.(*unixOutput).") == 0
+	})
 	if err := f.run.Err(); errors.Is(err, errUploadConcurrency) {
 		t.Fatalf("run error = %v", err)
 	}
