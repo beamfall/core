@@ -8,7 +8,8 @@ steps and the receipt.
 
 - `Dockerfile`, `pins.env`: the image. Every download is checked against the digest in
   `pins.env`. `check-pins.sh` fails when `pins.env` drifts from `go.mod` or the versions
-  `.github/workflows/gate.yml` names (golangci-lint, govulncheck, the Node major).
+  `.github/workflows/gate.yml` names (golangci-lint, govulncheck, the Node major); `provision.sh`
+  and every `gate-host.sh` run call it and stop on drift.
 - `provision.sh HOST`: builds the image on HOST over ssh (tagged by the hash of the two files above),
   creates `<root>/{cache,repos,ws,tmp,runs,locks}`, writes `<root>/seccomp.json`, records the tag
   in `<root>/image` and prints each tool's version.
@@ -98,4 +99,8 @@ Limits:
   and refuses a host that still has another; a change to either needs a reprovision.
 - Each run starts its checkouts with fresh git metadata (objects come from the read-only mirrors),
   so nothing an earlier gate wrote under `.git` reaches the next one.
+- Sibling freshness (CORE-4842) is checked against GitHub on the Mac: each run fetches every
+  sibling's GitHub main there, stops if it cannot, and ships it as that repository's `main` on the
+  host, which the container's check reads instead of GitHub. Two machines sharing one host can
+  overwrite each other's `main` between push and check; the check then fails closed.
 - Each run's log stays on the host under `<root>/runs/`.

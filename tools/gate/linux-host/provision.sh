@@ -27,6 +27,10 @@ print(h["ssh"], h["root"])
 PY
 )
 
+# A pin that has drifted from go.mod or the gate workflow would build a host that gates with
+# other tools than the Mac.
+"$here/check-pins.sh"
+
 tag=beamfall-gate:$(cat "$here/Dockerfile" "$here/pins.env" | shasum -a 256 | cut -c1-12)
 build_args=()
 while IFS= read -r line; do

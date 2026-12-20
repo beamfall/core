@@ -23,7 +23,8 @@
 #
 # A run ships exactly HEAD, plus the workspace repo and each sibling at its origin/main fetched
 # from GitHub here, over ssh into bare repositories on the host: GitHub credentials stay on this
-# machine. It refuses a checkout with uncommitted or untracked changes, because the host can only
+# machine. Each sibling's refs/heads/main there is that GitHub main, which the gate's
+# sibling-freshness check reads in place of GitHub (BEAMFALL_SIBLINGS_REMOTE_PREFIX). It refuses a checkout with uncommitted or untracked changes, because the host can only
 # gate commits, and it compares the tree the host gated with HEAD's.
 #
 # Receipts: corvint-tasks runs `make gate` on this machine. In a worktree routed to a Linux host
@@ -204,10 +205,14 @@ remote() {
     name=$sib; [ "$sib" = . ] && name=beamfall-workspace
     [ -e "$workspace/$sib/.git" ] || die "sibling checkout $workspace/$sib not found"
     url=$(git -C "$workspace/$sib" remote get-url origin)
+    # The gate refuses a sibling that is not at its GitHub main (sibling-freshness, CORE-4842), so
+    # a stale fallback would only fail later: fetch it now or stop.
     git -C "$workspace/$sib" fetch -q "$url" +refs/heads/main:refs/remotes/origin/main ||
-      echo "gate-host: note: could not fetch $name main from $url; using its last fetched origin/main" >&2
+      die "cannot fetch $name main from $url" 3
     sibsha=$(git -C "$workspace/$sib" rev-parse refs/remotes/origin/main) || die "$name has no origin/main"
-    push "$workspace/$sib" "$name" "$sibsha:refs/gate/$sibsha"
+    # refs/heads/main is that GitHub main: the container's sibling-freshness reads it through
+    # BEAMFALL_SIBLINGS_REMOTE_PREFIX, since the host has no GitHub credentials.
+    push "$workspace/$sib" "$name" "$sibsha:refs/gate/$sibsha" "$sibsha:refs/heads/main"
     pins="$pins,$name=$sibsha"
   done
 
@@ -217,6 +222,8 @@ remote() {
   seccomp_sha="$(sed -n 's/^SECCOMP_MOBY_TAG=//p' "$lh/seccomp.env") $(sed -n 's/^SECCOMP_MOBY_SHA256=//p' "$lh/seccomp.env") $(shasum -a 256 "$lh/seccomp-gate.py" | cut -d' ' -f1)"
   case $seccomp_sha in docker-v*" "?*" "?*) ;; *) die "cannot read the seccomp pin from $lh" 3 ;; esac
   # And the image provision.sh builds from this commit's Dockerfile and pins.env (same tag rule).
+  # The image is built from pins.env: refuse a run while it has drifted from go.mod or the gate workflow.
+  "$lh/check-pins.sh" >/dev/null || die "pins.env has drifted; update it and run tools/gate/linux-host/provision.sh" 3
   local want_image
   want_image=beamfall-gate:$(cat "$lh/Dockerfile" "$lh/pins.env" | shasum -a 256 | cut -c1-12) || exit 3
 
@@ -284,6 +291,7 @@ docker run --rm --name "$name" --init --security-opt seccomp="$root/seccomp.json
     -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" -v "$tmp:/tmp" \
     -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" \
     -e TARGET="$target" -e PREPARE="$prepare" -e BEAMFALL_REQUIRE_CONSUMERS=1 \
+    -e BEAMFALL_SIBLINGS_REMOTE_PREFIX=/repos/beamfall- \
     "$image" bash -c '
 set -uo pipefail
 for pin in ${PINS//,/ }; do
