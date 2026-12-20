@@ -179,6 +179,9 @@ func realPath(path string) string {
 // since the scan reads them too, plus any ignored file the scan would read as
 // a test with one of exts (marked "!!"). Empty means clean. The untracked
 // option is explicit, so a status.showUntrackedFiles setting cannot hide them.
+// git lists an ignored nested checkout (a worktree under .claude/, say) as its
+// folder alone, without the files in it; the scan walks into it, so such a
+// folder counts unless the scan skips it.
 func dirtyState(dir string, exts []string) (string, error) {
 	status, err := gitOutput(dir, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
@@ -193,7 +196,7 @@ func dirtyState(dir string, exts []string) (string, error) {
 		lines = append(lines, status)
 	}
 	for _, path := range strings.Split(ignored, "\x00") {
-		if path != "" && scannedTestSource(path, exts) {
+		if path != "" && (scannedTestSource(path, exts) || scannedNestedCheckout(path)) {
 			lines = append(lines, "!! "+path)
 		}
 	}
@@ -214,6 +217,20 @@ func scannedTestSource(rel string, exts []string) bool {
 		}
 	}
 	return isTestSource(rel)
+}
+
+// scannedNestedCheckout reports whether rel is a folder entry (git's form for
+// a nested checkout it does not enter) that scanMarkers would walk into.
+func scannedNestedCheckout(rel string) bool {
+	if !strings.HasSuffix(rel, "/") {
+		return false
+	}
+	for _, dir := range strings.Split(strings.TrimSuffix(filepath.ToSlash(rel), "/"), "/") {
+		if skipDirs[dir] || strings.HasPrefix(dir, ".wt-") {
+			return false
+		}
+	}
+	return true
 }
 
 // logSiblingRevisions writes the commit each present sibling root credits
@@ -373,6 +390,11 @@ func checkSiblingFreshness(siblings []sibling, stdout, stderr io.Writer) int {
 			status = max(status, 1)
 		}
 		heads = append(heads, s.name+"="+head)
+	}
+	// A signal during a local git call is caught too; it must not pass.
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "featurecheck: interrupted while checking siblings")
+		return 2
 	}
 	if status == 0 {
 		for _, line := range heads {

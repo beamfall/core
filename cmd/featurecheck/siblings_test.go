@@ -284,6 +284,19 @@ func TestSiblingFreshnessEqual(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.sibling, ".cache")); err != nil {
 		t.Fatal(err)
 	}
+
+	// git lists an ignored nested checkout as its folder alone; the scan walks
+	// into it, so it is refused. One under a skipped folder is not.
+	commitFile(t, f.sibling, ".gitignore", ".cache/\nnode_modules/\n.DS_Store\n.claude/\n")
+	gitIn(t, f.sibling, "push", "-q", "origin", "HEAD:refs/heads/main")
+	for _, nested := range []string{"node_modules/nested/", ".claude/worktrees/x/"} {
+		gitIn(t, f.sibling, "worktree", "add", "-q", "--detach", filepath.Join(f.sibling, nested))
+		code, _, stderr := runFreshness(t, "")
+		if wantRefused := nested == ".claude/worktrees/x/"; wantRefused != (code == 1) || wantRefused && !strings.Contains(stderr, "!! "+nested) {
+			t.Fatalf("ignored nested checkout %s: exit = %d\nstderr:\n%s", nested, code, stderr)
+		}
+		gitIn(t, f.sibling, "worktree", "remove", "--force", filepath.Join(f.sibling, nested))
+	}
 	head = gitIn(t, f.sibling, "rev-parse", "HEAD")
 
 	main := f.advanceRemote(t)
