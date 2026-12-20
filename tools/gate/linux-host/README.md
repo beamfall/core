@@ -31,16 +31,23 @@ Run it again after changing `Dockerfile`, `pins.env` or `seccomp.env`.
 
 Core's Linux integration-worker tests run workers under bubblewrap, which creates user namespaces.
 Docker's default seccomp profile allows the namespace syscalls only with `CAP_SYS_ADMIN`, so the
-gate container runs with its own profile instead: Docker's default, byte for byte, plus one rule
+gate container runs with its own profile instead: Docker's default (the same rules, re-serialized) plus one rule
 allowing `clone`, `mount`, `pivot_root`, `setns`, `umount2` and `unshare` (`seccomp-gate.py`).
 Seccomp stays on; the container still has no added capabilities and runs as the gate user, so
-these calls take effect only inside a namespace that user owns. `script/gate-host.sh` refuses to
-run without `<root>/seccomp.json`.
+these calls take effect only inside a namespace that user owns. That is still more kernel surface
+than Docker's default: in its own user namespace the gate user holds namespaced capabilities such
+as `CAP_NET_ADMIN`, which reach code (netfilter among it) behind past user-namespace escapes, so
+keep the host's kernel patched. Only the gate's own checkouts run there. `script/gate-host.sh`
+refuses to run without `<root>/seccomp.json`, or when `<root>/seccomp.pin` (written by
+`provision.sh`) differs from `SECCOMP_MOBY_SHA256`; `provision.sh` refuses a host whose Docker
+version is not `SECCOMP_MOBY_TAG`.
 
 bubblewrap also mounts a fresh `/proc`, which the kernel refuses while Docker over-mounts parts of
 the container's `/proc` (`/proc/kcore`, `/proc/sys` and others). The container therefore runs with
 `--security-opt systempaths=unconfined` (owner decision, 2026-12-19). The gate user is not root
-in the container, so it still cannot write `/proc/sys` or read `/proc/kcore`.
+in the container, so it still cannot write `/proc/sys` or read `/proc/kcore`, but it can read the
+world-readable files Docker would otherwise hide, such as `/proc/timer_list`, `/proc/sched_debug`
+and parts of `/sys/firmware`.
 
 Unraid's kernel has no Landlock, so the local-inference shim cannot confine there. Core's tests
 that need it skip or, for the tree-retirement test, supervise the fixture directly, as on macOS;

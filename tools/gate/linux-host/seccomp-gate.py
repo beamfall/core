@@ -13,7 +13,7 @@ namespace the gate user owns.
 Seccomp stays on: everything else Docker's default blocks stays blocked.
 
 The input is moby's profiles/seccomp/default.json at the tag pinned in
-pins.env (SECCOMP_MOBY_TAG, SECCOMP_MOBY_SHA256); provision.sh checks its
+seccomp.env (SECCOMP_MOBY_TAG, SECCOMP_MOBY_SHA256); provision.sh checks its
 sha256 before running this. README.md says how to refresh it.
 """
 
