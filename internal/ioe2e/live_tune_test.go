@@ -273,10 +273,11 @@ func surroundClip(t *testing.T) []byte {
 		"-map", "0:v", "-map", "[a]",
 		"-c:v", "mpeg2video", "-c:a", "ac3", "-b:a", "384k",
 		"-f", "mpegts", "-y", dst)
+	// #nosec G204 -- resolved FFmpeg path, lavfi sources and t.TempDir output.
 	if out, err := exec.CommandContext(ctx(t), ffmpegPath, args...).CombinedOutput(); err != nil {
 		t.Fatalf("synthesize 5.1 clip: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
-	clip, err := os.ReadFile(dst)
+	clip, err := os.ReadFile(dst) //nolint:gosec // G304: dst is a t.TempDir path the test built
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,6 +291,7 @@ func channelRMS(t *testing.T, path string) []float64 {
 	if err != nil {
 		t.Fatalf("ffmpeg not found: %v", err)
 	}
+	// #nosec G204 -- resolved FFmpeg path reading a t.TempDir file.
 	out, err := exec.CommandContext(ctx(t), ffmpegPath, "-nostats", "-i", path,
 		"-af", "astats=measure_overall=none:measure_perchannel=RMS_level", "-f", "null", "-").CombinedOutput()
 	if err != nil {
