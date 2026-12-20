@@ -12,6 +12,8 @@ set -uo pipefail
 real=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gate-host-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+# gate-host.sh's own temporary files land here too, so nothing outlives the test.
+export TMPDIR=$tmp
 failures=0
 fail() { echo "gate_host_test FAIL: $*" >&2; failures=$((failures + 1)); }
 

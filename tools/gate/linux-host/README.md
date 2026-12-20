@@ -8,8 +8,10 @@ steps and the receipt.
 
 - `Dockerfile`, `pins.env`: the image. Every download is checked against the digest in
   `pins.env`. `check-pins.sh` fails when `pins.env` drifts from `go.mod` or the versions
-  `.github/workflows/gate.yml` names (golangci-lint, govulncheck, the Node major); `provision.sh`
-  and every `gate-host.sh` run call it and stop on drift.
+  `.github/workflows/gate.yml` names (golangci-lint, govulncheck, the Node major), and when the
+  Debian base is named by tag rather than digest; `provision.sh` and every `gate-host.sh` run call
+  it and stop on drift. Debian packages are not version-pinned: they come from the pinned base's
+  suite at build time.
 - `provision.sh HOST`: builds the image on HOST over ssh (tagged by the hash of the two files above),
   creates `<root>/{cache,repos,ws,tmp,runs,locks}`, writes `<root>/seccomp.json`, records the tag
   in `<root>/image` and prints each tool's version.
