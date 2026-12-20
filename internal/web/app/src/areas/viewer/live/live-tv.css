@@ -410,21 +410,34 @@ a.bf-live-row:hover {
   }
 }
 
-/* Full-screen live player */
+/* Full-screen live player. The stage is clipped to the viewport and the
+   video fills it with object-fit: contain, so the whole frame shows at its
+   own aspect ratio, centred and letterboxed, at every size and orientation. */
 .bf-live-player {
   position: fixed;
   inset: 0;
   z-index: 50;
+  overflow: hidden;
   background: var(--scrim);
   color: var(--on-scrim);
 }
 
+.bf-live-player[data-idle] {
+  cursor: none;
+}
+
 .bf-live-player-video {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
+  object-position: center;
+  background: var(--scrim);
 }
 
+/* Chrome sits on scrim gradients so it stays readable over any picture. */
 .bf-live-player-top,
 .bf-live-player-controls {
   position: absolute;
@@ -433,24 +446,47 @@ a.bf-live-row:hover {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 20px;
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 .bf-live-player-top {
   top: 0;
+  padding-top: max(16px, env(safe-area-inset-top));
+  padding-bottom: 40px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--scrim) 82%, transparent),
+    transparent
+  );
 }
 
 .bf-live-player-controls {
   bottom: 0;
+  gap: 8px;
+  padding-top: 40px;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  background: linear-gradient(
+    to top,
+    color-mix(in oklab, var(--scrim) 82%, transparent),
+    transparent
+  );
 }
 
-.bf-live-player-controls[data-idle] {
+.bf-live-player[data-idle] .bf-live-player-top,
+.bf-live-player[data-idle] .bf-live-player-controls {
   opacity: 0;
 }
 
-.bf-live-player-controls[data-idle]:focus-within {
+.bf-live-player[data-idle] .bf-live-player-top:focus-within,
+.bf-live-player[data-idle] .bf-live-player-controls:focus-within {
   opacity: 1;
+}
+
+.bf-live-player-top button,
+.bf-live-player-controls button {
+  color: var(--on-scrim);
 }
 
 .bf-live-player-title {
@@ -460,6 +496,9 @@ a.bf-live-row:hover {
 .bf-live-player-title h1 {
   font-size: 1rem;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bf-live-player-title p {
@@ -470,15 +509,28 @@ a.bf-live-row:hover {
   white-space: nowrap;
 }
 
+/* A short, neutral volume control: never the full-width accent bar a seek
+   bar would be. Phones keep the mute button and their hardware volume. */
 .bf-live-player-volume {
-  width: 96px;
-  accent-color: var(--accent);
+  width: 72px;
+  accent-color: var(--on-scrim);
 }
 
+@media (max-width: 639px) {
+  .bf-live-player-volume {
+    display: none;
+  }
+}
+
+/* The live indicator: a pill with a red dot, where a seek bar would be. */
 .bf-live-player-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 28%, transparent);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--scrim) 60%, transparent);
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -510,6 +562,17 @@ a.bf-live-row:hover {
   .bf-live-player-top,
   .bf-live-player-controls {
     transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .bf-live-player-top,
+  .bf-live-player-controls {
+    background: var(--scrim);
+  }
+
+  .bf-live-player-badge {
+    border-color: var(--on-scrim);
   }
 }
 
