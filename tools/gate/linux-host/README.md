@@ -93,6 +93,10 @@ Limits:
   cannot reach them (the Mac, with a daemon, always runs them) and fail when it can; gate such a
   change on the Mac.
 - Uncommitted changes are refused: the host gates commits.
+- A gate that sets `BEAMFALL_SIBLINGS_ROOT`, `BEAMFALL_SIBLINGS_MATCH`, `GATE_BASE_SHA` or
+  `GATE_HEAD_SHA` (a merge train's own sibling layout or scope range) stays on the Mac: a routed
+  `make gate` ignores the route, and `run` or `gate` refuse it. `run --host local` gates here even in
+  a routed worktree.
 - A release gate (`GATE_MODE=release`) is never split: a routed worktree gates it on the Mac, and
   `run` or `gate` refuse it.
 - Every run uses the image `provision.sh` builds from the checkout's `Dockerfile` and `pins.env`,

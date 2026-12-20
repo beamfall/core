@@ -112,6 +112,16 @@ pick() {
 
 # A release gate must run every required step in one place and rejects skips: never split it.
 release_mode() { [[ "${GATE_MODE:-}" == release || "${GITHUB_WORKFLOW:-}" == release-gate ]]; }
+# A host gates the siblings' GitHub main and its own diff scope. A caller that lays out siblings
+# itself (a merge train's main plus PR merges) or pins the scope range would get a verdict on a
+# different layout, so such a gate stays on the Mac. Prints the first variable set.
+custom_layout() {
+  local v
+  for v in BEAMFALL_SIBLINGS_ROOT BEAMFALL_SIBLINGS_MATCH GATE_BASE_SHA GATE_HEAD_SHA; do
+    [ -z "${!v:-}" ] || { echo "$v"; return 0; }
+  done
+  return 1
+}
 
 resolve() { # resolve HOST|auto: a concrete host name
   case $1 in
@@ -197,7 +207,8 @@ remote() {
     echo "gate-host: note: could not fetch $repo main from $url; using the last fetched origin/main" >&2
   main=$(git -C "$toplevel" rev-parse -q --verify refs/remotes/origin/main) || main=
   local refspecs=("$sha:refs/gate/$sha")
-  [ -z "$main" ] || refspecs+=("$main:refs/gate/$main")
+  # A checkout at main would name the same destination twice, which git refuses.
+  [ -z "$main" ] || [ "$main" = "$sha" ] || refspecs+=("$main:refs/gate/$main")
   push "$toplevel" "$repo" "${refspecs[@]}"
   pins="$repo=$sha"
   local name
@@ -308,9 +319,11 @@ for pin in ${PINS//,/ }; do
     refs+=("+refs/gate/$MAIN:refs/remotes/origin/main" "+refs/gate/$MAIN:refs/heads/main")
   git -C "$dir" fetch -q "/repos/$name.git" "${refs[@]}" || { echo "cannot fetch $name"; exit 3; }
   git -C "$dir" checkout -q -f --detach "$rev" || exit 3
-  # Never clean the workspace root: the product clones are ignored files there.
+  # The fresh index makes files an earlier commit tracked untracked: clean removes them. The
+  # workspace root keeps its ignored files (-x off): the product clones are ignored there.
   if [ "$name" = "$REPO" ]; then git -C "$dir" clean -fdxq -e node_modules -e .agent-evidence
-  elif [ "$name" != beamfall-workspace ]; then git -C "$dir" clean -fdxq; fi
+  elif [ "$name" = beamfall-workspace ]; then git -C "$dir" clean -fdq
+  else git -C "$dir" clean -fdxq; fi
 done
 cd "/work/$REPO" || exit 3
 [ "$(git rev-parse "HEAD^{tree}")" = "$TREE" ] || { echo "tree mismatch after checkout"; exit 3; }
@@ -370,7 +383,11 @@ PY
       '') cat "$route_file" 2>/dev/null || echo local ;;
       --resolve)
         # Unrouted (the usual case) needs no registry: answer without reading it.
-        if [ ! -f "$route_file" ]; then echo local
+        # GATE_HOST_LOCAL: `run --host local` asks for this machine whatever the route says.
+        if [ ! -f "$route_file" ] || [ "${GATE_HOST_LOCAL:-0}" = 1 ]; then echo local
+        elif layout=$(custom_layout); then
+          echo "gate-host: $layout is set, which a host does not honour; ignoring the route to $(cat "$route_file")" >&2
+          echo local
         elif release_mode; then
           echo "gate-host: a release gate runs on the Mac; ignoring the route to $(cat "$route_file")" >&2
           echo local
@@ -390,8 +407,9 @@ PY
       esac
     done
     host=$(resolve "$want") || exit $?
-    if [ "$host" = local ]; then exec make -C "$toplevel" "${gate_target:-gate}"; fi
+    if [ "$host" = local ]; then GATE_HOST_LOCAL=1 exec make -C "$toplevel" "${gate_target:-gate}"; fi
     ! release_mode || die "a release gate runs on the Mac only; unset GATE_MODE or gate here" 2
+    ! layout=$(custom_layout) || die "$layout is set, which a host does not honour; gate here" 2
     recipe "$repo" || die "no Linux gate recipe for $repo; gate it on the Mac" 2
     require_clean
     run_on "$host" "${gate_target:-$target}" ;;
@@ -400,6 +418,7 @@ PY
     host=$(resolve "$1") || exit $?
     [ "$host" != local ] || die "gate needs a remote host; make gate gates locally itself" 2
     ! release_mode || die "a release gate runs on the Mac only; unset GATE_MODE or gate here" 2
+    ! layout=$(custom_layout) || die "$layout is set, which a host does not honour; gate here" 2
     recipe "$repo" || die "no Linux gate recipe for $repo; gate it on the Mac" 2
     require_clean
     tree=$(git -C "$toplevel" rev-parse 'HEAD^{tree}')
