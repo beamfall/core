@@ -38,9 +38,8 @@ and, for behaviour changes, [OpenSpec](#spec-driven-changes-openspec).
   directory that holds them: the feature-coverage ratchet credits web cells from `beamfall-web`, and
   without it a web surface over its unticketed ceiling fails as a missing sibling checkout. Only
   core-only CI (the clean-checkout canary) sets `ALLOW_MISSING_NATIVE_REPOS=1`, which skips that
-  ceiling, the native-repo checks and cross-repo wire conformance when no workspace registry is
-  found; it can hide a real unticketed regression, and release mode
-  refuses it.
+  ceiling and the native-repo checks, and skips cross-repo wire conformance when no workspace
+  registry is found. It can hide a real unticketed regression, and release mode refuses it.
 
 ## Hard invariants
 

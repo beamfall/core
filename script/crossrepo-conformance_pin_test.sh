@@ -182,6 +182,8 @@ git -C "$WORKSPACE" -c commit.gpgsign=false -c user.name='Beamfall Test' \
 git -C "$WORKSPACE" update-ref refs/remotes/origin/main HEAD
 run_case workspace-checkout-current
 [[ "$CASE_STATUS" -eq 0 ]] || fail_case "workspace checkout matching origin/main failed"
+grep -F "REGISTRY workspace path=$WORKSPACE/contracts/registry.json" "$CASE_LOG" >/dev/null \
+  || fail_case "discovered workspace registry was not checked"
 printf '%s\n' \
   '{"schemaVersion":1, "boundaries":[{"id":"client-core-wire","consumers":[{"repo":"beamfall-web","pinnedVersion":"1.0.0"}]}]}' \
   >"$WORKSPACE/contracts/registry.json"
@@ -192,6 +194,8 @@ grep -F "workspace contract registry is not origin/main: $WORKSPACE/contracts/re
 CASE_WORKSPACE="$WORKSPACE"
 run_case workspace-checkout-explicit
 [[ "$CASE_STATUS" -eq 0 ]] || fail_case "explicit BEAMFALL_WORKSPACE_ROOT was not trusted as given"
+grep -F "REGISTRY workspace path=$WORKSPACE/contracts/registry.json" "$CASE_LOG" >/dev/null \
+  || fail_case "explicit workspace registry was not checked"
 CASE_WORKSPACE=""
 git -C "$WORKSPACE" checkout -q -- contracts/registry.json
 
