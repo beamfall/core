@@ -150,7 +150,9 @@ exit 0
 cat >"$hostbin/tail" <<'FAKE'
 #!/usr/bin/env bash
 # tail -n +1 -f --pid=PID FILE: the whole file once PID has gone.
-pid=${3#--pid=}
+pid=
+for a in "$@"; do case $a in --pid=*) pid=${a#--pid=} ;; esac; done
+[ -n "$pid" ] || { echo "fake tail: no --pid" >&2; exit 99; }
 while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
 cat "${*: -1}"
 FAKE
