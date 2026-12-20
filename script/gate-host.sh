@@ -61,6 +61,9 @@ recipe() {
       # Every sibling the Mac's gate reads, so a sibling's absence never turns a step into a skip.
       siblings=". beamfall-web beamfall-design-system beamfall-apple beamfall-apple-ui"
       siblings="$siblings beamfall-android beamfall-android-ui beamfall-windows beamfall-relay"
+      # Read when present (the App Store firewall scan skips a missing one): shipped whenever this
+      # machine has them, so the host scans what the Mac would.
+      optional="beamfall-tizen beamfall-roku beamfall-webos"
       prepare="npm --prefix internal/web/app ci --no-audit --no-fund"
       target=gate-linux ;;
     *) return 1 ;;
@@ -111,7 +114,9 @@ pick() {
 }
 
 # A release gate must run every required step in one place and rejects skips: never split it.
-release_mode() { [[ "${GATE_MODE:-}" == release || "${GITHUB_WORKFLOW:-}" == release-gate ]]; }
+# Any GATE_MODE but normal stays on the Mac: the host does not receive it, and gate.sh there
+# would neither run a release gate nor reject a mode the Mac refuses.
+release_mode() { [[ "${GATE_MODE:-normal}" != normal || "${GITHUB_WORKFLOW:-}" == release-gate ]]; }
 # A host gates the siblings' GitHub main and its own diff scope. A caller that lays out siblings
 # itself (a merge train's main plus PR merges) or pins the scope range would get a verdict on a
 # different layout, so such a gate stays on the Mac. Prints the first variable set.
@@ -196,6 +201,8 @@ remote() {
     GIT_SSH_COMMAND="ssh ${ssh_opts[*]}" git -C "$dir" push -q -f "ssh://$ssh_target$root/repos/$name.git" "$@" ||
       die "push of $name to $host failed"
   }
+  local opt
+  for opt in ${optional:-}; do [ ! -e "$workspace/$opt/.git" ] || siblings="$siblings $opt"; done
   # shellcheck disable=SC2029 # the names expand here on purpose
   ssh "${ssh_opts[@]}" "$ssh_target" "set -e; for r in beamfall-workspace $repo ${siblings//./}; do
       [ -d $root/repos/\$r.git ] || git init -q --bare $root/repos/\$r.git; done" ||
