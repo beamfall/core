@@ -34,6 +34,12 @@ const gaplessHeadPackets = 16
 // the head and tail intervals never overlap.
 const gaplessTailSeconds = 5
 
+// gaplessTailEndOffsetSeconds is the tail interval's explicit end, counted
+// from its first packet. It only has to outlast the stream, whatever the
+// container's duration claims: about 31 years, 1e15 microseconds once
+// ffprobe scales it, far from overflowing the int64 it adds a timestamp to.
+const gaplessTailEndOffsetSeconds = 1_000_000_000
+
 // gaplessArgs is the ffprobe command line of the gapless probe.
 func gaplessArgs(path string, durationSeconds int) []string {
 	args := append(gaplessProbeOptions(durationSeconds), inputProtocolArgs()...)
@@ -48,7 +54,18 @@ func gaplessProbeOptions(durationSeconds int) []string {
 		"-print_format", "json",
 	}
 	if durationSeconds > 2*gaplessTailSeconds {
-		args = append(args, "-read_intervals", "%+#"+strconv.Itoa(gaplessHeadPackets)+","+strconv.Itoa(durationSeconds-gaplessTailSeconds)+"%")
+		// The tail interval carries an explicit end offset. FFmpeg (8.0 and
+		// 9.1 alike) leaves an open-ended interval's end fields
+		// uninitialised (parse_read_interval sets them only when an end is
+		// given, in an unzeroed av_malloc_array), so "N%" stops after
+		// whatever garbage the heap held: on Ubuntu's FFmpeg 8.0.1 it read
+		// no tail packets at all (CORE-4858). The offset counts from the
+		// first packet after the seek and is fixed rather than derived from
+		// durationSeconds, so a container that understates its duration
+		// still has its tail read to the last packet.
+		head := "%+#" + strconv.Itoa(gaplessHeadPackets)
+		tail := strconv.Itoa(durationSeconds-gaplessTailSeconds) + "%+" + strconv.Itoa(gaplessTailEndOffsetSeconds)
+		args = append(args, "-read_intervals", head+","+tail)
 	}
 	return args
 }
