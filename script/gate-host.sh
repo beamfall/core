@@ -379,7 +379,9 @@ REMOTE
   fi
   # `gate` runs the steps the host skipped as macOS-only here: hand it their SKIP lines.
   if [ -n "${GATE_HOST_MACOS_SKIPS:-}" ]; then
-    grep -E '^SKIP .*needs a macOS host' "$out" >"$GATE_HOST_MACOS_SKIPS"
+    # The smoke's ordinary scope skip too: it says the change cannot reach it, so the Mac skips it.
+    grep -E '^SKIP .*needs a macOS host|^SKIP web UI E2E smoke \(pre-gate\) elapsed_s=0 \(no webe2e changes\)$' \
+      "$out" >"$GATE_HOST_MACOS_SKIPS"
   fi
   rm -f "$out" "$out.done"
   return "$rc"
@@ -458,17 +460,19 @@ PY
     run_on "$host" "$target" || exit $?
     # The steps gate.sh skipped there as macOS-only (run_macos_step), run here in this machine's
     # slot. A skipped step this script does not know fails the gate rather than going unrun.
-    e2e='' compose=''
+    e2e='' e2e_scoped='' compose=''
     while IFS= read -r skip; do
       case $skip in
+        "SKIP web UI E2E smoke (pre-gate) elapsed_s=0 (no webe2e changes)") e2e_scoped=1 ;;
         "SKIP web UI E2E smoke "*) e2e=1 ;;
         "SKIP internet-exposure gate "*) compose=1 ;;
         *) die "$host skipped a macOS-only step gate-host.sh cannot run here: ${skip:0:120}; gate on the Mac" 1 ;;
       esac
     done <"$GATE_HOST_MACOS_SKIPS"
-    # Core's gate always reaches the smoke, which only a Mac runs: no SKIP line for it means the
-    # host's report changed shape, and passing would leave the smoke unrun.
-    if [ -z "$e2e" ] && [ "$repo" = beamfall ]; then
+    # Core's gate always reaches the smoke: it skips it for scope (nothing to run) or as
+    # macOS-only (run here). No SKIP line for it means the host's report changed shape, and
+    # passing would leave the smoke unrun.
+    if [ -z "$e2e$e2e_scoped" ] && [ "$repo" = beamfall ]; then
       die "$host did not report skipping the web UI E2E smoke, so it cannot be run here; gate on the Mac" 1
     fi
     if [ -n "$compose" ]; then

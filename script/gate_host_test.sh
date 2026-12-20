@@ -101,6 +101,7 @@ case $FAKE_SCENARIO in
   no-tree) echo "$e2e"; verdict 0 ;;
   unknown-skip) echo "tree=$tree"; echo "$e2e"; echo "SKIP sandbox suite elapsed_s=0 (needs a macOS host: x)"; verdict 0 ;;
   no-e2e-skip) echo "tree=$tree"; verdict 0 ;;
+  e2e-out-of-scope) echo "tree=$tree"; echo "SKIP web UI E2E smoke (pre-gate) elapsed_s=0 (no webe2e changes)"; verdict 0 ;;
   head-moves)
     echo "tree=$tree"; echo "$e2e"; verdict 0
     echo moved >"$FAKE_CORE/moved" && git -C "$FAKE_CORE" add moved && git -C "$FAKE_CORE" commit -qm moved ;;
@@ -143,6 +144,18 @@ case $1 in
 esac
 FAKE
 printf '#!/bin/sh\nexit 0\n' >"$hostbin/flock"
+cat >"$hostbin/ps" <<'FAKE'
+#!/usr/bin/env bash
+# With FAKE_SSHD_PID set, that process stands in for the run's sshd: every other pid is a shell
+# whose parent it is. Otherwise the real ps answers.
+[ -n "${FAKE_SSHD_PID:-}" ] || exec /bin/ps "$@"
+case "$2 $4" in
+  "comm= $FAKE_SSHD_PID") echo sshd ;;
+  "comm= "*) echo bash ;;
+  "ppid= "*) echo "$FAKE_SSHD_PID" ;;
+  *) exec /bin/ps "$@" ;;
+esac
+FAKE
 # shellcheck disable=SC2016 # expanded by the stand-in
 printf '#!/bin/sh\nexit "${FAKE_CHOWN_RC:-0}"\n' >"$hostbin/chown"
 cat >"$hostbin/tail" <<'FAKE'
@@ -205,6 +218,8 @@ check no-tree 4 no-tree && lacks no-tree E2E-TAIL-RAN
 # Skipped macOS-only steps: only the two the Mac can run, and core's smoke must be among them.
 check unknown-skip 1 unknown-skip && { has unknown-skip 'cannot run here'; lacks unknown-skip E2E-TAIL-RAN; }
 check no-e2e-skip 1 no-e2e-skip && has no-e2e-skip 'did not report skipping the web UI E2E smoke'
+# A smoke the change cannot reach is skipped there for scope, so the Mac does not run it either.
+check e2e-out-of-scope 0 e2e-out-of-scope && lacks e2e-out-of-scope E2E-TAIL-RAN
 
 # A red local tail fails the gate (make exits 2 for a failed recipe).
 check e2e-tail-red 2 green FAKE_E2E_RC=1 && has e2e-tail-red E2E-TAIL-RAN
@@ -251,6 +266,32 @@ else
   ! kill -0 "$cpid" 2>/dev/null || { fail "host-disconnect: the container still runs"; kill "$cpid"; }
   ! ls -d "$hostroot"/tmp/beamfall-gate-* >/dev/null 2>&1 || fail "host-disconnect: the run's /tmp is left"
   ! grep -q 'gate PASS' "$tmp/out" || fail "host-disconnect: printed PASS"
+fi
+
+# ...and when the connection itself goes, the remote shell still running (nothing hangs it up),
+# the sshd watchdog removes the container.
+sleep 300 & sshd=$!
+( cd "$core" && FAKE_SCENARIO=host FAKE_DOCKER=hang FAKE_SSHD_PID=$sshd script/gate-host.sh gate fake ) >"$tmp/out" 2>&1 &
+caller=$!
+container=
+for _ in $(seq 300); do
+  for f in "$FAKE_CONTAINERS"/beamfall-gate-*; do [ -e "$f" ] && container=$f; done
+  [ -n "$container" ] && break; sleep 0.1
+done
+if [ -z "$container" ]; then
+  fail "host-watchdog: the container never started"; kill "$caller" "$sshd" 2>/dev/null
+else
+  cpid=$(cat "$container")
+  remote_pid=$(sed -n 's/.* pid=\([0-9]*\) .*/\1/p' "$hostroot/locks/gate.holder")
+  kill -0 "$remote_pid" 2>/dev/null || fail "host-watchdog: the remote shell had already ended"
+  kill "$sshd"; wait "$sshd" 2>/dev/null
+  for _ in $(seq 100); do [ -e "$container" ] || break; sleep 0.1; done
+  [ ! -e "$container" ] || fail "host-watchdog: the watchdog did not remove the container"
+  grep -q "ssh went away; removing ${container##*/}" "$hostroot/runs/aborts.log" 2>/dev/null ||
+    fail "host-watchdog: no abort record"
+  wait "$caller" && fail "host-watchdog: the gate passed"
+  ! kill -0 "$cpid" 2>/dev/null || { fail "host-watchdog: the container still runs"; kill "$cpid"; }
+  ! grep -q 'gate PASS' "$tmp/out" || fail "host-watchdog: printed PASS"
 fi
 
 # A caller's own workspace (manifest, contract registry) is not what the host gates against.

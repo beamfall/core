@@ -1091,7 +1091,17 @@ smoke_step="web UI E2E smoke (pre-gate)"
   || fail "web smoke must run on macOS for a web change"
 grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e' <<<"$(smoke_dispatch yes docs/note.md)" \
   || fail "web smoke on macOS must keep its webe2e scope skip for an unrelated change"
-for candidate in "" docs/note.md internal/web/app/src/main.tsx Makefile; do
+# Off macOS a change the smoke cannot reach keeps the ordinary scope skip (CORE-4852: a routed
+# gate then runs no smoke on the Mac); the rest skip as macOS-only.
+for candidate in "" docs/note.md; do
+  output="$(smoke_dispatch no "$candidate")"
+  grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e' <<<"$output" \
+    || fail "web smoke off macOS must keep its webe2e scope skip: ${candidate:-<no diff>}"
+  grep -Fqx "SKIP $smoke_step elapsed_s=0 (no webe2e changes)" <<<"$output" \
+    || fail "web smoke off macOS out of scope did not print the scope SKIP: ${candidate:-<no diff>}"
+  if grep -q '^RUN' <<<"$output"; then fail "web smoke ran off macOS: ${candidate:-<no diff>}"; fi
+done
+for candidate in internal/web/app/src/main.tsx Makefile; do
   output="$(smoke_dispatch no "$candidate")"
   grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e:not-macos' <<<"$output" \
     || fail "web smoke off macOS did not record scope SKIP evidence: ${candidate:-<no diff>}"

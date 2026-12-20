@@ -1577,7 +1577,9 @@ run_compose_step() {
 run_macos_step() {
   local name="$1" scope="$2"
   shift 2
-  if macos_host || gate_release_mode; then
+  # Out of scope it skips as on macOS, so a routed gate (script/gate-host.sh) hands the Mac only
+  # a smoke the change can reach.
+  if macos_host || gate_release_mode || ! scope_matches "$scope"; then
     run_scoped_step "$name" "$scope" "$@"
   else
     gate_metric "$name" skip 0 0 "scope:$scope:not-macos"
