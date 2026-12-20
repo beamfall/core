@@ -836,7 +836,9 @@ run_dispatch() {  # run_dispatch <logfile> <outfile> [env assignments...]
   local log="$1" out="$2"
   shift 2
   : >"$log"
-  env -u GATE_PREFLIGHT BEAMFALL_GATE_CAPACITY_HELD=1 GATE_PROCESS_SUPERVISED=1 \
+  # GATE_LINUX comes from `make gate-linux`; it would turn the compose step into a SKIP
+  # on a host without Compose, so the stubbed full gate would never record it.
+  env -u GATE_PREFLIGHT -u GATE_LINUX BEAMFALL_GATE_CAPACITY_HELD=1 GATE_PROCESS_SUPERVISED=1 \
     BEAMFALL_GATE_FIXTURE_GUARDED=1 \
     AGENT_EVIDENCE_DIR="$TMP/dispatch-evidence" GATE_DISPATCH_LOG="$log" \
     "$@" "$DISPATCH_GATE" >"$out" 2>&1
