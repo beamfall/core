@@ -100,8 +100,11 @@ Limits:
 - Siblings the gate reads only when present (`beamfall-apple-mobile-tv`, `beamfall-tizen`,
   `beamfall-roku`, `beamfall-webos`, for the App Store firewall and secret scans) are shipped whenever
   the Mac's workspace has them.
-- The repo's remote branches (`refs/remotes/origin/*` on the Mac) are shipped too: the consumer pin
-  check reads them to find a pending publication.
+- The repo's remote branches are shipped too: the consumer pin check reads them to find a pending
+  publication. Local-only branches are not (the pre-push identity hook refuses private authors); a
+  publication only they hold reads STALE on the host rather than AHEAD, which fails closed.
+- Sibling checkouts in the host's `/work` that the current run did not ship are removed first, so a
+  check that reads a sibling only when present sees what the caller has.
 - Any `GATE_MODE` other than `normal` stays on the Mac.
 - A release gate (`GATE_MODE=release`) is never split: a routed worktree gates it on the Mac, and
   `run` or `gate` refuse it.

@@ -218,8 +218,10 @@ remote() {
   [ -z "$main" ] || [ "$main" = "$sha" ] || refspecs+=("$main:refs/gate/$main")
   push "$toplevel" "$repo" "${refspecs[@]}"
   # consumer-pin-freshness excuses a consumer ahead of this branch only while the publication sits
-  # on some other branch (git log --remotes): ship the remote branches this checkout knows, as the
-  # Mac's check would read them, and drop the ones it no longer has.
+  # on some other branch (git log --branches --remotes): ship the remote branches this checkout
+  # knows, and drop the ones it no longer has. Local-only branches stay here (the pre-push identity
+  # hook refuses private authors): a publication only they hold reads STALE on the host, not AHEAD,
+  # which fails closed.
   GIT_SSH_COMMAND="ssh ${ssh_opts[*]}" git -C "$toplevel" push -q -f --prune \
     "ssh://$ssh_target$root/repos/$repo.git" '+refs/remotes/origin/*:refs/gate-origin/*' ||
     die "push of $repo branches to $host failed"
@@ -318,6 +320,11 @@ docker run --rm --name "$name" --init --security-opt seccomp="$root/seccomp.json
     -e BEAMFALL_SIBLINGS_REMOTE_PREFIX=/repos/beamfall- \
     "$image" bash -c '
 set -uo pipefail
+# /work outlives a run: drop sibling checkouts an earlier caller shipped and this one did not, so
+# a check that reads a sibling only when present sees what this caller has.
+for d in /work/beamfall-*/; do
+  case ",$PINS," in *",$(basename "$d")="*) ;; *) rm -rf "$d" || exit 3 ;; esac
+done
 for pin in ${PINS//,/ }; do
   name=${pin%%=*} rev=${pin##*=} dir=/work/${pin%%=*}
   [ "$name" = beamfall-workspace ] && dir=/work
