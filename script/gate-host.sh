@@ -151,7 +151,10 @@ run_remote() {
   ssh "$@" <&0 &
   pid=$!
   # $out is remote()'s output file; take it along, since the EXIT trap does not know it.
-  trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "${out:-}" "${out:-}.done"; exit 143' INT TERM HUP
+  # The tee behind it writes $out.done after ssh ends: give it a moment so nothing is left behind.
+  trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+        for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "${out:-}.done" ] && break; sleep 0.1; done
+        rm -f "${out:-}" "${out:-}.done"; exit 143' INT TERM HUP
   wait "$pid"; rc=$?
   trap - INT TERM HUP
   return $rc
@@ -199,17 +202,22 @@ remote() {
     pins="$pins,$name=$sibsha"
   done
 
+  # The host must run the profile this commit pins (provision.sh records it in seccomp.pin).
+  local seccomp_sha
+  seccomp_sha=$(sed -n 's/^SECCOMP_MOBY_SHA256=//p' "$toplevel/tools/gate/linux-host/seccomp.env")
+  [ -n "$seccomp_sha" ] || die "tools/gate/linux-host/seccomp.env has no SECCOMP_MOBY_SHA256" 3
+
   out=$(mktemp "${TMPDIR:-/tmp}/gate-host.XXXXXX") || exit 3
   # ssh joins its arguments into one command line for the remote shell: quote each one.
   local args
   args=$(printf '%q ' "$host" "$root" "$repo" "$sha" "$tree" "${main:-}" "$pins" "$gate_target" \
-    "$prepare" "${cpus:-}" "${memory:-}")
+    "$prepare" "${cpus:-}" "${memory:-}" "$seccomp_sha")
   run_remote "${ssh_opts[@]}" "$ssh_target" "bash -s -- $args" \
       > >(tee "$out"; : >"$out.done") <<'REMOTE'
 # Braces: bash reads the whole script before running any of it, so no step can read the rest of
 # this script as its stdin (CORE-4291).
 {
-host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11}
+host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11} seccomp_sha=${12}
 mkdir -p "$root/runs" "$root/locks" "$root/ws"
 image=$(cat "$root/image" 2>/dev/null) || { echo "gate-host: $root/image missing; run provision.sh"; exit 3; }
 name=beamfall-gate-${sha:0:12}-$$
@@ -252,6 +260,8 @@ start=$(date +%s)
 # systempaths=unconfined drops Docker's /proc over-mounts, without which the kernel refuses the
 # fresh /proc bubblewrap mounts; the gate user still cannot write /proc/sys or read /proc/kcore.
 [ -s "$root/seccomp.json" ] || { echo "gate-host: no $root/seccomp.json; run tools/gate/linux-host/provision.sh" >&2; exit 3; }
+[ "$(cat "$root/seccomp.pin" 2>/dev/null)" = "$seccomp_sha" ] ||
+  { echo "gate-host: $root/seccomp.json is not the profile seccomp.env pins; run tools/gate/linux-host/provision.sh" >&2; exit 3; }
 docker run --rm --name "$name" --init --security-opt seccomp="$root/seccomp.json" --security-opt systempaths=unconfined ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
     -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" -v "$tmp:/tmp" \
     -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" \
@@ -365,10 +375,11 @@ PY
     run_on "$host" "$target" || exit $?
     # The steps gate.sh skipped there as macOS-only (run_macos_step), run here in this machine's
     # slot. A skipped step this script does not know fails the gate rather than going unrun.
-    e2e=
+    e2e='' compose=''
     while IFS= read -r skip; do
       case $skip in
         "SKIP web UI E2E smoke "*) e2e=1 ;;
+        "SKIP internet-exposure gate "*) compose=1 ;;
         *) die "$host skipped a macOS-only step gate-host.sh cannot run here: ${skip:0:120}; gate on the Mac" 1 ;;
       esac
     done <"$GATE_HOST_MACOS_SKIPS"
@@ -376,6 +387,10 @@ PY
     # host's report changed shape, and passing would leave the smoke unrun.
     if [ -z "$e2e" ] && [ "$repo" = beamfall ]; then
       die "$host did not report skipping the web UI E2E smoke, so it cannot be run here; gate on the Mac" 1
+    fi
+    if [ -n "$compose" ]; then
+      python3 "$here/gate-slot.py" enqueue --label "$repo compose tail" -- \
+        bash -c 'cd "$1" && tools/gate/internet-exposure.sh' _ "$toplevel" || exit $?
     fi
     if [ -n "$e2e" ]; then
       python3 "$here/gate-slot.py" enqueue --label "$repo macOS tail" -- \

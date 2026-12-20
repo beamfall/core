@@ -26,7 +26,7 @@ gate-linux:
 		exit 2; \
 	fi
 	@$(MAKE) --no-print-directory web-ui-e2e-runner-test
-	@GATE_WORKER_REAPS_DESCENDANTS=1 tools/gate/gate-entry.sh
+	@GATE_LINUX=1 GATE_WORKER_REAPS_DESCENDANTS=1 tools/gate/gate-entry.sh
 
 # GATE-PREFLIGHT-1: the cheap fail-fast subset of `gate` — every selftest and
 # static data lint, none of the Go test/race/coverage/image/web-build lanes. Run

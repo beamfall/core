@@ -341,7 +341,8 @@ host has its own slot on the Mac (`gate-slot.py status --host tower`). `script/g
 --host tower` gates HEAD there and returns its status: the host's steps only, never a landing
 verdict. `script/gate-host.sh route tower` (or
 `auto`) routes the worktree's `make gate`, and so `corvint-tasks gate run --gate gate`: the host
-runs `make gate-linux`, the Mac then runs the macOS-only web UI E2E smoke in its own slot, and the
+runs `make gate-linux`, the Mac then runs the macOS-only web UI E2E smoke and the internet-exposure
+gate (it renders Docker Compose files, and the host has no Compose) in its own slot, and the
 gate passes only if both pass for HEAD's tree. The host gates commits only, so a routed gate
 refuses uncommitted changes. The host has no Docker: the tone-map and image buildability steps skip
 there when the diff cannot reach them (the Mac always runs them) and fail when it can; gate such a

@@ -78,7 +78,8 @@ script/gate-host.sh route --clear           # back to the Mac
 ```
 
 A routed `make gate` (and so `corvint-tasks gate run --gate gate`) runs `make gate-linux` on the
-host under that host's slot (`gate-slot.py status --host tower`), then the web UI E2E smoke on
+host under that host's slot (`gate-slot.py status --host tower`), then the web UI E2E smoke and
+the internet-exposure gate (Docker Compose renders the public stack; the host has no Compose) on
 the Mac under the Mac's slot, and passes only when both pass for the same tree. Do not wrap a
 routed gate in `gate-slot.py -- ...`: that holds the Mac slot for the whole remote run.
 
