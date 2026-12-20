@@ -7,3 +7,5 @@
 
 - [ ] 2.1 Refuse v1 issuance from the retirement release on, keeping v1 reads and serving
 - [ ] 2.2 Cover the refusal and the unchanged v1 read path with focused tests
+- [ ] 2.3 Bind the retirement point to a concrete Core version number (state whether patch releases count) before enforcing it
+- [ ] 2.4 MODIFY core-3809's "absent capability writes BFKW v1" requirement and its legacy-client scenario so the archived spec stays consistent after retirement
