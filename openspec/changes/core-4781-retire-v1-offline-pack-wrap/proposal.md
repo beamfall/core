@@ -25,3 +25,17 @@ so v1 issuance needs an end point. Without a recorded one, clients have no deadl
 - This change does not alter the v1 or v2 byte layout, vectors or validation.
 - It does not rewrite existing v1 packs or set a date for v1 read support.
 - The Android app's move to the v2 request is tracked separately in CORE-4860.
+
+## Failure modes
+
+- The retirement release is misread (for example, patch releases counted or not). Task 2.3 binds it to a concrete Core version number before any enforcement ships.
+- A client still sends only v1 at the retirement release. Its new pack requests fail admission with a refusal naming the v2 suite; its existing packs keep working.
+
+## Acceptance evidence
+
+- `openspec validate core-4781-retire-v1-offline-pack-wrap --strict` passes.
+- The owner decision ("1.0 + two releases", 2026-12-20) is recorded on CORE-4781.
+
+## Rollback
+
+This change records a decision and alters no code. Revert this change, or record a new retirement point in a later change; no data or client state depends on it.
