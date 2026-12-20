@@ -1275,6 +1275,7 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         # full-gate routing runs as it does for real (CORE-1321: preflight no
         # longer shares that routing, so it cannot stand in for it).
         for relative in (
+            "tools/gate/gate-precheck.py",
             "script/consumer_pin_freshness_test.py",
             "script/consumer-pin-freshness.py",
         ):

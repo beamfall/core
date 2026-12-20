@@ -50,6 +50,7 @@ preamble = [
     'cd "$(dirname "${BASH_SOURCE[0]}")/../.."',
 ]
 prerequisites = [
+    "python3 tools/gate/gate-precheck.py",
     'if [ "${GATE_PREFLIGHT:-0}" != 1 ]; then',
     "make seeded-red-canary-controls",
     "make relay-vector-freshness-prove relay-vector-freshness",
@@ -130,6 +131,7 @@ invalid_entries = {
         coordinator, f"exec bash tools/gate/other-gate.sh\n{coordinator}", 1
     ),
     "dropped prerequisite": entry.replace("  make seeded-red-canary-controls\n", "", 1),
+    "dropped env precheck": entry.replace("python3 tools/gate/gate-precheck.py\n", "", 1),
     "prerequisite only in a comment": entry.replace(
         "\npython3 script/consumer-pin-freshness.py", "\n# python3 script/consumer-pin-freshness.py", 1
     ),

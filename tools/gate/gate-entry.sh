@@ -9,6 +9,10 @@ if [ "${BEAMFALL_GATE_FIXTURE_GUARDED:-0}" != 1 ]; then
   exec python3 script/gate-fixture-guard.py -- "$0" "$@"
 fi
 
+# CORE-4788: check Docker/colima, disk headroom, web node_modules and required
+# siblings before taking the machine gate slot (script/gate-slot.py).
+python3 tools/gate/gate-precheck.py
+
 if [ "${GATE_PREFLIGHT:-0}" != 1 ]; then
   make seeded-red-canary-controls
   make relay-vector-freshness-prove relay-vector-freshness
