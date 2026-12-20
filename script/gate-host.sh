@@ -254,17 +254,22 @@ remote() {
   local want_image
   want_image=beamfall-gate:$(cat "$lh/Dockerfile" "$lh/pins.env" | shasum -a 256 | cut -c1-12) || exit 3
 
+  # Some scope rules read the branch name: on main, backup-restore-drill-scope.sh diffs against
+  # HEAD~1, since a merge-base of main with itself is empty. The host checks out main for them too.
+  local on_main=''
+  [ "$(git -C "$toplevel" symbolic-ref -q --short HEAD)" != main ] || on_main=1
+
   out=$(mktemp "${TMPDIR:-/tmp}/gate-host.XXXXXX") || exit 3
   # ssh joins its arguments into one command line for the remote shell: quote each one.
   local args
   args=$(printf '%q ' "$host" "$root" "$repo" "$sha" "$tree" "${main:-}" "$pins" "$gate_target" \
-    "$prepare" "${cpus:-}" "${memory:-}" "$seccomp_sha" "$want_image")
+    "$prepare" "${cpus:-}" "${memory:-}" "$seccomp_sha" "$want_image" "$on_main")
   run_remote "${ssh_opts[@]}" "$ssh_target" "bash -s -- $args" \
       > >(tee "$out"; : >"$out.done") <<'REMOTE'
 # Braces: bash reads the whole script before running any of it, so no step can read the rest of
 # this script as its stdin (CORE-4291).
 {
-host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11} seccomp_sha=${12} want_image=${13}
+host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11} seccomp_sha=${12} want_image=${13} on_main=${14}
 mkdir -p "$root/runs" "$root/locks" "$root/ws"
 image=$(cat "$root/image" 2>/dev/null) || { echo "gate-host: $root/image missing; run provision.sh"; exit 3; }
 [ "$image" = "$want_image" ] ||
@@ -282,13 +287,19 @@ done
 # run its own /tmp on the host's data disk, removed with the container.
 tmp=$root/tmp/$name
 cleanup() { docker rm -f "$name" >/dev/null 2>&1; rm -rf "$tmp"; }
+# Removing the container once is not enough: ssh can go while this shell is between its last check
+# and `docker run`. So stop this shell too, and keep removing the container until neither this shell
+# nor a docker client for the container is left.
 if [ "$sshd" -gt 1 ]; then
   ( while kill -0 "$sshd" 2>/dev/null; do sleep 2; done
     echo "$(date -u +%FT%TZ) ssh went away; removing $name" >>"$root/runs/aborts.log"
+    kill -TERM $$ 2>/dev/null
+    while kill -0 $$ 2>/dev/null || pgrep -f -- "docker run --rm --name $name " >/dev/null; do cleanup; sleep 1; done
     cleanup ) </dev/null >/dev/null 2>&1 9>&- &
   watchdog=$!
 fi
-trap 'cleanup; [ -n "${watchdog:-}" ] && kill "$watchdog" 2>/dev/null' EXIT
+# The watchdog outlives a shell it stopped, to catch a container started on the way out.
+trap 'cleanup; [ -n "${watchdog:-}" ] && kill -0 "$sshd" 2>/dev/null && kill "$watchdog" 2>/dev/null' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 exec 9>"$root/locks/gate.lock"
@@ -315,9 +326,10 @@ start=$(date +%s)
 # The profile is the default of one Docker release: refuse once the host's Docker has moved on.
 [ "docker-v$(docker version --format '{{.Server.Version}}')" = "${seccomp_sha%% *}" ] ||
   { echo "gate-host: Docker is no longer ${seccomp_sha%% *}, which the seccomp profile pins; refresh the pin" >&2; exit 3; }
+if [ "$sshd" -gt 1 ] && ! kill -0 "$sshd" 2>/dev/null; then exit 3; fi
 docker run --rm --name "$name" --init --security-opt seccomp="$root/seccomp.json" --security-opt systempaths=unconfined ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
     -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" -v "$tmp:/tmp" \
-    -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" \
+    -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" -e ON_MAIN="$on_main" \
     -e TARGET="$target" -e PREPARE="$prepare" -e BEAMFALL_REQUIRE_CONSUMERS=1 \
     -e BEAMFALL_SIBLINGS_REMOTE_PREFIX=/repos/beamfall- \
     "$image" bash -c '
@@ -346,7 +358,8 @@ for pin in ${PINS//,/ }; do
       { echo "cannot fetch $name branches"; exit 3; }
   fi
   git -C "$dir" fetch -q "/repos/$name.git" "${refs[@]}" || { echo "cannot fetch $name"; exit 3; }
-  git -C "$dir" checkout -q -f --detach "$rev" || exit 3
+  if [ "$name" = "$REPO" ] && [ -n "$ON_MAIN" ]; then git -C "$dir" checkout -q -f -B main "$rev" || exit 3
+  else git -C "$dir" checkout -q -f --detach "$rev" || exit 3; fi
   # The fresh index makes files an earlier commit tracked untracked: clean removes them. The
   # workspace root keeps its ignored files (-x off): the product clones are ignored there.
   if [ "$name" = "$REPO" ]; then git -C "$dir" clean -fdxq -e node_modules -e .agent-evidence

@@ -119,7 +119,8 @@ hostbin=$tmp/hostbin; mkdir -p "$hostbin" "$tmp/containers"
 cat >"$hostbin/docker" <<'FAKE'
 #!/usr/bin/env bash
 case $1 in
-  version) echo 0.0.0 ;;
+  # (FAKE_SLOW_START: a start slow enough that the watchdog fires before `docker run`.)
+  version) [ -z "${FAKE_SLOW_START:-}" ] || sleep 3; echo 0.0.0 ;;
   rm) name=${*: -1}; echo "rm $name" >>"$FAKE_CALLS"
       [ -f "$FAKE_CONTAINERS/$name" ] && kill "$(cat "$FAKE_CONTAINERS/$name")" 2>/dev/null
       rm -f "$FAKE_CONTAINERS/$name" ;;
@@ -127,7 +128,7 @@ case $1 in
        while [ $# -gt 0 ]; do
          case $1 in
            --name) name=$2; shift 2 ;;
-           -e) case $2 in TREE=*) tree=${2#TREE=} ;; esac; shift 2 ;;
+           -e) case $2 in TREE=*) tree=${2#TREE=} ;; ON_MAIN=*) echo "env $2" >>"$FAKE_CALLS" ;; esac; shift 2 ;;
            -v|--security-opt) shift 2 ;;
            -*) shift ;;
            *) break ;;
@@ -239,6 +240,11 @@ git -C "$core" checkout -q -- change
 
 # The real remote script: a green run gates in a container that is removed afterwards...
 check host-green 0 host && { has host-green E2E-TAIL-RAN; grep -q '^rm beamfall-gate-' "$FAKE_CALLS" || fail "host-green: the container was not removed"; }
+grep -qx 'env ON_MAIN=' "$FAKE_CALLS" || fail "host-green: a branch gate was not marked off main"
+# A gate run on main tells the host so, for the scope rules that read the branch name.
+git -C "$core" checkout -q main &&
+  { check host-main 0 host; grep -qx 'env ON_MAIN=1' "$FAKE_CALLS" || fail "host-main: main was not passed on"; }
+git -C "$core" checkout -q work || exit 1
 # ...a red one fails...
 check host-red 2 host FAKE_DOCKER=red && lacks host-red E2E-TAIL-RAN
 # ...an account that cannot give /work to the gate user starts nothing...
@@ -293,6 +299,21 @@ else
   ! kill -0 "$cpid" 2>/dev/null || { fail "host-watchdog: the container still runs"; kill "$cpid"; }
   ! grep -q 'gate PASS' "$tmp/out" || fail "host-watchdog: printed PASS"
 fi
+
+# ...and ssh going during the start, before `docker run`, starts no gate: the watchdog stops the shell.
+sleep 300 & sshd=$!
+: >"$FAKE_CALLS"; command rm -f "$hostroot/locks/gate.holder"
+( cd "$core" && FAKE_SCENARIO=host FAKE_DOCKER=hang FAKE_SLOW_START=1 FAKE_SSHD_PID=$sshd script/gate-host.sh gate fake ) >"$tmp/out" 2>&1 &
+caller=$!
+for _ in $(seq 300); do [ -s "$hostroot/locks/gate.holder" ] && grep -q "pid=" "$hostroot/locks/gate.holder" && break; sleep 0.1; done
+sleep 0.5; kill "$sshd"; wait "$sshd" 2>/dev/null
+( sleep 20; kill "$caller" 2>/dev/null ) & guard=$!
+wait "$caller" && fail "host-watchdog-start: the gate passed"
+kill "$guard" 2>/dev/null; wait "$guard" 2>/dev/null
+! grep -q '^run beamfall-gate-' "$FAKE_CALLS" || fail "host-watchdog-start: a container started after ssh went"
+for f in "$FAKE_CONTAINERS"/beamfall-gate-*; do
+  [ -e "$f" ] || continue; fail "host-watchdog-start: container ${f##*/} left"; kill "$(cat "$f")" 2>/dev/null; command rm -f "$f"
+done
 
 # A caller's own workspace (manifest, contract registry) is not what the host gates against.
 check workspace-root 2 green BEAMFALL_WORKSPACE_ROOT="$ws" &&

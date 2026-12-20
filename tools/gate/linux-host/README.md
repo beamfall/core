@@ -21,7 +21,7 @@ steps and the receipt.
 
 ## Set up a host
 
-The host needs Docker, `flock`, git and key-based ssh from the Mac as root or as uid 1000 (the
+The host needs Docker, `flock`, `pgrep`, git and key-based ssh from the Mac as root or as uid 1000 (the
 image's gate user, which owns the caches and `/work`), with access to Docker. `provision.sh`
 refuses any other account.
 The image needs about 3 GB in Docker's image store, plus caches under `root`.
