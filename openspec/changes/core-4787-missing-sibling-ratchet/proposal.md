@@ -23,8 +23,8 @@ release mode refuses the waiver.
 - **The gate passes the waiver** for `ALLOW_MISSING_NATIVE_REPOS=1` and refuses that setting in
   release mode, as the Makefile's native-repo checks already do. It prints a warning when the
   waiver applies, because it can also hide a real unticketed regression on that surface.
-- **The support-script test of the DRM/EME check starts strict**, so the waiver the canary
-  exports does not break its "missing repo fails" assertion.
+- **The DRM/EME check and secret-scan selftests start strict**, so the waiver the canary exports
+  does not break their missing-repo and store-release assertions.
 
 ## Non-goals
 

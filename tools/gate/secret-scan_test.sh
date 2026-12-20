@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The clean-checkout canary exports ALLOW_MISSING_NATIVE_REPOS=1 for the whole gate;
+# store-release-waiver-check refuses it, and these fixtures supply every repo (CORE-4787).
+unset ALLOW_MISSING_NATIVE_REPOS
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/beamfall-secret-scan-test.XXXXXX")"

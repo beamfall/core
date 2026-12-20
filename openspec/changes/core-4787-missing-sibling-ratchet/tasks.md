@@ -10,5 +10,5 @@
       `BEAMFALL_SIBLINGS_ROOT`
 - [x] 1.5 A legacy root that a present root replaces is not listed as missing for the replaced
       targets; `tools/gate/gate_scope_test.sh` covers the waiver passthrough and release refusal
-- [x] 1.6 `script/client-drm-eme-check_test.sh`: start strict when the canary exports
-      `ALLOW_MISSING_NATIVE_REPOS=1`
+- [x] 1.6 `script/client-drm-eme-check_test.sh` and `tools/gate/secret-scan_test.sh`: start
+      strict when the canary exports `ALLOW_MISSING_NATIVE_REPOS=1`
