@@ -269,7 +269,12 @@ function LiveVideo({
         ref={videoRef}
         className="bf-live-player-video"
         playsInline
-        onClick={togglePlay}
+        onClick={(event) => {
+          // A touch has no hover, so a tap on hidden chrome only reveals it.
+          const pointer = (event.nativeEvent as PointerEvent).pointerType;
+          if (pointer === "touch" && idle && !paused) wake();
+          else togglePlay();
+        }}
         onPlay={() => setPaused(false)}
         onPause={() => setPaused(true)}
         onVolumeChange={(event) => {

@@ -105,6 +105,21 @@ describe("LivePlayerPage", () => {
     expect(stage.querySelector(".bf-live-player-controls")).not.toBeNull();
     fireEvent.pointerMove(screen.getByRole("heading", { name: "One" }));
     expect(stage).not.toHaveAttribute("data-idle");
+    // A touch tap on hidden chrome reveals it and leaves playback alone.
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(stage).toHaveAttribute("data-idle");
+    const play = vi.spyOn(video, "play").mockResolvedValue();
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => {});
+    // The setup already mocks play, so drop calls from tuning.
+    play.mockClear();
+    pause.mockClear();
+    // jsdom's click carries no pointerType, so mark the tap as a touch.
+    const tap = new MouseEvent("click", { bubbles: true });
+    Object.defineProperty(tap, "pointerType", { value: "touch" });
+    fireEvent(video, tap);
+    expect(stage).not.toHaveAttribute("data-idle");
+    expect(play).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
     // Paused, the chrome stays up.
     fireEvent.pause(video);
     await act(() => vi.advanceTimersByTimeAsync(3000));
