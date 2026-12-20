@@ -61,7 +61,9 @@ ssh -o BatchMode=yes "$ssh_target" "mkdir -p $(printf %q "$root") && cat >$(prin
 # The pin names the Docker tag, the upstream profile and the generator, so gate-host.sh notices a
 # change to any of them (it builds the same line from its own checkout).
 seccomp_pin="$SECCOMP_MOBY_TAG $SECCOMP_MOBY_SHA256 $(shasum -a 256 "$here/seccomp-gate.py" | cut -d' ' -f1)"
-ssh -o BatchMode=yes "$ssh_target" bash -s -- "$root" "$tag" "$seccomp_pin" <<'REMOTE'
+# ssh joins its arguments into one remote command line: quote each for the remote shell.
+# shellcheck disable=SC2029
+ssh -o BatchMode=yes "$ssh_target" "bash -s -- $(printf '%q ' "$root" "$tag" "$seccomp_pin")" <<'REMOTE'
 set -euo pipefail
 root=$1 tag=$2 seccomp_pin=$3
 mkdir -p "$root"/cache/{go-build,go-mod,npm,gradle,golangci-lint} "$root"/repos "$root"/ws "$root"/tmp "$root"/runs "$root"/locks
