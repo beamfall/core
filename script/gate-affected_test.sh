@@ -52,13 +52,15 @@ fi
 # the manifest before the stub reads it; the stub must not exit on its own there.
 [ -n "${STUB_SKIP_MANIFEST:-}" ] || [ -f "$manifest" ] || { echo "stub: bound manifest missing" >&2; exit 9; }
 if [ -n "${STUB_SLEEP:-}" ]; then
+  # Traps go in before the fork and kill $!, so a signal at any point after the
+  # fork still takes the sleeper down; before the fork $! is empty and there is
+  # nothing to leave behind.
+  trap 'echo "corvint got TERM" >> "$STUB_LOG"; kill $! 2> /dev/null; exit 143' TERM
+  trap 'echo "corvint got HUP" >> "$STUB_LOG"; kill $! 2> /dev/null; exit 129' HUP
   sleep "$STUB_SLEEP" &
-  sleeper=$!
-  trap 'echo "corvint got TERM" >> "$STUB_LOG"; kill "$sleeper"; exit 143' TERM
-  trap 'echo "corvint got HUP" >> "$STUB_LOG"; kill "$sleeper"; exit 129' HUP
-  echo "$sleeper" > "$STUB_READY.sleeper"
+  echo $! > "$STUB_READY.sleeper"
   echo ready > "$STUB_READY"
-  wait "$sleeper"
+  wait $!
 fi
 exit "${STUB_STATUS:-0}"
 STUB
