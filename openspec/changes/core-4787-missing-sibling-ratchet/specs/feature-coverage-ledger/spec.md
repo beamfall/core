@@ -48,5 +48,24 @@ ceiling of a surface whose sibling root is absent.
 
 #### Scenario: Missing sibling checkouts
 
-- **WHEN** the gate runs without the sibling client checkouts
+- **WHEN** the gate runs without the sibling client checkouts and without
+  `ALLOW_MISSING_NATIVE_REPOS=1`
 - **THEN** the ratchet fails before the web smoke starts and names the absent scan roots
+
+### Requirement: Decision and ticket ratchet
+
+The coverage ratchet SHALL accept per-surface `maxUndecided` and `maxUnticketed` ceilings, and
+`featurecheck -ratchet` SHALL fail when a surface's undecided cells, or its planned, unproven
+cells with no ticket on an assessable surface, exceed the ceiling, except that with
+`-allow-missing-repos` an exceeded `maxUnticketed` ceiling on a surface whose sibling root is
+absent is skipped. The ceilings SHALL be refused for `server`.
+
+#### Scenario: New feature leaves surfaces undecided
+
+- **WHEN** a feature is added without deciding a surface whose undecided count is at its ceiling
+- **THEN** the ratchet fails for that surface
+
+#### Scenario: Gap listing
+
+- **WHEN** `featurecheck -gaps` runs
+- **THEN** it lists every unticketed planned cell, grouped by surface and area

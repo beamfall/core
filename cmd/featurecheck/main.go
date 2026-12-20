@@ -774,8 +774,8 @@ func scanRoots(jobs []scanJob, stdout io.Writer) (covered, shared map[string]map
 // have credited it (CORE-4787). The web surface is assessable from Core's own
 // app tests, yet some of its proofs live only in ../beamfall-web: without that
 // checkout those cells look unproven and unticketed. Credit-only roots and roots
-// whose requiredUnless fallback exists are optional and not listed; a required
-// root with no fallback already makes its targets unassessable. A legacy root
+// whose requiredUnless fallback exists are optional and not listed. (A target
+// with no present non-credit root is unassessable and so never listed.) A legacy root
 // that a present root replaces (its requiredUnless lies inside the legacy
 // root, as beamfall-apple-mobile-tv replaces beamfall-apple) is not listed for
 // the targets the replacement covers.
