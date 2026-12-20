@@ -1395,7 +1395,7 @@ func TestRatchetMissingSiblingIsNotARegression(t *testing.T) {
 // missing sibling for the targets the replacement covers (CORE-4787).
 func TestMissingSiblingRootsSkipsReplacedLegacyRoot(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := os.MkdirAll("mobile-tv", 0o755); err != nil {
+	if err := os.MkdirAll("mobile-tv", 0o750); err != nil {
 		t.Fatal(err)
 	}
 	jobs := []scanJob{
