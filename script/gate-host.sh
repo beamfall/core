@@ -214,22 +214,23 @@ remote() {
   git -C "$toplevel" fetch -q "$url" +refs/heads/main:refs/remotes/origin/main ||
     echo "gate-host: note: could not fetch $repo main from $url; using the last fetched origin/main" >&2
   main=$(git -C "$toplevel" rev-parse -q --verify refs/remotes/origin/main) || main=
-  local refspecs=("$sha:refs/gate/$sha")
+  # Everything a run pushes goes to a namespace of its own, which the host drops from every repo
+  # when the run ends: callers sharing a host push before they queue for its lock, so one shared set
+  # of refs could be replaced or pruned under a run that already pushed, and refs no run drops
+  # would keep every gated commit on the host for good.
+  local run_ns
+  run_ns="refs/gate-run/$(hostname -s | tr -c 'A-Za-z0-9\n' -)-$$-$(date +%s)"
+  local refspecs=("$sha:$run_ns/commits/$sha")
   # A checkout at main would name the same destination twice, which git refuses.
-  [ -z "$main" ] || [ "$main" = "$sha" ] || refspecs+=("$main:refs/gate/$main")
+  [ -z "$main" ] || [ "$main" = "$sha" ] || refspecs+=("$main:$run_ns/commits/$main")
   push "$toplevel" "$repo" "${refspecs[@]}"
-  # Each run's branches go to a namespace of their own, which the host drops when the run ends:
-  # callers sharing a host push before they queue for its lock, so one shared set of refs could be
-  # replaced or pruned under a run that already pushed.
-  local branch_ns
-  branch_ns="refs/gate-origin/$(hostname -s | tr -c 'A-Za-z0-9\n' -)-$$-$(date +%s)"
   # consumer-pin-freshness excuses a consumer ahead of this branch only while the publication sits
   # on some other branch (git log --branches --remotes): ship the remote branches this checkout
   # knows, and drop the ones it no longer has. Local-only branches stay here (the pre-push identity
   # hook refuses private authors): a publication only they hold reads STALE on the host, not AHEAD,
   # which fails closed.
   GIT_SSH_COMMAND="ssh ${ssh_opts[*]}" git -C "$toplevel" push -q -f --prune \
-    "ssh://$ssh_target$root/repos/$repo.git" "+refs/remotes/origin/*:$branch_ns/*" ||
+    "ssh://$ssh_target$root/repos/$repo.git" "+refs/remotes/origin/*:$run_ns/branches/*" ||
     die "push of $repo branches to $host failed"
   pins="$repo=$sha"
   local name
@@ -244,7 +245,7 @@ remote() {
     sibsha=$(git -C "$workspace/$sib" rev-parse refs/remotes/origin/main) || die "$name has no origin/main"
     # refs/heads/main is that GitHub main: the container's sibling-freshness reads it through
     # BEAMFALL_SIBLINGS_REMOTE_PREFIX, since the host has no GitHub credentials.
-    push "$workspace/$sib" "$name" "$sibsha:refs/gate/$sibsha" "$sibsha:refs/heads/main"
+    push "$workspace/$sib" "$name" "$sibsha:$run_ns/commits/$sibsha" "$sibsha:refs/heads/main"
     pins="$pins,$name=$sibsha"
   done
 
@@ -264,13 +265,23 @@ remote() {
   # ssh joins its arguments into one command line for the remote shell: quote each one.
   local args
   args=$(printf '%q ' "$host" "$root" "$repo" "$sha" "$tree" "${main:-}" "$pins" "$gate_target" \
-    "$prepare" "${cpus:-}" "${memory:-}" "$seccomp_sha" "$want_image" "$branch_ns")
+    "$prepare" "${cpus:-}" "${memory:-}" "$seccomp_sha" "$want_image" "$run_ns")
   run_remote "${ssh_opts[@]}" "$ssh_target" "bash -s -- $args" \
       > >(tee "$out"; : >"$out.done") <<'REMOTE'
 # Braces: bash reads the whole script before running any of it, so no step can read the rest of
 # this script as its stdin (CORE-4291).
 {
-host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11} seccomp_sha=${12} want_image=${13} branch_ns=${14}
+host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11} seccomp_sha=${12} want_image=${13} run_ns=${14}
+# Drop what this run pushed from every repo, however the run ends (the refs keep its commits alive).
+drop_refs() {
+  [ -n "$run_ns" ] || return 0
+  local pin
+  for pin in ${pins//,/ }; do
+    git -C "$root/repos/${pin%%=*}.git" for-each-ref --format='delete %(refname)' "$run_ns/" 2>/dev/null |
+      git -C "$root/repos/${pin%%=*}.git" update-ref --stdin 2>/dev/null
+  done
+}
+trap drop_refs EXIT
 mkdir -p "$root/runs" "$root/locks" "$root/ws"
 image=$(cat "$root/image" 2>/dev/null) || { echo "gate-host: $root/image missing; run provision.sh"; exit 3; }
 [ "$image" = "$want_image" ] ||
@@ -288,10 +299,7 @@ done
 # run its own /tmp on the host's data disk, removed with the container.
 tmp=$root/tmp/$name
 cleanup() {
-  docker rm -f "$name" >/dev/null 2>&1; rm -rf "$tmp"
-  [ -n "$branch_ns" ] || return 0
-  git -C "$root/repos/$repo.git" for-each-ref --format='delete %(refname)' "$branch_ns/" 2>/dev/null |
-    git -C "$root/repos/$repo.git" update-ref --stdin 2>/dev/null
+  docker rm -f "$name" >/dev/null 2>&1; rm -rf "$tmp"; drop_refs
 }
 # Removing the container once is not enough: ssh can go while this shell is between its last check
 # and `docker run`. So stop this shell too, and keep removing the container until neither this shell
@@ -335,7 +343,7 @@ start=$(date +%s)
 if [ "$sshd" -gt 1 ] && ! kill -0 "$sshd" 2>/dev/null; then exit 3; fi
 docker run --rm --name "$name" --init --security-opt seccomp="$root/seccomp.json" --security-opt systempaths=unconfined ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
     -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" -v "$tmp:/tmp" \
-    -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" -e BRANCH_NS="$branch_ns" \
+    -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" -e RUN_NS="$run_ns" \
     -e TARGET="$target" -e PREPARE="$prepare" -e BEAMFALL_REQUIRE_CONSUMERS=1 \
     -e BEAMFALL_SIBLINGS_REMOTE_PREFIX=/repos/beamfall- \
     "$image" bash -c '
@@ -353,14 +361,14 @@ for pin in ${PINS//,/ }; do
   # that change files at checkout. The objects stay in the read-only mirror (alternates).
   rm -rf "$dir/.git" && git init -q -b gate-init "$dir" &&
     echo "/repos/$name.git/objects" >"$dir/.git/objects/info/alternates" || exit 3
-  refs=("+refs/gate/$rev:refs/gate/$rev")
+  refs=("+$RUN_NS/commits/$rev:refs/gate/$rev")
   # Both main refs, as in a Mac checkout: gate.sh scopes steps by the diff from main and treats
   # a missing refs/heads/main as an unprovable range, which runs every scoped step.
   [ "$name" = "$REPO" ] && [ -n "$MAIN" ] &&
-    refs+=("+refs/gate/$MAIN:refs/remotes/origin/main" "+refs/gate/$MAIN:refs/heads/main")
+    refs+=("+$RUN_NS/commits/$MAIN:refs/remotes/origin/main" "+$RUN_NS/commits/$MAIN:refs/heads/main")
   # The remote branches first; the main refs below then overwrite origin/main with MAIN.
   if [ "$name" = "$REPO" ]; then
-    git -C "$dir" fetch -q "/repos/$name.git" "+$BRANCH_NS/*:refs/remotes/origin/*" ||
+    git -C "$dir" fetch -q "/repos/$name.git" "+$RUN_NS/branches/*:refs/remotes/origin/*" ||
       { echo "cannot fetch $name branches"; exit 3; }
   fi
   git -C "$dir" fetch -q "/repos/$name.git" "${refs[@]}" || { echo "cannot fetch $name"; exit 3; }
