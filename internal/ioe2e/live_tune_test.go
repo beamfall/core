@@ -180,3 +180,70 @@ func serveLive(t *testing.T, manager *livetune.Manager, key livetune.Key, viewer
 	}
 	return rec.Body.String()
 }
+
+// TestLiveTuneSurroundJourney packages a surround rendition through the real
+// FFmpeg live HLS packager and probes its init and first segment for 5.1
+// E-AC-3 audio (CORE-4891).
+//
+// io:ffmpeg-start-live-hls
+func TestLiveTuneSurroundJourney(t *testing.T) {
+	runner := newRunner(t)
+	clip, err := os.ReadFile(fixtures(t).Path("bars_mpegts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := &lockedBuffer{mu: make(chan struct{}, 1)}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(logs.String())
+		}
+	})
+	origin, _ := loopingTSOrigin(t, clip, 2*time.Second)
+	manager, err := livetune.New(livetune.Options{
+		Resolver: fixedOrigin{origin: plugin.LiveOrigin{URL: origin.URL + "/tuner-a/7"}},
+		Opener:   gatedOpener{engine: scrape.New(scrape.WithInsecureLoopback())},
+		Encoder:  livetune.FFmpegEncoder(runner),
+		Root:     filepath.Join(t.TempDir(), "live-sessions"),
+		// Long enough that a slow encoder start is not reaped as idle.
+		Grace:        30 * time.Second,
+		ReadyTimeout: 45 * time.Second,
+		Logger:       slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Close() })
+
+	tuning := store.LiveTuning{MediaID: "media-live-7", LibraryID: "library-live", Locator: "tuner-a/7", MaxTunes: 2}
+	for _, rendition := range []livetune.Rendition{livetune.RenditionRemuxSurround, livetune.RenditionH264Surround} {
+		ticket, err := manager.Tune(ctx(t), livetune.Tune{Tuning: tuning, Rendition: rendition, Viewer: "viewer-" + string(rendition)})
+		if err != nil {
+			t.Fatalf("%s tune: %v", rendition, err)
+		}
+		playlist := serveLive(t, manager, ticket.Key, "viewer-"+string(rendition), ffmpeg.LivePlaylistName)
+		segment := regexp.MustCompile(`(?m)^seg\d+\.m4s$`).FindString(playlist)
+		if segment == "" {
+			t.Fatalf("%s playlist lists no media segment:\n%s", rendition, playlist)
+		}
+		media := serveLive(t, manager, ticket.Key, "viewer-"+string(rendition), ffmpeg.LiveInitName) +
+			serveLive(t, manager, ticket.Key, "viewer-"+string(rendition), segment)
+		path := filepath.Join(t.TempDir(), "surround.mp4")
+		if err := os.WriteFile(path, []byte(media), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		probe, err := runner.Probe(ctx(t), path)
+		if err != nil {
+			t.Fatalf("%s probe: %v", rendition, err)
+		}
+		var audio *ffmpeg.ProbeStream
+		for i := range probe.Streams {
+			if probe.Streams[i].Type == "audio" {
+				audio = &probe.Streams[i]
+				break
+			}
+		}
+		if audio == nil || audio.Codec != "eac3" || audio.Channels != 6 {
+			t.Fatalf("%s audio = %+v, want 6-channel eac3", rendition, audio)
+		}
+	}
+}
