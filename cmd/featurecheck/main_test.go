@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1387,4 +1388,33 @@ func TestRatchetMissingSiblingIsNotARegression(t *testing.T) {
 			t.Fatalf("stderr lacks %q:\n%s", want, stderr.String())
 		}
 	})
+}
+
+// A legacy root that a present root replaces (beamfall-apple, once
+// beamfall-apple-mobile-tv holds the iPhone, iPad and tvOS apps) is not a
+// missing sibling for the targets the replacement covers (CORE-4787).
+func TestMissingSiblingRootsSkipsReplacedLegacyRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("mobile-tv", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	jobs := []scanJob{
+		{dir: "legacy", targets: []string{"tvos", "iphone", "macos"}},
+		{dir: "mobile-tv", targets: []string{"tvos", "iphone"}, requiredUnless: "legacy/Apps/Mobile"},
+		{dir: "ui", targets: []string{"tvos", "iphone", "macos"}, creditOnly: true},
+	}
+	assessable := map[string]bool{"tvos": true, "iphone": true, "macos": true}
+	got := missingSiblingRoots(jobs, assessable)
+	if len(got["tvos"]) != 0 || len(got["iphone"]) != 0 {
+		t.Fatalf("replaced legacy root listed for mobile targets: %v", got)
+	}
+	if want := []string{"legacy"}; !reflect.DeepEqual(got["macos"], want) {
+		t.Fatalf("macos missing roots = %v, want %v", got["macos"], want)
+	}
+	if err := os.Remove("mobile-tv"); err != nil {
+		t.Fatal(err)
+	}
+	if got := missingSiblingRoots(jobs, assessable); !reflect.DeepEqual(got["tvos"], []string{"legacy", "mobile-tv"}) {
+		t.Fatalf("with the replacement absent, tvos missing roots = %v", got["tvos"])
+	}
 }

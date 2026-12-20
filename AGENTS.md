@@ -35,9 +35,11 @@ and, for behaviour changes, [OpenSpec](#spec-driven-changes-openspec).
 - `make gate` — the full local gate (gofmt, vet, build, tests including architecture, vocabulary and
   golden checks, plus web lint, build and tests). Run it from a checkout with the sibling client
   repos beside it (`../beamfall-web` and the native repos), or set `BEAMFALL_SIBLINGS_ROOT` to a
-  directory that holds them: the feature-coverage ratchet credits web cells from `beamfall-web` and
-  fails with a missing-sibling-checkout error without it. Core-only runs set
-  `ALLOW_MISSING_NATIVE_REPOS=1` to skip those checks instead; release mode refuses that.
+  directory that holds them: the feature-coverage ratchet credits web cells from `beamfall-web`, and
+  without it a web surface over its unticketed ceiling fails as a missing sibling checkout. Only
+  core-only CI (the clean-checkout canary) sets `ALLOW_MISSING_NATIVE_REPOS=1`, which skips that
+  ceiling and the native-repo checks; it can hide a real unticketed regression, and release mode
+  refuses it.
 
 ## Hard invariants
 

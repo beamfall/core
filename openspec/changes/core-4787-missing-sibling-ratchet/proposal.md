@@ -21,7 +21,10 @@ release mode refuses the waiver.
 - **`-allow-missing-repos`.** With `-ratchet`, that case is printed as
   `RATCHET skip <surface>: ...` and does not fail. Other ceilings still apply.
 - **The gate passes the waiver** for `ALLOW_MISSING_NATIVE_REPOS=1` and refuses that setting in
-  release mode, as the Makefile's native-repo checks already do.
+  release mode, as the Makefile's native-repo checks already do. It prints a warning when the
+  waiver applies, because it can also hide a real unticketed regression on that surface.
+- **The support-script test of the DRM/EME check starts strict**, so the waiver the canary
+  exports does not break its "missing repo fails" assertion.
 
 ## Non-goals
 

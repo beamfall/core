@@ -8,3 +8,7 @@
       release mode
 - [x] 1.4 Document in `AGENTS.md` and the Makefile that gates need sibling checkouts or
       `BEAMFALL_SIBLINGS_ROOT`
+- [x] 1.5 A legacy root that a present root replaces is not listed as missing for the replaced
+      targets; `tools/gate/gate_scope_test.sh` covers the waiver passthrough and release refusal
+- [x] 1.6 `script/client-drm-eme-check_test.sh`: start strict when the canary exports
+      `ALLOW_MISSING_NATIVE_REPOS=1`

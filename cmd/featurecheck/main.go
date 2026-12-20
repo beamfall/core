@@ -775,10 +775,29 @@ func scanRoots(jobs []scanJob, stdout io.Writer) (covered, shared map[string]map
 // app tests, yet some of its proofs live only in ../beamfall-web: without that
 // checkout those cells look unproven and unticketed. Credit-only roots and roots
 // whose requiredUnless fallback exists are optional and not listed; a required
-// root with no fallback already makes its targets unassessable.
+// root with no fallback already makes its targets unassessable. A legacy root
+// that a present root replaces (its requiredUnless lies inside the legacy
+// root, as beamfall-apple-mobile-tv replaces beamfall-apple) is not listed for
+// the targets the replacement covers.
 func missingSiblingRoots(jobs []scanJob, assessable map[string]bool) map[string][]string {
 	missing := map[string][]string{}
 	seen := map[string]bool{}
+	replaced := map[string]bool{} // legacy dir + "\x00" + target
+	for _, job := range jobs {
+		if job.requiredUnless == "" {
+			continue
+		}
+		if _, err := os.Stat(job.dir); err != nil {
+			continue
+		}
+		for _, legacy := range jobs {
+			if legacy.dir != job.dir && strings.HasPrefix(job.requiredUnless, legacy.dir+"/") {
+				for _, tgt := range job.targets {
+					replaced[legacy.dir+"\x00"+tgt] = true
+				}
+			}
+		}
+	}
 	for _, job := range jobs {
 		if job.creditOnly {
 			continue
@@ -793,7 +812,7 @@ func missingSiblingRoots(jobs []scanJob, assessable map[string]bool) map[string]
 		}
 		for _, tgt := range job.targets {
 			key := tgt + "\x00" + job.dir
-			if !assessable[tgt] || seen[key] {
+			if !assessable[tgt] || seen[key] || replaced[job.dir+"\x00"+tgt] {
 				continue
 			}
 			seen[key] = true

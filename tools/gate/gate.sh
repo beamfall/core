@@ -340,7 +340,10 @@ feature_coverage_ratchet() {
       return 1
     fi
     args+=(-allow-missing-repos)
+    echo "WARNING: ALLOW_MISSING_NATIVE_REPOS=1: the coverage ratchet skips the unticketed ceiling of any surface whose sibling root is absent" >&2
   fi
+  # The step log and rerun hint show only this function's name; print the command.
+  echo "+ go run ./cmd/featurecheck ${args[*]}" >&2
   go run ./cmd/featurecheck "${args[@]}"
 }
 

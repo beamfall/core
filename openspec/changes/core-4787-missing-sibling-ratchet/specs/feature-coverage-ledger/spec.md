@@ -35,3 +35,18 @@ setting in release mode.
 
 - **WHEN** the gate runs with `ALLOW_MISSING_NATIVE_REPOS=1` in release mode
 - **THEN** the ratchet step fails before scanning
+
+## MODIFIED Requirements
+
+### Requirement: Coverage inputs are diagnosed before the web smoke
+
+The gate SHALL run the feature-coverage ratchet before the web UI E2E smoke. When the ratchet
+fails while required scan roots are absent, `featurecheck` SHALL name the absent roots. Coverage
+ceilings SHALL NOT be relaxed for absent roots, except that `-allow-missing-repos`, which the gate
+passes only for `ALLOW_MISSING_NATIVE_REPOS=1` outside release mode, skips the `maxUnticketed`
+ceiling of a surface whose sibling root is absent.
+
+#### Scenario: Missing sibling checkouts
+
+- **WHEN** the gate runs without the sibling client checkouts
+- **THEN** the ratchet fails before the web smoke starts and names the absent scan roots
