@@ -246,22 +246,29 @@ func TestSiblingFreshnessEqual(t *testing.T) {
 		t.Fatalf("stderr lacks %q:\n%s", want, stderr)
 	}
 
-	// An untracked file would credit cells main does not have.
-	extra := filepath.Join(f.sibling, "extra.test.ts")
+	// An untracked file would credit cells main does not have, even where
+	// the checkout's git settings hide untracked files from git status.
+	gitIn(t, f.sibling, "config", "status.showUntrackedFiles", "no")
+	extra := filepath.Join(f.sibling, "sub", "extra.test.ts")
+	if err := os.MkdirAll(filepath.Dir(extra), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(extra, []byte("// feature:x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, stdout, stderr := runFreshness(t, ""); code != 1 || stdout != "" || !strings.Contains(stderr, "?? extra.test.ts") {
+	if code, stdout, stderr := runFreshness(t, ""); code != 1 || stdout != "" || !strings.Contains(stderr, "?? sub/extra.test.ts") {
 		t.Fatalf("untracked file: exit = %d, want 1, stdout %q\nstderr:\n%s", code, stdout, stderr)
 	}
-	if err := os.Remove(extra); err != nil {
+	if err := os.RemoveAll(filepath.Dir(extra)); err != nil {
 		t.Fatal(err)
 	}
 
-	// An ignored test is read by the scan too; ignored build output is not.
-	commitFile(t, f.sibling, ".gitignore", ".cache/\nnode_modules/\n")
+	// An ignored test is read by the scan too; ignored build output, and an
+	// ignored file in a test folder with an extension no scan job reads, are
+	// not.
+	commitFile(t, f.sibling, ".gitignore", ".cache/\nnode_modules/\n.DS_Store\n")
 	gitIn(t, f.sibling, "push", "-q", "origin", "HEAD:refs/heads/main")
-	for _, path := range []string{"node_modules/dep/dep.test.ts", ".cache/copied.test.ts"} {
+	for _, path := range []string{"node_modules/dep/dep.test.ts", "tests/.DS_Store", ".cache/copied.test.ts"} {
 		full := filepath.Join(f.sibling, path)
 		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
 			t.Fatal(err)

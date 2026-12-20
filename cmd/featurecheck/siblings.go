@@ -7,9 +7,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -71,15 +74,16 @@ func resolveScanJobs(jobs []scanJob, root string) []scanJob {
 
 // sibling is one present sibling scan root.
 type sibling struct {
-	dir  string // the path the scan reads
-	name string // the folder name, such as beamfall-web
+	dir  string   // the path the scan reads
+	name string   // the folder name, such as beamfall-web
+	exts []string // the file extensions the scan jobs read there
 }
 
 // presentSiblings lists, once each and sorted by name, the sibling roots that
 // exist. original holds the jobs before resolveScanJobs, whose ../ prefix
 // marks a sibling.
 func presentSiblings(original, resolved []scanJob) []sibling {
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	var present []sibling
 	for i, job := range resolved {
 		if !strings.HasPrefix(original[i].dir, siblingDirPrefix) {
@@ -92,11 +96,12 @@ func presentSiblings(original, resolved []scanJob) []sibling {
 		// inside it.
 		name, _, _ := strings.Cut(strings.TrimPrefix(original[i].dir, siblingDirPrefix), "/")
 		top := siblingTop(job.dir, original[i].dir, name)
-		if seen[top] {
+		if at, ok := seen[top]; ok {
+			present[at].exts = append(present[at].exts, job.ext)
 			continue
 		}
-		seen[top] = true
-		present = append(present, sibling{dir: top, name: name})
+		seen[top] = len(present)
+		present = append(present, sibling{dir: top, name: name, exts: []string{job.ext}})
 	}
 	sort.Slice(present, func(a, b int) bool { return present[a].name < present[b].name })
 	return present
@@ -172,9 +177,10 @@ func realPath(path string) string {
 
 // dirtyState is git's short status of a checkout, untracked files included,
 // since the scan reads them too, plus any ignored file the scan would read as
-// a test (marked "!!"). Empty means clean.
-func dirtyState(dir string) (string, error) {
-	status, err := gitOutput(dir, "status", "--porcelain")
+// a test with one of exts (marked "!!"). Empty means clean. The untracked
+// option is explicit, so a status.showUntrackedFiles setting cannot hide them.
+func dirtyState(dir string, exts []string) (string, error) {
+	status, err := gitOutput(dir, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return "", err
 	}
@@ -187,7 +193,7 @@ func dirtyState(dir string) (string, error) {
 		lines = append(lines, status)
 	}
 	for _, path := range strings.Split(ignored, "\x00") {
-		if path != "" && scannedTestSource(path) {
+		if path != "" && scannedTestSource(path, exts) {
 			lines = append(lines, "!! "+path)
 		}
 	}
@@ -195,9 +201,12 @@ func dirtyState(dir string) (string, error) {
 }
 
 // scannedTestSource reports whether scanMarkers would read the file at rel,
-// relative to a root, as a test: it is a test source outside the build and
-// worktree folders the scan skips.
-func scannedTestSource(rel string) bool {
+// relative to a root, as a test: it has one of the scan jobs' extensions and
+// is a test source outside the build and worktree folders the scan skips.
+func scannedTestSource(rel string, exts []string) bool {
+	if !slices.ContainsFunc(exts, func(ext string) bool { return strings.HasSuffix(rel, ext) }) {
+		return false
+	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	for _, dir := range parts[:len(parts)-1] {
 		if skipDirs[dir] || strings.HasPrefix(dir, ".wt-") {
@@ -217,7 +226,7 @@ func logSiblingRevisions(siblings []sibling, w io.Writer) {
 			continue
 		}
 		note := ""
-		if dirty, err := dirtyState(s.dir); err != nil || dirty != "" {
+		if dirty, err := dirtyState(s.dir, s.exts); err != nil || dirty != "" {
 			note = " with uncommitted changes"
 		}
 		fmt.Fprintf(w, "featurecheck: scan root %s at %s%s\n", s.dir, head, note)
@@ -252,7 +261,7 @@ func checkVerifiedHeads(siblings []sibling, stderr io.Writer) bool {
 			fmt.Fprintf(stderr, "featurecheck: %s moved from %s to %s since gate entry checked it\n", s.name, verified[s.name], head)
 			ok = false
 		default:
-			dirty, err := dirtyState(s.dir)
+			dirty, err := dirtyState(s.dir, s.exts)
 			switch {
 			case err != nil:
 				fmt.Fprintf(stderr, "featurecheck: %s: cannot read the status of %s: %v\n", s.name, s.dir, err)
@@ -269,8 +278,8 @@ func checkVerifiedHeads(siblings []sibling, stderr io.Writer) bool {
 }
 
 // remoteMain asks a sibling's remote repository for its main commit.
-func remoteMain(url string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), remoteTimeout)
+func remoteMain(ctx context.Context, url string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()
 	out, err := gitOutputContext(ctx, ".", "ls-remote", "--exit-code", url, "refs/heads/main")
 	if err != nil {
@@ -308,6 +317,11 @@ func checkSiblingFreshness(siblings []sibling, stdout, stderr io.Writer) int {
 	if prefix == "" {
 		prefix = defaultSiblingsRemote
 	}
+	// git runs in its own process group (stopProcessGroup), outside the one
+	// the gate stops on interruption, so a termination signal cancels it here
+	// and featurecheck kills that group before it exits.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
 	status := 0
 	var heads []string
 	for _, s := range siblings {
@@ -318,7 +332,11 @@ func checkSiblingFreshness(siblings []sibling, stdout, stderr io.Writer) int {
 			status = max(status, 2)
 			continue
 		}
-		main, err := remoteMain(url)
+		main, err := remoteMain(ctx, url)
+		if ctx.Err() != nil {
+			fmt.Fprintf(stderr, "featurecheck: interrupted while reading main for %s\n", s.name)
+			return 2
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "featurecheck: %s: cannot read main from %s: %v\n"+
 				"  (set %s to a remote prefix this machine can read, such as https://github.com/beamfall/)\n",
@@ -343,7 +361,7 @@ func checkSiblingFreshness(siblings []sibling, stdout, stderr io.Writer) int {
 		// The scan reads the working tree, so uncommitted or untracked files
 		// credit cells main does not. A merge-train layout may carry a change
 		// under test in a linked worktree, so contains only warns.
-		dirty, err := dirtyState(s.dir)
+		dirty, err := dirtyState(s.dir, s.exts)
 		switch {
 		case err != nil:
 			fmt.Fprintf(stderr, "featurecheck: %s: cannot read the status of %s: %v\n", s.name, s.dir, err)
