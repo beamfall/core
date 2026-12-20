@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/beamfall/plugin-archive v0.2.1
-	github.com/beamfall/plugin-audiobook v0.1.28
+	github.com/beamfall/plugin-audiobook v0.1.29
 	github.com/beamfall/plugin-enrichment v0.1.0
 	github.com/beamfall/plugin-filmtv v0.1.39
 	github.com/beamfall/plugin-karaoke v0.1.19
