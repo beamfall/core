@@ -134,19 +134,17 @@ case $1 in
        done
        echo "run $name" >>"$FAKE_CALLS"; echo $$ >"$FAKE_CONTAINERS/$name"
        case ${FAKE_DOCKER:-green} in
-         green) echo "tree=$tree"; echo "SKIP web UI E2E smoke (pre-gate) elapsed_s=0 (needs a macOS host: goldens)" ;;
+         # (sleep: a tail that does not wait for the container would read an empty log.)
+         green) sleep 0.5; echo "tree=$tree"; echo "SKIP web UI E2E smoke (pre-gate) elapsed_s=0 (needs a macOS host: goldens)" ;;
          red) echo "tree=$tree"; exit 2 ;;
          hang) exec sleep 300 ;;
        esac ;;
   *) echo "fake docker: $*" >&2; exit 99 ;;
 esac
 FAKE
-printf '#!/bin/sh
-exit 0
-' >"$hostbin/flock"
-printf '#!/bin/sh
-exit 0
-' >"$hostbin/chown"
+printf '#!/bin/sh\nexit 0\n' >"$hostbin/flock"
+# shellcheck disable=SC2016 # expanded by the stand-in
+printf '#!/bin/sh\nexit "${FAKE_CHOWN_RC:-0}"\n' >"$hostbin/chown"
 cat >"$hostbin/tail" <<'FAKE'
 #!/usr/bin/env bash
 # tail -n +1 -f --pid=PID FILE: the whole file once PID has gone.
@@ -228,6 +226,11 @@ git -C "$core" checkout -q -- change
 check host-green 0 host && { has host-green E2E-TAIL-RAN; grep -q '^rm beamfall-gate-' "$FAKE_CALLS" || fail "host-green: the container was not removed"; }
 # ...a red one fails...
 check host-red 2 host FAKE_DOCKER=red && lacks host-red E2E-TAIL-RAN
+# ...an account that cannot give /work to the gate user starts nothing...
+if check host-chown 3 host FAKE_CHOWN_RC=1; then
+  grep -q 'ssh in as root or uid 1000' "$tmp/out" || fail "host-chown: no account message"
+  ! grep -q '^run beamfall-gate-' "$FAKE_CALLS" || fail "host-chown: a container started"
+fi
 # ...and a caller that goes away mid-run takes its container with it.
 ( cd "$core" && FAKE_SCENARIO=host FAKE_DOCKER=hang script/gate-host.sh gate fake ) >"$tmp/out" 2>&1 &
 caller=$!
