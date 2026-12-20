@@ -290,8 +290,12 @@ and worktree. `make gate` runs its seconds-long prelude (the web E2E runner self
 controls and the pin freshness checks), then queues for the slot in `script/gate-slot.py` and
 runs when the gates that arrived before it have ended. While it waits it prints who holds the slot
 (repository, branch, head, pid, elapsed time, command) and its own place in the queue.
-`python3 script/gate-slot.py --status` shows the same from any shell, and `--no-wait` or
-`BEAMFALL_GATE_SLOT_NOWAIT=1` exits 69 with `GATE_SLOT_BUSY` instead of queueing. The queue lives
+`python3 script/gate-slot.py status` (or `--status`) lists the holder and every waiter in order,
+with how long each has held the slot or waited, and `--no-wait` or `BEAMFALL_GATE_SLOT_NOWAIT=1`
+exits 69 with `GATE_SLOT_BUSY` instead of queueing. `gate-slot.py enqueue --label core#336@6d1b8e59
+-- COMMAND` is the same as `gate-slot.py -- COMMAND` with a label that `status` and waiters show;
+`BEAMFALL_GATE_SLOT_LABEL` supplies one to a gate that takes the slot itself, such as `make gate`.
+The next caller starts on its own when the holder exits, so no one hands the slot over (CORE-4845). The queue lives
 in `~/.beamfall/gate-slot` (`BEAMFALL_GATE_SLOT_DIR` moves it). An entry counts only while its
 process is alive, checked by pid and start time, so a killed gate frees the slot with no timeout to
 tune and a slow gate is never evicted. A preflight does not queue: it prints the holder and runs.

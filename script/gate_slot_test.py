@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -42,6 +43,26 @@ append(f"{label} start")
 while not Path(release).exists():
     time.sleep(0.02)
 append(f"{label} end")
+'''
+
+
+# A stand-in gate for the concurrency case: records the queue entry it holds,
+# overlaps any other holder by sleeping, then records its end.
+BURST = r'''
+import os
+import sys
+import time
+
+events, label = sys.argv[1:]
+
+def append(value):
+    with open(events, "a", encoding="utf-8") as stream:
+        stream.write(value + "\n")
+
+entry = os.path.basename(os.environ["BEAMFALL_GATE_SLOT_HELD"])
+append(f"{label} start {entry}")
+time.sleep(0.1)
+append(f"{label} end {entry}")
 '''
 
 
@@ -125,6 +146,25 @@ class SlotCase(unittest.TestCase):
     def finish(self, process: subprocess.Popen) -> tuple[int, str]:
         _output, errors = process.communicate(timeout=TIMEOUT)
         return process.returncode, errors
+
+    def read_error_line(self, process: subprocess.Popen) -> str:
+        """Read one stderr line within TIMEOUT, failing rather than hanging.
+
+        It reads the pipe a byte at a time, as communicate() reads it, so no
+        buffered output is lost to a later finish().
+        """
+        descriptor = process.stderr.fileno()
+        deadline = time.monotonic() + TIMEOUT
+        line = bytearray()
+        while not line.endswith(b"\n"):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([descriptor], [], [], remaining)[0]:
+                self.fail(f"no stderr line from pid {process.pid} within {TIMEOUT}s; read {bytes(line)!r}")
+            byte = os.read(descriptor, 1)
+            if not byte:
+                self.fail(f"pid {process.pid} closed stderr before a full line; read {bytes(line)!r}")
+            line += byte
+        return line.decode()
 
     def seen(self) -> list[str]:
         if not self.events.exists():
@@ -361,6 +401,108 @@ class GateSlotTest(SlotCase):
         self.assertEqual(status, 127)
         self.assertIn("cannot run", errors)
         self.assertEqual(self.entries(), [])
+
+    def test_concurrent_enqueue_runs_each_once_in_sequence_order(self) -> None:
+        burst = self.directory / "burst.py"
+        burst.write_text(BURST, encoding="utf-8")
+        count = 6
+        # Started together, the callers race for the mutex and the sequence
+        # counter: each must get its own place and run alone, in that order.
+        processes = [
+            self.start([sys.executable, str(SLOT), "enqueue", "--", sys.executable, str(burst), str(self.events), f"g{n}"])
+            for n in range(count)
+        ]
+        for process in processes:
+            self.assertEqual(self.finish(process)[0], 0)
+        events = [line.split() for line in self.seen()]
+        self.assertEqual(len(events), 2 * count, events)
+        starts, ends = events[0::2], events[1::2]
+        for start, end in zip(starts, ends):
+            # No overlap: every start is followed by its own end.
+            self.assertEqual((start[1], end[1]), ("start", "end"), events)
+            self.assertEqual((start[0], start[2]), (end[0], end[2]), events)
+        self.assertEqual(sorted(start[0] for start in starts), sorted(f"g{n}" for n in range(count)))
+        sequences = [int(start[2].split(".")[0]) for start in starts]
+        self.assertEqual(len(set(sequences)), count, sequences)
+        self.assertEqual(sequences, sorted(sequences))
+        # The last holder exec'd its command, so its entry stays until the
+        # next caller finds the process gone.
+        self.assertEqual(self.status(), "gate-slot: free\n")
+        self.assertEqual(self.entries(), [])
+
+    def test_labels_name_the_holder_and_the_waiters(self) -> None:
+        holder = self.start(
+            [sys.executable, str(SLOT), "enqueue", "--label", "core#336@6d1b8e59", "--", *self.holding("holder")]
+        )
+        self.wait_started("holder")
+        waiter = self.start(
+            [sys.executable, str(SLOT), "--", *self.holding("waiter")],
+            BEAMFALL_GATE_SLOT_LABEL="android#97  @abc\tdef",
+        )
+        self.wait_queued(2)
+        later = self.start(
+            [sys.executable, str(SLOT), "enqueue", "--label=web#12@0f", "--", *self.holding("later")]
+        )
+        self.wait_queued(3)
+        lines = self.status().splitlines()
+        self.assertRegex(lines[0], f"^gate-slot: held by {self.repository} .* pid {holder.pid}, [0-9]+s, label core#336@6d1b8e59: ")
+        self.assertRegex(lines[1], f"^gate-slot: waiting 1: .* pid {waiter.pid}, [0-9]+s, label android#97 @abc def: ")
+        self.assertRegex(lines[2], f"^gate-slot: waiting 2: .* pid {later.pid}, [0-9]+s, label web#12@0f: ")
+        self.assertEqual(len(lines), 3)
+        # The holder stays until released, so the waiter's notice naming it
+        # always comes; read it before any release can let the waiter start.
+        notice = self.read_error_line(waiter)
+        self.assertIn("label core#336@6d1b8e59", notice)
+        for label in ("holder", "waiter", "later"):
+            self.release(label).touch()
+        self.assertEqual(self.finish(holder)[0], 0)
+        self.assertEqual(self.finish(waiter)[0], 0)
+        self.assertEqual(self.finish(later)[0], 0)
+
+    def test_status_subcommand_matches_the_option(self) -> None:
+        holder = self.slot(*self.holding("holder"))
+        self.wait_started("holder")
+        result = subprocess.run(
+            [sys.executable, str(SLOT), "status"],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0].split(", ")[0], self.status().splitlines()[0].split(", ")[0])
+        self.assertRegex(result.stdout, f"^gate-slot: held by .* pid {holder.pid}, ")
+        self.release("holder").touch()
+        self.assertEqual(self.finish(holder)[0], 0)
+
+    def test_long_labels_are_shortened(self) -> None:
+        holder = self.slot(*self.holding("holder"), options=("--label", "x" * 200))
+        self.wait_started("holder")
+        label = self.entries()[0]["label"]
+        self.assertEqual(len(label), 80)
+        self.assertTrue(label.endswith("..."))
+        self.release("holder").touch()
+        self.assertEqual(self.finish(holder)[0], 0)
+
+    def test_enqueue_usage(self) -> None:
+        for arguments in (
+            ["enqueue"],
+            ["enqueue", "--"],
+            ["enqueue", "--label"],
+            ["enqueue", "--label", "--", "true"],
+            ["enqueue", "--label", "--no-wait", "--", "true"],
+            ["status", "extra"],
+            ["--status", "--", "true"],
+        ):
+            with self.subTest(arguments=arguments):
+                process = self.start([sys.executable, str(SLOT), *arguments])
+                self.assertEqual(self.finish(process)[0], 64)
+        ran = self.directory / "ran"
+        status, _errors = self.finish(
+            self.start([sys.executable, str(SLOT), "enqueue", "--no-wait", "--label", "x", "--", "touch", str(ran)])
+        )
+        self.assertEqual(status, 0)
+        self.assertTrue(ran.exists())
 
     def test_unusable_store_runs_the_command(self) -> None:
         blocker = self.directory / "blocker"
