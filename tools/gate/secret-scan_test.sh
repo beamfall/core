@@ -56,6 +56,8 @@ prerequisites = [
     "python3 script/consumer_pin_freshness_test.py",
     "fi",
     "python3 script/consumer-pin-freshness.py",
+    'BEAMFALL_SIBLINGS_VERIFIED="$(make -s --no-print-directory sibling-freshness)"',
+    "export BEAMFALL_SIBLINGS_VERIFIED",
 ]
 canonical_entry = [*preamble, guard_condition, guard, "fi", *prerequisites, coordinator]
 
