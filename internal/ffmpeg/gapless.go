@@ -48,7 +48,17 @@ func gaplessProbeOptions(durationSeconds int) []string {
 		"-print_format", "json",
 	}
 	if durationSeconds > 2*gaplessTailSeconds {
-		args = append(args, "-read_intervals", "%+#"+strconv.Itoa(gaplessHeadPackets)+","+strconv.Itoa(durationSeconds-gaplessTailSeconds)+"%")
+		// The tail interval carries an explicit end offset. FFmpeg (8.0 and
+		// 9.1 alike) leaves an open-ended interval's end fields
+		// uninitialised (parse_read_interval sets them only when an end is
+		// given, in an unzeroed av_malloc_array), so "N%" stops after
+		// whatever garbage the heap held: on Ubuntu's FFmpeg 8.0.1 it read
+		// no tail packets at all (CORE-4858). The offset counts from the
+		// first packet after the seek and outlasts the rest of the stream
+		// wherever the seek lands, so the interval still runs to the end.
+		head := "%+#" + strconv.Itoa(gaplessHeadPackets)
+		tail := strconv.Itoa(durationSeconds-gaplessTailSeconds) + "%+" + strconv.Itoa(durationSeconds+gaplessTailSeconds)
+		args = append(args, "-read_intervals", head+","+tail)
 	}
 	return args
 }

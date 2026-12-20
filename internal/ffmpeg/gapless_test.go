@@ -228,7 +228,7 @@ func TestGaplessArgsReadsHeadAndTailOfLongFiles(t *testing.T) {
 		t.Fatalf("a short file must be read whole: %q", args)
 	}
 	args := gaplessArgs("/lib/a.m4a", 300)
-	if !containsPair(args, "-read_intervals", "%+#16,295%") || !containsPair(args, "-select_streams", "a") {
+	if !containsPair(args, "-read_intervals", "%+#16,295%+305") || !containsPair(args, "-select_streams", "a") {
 		t.Fatalf("long file args = %q", args)
 	}
 	if args[len(args)-2] != "--" || args[len(args)-1] != "/lib/a.m4a" {
