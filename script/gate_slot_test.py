@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -145,6 +146,25 @@ class SlotCase(unittest.TestCase):
     def finish(self, process: subprocess.Popen) -> tuple[int, str]:
         _output, errors = process.communicate(timeout=TIMEOUT)
         return process.returncode, errors
+
+    def read_error_line(self, process: subprocess.Popen) -> str:
+        """Read one stderr line within TIMEOUT, failing rather than hanging.
+
+        It reads the pipe a byte at a time, as communicate() reads it, so no
+        buffered output is lost to a later finish().
+        """
+        descriptor = process.stderr.fileno()
+        deadline = time.monotonic() + TIMEOUT
+        line = bytearray()
+        while not line.endswith(b"\n"):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([descriptor], [], [], remaining)[0]:
+                self.fail(f"no stderr line from pid {process.pid} within {TIMEOUT}s; read {bytes(line)!r}")
+            byte = os.read(descriptor, 1)
+            if not byte:
+                self.fail(f"pid {process.pid} closed stderr before a full line; read {bytes(line)!r}")
+            line += byte
+        return line.decode()
 
     def seen(self) -> list[str]:
         if not self.events.exists():
@@ -431,7 +451,7 @@ class GateSlotTest(SlotCase):
         self.assertEqual(len(lines), 3)
         # The holder stays until released, so the waiter's notice naming it
         # always comes; read it before any release can let the waiter start.
-        notice = waiter.stderr.readline()
+        notice = self.read_error_line(waiter)
         self.assertIn("label core#336@6d1b8e59", notice)
         for label in ("holder", "waiter", "later"):
             self.release(label).touch()
