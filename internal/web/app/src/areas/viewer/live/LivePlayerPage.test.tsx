@@ -113,13 +113,23 @@ describe("LivePlayerPage", () => {
     // The setup already mocks play, so drop calls from tuning.
     play.mockClear();
     pause.mockClear();
-    // jsdom's click carries no pointerType, so mark the tap as a touch.
-    const tap = new MouseEvent("click", { bubbles: true });
-    Object.defineProperty(tap, "pointerType", { value: "touch" });
-    fireEvent(video, tap);
+    fireEvent.pointerDown(video, { pointerType: "touch" });
+    fireEvent.click(video);
     expect(stage).not.toHaveAttribute("data-idle");
     expect(play).not.toHaveBeenCalled();
     expect(pause).not.toHaveBeenCalled();
+    // With the chrome up, a tap toggles playback.
+    fireEvent.pointerDown(video, { pointerType: "touch" });
+    fireEvent.click(video);
+    expect(play.mock.calls.length + pause.mock.calls.length).toBe(1);
+    // A mouse click toggles playback even while the chrome is hidden.
+    play.mockClear();
+    pause.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(stage).toHaveAttribute("data-idle");
+    fireEvent.pointerDown(video, { pointerType: "mouse" });
+    fireEvent.click(video);
+    expect(play.mock.calls.length + pause.mock.calls.length).toBe(1);
     // Paused, the chrome stays up.
     fireEvent.pause(video);
     await act(() => vi.advanceTimersByTimeAsync(3000));

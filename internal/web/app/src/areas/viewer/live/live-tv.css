@@ -474,19 +474,41 @@ a.bf-live-row:hover {
   );
 }
 
+/* Hidden chrome takes no taps: a tap on it reaches the stage, which reveals it. */
 .bf-live-player[data-idle] .bf-live-player-top,
 .bf-live-player[data-idle] .bf-live-player-controls {
   opacity: 0;
+  pointer-events: none;
 }
 
-.bf-live-player[data-idle] .bf-live-player-top:focus-within,
-.bf-live-player[data-idle] .bf-live-player-controls:focus-within {
+/* Keyboard focus shows both bars; a mouse click's focus does not hold them up. */
+.bf-live-player[data-idle]:has(:focus-visible) .bf-live-player-top,
+.bf-live-player[data-idle]:has(:focus-visible) .bf-live-player-controls {
   opacity: 1;
+  pointer-events: auto;
 }
 
+/* The stage is dark in every theme, so the bar buttons take scrim colours,
+   hover included, instead of the theme's accent surface. */
 .bf-live-player-top button,
 .bf-live-player-controls button {
   color: var(--on-scrim);
+}
+
+.bf-live-player-top button:hover,
+.bf-live-player-controls button:hover {
+  color: var(--on-scrim);
+  background: color-mix(in oklab, var(--on-scrim) 14%, transparent);
+}
+
+.bf-live-player-controls .bf-live-player-golive {
+  border-color: color-mix(in oklab, var(--on-scrim) 28%, transparent);
+  background: color-mix(in oklab, var(--scrim) 60%, transparent);
+}
+
+.bf-live-player-controls .bf-live-player-golive:hover {
+  border-color: color-mix(in oklab, var(--on-scrim) 44%, transparent);
+  background: color-mix(in oklab, var(--on-scrim) 14%, transparent);
 }
 
 .bf-live-player-title {

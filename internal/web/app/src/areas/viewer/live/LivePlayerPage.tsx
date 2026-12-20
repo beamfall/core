@@ -213,12 +213,26 @@ function LiveVideo({
     idleTimer.current = window.setTimeout(() => setIdle(true), IDLE_MS);
   }, []);
 
-  // Any pointer movement over the stage, header included, shows the chrome.
+  const hidden = useRef(false);
+  hidden.current = idle && !paused;
+  // Set when a touch lands on hidden chrome, so its click only reveals it.
+  const revealTap = useRef(false);
+
+  // Any pointer movement or press over the stage, header included, shows the
+  // chrome. Touch has no hover, so the press is how a phone brings it back.
   useEffect(() => {
     const stage = videoRef.current?.closest(".bf-live-player");
+    const onDown = (event: Event) => {
+      revealTap.current = hidden.current && (event as PointerEvent).pointerType !== "mouse";
+      wake();
+    };
     stage?.addEventListener("pointermove", wake);
+    stage?.addEventListener("pointerdown", onDown);
     wake();
-    return () => stage?.removeEventListener("pointermove", wake);
+    return () => {
+      stage?.removeEventListener("pointermove", wake);
+      stage?.removeEventListener("pointerdown", onDown);
+    };
   }, [wake]);
 
   const togglePlay = useCallback(() => {
@@ -269,13 +283,14 @@ function LiveVideo({
         ref={videoRef}
         className="bf-live-player-video"
         playsInline
-        onClick={(event) => {
-          // A touch has no hover, so a tap on hidden chrome only reveals it.
-          const pointer = (event.nativeEvent as PointerEvent).pointerType;
-          if (pointer === "touch" && idle && !paused) wake();
+        onClick={() => {
+          if (revealTap.current) revealTap.current = false;
           else togglePlay();
         }}
-        onPlay={() => setPaused(false)}
+        onPlay={() => {
+          setPaused(false);
+          wake();
+        }}
         onPause={() => setPaused(true)}
         onVolumeChange={(event) => {
           setMuted(event.currentTarget.muted);
