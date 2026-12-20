@@ -60,7 +60,13 @@ interrupt() {
     [ "$!" = "$prior_job" ] || child="$!"
   fi
   if [ -n "$child" ]; then
-    kill -s "$1" "$child" 2> /dev/null || true
+    # A signal that reaches the child before it has exec'd corvint is lost, so
+    # resend until it exits (a zombie, or gone). corvint's handler takes the
+    # first signal it sees and absorbs repeats until the run is torn down.
+    while kill -s "$1" "$child" 2> /dev/null; do
+      case "$(ps -o stat= -p "$child" 2> /dev/null)" in Z* | "") break ;; esac
+      sleep 0.2
+    done
     wait "$child" 2> /dev/null || true
   fi
   exit "$2"
@@ -82,7 +88,7 @@ child=pending
 # Test-only: GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK=SIG signals this script between
 # the fork and the pid capture (CORE-4889).
 if [ -n "${GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK:-}" ]; then
-  kill -s "$GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK" "$$"
+  kill -s "$GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK" "$$" || true
 fi
 child=$!
 wait "$child" || status=$?

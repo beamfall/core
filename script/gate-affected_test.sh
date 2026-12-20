@@ -134,9 +134,13 @@ for sig in TERM:143 HUP:129; do
   : > "$STUB_LOG"
   rm -f "$STUB_READY" "$STUB_READY.sleeper"
   status=0
+  started=$SECONDS
   (cd "$repo" && STUB_UNITS="go:example/pkg" STUB_SLEEP=30 STUB_SKIP_MANIFEST=1 \
     GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK="$name" exec script/gate-affected.sh) > "$TMP/out" 2>&1 || status=$?
   [ "$status" = "${sig##*:}" ] || fail "$name between fork and pid capture must exit ${sig##*:} (got $status): $(cat "$TMP/out")"
+  # A signal lost before corvint's exec would leave the stub sleeping its 30s
+  # out, with the script waiting on it.
+  [ $((SECONDS - started)) -lt 10 ] || fail "$name between fork and pid capture waited out corvint ($((SECONDS - started))s)"
   sleep 0.5
   if pgrep -f "$TMP/bin/corvint" > /dev/null; then
     [ ! -s "$STUB_READY.sleeper" ] || kill "$(cat "$STUB_READY.sleeper")" 2> /dev/null || true
