@@ -398,7 +398,11 @@ APPLE_VOICEOVER_EVIDENCE ?= $(APPLE_CATALOG_REPO)/voiceover-evidence.json
 # Set ALLOW_MISSING_NATIVE_REPOS=1 to downgrade absent sibling catalog repo directories
 # from hard errors to documented blockers. Intended for core-only CI and core-worktree
 # agent runs where the Apple/Android repos are not checked out. The flag does NOT suppress
-# artifact-gap errors from repos that ARE present.
+# artifact-gap errors from repos that ARE present. The gate also passes it to the feature-coverage
+# ratchet as -allow-missing-repos: the unticketed ceiling of a surface whose sibling root (including
+# ../beamfall-web, not a native repo) is absent is skipped rather than failed (CORE-4787). Its other
+# ceilings still apply, and release mode refuses it. With no workspace registry to find,
+# crossrepo-conformance prints SKIP rather than failing; a registry that is found is still checked.
 ALLOW_MISSING_NATIVE_REPOS ?= 0
 
 _NATIVE_MISSING_FLAG = $(if $(filter 1,$(ALLOW_MISSING_NATIVE_REPOS)),--allow-missing-repos,)

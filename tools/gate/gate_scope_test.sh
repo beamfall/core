@@ -26,11 +26,13 @@ awk '/^run_docker_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^macos_host\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^run_macos_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^tonemap_docker_precondition\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
+awk '/^feature_coverage_ratchet\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 grep -q 'gate_release_mode()' "$FUNCS" && grep -q 'changed_paths()' "$FUNCS" \
   && grep -q 'configure_race_short_scope()' "$FUNCS" && grep -q 'scope_matches()' "$FUNCS" \
   && grep -q 'run_scoped_step()' "$FUNCS" && grep -q 'run_docker_step()' "$FUNCS" \
   && grep -q 'macos_host()' "$FUNCS" && grep -q 'run_macos_step()' "$FUNCS" \
   && grep -q 'docker_daemon_available()' "$FUNCS" && grep -q 'tonemap_docker_precondition()' "$FUNCS" \
+  && grep -q 'feature_coverage_ratchet()' "$FUNCS" \
   || { echo "gate_scope_test: could not extract functions from gate.sh" >&2; exit 1; }
 grep -Fq 'run_scoped_step "support script tests" script ' "$ROOT/tools/gate/gate.sh" \
   && grep -Fq 'python3 script/check_contract_registry_test.py' "$ROOT/tools/gate/gate.sh" \
@@ -53,6 +55,23 @@ ratchet_line="$(grep -n '^[[:space:]]*run_step "feature-coverage ratchet"' "$ROO
 smoke_line="$(grep -n '^[[:space:]]*run_macos_step "web UI E2E smoke (pre-gate)"' "$ROOT/tools/gate/gate.sh" | head -1 | cut -d: -f1)"
 [[ -n "$ratchet_line" && -n "$smoke_line" && "$ratchet_line" -lt "$smoke_line" ]] \
   || { echo "gate_scope_test: the feature-coverage ratchet must run before the web UI E2E smoke (ratchet=${ratchet_line:-none} smoke=${smoke_line:-none})" >&2; exit 1; }
+
+# CORE-4787: ALLOW_MISSING_NATIVE_REPOS=1 passes -allow-missing-repos to the
+# ratchet outside release mode, never otherwise, and release mode refuses it.
+ratchet_args() {  # <ALLOW_MISSING_NATIVE_REPOS> <GATE_MODE> -> featurecheck argv, or exit status
+  (
+    # shellcheck source=/dev/null
+    source "$FUNCS"
+    go() { shift 2; printf '%s\n' "$*"; }
+    ALLOW_MISSING_NATIVE_REPOS="$1" GATE_MODE="$2" GITHUB_WORKFLOW= feature_coverage_ratchet 2>/dev/null
+  ) || echo "status=$?"
+}
+[[ "$(ratchet_args 1 normal)" == *" -allow-missing-repos" ]] \
+  || fail "ALLOW_MISSING_NATIVE_REPOS=1 must pass -allow-missing-repos to the ratchet"
+[[ "$(ratchet_args 0 normal)" != *allow-missing-repos* ]] \
+  || fail "the ratchet must stay strict without ALLOW_MISSING_NATIVE_REPOS=1"
+[[ "$(ratchet_args 1 release)" == "status=1" ]] \
+  || fail "release mode must refuse ALLOW_MISSING_NATIVE_REPOS=1 for the ratchet"
 
 # --- GATE-PREFLIGHT-1: the cheap fail-fast lane ------------------------------
 #

@@ -33,8 +33,13 @@ and, for behaviour changes, [OpenSpec](#spec-driven-changes-openspec).
 - `go build ./...` and `go test ./...` — use the Go toolchain required by `go.mod` with `GOWORK=off`; no `replace` directives.
 - `make web-build` — builds the embedded web UI (run `npm --prefix internal/web/app ci` first).
 - `make gate` — the full local gate (gofmt, vet, build, tests including architecture, vocabulary and
-  golden checks, plus web lint, build and tests). Some cross-repository steps expect sibling client
-  checkouts and are skipped or waived when they are absent.
+  golden checks, plus web lint, build and tests). Run it from a checkout with the sibling client
+  repos beside it (`../beamfall-web` and the native repos), or set `BEAMFALL_SIBLINGS_ROOT` to a
+  directory that holds them: the feature-coverage ratchet credits web cells from `beamfall-web`, and
+  without it a web surface over its unticketed ceiling fails as a missing sibling checkout. Only
+  core-only CI (the clean-checkout canary) sets `ALLOW_MISSING_NATIVE_REPOS=1`, which skips that
+  ceiling and the native-repo checks, and skips cross-repo wire conformance when no workspace
+  registry is found. It can hide a real unticketed regression, and release mode refuses it.
 
 ## Hard invariants
 

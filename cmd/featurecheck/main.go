@@ -47,6 +47,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -238,6 +239,7 @@ func main() {
 	jsonOut := flag.Bool("json", false, "with -release: write the release progress as JSON to stdout and exit 0 even when cells are unproven")
 	record := flag.String("record-release-ratchet", "", "with -release: rewrite the release section of this ratchet file from the measured counts")
 	siblingsFresh := flag.Bool("siblings-fresh", false, "only check that every sibling scan root is at its GitHub main (see "+siblingsMatchEnv+"), then exit")
+	allowMissing := flag.Bool("allow-missing-repos", false, "with -ratchet: skip, instead of failing, the unticketed ceiling of a surface whose sibling root is absent (core-only CI; the gate passes it for ALLOW_MISSING_NATIVE_REPOS=1 outside release mode)")
 	flag.Parse()
 
 	os.Exit(run(runOptions{
@@ -251,6 +253,7 @@ func main() {
 		recordPath:  *record,
 
 		siblingsFresh: *siblingsFresh,
+		allowMissing:  *allowMissing,
 	}, os.Stdout, os.Stderr))
 }
 
@@ -269,6 +272,9 @@ type runOptions struct {
 	now        func() time.Time
 	// siblingsFresh runs only the sibling freshness check (CORE-4842).
 	siblingsFresh bool
+	// allowMissing lets the ratchet skip the unticketed ceiling of a surface
+	// that lost a sibling root (CORE-4787); see missingSiblingRoots.
+	allowMissing bool
 }
 
 func run(options runOptions, stdout, stderr io.Writer) int {
@@ -298,6 +304,11 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	}
 	if options.release == "" && (options.report || options.jsonOut || options.recordPath != "") {
 		fmt.Fprintln(stderr, "featurecheck: -report, -json and -record-release-ratchet need -release X.Y")
+		return 2
+	}
+
+	if options.allowMissing && options.ratchetPath == "" {
+		fmt.Fprintln(stderr, "featurecheck: -allow-missing-repos only applies to -ratchet")
 		return 2
 	}
 
@@ -452,7 +463,8 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	}
 	failed := false
 	if options.ratchetPath != "" {
-		if err := checkRatchet(options.ratchetPath, features, targets, assessable, byTarget, decisions, progress, info); err != nil {
+		missingRoots := missingSiblingRoots(jobs, assessable)
+		if err := checkRatchet(options.ratchetPath, features, targets, assessable, missingRoots, options.allowMissing, byTarget, decisions, progress, info); err != nil {
 			fmt.Fprintln(stderr, "\nfeaturecheck:", err)
 			if absent := absentRoots(jobs); len(absent) > 0 {
 				// CORE-4736: an isolated checkout without its siblings fails here
@@ -599,7 +611,12 @@ func parseStrictAreas(value string, features []feature) (map[string]bool, []stri
 	return enforced, enforcedNames, nil
 }
 
-func checkRatchet(path string, features []feature, targets []string, assessable map[string]bool, byTarget map[string]targetTally, decisions map[string]decisionTally, progress func(string) releaseReport, stdout io.Writer) error {
+// checkRatchet compares the measured counts with the ratchet file. missingRoots
+// names, per assessable surface, the sibling roots that were absent (see
+// missingSiblingRoots): their proofs were never counted, so an unticketed count
+// above the ceiling there is a missing checkout, not a regression. It fails as
+// one, or is skipped when allowMissing is set.
+func checkRatchet(path string, features []feature, targets []string, assessable map[string]bool, missingRoots map[string][]string, allowMissing bool, byTarget map[string]targetTally, decisions map[string]decisionTally, progress func(string) releaseReport, stdout io.Writer) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("reading ratchet: %w", err)
@@ -619,7 +636,7 @@ func checkRatchet(path string, features []feature, targets []string, assessable 
 	for _, tgt := range targets {
 		knownTargets[tgt] = true
 	}
-	var failures []string
+	var failures, missingSiblings []string
 	for _, tgt := range targets {
 		expectation, ok := ratchet.Targets[tgt]
 		if !ok {
@@ -649,10 +666,18 @@ func checkRatchet(path string, features []feature, targets []string, assessable 
 		}
 		if expectation.MaxUnticketed != nil {
 			unticketed := decisions[tgt].Unticketed
-			if unticketed > *expectation.MaxUnticketed {
-				failures = append(failures, fmt.Sprintf("%s unticketed=%d above ratchet maxUnticketed=%d", tgt, unticketed, *expectation.MaxUnticketed))
-			} else {
+			absent := strings.Join(missingRoots[tgt], ", ")
+			switch {
+			case unticketed <= *expectation.MaxUnticketed:
 				fmt.Fprintf(stdout, "RATCHET ok %s: unticketed=%d maxUnticketed=%d\n", tgt, unticketed, *expectation.MaxUnticketed)
+			case absent != "" && allowMissing:
+				fmt.Fprintf(stdout, "RATCHET skip %s: unticketed=%d maxUnticketed=%d not assessable, sibling root(s) absent: %s (-allow-missing-repos)\n",
+					tgt, unticketed, *expectation.MaxUnticketed, absent)
+			case absent != "":
+				missingSiblings = append(missingSiblings, fmt.Sprintf("%s: sibling root(s) not found: %s; their proofs were not counted, so unticketed=%d against maxUnticketed=%d cannot be judged",
+					tgt, absent, unticketed, *expectation.MaxUnticketed))
+			default:
+				failures = append(failures, fmt.Sprintf("%s unticketed=%d above ratchet maxUnticketed=%d", tgt, unticketed, *expectation.MaxUnticketed))
 			}
 		}
 	}
@@ -667,9 +692,16 @@ func checkRatchet(path string, features []feature, targets []string, assessable 
 	if ratchet.Release != nil {
 		failures = append(failures, checkReleaseRatchet(*ratchet.Release, targets, progress, stdout)...)
 	}
+	var sections []string
 	if len(failures) > 0 {
 		sort.Strings(failures)
-		return fmt.Errorf("coverage ratchet failed:\n  %s", strings.Join(failures, "\n  "))
+		sections = append(sections, "coverage ratchet failed:\n  "+strings.Join(failures, "\n  "))
+	}
+	if len(missingSiblings) > 0 {
+		sections = append(sections, "missing sibling checkout (not a ratchet regression):\n  "+strings.Join(missingSiblings, "\n  "))
+	}
+	if len(sections) > 0 {
+		return errors.New(strings.Join(sections, "\n"))
 	}
 	return nil
 }
@@ -736,6 +768,58 @@ func scanRoots(jobs []scanJob, stdout io.Writer) (covered, shared map[string]map
 		delete(assessable, tgt)
 	}
 	return covered, shared, assessable
+}
+
+// missingSiblingRoots lists, per assessable target, the absent roots that would
+// have credited it (CORE-4787). The web surface is assessable from Core's own
+// app tests, yet some of its proofs live only in ../beamfall-web: without that
+// checkout those cells look unproven and unticketed. Credit-only roots and roots
+// whose requiredUnless fallback exists are optional and not listed. (A target
+// with no present non-credit root is unassessable and so never listed.) A legacy root
+// that a present root replaces (its requiredUnless lies inside the legacy
+// root, as beamfall-apple-mobile-tv replaces beamfall-apple) is not listed for
+// the targets the replacement covers.
+func missingSiblingRoots(jobs []scanJob, assessable map[string]bool) map[string][]string {
+	missing := map[string][]string{}
+	seen := map[string]bool{}
+	replaced := map[string]bool{} // legacy dir + "\x00" + target
+	for _, job := range jobs {
+		if job.requiredUnless == "" {
+			continue
+		}
+		if _, err := os.Stat(job.dir); err != nil {
+			continue
+		}
+		for _, legacy := range jobs {
+			if legacy.dir != job.dir && strings.HasPrefix(job.requiredUnless, legacy.dir+"/") {
+				for _, tgt := range job.targets {
+					replaced[legacy.dir+"\x00"+tgt] = true
+				}
+			}
+		}
+	}
+	for _, job := range jobs {
+		if job.creditOnly {
+			continue
+		}
+		if _, err := os.Stat(job.dir); err == nil {
+			continue
+		}
+		if job.requiredUnless != "" {
+			if _, err := os.Stat(job.requiredUnless); err == nil {
+				continue
+			}
+		}
+		for _, tgt := range job.targets {
+			key := tgt + "\x00" + job.dir
+			if !assessable[tgt] || seen[key] || replaced[job.dir+"\x00"+tgt] {
+				continue
+			}
+			seen[key] = true
+			missing[tgt] = append(missing[tgt], job.dir)
+		}
+	}
+	return missing
 }
 
 // absentRoots lists, sorted and once each, the required scan roots that do
