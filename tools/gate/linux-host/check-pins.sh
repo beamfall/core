@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # check-pins.sh — fail when pins.env drifts from the versions core itself declares (CORE-4852):
-# Go from go.mod, and golangci-lint, govulncheck and the Node major from .github/workflows/gate.yml.
+# Go from go.mod, and golangci-lint, govulncheck and the Node major from .github/workflows/gate.yml;
+# and when the Debian base is named by a tag rather than a digest.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 core=$(cd "$here/../../.." && pwd)
@@ -23,5 +24,10 @@ check govulncheck "$GOVULNCHECK_VERSION" \
 # Core does not pin a Node release; its gate workflow names the major version.
 check "Node major" "${NODE_VERSION%%.*}" \
   "$(sed -n 's/^ *node-version: *//p' "$workflow" | head -n 1)" "$workflow"
+# The image name is a hash of pins.env and the Dockerfile: a base named by tag could change under it.
+case $(pin DEBIAN_IMAGE) in
+  *@sha256:????????????????????????????????????????????????????????????????) ;;
+  *) echo "check-pins: DEBIAN_IMAGE must name the base image by digest (NAME@sha256:...)" >&2; bad=1 ;;
+esac
 [ "$bad" -eq 0 ] && echo "check-pins: pins.env matches go.mod and $workflow"
 exit "$bad"

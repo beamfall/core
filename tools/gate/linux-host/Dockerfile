@@ -5,7 +5,8 @@
 # Not here, on purpose: Docker (the FFmpeg tone-map and image steps SKIP without
 # a daemon unless the change reaches them, and then the gate fails closed and
 # the run belongs on the Mac), Playwright browsers, Rust, and Android emulators.
-ARG DEBIAN_IMAGE=debian:trixie-slim
+# No default: pins.env names the base by digest, and check-pins.sh refuses a tag.
+ARG DEBIAN_IMAGE
 FROM ${DEBIAN_IMAGE}
 
 ARG GO_VERSION

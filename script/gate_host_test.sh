@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# gate_host_test.sh — the remote verdict path of script/gate-host.sh (CORE-4852).
+#
+# Builds a throwaway workspace (core, the workspace repo and every sibling the beamfall recipe
+# ships, each with a local "origin"), a host registry naming one ssh host, and a fake ssh on PATH.
+# The fake runs git's pushes and the repository setup locally and answers the gate run itself
+# with a scripted report, so each case checks what `gate-host.sh gate HOST` (what a routed
+# `make gate` runs) does with that report: only a complete, matching, green host run followed by
+# green macOS tails may pass.
+set -uo pipefail
+
+real=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/gate-host-test.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+failures=0
+fail() { echo "gate_host_test FAIL: $*" >&2; failures=$((failures + 1)); }
+
+# Isolate git and the slot queues from this machine's configuration and any enclosing gate.
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=$tmp/gitconfig
+git config --file "$GIT_CONFIG_GLOBAL" user.name "Gate Host Test"
+git config --file "$GIT_CONFIG_GLOBAL" user.email gate-host-test@example.invalid
+git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch main
+export BEAMFALL_GATE_SLOT_DIR=$tmp/slots BEAMFALL_GATE_HOSTS=$tmp/hosts.json
+unset BEAMFALL_GATE_SLOT_HELD BEAMFALL_GATE_SLOT_LABEL BEAMFALL_GATE_SLOT_NOWAIT GATE_MODE \
+  GITHUB_WORKFLOW BEAMFALL_SIBLINGS_ROOT BEAMFALL_SIBLINGS_MATCH GATE_BASE_SHA GATE_HEAD_SHA \
+  GATE_HOST_LOCAL GATE_HOST_TREE GATE_HOST_MACOS_SKIPS
+
+ws=$tmp/ws core=$tmp/ws/beamfall
+new_repo() { # new_repo DIR NAME: a repo with one commit, pushed to its own bare origin
+  git init -q "$1" && git init -q --bare "$tmp/origin/$2.git" &&
+    git -C "$1" remote add origin "$tmp/origin/$2.git" &&
+    echo "$2" >"$1/README" &&
+    git -C "$1" add -A && git -C "$1" commit -qm init && git -C "$1" push -q origin HEAD:main
+}
+new_repo "$ws" beamfall-workspace || exit 1
+for sib in beamfall-web beamfall-design-system beamfall-apple beamfall-apple-ui beamfall-android \
+  beamfall-android-ui beamfall-windows beamfall-relay; do
+  new_repo "$ws/$sib" "$sib" || exit 1
+done
+
+# Core: the real gate-host.sh and gate-slot.py, with stand-ins for what the remote path reads.
+mkdir -p "$core/script" "$core/tools/gate/linux-host"
+command cp -f "$real/script/gate-host.sh" "$real/script/gate-slot.py" "$core/script/"
+lh=$core/tools/gate/linux-host
+printf 'FROM scratch\n' >"$lh/Dockerfile"
+printf 'DEBIAN_IMAGE=debian@sha256:%064d\n' 0 >"$lh/pins.env"
+printf 'SECCOMP_MOBY_TAG=docker-v0.0.0\nSECCOMP_MOBY_SHA256=0\n' >"$lh/seccomp.env"
+printf '# stand-in\n' >"$lh/seccomp-gate.py"
+printf '#!/bin/sh\nexit 0\n' >"$lh/check-pins.sh"
+# shellcheck disable=SC2016 # expanded by the stand-ins when they run
+printf '#!/bin/sh\necho COMPOSE-TAIL-RAN\nexit "${FAKE_COMPOSE_RC:-0}"\n' >"$core/tools/gate/internet-exposure.sh"
+chmod +x "$lh/check-pins.sh" "$core/tools/gate/internet-exposure.sh"
+# shellcheck disable=SC2016 # make expands it
+printf 'web-ui-e2e-smoke:\n\t@echo E2E-TAIL-RAN; exit $${FAKE_E2E_RC:-0}\n' >"$core/Makefile"
+new_repo "$core" beamfall || exit 1
+# A branch ahead of main, as a gate on a PR head is.
+git -C "$core" checkout -q -b work && echo change >"$core/change" &&
+  git -C "$core" add change && git -C "$core" commit -qm change || exit 1
+
+cat >"$BEAMFALL_GATE_HOSTS" <<EOF
+{"hosts": {"fake": {"kind": "ssh", "ssh": "fakehost", "root": "$tmp/hostroot", "repos": ["beamfall"]}}}
+EOF
+
+# The fake ssh: options dropped, the remote command run here, except the gate run, which reads
+# its arguments (host root repo sha tree ...) and prints the report FAKE_SCENARIO names.
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/ssh" <<'FAKE'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+  case $1 in -o|-p|-i|-l|-F) shift 2 ;; -*) shift ;; *) break ;; esac
+done
+shift # the target
+cmd="$*"
+case $cmd in
+  "bash -s -- "*) ;;
+  *) exec bash -c "$cmd" ;;
+esac
+echo run >>"$FAKE_CALLS"
+cat >/dev/null
+eval "set -- ${cmd#bash -s -- }"
+host=$1 repo=$3 sha=$4 tree=$5
+e2e="SKIP web UI E2E smoke (pre-gate) elapsed_s=0 (needs a macOS host: goldens)"
+compose="SKIP internet-exposure gate elapsed_s=0 (needs a macOS host: no Compose)"
+verdict() { echo "gate-host $host $repo $sha rc=$1 seconds=1 log=$host:/runs/x.log"; }
+case $FAKE_SCENARIO in
+  green) echo "tree=$tree"; echo "$e2e"; verdict 0 ;;
+  green-compose) echo "tree=$tree"; echo "$e2e"; echo "$compose"; verdict 0 ;;
+  no-verdict) echo "tree=$tree"; echo "$e2e" ;;
+  dropped) echo "tree=$tree"; exit 255 ;;
+  red) echo "tree=$tree"; echo "$e2e"; verdict 2; exit 2 ;;
+  green-then-ssh-error) echo "tree=$tree"; echo "$e2e"; verdict 0; exit 255 ;;
+  other-sha) echo "tree=$tree"; echo "$e2e"; echo "gate-host $host $repo 0000000 rc=0 seconds=1 log=x" ;;
+  wrong-tree) echo "tree=0000000000000000000000000000000000000000"; echo "$e2e"; verdict 0 ;;
+  no-tree) echo "$e2e"; verdict 0 ;;
+  unknown-skip) echo "tree=$tree"; echo "$e2e"; echo "SKIP sandbox suite elapsed_s=0 (needs a macOS host: x)"; verdict 0 ;;
+  no-e2e-skip) echo "tree=$tree"; verdict 0 ;;
+  head-moves)
+    echo "tree=$tree"; echo "$e2e"; verdict 0
+    echo moved >"$FAKE_CORE/moved" && git -C "$FAKE_CORE" add moved && git -C "$FAKE_CORE" commit -qm moved ;;
+  *) echo "fake ssh: unknown scenario $FAKE_SCENARIO" >&2; exit 99 ;;
+esac
+FAKE
+chmod +x "$tmp/bin/ssh"
+export PATH=$tmp/bin:$PATH FAKE_CORE=$core FAKE_CALLS=$tmp/calls
+
+# check NAME WANT_RC SCENARIO [VAR=VALUE...]: run a routed gate and compare its status; output in $tmp/out
+check() {
+  local name=$1 want=$2 got
+  : >"$FAKE_CALLS"
+  ( cd "$core" && export FAKE_SCENARIO=$3 "${@:4}" && script/gate-host.sh gate fake ) >"$tmp/out" 2>&1
+  got=$?
+  if [ "$got" != "$want" ]; then
+    fail "$name: exit $got, want $want"; sed 's/^/    /' "$tmp/out" | tail -n 15 >&2; return 1
+  fi
+  if [ "$want" = 0 ] && ! grep -q '^gate-host: gate PASS for tree ' "$tmp/out"; then
+    fail "$name: exit 0 without the PASS line"; return 1
+  fi
+  if [ "$want" != 0 ] && grep -q 'gate PASS' "$tmp/out"; then
+    fail "$name: printed PASS but exited $got"; return 1
+  fi
+  return 0
+}
+has() { grep -q -- "$2" "$tmp/out" || fail "$1: output lacks '$2'"; }
+lacks() { ! grep -q -- "$2" "$tmp/out" || fail "$1: output has '$2'"; }
+
+check green 0 green && { has green E2E-TAIL-RAN; lacks green COMPOSE-TAIL-RAN; }
+check green-compose 0 green-compose && { has green-compose E2E-TAIL-RAN; has green-compose COMPOSE-TAIL-RAN; }
+# What the host shipped: HEAD and main for core, GitHub main as refs/heads/main for a sibling.
+sha=$(git -C "$core" rev-parse HEAD) main=$(git -C "$core" rev-parse main)
+for ref in "refs/gate/$sha" "refs/gate/$main" refs/gate-origin/main; do
+  git -C "$tmp/hostroot/repos/beamfall.git" rev-parse -q --verify "$ref" >/dev/null ||
+    fail "green: $ref was not shipped to the host"
+done
+[ "$(git -C "$tmp/hostroot/repos/beamfall-web.git" rev-parse refs/heads/main)" = \
+  "$(git -C "$ws/beamfall-web" rev-parse HEAD)" ] || fail "green: beamfall-web main was not shipped"
+
+# The host run must end with its own verdict line for this sha, matching ssh's status.
+check no-verdict 4 no-verdict && { has no-verdict 'no verdict line'; lacks no-verdict E2E-TAIL-RAN; }
+check dropped 255 dropped && lacks dropped E2E-TAIL-RAN
+check red 2 red && lacks red E2E-TAIL-RAN
+check green-then-ssh-error 255 green-then-ssh-error && has green-then-ssh-error 'ssh exited 255'
+check other-sha 4 other-sha && lacks other-sha E2E-TAIL-RAN
+# ...and report gating the tree it was sent.
+check wrong-tree 4 wrong-tree && { has wrong-tree 'did not report gating tree'; lacks wrong-tree E2E-TAIL-RAN; }
+check no-tree 4 no-tree && lacks no-tree E2E-TAIL-RAN
+
+# Skipped macOS-only steps: only the two the Mac can run, and core's smoke must be among them.
+check unknown-skip 1 unknown-skip && { has unknown-skip 'cannot run here'; lacks unknown-skip E2E-TAIL-RAN; }
+check no-e2e-skip 1 no-e2e-skip && has no-e2e-skip 'did not report skipping the web UI E2E smoke'
+
+# A red local tail fails the gate (make exits 2 for a failed recipe).
+check e2e-tail-red 2 green FAKE_E2E_RC=1 && has e2e-tail-red E2E-TAIL-RAN
+check compose-tail-red 1 green-compose FAKE_COMPOSE_RC=1 && lacks compose-tail-red E2E-TAIL-RAN
+
+# A head that moves during the run is not the head the verdict binds.
+check head-moves 2 head-moves && has head-moves 'HEAD moved'
+git -C "$core" reset -q --hard HEAD~1
+
+# Uncommitted work: refused before anything reaches the host.
+echo dirty >"$core/untracked"
+check dirty-untracked 2 green && { has dirty-untracked 'uncommitted or untracked'; [ ! -s "$FAKE_CALLS" ] || fail "dirty-untracked: the host was asked to gate"; }
+command rm -f "$core/untracked"
+echo edit >>"$core/change"
+check dirty-modified 2 green && { [ ! -s "$FAKE_CALLS" ] || fail "dirty-modified: the host was asked to gate"; }
+git -C "$core" checkout -q -- change
+
+if [ "$failures" -ne 0 ]; then echo "gate_host_test: $failures failure(s)" >&2; exit 1; fi
+echo "gate_host_test: ok"
