@@ -38,9 +38,10 @@ these calls take effect only inside a namespace that user owns. That is still mo
 than Docker's default: in its own user namespace the gate user holds namespaced capabilities such
 as `CAP_NET_ADMIN`, which reach code (netfilter among it) behind past user-namespace escapes, so
 keep the host's kernel patched. Only the gate's own checkouts run there. `script/gate-host.sh`
-refuses to run without `<root>/seccomp.json`, or when `<root>/seccomp.pin` (written by
-`provision.sh`) differs from `SECCOMP_MOBY_SHA256`; `provision.sh` refuses a host whose Docker
-version is not `SECCOMP_MOBY_TAG`.
+refuses to run without `<root>/seccomp.json`, when `<root>/seccomp.pin` (written by
+`provision.sh`: `SECCOMP_MOBY_TAG`, `SECCOMP_MOBY_SHA256` and the sha256 of `seccomp-gate.py`)
+differs from the checkout's, or when the host's Docker is no longer `SECCOMP_MOBY_TAG`;
+`provision.sh` refuses such a host too. A change to `seccomp-gate.py` therefore needs a reprovision.
 
 bubblewrap also mounts a fresh `/proc`, which the kernel refuses while Docker over-mounts parts of
 the container's `/proc` (`/proc/kcore`, `/proc/sys` and others). The container therefore runs with

@@ -1567,7 +1567,7 @@ run_compose_step() {
   shift
   if [[ "${GATE_LINUX:-0}" == "1" ]] && ! docker compose version >/dev/null 2>&1; then
     gate_metric "$name" skip 0 0 "scope:compose:no-compose"
-    echo "SKIP $name elapsed_s=0 (needs a macOS host: Docker Compose renders the public stack; the routed gate runs it on the Mac)"
+    echo "SKIP $name elapsed_s=0 (needs a macOS host: no Docker Compose here to render the public stack; a routed gate runs it on the Mac, a bare gate-linux leaves it unrun)"
   else
     run_step "$name" "$@"
   fi

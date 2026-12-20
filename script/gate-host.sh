@@ -152,7 +152,8 @@ run_remote() {
   pid=$!
   # $out is remote()'s output file; take it along, since the EXIT trap does not know it.
   # The tee behind it writes $out.done after ssh ends: give it a moment so nothing is left behind.
-  trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  # Close our end of its pipe first, or tee sees no EOF until this shell exits.
+  trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exec >&-
         for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "${out:-}.done" ] && break; sleep 0.1; done
         rm -f "${out:-}" "${out:-}.done"; exit 143' INT TERM HUP
   wait "$pid"; rc=$?
@@ -202,10 +203,11 @@ remote() {
     pins="$pins,$name=$sibsha"
   done
 
-  # The host must run the profile this commit pins (provision.sh records it in seccomp.pin).
-  local seccomp_sha
-  seccomp_sha=$(sed -n 's/^SECCOMP_MOBY_SHA256=//p' "$toplevel/tools/gate/linux-host/seccomp.env")
-  [ -n "$seccomp_sha" ] || die "tools/gate/linux-host/seccomp.env has no SECCOMP_MOBY_SHA256" 3
+  # The host must run the profile this commit pins: provision.sh records the same line in
+  # seccomp.pin (Docker tag, upstream profile sha256, generator sha256).
+  local seccomp_sha lh=$toplevel/tools/gate/linux-host
+  seccomp_sha="$(sed -n 's/^SECCOMP_MOBY_TAG=//p' "$lh/seccomp.env") $(sed -n 's/^SECCOMP_MOBY_SHA256=//p' "$lh/seccomp.env") $(shasum -a 256 "$lh/seccomp-gate.py" | cut -d' ' -f1)"
+  case $seccomp_sha in docker-v*" "?*" "?*) ;; *) die "cannot read the seccomp pin from $lh" 3 ;; esac
 
   out=$(mktemp "${TMPDIR:-/tmp}/gate-host.XXXXXX") || exit 3
   # ssh joins its arguments into one command line for the remote shell: quote each one.
@@ -261,7 +263,10 @@ start=$(date +%s)
 # fresh /proc bubblewrap mounts; the gate user still cannot write /proc/sys or read /proc/kcore.
 [ -s "$root/seccomp.json" ] || { echo "gate-host: no $root/seccomp.json; run tools/gate/linux-host/provision.sh" >&2; exit 3; }
 [ "$(cat "$root/seccomp.pin" 2>/dev/null)" = "$seccomp_sha" ] ||
-  { echo "gate-host: $root/seccomp.json is not the profile seccomp.env pins; run tools/gate/linux-host/provision.sh" >&2; exit 3; }
+  { echo "gate-host: $root/seccomp.json is not the profile this commit pins; run tools/gate/linux-host/provision.sh" >&2; exit 3; }
+# The profile is the default of one Docker release: refuse once the host's Docker has moved on.
+[ "docker-v$(docker version --format '{{.Server.Version}}')" = "${seccomp_sha%% *}" ] ||
+  { echo "gate-host: Docker is no longer ${seccomp_sha%% *}, which the seccomp profile pins; refresh the pin" >&2; exit 3; }
 docker run --rm --name "$name" --init --security-opt seccomp="$root/seccomp.json" --security-opt systempaths=unconfined ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
     -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" -v "$tmp:/tmp" \
     -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" \
