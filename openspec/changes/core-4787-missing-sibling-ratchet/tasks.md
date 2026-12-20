@@ -12,3 +12,7 @@
       targets; `tools/gate/gate_scope_test.sh` covers the waiver passthrough and release refusal
 - [x] 1.6 `script/client-drm-eme-check_test.sh` and `tools/gate/secret-scan_test.sh`: start
       strict when the canary exports `ALLOW_MISSING_NATIVE_REPOS=1`
+- [x] 1.7 `script/crossrepo-conformance.sh`: `ALLOW_MISSING_NATIVE_REPOS=1` skips an absent
+      workspace registry outside release mode; `script/crossrepo-conformance_pin_test.sh` starts
+      strict and covers the skip and the release refusal
+- [x] 1.8 `cmd/featurecheck/main_test.go`: fixture directory mode passes gosec

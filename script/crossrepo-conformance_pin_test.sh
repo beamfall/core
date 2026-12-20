@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The clean-checkout canary exports ALLOW_MISSING_NATIVE_REPOS=1 for the whole gate; the
+# cases below start strict and set the waiver only where they test it (CORE-4787).
+unset ALLOW_MISSING_NATIVE_REPOS GATE_MODE GITHUB_WORKFLOW
+CASE_ENV=()
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/beamfall-crossrepo-pin-test.XXXXXX")" && pwd -P)"
@@ -78,7 +82,7 @@ run_case() {
     GIT_CONFIG_COUNT=1 "GIT_CONFIG_KEY_0=url.$CONSUMER.insteadOf" "GIT_CONFIG_VALUE_0=$DEFAULT_CONSUMER_URL")
   [[ -z "$CASE_CONSUMER_SOURCE" ]] || source_env=("BEAMFALL_CROSSREPO_CONSUMER_SOURCE=$CASE_CONSUMER_SOURCE")
   set +e
-  env "${workspace_env[@]}" "${source_env[@]}" \
+  env "${workspace_env[@]}" "${source_env[@]}" ${CASE_ENV[@]+"${CASE_ENV[@]}"} \
     BEAMFALL_CROSSREPO_RUNNER_SUPERVISED=1 \
     BEAMFALL_CROSSREPO_FIXTURE_SUPERVISED=1 \
     BEAMFALL_CROSSREPO_TMP="$run_tmp" \
@@ -100,6 +104,22 @@ run_case no-workspace
   || fail_case "missing workspace registry did not fail closed"
 grep -F "workspace contract registry unresolved: set BEAMFALL_WORKSPACE_ROOT" "$CASE_LOG" >/dev/null \
   || fail_case "missing-workspace diagnostic not found"
+
+# CORE-4787: the core-only waiver skips only the absent workspace, and never in release mode.
+CASE_ENV=(ALLOW_MISSING_NATIVE_REPOS=1)
+run_case no-workspace-waived
+[[ "$CASE_STATUS" -eq 0 ]] \
+  || fail_case "ALLOW_MISSING_NATIVE_REPOS=1 did not waive the absent workspace"
+grep -F "SKIP crossrepo-conformance: no workspace registry" "$CASE_LOG" >/dev/null \
+  || fail_case "waived missing-workspace SKIP not found"
+CASE_ENV=(ALLOW_MISSING_NATIVE_REPOS=1 GATE_MODE=release)
+run_case no-workspace-waived-release
+[[ "$CASE_STATUS" -ne 0 ]] \
+  || fail_case "release mode accepted the missing-workspace waiver"
+grep -F "release mode cannot waive a missing workspace registry" "$CASE_LOG" >/dev/null \
+  || fail_case "release-mode waiver refusal not found"
+# A workspace that is found is still checked under the waiver.
+CASE_ENV=(ALLOW_MISSING_NATIVE_REPOS=1)
 
 CASE_WORKSPACE="$TMP"
 run_case workspace-without-registry

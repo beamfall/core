@@ -23,7 +23,12 @@ release mode refuses the waiver.
 - **The gate passes the waiver** for `ALLOW_MISSING_NATIVE_REPOS=1` and refuses that setting in
   release mode, as the Makefile's native-repo checks already do. It prints a warning when the
   waiver applies, because it can also hide a real unticketed regression on that surface.
-- **The DRM/EME check and secret-scan selftests start strict**, so the waiver the canary exports
+- **Cross-repo wire conformance waives only the absent workspace.** With
+  `ALLOW_MISSING_NATIVE_REPOS=1` and no workspace registry to find, `make crossrepo-conformance`
+  prints `SKIP crossrepo-conformance: ...` instead of failing: a core-only checkout cannot hold the
+  private workspace registry. Release mode refuses the waiver, and a registry that is found is
+  still checked.
+- **The DRM/EME check, secret-scan and cross-repo pin selftests start strict**, so the waiver the canary exports
   does not break their missing-repo and store-release assertions.
 
 ## Non-goals
