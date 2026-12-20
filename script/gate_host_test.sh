@@ -128,7 +128,7 @@ case $1 in
        while [ $# -gt 0 ]; do
          case $1 in
            --name) name=$2; shift 2 ;;
-           -e) case $2 in TREE=*) tree=${2#TREE=} ;; esac; shift 2 ;;
+           -e) case $2 in TREE=*) tree=${2#TREE=} ;; BRANCH_NS=*) echo "env $2" >>"$FAKE_CALLS" ;; esac; shift 2 ;;
            -v|--security-opt) shift 2 ;;
            -*) shift ;;
            *) break ;;
@@ -199,10 +199,14 @@ check green 0 green && { has green E2E-TAIL-RAN; lacks green COMPOSE-TAIL-RAN; }
 check green-compose 0 green-compose && { has green-compose E2E-TAIL-RAN; has green-compose COMPOSE-TAIL-RAN; }
 # What the host shipped: HEAD and main for core, GitHub main as refs/heads/main for a sibling.
 sha=$(git -C "$core" rev-parse HEAD) main=$(git -C "$core" rev-parse main)
-for ref in "refs/gate/$sha" "refs/gate/$main" refs/gate-origin/main; do
+for ref in "refs/gate/$sha" "refs/gate/$main"; do
   git -C "$tmp/hostroot/repos/beamfall.git" rev-parse -q --verify "$ref" >/dev/null ||
     fail "green: $ref was not shipped to the host"
 done
+# The branches go to a namespace of this run's own (the fake host does not run the remote script,
+# so nothing drops it here).
+grep -qE '^refs/gate-origin/[A-Za-z0-9-]+-[0-9]+-[0-9]+/main$' \
+  <<<"$(git -C "$tmp/hostroot/repos/beamfall.git" for-each-ref --format='%(refname)' refs/gate-origin/)" || fail "green: the branches were not shipped to a run namespace"
 [ "$(git -C "$tmp/hostroot/repos/beamfall-web.git" rev-parse refs/heads/main)" = \
   "$(git -C "$ws/beamfall-web" rev-parse HEAD)" ] || fail "green: beamfall-web main was not shipped"
 
@@ -240,6 +244,10 @@ git -C "$core" checkout -q -- change
 
 # The real remote script: a green run gates in a container that is removed afterwards...
 check host-green 0 host && { has host-green E2E-TAIL-RAN; grep -q '^rm beamfall-gate-' "$FAKE_CALLS" || fail "host-green: the container was not removed"; }
+# ...that fetched the branches from its own namespace, which the host drops afterwards.
+ns=$(sed -n 's/^env BRANCH_NS=//p' "$FAKE_CALLS")
+case $ns in refs/gate-origin/?*) ;; *) fail "host-green: no branch namespace reached the container ($ns)" ;; esac
+[ -z "$(git -C "$hostroot/repos/beamfall.git" for-each-ref "$ns/")" ] || fail "host-green: $ns was left on the host"
 # ...a red one fails...
 check host-red 2 host FAKE_DOCKER=red && lacks host-red E2E-TAIL-RAN
 # ...an account that cannot give /work to the gate user starts nothing...
