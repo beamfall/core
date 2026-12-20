@@ -32,6 +32,7 @@
 # then the macOS-only steps here in this machine's slot (today the web UI E2E smoke, whose
 # goldens are macOS-rendered). Its status is the gate's status for the same tree, so the receipt
 # corvint-tasks records binds that tree. `route auto` picks a host when the gate starts.
+# A release gate (GATE_MODE=release) is never routed: it runs on the Mac.
 #
 # Exit status: the gate's own; 2 for usage errors or a refused checkout; 3 when the host could
 # not be prepared or reached; 4 when the host ended without a verdict line.
@@ -108,11 +109,18 @@ pick() {
   echo local
 }
 
+# A release gate must run every required step in one place and rejects skips: never split it.
+release_mode() { [[ "${GATE_MODE:-}" == release || "${GITHUB_WORKFLOW:-}" == release-gate ]]; }
+
 resolve() { # resolve HOST|auto: a concrete host name
   case $1 in
     auto) pick ;;
     local|mac) echo local ;;
     *) [ "$(host_field "$1" kind)" = ssh ] || die "$1 is not an ssh host in $registry" 2
+       case " $(host_field "$1" repos) " in
+         *" $repo "*) ;;
+         *) die "$1 does not list $repo in $registry; gate it on the Mac" 2 ;;
+       esac
        echo "$1" ;;
   esac
 }
@@ -208,20 +216,25 @@ remote() {
   local seccomp_sha lh=$toplevel/tools/gate/linux-host
   seccomp_sha="$(sed -n 's/^SECCOMP_MOBY_TAG=//p' "$lh/seccomp.env") $(sed -n 's/^SECCOMP_MOBY_SHA256=//p' "$lh/seccomp.env") $(shasum -a 256 "$lh/seccomp-gate.py" | cut -d' ' -f1)"
   case $seccomp_sha in docker-v*" "?*" "?*) ;; *) die "cannot read the seccomp pin from $lh" 3 ;; esac
+  # And the image provision.sh builds from this commit's Dockerfile and pins.env (same tag rule).
+  local want_image
+  want_image=beamfall-gate:$(cat "$lh/Dockerfile" "$lh/pins.env" | shasum -a 256 | cut -c1-12) || exit 3
 
   out=$(mktemp "${TMPDIR:-/tmp}/gate-host.XXXXXX") || exit 3
   # ssh joins its arguments into one command line for the remote shell: quote each one.
   local args
   args=$(printf '%q ' "$host" "$root" "$repo" "$sha" "$tree" "${main:-}" "$pins" "$gate_target" \
-    "$prepare" "${cpus:-}" "${memory:-}" "$seccomp_sha")
+    "$prepare" "${cpus:-}" "${memory:-}" "$seccomp_sha" "$want_image")
   run_remote "${ssh_opts[@]}" "$ssh_target" "bash -s -- $args" \
       > >(tee "$out"; : >"$out.done") <<'REMOTE'
 # Braces: bash reads the whole script before running any of it, so no step can read the rest of
 # this script as its stdin (CORE-4291).
 {
-host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11} seccomp_sha=${12}
+host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11} seccomp_sha=${12} want_image=${13}
 mkdir -p "$root/runs" "$root/locks" "$root/ws"
 image=$(cat "$root/image" 2>/dev/null) || { echo "gate-host: $root/image missing; run provision.sh"; exit 3; }
+[ "$image" = "$want_image" ] ||
+  { echo "gate-host: $host has image $image, not $want_image that this commit builds; run tools/gate/linux-host/provision.sh"; exit 3; }
 name=beamfall-gate-${sha:0:12}-$$
 log=$root/runs/$repo-${sha:0:12}-$target.log
 # Stopping the caller drops ssh but sends no hangup here (no tty): watch the nearest sshd
@@ -276,7 +289,10 @@ set -uo pipefail
 for pin in ${PINS//,/ }; do
   name=${pin%%=*} rev=${pin##*=} dir=/work/${pin%%=*}
   [ "$name" = beamfall-workspace ] && dir=/work
-  [ -e "$dir/.git" ] || git init -q "$dir" || exit 3
+  # Fresh git metadata every run: an earlier gate could leave hooks, config or filters in .git
+  # that change files at checkout. The objects stay in the read-only mirror (alternates).
+  rm -rf "$dir/.git" && git init -q "$dir" &&
+    echo "/repos/$name.git/objects" >"$dir/.git/objects/info/alternates" || exit 3
   refs=("+refs/gate/$rev:refs/gate/$rev")
   # Both main refs, as in a Mac checkout: gate.sh scopes steps by the diff from main and treats
   # a missing refs/heads/main as an unprovable range, which runs every scoped step.
@@ -290,6 +306,7 @@ for pin in ${PINS//,/ }; do
 done
 cd "/work/$REPO" || exit 3
 [ "$(git rev-parse "HEAD^{tree}")" = "$TREE" ] || { echo "tree mismatch after checkout"; exit 3; }
+[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "checkout differs from $TREE"; exit 3; }
 echo "tree=$TREE"
 # GOWORK unset, not "off": the step-reuse selftest keys on `go env GOWORK` (CORE-1010).
 unset GOWORK
@@ -345,7 +362,11 @@ PY
       '') cat "$route_file" 2>/dev/null || echo local ;;
       --resolve)
         # Unrouted (the usual case) needs no registry: answer without reading it.
-        if [ -f "$route_file" ]; then resolve "$(cat "$route_file")"; else echo local; fi ;;
+        if [ ! -f "$route_file" ]; then echo local
+        elif release_mode; then
+          echo "gate-host: a release gate runs on the Mac; ignoring the route to $(cat "$route_file")" >&2
+          echo local
+        else resolve "$(cat "$route_file")"; fi ;;
       --clear) rm -f "$route_file" ;;
       *) [ $# -eq 1 ] || usage
          case $1 in auto|local) ;; *) resolve "$1" >/dev/null || exit 2 ;; esac
@@ -362,6 +383,7 @@ PY
     done
     host=$(resolve "$want") || exit $?
     if [ "$host" = local ]; then exec make -C "$toplevel" "${gate_target:-gate}"; fi
+    ! release_mode || die "a release gate runs on the Mac only; unset GATE_MODE or gate here" 2
     recipe "$repo" || die "no Linux gate recipe for $repo; gate it on the Mac" 2
     require_clean
     run_on "$host" "${gate_target:-$target}" ;;
@@ -369,6 +391,7 @@ PY
     [ $# -eq 1 ] || usage
     host=$(resolve "$1") || exit $?
     [ "$host" != local ] || die "gate needs a remote host; make gate gates locally itself" 2
+    ! release_mode || die "a release gate runs on the Mac only; unset GATE_MODE or gate here" 2
     recipe "$repo" || die "no Linux gate recipe for $repo; gate it on the Mac" 2
     require_clean
     tree=$(git -C "$toplevel" rev-parse 'HEAD^{tree}')

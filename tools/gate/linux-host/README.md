@@ -92,4 +92,10 @@ Limits:
   cannot reach them (the Mac, with a daemon, always runs them) and fail when it can; gate such a
   change on the Mac.
 - Uncommitted changes are refused: the host gates commits.
+- A release gate (`GATE_MODE=release`) is never split: a routed worktree gates it on the Mac, and
+  `run` or `gate` refuse it.
+- Every run uses the image `provision.sh` builds from the checkout's `Dockerfile` and `pins.env`,
+  and refuses a host that still has another; a change to either needs a reprovision.
+- Each run starts its checkouts with fresh git metadata (objects come from the read-only mirrors),
+  so nothing an earlier gate wrote under `.git` reaches the next one.
 - Each run's log stays on the host under `<root>/runs/`.
