@@ -70,6 +70,9 @@ seccomp_pin="$SECCOMP_MOBY_TAG $SECCOMP_MOBY_SHA256 $(shasum -a 256 "$here/secco
 ssh -o BatchMode=yes "$ssh_target" "bash -s -- $(printf '%q ' "$root" "$tag" "$seccomp_pin")" <<'REMOTE'
 set -euo pipefail
 root=$1 tag=$2 seccomp_pin=$3
+# The caches and /work belong to the image's gate user (uid 1000): only root or that user can make
+# them so.
+case $(id -u) in 0|1000) ;; *) echo "provision: the ssh account must be root or uid 1000, not uid $(id -u)" >&2; exit 1 ;; esac
 mkdir -p "$root"/cache/{go-build,go-mod,npm,gradle,golangci-lint} "$root"/repos "$root"/ws "$root"/tmp "$root"/runs "$root"/locks
 chown -R 1000:1000 "$root"/cache "$root"/ws
 printf '%s\n' "$tag" >"$root/image"

@@ -636,6 +636,37 @@ class GateLatestTest(unittest.TestCase):
         self.assertEqual(local.wait(timeout=30), 0)
         self.assertTrue(self.event_seen("start local"))
 
+    def test_routed_gate_skips_machine_slot(self) -> None:
+        """CORE-4852: a routed gate holds its host's slot, not the Mac's: it
+        starts while another gate holds the machine slot."""
+        slot_script = self.repository / "script/gate-slot.py"
+        slot_script.parent.mkdir()
+        shutil.copy2(Path(__file__).resolve().parents[2] / "script/gate-slot.py", slot_script)
+        slot_environment = os.environ.copy()
+        for name in ("BEAMFALL_GATE_SLOT_HELD", "BEAMFALL_GATE_SLOT_NOWAIT"):
+            slot_environment.pop(name, None)
+        slot_environment["BEAMFALL_GATE_SLOT_DIR"] = str(self.directory / "slot")
+        held = self.directory / "slot-held"
+        holder = subprocess.Popen(
+            [sys.executable, str(slot_script), "enqueue", "--",
+             sys.executable, "-c",
+             f"import pathlib, time; pathlib.Path({str(held)!r}).touch(); time.sleep(60)"],
+            env=slot_environment,
+        )
+        self.addCleanup(lambda: (holder.terminate(), holder.wait(timeout=10)))
+        self.wait_for(held.exists, "the slot holder did not start")
+
+        command, environment = self.invocation(self.directory / "slot-state", "exit", "routed", 0, 0)
+        environment.update(
+            {k: v for k, v in slot_environment.items() if k == "BEAMFALL_GATE_SLOT_DIR"},
+            GATE_LATEST_ROUTED="1",
+        )
+        for name in ("BEAMFALL_GATE_SLOT_HELD", "BEAMFALL_GATE_SLOT_NOWAIT"):
+            environment.pop(name, None)
+        self.assertEqual(subprocess.run(command, env=environment, timeout=30).returncode, 0)
+        self.assertTrue(self.event_seen("start routed"))
+        self.assertIsNone(holder.poll(), "the slot holder ended early")
+
     def test_outer_checks_execute_once_for_winning_generation(self) -> None:
         state = self.directory / "outer-state"
         old_command, old_environment = self.invocation(

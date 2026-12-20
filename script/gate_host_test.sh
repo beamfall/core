@@ -78,6 +78,11 @@ case $cmd in
   *) exec bash -c "$cmd" ;;
 esac
 echo run >>"$FAKE_CALLS"
+# host: the real remote script, with stand-ins for Docker and the host tools (fake-host/).
+if [ "$FAKE_SCENARIO" = host ]; then
+  eval "set -- ${cmd#bash -s -- }"
+  exec env PATH="$FAKE_HOSTBIN:$PATH" bash -s -- "$@"
+fi
 cat >/dev/null
 eval "set -- ${cmd#bash -s -- }"
 host=$1 repo=$3 sha=$4 tree=$5
@@ -104,6 +109,57 @@ esac
 FAKE
 chmod +x "$tmp/bin/ssh"
 export PATH=$tmp/bin:$PATH FAKE_CORE=$core FAKE_CALLS=$tmp/calls
+
+# The host's tools for the real remote script. The fake docker runs no container: `run` records
+# its name and pid and answers as FAKE_DOCKER says (hang: sleeps until removed); `rm` records the
+# name and kills that "container". flock, chown and tail --pid stand in for what macOS lacks or
+# the test user may not do.
+hostbin=$tmp/hostbin; mkdir -p "$hostbin" "$tmp/containers"
+cat >"$hostbin/docker" <<'FAKE'
+#!/usr/bin/env bash
+case $1 in
+  version) echo 0.0.0 ;;
+  rm) name=${*: -1}; echo "rm $name" >>"$FAKE_CALLS"
+      [ -f "$FAKE_CONTAINERS/$name" ] && kill "$(cat "$FAKE_CONTAINERS/$name")" 2>/dev/null
+      rm -f "$FAKE_CONTAINERS/$name" ;;
+  run) shift; name= tree=
+       while [ $# -gt 0 ]; do
+         case $1 in
+           --name) name=$2; shift 2 ;;
+           -e) case $2 in TREE=*) tree=${2#TREE=} ;; esac; shift 2 ;;
+           -v|--security-opt) shift 2 ;;
+           -*) shift ;;
+           *) break ;;
+         esac
+       done
+       echo "run $name" >>"$FAKE_CALLS"; echo $$ >"$FAKE_CONTAINERS/$name"
+       case ${FAKE_DOCKER:-green} in
+         green) echo "tree=$tree"; echo "SKIP web UI E2E smoke (pre-gate) elapsed_s=0 (needs a macOS host: goldens)" ;;
+         red) echo "tree=$tree"; exit 2 ;;
+         hang) exec sleep 300 ;;
+       esac ;;
+  *) echo "fake docker: $*" >&2; exit 99 ;;
+esac
+FAKE
+printf '#!/bin/sh
+exit 0
+' >"$hostbin/flock"
+printf '#!/bin/sh
+exit 0
+' >"$hostbin/chown"
+cat >"$hostbin/tail" <<'FAKE'
+#!/usr/bin/env bash
+# tail -n +1 -f --pid=PID FILE: the whole file once PID has gone.
+pid=${3#--pid=}
+while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+cat "${*: -1}"
+FAKE
+chmod +x "$hostbin"/*
+hostroot=$tmp/hostroot; mkdir -p "$hostroot"
+cat "$lh/Dockerfile" "$lh/pins.env" | shasum -a 256 | cut -c1-12 | sed 's/^/beamfall-gate:/' >"$hostroot/image"
+echo '{}' >"$hostroot/seccomp.json"
+echo "docker-v0.0.0 0 $(shasum -a 256 "$lh/seccomp-gate.py" | cut -d' ' -f1)" >"$hostroot/seccomp.pin"
+export FAKE_HOSTBIN=$hostbin FAKE_CONTAINERS=$tmp/containers
 
 # check NAME WANT_RC SCENARIO [VAR=VALUE...]: run a routed gate and compare its status; output in $tmp/out
 check() {
@@ -165,6 +221,32 @@ command rm -f "$core/untracked"
 echo edit >>"$core/change"
 check dirty-modified 2 green && { [ ! -s "$FAKE_CALLS" ] || fail "dirty-modified: the host was asked to gate"; }
 git -C "$core" checkout -q -- change
+
+# The real remote script: a green run gates in a container that is removed afterwards...
+check host-green 0 host && { has host-green E2E-TAIL-RAN; grep -q '^rm beamfall-gate-' "$FAKE_CALLS" || fail "host-green: the container was not removed"; }
+# ...a red one fails...
+check host-red 2 host FAKE_DOCKER=red && lacks host-red E2E-TAIL-RAN
+# ...and a caller that goes away mid-run takes its container with it.
+( cd "$core" && FAKE_SCENARIO=host FAKE_DOCKER=hang script/gate-host.sh gate fake ) >"$tmp/out" 2>&1 &
+caller=$!
+container=
+for _ in $(seq 300); do
+  for f in "$FAKE_CONTAINERS"/beamfall-gate-*; do [ -e "$f" ] && container=$f; done
+  [ -n "$container" ] && break; sleep 0.1
+done
+if [ -z "$container" ]; then
+  fail "host-disconnect: the container never started"; kill "$caller" 2>/dev/null
+else
+  cpid=$(cat "$container")
+  # What the remote side sees when ssh goes: its shell is stopped (the watchdog's case ends the same).
+  remote_pid=$(sed -n 's/.* pid=\([0-9]*\) .*/\1/p' "$hostroot/locks/gate.holder")
+  kill -TERM "$remote_pid"
+  wait "$caller" && fail "host-disconnect: the gate passed"
+  [ ! -e "$container" ] || fail "host-disconnect: the container was not removed"
+  ! kill -0 "$cpid" 2>/dev/null || { fail "host-disconnect: the container still runs"; kill "$cpid"; }
+  ! ls -d "$hostroot"/tmp/beamfall-gate-* >/dev/null 2>&1 || fail "host-disconnect: the run's /tmp is left"
+  ! grep -q 'gate PASS' "$tmp/out" || fail "host-disconnect: printed PASS"
+fi
 
 # A caller's own workspace (manifest, contract registry) is not what the host gates against.
 check workspace-root 2 green BEAMFALL_WORKSPACE_ROOT="$ws" &&

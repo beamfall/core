@@ -299,7 +299,8 @@ fi
 # The watchdog may have fired while this waited for the lock: start nothing for a caller that left.
 if [ "$sshd" -gt 1 ] && ! kill -0 "$sshd" 2>/dev/null; then exit 3; fi
 echo "$repo ${sha:0:12} $target pid=$$ since=$(date -u +%FT%TZ)" >"$root/locks/gate.holder"
-chown 1000:1000 "$root/ws"
+chown 1000:1000 "$root/ws" ||
+  { echo "gate-host: cannot give $root/ws to the gate user (uid 1000): ssh in as root or uid 1000" >&2; exit 3; }
 mkdir -p "$tmp" && chmod 1777 "$tmp" || exit 3
 start=$(date +%s)
 : >"$log"

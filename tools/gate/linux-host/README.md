@@ -21,7 +21,9 @@ steps and the receipt.
 
 ## Set up a host
 
-The host needs Docker, `flock`, git and key-based ssh from the Mac as a user that can run Docker.
+The host needs Docker, `flock`, git and key-based ssh from the Mac as root or as uid 1000 (the
+image's gate user, which owns the caches and `/work`), with access to Docker. `provision.sh`
+refuses any other account.
 The image needs about 3 GB in Docker's image store, plus caches under `root`.
 
 ```sh
@@ -95,8 +97,9 @@ Limits:
   cannot reach them (the Mac, with a daemon, always runs them) and fail when it can; gate such a
   change on the Mac.
 - Uncommitted changes are refused: the host gates commits.
-- A gate that sets `BEAMFALL_SIBLINGS_ROOT`, `BEAMFALL_SIBLINGS_MATCH`, `GATE_BASE_SHA` or
-  `GATE_HEAD_SHA` (a merge train's own sibling layout or scope range) stays on the Mac: a routed
+- A gate that sets `BEAMFALL_WORKSPACE_ROOT`, `BEAMFALL_SIBLINGS_ROOT`, `BEAMFALL_SIBLINGS_MATCH`,
+  `GATE_BASE_SHA` or `GATE_HEAD_SHA` (its own workspace, a merge train's own sibling layout or
+  scope range) stays on the Mac: a routed
   `make gate` ignores the route, and `run` or `gate` refuse it. `run --host local` gates here even in
   a routed worktree.
 - Siblings the gate reads only when present (`beamfall-apple-mobile-tv`, `beamfall-tizen`,
