@@ -120,7 +120,7 @@ cat >"$hostbin/docker" <<'FAKE'
 #!/usr/bin/env bash
 case $1 in
   # (FAKE_SLOW_START: a start slow enough that the watchdog fires before `docker run`.)
-  version) [ -z "${FAKE_SLOW_START:-}" ] || sleep 3; echo 0.0.0 ;;
+  version) [ -z "${FAKE_SLOW_START:-}" ] || sleep 6; echo 0.0.0 ;;
   rm) name=${*: -1}; echo "rm $name" >>"$FAKE_CALLS"
       [ -f "$FAKE_CONTAINERS/$name" ] && kill "$(cat "$FAKE_CONTAINERS/$name")" 2>/dev/null
       rm -f "$FAKE_CONTAINERS/$name" ;;
@@ -128,7 +128,7 @@ case $1 in
        while [ $# -gt 0 ]; do
          case $1 in
            --name) name=$2; shift 2 ;;
-           -e) case $2 in TREE=*) tree=${2#TREE=} ;; ON_MAIN=*) echo "env $2" >>"$FAKE_CALLS" ;; esac; shift 2 ;;
+           -e) case $2 in TREE=*) tree=${2#TREE=} ;; esac; shift 2 ;;
            -v|--security-opt) shift 2 ;;
            -*) shift ;;
            *) break ;;
@@ -240,11 +240,6 @@ git -C "$core" checkout -q -- change
 
 # The real remote script: a green run gates in a container that is removed afterwards...
 check host-green 0 host && { has host-green E2E-TAIL-RAN; grep -q '^rm beamfall-gate-' "$FAKE_CALLS" || fail "host-green: the container was not removed"; }
-grep -qx 'env ON_MAIN=' "$FAKE_CALLS" || fail "host-green: a branch gate was not marked off main"
-# A gate run on main tells the host so, for the scope rules that read the branch name.
-git -C "$core" checkout -q main &&
-  { check host-main 0 host; grep -qx 'env ON_MAIN=1' "$FAKE_CALLS" || fail "host-main: main was not passed on"; }
-git -C "$core" checkout -q work || exit 1
 # ...a red one fails...
 check host-red 2 host FAKE_DOCKER=red && lacks host-red E2E-TAIL-RAN
 # ...an account that cannot give /work to the gate user starts nothing...

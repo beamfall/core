@@ -254,22 +254,18 @@ remote() {
   local want_image
   want_image=beamfall-gate:$(cat "$lh/Dockerfile" "$lh/pins.env" | shasum -a 256 | cut -c1-12) || exit 3
 
-  # Some scope rules read the branch name: on main, backup-restore-drill-scope.sh diffs against
-  # HEAD~1, since a merge-base of main with itself is empty. The host checks out main for them too.
-  local on_main=''
-  [ "$(git -C "$toplevel" symbolic-ref -q --short HEAD)" != main ] || on_main=1
 
   out=$(mktemp "${TMPDIR:-/tmp}/gate-host.XXXXXX") || exit 3
   # ssh joins its arguments into one command line for the remote shell: quote each one.
   local args
   args=$(printf '%q ' "$host" "$root" "$repo" "$sha" "$tree" "${main:-}" "$pins" "$gate_target" \
-    "$prepare" "${cpus:-}" "${memory:-}" "$seccomp_sha" "$want_image" "$on_main")
+    "$prepare" "${cpus:-}" "${memory:-}" "$seccomp_sha" "$want_image")
   run_remote "${ssh_opts[@]}" "$ssh_target" "bash -s -- $args" \
       > >(tee "$out"; : >"$out.done") <<'REMOTE'
 # Braces: bash reads the whole script before running any of it, so no step can read the rest of
 # this script as its stdin (CORE-4291).
 {
-host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11} seccomp_sha=${12} want_image=${13} on_main=${14}
+host=$1 root=$2 repo=$3 sha=$4 tree=$5 main=$6 pins=$7 target=$8 prepare=$9 cpus=${10} memory=${11} seccomp_sha=${12} want_image=${13}
 mkdir -p "$root/runs" "$root/locks" "$root/ws"
 image=$(cat "$root/image" 2>/dev/null) || { echo "gate-host: $root/image missing; run provision.sh"; exit 3; }
 [ "$image" = "$want_image" ] ||
@@ -329,7 +325,7 @@ start=$(date +%s)
 if [ "$sshd" -gt 1 ] && ! kill -0 "$sshd" 2>/dev/null; then exit 3; fi
 docker run --rm --name "$name" --init --security-opt seccomp="$root/seccomp.json" --security-opt systempaths=unconfined ${cpus:+--cpus="$cpus"} ${memory:+--memory="$memory"} \
     -v "$root/repos:/repos:ro" -v "$root/ws:/work" -v "$root/cache:/cache" -v "$tmp:/tmp" \
-    -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" -e ON_MAIN="$on_main" \
+    -e REPO="$repo" -e SHA="$sha" -e TREE="$tree" -e MAIN="$main" -e PINS="$pins" \
     -e TARGET="$target" -e PREPARE="$prepare" -e BEAMFALL_REQUIRE_CONSUMERS=1 \
     -e BEAMFALL_SIBLINGS_REMOTE_PREFIX=/repos/beamfall- \
     "$image" bash -c '
@@ -358,8 +354,7 @@ for pin in ${PINS//,/ }; do
       { echo "cannot fetch $name branches"; exit 3; }
   fi
   git -C "$dir" fetch -q "/repos/$name.git" "${refs[@]}" || { echo "cannot fetch $name"; exit 3; }
-  if [ "$name" = "$REPO" ] && [ -n "$ON_MAIN" ]; then git -C "$dir" checkout -q -f -B main "$rev" || exit 3
-  else git -C "$dir" checkout -q -f --detach "$rev" || exit 3; fi
+  git -C "$dir" checkout -q -f --detach "$rev" || exit 3
   # The fresh index makes files an earlier commit tracked untracked: clean removes them. The
   # workspace root keeps its ignored files (-x off): the product clones are ignored there.
   if [ "$name" = "$REPO" ]; then git -C "$dir" clean -fdxq -e node_modules -e .agent-evidence

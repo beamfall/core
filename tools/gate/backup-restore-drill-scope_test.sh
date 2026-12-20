@@ -48,6 +48,8 @@ echo three >"$TMP/internal/backup/y.go"
 git -C "$TMP" add internal/backup/y.go
 git -C "$TMP" commit -q -m "touch backup on main"
 test "$(select_for main)" = "oldest-supported latest-1 latest"
+# CORE-4852: so must a detached checkout of main's tip, as a routed gate on the Linux host runs.
+test "$(select_for "$(git -C "$TMP" rev-parse main)")" = "oldest-supported latest-1 latest"
 
 # CORE-1299: a local main behind origin/main must not widen the lane's scope.
 # origin/main gains a backup commit the stale local main never saw; a lane cut
