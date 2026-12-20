@@ -1367,6 +1367,14 @@ func fixtureRowsChecksum(rows *sql.Rows) (fixtureTableExpectation, error) {
 		if err := rows.Scan(dest...); err != nil {
 			return fixtureTableExpectation{}, errors.Join(err, rows.Close())
 		}
+		for index, value := range values {
+			// The corpora were recorded with modernc.org/sqlite 1.53, which scanned a zero-length
+			// BLOB (X'') as a nil []byte that encodes as null; 1.64 scans it as an empty slice,
+			// which encodes as "". Hash it as the corpora recorded it.
+			if blob, ok := value.([]byte); ok && len(blob) == 0 {
+				values[index] = []byte(nil)
+			}
+		}
 		encoded, _ := json.Marshal(values)
 		hash.Write(encoded)
 		count++

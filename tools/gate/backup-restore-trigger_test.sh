@@ -23,6 +23,9 @@ test "$("$TRIGGER" --mode pr --changed-file script/backup-fixtures.sh)" = "oldes
 test "$("$TRIGGER" --mode pr --changed-file tools/gate/backup-restore-drill.sh)" = "oldest-supported latest-1 latest"
 test "$("$TRIGGER" --mode pr --changed-file tools/gate/backup-restore-trigger.sh)" = "oldest-supported latest-1 latest"
 test "$("$TRIGGER" --mode pr --changed-file tools/gate/backup-fixture-staleness.sh)" = "oldest-supported latest-1 latest"
+# The SQLite driver is pinned in go.mod: a driver bump can change how restored rows scan (CORE-4852).
+test "$("$TRIGGER" --mode pr --changed-file go.mod)" = "oldest-supported latest-1 latest"
+test "$("$TRIGGER" --mode pr --changed-file go.sum)" = "oldest-supported latest-1 latest"
 test "$("$TRIGGER" --mode pr --changed-file internal/playback/session.go)" = "none"
 test "$("$TRIGGER" --mode pr --changed-file internal/store/embeddings.go)" = "none"
 test "$("$TRIGGER" --mode pr --changed-file docs/operations/restore.md)" = "none"
