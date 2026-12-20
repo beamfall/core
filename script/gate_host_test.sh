@@ -24,7 +24,7 @@ git config --file "$GIT_CONFIG_GLOBAL" user.email gate-host-test@example.invalid
 git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch main
 export BEAMFALL_GATE_SLOT_DIR=$tmp/slots BEAMFALL_GATE_HOSTS=$tmp/hosts.json
 unset BEAMFALL_GATE_SLOT_HELD BEAMFALL_GATE_SLOT_LABEL BEAMFALL_GATE_SLOT_NOWAIT GATE_MODE \
-  GITHUB_WORKFLOW BEAMFALL_SIBLINGS_ROOT BEAMFALL_SIBLINGS_MATCH GATE_BASE_SHA GATE_HEAD_SHA \
+  GITHUB_WORKFLOW BEAMFALL_WORKSPACE_ROOT BEAMFALL_SIBLINGS_ROOT BEAMFALL_SIBLINGS_MATCH GATE_BASE_SHA GATE_HEAD_SHA \
   GATE_HOST_LOCAL GATE_HOST_TREE GATE_HOST_MACOS_SKIPS
 
 ws=$tmp/ws core=$tmp/ws/beamfall
@@ -165,6 +165,10 @@ command rm -f "$core/untracked"
 echo edit >>"$core/change"
 check dirty-modified 2 green && { [ ! -s "$FAKE_CALLS" ] || fail "dirty-modified: the host was asked to gate"; }
 git -C "$core" checkout -q -- change
+
+# A caller's own workspace (manifest, contract registry) is not what the host gates against.
+check workspace-root 2 green BEAMFALL_WORKSPACE_ROOT="$ws" &&
+  { has workspace-root 'BEAMFALL_WORKSPACE_ROOT is set'; [ ! -s "$FAKE_CALLS" ] || fail "workspace-root: the host was asked to gate"; }
 
 if [ "$failures" -ne 0 ]; then echo "gate_host_test: $failures failure(s)" >&2; exit 1; fi
 echo "gate_host_test: ok"

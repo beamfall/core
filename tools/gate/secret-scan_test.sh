@@ -63,7 +63,7 @@ routing = [
     'if [ "${GATE_HOST_ROUTE:-0}" = 1 ]; then',
     'host="$(script/gate-host.sh route --resolve)"',
     'if [ "$host" != local ]; then',
-    'exec script/gate-host.sh gate "$host"',
+    'exec env GATE_LATEST_ROUTED=1 python3 tools/gate/gate_latest.py -- script/gate-host.sh gate "$host"',
     "fi",
     "fi",
 ]

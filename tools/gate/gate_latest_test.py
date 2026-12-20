@@ -610,6 +610,32 @@ class GateLatestTest(unittest.TestCase):
         for label in ("first", "second", "third"):
             self.assert_default_cache_persists(label)
 
+    def test_routed_gate_skips_capacity_but_keeps_latest_wins(self) -> None:
+        """CORE-4852: a gate routed to a Linux host does not wait for the Mac's
+        repository capacity, and a newer gate of the worktree still cancels it."""
+        common_dir = Path(
+            self.git(self.repository, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        ).resolve()
+        capacity = (common_dir / "beamfall-gate.capacity.lock").open("a+b")
+        self.addCleanup(capacity.close)
+        fcntl.flock(capacity, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        state = self.directory / "routed-state"
+        routed_command, routed_environment = self.invocation(state, "exit", "routed", 60, 0)
+        routed_environment["GATE_LATEST_ROUTED"] = "1"
+        routed = subprocess.Popen(routed_command, env=routed_environment)
+        self.addCleanup(self.cleanup_invocation, routed)
+        self.wait_for(lambda: self.event_seen("start routed"), "routed gate waited for capacity")
+
+        local_command, local_environment = self.invocation(state, "exit", "local", 0, 0)
+        local = subprocess.Popen(local_command, env=local_environment)
+        self.addCleanup(self.cleanup_invocation, local)
+        self.assertEqual(routed.wait(timeout=10), 75)
+        self.assertFalse(self.event_seen("start local"), "local gate ran without capacity")
+        fcntl.flock(capacity, fcntl.LOCK_UN)
+        self.assertEqual(local.wait(timeout=30), 0)
+        self.assertTrue(self.event_seen("start local"))
+
     def test_outer_checks_execute_once_for_winning_generation(self) -> None:
         state = self.directory / "outer-state"
         old_command, old_environment = self.invocation(

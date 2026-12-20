@@ -118,11 +118,12 @@ pick() {
 # would neither run a release gate nor reject a mode the Mac refuses.
 release_mode() { [[ "${GATE_MODE:-normal}" != normal || "${GITHUB_WORKFLOW:-}" == release-gate ]]; }
 # A host gates the siblings' GitHub main and its own diff scope. A caller that lays out siblings
-# itself (a merge train's main plus PR merges) or pins the scope range would get a verdict on a
-# different layout, so such a gate stays on the Mac. Prints the first variable set.
+# itself (a merge train's main plus PR merges), names its own workspace (manifest and contract
+# registry) or pins the scope range would get a verdict on a different layout, so such a gate
+# stays on the Mac. Prints the first variable set.
 custom_layout() {
   local v
-  for v in BEAMFALL_SIBLINGS_ROOT BEAMFALL_SIBLINGS_MATCH GATE_BASE_SHA GATE_HEAD_SHA; do
+  for v in BEAMFALL_WORKSPACE_ROOT BEAMFALL_SIBLINGS_ROOT BEAMFALL_SIBLINGS_MATCH GATE_BASE_SHA GATE_HEAD_SHA; do
     [ -z "${!v:-}" ] || { echo "$v"; return 0; }
   done
   return 1
