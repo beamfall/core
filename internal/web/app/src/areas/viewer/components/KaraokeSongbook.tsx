@@ -127,7 +127,9 @@ export function KaraokeSongbook({
   const searchID = useId();
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<SongSort>("artist");
+  const [selectedSort, setSort] = useState<SongSort>("artist");
+  const supportsPlaySort = catalog?.supportsPlaySort ?? true;
+  const sort = !supportsPlaySort && selectedSort === "plays" ? "artist" : selectedSort;
   const [result, setResult] = useState<SongWindow | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -439,7 +441,7 @@ export function KaraokeSongbook({
         </p>
         <fieldset className="bf-songbook-sorts">
           <legend className="sr-only">{t("karaokeSortLabel")}</legend>
-          {SORTS.map((option) => (
+          {SORTS.filter((option) => supportsPlaySort || option.value !== "plays").map((option) => (
             <button
               key={option.value}
               type="button"

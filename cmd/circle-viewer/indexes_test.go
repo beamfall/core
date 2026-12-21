@@ -17,7 +17,7 @@ func TestScopedCatalogIndexes(t *testing.T) {
 	var collectionReads int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/manifest" {
-			w.Write([]byte(`{"navigation":[{"libraryID":"a","layoutID":"home"}],"layouts":[{"id":"home","sections":[{"source":{"kind":"entity-items","entityKind":"person","creditRole":"writer"}}]}],"libraries":[{"id":"a","pluginID":"example"},{"id":"b","pluginID":"example"}]}`))
+			_, _ = w.Write([]byte(`{"navigation":[{"libraryID":"a","layoutID":"home"}],"layouts":[{"id":"home","sections":[{"source":{"kind":"entity-items","entityKind":"person","creditRole":"writer"}}]}],"libraries":[{"id":"a","pluginID":"example"},{"id":"b","pluginID":"example"}]}`))
 			return
 		}
 		var q struct {
@@ -33,50 +33,50 @@ func TestScopedCatalogIndexes(t *testing.T) {
 			if q.Variables["path"] != "" && q.Variables["path"] != "/secret/test" {
 				t.Error("unverified path")
 			}
-			w.Write([]byte(`{"data":{"libraryFolder":{"folders":[{"name":"Visible","path":"/secret/test"},{"name":"/secret/root","path":"/secret/root"}],"items":[{"id":"allowed","libraryID":"a"},{"id":"secret","libraryID":"b"}]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"libraryFolder":{"folders":[{"name":"Visible","path":"/secret/test"},{"name":"/secret/root","path":"/secret/root"}],"items":[{"id":"allowed","libraryID":"a"},{"id":"secret","libraryID":"b"}]}}}`))
 		case strings.HasPrefix(q.Query, "query LibraryEntities("):
 			if q.Variables["query"] == "oasis" && strings.Contains(q.Query, "query:$query") {
-				w.Write([]byte(`{"data":{"libraryEntities":{"kind":"parent","total":1,"items":[{"id":"one","title":"Oasis"}]}}}`))
+				_, _ = w.Write([]byte(`{"data":{"libraryEntities":{"kind":"parent","total":1,"items":[{"id":"one","title":"Oasis"}]}}}`))
 				return
 			}
-			w.Write([]byte(`{"data":{"libraryEntities":{"kind":"parent","items":[{"id":"one","title":"Visible"},{"id":"secret","locked":true}]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"libraryEntities":{"kind":"parent","items":[{"id":"one","title":"Visible"},{"id":"secret","locked":true}]}}}`))
 		case strings.HasPrefix(q.Query, "query Entity("):
 			if q.Variables["id"] != "one" {
 				t.Error("unchecked parent")
 			}
-			w.Write([]byte(`{"data":{"entity":{"id":"one","relatedEntities":[{"direction":"child","archetype":"container","items":[{"id":"part","title":"Child"}]},{"direction":"parent","archetype":"container","items":[{"id":"secret"}]}]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"entity":{"id":"one","relatedEntities":[{"direction":"child","archetype":"container","items":[{"id":"part","title":"Child"}]},{"direction":"parent","archetype":"container","items":[{"id":"secret"}]}]}}}`))
 		case strings.HasPrefix(q.Query, "query SourceItems("):
 			if q.Variables["creditRole"] == "writer" && q.Variables["entityKind"] == "person" {
-				w.Write([]byte(`{"data":{"sourceItems":[{"libraryID":"a","id":"one","title":"Visible"},{"libraryID":"b","id":"secret"}]}}`))
+				_, _ = w.Write([]byte(`{"data":{"sourceItems":[{"libraryID":"a","id":"one","title":"Visible"},{"libraryID":"b","id":"secret"}]}}`))
 				return
 			}
 			if q.Variables["entityID"] == "part" {
 				if q.Variables["offset"] == float64(36) {
-					w.Write([]byte(`{"data":{"sourceItems":[{"libraryID":"a","id":"track37"},{"libraryID":"b","id":"secret"}]}}`))
+					_, _ = w.Write([]byte(`{"data":{"sourceItems":[{"libraryID":"a","id":"track37"},{"libraryID":"b","id":"secret"}]}}`))
 					return
 				}
-				w.Write([]byte(`{"data":{"sourceItems":[{"libraryID":"a","id":"allowed"},{"libraryID":"b","id":"secret"}]}}`))
+				_, _ = w.Write([]byte(`{"data":{"sourceItems":[{"libraryID":"a","id":"allowed"},{"libraryID":"b","id":"secret"}]}}`))
 				return
 			}
 			if q.Variables["libraryID"] != "a" || q.Variables["kind"] != "recently-added" {
 				t.Error("wrong shelf")
 			}
-			w.Write([]byte(`{"data":{"sourceItems":[{"id":"allowed","libraryID":"a"},{"id":"secret","libraryID":"b"},{"id":"secret","libraryID":"a","locked":true}]}}`))
+			_, _ = w.Write([]byte(`{"data":{"sourceItems":[{"id":"allowed","libraryID":"a"},{"id":"secret","libraryID":"b"},{"id":"secret","libraryID":"a","locked":true}]}}`))
 		case strings.HasPrefix(q.Query, "query Collections("):
-			w.Write([]byte(`{"data":{"collections":[{"libraryID":"a","id":"one","name":"Set","private":false,"memberCount":2},{"libraryID":"a","id":"secret","name":"secret","private":true},{"libraryID":"a","id":"unknown","name":"secret"},{"libraryID":"a","id":"trash","name":"secret","private":false,"trashedAt":"today"},{"libraryID":"b","id":"other","name":"secret","private":false}]}}`))
+			_, _ = w.Write([]byte(`{"data":{"collections":[{"libraryID":"a","id":"one","name":"Set","private":false,"memberCount":2},{"libraryID":"a","id":"secret","name":"secret","private":true},{"libraryID":"a","id":"unknown","name":"secret"},{"libraryID":"a","id":"trash","name":"secret","private":false,"trashedAt":"today"},{"libraryID":"b","id":"other","name":"secret","private":false}]}}`))
 		case strings.HasPrefix(q.Query, "query CollectionItems("):
 			collectionReads++
 			if q.Variables["value"] != "one" {
 				t.Error("unapproved collection")
 			}
-			w.Write([]byte(`{"data":{"sourceItems":[{"libraryID":"a","id":"allowed","title":"entry"},{"libraryID":"a","id":"secret","locked":true},{"libraryID":"b","id":"secret"}]}}`))
+			_, _ = w.Write([]byte(`{"data":{"sourceItems":[{"libraryID":"a","id":"allowed","title":"entry"},{"libraryID":"a","id":"secret","locked":true},{"libraryID":"b","id":"secret"}]}}`))
 		case strings.HasPrefix(q.Query, "query LibraryItems("):
 			if q.Variables["offset"] == float64(50000) && q.Variables["sort"] == "title" && strings.Contains(q.Query, "letters{letter offset count}") {
-				w.Write([]byte(`{"data":{"libraryItems":{"total":50100,"letters":[{"letter":"Z","offset":50000,"count":100}],"items":[{"id":"secret","locked":true,"libraryID":"a"},{"id":"row","libraryID":"a"}]}}}`))
+				_, _ = w.Write([]byte(`{"data":{"libraryItems":{"total":50100,"letters":[{"letter":"Z","offset":50000,"count":100}],"items":[{"id":"secret","locked":true,"libraryID":"a"},{"id":"row","libraryID":"a"}]}}}`))
 				return
 			}
 			if q.Variables["sort"] == "field:creator" && q.Variables["libraryID"] == "a" {
-				w.Write([]byte(`{"data":{"libraryItems":{"total":3,"items":[{"libraryID":"a","id":"row","subtitle":{"en":"Credit"}},{"libraryID":"b","id":"secret"},{"libraryID":"a","id":"secret","locked":true}]}}}`))
+				_, _ = w.Write([]byte(`{"data":{"libraryItems":{"total":3,"items":[{"libraryID":"a","id":"row","subtitle":{"en":"Credit"}},{"libraryID":"b","id":"secret"},{"libraryID":"a","id":"secret","locked":true}]}}}`))
 				return
 			}
 			if q.Variables["libraryID"] != "a" {
@@ -85,7 +85,7 @@ func TestScopedCatalogIndexes(t *testing.T) {
 			if q.Variables["groupFilters"] != nil && q.Variables["groupFilters"].(map[string]any)["genre"] != "Action" {
 				t.Error("missing category")
 			}
-			w.Write([]byte(`{"data":{"libraryItems":{"facets":{"groupings":[{"kind":"genre","title":{"en":"Genre"},"values":["Action"]}]},"items":[{"libraryID":"a","id":"allowed","mediaClass":"video"},{"libraryID":"b","id":"secret"}]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"libraryItems":{"facets":{"groupings":[{"kind":"genre","title":{"en":"Genre"},"values":["Action"]}]},"items":[{"libraryID":"a","id":"allowed","mediaClass":"video"},{"libraryID":"b","id":"secret"}]}}}`))
 		default:
 			t.Error("unexpected API")
 		}

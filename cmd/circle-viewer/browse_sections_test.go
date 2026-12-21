@@ -18,7 +18,7 @@ func TestDirectoryProjectsOnlyGrantedBrowseSections(t *testing.T) {
 			t.Error("unexpected media read")
 			return
 		}
-		w.Write([]byte(`{"libraries":[{"id":"a","pluginID":"demo"},{"id":"private","pluginID":"demo"}],
+		_, _ = w.Write([]byte(`{"libraries":[{"id":"a","pluginID":"demo"},{"id":"private","pluginID":"demo"}],
  "navigation":[{"view":"layout","libraryID":"private","layoutID":"private"},{"view":"layout","libraryID":"a","layoutID":"layout-demo"}],
  "layouts":[{"id":"private","sections":[{"id":"private","kind":"grid","source":{"kind":"all-items"}}]},
  {"id":"layout-demo","sections":[{"id":"creators","kind":"shelf","title":{"en":"Creators","fr":"Artistes"},"source":{"kind":"entity-items","entityKind":"creator"},"subtitle":"private"},

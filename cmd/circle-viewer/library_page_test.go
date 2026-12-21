@@ -20,7 +20,7 @@ func TestLibraryPageChecksOwnerAndPlaybackPolicy(t *testing.T) {
 		if v["libraryID"] != "a" || v["query"] != "match" || v["offset"] != float64(12) || v["quality"] != "HD" || r.Header.Get("X-Beamfall-Profile") != "viewer" {
 			t.Errorf("wrong scope %v", v)
 		}
-		w.Write([]byte(`{"data":{"libraryItems":{"total":24,"items":[{"id":"ok","libraryID":"a","mediaClass":"audio","playsAlone":true,"engagement":{"positionSeconds":31}},{"id":"secret","libraryID":"b"},{"id":"secret","libraryID":"a","locked":true}],"letters":[{"letter":"M","offset":12,"count":3}],"facets":{"decades":[2000]}}}}`))
+		_, _ = w.Write([]byte(`{"data":{"libraryItems":{"total":24,"items":[{"id":"ok","libraryID":"a","mediaClass":"audio","playsAlone":true,"engagement":{"positionSeconds":31}},{"id":"secret","libraryID":"b"},{"id":"secret","libraryID":"a","locked":true}],"letters":[{"letter":"M","offset":12,"count":3}],"facets":{"decades":[2000]}}}}`))
 	}))
 	defer srv.Close()
 	o := owner{client: srv.Client(), endpoint: srv.URL, pin: "p", profile: "viewer"}
@@ -54,10 +54,10 @@ func TestDiscoveryChecksSeedAndLibrary(t *testing.T) {
 		switch {
 		case strings.HasPrefix(q.Query, "query Media("):
 			if q.Variables["id"] == "different" {
-				w.Write([]byte(`{"data":{"media":{"id":"different","libraryID":"b"}}}`))
+				_, _ = w.Write([]byte(`{"data":{"media":{"id":"different","libraryID":"b"}}}`))
 				return
 			}
-			w.Write([]byte(`{"data":{"media":{"id":"seed","libraryID":"a","mediaClass":"audio"}}}`))
+			_, _ = w.Write([]byte(`{"data":{"media":{"id":"seed","libraryID":"a","mediaClass":"audio"}}}`))
 		case strings.HasPrefix(q.Query, "query RadioGenerate("):
 			if q.Variables["rulesJSON"] != `{"libraryID":"a"}` {
 				t.Error("missing library scope")
@@ -65,12 +65,12 @@ func TestDiscoveryChecksSeedAndLibrary(t *testing.T) {
 			if q.Variables["seedID"] != "seed" && (q.Variables["seedKind"] != "preset" || q.Variables["seedID"] != "time-of-day" || q.Variables["tuningJSON"] != `{"hourOfDay":0}`) {
 				t.Error("wrong seed")
 			}
-			w.Write([]byte(`{"data":{"stationGenerate":{"candidates":[{"mediaID":"ok","libraryID":"a"},{"mediaID":"secret","libraryID":"b"}]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"stationGenerate":{"candidates":[{"mediaID":"ok","libraryID":"a"},{"mediaID":"secret","libraryID":"b"}]}}}`))
 		case strings.HasPrefix(q.Query, "query RelatedMedia("):
 			if q.Variables["mediaID"] != "seed" {
 				t.Error("wrong seed")
 			}
-			w.Write([]byte(`{"data":{"relatedMedia":[{"id":"ok","libraryID":"a"},{"id":"secret","libraryID":"a","locked":true},{"id":"secret","libraryID":"b"}]}}`))
+			_, _ = w.Write([]byte(`{"data":{"relatedMedia":[{"id":"ok","libraryID":"a"},{"id":"secret","libraryID":"a","locked":true},{"id":"secret","libraryID":"b"}]}}`))
 		default:
 			t.Error("unexpected operation")
 		}

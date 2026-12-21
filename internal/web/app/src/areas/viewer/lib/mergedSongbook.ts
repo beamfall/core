@@ -19,6 +19,7 @@ export type SongPage = LibraryItemsPage & {
   cursor?: { before: number[]; after: number[]; more: boolean; estimated: boolean };
 };
 export type SongCatalog = {
+  supportsPlaySort: boolean;
   read: (request: LibraryItemsRequest, signal?: AbortSignal, step?: SongStep) => Promise<SongPage>;
   copy: (item: SourceItem) => SongCopy | undefined;
   play: (item: SourceItem) => void;
@@ -158,6 +159,7 @@ export function songCatalog(
       }
     | undefined;
   return {
+    supportsPlaySort: members.every((member) => member.source === local),
     copy: (item) => sources.get(item),
     letter: (item) => initials.get(item),
     play: (item) => {

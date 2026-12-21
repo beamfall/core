@@ -262,11 +262,13 @@ it("keeps remote-only songs out of the host queue and honors browse-only access"
   const play = vi.fn();
   const member = { id: LIBRARY, title: "Remote", source: "Production", pluginID: "karaoke" };
   const catalog: SongCatalog = {
+    supportsPlaySort: false,
     read: async () => page(SONGS),
     copy: (item) => ({ item, member: { ...member, mode: item.id === "m2" ? "browse" : "direct" } }),
     play,
   };
   renderSongbook(party(), undefined, catalog);
+  expect(screen.queryByRole("button", { name: "Most sung" })).toBeNull();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Play Dancing Queen" }));
   expect(play).toHaveBeenCalledWith(SONGS[0]);
@@ -299,6 +301,7 @@ it("groups matching copies and prefers host copies without losing letter seeks",
     fieldSort: "artist",
     state: DEFAULT_BROWSE_STATE,
   };
+  expect(catalog.supportsPlaySort).toBe(true);
   const result = await catalog.read(request);
   expect(result.items.map((i) => i.title)).toEqual(SONGS.map((s) => s.title));
   expect(result.total).toBe(3);
@@ -362,6 +365,7 @@ it("opens two 50,100-song libraries with two reads, jumps to Z directly and page
       fieldSort: "artist",
       state: DEFAULT_BROWSE_STATE,
     };
+    expect(catalog.supportsPlaySort).toBe(false);
     const first = await catalog.read(request);
     expect(first.items).toHaveLength(100);
     expect(first.items.every((i) => catalog.copy(i)?.member.source === local)).toBe(true);
