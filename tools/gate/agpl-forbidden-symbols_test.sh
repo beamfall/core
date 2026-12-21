@@ -206,6 +206,17 @@ if "$TMP/tools/gate/agpl-forbidden-symbols.sh" 2>"$TMP/batch.err"; then
   exit 1
 fi
 grep -Fq 'internal/server/bb.go:2 - var x = "Premium"' "$TMP/batch.err"
+# GNU grep can report only "binary file matches" on stderr for a
+# malformed UTF-8 line. Neither that line nor a later file may disappear.
+if [[ "$(grep --version 2>/dev/null)" == *"GNU grep"* ]]; then
+  printf '\377Premium\n' > "$TMP/internal/server/aa.go"
+  if LC_ALL=C.UTF-8 "$TMP/tools/gate/agpl-forbidden-symbols.sh" 2>"$TMP/batch.err"; then
+    echo "expected malformed bytes to preserve both forbidden symbols" >&2
+    exit 1
+  fi
+  grep -aFq 'internal/server/aa.go:1 - ' "$TMP/batch.err"
+  grep -aFq 'internal/server/bb.go:2 - var x = "Premium"' "$TMP/batch.err"
+fi
 git -C "$TMP" rm -q -f internal/server/aa.go internal/server/bb.go
 
 # CORE-2681: the gate fails closed. A tracked file it cannot read, or a tree git

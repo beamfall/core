@@ -158,7 +158,7 @@ scan_sources() {
   # or sed even if grep finds nothing. As in Bash command substitution, strip
   # NULs from the comment-free text before matching.
   matches="$(printf '%s\n' "${sources[@]}" | number_sources "$mode" "$pattern" | strip_line_comments |
-    tr -d '\000' | { grep "$flags" -- "$pattern" || [[ $? == 1 ]]; })" || return 1
+    tr -d '\000' | { grep -a "$flags" -- "$pattern" || [[ $? == 1 ]]; })" || return 1
   while IFS=: read -r index line_no text; do
     [[ -n "$index" ]] || continue
     [[ "$index" =~ ^[0-9]+$ && "$line_no" =~ ^[0-9]+$ ]] || return 1
