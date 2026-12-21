@@ -13,7 +13,7 @@ import (
 )
 
 func TestEncryptedShutdown(t *testing.T) {
-	for _, path := range []string{"close", "service", "failed-write", "prior-failure"} {
+	for _, path := range []string{"close", "service", "expired", "failed-write", "prior-failure"} {
 		t.Run(path, func(t *testing.T) {
 			ctx := context.Background()
 			must := func(err error) {
@@ -60,6 +60,27 @@ func TestEncryptedShutdown(t *testing.T) {
 			check(locked)
 			check(auto)
 			switch path {
+			case "expired":
+				// Use the real checkpoint closure with an already expired budget.
+				// No catalog may publish, and Close must retain the failure.
+				if err := a.checkpointRuntimeState(0)(); err == nil {
+					t.Fatal("expired checkpoint succeeded")
+				}
+				if err := a.Close(); err == nil {
+					t.Fatal("close lost checkpoint error")
+				}
+				for _, id := range []store.LibraryID{locked, auto} {
+					if !a.libEncrypt.Sealed(string(id)) {
+						t.Fatal("expired shutdown retained an active key")
+					}
+					working := filepath.Join(cfg.DataDir, "db", "encrypted-library-working", string(id), "working.db")
+					info, err := os.Stat(working)
+					must(err)
+					if info.Size() == 0 {
+						t.Fatal("working catalog lost after timeout")
+					}
+				}
+				return
 			case "failed-write", "prior-failure":
 				// Block atomic publication with a directory in the disposable fixture.
 				dest := filepath.Join(cfg.DataDir, "db", "encrypted-library", string(locked), "encrypted_library.db.libencrypt")
