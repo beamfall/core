@@ -89,7 +89,13 @@ export function MediaItemCard({
   item: SourceItem;
   stage?: Stage;
   /** A scoped navigation target supplies artwork and playback without treating its ID as local. */
-  destination?: { to: string; artwork: ReactNode; play?: () => void; menu?: ReactNode };
+  destination?: {
+    spoilerScope?: string;
+    to: string;
+    artwork: ReactNode;
+    play?: () => void;
+    menu?: ReactNode;
+  };
   /** 1-based aria-posinset for grid a11y; omit outside a grid. */
   posInSet?: number;
   setSize?: number;
@@ -146,9 +152,13 @@ export function MediaItemCard({
   // An unplayed child draws its container's poster, or the glyph, instead of
   // its own art, drops its summary and never plays a hover preview (spoiler
   // guard, CORE-3057).
-  const spoiler = useSpoilerGuard(!destination && isSpoilerCandidate(item, item.container?.id));
-  const spoilerState = spoiler.state(item, item.container?.id);
-  const spoilerHidden = !destination && spoilerState === "hidden";
+  const scope = destination?.spoilerScope;
+  const scopedID = (id: string) => (scope ? JSON.stringify([scope, id]) : id);
+  const revealID = scopedID(item.id);
+  const containerID = item.container?.id ? scopedID(item.container.id) : undefined;
+  const spoiler = useSpoilerGuard(isSpoilerCandidate(item, containerID));
+  const spoilerState = spoiler.state(scope ? { ...item, id: revealID } : item, containerID);
+  const spoilerHidden = spoilerState === "hidden";
   const subline = cardSubline(
     spoilerHidden ? { ...item, summary: undefined } : item,
     showYear || isTable,
@@ -185,7 +195,9 @@ export function MediaItemCard({
     ? t(state.progressPercent === undefined ? "play" : "cardResume")
     : t("cardOpen");
   const poster = spoilerHidden
-    ? (item.container?.artwork?.poster ?? "")
+    ? scope
+      ? ""
+      : (item.container?.artwork?.poster ?? "")
     : wide
       ? artworkSlotURL(item, "thumb") || artworkSlotURL(item, "poster")
       : artworkSlotURL(item, "poster") ||
@@ -446,13 +458,13 @@ export function MediaItemCard({
   function revealFromArt(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
-    revealItem(item.id);
+    revealItem(revealID);
   }
 
   // Cards whose actions sit beside them (child rows) get the reveal toggle
   // there too, including a locked child that has no More menu.
-  const reveal = !destination && showPlayButton && isMedia && (
-    <SpoilerRevealButton itemID={item.id} title={item.title} state={spoilerState} />
+  const reveal = (showPlayButton || destination) && isMedia && spoilerState !== "none" && (
+    <SpoilerRevealButton itemID={revealID} title={item.title} state={spoilerState} />
   );
 
   function canStartPreview(event?: PointerEvent<HTMLAnchorElement>) {
@@ -502,7 +514,7 @@ export function MediaItemCard({
                   )
               : undefined
           }
-          onReveal={spoilerHidden ? () => revealItem(item.id) : undefined}
+          onReveal={spoilerHidden ? () => revealItem(revealID) : undefined}
         />
       );
 
@@ -580,7 +592,7 @@ export function MediaItemCard({
             style={posterTint ? ({ "--bf-poster-tint": posterTint } as CSSProperties) : undefined}
             onClick={spoilerHidden ? revealFromArt : undefined}
           >
-            {destination ? (
+            {destination && !spoilerHidden ? (
               destination.artwork
             ) : showArtwork ? (
               <img

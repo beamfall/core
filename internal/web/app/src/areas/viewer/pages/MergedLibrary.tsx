@@ -117,6 +117,8 @@ export function CatalogCard({
       quickPlay={!!play}
       showPlayButton={row && !!play}
       destination={{
+        spoilerScope:
+          hit.source === local ? undefined : JSON.stringify([hit.source, hit.item.libraryID]),
         to,
         play,
         artwork: <CircleCover source={hit.source} id={item.id} className="size-full" />,

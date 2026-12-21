@@ -100,6 +100,36 @@ afterEach(() => {
 describe("MediaItemCard spoiler guard (CORE-3057)", () => {
   const show = { id: "show-1", title: "Show", artwork: { poster: "/art/show.jpg" } };
 
+  it("keeps shared art and summaries hidden until revealed for that source", async () => {
+    vi.useRealTimers();
+    const item = baseItem({ mediaClass: "video", container: show, summary: "The ending" });
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          {["first", "second"].map((scope) => (
+            <MediaItemCard
+              key={scope}
+              item={item}
+              destination={{
+                to: "/shared",
+                spoilerScope: scope,
+                artwork: <span>{scope} art</span>,
+              }}
+            />
+          ))}
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(screen.queryByText(/The ending/)).toBeNull();
+    expect(screen.queryByText("first art")).toBeNull();
+    const [button] = screen.getAllByRole("button", { name: "Show details for Alpha" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(screen.getByText("first art")).toBeInTheDocument();
+    expect(screen.queryByText("second art")).toBeNull();
+    expect(screen.getAllByText(/The ending/)).toHaveLength(1);
+  });
+
   it("draws an unplayed child with its container's poster and never previews it", async () => {
     const { container } = renderCard({
       mediaClass: "video",
