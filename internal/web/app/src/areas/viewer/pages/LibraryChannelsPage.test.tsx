@@ -166,3 +166,42 @@ describe("recursive stations", () => {
     expect(plan?.slots[1].start).toBe(402000);
   });
 });
+
+import { vi } from "vitest";
+import * as api from "@/lib/api";
+import { channels, saveChannel } from "./libraryChannelGuide";
+
+describe("Profile channel round trip", () => {
+  it.each([
+    { kind: "folder-tree", rule: { folder: "/Training", split: false } },
+    { kind: "folder-stations", rule: { folder: "/Training", split: true } },
+    { kind: "all-items", rule: { filter: { kind: "genre", name: "Comedy" } } },
+  ])("restores $kind after saving", async ({ kind, rule }) => {
+    const signal = new AbortController().signal;
+    const request = vi.spyOn(api, "graphql");
+    try {
+      let stored: Record<string, unknown> = {};
+      request
+        .mockImplementationOnce(async (_query, variables) => {
+          stored = { ...variables, id: "saved", profileID: "me" };
+          return { createChannel: stored };
+        })
+        .mockImplementationOnce(async () => ({ channels: [stored] }));
+      const draft = {
+        id: "",
+        libraryID: "lib",
+        name: "Station",
+        shuffle: true,
+        custom: true,
+        seed: "seed",
+        ...rule,
+      };
+      const saved = await saveChannel(draft, "me", signal);
+      expect(JSON.parse(String(stored.sourceExpr)).kind).toBe(kind);
+      expect(saved).toMatchObject({ ...draft, id: "saved" });
+      expect(await channels("lib", "me", signal)).toEqual([saved]);
+    } finally {
+      request.mockRestore();
+    }
+  });
+});

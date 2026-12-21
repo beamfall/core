@@ -134,7 +134,7 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
         folder: state.folder,
         custom: true,
         shuffle: true,
-        seed: crypto.randomUUID(),
+        seed: crypto.getRandomValues(new Uint32Array(3)).join("-"),
       });
     } else setWarning("A manager and an eligible library are required to create a channel.");
     navigate("/channels", { replace: true, state: null });
@@ -146,13 +146,14 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
   const [tuning, setTuning] = useState("");
   const [warning, setWarning] = useState("");
   const [engine, setEngine] = useState<Awaited<ReturnType<typeof provider>> | null>(null);
+  const saves = useRef(new Map<string, Channel>());
   const pending = useRef<AbortController | null>(null);
   const serial = useRef(0);
   const grid = useRef<HTMLDivElement>(null);
   const start = view ?? Math.floor(now / (hour / 2)) * (hour / 2);
   const list = useMemo(() => [...custom, ...presets], [custom, presets]);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 10000);
+    const timer = setInterval(() => setNow(Date.now()), 5000);
     return () => {
       clearInterval(timer);
       pending.current?.abort();
@@ -176,7 +177,11 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
         if (!c.signal.aborted) setFailed(true);
       }
     }).then(() => {
-      if (!c.signal.aborted) setRules(found.flat());
+      if (!c.signal.aborted) {
+        const saved = saves.current;
+        setRules([...saved.values(), ...found.flat().filter((c) => !saved.has(c.id))]);
+        saved.clear();
+      }
     });
     return () => c.abort();
   }, [sources, profile, refresh]);
@@ -243,10 +248,11 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
       if (!c.signal.aborted) setTuning("");
     }
   }, []);
-  const playing = play?.channel;
+  const playing = list.find((c) => c.id === play?.channel.id);
   const advance = useCallback(
     (id: string) => {
       if (playing) void tune(playing, id);
+      else setPlay(null);
     },
     [playing, tune],
   );
@@ -280,6 +286,9 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
     setDetail(null);
     move(null);
     if (playing?.id === c.id || playing?.parent?.id === c.id) setPlay(null);
+    pending.current?.abort();
+    setTuning("");
+    saves.current.set(c.id, c);
     setRules((old) => [c, ...old.filter((item) => item.id !== c.id)]);
   }
   const live = now >= start && now < start + span;
@@ -299,7 +308,7 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
                   name: "",
                   shuffle: true,
                   custom: true,
-                  seed: crypto.randomUUID(),
+                  seed: crypto.getRandomValues(new Uint32Array(3)).join("-"),
                 })
               }
             >
@@ -359,6 +368,9 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
             aria-label="Refresh guide"
             onClick={() => {
               setDetail(null);
+              saves.current.clear();
+              pending.current?.abort();
+              setTuning("");
               setRefresh((v) => v + 1);
             }}
           >
