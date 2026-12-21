@@ -22,7 +22,10 @@ var errSourceChanged = errors.New("relocate: source changed after containment ch
 // open the inode stays allocated, so a file swapped in after admission always
 // has another inode number (CORE-4900). Elsewhere see holdAdmittedOpen.
 type admittedFile struct {
-	file *os.File // nil once released, or when holdAdmittedOpen is false
+	// pin holds the open handle and nothing else: closing it is the only
+	// authority admission needs, so the file is never exposed for writing.
+	// nil once released, or when holdAdmittedOpen is false.
+	pin  io.Closer
 	info os.FileInfo
 }
 
@@ -50,9 +53,10 @@ func openAdmission(dir *os.Root, rel string) *admittedFile {
 	}
 	if !holdAdmittedOpen {
 		_ = file.Close()
-		file = nil
+		// A nil *os.File stored in pin would be a non-nil io.Closer.
+		return &admittedFile{info: info}
 	}
-	return &admittedFile{file: file, info: info}
+	return &admittedFile{pin: file, info: info}
 }
 
 // identity is the admitted file's Lstat, or nil when nothing was admitted.
@@ -65,11 +69,11 @@ func (a *admittedFile) identity() os.FileInfo {
 
 // Close releases the pin; a nil or unpinned admittedFile is a no-op.
 func (a *admittedFile) Close() error {
-	if a == nil || a.file == nil {
+	if a == nil || a.pin == nil {
 		return nil
 	}
-	err := a.file.Close()
-	a.file = nil
+	err := a.pin.Close()
+	a.pin = nil
 	return err
 }
 
