@@ -37,6 +37,13 @@ def fixture_env(directory: Path) -> dict[str, str]:
     return env
 
 
+def report(command, log, started, code):
+    elapsed = time.monotonic() - started
+    print(f"support {command[-1]} status={code} elapsed={elapsed:.2f}s", flush=True)
+    sys.stdout.buffer.write(log.read_bytes())
+    sys.stdout.buffer.flush()
+
+
 def run(coordinator, independent, jobs: int) -> int:
     if not 1 <= jobs <= 3:
         raise ValueError("GATE_SUPPORT_JOBS must be 1, 2 or 3")
@@ -76,13 +83,9 @@ def run(coordinator, independent, jobs: int) -> int:
                     code = process.poll()
                     if code is None:
                         continue
-                    command, log, started = active.pop(process)
                     if process is owner:
                         owner = None
-                    elapsed = time.monotonic() - started
-                    print(f"support {command[-1]} status={code} elapsed={elapsed:.2f}s", flush=True)
-                    sys.stdout.buffer.write(log.read_bytes())
-                    sys.stdout.buffer.flush()
+                    report(*active.pop(process), code)
                     if code and not status:
                         status = code if code > 0 else 128 - code
                 if len(active) == count:
@@ -97,6 +100,9 @@ def run(coordinator, independent, jobs: int) -> int:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+            # Reap every child before writing to a potentially closed gate log.
+            for process, details in active.items():
+                report(*details, process.returncode)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -77,6 +78,30 @@ while not (Path(root) / peer).exists():
         self.assertEqual(support.run([killed], [], 1), 128 + signal.SIGTERM)
         with self.assertRaises(FileNotFoundError):
             support.run([], [("/nonexistent/support-test",)], 1)
+
+    def test_cancellation_reports_partial_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "ready"
+            command = python("""
+import pathlib, sys, time
+print("partial output", flush=True)
+pathlib.Path(sys.argv[1]).touch()
+time.sleep(30)
+""", ready)
+            deadline = time.monotonic() + 10
+
+            def cancel_when_ready(delay):
+                if ready.exists():
+                    raise SystemExit(143)
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(delay)
+
+            with patch.object(support, "time", wraps=time) as clock, patch.object(sys, "stdout") as output:
+                clock.sleep.side_effect = cancel_when_ready
+                with self.assertRaises(SystemExit) as stopped:
+                    support.run([command], [], 1)
+                self.assertEqual(stopped.exception.code, 143)
+                output.buffer.write.assert_called_once_with(b"partial output\n")
 
     def test_limits(self):
         for jobs in (0, 4):
