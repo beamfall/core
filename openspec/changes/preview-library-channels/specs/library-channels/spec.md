@@ -25,3 +25,10 @@ The development viewer SHALL show visible library presets and the profile's cust
 #### Scenario: Edit
 - **WHEN** a manager edits a supported private channel and reloads the guide
 - **THEN** the saved channel retains the new name, filter and order without changing unrelated channels
+
+### Requirement: Plugin-controlled selection
+The viewer SHALL consult the Virtual Channels provider using the source plugin's media classes and capabilities before listing presets or offering custom sources.
+
+#### Scenario: Independent live lineup
+- **WHEN** the provider excludes a library or marks it manual only
+- **THEN** no preset appears and excluded sources are unavailable for channel creation
