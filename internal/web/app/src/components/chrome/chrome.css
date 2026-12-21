@@ -800,7 +800,7 @@
   padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
     env(safe-area-inset-left, 0px);
   background: var(--bg-root);
-  border-top: 1px solid var(--border-hairline);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .bf-tab-list {
@@ -2607,7 +2607,7 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border: 1px solid color-mix(in srgb, var(--border-hairline) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 35%, transparent);
   border-radius: 10px;
   background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
 }

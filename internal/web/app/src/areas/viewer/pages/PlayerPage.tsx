@@ -882,7 +882,7 @@ function FeaturePlayer({
     selectedVersion,
     activeTracks,
     effectiveStartID,
-    entry.titleSelectionEpoch === undefined,
+    !inline && entry.titleSelectionEpoch === undefined,
     undefined,
     resolvedPrefs.smartRewind,
   );
@@ -1253,6 +1253,7 @@ function FeaturePlayer({
     menuOpen: menuOpen || partyOpen,
     alwaysVisible: look.chromeBehavior === "always-visible",
     mounted: stageMounted,
+    sharesPage: inline,
   });
   // A karaoke picture sits above the transport, never under it (CORE-3373).
   const chromeReserve = useChromeReserve(stageRef, karaokeSong && stageMounted);
@@ -1320,7 +1321,8 @@ function FeaturePlayer({
   );
 
   // Watch Party (CORE-1677): the party moves every member's player to the
-  // title it is on and keeps the <video> on its shared timeline.
+  // title it is on and keeps the <video> on its shared timeline. A player inside
+  // another page has no party controls, so it stays out of any party.
   const followParty = useCallback((id: string) => playItem(id, "", false), [playItem]);
   const playerAttached = queueReady && state.phase !== "message" && state.phase !== "terminal";
   const partySeekAutoSkip = useRef<PartySeekAutoSkip | null>(null);
@@ -1332,6 +1334,7 @@ function FeaturePlayer({
     onFollow: followParty,
     songScale,
     partySeekAutoSkip,
+    solo: inline,
   });
   // A party member's Up Next and autoplay defer to the party (CORE-1766).
   const partyLeads = watchPartyDefersUpNext(watchParty.party);
@@ -2591,6 +2594,7 @@ function FeaturePlayer({
     autoSkipLead: watchParty.autoSkipLead,
     seekToPartySkip: watchParty.seekToPartySkip,
     partySeekAutoSkip,
+    solo: inline,
   });
 
   // Browser Media Session (ADR-0084 §43): mirror transport state to the OS and

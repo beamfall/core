@@ -8179,6 +8179,7 @@ describe("a player inside another page (CORE-4977)", () => {
     });
     document.title = "Training";
     const onStop = vi.fn();
+    const onAdvanceDocked = vi.fn();
     let pathname = "";
     function Where() {
       pathname = useLocation().pathname;
@@ -8188,11 +8189,22 @@ describe("a player inside another page (CORE-4977)", () => {
       <I18nProvider>
         <MemoryRouter initialEntries={["/n/training/all"]}>
           <HostedPlayer
-            entry={{ mediaId: "media-alpha", search: "", state: { skipPrePlay: true } }}
+            entry={{
+              mediaId: "media-alpha",
+              search: "",
+              state: {
+                skipPrePlay: true,
+                queue: [
+                  { id: "media-alpha", title: "Alpha", mediaClass: "video" },
+                  { id: "media-next", title: "After", mediaClass: "video" },
+                ],
+                queueIdentity: "viewer-1",
+              },
+            }}
             docked={false}
             inline
             onAudioChange={vi.fn()}
-            onAdvanceDocked={vi.fn()}
+            onAdvanceDocked={onAdvanceDocked}
             onStop={onStop}
           />
           <Where />
@@ -8203,6 +8215,12 @@ describe("a player inside another page (CORE-4977)", () => {
     expect(screen.queryByRole("main")).toBeNull();
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     expect(document.title).toBe("Training");
+    expect(pathname).toBe("/n/training/all");
+
+    act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0].onNextInQueue?.());
+    expect(onAdvanceDocked).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaId: "media-next" }),
+    );
     expect(pathname).toBe("/n/training/all");
   });
 });

@@ -2,7 +2,7 @@
 
 ### Requirement: Per-Library video click choice
 
-The web Library page SHALL let the viewer choose, for each Library, whether clicking a video opens its details or plays it, and SHALL remember the choice in this browser. Until the viewer chooses, each display mode SHALL keep its default. The choice SHALL apply to videos only.
+The web Library page SHALL let the viewer choose, for each Library, whether clicking a video opens its details or plays it, and SHALL remember the choice in this browser. Until the viewer chooses, each display mode SHALL keep its default. The choice SHALL apply to videos only. The photo gallery grid SHALL keep opening its own viewer and SHALL NOT offer the choice.
 
 #### Scenario: Clicking plays
 
@@ -23,6 +23,16 @@ The Folders view SHALL offer a watch layout that shows the folders, the open fol
 - **WHEN** the viewer clicks a video in the watch layout
 - **THEN** it plays in the player on that page, and its row is marked as the current one
 
+#### Scenario: Start at once
+
+- **WHEN** a video starts in the watch layout
+- **THEN** it starts without pre-play items
+
+#### Scenario: Watch Party elsewhere
+
+- **WHEN** a Watch Party is active while a video plays in the watch layout
+- **THEN** that player neither follows, drives nor joins the party
+
 #### Scenario: Browse while watching
 
 - **WHEN** a video is playing in the watch layout and the viewer opens another folder
@@ -31,7 +41,7 @@ The Folders view SHALL offer a watch layout that shows the folders, the open fol
 #### Scenario: Move through the folder
 
 - **WHEN** the viewer uses next or previous in that player
-- **THEN** the neighbouring video of the folder it was started from plays in the same player
+- **THEN** the neighbouring video, among those the list had loaded when the video was started, plays in the same player
 
 #### Scenario: Open in a new tab
 
@@ -46,4 +56,4 @@ The Folders view SHALL offer a watch layout that shows the folders, the open fol
 #### Scenario: Keyboard use
 
 - **WHEN** focus is outside that player
-- **THEN** the player's keyboard shortcuts do nothing
+- **THEN** the player's keyboard shortcuts do nothing and its controls stay as they are

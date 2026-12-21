@@ -107,7 +107,7 @@ function interactive(target: EventTarget | null, event: KeyboardEvent) {
 }
 
 /** The key was pressed inside the player, or while the player fills the screen. */
-function ownsKey(player: HTMLElement | null, target: EventTarget | null): boolean {
+export function ownsKey(player: HTMLElement | null, target: EventTarget | null): boolean {
   if (!player) return false;
   if (document.fullscreenElement && player.contains(document.fullscreenElement)) return true;
   return target instanceof Node && player.contains(target);

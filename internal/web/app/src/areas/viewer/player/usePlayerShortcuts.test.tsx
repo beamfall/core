@@ -467,4 +467,19 @@ describe("a player that shares its page (CORE-4977)", () => {
     fireEvent.keyDown(screen.getByTestId("stage"), { key: "k" });
     expect(togglePlay).toHaveBeenCalledTimes(1);
   });
+
+  it("answers every key while it fills the screen", () => {
+    const togglePlay = vi.fn();
+    render(<Shared togglePlay={togglePlay} />);
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      value: screen.getByTestId("stage"),
+    });
+    try {
+      fireEvent.keyDown(document.body, { key: "k" });
+      expect(togglePlay).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(document, "fullscreenElement");
+    }
+  });
 });

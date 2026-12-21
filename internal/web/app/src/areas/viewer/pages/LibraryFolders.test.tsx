@@ -957,4 +957,17 @@ describe("video click and watch layout (CORE-4977)", () => {
     expect(window.localStorage.getItem("beamfall.libraryWatch.lib")).toBeNull();
     expect(screen.getByRole("link", { name: /Clip v1/ })).toBeInTheDocument();
   });
+
+  it("leaves a click with a modifier key to the browser", async () => {
+    window.localStorage.setItem("beamfall.libraryWatch.lib", "true");
+    const row = await openMixed();
+    expect(row).toHaveAttribute("href", "/watch/v1");
+    // jsdom cannot open tabs; stop its navigation after React has seen the click.
+    const stop = (event: Event) => event.preventDefault();
+    window.addEventListener("click", stop);
+    fireEvent.click(row, { metaKey: true });
+    fireEvent.click(row, { ctrlKey: true });
+    window.removeEventListener("click", stop);
+    expect(screen.queryByTestId("playing")).toBeNull();
+  });
 });
