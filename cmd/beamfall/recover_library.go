@@ -22,14 +22,14 @@ func recoverLibrary(ctx context.Context, args []string, in io.Reader, out io.Wri
 		out = io.Discard
 	}
 	flags := commandFlagSet("beamfall recover-library", io.Discard)
+	source := flags.String("data-dir", "", "stopped data directory")
+	output := flags.String("output", "", "new private directory (result in data/)")
+	id := flags.String("library-id", "", "one quarantined library; pipe administrator password then recovery key on two lines")
 	if helpArg(args) {
 		flags.SetOutput(out)
 		flags.PrintDefaults()
 		return nil
 	}
-	source := flags.String("data-dir", "", "stopped data directory")
-	output := flags.String("output", "", "new private directory (result in data/)")
-	id := flags.String("library-id", "", "one quarantined library; pipe administrator password then recovery key on two lines")
 	if help, err := parseCommandFlags(flags, args); help || err != nil {
 		if err != nil {
 			return errRecoveryRefused
@@ -111,6 +111,13 @@ func recoverOffline(ctx context.Context, source, output string, id store.Library
 	// Reject aliases on case-insensitive filesystems as well.
 	srcInfo, err := os.Stat(source)
 	if err != nil {
+		return err
+	}
+	pinned, e := root.Stat(".")
+	if e != nil || !os.SameFile(pinned, srcInfo) {
+		return errRecoveryRefused
+	}
+	if err = store.CheckLibraryRecoverySource(source); err != nil {
 		return err
 	}
 	for p := filepath.Dir(output); ; p = filepath.Dir(p) {

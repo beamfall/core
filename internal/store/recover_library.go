@@ -9,6 +9,12 @@ import (
 
 var errUnsafeRecovery = errors.New("ambiguous encrypted catalog recovery")
 
+// CheckLibraryRecoverySource refuses pending restore transactions under the
+// offline server lock, before copying any portion of the data directory.
+func CheckLibraryRecoverySource(source string) error {
+	return refuseInterruptedRestorePublish(source)
+}
+
 // RecoverStagedLibrary is only for an offline private clone. Never promote
 // unauthenticated working bytes over an operator's original ciphertext.
 func (s *Store) RecoverStagedLibrary(ctx context.Context, id LibraryID, cipher EncryptedLibraryDBCipher) error {
@@ -27,7 +33,10 @@ func (s *Store) RecoverStagedLibrary(ctx context.Context, id LibraryID, cipher E
 		return err
 	}
 	for _, entry := range entries {
-		if entry.Name() != cacheDirTagName && entry.Name() != string(id) {
+		if entry.Name() == cacheDirTagName && entry.Type().IsRegular() {
+			continue
+		}
+		if entry.Name() != string(id) || !entry.IsDir() {
 			return errUnsafeRecovery
 		}
 	}
@@ -85,11 +94,23 @@ func validateWorkingCatalog(ctx context.Context, path string, id LibraryID) (err
 	}
 	// Empty or mixed ownership is insufficient evidence for offline repair.
 	var owned bool
-	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM media WHERE library_id=?)
- AND NOT EXISTS(SELECT 1 FROM media WHERE library_id IS NOT ?)
- AND NOT EXISTS(SELECT 1 FROM entity WHERE library_id IS NOT ?)
- AND NOT EXISTS(SELECT 1 FROM subscription WHERE library_id IS NOT ?)
- AND NOT EXISTS(SELECT 1 FROM unmatched_record WHERE library_id IS NOT NULL AND library_id != ?)`, id, id, id, id, id).Scan(&owned)
+	err = db.QueryRowContext(ctx, `
+ SELECT EXISTS(SELECT 1 FROM media WHERE library_id=?1)
+ AND NOT EXISTS (
+   SELECT 1 FROM (
+     SELECT library_id FROM media
+     UNION ALL SELECT library_id FROM entity
+     UNION ALL SELECT library_id FROM collection
+     UNION ALL SELECT library_id FROM smart_collection
+     UNION ALL SELECT library_id FROM saved_filter
+     UNION ALL SELECT library_id FROM saved_station
+     UNION ALL SELECT library_id FROM channel
+     UNION ALL SELECT library_id FROM subscription
+     UNION ALL SELECT library_id FROM unmatched_record WHERE library_id IS NOT NULL
+     UNION ALL SELECT owner_library_id FROM media_artwork_action WHERE owner_library_id != ''
+     UNION ALL SELECT managed_library_id FROM media_file_sidecar_caption WHERE managed_library_id != ''
+   ) WHERE library_id IS NOT ?1
+ )`, id).Scan(&owned)
 	if err != nil || !owned {
 		return errUnsafeRecovery
 	}
