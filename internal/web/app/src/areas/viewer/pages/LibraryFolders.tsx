@@ -177,7 +177,12 @@ export function LibraryFolders({
 
         <div className="bf-folder-split">
           <aside className="bf-folder-tree-pane">
-            <LibraryFolderTree libraryID={libraryID} openPage={page} />
+            <LibraryFolderTree
+              key={libraryID}
+              libraryID={libraryID}
+              selectedPath={path || page?.path || ""}
+              openPage={page}
+            />
           </aside>
           <div className="bf-folder-content">
             {failed && (

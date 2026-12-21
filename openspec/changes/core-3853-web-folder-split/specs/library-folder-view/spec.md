@@ -26,7 +26,8 @@ the URL.
 
 ### Requirement: The folder tree is usable by keyboard
 
-The folder tree SHALL follow the ARIA tree pattern: Up and Down move between folders, Right expands
+The folder tree SHALL follow the ARIA tree pattern: Up and Down move between folders, Home and End
+move to the first and last, Right expands
 a folder, Left collapses it or moves to its parent, and Enter or Space opens the focused folder.
 
 #### Scenario: Expanding and collapsing by keyboard

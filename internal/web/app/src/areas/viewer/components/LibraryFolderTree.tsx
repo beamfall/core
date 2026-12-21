@@ -32,11 +32,17 @@ type Children = Record<string, LibraryFolderEntry[]>;
 // children, and its crumbs expand every ancestor, so a shared link opens with
 // the path to the folder already showing. Choosing a folder navigates, keeping
 // it in the URL as the breadcrumbs and folder links do.
+//
+// The parent keys it by Library, so a new Library starts a new tree and reads
+// still in flight for the old one land on an unmounted tree.
 export function LibraryFolderTree({
   libraryID,
+  selectedPath,
   openPage,
 }: {
   libraryID: string;
+  /** The open folder's path from the URL; "" at the roots. */
+  selectedPath: string;
   /** The open folder's read, or null while it loads. */
   openPage: LibraryFolderPage | null;
 }) {
@@ -47,20 +53,23 @@ export function LibraryFolderTree({
   const [rootsFailed, setRootsFailed] = useState(false);
   const [rootsTick, setRootsTick] = useState(0);
   const requested = useRef(new Set<string>());
-  // Reads answer for the Library they were asked of; a later Library ignores them.
-  const libraryRef = useRef(libraryID);
-  libraryRef.current = libraryID;
+  // The open folder whose ancestors were last expanded: a re-read of the same
+  // folder (Load more, an engagement refresh) leaves the tree as the viewer set it.
+  const revealed = useRef<string | null>(null);
 
   const remember = useCallback((path: string, folders: LibraryFolderEntry[]) => {
     setChildren((current) => ({ ...current, [path]: folders }));
   }, []);
 
-  // A new Library starts a new tree.
-  useEffect(() => {
-    setChildren({});
-    setExpanded(new Set());
-    requested.current = new Set();
-  }, [libraryID]);
+  const setOpen = useCallback((path: string, open: boolean) => {
+    setExpanded((current) => {
+      if (current.has(path) === open) return current;
+      const next = new Set(current);
+      if (open) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }, []);
 
   // The roots. A Library with one root answers with that root already open:
   // show it as the single top node, expanded, with its subfolders under it.
@@ -95,6 +104,8 @@ export function LibraryFolderTree({
   useEffect(() => {
     if (!openPage?.path) return;
     remember(openPage.path, openPage.folders);
+    if (revealed.current === openPage.path) return;
+    revealed.current = openPage.path;
     setExpanded((current) => {
       const next = new Set(current);
       for (const crumb of openPage.crumbs) next.add(crumb.path);
@@ -103,35 +114,21 @@ export function LibraryFolderTree({
   }, [openPage, remember]);
 
   // Read the subfolders of every expanded folder not yet known, once each. The
-  // reads are not aborted when another one lands (that re-runs this effect);
-  // an answer for an earlier Library is dropped instead. A failed read leaves
-  // the folder empty rather than retrying in a loop.
+  // reads are not aborted when another one lands (that re-runs this effect).
+  // A failed read collapses the folder rather than retrying in a loop;
+  // expanding it again asks again.
   useEffect(() => {
     for (const path of expanded) {
       if (children[path] || requested.current.has(path)) continue;
       requested.current.add(path);
-      const asked = libraryID;
       fetchLibraryFolder({ libraryID, path, limit: TREE_READ_LIMIT, offset: 0 })
-        .then((page) => {
-          if (libraryRef.current === asked) remember(path, page.folders);
-        })
+        .then((page) => remember(path, page.folders))
         .catch(() => {
-          if (libraryRef.current === asked) remember(path, []);
+          requested.current.delete(path);
+          setOpen(path, false);
         });
     }
-  }, [expanded, children, libraryID, remember]);
-
-  const selectedPath = openPage?.path ?? "";
-
-  function setOpen(path: string, open: boolean) {
-    setExpanded((current) => {
-      if (current.has(path) === open) return current;
-      const next = new Set(current);
-      if (open) next.add(path);
-      else next.delete(path);
-      return next;
-    });
-  }
+  }, [expanded, children, libraryID, remember, setOpen]);
 
   function choose(path: string) {
     setOpen(path, true);

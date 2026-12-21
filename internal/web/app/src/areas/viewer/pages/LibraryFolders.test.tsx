@@ -443,6 +443,46 @@ describe("Library folder tree (CORE-3853)", () => {
     expect(screen.getByTestId("where")).toHaveTextContent("folder=%2Fb");
   });
 
+  it("keeps a folder the viewer collapsed closed when its open folder re-reads", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders&folder=%2Fa");
+
+    const tree = await screen.findByRole("tree", { name: "Folder tree" });
+    const a = within(tree).getByRole("treeitem", { name: "a, 4 items" });
+    await waitFor(() => expect(a).toHaveAttribute("aria-expanded", "true"));
+    a.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(a).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Load more" })).toBeNull());
+    expect(a).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("lets a folder whose read failed be expanded again", async () => {
+    let failures = 1;
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+      if (request.path === "/b" && failures > 0) {
+        failures -= 1;
+        throw new Error("offline");
+      }
+      return folderFor(request);
+    });
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders");
+
+    const tree = await screen.findByRole("tree", { name: "Folder tree" });
+    const b = within(tree).getByRole("treeitem", { name: "b, 1 item" });
+    b.focus();
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(b).toHaveAttribute("aria-expanded", "false"));
+
+    await user.keyboard("{ArrowRight}");
+    // The second read finds no subfolders, so b becomes a leaf.
+    await waitFor(() => expect(b).not.toHaveAttribute("aria-expanded"));
+  });
+
   it("shows a single-root Library's root expanded", async () => {
     vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => ({
       rootCount: 1,
