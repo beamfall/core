@@ -125,16 +125,18 @@ wait "$pid" || status=$?
 [ "$status" = 143 ] || fail "TERM must exit 143 (got $status)"
 grep -q 'corvint got TERM' "$STUB_LOG" || fail "TERM not forwarded to corvint"
 
-# INT (Ctrl-C) during the run exits 130 and stops corvint with TERM: a
-# non-interactive shell starts background jobs with INT ignored, so a forwarded
-# INT would never reach corvint. Job control keeps INT live in the script under
-# test, as in a terminal.
+# Bash cannot trap a signal that was ignored when it started, and a background
+# job of a non-interactive shell (this test, or its runner) starts with INT
+# ignored. The INT tests start the script under test with INT restored to its
+# default, as from a terminal.
+int_default=(python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])')
+
+# INT (Ctrl-C) during the run exits 130 and stops corvint with TERM: the stub,
+# like any child started in the background, ignores a forwarded INT.
 : > "$STUB_LOG"
 rm -f "$STUB_READY"
-set -m
-(cd "$repo" && STUB_UNITS="go:example/pkg" STUB_SLEEP=30 exec script/gate-affected.sh) > "$TMP/out" 2>&1 &
+(cd "$repo" && STUB_UNITS="go:example/pkg" STUB_SLEEP=30 exec "${int_default[@]}" script/gate-affected.sh) > "$TMP/out" 2>&1 &
 pid=$!
-set +m
 for _ in $(seq 100); do [ -f "$STUB_READY" ] && break; sleep 0.1; done
 [ -f "$STUB_READY" ] || fail "stub corvint never started"
 started=$SECONDS
@@ -156,7 +158,7 @@ for sig in TERM:143 HUP:129 INT:130; do
   status=0
   started=$SECONDS
   (cd "$repo" && STUB_UNITS="go:example/pkg" STUB_SLEEP=30 STUB_SKIP_MANIFEST=1 \
-    GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK="$name" exec script/gate-affected.sh) > "$TMP/out" 2>&1 || status=$?
+    GATE_AFFECTED_TEST_SIGNAL_AFTER_FORK="$name" exec "${int_default[@]}" script/gate-affected.sh) > "$TMP/out" 2>&1 || status=$?
   [ "$status" = "${sig##*:}" ] || fail "$name between fork and pid capture must exit ${sig##*:} (got $status): $(cat "$TMP/out")"
   # A signal lost before corvint's exec would leave the stub sleeping its 30s
   # out, with the script waiting on it.
