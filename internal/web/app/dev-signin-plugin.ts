@@ -172,9 +172,7 @@ export function isLocalPageLoad(req: IncomingMessage, base: string): boolean {
   if (req.method !== "GET" || !req.url) return false;
   if (!req.url.split("?")[0].startsWith(base)) return false;
   if (!isLoopbackAddress(req.socket.remoteAddress)) return false;
-  for (const name of ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip", "via"]) {
-    if (req.headers[name] !== undefined) return false;
-  }
+  if (Object.keys(req.headers).some(isForwardingHeader)) return false;
   const host = req.headers.host;
   if (!host || !isLoopbackHost(hostnameOf(host))) return false;
   const origin = header(req, "origin");
@@ -185,6 +183,16 @@ export function isLocalPageLoad(req: IncomingMessage, base: string): boolean {
   return dest !== undefined
     ? dest === "document"
     : (header(req, "accept") ?? "").includes("text/html");
+}
+
+/** Any trace of a proxy, whichever subset of headers it sends (Node lowercases names). */
+function isForwardingHeader(name: string): boolean {
+  return (
+    name.startsWith("x-forwarded-") ||
+    name === "forwarded" ||
+    name === "x-real-ip" ||
+    name === "via"
+  );
 }
 
 export function adminPassword(env: Env, readFile: (path: string) => string): string {

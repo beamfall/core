@@ -45,7 +45,8 @@ and it SHALL NOT change how Core authenticates any request.
 #### Scenario: Requests that are not a direct local page load pass through
 
 - **WHEN** a request is not a `GET` document navigation under the app base, comes from a
-  non-loopback socket, carries a non-loopback `Host`, carries forwarding headers, or is cross-site
+  non-loopback socket, carries a non-loopback `Host`, carries `Forwarded`, `Via`,
+  `X-Real-IP` or any `X-Forwarded-*` header, or is cross-site
 - **THEN** the plugin makes no call to Core and the request is served unchanged
 
 #### Scenario: Refusal stops further attempts

@@ -63,6 +63,11 @@ turns itself off for the life of the dev server, so it never feeds Core's failur
 - Signing out on a dev server clears the cookies, and the next page load signs in again with a
   new "Local dev server" device. Start the dev server with `BEAMFALL_DEV_SIGNIN=0` to work on the
   enroll or sign-in pages, and revoke old dev devices from the console.
+- A reverse proxy on this machine that rewrites `Host` to a loopback name and sends no forwarding
+  header at all looks like a local browser, so its remote callers would be signed in. The plugin
+  refuses every proxy that sends `Forwarded`, `Via`, `X-Real-IP` or any `X-Forwarded-*` header,
+  but cannot detect one that sends none. Set `BEAMFALL_DEV_SIGNIN=0` before publishing a dev
+  server through a proxy.
 - A loopback-to-loopback tunnel into the developer's machine (for example `ssh -R` to the dev
   server's port) would pass every check. That needs the developer to set up the tunnel, the same
   reach that already exposes the unauthenticated dev server, and it is limited to dev servers
