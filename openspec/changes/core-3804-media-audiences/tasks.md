@@ -1,6 +1,6 @@
 ## 1. Before code
 
-- [ ] 1.1 ADR-0256 accepted; update this change to match its final decisions
+- [x] 1.1 ADR-0256 accepted; this change matches its final decisions
 - [ ] 1.2 List every read path and byte route, and mark which ones know only Libraries
 - [ ] 1.3 Measure browse and search on a large Library and record the time budget here
 - [ ] 1.4 Confirm that an older server refuses a newer catalog; add that guard first if it does not

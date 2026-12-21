@@ -1,7 +1,6 @@
 # Let an admin choose exactly who can see a Media
 
-Ticket: CORE-3804 (`queue:core:main`). Decision: ADR-0256 (proposed). Do not start the code until
-ADR-0256 is accepted.
+Ticket: CORE-3804 (`queue:core:main`). Decision: ADR-0256 (accepted 2026-12-21).
 
 ## Why
 
@@ -23,8 +22,8 @@ for photos; the same rule is needed for every kind of Media.
 
 - Deny lists, time-limited audiences and per-action permissions such as view but not download.
 - Audiences on people, genres, tags or Smart Collections.
-- Audiences set by anyone without an Admin Session. Private albums made by other adults, which
-  CORE-3804 also asks for, are a later change.
+- Audiences set by anyone without an Admin Session. Private albums made by other adults
+  are a later change (CORE-4973).
 - Changing AccessGrant, Collection shares, Mute, Reveal or Encrypted Library unlocking.
 - Keeping an item secret from the server's own admin.
 - Sending audiences to Origin Nodes or to other servers.
