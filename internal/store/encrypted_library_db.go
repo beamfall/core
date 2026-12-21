@@ -256,7 +256,8 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	return nil
 }
 
-// BeginEncryptedLibraryShutdown freezes registration and snapshots open planes.
+// BeginEncryptedLibraryShutdown freezes registration and snapshots open and
+// quarantined planes. A failed interactive seal may still own a live key.
 // Release the store lock before the caller acquires any library key leases.
 func (s *Store) BeginEncryptedLibraryShutdown() []LibraryID {
 	s.mu.Lock()
@@ -264,7 +265,7 @@ func (s *Store) BeginEncryptedLibraryShutdown() []LibraryID {
 	s.encryptedDBStopping = true
 	var ids []LibraryID
 	for id, db := range s.encryptedDBs {
-		if db != nil && db.state == "unsealed-registered" {
+		if db != nil && (db.state == "unsealed-registered" || db.state == "failed-quarantined") {
 			ids = append(ids, id)
 		}
 	}

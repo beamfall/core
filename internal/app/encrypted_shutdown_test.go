@@ -13,7 +13,7 @@ import (
 )
 
 func TestEncryptedShutdown(t *testing.T) {
-	for _, path := range []string{"close", "service", "failed-write"} {
+	for _, path := range []string{"close", "service", "failed-write", "prior-failure"} {
 		t.Run(path, func(t *testing.T) {
 			ctx := context.Background()
 			must := func(err error) {
@@ -60,7 +60,7 @@ func TestEncryptedShutdown(t *testing.T) {
 			check(locked)
 			check(auto)
 			switch path {
-			case "failed-write":
+			case "failed-write", "prior-failure":
 				// Block atomic publication with a directory in the disposable fixture.
 				dest := filepath.Join(cfg.DataDir, "db", "encrypted-library", string(locked), "encrypted_library.db.libencrypt")
 				if _, err := os.Stat(dest); err == nil {
@@ -69,11 +69,22 @@ func TestEncryptedShutdown(t *testing.T) {
 					t.Fatal(err)
 				}
 				must(os.Mkdir(dest, 0700))
+				if path == "prior-failure" {
+					err := a.libEncrypt.SealPrepared(string(locked), func(c libencrypt.OperationCipher) error {
+						return a.store.SealEncryptedLibraryDB(ctx, locked, appOperationDBCipher{cipher: c})
+					})
+					if err == nil || a.libEncrypt.Sealed(string(locked)) {
+						t.Fatal("expected interactive seal failure with active key")
+					}
+				}
 				if err := a.Close(); err == nil || err.Error() != "encrypted library shutdown checkpoint failed" {
 					t.Fatalf("unexpected checkpoint result: %v", err)
 				}
 				if _, ok := a.store.EncryptedLibraryDBQuarantine(locked); !ok {
 					t.Fatal("failed seal escaped quarantine")
+				}
+				if !a.libEncrypt.Sealed(string(locked)) {
+					t.Fatal("failed shutdown retained an active key")
 				}
 				must(os.Remove(dest))
 				if err := os.Rename(dest+".prior", dest); err != nil && !os.IsNotExist(err) {
@@ -145,12 +156,13 @@ func TestEncryptedShutdown(t *testing.T) {
 					return a.store.UnsealEncryptedLibraryDB(ctx, locked, cipher)
 				})
 			}
-			if path == "failed-write" {
+			repairNeeded := path == "failed-write" || path == "prior-failure"
+			if repairNeeded {
 				if err := unlock(false); !errors.Is(err, store.ErrEncryptedLibraryDBQuarantined) {
 					t.Fatalf("missing restart quarantine: %v", err)
 				}
 			}
-			must(unlock(path == "failed-write"))
+			must(unlock(repairNeeded))
 			check(locked)
 			must(a.Close())
 		})

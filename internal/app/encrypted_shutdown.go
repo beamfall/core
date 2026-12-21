@@ -19,6 +19,12 @@ func (a *App) sealEncryptedLibraries() error {
 			err := a.libEncrypt.SealPrepared(string(id), func(c libencrypt.OperationCipher) error {
 				return a.store.SealEncryptedLibraryDB(context.Background(), id, appOperationDBCipher{cipher: c})
 			})
+			// A failed interactive seal normally leaves the key available for
+			// retry. Shutdown is terminal. Revoke it without erasing recovery
+			// credentials or the quarantined working files.
+			if err != nil {
+				a.libEncrypt.Seal(string(id))
+			}
 			// A previously sealed manager can skip the callback.
 			results <- (err == nil && !a.store.EncryptedLibraryDBRegistered(id))
 		}()
