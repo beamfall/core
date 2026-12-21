@@ -181,6 +181,7 @@ func copyRecoverySource(ctx context.Context, source *os.Root, stage string, meta
 		return err
 	}
 	defer dest.Close()
+	copyBuffer := make([]byte, 32*1024)
 	return fs.WalkDir(source.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -223,10 +224,22 @@ func copyRecoverySource(ctx context.Context, source *os.Root, stage string, meta
 		if err != nil {
 			return err
 		}
-		n, err := io.Copy(to, from)
+		n, err := io.CopyBuffer(to, recoveryContextReader{ctx: ctx, source: from}, copyBuffer)
 		if n != info.Size() {
 			err = errors.Join(err, io.ErrUnexpectedEOF)
 		}
 		return errors.Join(err, to.Close())
 	})
+}
+
+type recoveryContextReader struct {
+	ctx    context.Context
+	source io.Reader
+}
+
+func (r recoveryContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.source.Read(p)
 }

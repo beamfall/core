@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -249,5 +250,26 @@ func TestRecoverLibraryRejectsUnsafeDestinations(t *testing.T) {
 		if err = recoverOffline(context.Background(), base, dest, "test", "test", "test"); !errors.Is(err, errRecoveryRefused) {
 			t.Fatalf("unsafe destination: %v", err)
 		}
+	}
+}
+
+type recoveryCancelWriter struct{ cancel context.CancelFunc }
+
+func (w recoveryCancelWriter) Write(p []byte) (int, error) {
+	w.cancel()
+	return len(p), nil
+}
+
+func TestRecoveryCopyStopsDuringLargeFile(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	content := bytes.Repeat([]byte("x"), 1<<20)
+	n, err := io.CopyBuffer(
+		recoveryCancelWriter{cancel: cancel},
+		recoveryContextReader{ctx: ctx, source: bytes.NewReader(content)},
+		make([]byte, 32*1024),
+	)
+	if !errors.Is(err, context.Canceled) || n <= 0 || n >= int64(len(content)) {
+		t.Fatalf("copy continued after cancellation: bytes=%d err=%v", n, err)
 	}
 }
