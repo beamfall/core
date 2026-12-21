@@ -197,6 +197,28 @@ git -C "$TMP" rm -q --cached internal/store/foreignimport/foreignimporttest/fore
 rm "$fixture"
 "$TMP/tools/gate/agpl-forbidden-symbols.sh" >/dev/null
 
+# A trailing comment without a newline must not consume the next file.
+printf '// comment' > "$TMP/internal/server/aa.go"
+printf 'package server\nvar x = "Premium"\n' > "$TMP/internal/server/bb.go"
+git -C "$TMP" add internal/server/aa.go internal/server/bb.go
+if "$TMP/tools/gate/agpl-forbidden-symbols.sh" 2>"$TMP/batch.err"; then
+  echo "expected a forbidden symbol after an unterminated file to fail" >&2
+  exit 1
+fi
+grep -Fq 'internal/server/bb.go:2 - var x = "Premium"' "$TMP/batch.err"
+# GNU grep can report only "binary file matches" on stderr for a
+# malformed UTF-8 line. Neither that line nor a later file may disappear.
+if [[ "$(grep --version 2>/dev/null)" == *"GNU grep"* ]]; then
+  printf '\377Premium\n' > "$TMP/internal/server/aa.go"
+  if LC_ALL=C.UTF-8 "$TMP/tools/gate/agpl-forbidden-symbols.sh" 2>"$TMP/batch.err"; then
+    echo "expected malformed bytes to preserve both forbidden symbols" >&2
+    exit 1
+  fi
+  grep -aFq 'internal/server/aa.go:1 - ' "$TMP/batch.err"
+  grep -aFq 'internal/server/bb.go:2 - var x = "Premium"' "$TMP/batch.err"
+fi
+git -C "$TMP" rm -q -f internal/server/aa.go internal/server/bb.go
+
 # CORE-2681: the gate fails closed. A tracked file it cannot read, or a tree git
 # cannot list, is a failure, never a clean scan.
 # root reads any file, so the unreadable case runs only as another user.

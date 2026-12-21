@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from typing import Optional
 
 
@@ -87,6 +88,31 @@ class MutationPolicyTest(unittest.TestCase):
         removed["migrations"] = [{"kind": "remove", "package": "./internal/item"}]
         (self.repo / POLICY.POLICY).write_text(json.dumps(removed), encoding="utf-8")
         POLICY.validate_history(self.repo, removed)
+
+    def test_batch_keeps_each_merge_parent_and_empty_diffs(self) -> None:
+        self.write({"./internal/old": package_budget()})
+        self.commit("original")
+        old = POLICY.git(self.repo, "rev-parse", "HEAD").strip()
+        (self.repo / "internal/old").rename(self.repo / "internal/new")
+        self.commit("move")
+        moved = POLICY.git(self.repo, "rev-parse", "HEAD").strip()
+        # Two synthetic parents, one without a rename and one with a rename.
+        (self.repo / "other").touch()
+        self.commit("tip")
+        tip = POLICY.git(self.repo, "rev-parse", "HEAD").strip()
+        pairs = POLICY.historical_renames(self.repo, {tip: [moved, old]})
+        for parent in (moved, old):
+            rows = POLICY.git(self.repo, "diff-tree", "-r", "-M", "--name-status", parent, tip, "--")
+            self.assertEqual(pairs[f"{tip} {parent}"], [r for r in rows.splitlines() if r.startswith("R")])
+        self.assertTrue(pairs[f"{tip} {old}"])
+
+    def test_incomplete_batch_is_not_a_pass(self) -> None:
+        with mock.patch.object(POLICY, "history_batch", return_value=b"abc blob 20\n{}\n"):
+            with self.assertRaisesRegex(POLICY.PolicyError, "truncated"):
+                POLICY.historical_policies(self.repo, ["abc"])
+        with mock.patch.object(POLICY, "history_batch", return_value=b"abc def\n"):
+            with self.assertRaisesRegex(POLICY.PolicyError, "incomplete"):
+                POLICY.historical_renames(self.repo, {"abc": ["def", "fed"]})
 
     def test_dirty_rename_requires_migration(self) -> None:
         self.write({"./internal/anchor": package_budget(), "./internal/old": package_budget()})

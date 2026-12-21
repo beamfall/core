@@ -17,6 +17,12 @@ export const playbackMoreStrings = {
     share: "Share",
     shareCurrentTime: "Copy link at current time",
     shareLinkCopied: "Link copied",
+    shareLibraryLink: "Share library link",
+    shareApprovedOnly:
+      "Only people with access can open this link. New devices need approval or a pairing code.",
+    shareUnavailable:
+      "No public address is available. Connect a relay or set up public HTTPS to share outside your network.",
+    shareOpenApp: "Open in Beamfall",
     shareLinkTitle: "Copy link",
     shareLinkManual: "Copy this link",
     shareLinkClose: "Close",
@@ -71,6 +77,12 @@ export const playbackMoreStrings = {
     share: "Partager",
     shareCurrentTime: "Partager l’instant actuel",
     shareLinkCopied: "Lien copié",
+    shareLibraryLink: "Partager le lien de la bibliothèque",
+    shareApprovedOnly:
+      "Seules les personnes autorisées peuvent ouvrir ce lien. Les nouveaux appareils doivent être approuvés ou utiliser un code de jumelage.",
+    shareUnavailable:
+      "Aucune adresse publique disponible. Connectez un relais ou configurez HTTPS public pour partager hors de votre réseau.",
+    shareOpenApp: "Ouvrir dans Beamfall",
     shareLinkTitle: "Copier le lien",
     shareLinkManual: "Copiez ce lien",
     shareLinkClose: "Fermer",
@@ -125,6 +137,12 @@ export const playbackMoreStrings = {
     share: "Teilen",
     shareCurrentTime: "Aktuelle Zeit teilen",
     shareLinkCopied: "Link kopiert",
+    shareLibraryLink: "Bibliothekslink teilen",
+    shareApprovedOnly:
+      "Nur Berechtigte können diesen Link öffnen. Neue Geräte benötigen eine Genehmigung oder einen Kopplungscode.",
+    shareUnavailable:
+      "Keine öffentliche Adresse verfügbar. Verbinde ein Relay oder richte öffentliches HTTPS ein, um außerhalb deines Netzwerks zu teilen.",
+    shareOpenApp: "In Beamfall öffnen",
     shareLinkTitle: "Link kopieren",
     shareLinkManual: "Diesen Link kopieren",
     shareLinkClose: "Schließen",
@@ -179,6 +197,12 @@ export const playbackMoreStrings = {
     share: "Compartir",
     shareCurrentTime: "Compartir el momento actual",
     shareLinkCopied: "Enlace copiado",
+    shareLibraryLink: "Compartir enlace de la biblioteca",
+    shareApprovedOnly:
+      "Solo las personas con acceso pueden abrir este enlace. Los dispositivos nuevos necesitan aprobación o un código de vinculación.",
+    shareUnavailable:
+      "No hay una dirección pública disponible. Conecta un relé o configura HTTPS público para compartir fuera de tu red.",
+    shareOpenApp: "Abrir en Beamfall",
     shareLinkTitle: "Copiar enlace",
     shareLinkManual: "Copia este enlace",
     shareLinkClose: "Cerrar",
@@ -233,6 +257,12 @@ export const playbackMoreStrings = {
     share: "Compartilhar",
     shareCurrentTime: "Compartilhar o momento atual",
     shareLinkCopied: "Link copiado",
+    shareLibraryLink: "Compartilhar link da biblioteca",
+    shareApprovedOnly:
+      "Só quem tem acesso pode abrir este link. Novos dispositivos precisam de aprovação ou de um código de pareamento.",
+    shareUnavailable:
+      "Nenhum endereço público disponível. Conecte um retransmissor ou configure HTTPS público para compartilhar fora da sua rede.",
+    shareOpenApp: "Abrir no Beamfall",
     shareLinkTitle: "Copiar link",
     shareLinkManual: "Copie este link",
     shareLinkClose: "Fechar",

@@ -328,7 +328,7 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	}
 
 	// Browser navigations (Accept: text/html) redirect to /web/enroll?oidc_error=not_linked on unlinked subject.
-	startReq3 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{}`)))
+	startReq3 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{"next":"/watch/a%3Ab?t=42"}`)))
 	startReq3.RemoteAddr = "127.0.0.1:12345"
 	startReq3.Header.Set(auth.CSRFHeader, "1")
 	startRec3 := httptest.NewRecorder()
@@ -357,12 +357,13 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	htmlUnlinked.AddCookie(stateCookie3)
 	htmlUnlinkedRec := httptest.NewRecorder()
 	srv.ServeHTTP(htmlUnlinkedRec, htmlUnlinked)
-	if htmlUnlinkedRec.Code != http.StatusSeeOther || htmlUnlinkedRec.Header().Get("Location") != "/web/enroll?oidc_error=not_linked" {
+	retry, err := htmlUnlinkedRec.Result().Location()
+	if err != nil || htmlUnlinkedRec.Code != http.StatusSeeOther || retry.Path != "/web/enroll" || retry.Query().Get("oidc_error") != "not_linked" || retry.Query().Get("next") != "/watch/a%3Ab?t=42" {
 		t.Fatalf("browser unlinked callback = %d location=%q, want 303 /web/enroll?oidc_error=not_linked", htmlUnlinkedRec.Code, htmlUnlinkedRec.Header().Get("Location"))
 	}
 
 	// Browser refusal redirects with oidc_error=refused.
-	htmlRefused := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?error=access_denied", nil)
+	htmlRefused := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?error=access_denied&next=/watch/untrusted", nil)
 	htmlRefused.RemoteAddr = "127.0.0.1:12345"
 	htmlRefused.Header.Set("Accept", "text/html")
 	htmlRefusedRec := httptest.NewRecorder()
@@ -371,7 +372,7 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 		t.Fatalf("browser refused callback = %d location=%q, want 303 /web/enroll?oidc_error=refused", htmlRefusedRec.Code, htmlRefusedRec.Header().Get("Location"))
 	}
 
-	// Browser success redirects to /web/ and sets session cookies.
+	// Browser success resumes the shared destination and sets session cookies.
 	relinkReq := newJSONRequest(http.MethodPost, "/api/web/oidc/links", bytes.NewReader([]byte(`{"profileID":"profile-default","subject":"user-alice"}`)))
 	relinkReq.RemoteAddr = "127.0.0.1:12345"
 	relinkReq.Header.Set(auth.CSRFHeader, "1")
@@ -381,7 +382,7 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	if relinkRec.Code != http.StatusCreated {
 		t.Fatalf("relink status = %d, want 201", relinkRec.Code)
 	}
-	startReq4 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{}`)))
+	startReq4 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{"next":"/watch/a%3Ab?t=42"}`)))
 	startReq4.RemoteAddr = "127.0.0.1:12345"
 	startReq4.Header.Set(auth.CSRFHeader, "1")
 	startRec4 := httptest.NewRecorder()
@@ -410,8 +411,8 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	htmlSuccess.AddCookie(stateCookie4)
 	htmlSuccessRec := httptest.NewRecorder()
 	srv.ServeHTTP(htmlSuccessRec, htmlSuccess)
-	if htmlSuccessRec.Code != http.StatusSeeOther || htmlSuccessRec.Header().Get("Location") != "/web/" {
-		t.Fatalf("browser success callback = %d location=%q, want 303 /web/", htmlSuccessRec.Code, htmlSuccessRec.Header().Get("Location"))
+	if htmlSuccessRec.Code != http.StatusSeeOther || htmlSuccessRec.Header().Get("Location") != "/web/watch/a%3Ab?t=42" {
+		t.Fatalf("browser success callback = %d location=%q, want 303 /web/watch/a%%3Ab?t=42", htmlSuccessRec.Code, htmlSuccessRec.Header().Get("Location"))
 	}
 	var hasSessionCookie bool
 	for _, c := range htmlSuccessRec.Result().Cookies() {
@@ -421,6 +422,50 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	}
 	if !hasSessionCookie {
 		t.Fatalf("browser success callback missing session cookie")
+	}
+	// A late callback may retain only the validated path, once, for a fresh login.
+	lateStart := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{"next":"/watch/a?t=42"}`)))
+	lateStart.RemoteAddr = "127.0.0.1:12345"
+	lateStart.Header.Set(auth.CSRFHeader, "1")
+	lateRec := httptest.NewRecorder()
+	srv.ServeHTTP(lateRec, lateStart)
+	var expired struct {
+		State     string
+		ExpiresAt time.Time
+	}
+	if err := json.Unmarshal(lateRec.Body.Bytes(), &expired); err != nil || expired.State == "" || !expired.ExpiresAt.Equal(now.Add(10*time.Minute)) {
+		t.Fatal("unexpected login response or extended sign-in lifetime")
+	}
+	var stateCookieLate *http.Cookie
+	for _, c := range lateRec.Result().Cookies() {
+		if c.Name == oidcStateCookieName {
+			stateCookieLate = c
+		}
+	}
+	if stateCookieLate == nil || stateCookieLate.MaxAge != 900 || !stateCookieLate.Expires.Equal(now.Add(15*time.Minute)) {
+		t.Fatal("expected a bounded five-minute retry window after login expiry")
+	}
+	now = expired.ExpiresAt.Add(time.Minute)
+	// Another browser starting a login prunes the store before this callback.
+	if _, err := ctrl.txs.Start(ctrl.cfg.RedirectURL); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ kind, next string }{{"expired", "/watch/a?t=42"}, {"failed", ""}} {
+		req := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?code=user-alice&next=/watch/untrusted&state="+url.QueryEscape(expired.State), nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("Accept", "text/html")
+		req.AddCookie(stateCookieLate)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		location, err := rec.Result().Location()
+		if err != nil || rec.Code != http.StatusSeeOther || location.Path != "/web/enroll" || location.Query().Get("oidc_error") != want.kind || location.Query().Get("next") != want.next {
+			t.Fatalf("late callback = %d %q, want %v", rec.Code, rec.Header().Get("Location"), want)
+		}
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == auth.SessionCookie && c.Value != "" {
+				t.Fatal("late callback issued a session")
+			}
+		}
 	}
 }
 
@@ -444,5 +489,16 @@ func TestOIDCStateCookiePathHonorsBaseURL(t *testing.T) {
 	cookies := rec.Result().Cookies()
 	if len(cookies) != 1 || cookies[0].Path != "/beamfall/api/web/oidc" {
 		t.Fatalf("clearOIDCStateCookie cookies = %#v, want Path=/beamfall/api/web/oidc", cookies)
+	}
+}
+
+func TestOIDCReturnPath(t *testing.T) {
+	for _, next := range []string{"", "//evil.test", "/watch/..", "/n/%2E", "/watch/a%2fb", "/watch/a%252fb", "/watch/a?token=x", "/n/id?t=2", "/watch/id#secret", "/watch/a%0D%0A"} {
+		if got := oidcReturnPath(next); got != "/web/" {
+			t.Errorf("unsafe return %q produced %q", next, got)
+		}
+	}
+	if got := oidcReturnPath("/n/library-1"); got != "/web/n/library-1" {
+		t.Errorf("library return = %q", got)
 	}
 }

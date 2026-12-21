@@ -31,6 +31,7 @@ func newLANAutoJoinHarness(t *testing.T) *deviceRequestHarness {
 	if err := h.st.SetProfileOwner(context.Background(), "profile-default"); err != nil {
 		t.Fatal(err)
 	}
+	setLANViewerAutoJoin(t, h, true)
 	return h
 }
 
@@ -80,11 +81,11 @@ func TestLANViewerAutoJoinEnrollsALANViewerAndAuditsIt(t *testing.T) {
 	}
 }
 
-func TestLANViewerAutoJoinIsOnByDefault(t *testing.T) {
-	h := newLANAutoJoinHarness(t)
+func TestLANViewerAutoJoinIsOffByDefault(t *testing.T) {
+	h := newDeviceRequestHarness(t)
 	cfg, err := h.st.ConsoleConfig(context.Background())
-	if err != nil || !cfg.LANViewerAutoJoin {
-		t.Fatalf("default LANViewerAutoJoin = %v, %v; want on", cfg.LANViewerAutoJoin, err)
+	if err != nil || cfg.LANViewerAutoJoin {
+		t.Fatalf("default LANViewerAutoJoin = %v, %v; want off", cfg.LANViewerAutoJoin, err)
 	}
 }
 
@@ -203,6 +204,7 @@ func TestLANViewerAutoJoinIsCappedPerSource(t *testing.T) {
 
 func TestLANViewerAutoJoinNeedsAnOwnerProfile(t *testing.T) {
 	h := newDeviceRequestHarness(t)
+	setLANViewerAutoJoin(t, h, true)
 	req, err := h.lanJoin("192.168.1.48:5000", "")
 	if err != nil {
 		t.Fatal(err)

@@ -50,3 +50,29 @@ it("carries a validated next onto the LAN address's /enroll, and nothing else (C
   expect(enrollLinkAt(lan, "")).toBe(lan);
   expect(enrollLinkAt(lan, `?next=${encodeURIComponent("https://evil.example/")}`)).toBe(lan);
 });
+
+it.each([
+  "/watch/media-sha256-0123456789abcdef0?t=83",
+  "/watch/media-alpha?t=0",
+  "/n/library-local",
+])("returns to %s after pairing", (path) => {
+  const [route, query] = path.split("?");
+  const gate = enrollPathFor(route ?? "", query ? "?" + query : "");
+  expect(afterEnrollURL(gate.slice(gate.indexOf("?")))).toBe(
+    import.meta.env.BASE_URL + path.slice(1),
+  );
+});
+it.each([
+  "/watch/..",
+  "/watch/%2e%2e",
+  "/watch/%252f",
+  "/watch/token?t=-1",
+  "/watch/id?t=1&secret=x",
+  "/n/x?foo=1",
+  "/watch/a/b",
+  "/watch/a#x",
+  "/watch/%5c",
+  "/watch/%0a",
+])("refuses %s as a return path", (path) => {
+  expect(afterEnrollURL("?next=" + encodeURIComponent(path))).toBe(import.meta.env.BASE_URL);
+});
