@@ -160,6 +160,12 @@ function titleKey(hit: Hit) {
   return hit.item.id.startsWith("media-sha256-") ? hit.item.id : entryKey(hit);
 }
 
+// grouped() already chose the representative. Equivalent playable versions
+// are displayed by proximity, without reordering the underlying grid row.
+export function playbackOptions(row: Hit[], quality: (hit: Hit) => string | undefined) {
+  return preferNearby(row, quality, (h) => distance(h.source));
+}
+
 export function grouped(hits: Hit[], sorted = true) {
   const map = new Map<string, Hit[]>();
   const byContent = new Map<string, string>();
@@ -802,7 +808,10 @@ function Collection({
     listStatus(undefined);
     return () => listing.current?.abort();
   }, [listScope]);
-  async function playList(shuffle: boolean, select: (hits: Hit[]) => Hit[]) {
+  async function playList(
+    shuffle: boolean,
+    select: (hits: Hit[], signal: AbortSignal) => Promise<Hit[]>,
+  ) {
     if (!queue || results.stale) return;
     listing.current?.abort();
     const controller = new AbortController();
@@ -836,7 +845,7 @@ function Collection({
           : pageFor(results.targets[index], catalog.index ? "" : query, offset, signal),
       select: async (copies) => {
         await personal?.load(copies.filter((c) => c.source !== local));
-        return select(copies);
+        return select(copies, signal);
       },
     });
     listStatus("pending");
@@ -999,8 +1008,7 @@ function Collection({
   const eligibleQuality = (hit: Hit) =>
     canPlay(hit) && hit.item.mediaClass === "video" ? qualities[sourceID(hit)] : undefined;
   const alternatives = new Set(selectedRow?.map((h) => h.item.id)).size > 1;
-  const options = preferNearby(selectedRow ?? [], eligibleQuality, (h) => distance(h.source));
-  if (alternatives) options.sort((a, b) => longestFirst(a.item, b.item));
+  const options = playbackOptions(selectedRow ?? [], eligibleQuality);
   const playable = options.filter(canPlay);
   const preferred =
     playable.length > 1 &&

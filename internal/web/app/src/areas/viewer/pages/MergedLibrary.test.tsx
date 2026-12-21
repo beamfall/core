@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useParams, useSearchParams } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
+import * as api from "@/lib/api";
+import * as directory from "@/lib/circleDirectory";
 import { local, memberKey } from "@/lib/circleDirectory";
 import * as manage from "@/lib/graphql/manage";
 import * as viewer from "@/lib/graphql/viewer";
@@ -253,10 +255,11 @@ it.each(["Favorites", "Watchlist", "Road trip"])(
       expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
       expect(screen.getByRole("link", { name: /^Linked/ })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: /^play all$/i }));
-      expect(playList.mock.calls[0][1](copies).map((c: typeof first) => c.item.id)).toEqual([
-        "a1",
-        "remote",
-      ]);
+      expect(
+        (await playList.mock.calls[0][1](copies, new AbortController().signal)).map(
+          (c: typeof first) => c.item.id,
+        ),
+      ).toEqual(["a1", "remote"]);
     } finally {
       store.mockRestore();
       items.mockRestore();
@@ -264,3 +267,75 @@ it.each(["Favorites", "Watchlist", "Road trip"])(
     }
   },
 );
+
+it("uses verified native progress and favorites in a linked-only view", async () => {
+  const user = userEvent.setup();
+  const id = "media-sha256-0123456789abcdef";
+  const linked = {
+    ...first,
+    source: "Production",
+    item: { ...first.item, libraryID: "b", id, engagement: undefined },
+  };
+  const other = {
+    ...second,
+    source: "Production",
+    item: { ...second.item, libraryID: "b", id: "unmatched", engagement: undefined },
+  };
+  const card = { ...first.item, id, kind: "media", libraryID: "a" };
+  const owners = members.map((m) => ({ ...m, pluginID: "audiobook" }));
+  const dir = directory.useDirectory;
+  const store = vi.spyOn(actions, "usePersonal").mockReturnValue({
+    get: () => ({}),
+    lists: [],
+    load: vi.fn(),
+    retry: vi.fn(),
+    update: vi.fn(),
+    pending: () => false,
+    failed: () => false,
+  });
+  const read = vi.spyOn(api, "graphql").mockResolvedValue({ m0: card });
+  const feed = vi.spyOn(viewer, "fetchSourceItems").mockResolvedValue([card]);
+  const lists = vi.spyOn(manage, "fetchCollections").mockResolvedValue([]);
+  const override = vi
+    .spyOn(directory, "useDirectory")
+    .mockReturnValue({ members: owners } as ReturnType<typeof dir>);
+  try {
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/shared/Production/b/all?watch=in-progress"]}>
+          <MergedLibrary
+            title="Books"
+            members={[owners[1]]}
+            rows={[[linked], [other]]}
+            tab="all"
+            mode="poster"
+            chooseMode={() => {}}
+            busy={false}
+            complete
+            canPlay={() => true}
+            play={() => {}}
+            itemKey={(h) => h.item.id}
+            footer={null}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Second/ })).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "My library" }));
+    await user.click(await screen.findByRole("option", { name: "Favorites" }));
+    await waitFor(() =>
+      expect(feed).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "favorites", libraryID: "a" }),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+  } finally {
+    override.mockRestore();
+    lists.mockRestore();
+    feed.mockRestore();
+    read.mockRestore();
+    store.mockRestore();
+  }
+});

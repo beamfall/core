@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { getExpectedProfile, getIdentityEpochSignal, graphql } from "@/lib/api";
 import { type Entry, local, type Member, peer, useDirectory } from "@/lib/circleDirectory";
 import type { SourceItem, SourceItemEngagement } from "@/lib/graphql/types";
-import { fetchSourceItems, reportPlayback } from "@/lib/graphql/viewer";
+import { fetchItemState, fetchSourceItems, reportPlayback } from "@/lib/graphql/viewer";
 import { notifyEngagementChanged } from "../actions/engagementSync";
 import { takeViewerSeek } from "../player/viewerSeek";
+import { isUnknownMedia } from "./mediaDetail";
 
 type Choice = { source: string; item: Entry };
 type Stream = {
@@ -18,7 +19,12 @@ export async function drainHistory(id: string) {
   while (pending.has(id)) await Promise.all(pending.get(id) ?? []);
 }
 
-export async function matchingCard(choice: Choice, members: Member[], signal: AbortSignal) {
+export async function matchingCard(
+  choice: Choice,
+  members: Member[],
+  signal: AbortSignal,
+  known?: SourceItem | null,
+) {
   const { source, item } = choice;
   const plugin = members.find((m) => m.source === source && m.id === item.libraryID)?.pluginID;
   if (
@@ -36,11 +42,19 @@ export async function matchingCard(choice: Choice, members: Member[], signal: Ab
   await drainHistory(item.id);
   signal.throwIfAborted();
   // Never send a private search term or another server's title to a peer.
-  const { media } = await graphql<{ media: SourceItem | null }>(
-    "query Media($id:String!){media(id:$id){id title libraryID locked mediaClass durationSeconds}}",
-    { id: item.id },
-    signal,
-  );
+  const media =
+    known !== undefined
+      ? known
+      : (
+          await graphql<{ media: SourceItem | null }>(
+            "query Media($id:String!){media(id:$id){id title libraryID locked mediaClass durationSeconds}}",
+            { id: item.id },
+            signal,
+          ).catch((error) => {
+            if (isUnknownMedia(error)) return { media: null };
+            throw error;
+          })
+        ).media;
   if (
     !media ||
     media.locked ||
@@ -75,6 +89,58 @@ export async function matchingCard(choice: Choice, members: Member[], signal: Ab
     );
     if (match || cards.length < limit) return match;
   }
+}
+
+// Key by the peer grant as well as the file. A title or edition key is not
+// evidence of a shared playback clock.
+export function matchKey({ source, item }: Choice) {
+  return JSON.stringify([source, item.libraryID, item.mediaClass, item.id]);
+}
+
+export type NativeMatch = { card: SourceItem; rating?: number };
+export async function matchPage(
+  choices: Choice[],
+  members: Member[],
+  signal: AbortSignal,
+  ratings: boolean,
+) {
+  const matches = new Map<string, NativeMatch>();
+  const peers = choices.filter(
+    (c) => c.source !== local && /^media-sha256-[a-f0-9]{16,64}$/.test(c.item.id),
+  );
+  // A missing media ID may fail the entire aliased query. Retry just that
+  // batch individually so one unavailable row cannot hide a valid match.
+  for (let i = 0; i < peers.length; i += 20) {
+    signal.throwIfAborted();
+    const page = peers.slice(i, i + 20);
+    const fields = page.map(
+      (_, j) => `m${j}: media(id:$id${j}) {id title libraryID locked mediaClass durationSeconds}`,
+    );
+    const args = page.map((_, j) => `$id${j}:String!`);
+    const data = await graphql<Record<string, SourceItem | null>>(
+      `query CircleMatches(${args.join(",")}){${fields.join(" ")}}`,
+      Object.fromEntries(page.map((c, j) => [`id${j}`, c.item.id])),
+      signal,
+    ).catch((error) => {
+      if (!isUnknownMedia(error)) throw error;
+      return undefined;
+    });
+    for (let start = 0; start < page.length; start += 4) {
+      await Promise.all(
+        page.slice(start, start + 4).map(async (c, k) => {
+          const media = data?.["m" + (start + k)];
+          if (data && !media) return;
+          const card = await matchingCard(c, members, signal, media);
+          if (!card) return;
+          const rating = ratings
+            ? (await fetchItemState({ mediaID: card.id }, signal)).rating
+            : undefined;
+          matches.set(matchKey(c), { card, rating });
+        }),
+      );
+    }
+  }
+  return matches;
 }
 
 export function useMatchingCard(choice: Choice | undefined) {

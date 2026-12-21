@@ -1,9 +1,16 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { graphql, setExpectedProfile } from "@/lib/api";
+import { ApiError, graphql, setExpectedProfile } from "@/lib/api";
 import { fetchSourceItems, reportPlayback } from "@/lib/graphql/viewer";
 import { seekFromControls } from "../player/viewerSeek";
-import { drainHistory, followPlayback, matchingCard, useMatchingCard } from "./circleHistory";
+import {
+  drainHistory,
+  followPlayback,
+  matchingCard,
+  matchKey,
+  matchPage,
+  useMatchingCard,
+} from "./circleHistory";
 
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -298,4 +305,21 @@ it("finds the exact authorized card beyond a page of duplicate titles", async ()
   expect(vi.mocked(fetchSourceItems).mock.calls[1][0].offset).toBe(
     vi.mocked(fetchSourceItems).mock.calls[0][0].limit,
   );
+});
+
+it("isolates absent IDs in a batch without treating an outage as a guest match", async () => {
+  const missing = { ...choice, item: { ...item, id: "media-sha256-aaaaaaaaaaaaaaaa" } };
+  const signal = new AbortController().signal;
+  vi.mocked(graphql)
+    .mockRejectedValueOnce(new ApiError("unknown media", 200))
+    .mockImplementation(async (_, args) => {
+      if (args?.id === id) return { media: card };
+      throw new ApiError("unknown media", 200);
+    });
+  vi.mocked(fetchSourceItems).mockResolvedValue([card]);
+  const found = await matchPage([choice, missing], members, signal, false);
+  expect(found.get(matchKey(choice))?.card).toEqual(card);
+  expect(found.has(matchKey(missing))).toBe(false);
+  vi.mocked(graphql).mockRejectedValueOnce(Error("offline"));
+  await expect(matchPage([choice], members, signal, false)).rejects.toThrow("offline");
 });

@@ -2,7 +2,7 @@ import { Play } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
-import { type Entry, local, type Member, memberKey } from "@/lib/circleDirectory";
+import { type Entry, local, type Member, memberKey, useDirectory } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
@@ -27,6 +27,7 @@ import { SectionHeading, ShelfFrame } from "../components/SectionView";
 import { SmartStationsShelf } from "../components/SmartStationsShelf";
 import { ContainerTracks, TrackCopy } from "../components/TrackList";
 import type { CatalogIndex } from "../lib/catalogIndexes";
+import { matchKey, matchPage, type NativeMatch } from "../lib/circleHistory";
 import {
   browseStateParams,
   LIBRARY_SORTS,
@@ -36,7 +37,7 @@ import {
   libraryViewClass,
 } from "../lib/libraryBrowse";
 import { type Containers, useContainers, useRelatedAlbums } from "../lib/mergedContainers";
-import { viewerCopy } from "../lib/personalState";
+import { type Personal, viewerCopy } from "../lib/personalState";
 import { loadPlaylists } from "../lib/playlists";
 import { type combineIndexes, sharedSorts as sorts } from "../lib/sourceCatalog";
 import { compareParts } from "../lib/sourcePlayback";
@@ -366,6 +367,38 @@ function EntityShelf({
     </div>
   );
 }
+function useNativeMatches(copies: Hit[], members: Member[], ratings: boolean) {
+  const identity = useViewerIdentity();
+  const epoch = useEngagementEpoch();
+  const scope = JSON.stringify([
+    identity,
+    epoch,
+    members.map((m) => [m.source, m.id, m.pluginID]),
+    ratings,
+    copies.map(matchKey),
+  ]);
+  const [result, set] = useState<{ scope: string; matches?: Map<string, NativeMatch> }>();
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    if (!copies.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void matchPage(copies, members, signal, ratings).then(
+      (matches) => {
+        if (!signal.aborted) set({ scope, matches });
+      },
+      () => {
+        if (!signal.aborted) set({ scope });
+      },
+    );
+    return () => controller.abort();
+  }, [scope, attempt]);
+  return {
+    matches: result?.scope === scope ? result.matches : undefined,
+    retry: result?.scope === scope && !result.matches ? () => retry((n) => n + 1) : undefined,
+  };
+}
+
 // Native actions write to Core. Keep their membership separate from guest
 // records and read the complete selection so later Play All pages agree.
 function useLocalMembership(members: Member[], filter: string) {
@@ -493,7 +526,10 @@ export function MergedLibrary({
   complete: boolean;
   canPlay: (hit: Hit) => boolean;
   play: (hit: Hit) => void;
-  playList?: (shuffle: boolean, select: (copies: Hit[]) => Hit[]) => void;
+  playList?: (
+    shuffle: boolean,
+    select: (copies: Hit[], signal: AbortSignal) => Promise<Hit[]>,
+  ) => void;
   itemKey: (hit: Hit) => string;
   footer: ReactNode;
 }) {
@@ -517,32 +553,51 @@ export function MergedLibrary({
   const localMembers = members.filter(
     (m) => m.source === local && (!source || memberKey(m) === source),
   );
+  const directory = useDirectory();
+  const compatible = directory.members.filter((m) => m.pluginID === members[0]?.pluginID);
+  const homes = compatible.filter((m) => m.source === local);
+  const matchPeers = !!personal && !!homes.length && members.some((m) => m.source !== local);
+  const ratings = !!indexed?.state.minRating;
+  const resolved = useNativeMatches(
+    matchPeers ? rawRows.flat().filter((h) => h.source !== local) : [],
+    compatible,
+    ratings,
+  );
   const native = useLocalMembership(
-    personal && tab === "all" && !entitySection ? localMembers : [],
+    personal && tab === "all" && !entitySection ? (matchPeers ? homes : localMembers) : [],
     filterPersonal,
   );
-  const include = (copy: Hit) => {
-    if (copy.source === local) return !filterPersonal || !!native.ids?.has(copy.item.id);
-    const value = personal?.get(copy);
-    if (indexed) {
-      const state = viewerCopy(copy, value ?? {}).item.engagement;
-      if (indexed.state.watch === "watched" && !state?.completed) return false;
-      if (indexed.state.watch === "unwatched" && state?.completed) return false;
-      if (indexed.state.watch === "in-progress" && (state?.completed || !state?.positionSeconds))
-        return false;
-      if (indexed.state.minRating > (value?.rating ?? 0)) return false;
+  function selectRows(copies: Hit[], matches?: Map<string, NativeMatch>) {
+    const selected: Hit[] = [];
+    for (const copy of copies) {
+      const match = matches?.get(matchKey(copy));
+      const value: Personal | undefined = match
+        ? { engagement: match.card.engagement, rating: match.rating }
+        : personal?.get(copy);
+      const hit = viewerCopy(copy, value ?? {});
+      if (copy.source !== local && indexed) {
+        const state = hit.item.engagement;
+        if (indexed.state.watch === "watched" && !state?.completed) continue;
+        if (indexed.state.watch === "unwatched" && state?.completed) continue;
+        if (indexed.state.watch === "in-progress" && (state?.completed || !state?.positionSeconds))
+          continue;
+        if (indexed.state.minRating > (value?.rating ?? 0)) continue;
+      }
+      if (copy.source === local || match) {
+        if (!filterPersonal || native.ids?.has(copy.item.id)) selected.push(hit);
+        continue;
+      }
+      if (filterPersonal === "hidden" ? !value?.hidden : value?.hidden) continue;
+      if (filterPersonal === "favorite" && !value?.favorite) continue;
+      if (filterPersonal === "watchlist" && !value?.watchlisted) continue;
+      if (filterPersonal.startsWith("list:") && !value?.lists?.includes(filterPersonal.slice(5)))
+        continue;
+      selected.push(hit);
     }
-    if (filterPersonal === "hidden") return !!value?.hidden;
-    if (value?.hidden) return false;
-    if (filterPersonal === "favorite") return !!value?.favorite;
-    if (filterPersonal === "watchlist") return !!value?.watchlisted;
-    if (filterPersonal.startsWith("list:"))
-      return !!value?.lists?.includes(filterPersonal.slice(5));
-    return true;
-  };
-  const project = (hit: Hit) => viewerCopy(hit, personal?.get(hit) ?? {});
+    return selected;
+  }
   const rows = rawRows
-    .map((row) => row.filter(include).map(project))
+    .map((row) => selectRows(row, resolved.matches))
     .filter((row) => row.length > 0);
   const visible = rows;
   const fallback = browseRows(visible, params);
@@ -607,8 +662,9 @@ export function MergedLibrary({
       )
     )
       return null;
-    function select(copies: Hit[]) {
-      const allowed = copies.filter(include).map(project);
+    async function select(copies: Hit[], signal: AbortSignal) {
+      const matches = matchPeers ? await matchPage(copies, compatible, signal, ratings) : undefined;
+      const allowed = selectRows(copies, matches);
       if (entitySection) return allowed.sort(compareParts);
       if (indexed) return allowed;
       return browseRows(
@@ -621,7 +677,11 @@ export function MergedLibrary({
         <Button disabled={busy || native.pending} onClick={() => playList(false, select)}>
           {t("libraryBrowsePlayAll")}
         </Button>
-        <Button disabled={busy} variant="outline" onClick={() => playList(true, select)}>
+        <Button
+          disabled={busy || native.pending}
+          variant="outline"
+          onClick={() => playList(true, select)}
+        >
           {t("libraryBrowseShuffle")}
         </Button>
       </div>
@@ -888,6 +948,7 @@ export function MergedLibrary({
               ]}
             />
           )}
+          {resolved.retry && <Button onClick={resolved.retry}>{t("tryAgain")}</Button>}
           {native.retry && <Button onClick={native.retry}>{t("tryAgain")}</Button>}
           {queueActions(items)}
           {indexed ? (

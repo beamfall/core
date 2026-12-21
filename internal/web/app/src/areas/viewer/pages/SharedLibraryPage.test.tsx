@@ -9,7 +9,13 @@ import {
   resolveBinding,
 } from "@/lib/circleDirectory";
 import { mergeContainers } from "../lib/mergedContainers";
-import { grouped, nextPage, shelfTargets, usePeerSearch } from "./SharedLibraryPage";
+import {
+  grouped,
+  nextPage,
+  playbackOptions,
+  shelfTargets,
+  usePeerSearch,
+} from "./SharedLibraryPage";
 
 const members = ["A", "B", "C"].map((source, i) => ({
   source,
@@ -340,4 +346,26 @@ it("merges ranked and ordinary grid feeds without mixing role indexes into the t
     "all-items",
     "all-items",
   ]);
+});
+
+it("prefers the nearer equal-quality stream while keeping the long grid representative", () => {
+  const item = {
+    id: "short",
+    mediaClass: "video",
+    title: "Sample",
+    year: 2026,
+    durationSeconds: 5400,
+    summary: "Same feature",
+  };
+  const near = { source: local, libraryTitle: "Films", item };
+  const far = {
+    source: "External",
+    libraryTitle: "Films",
+    item: { ...item, id: "long", durationSeconds: 6000 },
+  };
+  const [row] = grouped([near, far]);
+  expect(row).toEqual([far, near]);
+  expect(playbackOptions(row, () => "1080p")).toEqual([near, far]);
+  expect(playbackOptions(row, (hit) => hit.source)).toEqual([far, near]);
+  expect(row[0]).toBe(far);
 });
