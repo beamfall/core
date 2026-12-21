@@ -513,7 +513,64 @@ function useLocalMembership(members: Member[], filter: string) {
   };
 }
 
+// Resolve personal selection above the grid so details and quick play
+// use the same authorized set even when the grid unmounts.
+export function useLibrarySelection(
+  members: Member[],
+  tab: string,
+  entitySection?: string,
+  constraints?: LibraryBrowseState,
+  source = "",
+) {
+  const [params] = useSearchParams();
+  const query = params.get("q") ?? "";
+  const watch = params.get("watch") ?? "";
+  const personal = usePersonal(members[0]?.pluginID);
+  const [selection, choosePersonal] = useState("");
+  const filterPersonal = personal && tab === "all" && !entitySection ? selection : "";
+  const localMembers = members.filter(
+    (m) => m.source === local && (!source || memberKey(m) === source),
+  );
+  const directory = useDirectory();
+  const compatible = directory.members.filter((m) => m.pluginID === members[0]?.pluginID);
+  const homes = compatible.filter((m) => m.source === local);
+  const matchPeers = !!personal && !!homes.length && members.some((m) => m.source !== local);
+  const native = useLocalMembership(
+    personal && tab === "all" && !entitySection ? (matchPeers ? homes : localMembers) : [],
+    filterPersonal,
+  );
+  // Never add a local file to a linked-only selection. Keep other active
+  // browse constraints authoritative when the card lacks their metadata.
+  const hiddenLocal = (native.hidden ?? []).filter(
+    ({ item }) =>
+      localMembers.some((m) => m.id === item.libraryID) &&
+      (!query || item.title.toLowerCase().includes(query.toLowerCase())) &&
+      !watch &&
+      !(
+        constraints &&
+        (constraints.watch ||
+          constraints.minRating ||
+          constraints.quality ||
+          constraints.decade ||
+          constraints.yearFrom ||
+          constraints.yearTo ||
+          Object.keys(constraints.groups).length)
+      ),
+  );
+  return {
+    personal,
+    choosePersonal,
+    filterPersonal,
+    localMembers,
+    compatible,
+    matchPeers,
+    native,
+    hiddenLocal,
+  };
+}
+
 export function MergedLibrary({
+  selection,
   songbook = false,
   indexed,
   switcher,
@@ -540,6 +597,7 @@ export function MergedLibrary({
   itemKey,
   footer,
 }: {
+  selection: ReturnType<typeof useLibrarySelection>;
   switcher?: ReactNode;
   square?: boolean;
   view?: string;
@@ -586,25 +644,21 @@ export function MergedLibrary({
   const source = group ? (params.get("source") ?? "") : "";
   const query = params.get("q") ?? "";
   const watch = params.get("watch") ?? "";
-  const personal = usePersonal(members[0]?.pluginID);
-  const [selection, choosePersonal] = useState("");
-  const filterPersonal = personal && tab === "all" && !entitySection ? selection : "";
-  const localMembers = members.filter(
-    (m) => m.source === local && (!source || memberKey(m) === source),
-  );
-  const directory = useDirectory();
-  const compatible = directory.members.filter((m) => m.pluginID === members[0]?.pluginID);
-  const homes = compatible.filter((m) => m.source === local);
-  const matchPeers = !!personal && !!homes.length && members.some((m) => m.source !== local);
+  const {
+    personal,
+    choosePersonal,
+    filterPersonal,
+    localMembers,
+    compatible,
+    matchPeers,
+    native,
+    hiddenLocal,
+  } = selection;
   const ratings = !!indexed?.state.minRating;
   const resolved = useNativeMatches(
     matchPeers ? rawRows.flat().filter((h) => h.source !== local) : [],
     compatible,
     ratings,
-  );
-  const native = useLocalMembership(
-    personal && tab === "all" && !entitySection ? (matchPeers ? homes : localMembers) : [],
-    filterPersonal,
   );
   const hiddenMatches = new Map(
     native.hidden
@@ -647,37 +701,6 @@ export function MergedLibrary({
   const rows = rawRows
     .map((row) => selectRows(row, resolved.matches))
     .filter((row) => row.length > 0);
-  // Never add a local file to a linked-only selection. Keep other active
-  // browse constraints authoritative when the card lacks their metadata.
-  const constraints = indexed?.state;
-  const hiddenLocal = (native.hidden ?? []).filter(
-    ({ item }) =>
-      localMembers.some((m) => m.id === item.libraryID) &&
-      (!query || item.title.toLowerCase().includes(query.toLowerCase())) &&
-      !watch &&
-      !(
-        constraints &&
-        (constraints.watch ||
-          constraints.minRating ||
-          constraints.quality ||
-          constraints.decade ||
-          constraints.yearFrom ||
-          constraints.yearTo ||
-          Object.keys(constraints.groups).length)
-      ),
-  );
-  for (const hit of hiddenLocal) {
-    const existing = rows.find((group) =>
-      group.some(
-        (copy) =>
-          copy.item.id === hit.item.id &&
-          (copy.source === local ||
-            (hiddenMatches.has(hit.item.id) && hit.item.mediaClass === copy.item.mediaClass)),
-      ),
-    );
-    if (!existing) rows.push([hit]);
-    else if (!existing.some((copy) => copy.source === local)) existing.unshift(hit);
-  }
   const visible = rows;
   const fallback = browseRows(visible, params);
   const { sort, direction } = fallback;

@@ -58,7 +58,7 @@ import { useSourceQueue } from "../player/SourceQueue";
 import { Avatar, avatarKey, CircleCover, Player } from "./CirclesPage";
 import { useLibraryViewPlan } from "./LibraryViews";
 import { MediaDetailPage } from "./MediaDetailPage";
-import { CatalogCard, MergedLibrary, Shelf } from "./MergedLibrary";
+import { CatalogCard, MergedLibrary, Shelf, useLibrarySelection } from "./MergedLibrary";
 
 type Hit = { item: Entry; source: string; mode?: string; libraryTitle: string };
 type Page = CatalogPage & { number?: number; folders?: string[]; failed?: boolean };
@@ -791,8 +791,16 @@ function Collection({
   );
   const [playing, setPlaying] = useState<string>();
 
+  const selection = useLibrarySelection(
+    members,
+    tab,
+    entitySection?.id,
+    indexed ? state : undefined,
+    filter,
+  );
+  const hits = [...results.hits, ...selection.hiddenLocal];
   const rows = grouped(
-    results.hits,
+    hits,
     !indexed && (browsingEntities || (!feeds.length && catalog.index !== "collections")),
   );
   const origin = scoped.find((m) => memberKey(m) === params.get("origin"));
@@ -894,7 +902,7 @@ function Collection({
       setPlaying(entryKey(hit));
     }
   }
-  const current = (origin ? suggestions : results.hits).find(
+  const current = (origin ? suggestions : hits).find(
     (hit) => entryKey(hit) === playing && canPlay(hit),
   );
   useEffect(() => {
@@ -1247,6 +1255,7 @@ function Collection({
             />
           ) : (
             <MergedLibrary
+              selection={selection}
               songbook={songbook}
               indexed={
                 results.indexes && {

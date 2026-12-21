@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { MemoryRouter, Route, Routes, useParams, useSearchParams } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
@@ -11,7 +12,25 @@ import * as viewer from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
 import * as actions from "../actions/SourceActions";
 import { useLibraryViewPlan } from "./LibraryViews";
-import { browseRows, MergedLibrary } from "./MergedLibrary";
+import { browseRows, MergedLibrary as Grid, useLibrarySelection } from "./MergedLibrary";
+
+function MergedLibrary(props: Omit<ComponentProps<typeof Grid>, "selection">) {
+  const [params] = useSearchParams();
+  const selection = useLibrarySelection(
+    props.members,
+    props.tab,
+    props.entitySection,
+    props.indexed?.state,
+    props.group ? (params.get("source") ?? "") : "",
+  );
+  return (
+    <Grid
+      {...props}
+      selection={selection}
+      rows={[...props.rows, ...selection.hiddenLocal.map((hit) => [hit])]}
+    />
+  );
+}
 
 vi.mock("@/lib/session", () => ({
   useViewerIdentity: () => null,

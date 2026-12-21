@@ -1,10 +1,16 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
+import * as directory from "@/lib/circleDirectory";
+import * as manage from "@/lib/graphql/manage";
+import * as viewer from "@/lib/graphql/viewer";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
+import * as actions from "../actions/SourceActions";
+import * as browse from "../lib/libraryBrowse";
 import { SharedLibraryPage } from "./SharedLibraryPage";
 
 vi.mock("@/lib/session", () => ({
@@ -359,4 +365,76 @@ it("opens the media grid for a films-only library without overriding an explicit
   fireEvent.click(screen.getByRole("button", { name: "Shows" }));
   expect(await screen.findByText("No matching titles")).toBeVisible();
   expect(screen.getByRole("button", { name: "Shows" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("opens and plays an authorized hidden local film missing from ordinary merged pages", async () => {
+  const user = userEvent.setup();
+  const members = [directory.local, "Production"].map((source) => ({
+    source,
+    id: "films",
+    title: "Films",
+    pluginID: "filmtv",
+    mode: "direct",
+    indexed: true,
+  }));
+  const film = {
+    id: "muted",
+    title: "Hidden film",
+    mediaClass: "video",
+    libraryID: "films",
+    favorited: false,
+  };
+  const empty = {
+    total: 0,
+    items: [],
+    letters: [],
+    dates: [],
+    facets: { groupings: [], decades: [], qualities: [] },
+  };
+  const mocks = [
+    vi.spyOn(directory, "useDirectory").mockReturnValue({
+      ...directory.useDirectory(),
+      members,
+      bindings: [
+        {
+          id: "movies",
+          name: "Movies",
+          plugin: "filmtv",
+          keys: members.map(directory.memberKey),
+        },
+      ],
+    }),
+    vi
+      .spyOn(viewer, "fetchMutes")
+      .mockResolvedValue([
+        { kind: "media", targetID: film.id, includeDescendants: false, mutedAt: "now" },
+      ]),
+    vi.spyOn(viewer, "fetchMedia").mockResolvedValue(film),
+    vi.spyOn(manage, "fetchCollections").mockResolvedValue([]),
+    vi.spyOn(browse, "fetchLibraryItems").mockResolvedValue(empty),
+    vi.spyOn(actions, "usePersonal").mockReturnValue({
+      get: () => ({}),
+      lists: [],
+      load: vi.fn().mockResolvedValue(undefined),
+      retry: vi.fn(),
+      update: vi.fn(),
+      pending: () => false,
+      failed: () => false,
+    }),
+  ];
+  try {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ ...empty, library: "films", index: "library", plugin: "filmtv" }),
+    );
+    renderLibrary("/merged/movies/all?view=media");
+    await user.click(await screen.findByRole("combobox", { name: "My library" }));
+    await user.click(await screen.findByRole("option", { name: "Hidden items" }));
+    const card = await screen.findByRole("link", { name: /Hidden film/ });
+    await user.click(await screen.findByRole("button", { name: /Play Hidden film/ }));
+    expect(await screen.findByText("Development/muted")).toBeVisible();
+    await user.click(card);
+    expect(await screen.findByRole("heading", { name: "Hidden film" })).toBeVisible();
+  } finally {
+    for (const m of mocks) m.mockRestore();
+  }
 });
