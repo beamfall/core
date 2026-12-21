@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -42,7 +43,14 @@ type owner struct {
 	streams    map[string]stream
 	playbackMu sync.Mutex
 }
+type audioPart struct {
+	Ordinal  int      `json:"ordinal"`
+	Selector string   `json:"selector"`
+	Start    *float64 `json:"startSeconds"`
+	Duration *float64 `json:"durationSeconds"`
+}
 type stream struct {
+	Parts    map[string]bool
 	ID, Path string
 	Until    time.Time
 	Session  string
@@ -509,6 +517,7 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 	o.playbackMu.Lock()
 	defer o.playbackMu.Unlock()
 	var data struct {
+		Parts    []audioPart
 		Streams  []struct{ Kind, URL string }
 		Timeline struct {
 			DurationSeconds int
@@ -534,8 +543,28 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 		} else if !strings.HasPrefix(path, "media/direct/") {
 			continue
 		}
+		var parts map[string]bool
+		if data.MediaClass == "audio" && len(data.Parts) > 1 {
+			// Only a complete, timed direct-play decision grants sequential files.
+			if kind != "direct" || s.Kind != "direct-play" {
+				continue
+			}
+			parts = make(map[string]bool, len(data.Parts))
+			end := 0.0
+			for index, p := range data.Parts {
+				if p.Ordinal != index || p.Start == nil || p.Duration == nil || *p.Duration <= 0 || math.Abs(*p.Start-end) > 0.000001 || !segment.MatchString(p.Selector) || strings.Contains(p.Selector, "/") || parts[p.Selector] {
+					return false
+				}
+				parts[p.Selector] = true
+				end = *p.Start + *p.Duration
+			}
+			data.Timeline.DurationSeconds = int(math.Round(end))
+		}
 		key := random()
 		result := map[string]any{"kind": kind, "directPath": s.URL, "stopKey": key}
+		if parts != nil {
+			result["parts"] = data.Parts
+		}
 		duration := data.Timeline.DurationSeconds
 		if data.MediaClass == "audio" {
 			result["resumableAudio"] = data.Timeline.ResumableAudio
@@ -554,7 +583,7 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 				delete(o.streams, k)
 			}
 		}
-		o.streams[key] = stream{id, path, time.Now().Add(8 * time.Hour), r.Header.Get("X-Circle-Session"), duration}
+		o.streams[key] = stream{ID: id, Path: path, Until: time.Now().Add(8 * time.Hour), Session: r.Header.Get("X-Circle-Session"), Duration: duration, Parts: parts}
 		o.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(result) == nil
@@ -697,7 +726,13 @@ func (o *owner) route(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.RawPath != "" || !ok || s.Path == "" || s.Session != session || subject != s.ID || time.Now().After(s.Until) || !segment.MatchString(name) {
 			return false
 		}
-		if strings.HasSuffix(s.Path, "/") {
+		if len(s.Parts) > 0 {
+			selector, found := strings.CutPrefix(name, "file/parts/")
+			if !found || !s.Parts[selector] {
+				return false
+			}
+			s.Path += "/parts/" + selector
+		} else if strings.HasSuffix(s.Path, "/") {
 			s.Path += name
 		} else if name != "file" {
 			return false

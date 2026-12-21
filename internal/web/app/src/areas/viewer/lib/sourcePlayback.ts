@@ -8,6 +8,8 @@ type Options = {
   compare?: (a: Copy, b: Copy) => number;
   limit: number;
   shuffle: boolean;
+  seeded?: boolean;
+  from?: Copy;
   select: (copies: Copy[], signal: AbortSignal) => Promise<Copy[]>;
 };
 
@@ -21,11 +23,15 @@ export function compareParts(a: Copy, b: Copy) {
 // library's scrolling window. Reissuing it after cancellation is safe.
 export function playbackPages(options: Options): QueueFeed {
   const { members, read, compare, limit, shuffle, select } = options;
+  const keyOf = ({ source, item: { id, libraryID } }: Copy) =>
+    /^media-sha256-[a-f0-9]{16,64}$/.test(id) ? id : JSON.stringify([source, libraryID, id]);
   const next =
-    (starts: number[], seen: Set<string>): QueueFeed =>
+    (starts: number[], seen: Set<string>, from?: Copy): QueueFeed =>
     async (signal) => {
       let offsets = starts;
       const emitted = new Set(seen);
+      const copies = new Map<string, Copy>();
+      let waitingFor = from;
       while (offsets.some((n) => n >= 0)) {
         signal.throwIfAborted();
         const pages: CatalogPage[] = await Promise.all(
@@ -48,15 +54,23 @@ export function playbackPages(options: Options): QueueFeed {
           signal,
         );
         signal.throwIfAborted();
-        const copies = new Map<string, Copy>();
         for (const entry of chosen) {
-          const { id, libraryID } = entry.item;
-          const key = /^media-sha256-[a-f0-9]{16,64}$/.test(id)
-            ? id
-            : JSON.stringify([entry.source, libraryID, id]);
+          const key = keyOf(entry);
+          if (waitingFor) {
+            if (key !== keyOf(waitingFor)) continue;
+            if (!copyAllowed(waitingFor, members) || waitingFor.item.playsAlone)
+              return { items: [] };
+            copies.set(key, waitingFor);
+            emitted.add(key);
+            waitingFor = undefined;
+            continue;
+          }
           if (!emitted.has(key) && (!copies.has(key) || entry.source === local))
             copies.set(key, entry);
         }
+        // Indexed owners randomize before paging. Sequential feeds must
+        // include later pages before choosing the first shuffled track.
+        if (shuffle && !options.seeded && offsets.some((n) => n >= 0)) continue;
         if (!copies.size) continue;
         for (const key of copies.keys()) emitted.add(key);
         const items = [...copies.values()];
@@ -72,5 +86,6 @@ export function playbackPages(options: Options): QueueFeed {
   return next(
     members.map(() => 0),
     new Set(),
+    options.from,
   );
 }

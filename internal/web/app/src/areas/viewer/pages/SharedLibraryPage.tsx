@@ -830,6 +830,7 @@ function Collection({
   async function playList(
     shuffle: boolean,
     select: (hits: Hit[], signal: AbortSignal) => Promise<Hit[]>,
+    from?: Hit,
   ) {
     if (!queue || results.stale) return;
     listing.current?.abort();
@@ -851,6 +852,8 @@ function Collection({
       members: owners,
       limit,
       shuffle,
+      seeded: !!browse,
+      from,
       compare: compare ?? undefined,
       read: (index, offset, signal) =>
         browse
@@ -907,7 +910,14 @@ function Collection({
     if (!canPlay(hit)) return;
     if (queue && hit.item.mediaClass === "audio") {
       setPlaying(undefined);
-      queue.start([hit]);
+      if (browsingEntities && !origin && !hit.item.playsAlone) {
+        void playList(
+          false,
+          async (copies) =>
+            copies.filter((c) => c.source === local || !personal?.get(c).hidden).sort(compareParts),
+          hit,
+        );
+      } else queue.start([hit]);
     } else {
       sourceQueue?.clear();
       setPlaying(entryKey(hit));

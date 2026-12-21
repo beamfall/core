@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
 import { AudioStage } from "./AudioStage";
+import type { PartPlayback } from "./partTimeline";
 import { playerLookAttributes, usePlayerLook } from "./playerLook";
 
 import type { Neighbours } from "./SourceQueue";
@@ -27,6 +28,7 @@ const PlayerTransport = lazy(() =>
 
 // A peer grant supplies bytes and in-band tracks, not a local playback-info
 // record. Never pass a matching local ID to local-only actions like Cast.
+
 const sharedState: PlayerState = {
   phase: "playing",
   message: "",
@@ -52,6 +54,7 @@ export function SharedVideoStage({
   audio,
 }: {
   audio?: Neighbours & {
+    multipart?: PartPlayback;
     docked: boolean;
     artwork: string;
     skipBack: number;
@@ -134,7 +137,7 @@ export function SharedVideoStage({
             ref={videoRef}
             playsInline
             controls={false}
-            onEnded={audio?.onNext}
+            onEnded={audio?.multipart ? undefined : audio?.onNext}
             onClick={(event) => {
               if (menuOpen || (event.nativeEvent as PointerEvent).pointerType === "touch") return;
               toggleVideoPlayback(event.currentTarget);
@@ -179,6 +182,7 @@ export function SharedVideoStage({
                 onMenuOpenChange={setMenuOpen}
                 state={{
                   ...sharedState,
+                  multipart: audio?.multipart,
                   phase: loading ? "loading" : "playing",
                   hlsActive: !!hlsRef.current,
                   tracksVersion,

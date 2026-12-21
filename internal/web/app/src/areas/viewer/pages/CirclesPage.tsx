@@ -29,6 +29,7 @@ import {
 } from "../lib/preferences";
 import { MiniPlayer } from "../player/MiniPlayer";
 import { usePlayerHost } from "../player/PlayerHost";
+import { type PartPlayback, partTimeline, peerParts } from "../player/partTimeline";
 import { applyPlayerVolume } from "../player/playerVolume";
 import { SharedVideoStage } from "../player/SharedVideoStage";
 import type { Neighbours } from "../player/SourceQueue";
@@ -233,6 +234,7 @@ function PeerPlayer({
   handoff,
 }: PlayerProps) {
   const { members } = useDirectory();
+  const [multipart, setMultipart] = useState<PartPlayback>();
   const [saveError, setSaveError] = useState(false);
   const [open, setOpen] = useState(false);
   const { expanded, expand } = expansion ?? { expanded: open, expand: setOpen };
@@ -251,6 +253,8 @@ function PeerPlayer({
       live = false;
     };
   }, [docked]);
+  const next = useRef(transport?.onNext);
+  next.current = transport?.onNext;
   const changed = useRef(onProgress);
   changed.current = onProgress;
   const t = useT();
@@ -384,6 +388,19 @@ function PeerPlayer({
         return;
       }
       setRoute(path.startsWith("/") ? "circleRelay" : "circleDirect");
+      const timeline =
+        stream.parts?.length > 1
+          ? partTimeline(
+              { mediaClass: item.mediaClass, parts: stream.parts },
+              { kind: stream.kind === "direct" ? "direct-play" : stream.kind, url: path },
+            )
+          : null;
+      if (stream.parts?.length > 1 && !timeline) throw Error("Incomplete part timeline");
+      video.crossOrigin = "anonymous";
+      const parts = timeline
+        ? peerParts(video, timeline, abort.signal, fail, () => next.current?.())
+        : undefined;
+      setMultipart(parts);
       finish = followPlayback(
         video,
         choice,
@@ -396,8 +413,8 @@ function PeerPlayer({
           ? (engagement) => personal.update(copy, { engagement, watched: engagement.completed })
           : undefined,
         startAt,
+        parts,
       );
-      video.crossOrigin = "anonymous";
       if (
         (stream.kind === "hls" || path.includes(".m3u8")) &&
         !video.canPlayType("application/vnd.apple.mpegurl")
@@ -420,7 +437,7 @@ function PeerPlayer({
         });
         hls.attachMedia(video);
         hls.loadSource(path);
-      } else video.src = path;
+      } else if (!parts) video.src = path;
       video.play().catch((e) => {
         if (e.name !== "NotAllowedError" && e.name !== "AbortError") fail();
       });
@@ -490,7 +507,15 @@ function PeerPlayer({
           close={failure ? close : () => expand(false)}
           error={failure}
           notice={notice}
-          audio={{ ...transport, onPrevious: previous, ...skip, artwork, docked, stop: close }}
+          audio={{
+            ...transport,
+            multipart,
+            onPrevious: previous,
+            ...skip,
+            artwork,
+            docked,
+            stop: close,
+          }}
         />
         {docked && (
           <>
@@ -504,6 +529,7 @@ function PeerPlayer({
               credits={[]}
               artworkURL={artwork}
               songScale={1}
+              multipart={multipart}
               skipBack={skip.skipBack}
               skipForward={skip.skipForward}
               onNext={transport.onNext}

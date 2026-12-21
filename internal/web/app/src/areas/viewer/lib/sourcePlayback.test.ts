@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { local, type Member } from "@/lib/circleDirectory";
 import { DEFAULT_BROWSE_STATE } from "./libraryBrowse";
 import { type Copy, compareCopies } from "./sourceCatalog";
@@ -89,4 +89,40 @@ it("orders parts across uneven owner page boundaries", async () => {
   expect([...first.items, ...next.items].map((c) => c.item.index)).toEqual(
     Array.from({ length: 45 }, (_, i) => i + 1),
   );
+});
+
+it("continues a selected album track across owner pages", async () => {
+  const tracks = ["a", "b", "c", "d", "e"].map((id) => copy(1, id));
+  const read = playbackPages({
+    members: [owners[1]],
+    limit: 2,
+    shuffle: false,
+    from: tracks[2],
+    select,
+    read: async (_, offset) => ({
+      items: tracks.slice(offset, offset + 2),
+      more: offset + 2 < tracks.length,
+    }),
+  });
+  const signal = new AbortController().signal;
+  const page = await read(signal);
+  expect(page.items.map((t) => t.item.id)).toEqual(["c", "d"]);
+  expect((await page.more!(signal)).items).toEqual([tracks[4]]);
+});
+it("can shuffle later album pages into the first batch", async () => {
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  try {
+    const tracks = ["a", "b", "c"].map((id) => copy(0, id));
+    const read = playbackPages({
+      members: [owners[0]],
+      limit: 1,
+      shuffle: true,
+      select,
+      read: async (_, offset) => ({ items: [tracks[offset]], more: offset + 1 < tracks.length }),
+    });
+    const page = await read(new AbortController().signal);
+    expect(page.items.map((t) => t.item.id)).toEqual(["b", "c", "a"]);
+  } finally {
+    random.mockRestore();
+  }
 });

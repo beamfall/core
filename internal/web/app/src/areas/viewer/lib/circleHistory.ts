@@ -4,6 +4,7 @@ import { type Entry, local, type Member, peer, useDirectory } from "@/lib/circle
 import type { SourceItem, SourceItemEngagement } from "@/lib/graphql/types";
 import { fetchItemState, fetchSourceItems, reportPlayback } from "@/lib/graphql/viewer";
 import { notifyEngagementChanged } from "../actions/engagementSync";
+import type { peerParts } from "../player/partTimeline";
 import { takeViewerSeek } from "../player/viewerSeek";
 import { isUnknownMedia } from "./mediaDetail";
 
@@ -199,6 +200,7 @@ export function followPlayback(
   handoff?: SourceItemEngagement,
   viewerHistory?: (progress: SourceItemEngagement) => Promise<void>,
   startAt?: number,
+  parts?: ReturnType<typeof peerParts>,
 ) {
   const profile = getExpectedProfile(),
     epoch = getIdentityEpochSignal();
@@ -234,7 +236,8 @@ export function followPlayback(
     if (saved && saved > 0 && saved < video.duration) video.currentTime = saved;
   };
   const report = (paused: boolean, end = false, target?: number) => {
-    const position = target ?? video.currentTime;
+    if (end && parts && !parts.isFinalPart()) return;
+    const position = parts ? parts.position(target) : (target ?? video.currentTime);
     if (
       !active ||
       video.error ||
@@ -244,7 +247,9 @@ export function followPlayback(
       profile !== getExpectedProfile()
     )
       return;
-    const duration = Math.round(stream.durationSeconds || video.duration);
+    const duration = Math.round(
+      parts?.durationSeconds ?? (stream.durationSeconds || video.duration),
+    );
     if (
       !Number.isSafeInteger(duration) ||
       duration <= 0 ||
@@ -296,7 +301,8 @@ export function followPlayback(
       });
     writes.add(done);
   };
-  video.addEventListener("loadedmetadata", seek, { ...options, once: true });
+  if (parts) parts.seek(saved && saved < parts.durationSeconds ? saved : 0);
+  else video.addEventListener("loadedmetadata", seek, { ...options, once: true });
   video.addEventListener(
     "playing",
     () => {
@@ -324,7 +330,14 @@ export function followPlayback(
     options,
   );
   video.addEventListener("pause", () => report(true, video.ended), options);
-  video.addEventListener("ended", () => report(true, true), options);
+  video.addEventListener(
+    "ended",
+    () => {
+      report(true, true);
+      if (active && !epoch?.aborted && profile === getExpectedProfile()) parts?.advance();
+    },
+    options,
+  );
   return () => {
     controller.abort();
     report(true, video.ended, takeViewerSeek(video));

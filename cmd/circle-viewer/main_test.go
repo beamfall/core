@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -270,5 +271,44 @@ func TestOwnerSpecsReadOnlyProjection(t *testing.T) {
 	}
 	if o.specs(httptest.NewRecorder(), r, "sample") {
 		t.Error("withdrawn library accepted")
+	}
+}
+
+func TestPeerBookBindsPartsToStream(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("libraries.json", []byte(`{"peer":"peer","libraries":{"a":{"plugin":"demo","mode":"fallback"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/manifest":
+			_, _ = w.Write([]byte(`{"libraries":[{"id":"a","pluginID":"demo"}]}`))
+		case "/api/graphql":
+			_, _ = w.Write([]byte(`{"data":{"media":{"id":"sample","libraryID":"a"}}}`))
+		case "/api/playback-info":
+			_, _ = w.Write([]byte(`{"mediaClass":"audio","timeline":{"durationSeconds":80,"resumableAudio":true},"streams":[{"kind":"direct-play","url":"/api/media/direct/token"}],"parts":[{"ordinal":0,"selector":"a.first","startSeconds":0,"durationSeconds":80},{"ordinal":1,"selector":"b.second","startSeconds":80,"durationSeconds":20}]}`))
+		default:
+			t.Error(r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	o := owner{client: srv.Client(), endpoint: srv.URL, profile: "viewer", pin: "peer", session: "s", streams: map[string]stream{}}
+	r := httptest.NewRequest("POST", "/", strings.NewReader("{}"))
+	r.Header.Set("X-Circle-Session", "s")
+	w := httptest.NewRecorder()
+	if !o.play(w, r, "sample") {
+		t.Fatal("play rejected")
+	}
+	var got struct {
+		Parts           []audioPart
+		StopKey         string
+		DurationSeconds int
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	grant := o.streams[got.StopKey]
+	if len(got.Parts) != 2 || got.DurationSeconds != 100 || grant.Duration != 100 || !grant.Parts["b.second"] || grant.Parts["other"] {
+		t.Fatal("incomplete timeline or incorrect part grant")
 	}
 }
