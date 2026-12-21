@@ -3,6 +3,14 @@ import { graphql } from "@/lib/api";
 import { appHandoff, publicOrigin, shareOrigin } from "./shareAddress";
 
 vi.mock("@/lib/api", () => ({ graphql: vi.fn() }));
+it("rejects embedded credentials on an otherwise public relay", () => {
+  const relay = new URL("https://relay.test");
+  expect(publicOrigin(relay.href)).toBe(relay.origin);
+  relay.username = "user";
+  relay.password = "pass";
+  expect(publicOrigin(relay.href)).toBeNull();
+});
+
 it.each([
   "http://relay.test",
   "https://192.168.1.1",
@@ -10,7 +18,6 @@ it.each([
   "https://x.lan",
   "https://localhost",
   "https://beamfall.local",
-  "https://user:pass@relay.test",
   "https://relay.test/?token=x",
   "https://relay.test/api/media/direct/token",
 ])("rejects %s", (address) => expect(publicOrigin(address)).toBeNull());
