@@ -122,6 +122,30 @@ PATTERNS = (
     ),
 )
 
+# Necessary byte strings, never sufficient for a finding. Keep the original
+# regexes, match order and offsets. Rules without a hint always run.
+REQUIRED_BYTES = {
+    "provider-aws": (b"AKIA", b"ASIA"),
+    "provider-github": (b"gh",),
+    "provider-github-fine-grained": (b"github_pat_",),
+    "provider-gitlab": (b"glpat-",),
+    "provider-slack": (b"xox",),
+    "provider-google": (b"AIza",),
+    "provider-stripe": (b"sk_",),
+    "provider-npm": (b"npm_",),
+    "provider-pypi": (b"pypi-",),
+    "provider-sendgrid": (b"SG.",),
+    "provider-twilio": (b"SK",),
+    "credential-jwt": (b"eyJ",),
+    "credential-url": (b"://",),
+    "credential-env": (b"=",),
+}
+
+# The assignment rule can spend quadratic time backtracking through long
+# hyphenated identifiers. Check its mandatory suffix before searching for
+# the full key. All alternatives end in one of these five words.
+ASSIGNMENT_SUFFIX = re.compile(rb"""(?:key|token|secret|password|passwd)["']?[ \t]*[:=][ \t]*["']""")
+
 TEXT_ONLY_RULES = {
     "credential-assignment",
     "credential-env",
@@ -569,6 +593,19 @@ def fingerprint(secret: bytes) -> str:
     return hashlib.sha256(secret).hexdigest()
 
 
+def assignment_matches(pattern: re.Pattern[bytes], data: bytes, lower: bytes) -> Iterator[re.Match[bytes]]:
+    # No part of a credential assignment can span a newline. Search each
+    # candidate line once on the original bytes so offsets stay file-relative.
+    start = 0
+    while (suffix := ASSIGNMENT_SUFFIX.search(lower, start)) is not None:
+        left = data.rfind(b"\n", start, suffix.start()) + 1
+        right = data.find(b"\n", suffix.end())
+        if right < 0:
+            right = len(data)
+        yield from pattern.finditer(data, max(start, left), right)
+        start = right + 1
+
+
 def findings(
     label: str,
     relative: str,
@@ -578,10 +615,21 @@ def findings(
 ) -> list[tuple[int, str]]:
     detected = []
     seen_spans = set()
+    lower = data.lower()
     for rule, pattern, secret_group in PATTERNS:
         if binary and rule in TEXT_ONLY_RULES:
             continue
-        for match in pattern.finditer(data):
+        required = REQUIRED_BYTES.get(rule)
+        if required and not any(token in data for token in required):
+            continue
+        # Python bytes regexes with IGNORECASE fold ASCII only, as does bytes.lower().
+        if rule == "credential-auth-header" and b"bearer" not in lower:
+            continue
+        if rule == "credential-assignment":
+            matches = assignment_matches(pattern, data, lower)
+        else:
+            matches = pattern.finditer(data)
+        for match in matches:
             span = match.span(secret_group)
             if span in seen_spans:
                 continue

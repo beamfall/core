@@ -169,6 +169,51 @@ if ! awk '
 fi
 echo "secret-scan_test: GREEN-PROOF live Core scan registered unconditionally in canonical gate"
 
+# Exercise every accelerated rule on synthetic bytes, including mixed case,
+# binary prefixes and non-first lines. Assemble values at runtime.
+python3 - "$ROOT/tools/gate/secret-scan.py" <<'PY'
+import runpy
+import sys
+
+scanner = runpy.run_path(sys.argv[1])
+value = b"a" * 32
+cases = {
+    "provider-aws": [prefix + value[:16].upper() for prefix in (b"AKIA", b"ASIA")],
+    "provider-github": [b"ghp_" + value],
+    "provider-github-fine-grained": [b"github_pat_" + value],
+    "provider-gitlab": [b"glpat-" + value],
+    "provider-slack": [b"xoxb-" + value],
+    "provider-google": [b"AIza" + value],
+    "provider-stripe": [b"sk_test_" + value],
+    "provider-npm": [b"npm_" + value],
+    "provider-pypi": [b"pypi-AgEIcHlwaS5vcmc" + value],
+    "provider-sendgrid": [b"SG." + value + b"." + value],
+    "provider-twilio": [b"SK" + value],
+    "credential-jwt": [b"eyJ" + value + b"." + value + b"." + value],
+    "credential-url": [b"HtTp://ab:" + value + b"@host"],
+    "credential-env": [b"APP_SECRET_KEY=" + value],
+    "credential-auth-header": [b"bEaReR " + value],
+    "credential-assignment": [
+        name + b' = "' + value + b'"'
+        for name in (b"api-Key", b"a-B-token", b"CLIENT_SECRET", b"PASSWD", b"password")
+    ],
+}
+for rule, samples in cases.items():
+    for sample in samples:
+        for prefix in (b"text", b"binary\x00"):
+            binary = b"\x00" in prefix
+            if binary and rule in scanner["TEXT_ONLY_RULES"]:
+                continue
+            data = prefix + b"\n" + sample
+            if (2, rule) not in scanner["findings"]("fixture", "input", data, binary, set()):
+                raise SystemExit(f"missing {rule} finding")
+line = cases["credential-assignment"][0]
+multiple = b"prefix\n" + line + b"; " + line + b"\n" + line
+expected = [(n, "credential-assignment") for n in (2, 2, 3)]
+if scanner["findings"]("fixture", "input", multiple, False, set()) != expected:
+    raise SystemExit("assignment scan lost an adjacent match or changed its line")
+PY
+
 init_repo() {
   local root="$1"
   mkdir -p "$root"
