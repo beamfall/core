@@ -42,6 +42,19 @@ func TestRecoverLibraryMixedOwnership(t *testing.T) {
 		must(copyFile0600(path+"-wal", target+"-wal"))
 	}
 	must(s.validateWorkingCatalog(ctx, valid, id))
+	orphan, err := openEncryptedLibrarySQLiteWriter(valid, "", nil)
+	must(err)
+	conn, err := orphan.Conn(ctx)
+	must(err)
+	_, err = conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF")
+	must(err)
+	_, err = conn.ExecContext(ctx, "INSERT INTO media_field_int(media_id,field,field_type,value) VALUES('missing','fixture','int',1)")
+	must(err)
+	must(conn.Close())
+	must(orphan.Close())
+	if err = s.validateWorkingCatalog(ctx, valid, id); !errors.Is(err, errUnsafeRecovery) {
+		t.Fatalf("orphan accepted: %v", err)
+	}
 	log, err := os.OpenRoot(frozen)
 	must(err)
 	defer log.Close()

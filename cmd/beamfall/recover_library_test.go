@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,7 +149,77 @@ func TestRecoverLibraryOffline(t *testing.T) {
 	must(os.WriteFile(extra, []byte("preserve"), 0600))
 	refuse(run(ctx, admin, key.Display))
 	must(os.Remove(extra))
+	// A committed journal would remove its rollback files even on a wrong key.
+	// First prove the fixture is accepted by the ordinary manager in isolation.
+	prefix := fmt.Sprintf("libenc-v2-%x-", sha256.Sum256([]byte(id)))
+	journalRef := prefix + "rewrap-journal"
+	installJournal := func(secrets *os.Root, name string) {
+		t.Helper()
+		target := filepath.Join(base, name)
+		must(os.WriteFile(target, []byte("rollback"), 0600))
+		payload, e := json.Marshal(map[string]any{"version": 2, "committed": true, "files": []map[string]string{{"backup": target}}})
+		must(e)
+		raw, e := json.Marshal(map[string]any{"version": 2, "owner": id, "kind": "rewrap-journal", "payload": string(payload)})
+		must(e)
+		must(secrets.WriteFile(journalRef, raw, 0600))
+	}
+	control, e := os.OpenRoot(t.TempDir())
+	must(e)
+	defer control.Close()
+	installJournal(control, "control")
+	if libencrypt.NewManager(recoveryTestSecrets{control}).RecoveryUnseal(id, "invalid") == nil {
+		t.Fatal("control unlocked")
+	}
+	if _, e := os.Stat(filepath.Join(base, "control")); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("journal control was not replayed")
+	}
+	installJournal(root, "rollback")
+	refuse(run(ctx, admin, "invalid"))
+	if _, err := os.Stat(filepath.Join(base, "rollback")); err != nil {
+		t.Fatal("journal touched source on refusal")
+	}
+	refuse(run(ctx, admin, key.Display))
+	must(root.Remove(journalRef))
+	must(root.WriteFile("libenc-rewrap-journal-"+id, []byte("pending"), 0600))
+	refuse(run(ctx, admin, key.Display))
+	must(root.Remove("libenc-rewrap-journal-" + id))
+	// A legacy bundle must migrate exclusively inside the new copy.
+	bundle, err := root.ReadFile(prefix + "bundle")
+	must(err)
+	var wrapped struct{ Payload string }
+	must(json.Unmarshal(bundle, &wrapped))
+	if wrapped.Payload == "" {
+		t.Fatal("empty bundle fixture")
+	}
+	must(root.WriteFile("libenc-bundle-"+id, []byte(wrapped.Payload), 0600))
+	must(root.Remove(prefix + "bundle"))
+	const worker = "integration-workers/sha256/fixture"
+	must(files.MkdirAll(filepath.Dir(worker), 0700))
+	must(files.WriteFile(worker, []byte("worker fixture"), 0500))
+	must(files.MkdirAll(".pre-migration/session-fixture", 0700))
+	must(files.WriteFile(".pre-migration/session-fixture/manifest", []byte("prior"), 0600))
+	first := t.TempDir()
+	must(copyRecoverySource(ctx, files, first, true))
+	if _, err := os.Stat(filepath.Join(first, ".pre-migration/session-fixture/manifest")); err != nil {
+		t.Fatal("migration metadata was not staged before open")
+	}
 	must(run(ctx, admin, key.Display))
+	if _, err := root.Stat("libenc-bundle-" + id); err != nil {
+		t.Fatal("original bundle moved")
+	}
+	copied, err := os.OpenRoot(filepath.Join(dest, "data"))
+	must(err)
+	defer copied.Close()
+	info, err := copied.Stat(worker)
+	must(err)
+	if info.Mode().Perm() != 0500 {
+		t.Fatal("worker permissions lost")
+	}
+	newRoot, err := copied.OpenRoot("secrets")
+	must(err)
+	defer newRoot.Close()
+	manager = libencrypt.NewManager(recoveryTestSecrets{newRoot})
+	cipher = recoveryTestCipher{manager}
 	if run(ctx, admin, key.Display) == nil {
 		t.Fatal("overwrote earlier recovery")
 	}

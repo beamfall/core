@@ -192,7 +192,7 @@ func copyRecoverySource(ctx context.Context, source *os.Root, stage string, meta
 			return nil
 		}
 		top, _, _ := strings.Cut(path, "/")
-		if (top == "db" || top == "secrets") != metadata {
+		if (top == "db" || top == "secrets" || top == ".pre-migration") != metadata {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -213,7 +213,13 @@ func copyRecoverySource(ctx context.Context, source *os.Root, stage string, meta
 			return err
 		}
 		defer from.Close()
-		to, err := dest.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		mode := fs.FileMode(0600)
+		// Installed workers are reused by digest. Retain the installer's
+		// private executable mode only on owner-executable worker objects.
+		if strings.HasPrefix(path, "integration-workers/sha256/") && info.Mode().Perm()&0100 != 0 {
+			mode = 0500
+		}
+		to, err := dest.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 		if err != nil {
 			return err
 		}

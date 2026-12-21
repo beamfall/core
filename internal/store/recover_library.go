@@ -149,6 +149,9 @@ func (s *Store) validateWorkingCatalog(ctx context.Context, path string, id Libr
 	if err = migrateEncryptedLibrary(ctx, s.logger, db, path, s.encryptedLibraryDBPaths(id).ciphertext, s.encryptedLibraryBackupDir(id)); err != nil {
 		return err
 	}
+	if err = checkDatabaseIntegrity(ctx, db); err != nil {
+		return errUnsafeRecovery
+	}
 	// Empty or mixed ownership is insufficient evidence for offline repair.
 	var owned bool
 	err = db.QueryRowContext(ctx, `

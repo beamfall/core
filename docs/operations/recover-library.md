@@ -28,7 +28,8 @@ lock, checks credentials in a private staging copy, checkpoints committed
 transactions, checks SQLite integrity and ownership, then decrypts the new
 seal to compare its digest. Recovery needs one unambiguous quarantined
 catalog containing media rows. It refuses empty, mixed or multiple affected
-catalogs and unsupported working files. Recovery also refuses a nonempty WAL
+catalogs, pending key rotations and unsupported working files. Resolve a
+pending rotation on the original installation before taking a new copy. Recovery also refuses a nonempty WAL
 when SQLite cannot account for the entire file. A partial, recycled or
 uncommitted tail can cause this refusal even when some data is readable.
 Preserve the log for inspection. Do not truncate it. Ordinary unlock never
