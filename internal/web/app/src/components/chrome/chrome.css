@@ -2640,16 +2640,6 @@
     var(--elevation-1);
 }
 
-@media (pointer: coarse) {
-  [data-register="viewer"] .bf-view-switch .bf-chip {
-    min-block-size: 36px;
-  }
-
-  [data-register="viewer"] .bf-view-switch .bf-chip.bf-chip-square {
-    width: 36px;
-  }
-}
-
 /* A one-letter chip (the poster size steps) is as wide as it is tall. */
 [data-register="viewer"] .bf-chip.bf-chip-square {
   justify-content: center;
@@ -2660,6 +2650,16 @@
 [data-register="viewer"] .bf-view-switch .bf-chip.bf-chip-square {
   width: 28px;
   padding: 0;
+}
+
+@media (pointer: coarse) {
+  [data-register="viewer"] .bf-view-switch .bf-chip {
+    min-block-size: 36px;
+  }
+
+  [data-register="viewer"] .bf-view-switch .bf-chip.bf-chip-square {
+    width: 36px;
+  }
 }
 
 /* A chip that clears rather than selects (Clear all). */

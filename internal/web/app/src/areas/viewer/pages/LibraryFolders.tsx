@@ -143,6 +143,11 @@ export function LibraryFolders({
   }
 
   const items = useMemo(() => page?.items ?? [], [page]);
+  // The display controls stay up while the next folder loads, so a step
+  // between two folders with Media does not shift the panes.
+  const hadItemsRef = useRef(false);
+  if (page || failed) hadItemsRef.current = items.length > 0;
+  const showDisplay = hadItemsRef.current;
   const queue = useMemo(() => playQueueOf(items), [items]);
   const repeated = useMemo(() => repeatedTitles(items), [items]);
   const crumbs = page?.crumbs ?? [];
@@ -163,7 +168,7 @@ export function LibraryFolders({
 
         <div className="bf-folder-toolbar">
           {switcher}
-          {items.length > 0 && (
+          {showDisplay && (
             <div className="bf-folder-display">
               {(viewMode === "poster" || viewMode === "thumbnail") && <PosterSizeControl />}
               <LibraryDisplayToggle mode={viewMode} onChange={chooseViewMode} />

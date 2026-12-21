@@ -82,20 +82,26 @@ export function LibraryFolderList({
     return () => controller.abort();
   }, [page, libraryID]);
 
-  // A new level starts at its top, or where its open folder is in view. A
-  // re-read of the same level leaves the scroll alone.
+  // A new level starts at its top. The open folder is then brought into view,
+  // also when Back or a breadcrumb opens another one in the same level. A
+  // re-read leaves the scroll alone.
   const columnPath = column?.path;
+  const placedRef = useRef<{ columnPath: string; selectedPath: string } | null>(null);
   useLayoutEffect(() => {
     const nav = navRef.current;
     const pane = nav?.parentElement;
     if (columnPath === undefined || !nav || !pane) return;
-    pane.scrollTop = 0;
+    const placed = placedRef.current;
+    if (placed?.columnPath === columnPath && placed.selectedPath === selectedPath) return;
+    placedRef.current = { columnPath, selectedPath };
+    if (placed?.columnPath !== columnPath) pane.scrollTop = 0;
     const open = nav.querySelector('[aria-current="page"]')?.getBoundingClientRect();
     if (!open) return;
     const top = open.top - pane.getBoundingClientRect().top;
-    if (top + open.height > pane.clientHeight)
-      pane.scrollTop = top - (pane.clientHeight - open.height) / 2;
-  }, [columnPath]);
+    const below = top + open.height - pane.clientHeight;
+    if (top < 0) pane.scrollTop += top;
+    else if (below > 0) pane.scrollTop += below;
+  }, [columnPath, selectedPath]);
 
   // A step replaces the link that held focus, so focus returns to the list for
   // the next one, unless the viewer has moved it elsewhere meanwhile.

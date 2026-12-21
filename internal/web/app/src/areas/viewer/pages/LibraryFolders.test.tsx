@@ -673,6 +673,31 @@ describe("Library folder tree (CORE-3853)", () => {
     expect(screen.queryByText("Choose a folder to see what's in it.")).not.toBeInTheDocument();
   });
 
+  it("keeps the display controls up between two folders with Media", async () => {
+    let land = () => {};
+    const held = new Promise<void>((resolve) => {
+      land = resolve;
+    });
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+      if (request.path === "/a/Trips") await held;
+      return folderFor(request);
+    });
+    window.localStorage.setItem("beamfall.folderPaneMode", "list");
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders&folder=%2Fa");
+
+    await user.click(await screen.findByRole("link", { name: "Trips, 1 item" }));
+    expect(screen.queryByRole("link", { name: /Clip m1/ })).not.toBeInTheDocument();
+    expect(document.querySelector(".bf-folder-display")).toBeInTheDocument();
+    act(() => land());
+    await screen.findByRole("link", { name: /Clip m4/ });
+
+    // The root list holds no Media, so there is nothing to lay out.
+    await user.click(screen.getByRole("link", { name: "Up to All folders" }));
+    await screen.findByRole("link", { name: "b, 1 item" });
+    expect(document.querySelector(".bf-folder-display")).not.toBeInTheDocument();
+  });
+
   it("falls back to a leaf folder's own level when its parent's read fails", async () => {
     vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
       if (request.path === "/a") throw new Error("offline");
