@@ -580,19 +580,11 @@ class CoordinatorSlotTest(SlotCase):
         self.release("gate").touch()
         status, errors = self.finish(gate)
         self.assertEqual(status, 0, errors)
-        # The holder can exit between queue admission and the first wait log.
-        # Both messages show that the gate observed the queued holder.
-        waiting = re.search(
+        self.assertRegex(
+            errors,
             r"gate: run 1 waiting for the machine gate slot, queue position 1 of 1; "
-            + f"held by {re.escape(str(elsewhere))} \\(no head\\) pid {holder.pid}, ",
-            errors,
+            + f"held by {elsewhere} \\(no head\\) pid {holder.pid}, ",
         )
-        departed = re.search(
-            f"gate: holder {re.escape(str(elsewhere))} \\(no head\\) pid {holder.pid}, "
-            r".* has ended; removed its queue entry",
-            errors,
-        )
-        self.assertTrue(waiting or departed, errors)
         self.assertIn("gate: run 1 took the machine gate slot after", errors)
         self.assertEqual(self.entries(), [])
         self.assertEqual(self.seen(), ["other start", "other end", "gate start", "gate end"])
