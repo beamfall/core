@@ -25,8 +25,7 @@ export function compareParts(a: Copy, b: Copy) {
 export function playbackPages(options: Options): QueueFeed {
   const { members, read, compare, limit, shuffle, select } = options;
   // Equivalence only groups rows. Playback and history keep the selected Copy.
-  const keyOf = ({ source, item }: Copy) =>
-    alternateKey(item) ??
+  const identity = ({ source, item }: Copy) =>
     sampleKey(item) ??
     (/^media-sha256-[a-f0-9]{16,64}$/.test(item.id)
       ? item.id
@@ -37,6 +36,7 @@ export function playbackPages(options: Options): QueueFeed {
       let offsets = starts;
       const emitted = new Set(seen);
       const copies = new Map<string, Copy>();
+      const aliases = new Map<string, string>();
       let waitingFor = from;
       while (offsets.some((n) => n >= 0)) {
         signal.throwIfAborted();
@@ -61,24 +61,36 @@ export function playbackPages(options: Options): QueueFeed {
         );
         signal.throwIfAborted();
         for (const entry of chosen) {
-          const key = keyOf(entry);
+          const id = identity(entry);
+          const alternate = alternateKey(entry.item);
+          const key = aliases.get(id) ?? (alternate && aliases.get(alternate)) ?? alternate ?? id;
           if (waitingFor) {
-            if (key !== keyOf(waitingFor)) continue;
+            if (
+              id !== identity(waitingFor) &&
+              (!alternate || alternate !== alternateKey(waitingFor.item))
+            )
+              continue;
             if (!copyAllowed(waitingFor, members) || waitingFor.item.playsAlone)
               return { items: [] };
+            aliases.set(id, key);
+            aliases.set(identity(waitingFor), key);
+            if (alternate) aliases.set(alternate, key);
             copies.set(key, waitingFor);
             emitted.add(key);
             waitingFor = undefined;
             continue;
           }
-          if (!emitted.has(key) && (!copies.has(key) || entry.source === local))
-            copies.set(key, entry);
+          aliases.set(id, key);
+          if (alternate) aliases.set(alternate, key);
+          if (emitted.has(id) || emitted.has(key) || (alternate && emitted.has(alternate)))
+            continue;
+          if (!copies.has(key) || entry.source === local) copies.set(key, entry);
         }
         // Indexed owners randomize before paging. Sequential feeds must
         // include later pages before choosing the first shuffled track.
         if (shuffle && !options.seeded && offsets.some((n) => n >= 0)) continue;
         if (!copies.size) continue;
-        for (const key of copies.keys()) emitted.add(key);
+        for (const alias of aliases.keys()) emitted.add(alias);
         const items = [...copies.values()];
         if (shuffle)
           for (let i = items.length - 1; i > 0; i--) {

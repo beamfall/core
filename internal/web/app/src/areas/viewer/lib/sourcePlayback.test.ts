@@ -145,3 +145,20 @@ it("groups equivalent recordings but starts the explicitly selected file", async
   expect(page.items.map((c) => c.item.id)).toEqual(["peer", sample]);
   expect(page.items[0]).toBe(right);
 });
+
+it("respects file identity across pages even when only one owner has credits", async () => {
+  const id = "media-sha256-" + "c".repeat(64);
+  const rich = copy(1, id);
+  Object.assign(rich.item, { durationSeconds: 140, byline: ["Singer"] });
+  const read = playbackPages({
+    members: owners,
+    limit: 1,
+    shuffle: false,
+    select,
+    read: async (i, n) => ({ items: i ? [] : [n ? rich : copy(0, id)], more: !i && !n }),
+  });
+  const signal = new AbortController().signal;
+  const page = await read(signal);
+  expect(page.items).toHaveLength(1);
+  expect((await page.more!(signal)).items).toEqual([]);
+});

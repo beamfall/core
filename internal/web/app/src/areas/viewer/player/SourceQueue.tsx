@@ -12,6 +12,7 @@ import {
   nextRepeat,
   nextShuffleMode,
   type PlayModes,
+  pinNextInShuffleOrder,
   playOrder,
   readPlayModes,
   writePlayModes,
@@ -245,6 +246,9 @@ export function SourceQueue({ children }: { children: ReactNode }) {
       const queue = running?.copies.flatMap((c) => resolveTrack(c, members) ?? []) ?? [];
       const index = queue.findIndex((t) => t.item.id === running?.id);
       if (!active && running && (index < 0 || queue[index].item.playsAlone)) return false;
+      const anchor = active ? active.tracks[active.index] : queue[index];
+      if (next && anchor && (active?.modes ?? readPlayModes()).shuffle)
+        pinNextInShuffleOrder(anchor.slot, track.slot);
       set((old) => {
         const base = old?.identity === identity && old.epoch === epoch ? old : undefined;
         if (!base && !running)

@@ -5,6 +5,7 @@ import { local, type Member } from "@/lib/circleDirectory";
 import { I18nProvider } from "@/lib/i18n";
 import { personalKey } from "../actions/SourceActions";
 import type { Copy } from "../lib/sourceCatalog";
+import { writePlayModes } from "./nowPlaying";
 import { PlayerHost, usePlayerHost } from "./PlayerHost";
 import { SourcePlayback } from "./SourcePlayback";
 import { SourceQueue, useSourceQueue } from "./SourceQueue";
@@ -264,6 +265,21 @@ it("wraps and shuffles mixed tracks without replacing the current copy", () => {
     }
     expect(seen.size).toBe(3);
     expect(result.current!.current).toBe(first);
+  } finally {
+    localStorage.clear();
+  }
+});
+
+it("pins Play Next when adopting a shuffled native queue at its last slot", () => {
+  const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  try {
+    writePlayModes({ shuffle: true, seed: 33, anchor: "c", repeat: "off" });
+    result.current!.native.current = {
+      id: "c",
+      copies: ["a", "b", "c"].map((id) => copy(local, id)),
+    };
+    act(() => result.current!.insert(copy("Production", "next"), true));
+    expect(result.current!.nextTitle).toBe("next");
   } finally {
     localStorage.clear();
   }
