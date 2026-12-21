@@ -420,6 +420,12 @@ func rollbackStagedRewrapFiles(swapped []stagedRewrapFile) {
 // hygiene (see SealDBFile). A missing file is not an error — the working copy may
 // already be gone.
 func wipeFile(path string) error {
+	return wipeFileContext(context.Background(), path)
+}
+
+// The ciphertext is already committed. On deadline stop the best-effort
+// overwrite, truncate and unlink the plaintext, and report incomplete wiping.
+func wipeFileContext(ctx context.Context, path string) error {
 	info, err := os.Stat(path) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 	if os.IsNotExist(err) {
 		return nil
@@ -431,9 +437,15 @@ func wipeFile(path string) error {
 	if err != nil {
 		return err
 	}
+	retire := func(cause error) error {
+		return errors.Join(cause, f.Truncate(0), f.Close(), os.Remove(path)) // #nosec G703 -- server-owned catalog working path
+	}
 	zeros := make([]byte, 32*1024)
 	remaining := info.Size()
 	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return retire(err)
+		}
 		n := int64(len(zeros))
 		if n > remaining {
 			n = remaining
@@ -443,6 +455,9 @@ func wipeFile(path string) error {
 			return err
 		}
 		remaining -= n
+	}
+	if err := ctx.Err(); err != nil {
+		return retire(err)
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()

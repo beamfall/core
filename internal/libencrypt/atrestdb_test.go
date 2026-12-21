@@ -65,3 +65,23 @@ func TestCancelledCatalogSealRetainsWorkingAndPriorSnapshot(t *testing.T) {
 	}
 	check()
 }
+
+func TestCancelledCatalogWipeRetiresPlaintext(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.WriteFile("working", bytes.Repeat([]byte("private"), 12000), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := wipeFileContext(ctx, filepath.Join(dir, "working")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("incomplete overwrite was not reported: %v", err)
+	}
+	if _, err := root.Stat("working"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("plaintext still accessible: %v", err)
+	}
+}
