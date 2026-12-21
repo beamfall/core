@@ -2569,19 +2569,26 @@ func (a *App) Close() error {
 	if a.degraded != nil {
 		return a.store.Close()
 	}
-	return closeBounded(a.checkpointRuntimeState, a.store.Close, closeCheckpointBound)
+	return closeBounded(a.checkpointRuntimeState(closeCheckpointBound), a.store.Close, closeCheckpointBound)
 }
 
 // checkpointRuntimeState stops stateful runtime resources while the store is
 // still open. Shutdown calls this only after job claimers and other in-flight
 // workers have drained, so their final durable bookkeeping lands first. Concurrent Close
 // calls and Close after Run share the same result, including seal errors.
-func (a *App) checkpointRuntimeState() error {
-	a.checkpointOnce.Do(func() { a.checkpointErr = a.stopRuntime() })
-	return a.checkpointErr
+func (a *App) checkpointRuntimeState(bound time.Duration) func() error {
+	return func() error {
+		a.checkpointOnce.Do(func() {
+			// Leave time for cancellation to unwind before Close needs the store lock.
+			ctx, cancel := context.WithTimeout(context.Background(), bound-bound/10)
+			defer cancel()
+			a.checkpointErr = a.stopRuntime(ctx)
+		})
+		return a.checkpointErr
+	}
 }
 
-func (a *App) stopRuntime() error {
+func (a *App) stopRuntime(ctx context.Context) error {
 	var err error
 	// Best effort: a lost save costs only yield history and waiting order.
 	if saveErr := a.saveGovernorState(); saveErr != nil {
@@ -2615,7 +2622,7 @@ func (a *App) stopRuntime() error {
 			err = errors.Join(err, closeErr)
 		}
 	}
-	return errors.Join(err, a.sealEncryptedLibraries())
+	return errors.Join(err, a.sealEncryptedLibraries(ctx))
 }
 
 // RunPendingJobs drains the queued jobs of the given classes (default: both
@@ -2783,7 +2790,7 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 			joinWorkers:     jobsDone.Wait,
 			joinBound:       workerJoinBound,
 			joinAfter:       time.After,
-			checkpoint:      a.checkpointRuntimeState,
+			checkpoint:      a.checkpointRuntimeState(checkpointBound),
 			checkpointBound: checkpointBound,
 			checkpointAfter: time.After,
 			closeStore:      a.store.Close,
@@ -5349,8 +5356,8 @@ func (c appOperationDBCipher) UnsealDBFile(_ context.Context, libraryID store.Li
 	return c.cipher.UnsealDBFile(string(libraryID), ciphertextPath, workingPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
 
-func (c appOperationDBCipher) SealDBFile(_ context.Context, libraryID store.LibraryID, workingPath, ciphertextPath string) error {
-	return c.cipher.SealDBFile(string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
+func (c appOperationDBCipher) SealDBFile(ctx context.Context, libraryID store.LibraryID, workingPath, ciphertextPath string) error {
+	return c.cipher.SealDBFileContext(ctx, string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
 
 // SealObjectFile seals one Library object (CORE-3761 artwork) under the

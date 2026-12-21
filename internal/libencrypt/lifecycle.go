@@ -589,13 +589,19 @@ func (c OperationCipher) UnsealDBFile(libraryID, ciphertextPath, workingPath str
 }
 
 func (c OperationCipher) SealDBFile(libraryID, workingPath, ciphertextPath string, obj ObjectContext) error {
+	return c.SealDBFileContext(context.Background(), libraryID, workingPath, ciphertextPath, obj)
+}
+
+// SealDBFileContext cancels the copy before publication. Once the ciphertext
+// is committed, complete plaintext retirement even if the deadline expires.
+func (c OperationCipher) SealDBFileContext(ctx context.Context, libraryID, workingPath, ciphertextPath string, obj ObjectContext) error {
 	if libraryID != c.owner {
 		return ErrSecretOwnership
 	}
 	if _, err := obj.encode(); err != nil {
 		return err
 	}
-	if err := encryptFileWithDEK(workingPath, ciphertextPath, c.dek, c.format, obj); err != nil {
+	if err := encryptFileWithDEKContext(ctx, workingPath, ciphertextPath, c.dek, c.format, obj); err != nil {
 		return err
 	}
 	return wipeFile(workingPath)

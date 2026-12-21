@@ -161,6 +161,9 @@ func recoverOffline(ctx context.Context, source, output string, id store.Library
 	if err = copyRecoverySource(ctx, root, stage, false); err != nil {
 		return err
 	}
+	if err = store.SyncLibraryRecovery(stage); err != nil {
+		return err
+	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
@@ -169,7 +172,7 @@ func recoverOffline(ctx context.Context, source, output string, id store.Library
 		return err
 	}
 	published = true
-	return syncRestoreDataDirParent(target)
+	return errors.Join(syncRestoreDataDirParent(target), syncRestoreDataDirParent(output))
 }
 
 func copyRecoverySource(ctx context.Context, source *os.Root, stage string, metadata bool) error {
@@ -218,6 +221,6 @@ func copyRecoverySource(ctx context.Context, source *os.Root, stage string, meta
 		if n != info.Size() {
 			err = errors.Join(err, io.ErrUnexpectedEOF)
 		}
-		return errors.Join(err, to.Sync(), to.Close())
+		return errors.Join(err, to.Close())
 	})
 }

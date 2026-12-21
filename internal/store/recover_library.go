@@ -65,7 +65,7 @@ func (s *Store) RecoverStagedLibrary(ctx context.Context, id LibraryID, cipher E
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
-	if err = validateWorkingCatalog(ctx, paths.working, id); err != nil {
+	if err = s.validateWorkingCatalog(ctx, paths.working, id); err != nil {
 		return err
 	}
 	_, digest, err := fileSizeAndSHA256(paths.working)
@@ -131,7 +131,7 @@ func checkpointRecoveryLog(ctx context.Context, path string) (err error) {
 	return checkpointEncryptedLibraryWAL(ctx, db)
 }
 
-func validateWorkingCatalog(ctx context.Context, path string, id LibraryID) (err error) {
+func (s *Store) validateWorkingCatalog(ctx context.Context, path string, id LibraryID) (err error) {
 	if err = checkpointRecoveryLog(ctx, path); err != nil {
 		return err
 	}
@@ -143,6 +143,11 @@ func validateWorkingCatalog(ctx context.Context, path string, id LibraryID) (err
 	var check string
 	if err = db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&check); err != nil || check != "ok" {
 		return errUnsafeRecovery
+	}
+	// Use the normal checksum-verified migrations on the private copy before
+	// querying ownership columns added by later versions.
+	if err = migrateEncryptedLibrary(ctx, s.logger, db, path, s.encryptedLibraryDBPaths(id).ciphertext, s.encryptedLibraryBackupDir(id)); err != nil {
+		return err
 	}
 	// Empty or mixed ownership is insufficient evidence for offline repair.
 	var owned bool
@@ -182,6 +187,10 @@ func verifyCatalogSeal(ctx context.Context, id LibraryID, path string, cipher En
 	_, digest, err := fileSizeAndSHA256(verified)
 	return digest, err
 }
+
+// SyncLibraryRecovery flushes the complete copy and its directory entries
+// bottom-up, including newly written path relocation markers, before rename.
+func SyncLibraryRecovery(stage string) error { return syncTree(stage) }
 
 // FinishLibraryRecovery applies the same authority reset and first-unlock
 // relocation markers as backup restore, only after closing the staged store.

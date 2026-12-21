@@ -9,7 +9,7 @@ import (
 
 // Seal through the ordinary lease and WAL checkpoint path. Never log cipher
 // errors here, which can include sensitive working paths. Keep trying peers.
-func (a *App) sealEncryptedLibraries() error {
+func (a *App) sealEncryptedLibraries(ctx context.Context) error {
 	// A held reader must not consume the shutdown budget of every peer.
 	// The store still serializes WAL and snapshot writes under its lock.
 	ids := a.store.BeginEncryptedLibraryShutdown()
@@ -17,7 +17,10 @@ func (a *App) sealEncryptedLibraries() error {
 	for _, id := range ids {
 		go func() {
 			err := a.libEncrypt.SealPrepared(string(id), func(c libencrypt.OperationCipher) error {
-				return a.store.SealEncryptedLibraryDB(context.Background(), id, appOperationDBCipher{cipher: c})
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				return a.store.SealEncryptedLibraryDB(ctx, id, appOperationDBCipher{cipher: c})
 			})
 			// A failed interactive seal normally leaves the key available for
 			// retry. Shutdown is terminal. Revoke it without erasing recovery

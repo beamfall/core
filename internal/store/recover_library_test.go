@@ -28,7 +28,7 @@ func TestRecoverLibraryMixedOwnership(t *testing.T) {
 	must(err)
 	path := s.encryptedLibraryDBPaths(id).working
 	must(s.Close())
-	must(validateWorkingCatalog(ctx, path, id))
+	must(s.validateWorkingCatalog(ctx, path, id))
 	db, err := openEncryptedLibrarySQLiteWriter(path, "", nil)
 	must(err)
 	// Freeze a committed change while the WAL still owns the update.
@@ -41,7 +41,7 @@ func TestRecoverLibraryMixedOwnership(t *testing.T) {
 		must(copyFile0600(path, target))
 		must(copyFile0600(path+"-wal", target+"-wal"))
 	}
-	must(validateWorkingCatalog(ctx, valid, id))
+	must(s.validateWorkingCatalog(ctx, valid, id))
 	log, err := os.OpenRoot(frozen)
 	must(err)
 	defer log.Close()
@@ -52,7 +52,7 @@ func TestRecoverLibraryMixedOwnership(t *testing.T) {
 	}
 	b[len(b)-1] ^= 1
 	must(log.WriteFile("damaged-wal", b, 0600))
-	if err = validateWorkingCatalog(ctx, damaged, id); !errors.Is(err, errUnsafeRecovery) {
+	if err = s.validateWorkingCatalog(ctx, damaged, id); !errors.Is(err, errUnsafeRecovery) {
 		t.Fatalf("damaged WAL accepted: %v", err)
 	}
 	result, err := db.ExecContext(ctx, "UPDATE collection SET library_id=? WHERE id=?", "other", album.ID)
@@ -63,7 +63,7 @@ func TestRecoverLibraryMixedOwnership(t *testing.T) {
 	if n != 1 {
 		t.Fatal("fixture did not change")
 	}
-	if err = validateWorkingCatalog(ctx, path, id); !errors.Is(err, errUnsafeRecovery) {
+	if err = s.validateWorkingCatalog(ctx, path, id); !errors.Is(err, errUnsafeRecovery) {
 		t.Fatalf("mixed ownership accepted: %v", err)
 	}
 }
@@ -113,4 +113,31 @@ func TestRecoverLibraryRejectsDamagedAuthorityWAL(t *testing.T) {
 			must(check.Close())
 		}
 	}
+}
+
+func TestRecoverLibraryPreManagedSidecarSchema(t *testing.T) {
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := Open(ctx, migratedDataDir(t), Options{EnableEncryptedLibraryDBLifecycle: true})
+	must(err)
+	defer s.Close()
+	const id = "library-local"
+	path := s.encryptedLibraryDBPaths(id).working
+	must(os.MkdirAll(filepath.Dir(path), 0700))
+	db, err := openEncryptedLibrarySQLiteWriter(path, "", nil)
+	must(err)
+	set, err := loadEncryptedLibraryMigrations()
+	must(err)
+	set.files = set.files[:40]
+	_, err = set.migrate(ctx, s.logger, db, path, encryptedLibraryDBLabel, s.encryptedLibraryBackupDir(id), backupDatabase)
+	must(err)
+	_, err = db.ExecContext(ctx, "INSERT INTO media(id,library_id,title,duration_seconds,container,codec) VALUES('test',?,'Legacy',60,'mkv','h264')", id)
+	must(err)
+	must(db.Close())
+	must(s.validateWorkingCatalog(ctx, path, id))
 }
