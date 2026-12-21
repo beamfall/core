@@ -286,12 +286,21 @@ describe("similarContainers (CORE-2512)", () => {
   });
 
   it("omits a second ID for the current container and keeps a different year", () => {
-    const self = { ...entityItem("self", "One"), year: 2022 };
+    const self = entityItem("self", "One", { year: 2022, engagement: { totalCount: 12 } });
     const other = { ...self, id: "other", year: 1990 };
     const namesake = { ...self, id: "namesake", byline: ["Another artist"] };
     const items = [entityItem("shell", "ONE"), { ...self, id: "copy" }, other, self, namesake];
     const shared = { ...through("g", []), relatedEntities: [{ kind: "whole", items }] };
     expect(similarContainers({ ...self, kind: "whole" }, [shared], 2)).toEqual([other, namesake]);
+  });
+
+  it("keeps populated namesakes when the year is unknown", () => {
+    const self = entityItem("self", "One", { engagement: { totalCount: 8 } });
+    const other = { ...self, id: "other" };
+    const remake = { ...other, id: "remake", year: 2020 };
+    const items = [self, other, remake, entityItem("shell", "One")];
+    const shared = { ...through("g", []), relatedEntities: [{ kind: "whole", items }] };
+    expect(similarContainers({ ...self, kind: "whole" }, [shared], 3)).toEqual([other, remake]);
   });
 
   it("drops an empty copy on a person page and in Related, keeping the populated card", () => {
@@ -301,6 +310,19 @@ describe("similarContainers (CORE-2512)", () => {
     expect(groupSections(group, "en")[0].items).toEqual([full, items[2]]);
     const split = { ...group, sections: [{ value: "all", count: 3 }] };
     expect(groupSections(split, "en")[0]).toMatchObject({ count: 2, items: [full, items[2]] });
+    const classified = {
+      ...group,
+      items: [full, items[0], items[2]],
+      sections: [
+        { value: "album", count: 1 },
+        { value: "", count: 1 },
+        { value: "single", count: 1 },
+      ],
+    };
+    expect(groupSections(classified, "en")).toMatchObject([
+      { title: "album", count: 1, items: [full] },
+      { title: "single", count: 1, items: [items[2]] },
+    ]);
     const shared = { ...through("g", []), relatedEntities: [group] };
     expect(similarContainers({ id: "self", kind: "whole" }, [shared], 1)).toEqual([full]);
   });

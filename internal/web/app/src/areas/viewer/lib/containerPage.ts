@@ -130,19 +130,23 @@ export function groupSections(group: RelatedEntityGroup, locale: string): Relate
   const sections = group.sections ?? [];
   const covered = sections.reduce((sum, section) => sum + Math.max(0, section.count), 0);
   if (sections.length === 0 || covered !== group.items.length) return whole;
+  // A shell can lack the section field supplied by its populated copy.
+  // Compare across the group, but slice using the original server counts.
+  const visible = new Set(whole[0].items);
   const out: RelatedSection[] = [];
   let start = 0;
   for (const section of sections) {
     if (section.count <= 0) continue;
     const run = group.items.slice(start, start + section.count);
-    const items = group.archetype === "container" ? withoutEmptyCopies(run) : run;
+    start += section.count;
+    const items = run.filter((item) => visible.has(item));
+    if (items.length === 0) continue;
     out.push({
-      key: `${group.kind}:${group.direction ?? ""}:${group.items[start].id}`,
+      key: `${group.kind}:${group.direction ?? ""}:${items[0].id}`,
       title: section.value ? displayString(section.displayName, locale) || section.value : heading,
       count: items.length,
       items,
     });
-    start += section.count;
   }
   return out;
 }
@@ -255,7 +259,7 @@ export function similarityGroups(entity: EntityInfo | null | undefined): Related
  * The page's own Entity never appears.
  */
 export function similarContainers(
-  entity: { id: string; kind: string; title?: string },
+  entity: { id: string; kind: string },
   through: readonly (EntityInfo | null)[],
   limit: number,
 ): SourceItem[] {
@@ -285,20 +289,18 @@ export function similarContainers(
   const ranked = [...scores.values()].sort((a, b) => b.shared - a.shared || a.first - b.first);
   const seen = new Set<string>();
   const result: SourceItem[] = [];
-  const ownKey = containerKey(self ?? { title: entity.title ?? "" });
-  for (const item of withoutEmptyCopies(ranked.map((entry) => entry.item))) {
+  const candidates = ranked.map((entry) => entry.item);
+  // Include the current card as evidence for empty copies and reserve its
+  // place before ranking. A missing year cannot identify a populated remake.
+  if (self) candidates.unshift(self);
+  for (const item of withoutEmptyCopies(candidates)) {
     if (result.length >= limit) break;
-    const title = item.title.trim().toLowerCase();
-    if (
-      title &&
-      containerKey(item) === ownKey &&
-      (!self?.year || !item.year || self.year === item.year)
-    ) {
-      continue;
+    if (item.title.trim() && item.year) {
+      const key = JSON.stringify([containerKey(item), item.year]);
+      if (seen.has(key)) continue;
+      seen.add(key);
     }
-    const key = JSON.stringify([title, item.year ?? 0, item.byline ?? []]);
-    if (title && seen.has(key)) continue;
-    seen.add(key);
+    if (item.id === entity.id) continue;
     result.push(item);
   }
   return result;
