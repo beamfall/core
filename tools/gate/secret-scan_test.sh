@@ -172,14 +172,29 @@ echo "secret-scan_test: GREEN-PROOF live Core scan registered unconditionally in
 # Exercise every accelerated rule on synthetic bytes, including mixed case,
 # binary prefixes and non-first lines. Assemble values at runtime.
 python3 - "$ROOT/tools/gate/secret-scan.py" <<'PY'
+from io import BytesIO
 import runpy
 import sys
 
 scanner = runpy.run_path(sys.argv[1])
+# Batch replies must correspond exactly to the index, including duplicates.
+entries = [("one", "a" * 40), ("two", "a" * 40)]
+reply = b"a" * 40 + b" blob 3\nx\x00y\n"
+read = scanner["batch_blobs"]
+if list(read(BytesIO(reply * 2), entries)) != [(name, b"x\x00y", True) for name, _ in entries]:
+    raise SystemExit("batch scan changed a repeated object or binary flag")
+for bad in (b"", reply[1:], reply.replace(b"blob", b"tree"), reply.replace(b"3", b"-1"),
+            reply[:-2], reply[:-1] + b"!", reply + b"extra"):
+    try:
+        list(read(BytesIO(reply + bad), entries))
+    except RuntimeError:
+        continue
+    raise SystemExit("batch scan accepted an invalid Git response")
+
 value = b"a" * 32
 cases = {
     "provider-aws": [prefix + value[:16].upper() for prefix in (b"AKIA", b"ASIA")],
-    "provider-github": [b"ghp_" + value],
+    "provider-github": [b"gh" + kind + b"_" + value for kind in (b"p", b"o", b"u", b"s", b"r")],
     "provider-github-fine-grained": [b"github_pat_" + value],
     "provider-gitlab": [b"glpat-" + value],
     "provider-slack": [b"xoxb-" + value],
@@ -191,7 +206,11 @@ cases = {
     "provider-twilio": [b"SK" + value],
     "credential-jwt": [b"eyJ" + value + b"." + value + b"." + value],
     "credential-url": [b"HtTp://ab:" + value + b"@host"],
-    "credential-env": [b"APP_SECRET_KEY=" + value],
+    "credential-env": [
+        b"export App_" + name + b"_SUFFIX=" + value
+        for name in (b"API_KEY", b"Access_Token", b"AUTH_TOKEN", b"CLIENT_SECRET",
+                     b"PASSWORD", b"PASSWD", b"SECRET", b"TOKEN")
+    ] + [b"APP_SECRET_KEY=" + value],
     "credential-auth-header": [b"bEaReR " + value],
     "credential-assignment": [
         name + b' = "' + value + b'"'
@@ -207,6 +226,18 @@ for rule, samples in cases.items():
             data = prefix + b"\n" + sample
             if (2, rule) not in scanner["findings"]("fixture", "input", data, binary, set()):
                 raise SystemExit(f"missing {rule} finding")
+# Compare with unfiltered matches on the full bytes, including a rejected
+# left boundary, adjacent candidate prefixes, and the dense-input fallback.
+patterns = {name: pattern for name, pattern, _ in scanner["PATTERNS"]}
+for rule, prefix in scanner["RULE_PREFIXES"].items():
+    pattern = patterns[rule]
+    for sample in cases[rule]:
+        for count in (0, 63, 64, 65):
+            data = b"x" + sample + b"\n" + (prefix + b"!") * count + b"\x00" + sample + b" " + sample
+            expected = [m.span() for m in pattern.finditer(data)]
+            actual = [m.span() for m in scanner["prefix_matches"](pattern, data, prefix)]
+            if len(expected) != 2 or actual != expected:
+                raise SystemExit(f"prefix search changed {rule} boundaries or match order")
 line = cases["credential-assignment"][0]
 multiple = b"prefix\n" + line + b"; " + line + b"\n" + line
 expected = [(n, "credential-assignment") for n in (2, 2, 3)]
