@@ -32,3 +32,10 @@ The viewer SHALL consult the Virtual Channels provider using the source plugin's
 #### Scenario: Independent live lineup
 - **WHEN** the provider excludes a library or marks it manual only
 - **THEN** no preset appears and excluded sources are unavailable for channel creation
+
+### Requirement: Recursive folder channels
+A manager SHALL be able to start a channel definition from a catalog folder and include playable videos below it. This selection must not expand to the whole library if the folder becomes unavailable.
+
+#### Scenario: Nested archive
+- **WHEN** the viewer tunes a folder channel
+- **THEN** resolve visible videos via the authorized folder listing including nested folders, without duplicate IDs, hidden media or sibling folders
