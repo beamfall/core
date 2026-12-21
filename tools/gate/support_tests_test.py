@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
@@ -115,6 +116,34 @@ print("late output", flush=True)
                     [args[0] for args, _ in output.buffer.write.call_args_list],
                     [b"partial output\n", b"late output\n"],
                 )
+
+    def test_termination_during_launch_reports_worker_and_stops_dispatch(self):
+        # Hold Popen's return until the child has actually written to its log.
+        probe = """
+import os, runpy, signal, subprocess, sys, time
+start = subprocess.Popen
+def launch(*args, **kwargs):
+    child = start(*args, **kwargs)
+    deadline = time.monotonic() + 10
+    while not os.fstat(kwargs["stdout"].fileno()).st_size:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("worker failed to write")
+        time.sleep(0.01)
+    os.kill(os.getpid(), signal.SIGTERM)
+    return child
+subprocess.Popen = launch
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        result = subprocess.run(
+            python(probe, support.__file__, "--coordinator",
+                   shlex.join(python("print('started')", "first")), "--independent",
+                   shlex.join(python("print('unexpected')", "second"))),
+            capture_output=True, env=dict(os.environ, GATE_SUPPORT_JOBS="2"), timeout=20,
+        )
+        self.assertEqual(result.returncode, 143, result.stderr)
+        self.assertIn(b"started\n", result.stdout)
+        self.assertNotIn(b"unexpected", result.stdout)
 
     def test_limits(self):
         for jobs in (0, 4):

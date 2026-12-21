@@ -49,7 +49,7 @@ def report(command, log, started, code, offset=0):
     return offset + len(data)
 
 
-def run(coordinator, independent, jobs: int) -> int:
+def run(coordinator, independent, jobs: int, cancellation_status=lambda: 0) -> int:
     if not 1 <= jobs <= 3:
         raise ValueError("GATE_SUPPORT_JOBS must be 1, 2 or 3")
     exclusive = iter(coordinator)
@@ -61,7 +61,7 @@ def run(coordinator, independent, jobs: int) -> int:
     with tempfile.TemporaryDirectory(prefix="support-") as scratch:
         try:
             while True:
-                while not status and len(active) < jobs:
+                while not status and len(active) < jobs and not cancellation_status():
                     command = next(exclusive, None) if owner is None else None
                     serialized = command is not None
                     if not serialized:
@@ -81,8 +81,9 @@ def run(coordinator, independent, jobs: int) -> int:
                     active[process] = command, log, started
                     if serialized:
                         owner = process
-                if not active:
-                    return status
+                cancelled = cancellation_status()
+                if cancelled or not active:
+                    return cancelled or status
                 count = len(active)
                 for process in list(active):
                     code = process.poll()
@@ -118,12 +119,19 @@ def run(coordinator, independent, jobs: int) -> int:
 
 
 if __name__ == "__main__":
+    # Raising from the handler can interrupt Popen before the worker and
+    # its log are registered, or interrupt cleanup on a second signal.
+    termination = 0
+
     def interrupted(signum, frame):
-        raise SystemExit(128 + signum)
+        global termination
+        termination = 128 + signum
 
     signal.signal(signal.SIGTERM, interrupted)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--coordinator", nargs="+", required=True, type=shlex.split)
     parser.add_argument("--independent", nargs="+", required=True, type=shlex.split)
     args = parser.parse_args()
-    sys.exit(run(args.coordinator, args.independent, int(os.environ.get("GATE_SUPPORT_JOBS", "3"))))
+    jobs = int(os.environ.get("GATE_SUPPORT_JOBS", "3"))
+    result = run(args.coordinator, args.independent, jobs, lambda: termination)
+    sys.exit(termination or result)
