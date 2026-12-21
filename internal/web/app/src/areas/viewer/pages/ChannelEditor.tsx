@@ -21,6 +21,7 @@ import type { LibrarySummary } from "@/lib/graphql/types";
 import { useDisplayLocale } from "@/lib/i18n";
 import { type LibraryItemsGrouping } from "../lib/libraryBrowse";
 import { folderStations } from "./channelFolders";
+import type { ProgressIndex } from "./channelProgress";
 import {
   type Channel,
   channelGroups,
@@ -30,12 +31,16 @@ import {
 } from "./libraryChannelGuide";
 
 export function ChannelEditor({
+  any,
+  progress,
   initial,
   libraries,
   profile,
   close,
   saved,
 }: {
+  progress?: ProgressIndex;
+  any: ReadonlySet<string>;
   initial: Channel;
   libraries: LibrarySummary[];
   profile: string;
@@ -67,11 +72,11 @@ export function ChannelEditor({
     const c = new AbortController();
     setSample(null);
     async function preview() {
-      if (!draft.split) return lineup(draft, c.signal);
+      if (!draft.split) return lineup(draft, c.signal, any, progress);
       const stations = await folderStations(draft, c.signal);
       const matches: Entry[] = [];
       for (const child of stations) {
-        const videos = await lineup(child, c.signal);
+        const videos = await lineup(child, c.signal, any, progress);
         if (videos.length)
           matches.push({
             id: child.id,
@@ -89,7 +94,7 @@ export function ChannelEditor({
         if (!c.signal.aborted) setError("Could not preview this lineup.");
       });
     return () => c.abort();
-  }, [draft]);
+  }, [draft, any, progress]);
   const choices = useMemo(
     () =>
       groups?.flatMap((g) =>

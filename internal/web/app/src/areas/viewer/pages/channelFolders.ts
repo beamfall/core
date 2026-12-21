@@ -1,5 +1,6 @@
 import { fetchLibraryFolder } from "../lib/libraryFolders";
 import { channelArtwork } from "./channelArtwork";
+import { orderedContainer } from "./channelProgress";
 import type { Channel, Entry } from "./libraryChannelGuide";
 import { programmeTitle } from "./programmeTitle";
 
@@ -48,6 +49,7 @@ export async function folderVideos(
           videos.set(row.id, {
             id: row.id,
             ...programmeTitle(row),
+            group: orderedContainer(row),
             duration,
             ...channelArtwork(row, true),
           });

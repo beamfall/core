@@ -270,3 +270,100 @@ it("names the show above its episode and keeps the full programme label", () => 
   });
   expect(channelItems([{ ...item, container: undefined }], "lib")[0].title).toBe(item.title);
 });
+
+import { choiceKey, orderedLibrary, selectProgrammes } from "./channelProgress";
+
+describe("Programme selection", () => {
+  const group = { id: "series", title: "Example" };
+  const episode = (n: number): SourceItem => ({
+    kind: "media",
+    mediaClass: "video",
+    libraryID: "lib",
+    id: String(n),
+    title: "Part " + n,
+    durationSeconds: 120,
+    sequence: 1,
+    index: n,
+    container: group,
+  });
+  const channel: Channel = {
+    id: "guide",
+    libraryID: "lib",
+    name: "Guide",
+    custom: false,
+    shuffle: false,
+  };
+  const members = [
+    { ...episode(1), engagement: { completed: true } },
+    episode(2),
+    { ...episode(3), engagement: { positionSeconds: 30, durationSeconds: 120 } },
+  ];
+  const pick = (children: SourceItem[], keys: string[] = [], source = channel, day = 1) =>
+    selectProgrammes(
+      channelItems([episode(2), episode(1)], "lib"),
+      source,
+      new Set(keys),
+      new Map([[group.id, children]]),
+      channelItems,
+      day,
+    ).map((item) => item.id);
+  it("follows in-progress, then unfinished, independent of page order", () => {
+    expect(pick(members)).toEqual(["3"]);
+    expect(pick(members.slice(0, 2))).toEqual(["2"]);
+    expect(pick(members, [], { ...channel, folder: "/one" })).toEqual([]);
+    expect(pick(members, [], { ...channel, filter: { kind: "group", name: "one" } })).toEqual([]);
+  });
+  it("varies independent choices without changing another container", () => {
+    const keys = [choiceKey(group.id)];
+    expect(pick(members, [choiceKey("other")])).toEqual(["3"]);
+    expect(new Set(pick(members, keys)).size).toBe(2);
+    expect(new Set(pick(members, keys, { ...channel, folder: "/one" }))).toEqual(
+      new Set(["1", "2"]),
+    );
+    expect(pick(members, keys, channel, 1)).toEqual(pick(members, keys, channel, 1));
+  });
+  it("orders across pages and excludes locked and unrelated children", async () => {
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce([
+        episode(3),
+        ...Array.from({ length: 199 }, (_, i) => ({ ...episode(i + 10), locked: true })),
+      ])
+      .mockResolvedValueOnce([episode(1), episode(2), { ...episode(4), libraryID: "other" }]);
+    const library = await orderedLibrary("lib", new AbortController().signal, read);
+    expect(library.get("series")?.map((row) => row.id)).toEqual(["1", "2", "3"]);
+    expect(read.mock.calls[1][1]).toBe(200);
+  });
+});
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import * as viewer from "@/lib/graphql/viewer";
+import { ChannelChoices } from "./ChannelChoices";
+
+it("persists and clears Any episode only for the selected show", async () => {
+  const key = choiceKey("one");
+  const save = vi.spyOn(viewer, "setClientPref").mockResolvedValue({ key });
+  const changed = vi.fn();
+  const groups = new Map([
+    ["one", "First"],
+    ["two", "Second"],
+  ]);
+  const other = choiceKey("two");
+  const control = () => screen.getByRole("switch", { name: "Any episode for First" });
+  try {
+    const view = render(
+      <ChannelChoices groups={groups} any={new Set([other])} changed={changed} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Episode rules" }));
+    fireEvent.click(control());
+    await waitFor(() => expect(changed).toHaveBeenCalledWith(new Set([other, key])));
+    expect(save).toHaveBeenCalledWith(key, "on");
+    view.rerender(<ChannelChoices groups={groups} any={new Set([other, key])} changed={changed} />);
+    fireEvent.click(control());
+    await waitFor(() => expect(changed).toHaveBeenLastCalledWith(new Set([other])));
+    expect(save).toHaveBeenLastCalledWith(key, "");
+  } finally {
+    cleanup();
+    save.mockRestore();
+  }
+});

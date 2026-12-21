@@ -6,14 +6,17 @@ import { useExperienceLens } from "@/components/chrome/experienceLens";
 import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import type { LibrarySummary } from "@/lib/graphql/types";
-import { fetchViewerPlugins } from "@/lib/graphql/viewer";
+import { fetchClientPrefs, fetchViewerPlugins } from "@/lib/graphql/viewer";
 import { useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { ViewerActions } from "../components/ViewerActions";
+import { PREF_KEYS } from "../lib/preferences";
 import { usePlayer } from "../player/usePlayer";
+import { ChannelChoices } from "./ChannelChoices";
 import { ChannelEditor } from "./ChannelEditor";
 import { programmeColour } from "./channelArtwork";
 import { folderStations } from "./channelFolders";
+import { createProgressIndex } from "./channelProgress";
 import {
   type Channel,
   channels,
@@ -204,60 +207,113 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
     });
     return () => c.abort();
   }, [rules]);
-  const readRows = useCallback((items: Channel[]) => {
-    const c = new AbortController();
-    void pooled(items, c.signal, async (channel) => {
-      try {
-        const entries = await lineup(channel, c.signal);
-        if (!c.signal.aborted)
-          setRows((old) => ({ ...old, [channel.id]: { channel, items: entries } }));
-      } catch {
-        if (!c.signal.aborted)
-          setRows((old) => ({ ...old, [channel.id]: { channel, items: [], error: true } }));
-      }
-    });
-    return () => c.abort();
+  const [any, setAny] = useState<Set<string> | null>(null);
+  const progress = useRef<ReturnType<typeof createProgressIndex> | null>(null);
+  useEffect(() => {
+    const index = createProgressIndex();
+    progress.current = index;
+    return () => index.close();
+  }, [refresh]);
+  const [groups, setGroups] = useState(new Map<string, string>());
+  useEffect(() => {
+    let active = true;
+    fetchClientPrefs()
+      .then((prefs) => {
+        if (active)
+          setAny(
+            new Set(
+              prefs
+                .filter((p) => p.key.startsWith(PREF_KEYS.channelAny + ".") && p.value === "on")
+                .map((p) => p.key),
+            ),
+          );
+      })
+      .catch(() => {
+        if (active) {
+          setAny(new Set());
+          setWarning("Episode rules unavailable. Using Next Up.");
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
+  const discover = useCallback((items: Entry[]) => {
+    if (!items.some((item) => item.group)) return;
+    setGroups((old) => {
+      const copy = new Map(old);
+      for (const item of items) if (item.group) copy.set(item.group.id, item.group.title);
+      return copy;
+    });
+  }, []);
+  const readRows = useCallback(
+    (items: Channel[]) => {
+      if (!any) return;
+      const c = new AbortController();
+      void pooled(items, c.signal, async (channel) => {
+        try {
+          const entries = await lineup(
+            channel,
+            c.signal,
+            any,
+            progress.current ?? undefined,
+            discover,
+          );
+          if (!c.signal.aborted)
+            setRows((old) => ({ ...old, [channel.id]: { channel, items: entries } }));
+        } catch {
+          if (!c.signal.aborted)
+            setRows((old) => ({ ...old, [channel.id]: { channel, items: [], error: true } }));
+        }
+      });
+      return () => c.abort();
+    },
+    [any, discover],
+  );
   useEffect(() => readRows(presets), [presets, readRows, refresh]);
   useEffect(() => readRows(custom), [custom, readRows]);
 
-  const tune = useCallback(async (channel: Channel, after = "") => {
-    pending.current?.abort();
-    const c = new AbortController();
-    pending.current = c;
-    setPlay(null);
-    setTuning(channel.id);
-    setWarning("");
-    setDetail(null);
-    try {
-      const [items, fn] = await Promise.all([lineup(channel, c.signal), provider()]);
-      if (c.signal.aborted) return;
-      // Refresh can replace the definition while an auto-advance is loading.
-      if (!currentList.current.includes(channel)) {
-        setWarning("The channel changed. Join again from the guide.");
-        return;
+  const tune = useCallback(
+    async (channel: Channel, after = "") => {
+      if (!any) return;
+      pending.current?.abort();
+      const c = new AbortController();
+      pending.current = c;
+      setPlay(null);
+      setTuning(channel.id);
+      setWarning("");
+      setDetail(null);
+      try {
+        const [items, fn] = await Promise.all([lineup(channel, c.signal, any), provider()]);
+        if (c.signal.aborted) return;
+        // Refresh can replace the definition while an auto-advance is loading.
+        if (!currentList.current.includes(channel)) {
+          setWarning("The channel changed. Join again from the guide.");
+          return;
+        }
+        setRows((old) => ({ ...old, [channel.id]: { channel, items } }));
+        const plan = items.length ? fn(items, Date.now(), channel.id) : null;
+        if (!plan) {
+          setWarning("This channel is off air.");
+          return;
+        }
+        const previous = items.findIndex((i) => i.id === after);
+        const next = previous < 0 ? plan.slots[0] : items[(previous + 1) % items.length];
+        setPlay({
+          id: next.id,
+          title: next.title,
+          offset: previous < 0 ? plan.offset : 0,
+          serial: ++serial.current,
+          channel,
+        });
+      } catch {
+        if (!c.signal.aborted) setWarning("Unable to tune in. Refresh the guide and try again.");
+      } finally {
+        if (!c.signal.aborted) setTuning("");
       }
-      setRows((old) => ({ ...old, [channel.id]: { channel, items } }));
-      const plan = items.length ? fn(items, Date.now(), channel.id) : null;
-      if (!plan) {
-        setWarning("This channel is off air.");
-        return;
-      }
-      const previous = items.findIndex((i) => i.id === after);
-      const next = previous < 0 ? plan.slots[0] : items[(previous + 1) % items.length];
-      setPlay({
-        id: next.id,
-        title: next.title,
-        offset: previous < 0 ? plan.offset : 0,
-        serial: ++serial.current,
-        channel,
-      });
-    } catch {
-      if (!c.signal.aborted) setWarning("Unable to tune in. Refresh the guide and try again.");
-    } finally {
-      if (!c.signal.aborted) setTuning("");
-    }
-  }, []);
+    },
+    [any],
+  );
   const playing = list.find((c) => c.id === play?.channel.id);
   const advance = useCallback(
     (id: string) => {
@@ -310,28 +366,45 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
         title="Library Channels"
         subtitle="Live schedules from your library. Channel playback leaves your watch history unchanged."
         actions={
-          manager ? (
-            <Button
-              disabled={!libraries.length}
-              onClick={() =>
-                setEditor({
-                  id: "",
-                  libraryID: libraries[0].id,
-                  name: "",
-                  shuffle: true,
-                  custom: true,
-                  seed: crypto.getRandomValues(new Uint32Array(3)).join("-"),
-                })
-              }
-            >
-              <Plus />
-              New channel
-            </Button>
-          ) : undefined
+          <>
+            {any && groups.size > 0 && (
+              <ChannelChoices
+                groups={groups}
+                any={any}
+                changed={(keys) => {
+                  pending.current?.abort();
+                  setTuning("");
+                  setRows({});
+                  setDetail(null);
+                  setAny(keys);
+                }}
+              />
+            )}
+            {manager ? (
+              <Button
+                disabled={!libraries.length}
+                onClick={() =>
+                  setEditor({
+                    id: "",
+                    libraryID: libraries[0].id,
+                    name: "",
+                    shuffle: true,
+                    custom: true,
+                    seed: crypto.getRandomValues(new Uint32Array(3)).join("-"),
+                  })
+                }
+              >
+                <Plus />
+                New channel
+              </Button>
+            ) : null}
+          </>
         }
       />
-      {editor && (
+      {editor && any && (
         <ChannelEditor
+          any={any}
+          progress={progress.current ?? undefined}
           initial={editor}
           libraries={libraries}
           profile={profile}
@@ -383,6 +456,7 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
               saves.current.clear();
               pending.current?.abort();
               setTuning("");
+              setGroups(new Map());
               setRefresh((v) => v + 1);
             }}
           >

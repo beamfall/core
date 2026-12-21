@@ -29,6 +29,7 @@ import type { PlayerSpecSkip } from "./playerSpec";
 
 /** Canonical clientPref keys. Mirror the server's namespaced keys exactly. */
 export const PREF_KEYS = {
+  channelAny: "web.channels.any",
   interfaceLanguage: INTERFACE_LANGUAGE_PREF_KEY, // CORE-2124: an offered locale tag.
   autoSkipIntro: "autoskip.intro",
   autoSkipRecap: "autoskip.recap",
