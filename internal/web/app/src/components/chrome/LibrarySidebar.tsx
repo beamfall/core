@@ -14,6 +14,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  Radio,
   Trash2,
   X,
 } from "lucide-react";
@@ -538,6 +539,20 @@ export function LibrarySidebar({
                   startSimpleDraft(personal.pinned, personal.unpinned, personalIDOf),
                 )}
             </div>
+            {import.meta.env.DEV && !personalDraft && (
+              <Link
+                to="/channels"
+                aria-current={pathname === "/channels" ? "page" : undefined}
+                className={"bf-side-link" + (pathname === "/channels" ? " is-active" : "")}
+                title={collapsed && !drawer ? "Library Channels" : undefined}
+                onClick={onNavigate}
+              >
+                <span aria-hidden className="bf-side-glyph">
+                  <Radio className="size-[18px]" />
+                </span>
+                <span className="bf-side-label">Library Channels</span>
+              </Link>
+            )}
             {personalDraft
               ? editor(
                   "personal",

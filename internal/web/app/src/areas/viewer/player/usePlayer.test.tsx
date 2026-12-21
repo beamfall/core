@@ -176,6 +176,7 @@ function Harness({
   startID,
   unmountVideoOnMessage,
   smartRewind,
+  channelPreview,
 }: {
   mediaID?: string;
   startAtSeconds?: number;
@@ -187,6 +188,7 @@ function Harness({
   // again plays on a new element.
   unmountVideoOnMessage?: boolean;
   smartRewind?: boolean;
+  channelPreview?: boolean;
 }) {
   const { videoRef, state, retry, restart, switchToHls, adjust } = usePlayer(
     mediaID,
@@ -199,6 +201,7 @@ function Harness({
     false,
     undefined,
     smartRewind,
+    channelPreview,
   );
   return (
     <>
@@ -325,6 +328,17 @@ describe("usePlayer", () => {
     setIdentityEpochReset();
     setIdentityEpochSignal();
     vi.restoreAllMocks();
+  });
+
+  it("keeps channel previews out of progress reports", async () => {
+    const { unmount } = render(<Harness channelPreview startAtSeconds={45} />);
+    await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+    const video = screen.getByTestId("player");
+    Object.defineProperty(video, "duration", { configurable: true, value: 120 });
+    fireEvent.pause(video);
+    fireEvent.ended(video);
+    unmount();
+    expect(graphql).not.toHaveBeenCalled();
   });
 
   it("sends eventTimeMS and the paused state with playback progress reports", async () => {

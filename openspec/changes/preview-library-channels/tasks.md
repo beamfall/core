@@ -1,2 +1,2 @@
-- [ ] Load the provider and authorized library items.
-- [ ] Tune through Beamfall and verify preview isolation.
+- [x] Load the provider and authorized library items.
+- [x] Tune through Beamfall and verify preview isolation.

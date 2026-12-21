@@ -41,6 +41,10 @@ import "./pages/media-detail.css";
 import "./player/player-deferred.css";
 import { RemoteMessage, useRemoteReceiver } from "./remote/RemoteReceiver";
 
+const LibraryChannelsPage = import.meta.env.DEV
+  ? lazyRoute(() => import("./pages/LibraryChannelsPage"))
+  : null;
+
 const AmbientRemotePage = lazyRoute(() =>
   import("../slideshow/AmbientRemotePage").then((m) => ({
     default: m.AmbientRemotePage as ComponentType<never>,
@@ -523,6 +527,9 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
             <Routes key={profileID}>
               <Route element={<ViewerShellLayout />}>
                 <Route path="/" element={<BrowsePage />} />
+                    {LibraryChannelsPage && (
+                      <Route path="/channels" element={<LibraryChannelsPage />} />
+                    )}
                 <Route path="/n/:nodeId" element={<BrowsePage />} />
                 <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
                 <Route

@@ -681,6 +681,8 @@ export function usePlayer(
   initialAdjustment?: PlaybackAdjustment,
   /** The viewer's rewind preference; omitted on surfaces without local resume. */
   smartRewind?: boolean,
+  /** Development channel previews must leave the viewer's watch history alone. */
+  channelPreview = false,
 ) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const partVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -865,6 +867,7 @@ export function usePlayer(
       } = {},
     ) => {
       if (!video || !mediaID) return;
+      if (import.meta.env.DEV && channelPreview) return;
       const gaplessActive = isGaplessPlaying(video, mediaID);
       const effectiveVideoDuration = gaplessActive
         ? Math.max(
@@ -941,7 +944,7 @@ export function usePlayer(
         rebufferTotalMS: rebufferTotal,
       });
     },
-    [activeVideo, mediaID, notePresentedPosition],
+    [activeVideo, channelPreview, mediaID, notePresentedPosition],
   );
 
   // Periodic progress beacon while playing.
