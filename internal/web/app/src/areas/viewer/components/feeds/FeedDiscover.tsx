@@ -1,5 +1,7 @@
+import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { InlineAlert } from "@/components/layout";
+import { Popover } from "@/components/ui/astryx-primitives";
 import { Button } from "@/components/ui/button";
 import {
   type FeedCategory,
@@ -25,11 +27,17 @@ type CategoryState =
 // categories. Every section is best-effort: an empty answer or a failure
 // renders nothing, so a server with no directory shows only on-box rows.
 export function FeedDiscover({
+  discover = false,
+  query = "",
+  onCategory,
   language,
   region,
   renderResults,
   renderSuggestions,
 }: {
+  discover?: boolean;
+  query?: string;
+  onCategory?: () => void;
   language?: string;
   region?: string;
   renderResults: (results: ReadonlyArray<FeedTrendingResult>) => ReactNode;
@@ -69,6 +77,7 @@ export function FeedDiscover({
   // The last category picked wins: a slower answer for an earlier pick is
   // dropped by comparing the category still showing.
   async function browse(next: FeedCategory) {
+    onCategory?.();
     setCategory({ kind: "loading", category: next });
     try {
       const results = await fetchCategoryFeeds(next.id, region, language);
@@ -86,6 +95,77 @@ export function FeedDiscover({
     }
   }
 
+  const [open, setOpen] = useState(false);
+  if (query) {
+    const normalize = (value: string) =>
+      value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
+    const terms = normalize(query).split(/\s+/);
+    const matches = (title: string) => terms.every((term) => normalize(title).includes(term));
+    const pool = category.kind === "results" ? [...category.results, ...trending] : trending;
+    const shows = [
+      ...new Map(
+        pool.filter((item) => matches(item.title)).map((item) => [item.feedURL, item]),
+      ).values(),
+    ];
+    const topics = categories.filter((item) => matches(item.label));
+    const local = suggestions.flatMap((group) => group.items).filter((item) => matches(item.title));
+    return (
+      <section className="flex flex-col gap-4">
+        {topics.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {topics.map((item) => (
+              <Button key={item.id} size="sm" variant="outline" onClick={() => void browse(item)}>
+                {item.label}
+              </Button>
+            ))}
+          </div>
+        )}
+        <p className="text-sm text-[var(--text-secondary)]">{t("discoverSearchHint", { query })}</p>
+        {shows.length > 0 && renderResults(shows)}
+        {local.length > 0 &&
+          renderSuggestions([
+            ...new Map(local.map((item) => [item.subscriptionID, item])).values(),
+          ])}
+      </section>
+    );
+  }
+  const choices = (
+    <ul className="m-0 flex list-none gap-2 flex-wrap p-0">
+      <li>
+        <Button
+          size="sm"
+          variant={category.kind === "none" ? "default" : "outline"}
+          aria-pressed={category.kind === "none"}
+          onClick={() => {
+            onCategory?.();
+            setCategory({ kind: "none" });
+            setOpen(false);
+          }}
+        >
+          {t("listenCategories")}
+        </Button>
+      </li>
+      {categories.map((entry) => {
+        const selected = category.kind !== "none" && category.category.id === entry.id;
+        return (
+          <li key={entry.id}>
+            <Button
+              type="button"
+              size="sm"
+              variant={selected ? "default" : "outline"}
+              aria-pressed={selected}
+              onClick={() => {
+                void browse(entry);
+                setOpen(false);
+              }}
+            >
+              {entry.label}
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
     <>
       {categories.length > 0 && (
@@ -93,39 +173,45 @@ export function FeedDiscover({
           <h3 id={`${id}-categories`} className="sr-only">
             {t("feedsCategoriesHeading")}
           </h3>
-          <ul className="m-0 flex list-none gap-2 overflow-x-auto px-1 py-2 [scrollbar-width:thin]">
-            <li>
-              <Button
-                size="sm"
-                variant={category.kind === "none" ? "default" : "outline"}
-                aria-pressed={category.kind === "none"}
-                onClick={() => setCategory({ kind: "none" })}
+          {discover ? (
+            <div className="flex items-center justify-between gap-2">
+              <h3
+                className="bf-section-title m-0"
+                id={category.kind === "none" ? id + "-trending" : id + "-category"}
               >
-                {t("listenCategories")}
-              </Button>
-            </li>
-            {categories.map((entry) => {
-              const selected = category.kind !== "none" && category.category.id === entry.id;
-              return (
-                <li key={entry.id}>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={selected ? "default" : "outline"}
-                    aria-pressed={selected}
-                    onClick={() => void browse(entry)}
-                  >
-                    {entry.label}
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
+                {category.kind !== "none"
+                  ? category.category.label
+                  : trending.length
+                    ? t("feedsTrendingHeading")
+                    : t("feedsCategoriesHeading")}
+              </h3>
+              <Popover.Root open={open} onOpenChange={setOpen}>
+                <Popover.Trigger render={<Button variant="ghost" size="sm" />}>
+                  {category.kind === "none" ? t("listenCategories") : t("feedsCategoriesHeading")}{" "}
+                  <ChevronDown aria-hidden className="size-4" />
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Positioner sideOffset={6} align="end" className="bf-card-menu-layer">
+                    <Popover.Popup className="bf-filter-popover" data-register="viewer">
+                      <Popover.Title className="bf-filter-popover-title">
+                        {t("feedsCategoriesHeading")}
+                      </Popover.Title>
+                      {choices}
+                    </Popover.Popup>
+                  </Popover.Positioner>
+                </Popover.Portal>
+              </Popover.Root>
+            </div>
+          ) : (
+            choices
+          )}
           {category.kind !== "none" && (
             <section aria-labelledby={`${id}-category`} className="flex flex-col gap-2">
-              <h4 id={`${id}-category`} className="m-0 text-sm font-semibold">
-                {category.category.label}
-              </h4>
+              {!discover && (
+                <h4 id={`${id}-category`} className="m-0 text-sm font-semibold">
+                  {category.category.label}
+                </h4>
+              )}
               <div aria-live="polite">
                 {category.kind === "loading" && (
                   <p className="m-0 text-sm text-[var(--text-muted)]">
@@ -150,9 +236,11 @@ export function FeedDiscover({
         <>
           {trending.length > 0 && (
             <section aria-labelledby={`${id}-trending`} className="flex flex-col gap-2">
-              <h3 id={`${id}-trending`} className="bf-section-title m-0">
-                {t("feedsTrendingHeading")}
-              </h3>
+              {(!discover || !categories.length) && (
+                <h3 id={`${id}-trending`} className="bf-section-title m-0">
+                  {t("feedsTrendingHeading")}
+                </h3>
+              )}
               {renderResults(trending)}
             </section>
           )}

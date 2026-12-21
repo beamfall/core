@@ -508,31 +508,37 @@
 }
 [data-register="viewer"] .bf-directory .bf-directory-title {
   display: -webkit-box;
-  min-height: 2.6em;
+  padding-top: 0.35em;
   line-height: 1.3;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-[data-register="viewer"] .bf-directory .bf-directory-actions {
-  justify-content: space-between;
+[data-register="viewer"] .bf-directory-cover[aria-expanded="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
-[data-register="viewer"] .bf-directory .bf-directory-actions button:first-child {
-  width: 36px;
-  min-height: 36px;
-  border-radius: 50%;
-  background: var(--bg-raised);
-  color: var(--accent-text);
-}
-[data-register="viewer"] .bf-directory .bf-directory-result:has([data-preview]) {
-  grid-column: 1 / -1;
-}
-[data-register="viewer"] .bf-directory .bf-directory-result:has([data-preview]) .bf-directory-body {
+[data-register="viewer"] .bf-directory-list .bf-directory-body {
   display: grid;
-  grid-template-columns: min(30%, 10rem) minmax(0, 1fr);
+  grid-template-columns: 4rem minmax(0, 1fr);
+  align-items: center;
+  padding-block: 0.75rem;
+  border-bottom: 1px solid var(--border-hairline);
 }
-
+[data-register="viewer"] .bf-directory-list .bf-directory-body .bf-dismiss {
+  position: static;
+  opacity: 1;
+}
 [data-register="viewer"] .bf-directory-cover > :first-child {
   width: 100%;
   height: 100%;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-register="viewer"]
+    .bf-directory:not(.bf-directory-list)
+    .bf-directory-result:not(:hover, :focus-within)
+    .bf-dismiss {
+    opacity: 0;
+  }
 }

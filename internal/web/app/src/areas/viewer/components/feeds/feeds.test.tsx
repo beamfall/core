@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
@@ -66,7 +67,10 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
   };
 });
 vi.mock("../../lib/musicQueue", () => ({ editServerQueue: vi.fn() }));
-vi.mock("@/lib/session", () => ({ useViewerIdentity: () => "viewer-1" }));
+vi.mock("@/lib/session", () => ({
+  useSession: () => ({ session: { profileID: "p1" } }),
+  useViewerIdentity: () => "viewer-1",
+}));
 
 beforeEach(() => {
   vi.mocked(editServerQueue).mockReset();
@@ -343,6 +347,109 @@ describe("FeedFollowPanel", () => {
       "aria-pressed",
       "true",
     );
+  });
+
+  it("matches loaded shows and categories without sending partial searches and keeps previews outside the grid", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchTrendingFeeds).mockResolvedValue([
+      { title: "Science Café", feedURL: "https://example.org/a", source: "directory-chart" },
+      { title: "Other", feedURL: "https://example.org/b", source: "directory-chart" },
+    ]);
+    vi.mocked(fetchFeedCategories).mockResolvedValue([{ id: "1", label: "Science" }]);
+    vi.mocked(previewFeed).mockResolvedValue({
+      title: "Science Café",
+      entries: [{ entryID: "e", title: "Pilot", durationSeconds: 60 }],
+    });
+    wrap(<FeedFollowPanel discover libraryID="lib" onFollowed={vi.fn()} />);
+    await screen.findByText("Other");
+    await user.type(screen.getByRole("searchbox"), "sci");
+    expect(screen.getByRole("button", { name: "Science" })).toBeInTheDocument();
+    await user.type(screen.getByRole("searchbox"), " cafe");
+    expect(screen.queryByText("Other")).toBeNull();
+    expect(searchFeeds).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "List view" }));
+    await user.click(screen.getByText("Science Café"));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("Pilot")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("searchbox")).toHaveValue("sci cafe");
+  });
+
+  it("does not navigate after leaving a pending preview", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchTrendingFeeds).mockResolvedValue([
+      { title: "Daily", feedURL: "https://example.org/a", source: "directory-chart" },
+    ]);
+    const preview = {
+      title: "Daily",
+      entries: [{ entryID: "e", title: "Pilot", durationSeconds: 60 }],
+    };
+    let finish!: () => void;
+    vi.mocked(previewFeed)
+      .mockResolvedValueOnce(preview)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ ...preview, mediaID: "late" });
+          }),
+      );
+    function Page() {
+      const [show, setShow] = useState(true);
+      return show ? (
+        <>
+          <button type="button" onClick={() => setShow(false)}>
+            Leave
+          </button>
+          <FeedFollowPanel libraryID="lib" onFollowed={vi.fn()} />
+        </>
+      ) : (
+        <p>Left</p>
+      );
+    }
+    wrap(
+      <Routes>
+        <Route path="/" element={<Page />} />
+        <Route path="/watch/:id" element={<p>Player</p>} />
+      </Routes>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Preview episodes" }));
+    await user.click(await screen.findByRole("button", { name: "Play preview of Pilot" }));
+    await user.click(screen.getByRole("button", { name: "Leave" }));
+    await act(async () => finish());
+    expect(screen.getByText("Left")).toBeInTheDocument();
+  });
+
+  it("hides a chart item across visits and categories, then restores it", async () => {
+    const user = userEvent.setup();
+    const item = {
+      title: "Daily",
+      feedURL: "https://example.org/feed",
+      source: "directory-chart" as const,
+    };
+    vi.mocked(fetchTrendingFeeds).mockResolvedValue([item]);
+    vi.mocked(fetchFeedCategories).mockResolvedValue([{ id: "1", label: "Science" }]);
+    vi.mocked(fetchCategoryFeeds).mockResolvedValue([item]);
+    const panel = <FeedFollowPanel discover libraryID="lib" onFollowed={vi.fn()} />;
+    const view = wrap(panel);
+    await user.click(await screen.findByRole("button", { name: "Hide Daily from Discover" }));
+    expect(screen.queryByText("Daily")).toBeNull();
+    expect(localStorage.getItem("beamfall.hiddenFeeds.v1.p1")).not.toContain(item.feedURL);
+    view.unmount();
+    wrap(panel);
+    await screen.findByText("All results here are hidden.");
+    vi.mocked(searchFeeds).mockResolvedValue([item]);
+    await user.type(screen.getByRole("searchbox"), "Daily{Enter}");
+    await screen.findByText("Daily");
+    await user.clear(screen.getByRole("searchbox"));
+    expect(screen.queryByText("Daily")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "All categories" }));
+    await user.click(await screen.findByRole("button", { name: "Science" }));
+    await screen.findByText("All results here are hidden.");
+    await user.click(screen.getByRole("button", { name: "Hidden (1)" }));
+    await user.click(screen.getByRole("button", { name: "Restore Daily to Discover" }));
+    expect(screen.getByText("Daily")).toBeInTheDocument();
+    expect(localStorage.getItem("beamfall.hiddenFeeds.v1.p1")).toBeNull();
   });
 
   it("restores the chart without refetching when leaving a category", async () => {

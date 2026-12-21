@@ -1,8 +1,29 @@
-import { ListMusic, Play, Search } from "lucide-react";
-import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
+import {
+  Check,
+  Download,
+  Eye,
+  EyeOff,
+  LayoutGrid,
+  List,
+  Play,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate } from "react-router";
 import { InlineAlert } from "@/components/layout";
+import { Popover } from "@/components/ui/astryx-primitives";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { graphqlErrorCode } from "@/lib/api";
 import {
@@ -17,7 +38,7 @@ import {
   setFollow,
 } from "@/lib/graphql";
 import { useDisplayLocale, useT } from "@/lib/i18n";
-import { useViewerIdentity } from "@/lib/session";
+import { useSession, useViewerIdentity } from "@/lib/session";
 import {
   asFeedURL,
   canDiscoverFeedURL,
@@ -30,9 +51,10 @@ import {
   policyLabelKey,
 } from "../../lib/feeds";
 import { mediaPath } from "../../lib/mediaAddress";
-import { playState } from "../../lib/trackList";
+import { formatDuration, playState } from "../../lib/trackList";
 import { preloadPlayer } from "../../player/preload";
 import { FeedDiscover } from "./FeedDiscover";
+import { useHiddenFeeds } from "./useHiddenFeeds";
 
 type SearchState =
   | { kind: "idle" }
@@ -56,7 +78,12 @@ function localeSubtags(locale: string): { language?: string; region?: string } {
 // feed address, pick how entries download (Latest 3 by default), then Follow.
 // Everything is not offered here: it needs the catalogue size, which the
 // followed feed's row shows before confirming.
-export function FeedFollowPanel({
+export function FeedFollowPanel(props: React.ComponentProps<typeof FeedFollowContent>) {
+  const identity = useViewerIdentity();
+  return <FeedFollowContent key={JSON.stringify([identity, props.libraryID])} {...props} />;
+}
+
+function FeedFollowContent({
   libraryID,
   onFollowed,
   beforeDiscovery,
@@ -69,8 +96,41 @@ export function FeedFollowPanel({
 }) {
   const t = useT();
   const identity = useViewerIdentity();
+  const profile = useSession().session?.profileID;
+  const hidden = useHiddenFeeds(discover ? profile : undefined);
   const navigate = useNavigate();
-  const [previewOpen, setPreviewOpen] = useState<string | null>(null);
+  const [selected, setSelected] = useState<FeedSearchResult | null>(null);
+  const previewOpen = selected?.feedURL;
+  const [list, setList] = useState(false);
+  const host = useRef<HTMLElement>(null);
+  const [wide, setWide] = useState(false);
+  const previewSeq = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      // The viewer or page can change while the server prepares a stream.
+      previewSeq.current++;
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (wide && previewOpen) {
+      host.current
+        ?.querySelector<HTMLElement>('.bf-directory-cover[aria-expanded="true"]')
+        ?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [wide, previewOpen]);
+  useEffect(() => {
+    if (!discover || !host.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWide(entry.contentRect.width >= 660);
+    });
+    observer.observe(host.current);
+    return () => observer.disconnect();
+  }, [discover]);
+  function closePreview() {
+    previewSeq.current++;
+    setSelected(null);
+  }
   const [previews, setPreviews] = useState<Record<string, FeedPreview>>({});
   const [previewError, setPreviewError] = useState<
     "feedsPreviewFailed" | "feedsPreviewPlayFailed" | null
@@ -92,6 +152,7 @@ export function FeedFollowPanel({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    closePreview();
     const value = input.trim();
     const seq = ++searchSeq.current;
     setFollowFailed(null);
@@ -141,34 +202,43 @@ export function FeedFollowPanel({
     }
   }
 
-  async function togglePreview(feedURL: string) {
+  async function togglePreview(
+    feedURL: string,
+    title: string,
+    artworkURL?: string | null,
+    description?: string | null,
+  ) {
     if (previewOpen === feedURL) {
-      setPreviewOpen(null);
+      closePreview();
       return;
     }
-    setPreviewOpen(feedURL);
+    const request = ++previewSeq.current;
+    setSelected({ feedURL, title, artworkURL, description });
     setPreviewError(null);
     if (previews[feedURL]) return;
     try {
       const preview = await previewFeed(feedURL, { libraryID });
+      if (request !== previewSeq.current) return;
       setPreviews((prev) => ({ ...prev, [feedURL]: preview }));
     } catch {
-      setPreviewError("feedsPreviewFailed");
+      if (request === previewSeq.current) setPreviewError("feedsPreviewFailed");
     }
   }
 
   // The server registers the episode's stream and answers with the Media it
   // plays as; the ordinary player takes it from there. No Subscription exists.
   async function playPreview(feedURL: string, entryID: string, title: string) {
+    const request = ++previewSeq.current;
     setPreviewError(null);
     try {
       const preview = await previewFeed(feedURL, { libraryID, entryID });
+      if (request !== previewSeq.current) return;
       if (!preview.mediaID) throw new Error("no media");
       navigate(mediaPath("watch", preview.mediaID), {
         state: playState(identity, [], { id: preview.mediaID, title }),
       });
     } catch {
-      setPreviewError("feedsPreviewPlayFailed");
+      if (request === previewSeq.current) setPreviewError("feedsPreviewPlayFailed");
     }
   }
 
@@ -187,6 +257,7 @@ export function FeedFollowPanel({
             {t(previewError)}
           </span>
         )}
+        {preview && !preview.entries.length && <p>{t("discoverEmpty")}</p>}
         {preview && (
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {preview.entries.map((entry) => {
@@ -195,15 +266,20 @@ export function FeedFollowPanel({
                 <li key={entry.entryID} className="flex items-center gap-3 py-1">
                   <button
                     type="button"
-                    className="bf-row-play"
+                    className="inline-grid size-9 shrink-0 place-items-center rounded-full bg-[var(--bg-raised)] text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
                     aria-label={t("feedsPreviewPlay", { title: entryTitle })}
                     onClick={() => void playPreview(feedURL, entry.entryID, entryTitle)}
                     onPointerEnter={preloadPlayer}
                     onFocus={preloadPlayer}
                   >
-                    <Play aria-hidden />
+                    <Play aria-hidden className="size-4" />
                   </button>
                   <span className="min-w-0 flex-1 break-words text-sm">{entryTitle}</span>
+                  {entry.durationSeconds > 0 && (
+                    <span className="text-xs tabular-nums text-[var(--text-muted)]">
+                      {formatDuration(entry.durationSeconds)}
+                    </span>
+                  )}
                 </li>
               );
             })}
@@ -234,17 +310,32 @@ export function FeedFollowPanel({
     });
   }
 
-  function followButton(key: string, title: string, onFollow: () => Promise<void>) {
+  const chart = discover && state.kind === "idle";
+  function followButton(
+    key: string,
+    title: string,
+    onFollow: () => Promise<void>,
+    compact = false,
+  ) {
     const done = followed.has(key);
     return (
       <Button
         type="button"
         size="sm"
+        variant={compact ? "ghost" : "default"}
+        className={
+          compact
+            ? "size-9 shrink-0 rounded-full bg-[var(--bg-raised)] p-0 text-[var(--accent-text)]"
+            : undefined
+        }
+        title={
+          compact ? (done ? t("feedsFollowingNow") : t("feedsFollowLabel", { title })) : undefined
+        }
         disabled={done || following !== null}
-        aria-label={done ? undefined : t("feedsFollowLabel", { title })}
+        aria-label={done ? t("feedsFollowingNow") : t("feedsFollowLabel", { title })}
         onClick={() => void onFollow()}
       >
-        {done ? t("feedsFollowingNow") : t("feedsFollow")}
+        {compact ? done ? <Check /> : <Plus /> : done ? t("feedsFollowingNow") : t("feedsFollow")}
       </Button>
     );
   }
@@ -279,90 +370,167 @@ export function FeedFollowPanel({
     const title = row.title || t("feedsUntitled");
     const sourceKey = row.source ? trendingSourceKey(row.source) : null;
     const previewURL = row.previewURL;
+    const dismissed = chart && hidden.has(row.key);
+    if (dismissed && !hidden.reveal) return null;
+    const action = t(dismissed ? "discoverRestore" : "discoverHide", { title });
+    const hideButton = chart && profile && (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        title={action}
+        aria-label={action}
+        className={
+          previewURL
+            ? "bf-dismiss absolute end-2 top-2 rounded-full bg-[var(--bg-raised)] text-[var(--text)]"
+            : undefined
+        }
+        onClick={() => {
+          if (previewURL && previewURL === previewOpen) closePreview();
+          hidden.toggle(row.key);
+        }}
+      >
+        {dismissed ? <Eye /> : <EyeOff />}
+      </Button>
+    );
     return (
       <li
         key={row.key}
-        className="bf-directory-result flex min-w-0 flex-col gap-2 border-b border-[var(--border-hairline)] py-4"
+        className="bf-directory-result relative flex min-w-0 flex-col gap-2 border-b border-[var(--border-hairline)] py-4"
       >
         <div className="bf-directory-body grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2">
-          {discover && previewURL && state.kind === "idle" ? (
+          {discover && previewURL ? (
             <button
-              className="bf-directory-cover overflow-hidden"
+              className={
+                dismissed
+                  ? "bf-directory-cover overflow-hidden opacity-40"
+                  : "bf-directory-cover overflow-hidden"
+              }
               type="button"
               aria-label={t("feedsPreviewShow") + " · " + title}
               aria-expanded={previewOpen === previewURL}
-              onClick={() => void togglePreview(previewURL)}
+              onClick={() => void togglePreview(previewURL, title, row.artworkURL, row.description)}
             >
               <FeedArtwork title={title} src={row.artworkURL} />
             </button>
           ) : (
             <FeedArtwork title={title} src={row.artworkURL} />
           )}
-          <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex flex-col gap-1 break-words">
-              <span className="bf-directory-title font-medium" title={title}>
-                {title}
-              </span>
-              {sourceKey && (
-                <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
-              )}
-            </div>
-            {row.description && (
-              <span className="break-words text-sm text-[var(--text-muted)]">
-                {brief(row.description)}
-              </span>
-            )}
-          </div>
-          <div className="bf-directory-actions col-start-2 flex flex-wrap items-center gap-2">
-            {previewURL && (
-              <Button
+          {discover && previewURL ? (
+            <div className="flex items-start gap-1">
+              <button
                 type="button"
-                size="sm"
-                variant="ghost"
-                className="h-auto max-w-full whitespace-normal py-2"
-                title={previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
+                className="min-w-0 flex-1 text-start hover:underline"
                 aria-expanded={previewOpen === previewURL}
-                onClick={() => void togglePreview(previewURL)}
+                onClick={() =>
+                  void togglePreview(previewURL, title, row.artworkURL, row.description)
+                }
               >
-                {discover && state.kind === "idle" && <ListMusic aria-hidden className="size-4" />}
-                <span className={discover && state.kind === "idle" ? "sr-only" : undefined}>
-                  {previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
+                <span className="bf-directory-title font-medium" title={title}>
+                  {title}
                 </span>
-              </Button>
-            )}
-            {followButton(row.key, title, row.onFollow)}
-          </div>
+                {sourceKey && (
+                  <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
+                )}
+              </button>
+              {followButton(row.key, title, row.onFollow, true)}
+              {hideButton}
+            </div>
+          ) : (
+            <>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex flex-col gap-1 break-words">
+                  <span className="bf-directory-title font-medium" title={title}>
+                    {title}
+                  </span>
+                  {sourceKey && (
+                    <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
+                  )}
+                </div>
+                {row.description && (
+                  <span className="break-words text-sm text-[var(--text-muted)]">
+                    {brief(row.description)}
+                  </span>
+                )}
+              </div>
+              <div className="bf-directory-actions col-start-2 flex flex-wrap items-center gap-2">
+                {previewURL && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-auto max-w-full whitespace-normal py-2"
+                    title={
+                      previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")
+                    }
+                    aria-expanded={previewOpen === previewURL}
+                    onClick={() =>
+                      void togglePreview(previewURL, title, row.artworkURL, row.description)
+                    }
+                  >
+                    <span>
+                      {previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
+                    </span>
+                  </Button>
+                )}
+                {followButton(row.key, title, row.onFollow)}
+                {hideButton}
+              </div>
+            </>
+          )}
         </div>
-        {previewURL && previewPanel(previewURL, title)}
+        {!discover && previewURL && previewPanel(previewURL, title)}
       </li>
     );
   }
 
   function resultList(results: ReadonlyArray<FeedSearchResult | FeedTrendingResult>) {
+    if (
+      chart &&
+      !hidden.reveal &&
+      results.length &&
+      results.every((item) => hidden.has(item.feedURL))
+    )
+      return <p>{t("discoverAllHidden")}</p>;
+    const first = results[0];
+    const source =
+      chart &&
+      first &&
+      "source" in first &&
+      results.every((item) => "source" in item && item.source === first.source)
+        ? trendingSourceKey(first.source)
+        : null;
     return (
-      <ul
-        className={
-          discover && state.kind === "idle"
-            ? "bf-directory m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-x-5 gap-y-7 p-0"
-            : "m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-x-8 p-0"
-        }
-      >
-        {results.map((result) =>
-          resultRow({
-            key: result.feedURL,
-            title: result.title,
-            artworkURL: result.artworkURL,
-            source: "source" in result ? result.source : undefined,
-            description: result.description,
-            onFollow: () => follow(result.feedURL),
-            previewURL: result.feedURL,
-          }),
-        )}
-      </ul>
+      <>
+        <ul
+          className={
+            discover
+              ? list
+                ? "bf-directory bf-directory-list m-0 grid list-none p-0"
+                : "bf-directory m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-x-5 gap-y-6 p-0"
+              : "m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-x-8 p-0"
+          }
+        >
+          {results.map((result) =>
+            resultRow({
+              key: result.feedURL,
+              title: result.title,
+              artworkURL: result.artworkURL,
+              source: !source && "source" in result ? result.source : undefined,
+              description: result.description,
+              onFollow: () => follow(result.feedURL),
+              previewURL: result.feedURL,
+            }),
+          )}
+        </ul>
+        {source && <p className="m-0 text-xs text-[var(--text-muted)]">{t(source)}</p>}
+      </>
     );
   }
 
   function suggestionList(items: ReadonlyArray<FeedSuggestion>) {
+    if (chart && !hidden.reveal && items.every((item) => hidden.has("sub:" + item.subscriptionID)))
+      return <p>{t("discoverAllHidden")}</p>;
     return (
       <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-x-8 p-0">
         {items.map((item) =>
@@ -378,8 +546,53 @@ export function FeedFollowPanel({
     );
   }
 
+  const detail = discover && selected && (
+    <>
+      <div className="flex gap-4 pe-7">
+        <FeedArtwork title={selected.title} src={selected.artworkURL} />
+        <div className="flex min-w-0 flex-col items-start gap-3">
+          {wide ? (
+            <h3 className="bf-section-title break-words">{selected.title}</h3>
+          ) : (
+            <DialogTitle className="break-words">{selected.title}</DialogTitle>
+          )}
+          {followButton(selected.feedURL, selected.title, () => follow(selected.feedURL))}
+        </div>
+      </div>
+      {selected.description && (
+        <p className="text-sm text-[var(--text-secondary)]">{brief(selected.description)}</p>
+      )}
+      {followFailed !== null && <InlineAlert tone="danger">{t("feedsFollowFailed")}</InlineAlert>}
+      <div className="border-t border-[var(--border-hairline)] pt-3">
+        {previewPanel(selected.feedURL, selected.title)}
+      </div>
+    </>
+  );
+  const policies = (
+    <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
+      <legend className="mb-1 text-sm font-medium">{t("feedsPolicyLabel")}</legend>
+      <div className="flex flex-wrap gap-2">
+        {FOLLOW_POLICIES.map((value) => (
+          <label
+            key={value}
+            className="flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-hairline)] px-3 py-2 text-sm has-checked:border-[var(--accent)] has-checked:bg-[var(--bg-raised)]"
+          >
+            <input
+              type="radio"
+              name={`${id}-policy`}
+              value={value}
+              checked={policy === value}
+              onChange={() => setPolicy(value)}
+            />
+            {t(policyLabelKey(value), { count: DEFAULT_LATEST_N })}
+          </label>
+        ))}
+      </div>
+      <p className="m-0 text-sm text-[var(--text-muted)]">{t(policyHintKey(policy))}</p>
+    </fieldset>
+  );
   return (
-    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-4">
+    <section ref={host} aria-labelledby={`${id}-heading`} className="flex flex-col gap-4">
       <h2
         id={`${id}-heading`}
         className={discover ? "sr-only" : "bf-section-title m-0 text-lg font-semibold"}
@@ -405,7 +618,8 @@ export function FeedFollowPanel({
             onChange={(event) => {
               const next = event.target.value;
               setInput(next);
-              if (!next.trim()) {
+              if (discover || !next.trim()) {
+                closePreview();
                 // Clearing the field leaves any search and shows Trending again.
                 searchSeq.current++;
                 setState({ kind: "idle" });
@@ -414,36 +628,66 @@ export function FeedFollowPanel({
           />
         </div>
         <Button type="submit" variant="outline" disabled={state.kind === "searching"}>
-          {t("feedsSearchButton")}
+          <Search aria-hidden className="sm:hidden" />
+          <span className="max-sm:sr-only">{t("feedsSearchButton")}</span>
         </Button>
+        {discover && (
+          <Popover.Root>
+            <Popover.Trigger
+              render={<Button type="button" variant="outline" size="icon" />}
+              aria-label={t("feedsPolicyLabel")}
+              title={
+                t("feedsPolicyLabel") +
+                " · " +
+                t(policyLabelKey(policy), { count: DEFAULT_LATEST_N })
+              }
+            >
+              <Download aria-hidden />
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Positioner align="end" sideOffset={6} className="bf-card-menu-layer">
+                <Popover.Popup
+                  aria-label={t("feedsPolicyLabel")}
+                  className="bf-filter-popover"
+                  data-register="viewer"
+                >
+                  {policies}
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        )}
+        {discover && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            title={t(list ? "discoverGrid" : "discoverList")}
+            aria-label={t(list ? "discoverGrid" : "discoverList")}
+            onClick={() => setList(!list)}
+          >
+            {list ? <LayoutGrid /> : <List />}
+          </Button>
+        )}
       </form>
 
-      <details open={!discover} className="text-sm">
-        <summary className={discover ? "cursor-pointer text-[var(--text-secondary)]" : "hidden"}>
-          {t("feedsPolicyLabel")} · {t(policyLabelKey(policy), { count: DEFAULT_LATEST_N })}
-        </summary>
-        <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
-          <legend className="mb-1 text-sm font-medium">{t("feedsPolicyLabel")}</legend>
-          <div className="flex flex-wrap gap-2">
-            {FOLLOW_POLICIES.map((value) => (
-              <label
-                key={value}
-                className="flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-hairline)] px-3 py-2 text-sm has-checked:border-[var(--accent)] has-checked:bg-[var(--bg-raised)]"
-              >
-                <input
-                  type="radio"
-                  name={`${id}-policy`}
-                  value={value}
-                  checked={policy === value}
-                  onChange={() => setPolicy(value)}
-                />
-                {t(policyLabelKey(value), { count: DEFAULT_LATEST_N })}
-              </label>
-            ))}
-          </div>
-          <p className="m-0 text-sm text-[var(--text-muted)]">{t(policyHintKey(policy))}</p>
-        </fieldset>
-      </details>
+      {chart && hidden.count > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" aria-pressed={hidden.reveal} onClick={hidden.flip}>
+            <EyeOff aria-hidden />
+            {t("discoverHidden", { count: hidden.count })}
+          </Button>
+          {hidden.reveal && (
+            <Button size="sm" variant="ghost" onClick={() => hidden.toggle()}>
+              {t("discoverReset")}
+            </Button>
+          )}
+        </div>
+      )}
+      {discover && hidden.failed && (
+        <InlineAlert tone="danger">{t("discoverSaveFailed")}</InlineAlert>
+      )}
+      {!discover && policies}
 
       <div aria-live="polite" className="flex flex-col gap-2 empty:hidden">
         {state.kind === "searching" && (
@@ -477,20 +721,66 @@ export function FeedFollowPanel({
           </li>
         </ul>
       )}
-      {state.kind === "results" && state.results.length > 0 && resultList(state.results)}
-      {beforeDiscovery}
-      {/* Kept mounted while a search shows, so clearing the field returns to
-          Discover without fetching it again. */}
       <div
-        hidden={state.kind !== "idle"}
-        className={state.kind === "idle" ? "flex flex-col gap-4" : "hidden"}
+        className={
+          discover && selected && wide
+            ? "grid grid-cols-[minmax(0,1fr)_minmax(20rem,38%)] items-start gap-6"
+            : "min-w-0"
+        }
       >
-        <FeedDiscover
-          language={language}
-          region={region}
-          renderResults={resultList}
-          renderSuggestions={suggestionList}
-        />
+        <div className="min-w-0">
+          {state.kind === "results" && state.results.length > 0 && resultList(state.results)}
+          {beforeDiscovery}
+          {/* Kept mounted while a search shows, so clearing the field returns to
+          Discover without fetching it again. */}
+          <div
+            hidden={state.kind !== "idle"}
+            className={state.kind === "idle" ? "flex flex-col gap-4" : "hidden"}
+          >
+            <FeedDiscover
+              discover={discover}
+              query={chart && !asFeedURL(input.trim()) ? input.trim() : ""}
+              onCategory={() => {
+                setInput("");
+                closePreview();
+              }}
+              language={language}
+              region={region}
+              renderResults={state.kind === "idle" ? resultList : () => null}
+              renderSuggestions={state.kind === "idle" ? suggestionList : () => null}
+            />
+          </div>
+        </div>
+        {detail &&
+          (wide ? (
+            <aside
+              key={previewOpen}
+              aria-label={selected?.title}
+              className="sticky top-20 flex max-h-[calc(100dvh-11rem)] flex-col gap-4 overflow-y-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
+            >
+              <Button
+                size="icon"
+                variant="ghost"
+                className="absolute end-2 top-2"
+                aria-label={t("dialogClose")}
+                onClick={closePreview}
+              >
+                <X />
+              </Button>
+              {detail}
+            </aside>
+          ) : (
+            <Dialog
+              open
+              onOpenChange={(open) => {
+                if (!open) closePreview();
+              }}
+            >
+              <DialogContent data-register="viewer" className="max-h-[85dvh] overflow-y-auto">
+                {detail}
+              </DialogContent>
+            </Dialog>
+          ))}
       </div>
     </section>
   );

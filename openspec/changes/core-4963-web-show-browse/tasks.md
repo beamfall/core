@@ -8,6 +8,6 @@
 - [x] 2.3 Verify navigation, queue protections and responsive layouts.
 
 ## 3. Discovery preferences
-- [ ] 3.1 Simplify the chart and test hiding and restoring results.
-- [ ] 3.2 Verify local matches and preview dismissal.
-- [ ] 3.3 Check split browsing and narrow layouts.
+- [x] 3.1 Simplify the chart and test hiding and restoring results.
+- [x] 3.2 Verify local matches and preview dismissal.
+- [x] 3.3 Check split browsing and narrow layouts.
