@@ -1193,6 +1193,17 @@ function Collection({
               key={JSON.stringify([entryKey(selected), match?.id])}
               shared={{
                 card: { ...(match ?? { ...selected.item, kind: "media" }), engagement },
+                playAt:
+                  selected.source === local
+                    ? undefined
+                    : queue && canPlay(selected) && selected.item.mediaClass === "audio"
+                      ? (seconds) => {
+                          listing.current?.abort();
+                          listStatus(undefined);
+                          setPlaying(undefined);
+                          queue.start([selected], undefined, seconds);
+                        }
+                      : null,
                 back: () => setParams(search, { replace: true }),
                 actions: match
                   ? actions

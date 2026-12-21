@@ -190,6 +190,7 @@ function trackStop(source: string, request: Promise<unknown>) {
 
 type PlayerProps = {
   transport?: Neighbours;
+  startAt?: number;
   expansion?: { expanded: boolean; expand: (value: boolean) => void };
   longForm?: boolean;
   handoff?: SourceItemEngagement;
@@ -221,6 +222,7 @@ function LocalStart({ id }: { id: string }) {
   return ready === id ? <Navigate to={mediaPath("watch", id)} /> : null;
 }
 function PeerPlayer({
+  startAt,
   expansion,
   transport,
   longForm,
@@ -393,6 +395,7 @@ function PeerPlayer({
         personal && !card
           ? (engagement) => personal.update(copy, { engagement, watched: engagement.completed })
           : undefined,
+        startAt,
       );
       video.crossOrigin = "anonymous";
       if (

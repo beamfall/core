@@ -211,3 +211,15 @@ it("advances the expanded route and keeps the queue on attachment", async () => 
   act(() => result.current.queue.onPrevious!());
   await waitFor(() => expect(result.current.route).toBe("/watch/second"));
 });
+
+it("carries an explicit marker only on the selected peer track", () => {
+  const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  act(() => result.current!.start([copy("Production", "book")], undefined, 75));
+  expect(result.current?.current?.seek?.seconds).toBe(75);
+  const token = result.current?.current?.seek?.token;
+  act(() => result.current!.start([copy("Production", "book")], undefined, 0));
+  expect(result.current?.current?.seek?.seconds).toBe(0);
+  expect(result.current?.current?.seek?.token).not.toBe(token);
+  act(() => result.current!.start([copy("Production", "book")]));
+  expect(result.current?.current?.seek).toBeUndefined();
+});

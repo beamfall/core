@@ -354,3 +354,11 @@ it("isolates absent IDs in a batch without treating an outage as a guest match",
   vi.mocked(graphql).mockRejectedValueOnce(Error("offline"));
   await expect(matchPage([choice], members, signal, false)).rejects.toThrow("offline");
 });
+
+it.each([0, 75])("honors an explicit peer chapter at %i over matched progress", (seconds) => {
+  const v = video();
+  const stop = followPlayback(v, choice, {}, card, vi.fn(), vi.fn(), undefined, undefined, seconds);
+  v.dispatchEvent(new Event("loadedmetadata"));
+  expect(v.currentTime).toBe(seconds);
+  stop();
+});

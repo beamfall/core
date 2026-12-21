@@ -198,6 +198,7 @@ export function followPlayback(
   failed: () => void,
   handoff?: SourceItemEngagement,
   viewerHistory?: (progress: SourceItemEngagement) => Promise<void>,
+  startAt?: number,
 ) {
   const profile = getExpectedProfile(),
     epoch = getIdentityEpochSignal();
@@ -208,7 +209,7 @@ export function followPlayback(
   const resumable =
     choice.item.mediaClass !== "audio" ||
     (stream.resumableAudio ?? !!card?.engagement?.positionSeconds);
-  const saved = !resumable
+  const resume = !resumable
     ? 0
     : localHistory
       ? card?.engagement?.completed
@@ -221,7 +222,8 @@ export function followPlayback(
         : viewerHistory
           ? 0
           : stream.positionSeconds;
-  let explicitStart = false;
+  const saved = startAt ?? resume;
+  let explicitStart = startAt === 0;
   let active = false,
     finished = false,
     last = 0,

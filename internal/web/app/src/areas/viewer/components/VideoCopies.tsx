@@ -41,8 +41,8 @@ export function useVideoCopies(media?: GenericMediaInfo) {
           ...page.items.filter(
             (item) =>
               (!item.libraryID || item.libraryID === libraryID) &&
-              item.title.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase() ===
-                title.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase(),
+              item.year === year &&
+              !!videoKey(item),
           ),
         );
         offset += page.items.length;

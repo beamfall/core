@@ -153,6 +153,8 @@ export function MediaDetailPage({
     /** No local media address is valid for a projection from another owner. */
     external?: { artwork: ReactNode; byline: ReactNode; rows: ReactNode };
     actions: (version: MediaTrackVersion | undefined, playLocal: () => void) => ReactNode;
+    /** An explicit null keeps markers readable on browse-only shares. */
+    playAt?: ((seconds: number) => void) | null;
     back: () => void;
   };
 } = {}) {
@@ -1098,11 +1100,18 @@ export function MediaDetailPage({
         <MediaChapters
           mediaID={mediaId}
           positionSeconds={progress?.positionSeconds}
-          playable={!askOnly}
+          playable={!askOnly && shared?.playAt !== null}
+          onPlayAt={shared?.playAt ?? undefined}
         />
       )}
 
-      {media && isAudio && <MediaBookmarks mediaID={mediaId} playable={!askOnly} />}
+      {media && isAudio && (
+        <MediaBookmarks
+          mediaID={mediaId}
+          playable={!askOnly && shared?.playAt !== null}
+          onPlayAt={shared?.playAt ?? undefined}
+        />
+      )}
 
       {media && <MediaRelationRows mediaID={mediaId} />}
 

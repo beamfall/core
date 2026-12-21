@@ -80,8 +80,10 @@ export function SourcePlayback() {
             current.item.libraryID,
             current.item.id,
             queue.selection,
+            current.seek?.token,
           ])}
           choice={current}
+          startAt={current.seek?.seconds}
           close={queue.clear}
           transport={queue}
           expansion={{ expanded: peerExpanded, expand: setPeerExpanded }}
