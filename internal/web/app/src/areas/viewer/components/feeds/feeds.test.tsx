@@ -32,6 +32,7 @@ import {
   isForbidden,
   isRateLimited,
 } from "../../lib/feeds";
+import { editServerQueue } from "../../lib/musicQueue";
 import {
   insertQueueNext,
   type PlayQueueItem,
@@ -64,9 +65,11 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
     setWatched: vi.fn(),
   };
 });
+vi.mock("../../lib/musicQueue", () => ({ editServerQueue: vi.fn() }));
 vi.mock("@/lib/session", () => ({ useViewerIdentity: () => "viewer-1" }));
 
 beforeEach(() => {
+  vi.mocked(editServerQueue).mockReset();
   vi.mocked(searchFeeds).mockReset();
   vi.mocked(fetchTrendingFeeds).mockReset();
   vi.mocked(fetchTrendingFeeds).mockResolvedValue([]);
@@ -340,6 +343,22 @@ describe("FeedFollowPanel", () => {
       "aria-pressed",
       "true",
     );
+  });
+
+  it("restores the chart without refetching when leaving a category", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchFeedCategories).mockResolvedValue([{ id: "1", label: "Science" }]);
+    vi.mocked(fetchTrendingFeeds).mockResolvedValue([
+      { title: "Daily", feedURL: "https://example.org/feed", source: "directory-chart" },
+    ]);
+    vi.mocked(fetchCategoryFeeds).mockResolvedValue([]);
+    wrap(<FeedFollowPanel libraryID="lib" onFollowed={vi.fn()} />);
+    await screen.findByText("Daily");
+    await user.click(screen.getByRole("button", { name: "Science" }));
+    expect(screen.queryByText("Daily")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "All categories" }));
+    expect(screen.getByText("Daily")).toBeInTheDocument();
+    expect(fetchTrendingFeeds).toHaveBeenCalledTimes(1);
   });
 
   it("says when a category is empty or fails", async () => {
@@ -950,6 +969,22 @@ describe("FeedCatalogue", () => {
     expect(queuePlayNextMedia).not.toHaveBeenCalled();
   });
 
+  it("adds to the tail through the active player or the shared profile queue", async () => {
+    const user = userEvent.setup();
+    wrap(<FeedCatalogue entries={[entry({ title: "Stories" })]} />);
+    const add = screen.getByRole("button", { name: "Add Stories to queue" });
+    await user.click(add);
+    expect(editServerQueue).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaID: "m", placement: "end" }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Stories added to the queue.");
+    const handler = vi.fn(() => true);
+    setActivePlayNextHandler(handler);
+    await user.click(add);
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ id: "m" }), "viewer-1", "end");
+    expect(editServerQueue).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps staged Play next items across FeedCatalogue link renders until Play is clicked (CORE-3250)", async () => {
     const user = userEvent.setup();
     const entries = [
@@ -981,6 +1016,9 @@ describe("FeedCatalogue", () => {
     );
     await user.click(screen.getByRole("button", { name: "Play Third next" }));
     expect(screen.getByRole("status")).toHaveTextContent("Third plays next.");
+    expect(editServerQueue).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaID: "m-3", placement: "next" }),
+    );
 
     await user.click(screen.getByRole("button", { name: "Play First" }));
     const where = screen.getByTestId("where").textContent ?? "";

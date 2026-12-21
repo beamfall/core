@@ -88,38 +88,22 @@ export function FeedDiscover({
 
   return (
     <>
-      {trending.length > 0 && (
-        <section aria-labelledby={`${id}-trending`} className="flex flex-col gap-2">
-          <h3 id={`${id}-trending`} className="m-0 text-base font-semibold">
-            {t("feedsTrendingHeading")}
-          </h3>
-          {renderResults(trending)}
-        </section>
-      )}
-      {suggestions.map((group, index) => (
-        <section
-          key={`${group.anchorTitle}-${index}`}
-          aria-labelledby={`${id}-suggest-${index}`}
-          className="flex flex-col gap-2"
-        >
-          <h3 id={`${id}-suggest-${index}`} className="m-0 text-base font-semibold">
-            {t("feedsBecauseYouFollow", { title: group.anchorTitle })}
-          </h3>
-          {group.via.length > 0 && (
-            <p className="m-0 text-sm text-[var(--text-muted)]">
-              {t("feedsSuggestionVia", { names: group.via.join(", ") })}
-            </p>
-          )}
-          {renderSuggestions(group.items)}
-        </section>
-      ))}
-      <EditionsSlot />
       {categories.length > 0 && (
         <section aria-labelledby={`${id}-categories`} className="flex flex-col gap-2">
-          <h3 id={`${id}-categories`} className="m-0 text-base font-semibold">
+          <h3 id={`${id}-categories`} className="sr-only">
             {t("feedsCategoriesHeading")}
           </h3>
-          <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
+          <ul className="m-0 flex list-none gap-2 overflow-x-auto px-1 py-2 [scrollbar-width:thin]">
+            <li>
+              <Button
+                size="sm"
+                variant={category.kind === "none" ? "default" : "outline"}
+                aria-pressed={category.kind === "none"}
+                onClick={() => setCategory({ kind: "none" })}
+              >
+                {t("listenCategories")}
+              </Button>
+            </li>
             {categories.map((entry) => {
               const selected = category.kind !== "none" && category.category.id === entry.id;
               return (
@@ -161,6 +145,36 @@ export function FeedDiscover({
             </section>
           )}
         </section>
+      )}
+      {category.kind === "none" && (
+        <>
+          {trending.length > 0 && (
+            <section aria-labelledby={`${id}-trending`} className="flex flex-col gap-2">
+              <h3 id={`${id}-trending`} className="bf-section-title m-0">
+                {t("feedsTrendingHeading")}
+              </h3>
+              {renderResults(trending)}
+            </section>
+          )}
+          {suggestions.map((group, index) => (
+            <section
+              key={`${group.anchorTitle}-${index}`}
+              aria-labelledby={`${id}-suggest-${index}`}
+              className="flex flex-col gap-2"
+            >
+              <h3 id={`${id}-suggest-${index}`} className="bf-section-title m-0">
+                {t("feedsBecauseYouFollow", { title: group.anchorTitle })}
+              </h3>
+              {group.via.length > 0 && (
+                <p className="m-0 text-sm text-[var(--text-muted)]">
+                  {t("feedsSuggestionVia", { names: group.via.join(", ") })}
+                </p>
+              )}
+              {renderSuggestions(group.items)}
+            </section>
+          ))}
+          <EditionsSlot />
+        </>
       )}
     </>
   );

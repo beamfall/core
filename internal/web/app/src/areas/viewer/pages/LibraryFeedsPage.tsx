@@ -24,9 +24,16 @@ import { FeedFollowPanel } from "../components/feeds/FeedFollowPanel";
 import { FeedHealth } from "../components/feeds/FeedHealth";
 import { FeedList } from "../components/feeds/FeedList";
 import { FeedRouteSelect } from "../components/feeds/FeedRouteSelect";
+import { ListeningNav, listeningView } from "../components/feeds/ListeningNav";
+import { ListeningPageContent } from "../components/feeds/ListeningPageContent";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { ViewerActions } from "../components/ViewerActions";
-import { isForbidden, markLibraryHasFeeds, upsertSubscription } from "../lib/feeds";
+import {
+  isForbidden,
+  markLibraryHasFeeds,
+  upsertSubscription,
+  useIsFeedLibrary,
+} from "../lib/feeds";
 
 // A Library's Following pivot (CORE-2957) at /n/:nodeId/feeds, and one
 // followed feed's catalogue at /n/:nodeId/feeds/:subscriptionId. Both sit
@@ -85,6 +92,9 @@ export function LibraryFeedsPage() {
   const { session } = useSession();
   const { node, fallback } = useFeedLibraryNode("/feeds");
   const libraryID = node?.libraryID ?? "";
+  const feedLibrary = useIsFeedLibrary(libraryID);
+  const { search } = useLocation();
+  const view = feedLibrary ? listeningView(search) : undefined;
   const listID = useId();
   const [list, setList] = useState<ListState>({ kind: "loading" });
   const [followedHere, setFollowedHere] = useState<FeedSubscription[]>([]);
@@ -194,17 +204,25 @@ export function LibraryFeedsPage() {
           libraryID={libraryID}
           heading={displayString(node.title, displayLocale)}
         />
-        {canFollow && (
-          <FeedFollowPanel
-            libraryID={libraryID}
-            onFollowed={onFollowed}
-            beforeDiscovery={items.length ? followedList : null}
-          />
+        {view && view.id !== "discover" ? (
+          <ListeningPageContent libraryID={libraryID} view={view.id} />
+        ) : (
+          <>
+            {canFollow && (!feedLibrary || view || !items.length) && (
+              <FeedFollowPanel
+                discover={view?.id === "discover"}
+                key={libraryID}
+                libraryID={libraryID}
+                onFollowed={onFollowed}
+                beforeDiscovery={!feedLibrary && items.length ? followedList : null}
+              />
+            )}
+            {!canFollow && (adult || view) && (
+              <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsFollowTurnedOff")}</p>
+            )}
+            {!view && (!canFollow || !items.length || feedLibrary) && followedList}
+          </>
         )}
-        {adult && !canFollow && (
-          <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsFollowTurnedOff")}</p>
-        )}
-        {(!canFollow || !items.length) && followedList}
       </div>
     </AppShell>
   );
@@ -226,6 +244,7 @@ export function FeedCataloguePage() {
   const { subscriptionId = "" } = useParams();
   const { node, fallback } = useFeedLibraryNode(`/feeds/${encodeURIComponent(subscriptionId)}`);
   const libraryID = node?.libraryID ?? "";
+  const catalogueIsFeed = useIsFeedLibrary(libraryID);
   const [state, setState] = useState<CatalogueState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -275,6 +294,7 @@ export function FeedCataloguePage() {
         {/* The pivots stay off so opening one feed does not become the
             Library's remembered pivot. */}
         <LibraryHeader nodeID={node.id} libraryID={libraryID} heading={heading} pivots={false} />
+        {catalogueIsFeed && <ListeningNav nodeID={node.id} libraryID={libraryID} />}
         {subscription && (
           <FeedHealth health={subscription} lastPolledAt={subscription.lastPolledAt} />
         )}

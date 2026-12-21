@@ -11,6 +11,7 @@ import { useIsFeedLibrary, useLibraryHasFeeds } from "../lib/feeds";
 import { useIsKaraokeLibrary } from "../lib/karaoke";
 import { useIsPlacesLibrary } from "../lib/places";
 import { useTimelineField } from "../lib/timeline";
+import { ListeningNav } from "./feeds/ListeningNav";
 import { LibraryMark, libraryKind } from "./LibraryStage";
 
 // The pivots under a Library's name (CORE-2437): Recommended (the plugin's hub
@@ -120,6 +121,14 @@ export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID
     });
     return () => observer.disconnect();
   }, [libraryID, pathname, pivots]);
+  if (feedLibrary)
+    return (
+      <ListeningNav
+        nodeID={nodeID}
+        libraryID={libraryID}
+        extra={pivots.filter((pivot) => pivot.path !== "/all" && pivot.path !== "/feeds")}
+      />
+    );
   return (
     <nav ref={rail} aria-label={t("libraryPivotsLabel")} className="bf-pivots">
       {pivots.map((pivot) => (

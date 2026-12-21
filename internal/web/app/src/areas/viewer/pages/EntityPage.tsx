@@ -51,6 +51,7 @@ import { EntityMediaBrowse } from "../components/EntityMediaBrowse";
 import { FeedNotificationToggle } from "../components/FeedNotificationToggle";
 import { EpisodeBrowser } from "../components/feeds/EpisodeBrowser";
 import { FeedRouteSelect } from "../components/feeds/FeedRouteSelect";
+import { ListeningNav } from "../components/feeds/ListeningNav";
 import { findCachedSectionItem } from "../components/HydratedSection";
 import { LayoutView } from "../components/LayoutView";
 import { MediaItemCard } from "../components/MediaItemCard";
@@ -326,11 +327,16 @@ export function EntityPage() {
     entity?.archetype === "container" && isAudio && !entity?.subscriptionID && !relationOrdered,
   );
   const firstTrack = albumTracks?.[0]?.item;
-  const feedLibrary = useIsFeedLibrary(
+  const showLibraryID =
     firstTrack?.libraryID ??
-      (firstTrack && listing.rows?.[firstTrack.id]?.libraryID) ??
-      cachedSectionItem?.libraryID,
-  );
+    (firstTrack && listing.rows?.[firstTrack.id]?.libraryID) ??
+    cachedSectionItem?.libraryID;
+  const feedLibrary = useIsFeedLibrary(showLibraryID);
+  const listeningNode =
+    feedLibrary &&
+    manifest?.navigation?.find(
+      (entry) => entry.view === "layout" && entry.libraryID === showLibraryID,
+    );
   const localShow = isAlbumHero && feedLibrary;
   const showEpisodes = (localShow || entity?.audioForm === "feed") && albumTracks && !probe.pending;
   const albumDateField = isAlbumHero ? facts.date?.name : undefined;
@@ -1023,6 +1029,9 @@ export function EntityPage() {
           data-show={localShow || feedSubscriptionID ? "true" : undefined}
           className={`bf-detail bf-entity-detail flex flex-col ${isAlbumHero ? "gap-6" : "gap-8"}`}
         >
+          {listeningNode && showLibraryID && (localShow || feedSubscriptionID) && (
+            <ListeningNav nodeID={listeningNode.id} libraryID={showLibraryID} />
+          )}
           <DetailHeroLayout
             as="header"
             compact={compactHeader}

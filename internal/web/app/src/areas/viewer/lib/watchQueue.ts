@@ -579,6 +579,14 @@ export function stagePlayNext(identity: string | null | undefined, item: PlayQue
   stagedByIdentity.set(identity, [item, ...current.filter((entry) => entry.id !== item.id)]);
 }
 
+// A confirmed server edit supersedes local Play next placement for that item.
+export function unstagePlayNext(identity: string | null | undefined, mediaID?: string): void {
+  if (!identity) return;
+  const remaining = stagedByIdentity.get(identity)?.filter((item) => item.id !== mediaID);
+  if (mediaID && remaining?.length) stagedByIdentity.set(identity, remaining);
+  else stagedByIdentity.delete(identity);
+}
+
 export function applyStagedPlayNext(
   identity: string | null | undefined,
   queue: readonly PlayQueueItem[],

@@ -225,6 +225,55 @@ export function MiniPlayer({
     setTime((prev) => ({ ...prev, current: clamped }));
   }
 
+  // The full player owns its own bindings. Only respond on listening routes
+  // while docked, leaving focused controls and browser shortcuts alone.
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.repeat
+      )
+        return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          'button,a,summary,input,select,textarea,[contenteditable],[role="slider"],[role="textbox"],[role="combobox"],[role="menu"],[role="listbox"],[role="dialog"],[role="alertdialog"],video,audio',
+        )
+      )
+        return;
+      if (
+        !document.querySelector("[data-listening-nav]") ||
+        document.querySelector('dialog[open],[aria-modal="true"],[role="menu"]:not([hidden])')
+      )
+        return;
+      switch (event.key.toLowerCase()) {
+        case " ":
+        case "k":
+          togglePlay();
+          break;
+        case "m":
+          toggleMute();
+          break;
+        case "j":
+          seekTo(time.current - 10);
+          break;
+        case "l":
+          seekTo(time.current + 10);
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   function pointerSeconds(event: PointerEvent<HTMLDivElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     const fraction = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0;

@@ -432,3 +432,107 @@
     grid-column: 1 / -1;
   }
 }
+
+/* The profile queue is also available before the player stylesheet loads. */
+[data-register="viewer"] .bf-listening-queue .bf-music-queue-list {
+  list-style: decimal inside;
+  padding: 0;
+  margin: 0;
+  max-height: none;
+  overflow: visible;
+}
+[data-register="viewer"] .bf-listening-queue .bf-music-queue-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 60px;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  font-size: 15px;
+}
+[data-register="viewer"] .bf-listening-queue .bf-music-queue-row::before {
+  content: none;
+}
+[data-register="viewer"] .bf-listening-queue .bf-music-queue-row-title {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-register="viewer"]
+  .bf-listening-queue
+  :is(.bf-music-queue-controls, .bf-music-queue-save, .bf-music-queue-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+[data-register="viewer"] .bf-listening-queue .bf-music-queue-input {
+  flex: 1 1 14rem;
+  color: var(--text-primary);
+}
+[data-register="viewer"] .bf-listening-queue .bf-music-queue-action {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  background: var(--bg-raised);
+}
+[data-register="viewer"] .bf-listening-queue .bf-music-queue-action:disabled {
+  opacity: 0.4;
+}
+[data-register="viewer"] .bf-listening-queue .bf-music-queue-action svg {
+  width: 16px;
+  height: 16px;
+}
+[data-register="viewer"] .bf-listening-queue :is(.bf-music-queue-status, .bf-music-queue-notice) {
+  color: var(--text-secondary);
+}
+
+/* Chart artwork takes priority. Search results keep room for descriptions. */
+[data-register="viewer"] .bf-directory .bf-directory-result {
+  padding: 0;
+  border: 0;
+}
+[data-register="viewer"] .bf-directory .bf-directory-body {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+}
+[data-register="viewer"] .bf-directory .bf-directory-body > :first-child {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 12px;
+}
+[data-register="viewer"] .bf-directory .bf-directory-title {
+  display: -webkit-box;
+  min-height: 2.6em;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+[data-register="viewer"] .bf-directory .bf-directory-actions {
+  justify-content: space-between;
+}
+[data-register="viewer"] .bf-directory .bf-directory-actions button:first-child {
+  width: 36px;
+  min-height: 36px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  color: var(--accent-text);
+}
+[data-register="viewer"] .bf-directory .bf-directory-result:has([data-preview]) {
+  grid-column: 1 / -1;
+}
+[data-register="viewer"] .bf-directory .bf-directory-result:has([data-preview]) .bf-directory-body {
+  display: grid;
+  grid-template-columns: min(30%, 10rem) minmax(0, 1fr);
+}
+
+[data-register="viewer"] .bf-directory-cover > :first-child {
+  width: 100%;
+  height: 100%;
+}

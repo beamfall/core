@@ -119,6 +119,7 @@ import {
   type StartTracks,
   setActivePlayingMediaID,
   setActivePlayNextHandler,
+  unstagePlayNext,
   withQueueClasses,
 } from "../lib/watchQueue";
 import { readWatchPartyIntent } from "../lib/watchTogether";
@@ -677,7 +678,11 @@ function FeaturePlayer({
   const titleSettled = docked || (mediaReadIsCurrent && !!mediaRead.info);
   const navTitle = titleSettled ? navState.title || media?.title || "" : "";
   useEffect(() => {
-    if (serverQueueRun || !mediaId || !identity) return;
+    if (!mediaId || !identity) return;
+    if (serverQueueRun) {
+      if (queueReady) unstagePlayNext(identity);
+      return;
+    }
     const baseQueue = activeRawQueue ?? [{ id: mediaId, title: navTitle }];
     const consumed = consumeStagedPlayNext(identity, baseQueue, {
       id: mediaId,
@@ -703,6 +708,7 @@ function FeaturePlayer({
     }
   }, [
     serverQueueRun,
+    queueReady,
     mediaId,
     identity,
     navTitle,

@@ -1,4 +1,4 @@
-import { Play } from "lucide-react";
+import { ListMusic, Play, Search } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { InlineAlert } from "@/components/layout";
@@ -60,8 +60,10 @@ export function FeedFollowPanel({
   libraryID,
   onFollowed,
   beforeDiscovery,
+  discover = false,
 }: {
   beforeDiscovery?: ReactNode;
+  discover?: boolean;
   libraryID: string;
   onFollowed: (subscription: FeedSubscription) => void;
 }) {
@@ -280,13 +282,27 @@ export function FeedFollowPanel({
     return (
       <li
         key={row.key}
-        className="flex min-w-0 flex-col gap-2 border-b border-[var(--border-hairline)] py-4"
+        className="bf-directory-result flex min-w-0 flex-col gap-2 border-b border-[var(--border-hairline)] py-4"
       >
-        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2">
-          <FeedArtwork title={title} src={row.artworkURL} />
+        <div className="bf-directory-body grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2">
+          {discover && previewURL && state.kind === "idle" ? (
+            <button
+              className="bf-directory-cover overflow-hidden"
+              type="button"
+              aria-label={t("feedsPreviewShow") + " · " + title}
+              aria-expanded={previewOpen === previewURL}
+              onClick={() => void togglePreview(previewURL)}
+            >
+              <FeedArtwork title={title} src={row.artworkURL} />
+            </button>
+          ) : (
+            <FeedArtwork title={title} src={row.artworkURL} />
+          )}
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex flex-col gap-1 break-words">
-              <span className="font-medium">{title}</span>
+              <span className="bf-directory-title font-medium" title={title}>
+                {title}
+              </span>
               {sourceKey && (
                 <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
               )}
@@ -297,17 +313,21 @@ export function FeedFollowPanel({
               </span>
             )}
           </div>
-          <div className="col-start-2 flex flex-wrap items-center gap-2">
+          <div className="bf-directory-actions col-start-2 flex flex-wrap items-center gap-2">
             {previewURL && (
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 className="h-auto max-w-full whitespace-normal py-2"
+                title={previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
                 aria-expanded={previewOpen === previewURL}
                 onClick={() => void togglePreview(previewURL)}
               >
-                {previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
+                {discover && state.kind === "idle" && <ListMusic aria-hidden className="size-4" />}
+                <span className={discover && state.kind === "idle" ? "sr-only" : undefined}>
+                  {previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
+                </span>
               </Button>
             )}
             {followButton(row.key, title, row.onFollow)}
@@ -320,7 +340,13 @@ export function FeedFollowPanel({
 
   function resultList(results: ReadonlyArray<FeedSearchResult | FeedTrendingResult>) {
     return (
-      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-x-8 p-0">
+      <ul
+        className={
+          discover && state.kind === "idle"
+            ? "bf-directory m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-x-5 gap-y-7 p-0"
+            : "m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-x-8 p-0"
+        }
+      >
         {results.map((result) =>
           resultRow({
             key: result.feedURL,
@@ -354,58 +380,72 @@ export function FeedFollowPanel({
 
   return (
     <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-4">
-      <h2 id={`${id}-heading`} className="bf-section-title m-0 text-lg font-semibold">
-        {t("feedsFollowHeading")}
+      <h2
+        id={`${id}-heading`}
+        className={discover ? "sr-only" : "bf-section-title m-0 text-lg font-semibold"}
+      >
+        {t(discover ? "listenDiscover" : "feedsFollowHeading")}
       </h2>
       <form role="search" className="flex flex-wrap items-center gap-2" onSubmit={submit}>
         <label htmlFor={`${id}-query`} className="sr-only">
           {t("feedsSearchLabel")}
         </label>
-        <Input
-          id={`${id}-query`}
-          type="search"
-          data-unsaved-until-submit
-          className="min-w-36 flex-1"
-          placeholder={t("feedsSearchShort")}
-          value={input}
-          onChange={(event) => {
-            const next = event.target.value;
-            setInput(next);
-            if (!next.trim()) {
-              // Clearing the field leaves any search and shows Trending again.
-              searchSeq.current++;
-              setState({ kind: "idle" });
-            }
-          }}
-        />
+        <div className="relative min-w-36 flex-1">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-[var(--text-muted)]"
+          />
+          <Input
+            id={`${id}-query`}
+            type="search"
+            data-unsaved-until-submit
+            className="ps-10"
+            placeholder={t("feedsSearchShort")}
+            value={input}
+            onChange={(event) => {
+              const next = event.target.value;
+              setInput(next);
+              if (!next.trim()) {
+                // Clearing the field leaves any search and shows Trending again.
+                searchSeq.current++;
+                setState({ kind: "idle" });
+              }
+            }}
+          />
+        </div>
         <Button type="submit" variant="outline" disabled={state.kind === "searching"}>
           {t("feedsSearchButton")}
         </Button>
       </form>
 
-      <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
-        <legend className="mb-1 text-sm font-medium">{t("feedsPolicyLabel")}</legend>
-        <div className="flex flex-wrap gap-2">
-          {FOLLOW_POLICIES.map((value) => (
-            <label
-              key={value}
-              className="flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-hairline)] px-3 py-2 text-sm has-checked:border-[var(--accent)] has-checked:bg-[var(--bg-raised)]"
-            >
-              <input
-                type="radio"
-                name={`${id}-policy`}
-                value={value}
-                checked={policy === value}
-                onChange={() => setPolicy(value)}
-              />
-              {t(policyLabelKey(value), { count: DEFAULT_LATEST_N })}
-            </label>
-          ))}
-        </div>
-        <p className="m-0 text-sm text-[var(--text-muted)]">{t(policyHintKey(policy))}</p>
-      </fieldset>
+      <details open={!discover} className="text-sm">
+        <summary className={discover ? "cursor-pointer text-[var(--text-secondary)]" : "hidden"}>
+          {t("feedsPolicyLabel")} · {t(policyLabelKey(policy), { count: DEFAULT_LATEST_N })}
+        </summary>
+        <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
+          <legend className="mb-1 text-sm font-medium">{t("feedsPolicyLabel")}</legend>
+          <div className="flex flex-wrap gap-2">
+            {FOLLOW_POLICIES.map((value) => (
+              <label
+                key={value}
+                className="flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-hairline)] px-3 py-2 text-sm has-checked:border-[var(--accent)] has-checked:bg-[var(--bg-raised)]"
+              >
+                <input
+                  type="radio"
+                  name={`${id}-policy`}
+                  value={value}
+                  checked={policy === value}
+                  onChange={() => setPolicy(value)}
+                />
+                {t(policyLabelKey(value), { count: DEFAULT_LATEST_N })}
+              </label>
+            ))}
+          </div>
+          <p className="m-0 text-sm text-[var(--text-muted)]">{t(policyHintKey(policy))}</p>
+        </fieldset>
+      </details>
 
-      <div aria-live="polite" className="flex flex-col gap-2">
+      <div aria-live="polite" className="flex flex-col gap-2 empty:hidden">
         {state.kind === "searching" && (
           <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsSearching")}</p>
         )}

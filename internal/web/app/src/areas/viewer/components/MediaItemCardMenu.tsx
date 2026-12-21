@@ -40,6 +40,7 @@ import {
   type PlayQueueItem,
   type QueuePlacementAction,
   stagePlayNext,
+  unstagePlayNext,
   useActivePlayingMediaID,
 } from "../lib/watchQueue";
 import { AddToPlaylistDialog } from "./AddToPlaylistDialog";
@@ -230,6 +231,7 @@ export function MediaItemCardMenu({
           signal: runEpoch,
         });
         if (placement === "next") stagePlayNext(actionIdentity, nextItem);
+        else unstagePlayNext(actionIdentity, nextItem.id);
       }
       if (stillHere()) {
         setQueueNotice({

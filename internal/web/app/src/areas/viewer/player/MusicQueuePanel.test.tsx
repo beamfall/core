@@ -12,7 +12,12 @@ import {
   resetQueueCoordinatorForTest,
   useMusicQueue,
 } from "../lib/musicQueue";
-import { resetPlayNextForTest, setActivePlayingMediaID } from "../lib/watchQueue";
+import {
+  consumeStagedPlayNext,
+  resetPlayNextForTest,
+  setActivePlayingMediaID,
+  stagePlayNext,
+} from "../lib/watchQueue";
 import { MusicQueuePanel } from "./MusicQueuePanel";
 
 const viewer = vi.hoisted(() => ({
@@ -86,6 +91,34 @@ afterEach(() => {
 });
 
 describe("MusicQueuePanel", () => {
+  it("does not restore a removed Play next item on the next playback", async () => {
+    const identity = "profile-a:true:";
+    const row = { id: "a", title: "Alpha", mediaClass: "audio" as const };
+    const start = { id: "b", title: "Beta" };
+    stagePlayNext(identity, row);
+    const refresh = vi.fn(async () => []);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ data: { queueRemove: [] } }))),
+    );
+    render(
+      <I18nProvider initialLocale="en">
+        <MusicQueuePanel
+          open
+          inline
+          queue={{ rows: [row], refresh }}
+          currentID=""
+          onPlay={vi.fn()}
+          onOpenChange={vi.fn()}
+          onRetry={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove Alpha" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(consumeStagedPlayNext(identity, [start], start)).toEqual([start]);
+  });
+
   it("reads all pages in server order and sends zero mutations when opened", async () => {
     const firstPage = Array.from({ length: 200 }, (_, i) => ({
       id: `track-${i + 1}`,

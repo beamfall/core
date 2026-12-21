@@ -129,6 +129,28 @@ describe("MiniPlayer waveform strip (CORE-2404)", () => {
 });
 
 describe("MiniPlayer seek strip (CORE-3340)", () => {
+  it("handles listening shortcuts only while browsing and never steals typing", () => {
+    const videoRef = createRef<HTMLVideoElement>();
+    const { rerender } = render(<Mini mediaID="a" durationSeconds={200} videoRef={videoRef} />);
+    const video = videoRef.current as HTMLVideoElement;
+    fireEvent.keyDown(document.body, { key: "l" });
+    expect(video.currentTime).toBe(0);
+    rerender(
+      <>
+        <Mini mediaID="a" durationSeconds={200} videoRef={videoRef} />
+        <nav data-listening-nav="" />
+        <input aria-label="Search" />
+      </>,
+    );
+    const current = videoRef.current as HTMLVideoElement;
+    fireEvent.keyDown(screen.getByLabelText("Search"), { key: "l" });
+    fireEvent.keyDown(document.body, { key: "l", metaKey: true });
+    expect(current.currentTime).toBe(0);
+    fireEvent.keyDown(document.body, { key: "l" });
+    expect(current.currentTime).toBe(10);
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(current.currentTime).toBe(0);
+  });
   it("seeks within the server's length, not a live transcode's encoded prefix, and marks viewer intent", () => {
     const intent = vi.spyOn(viewerIntent, "markViewerIntent");
     const videoRef = createRef<HTMLVideoElement>();
