@@ -9,6 +9,13 @@ import {
   folderPaneWidthForKey,
 } from "../lib/folderPane";
 
+const MIRRORED_KEYS: Record<string, string> = { ArrowLeft: "ArrowRight", ArrowRight: "ArrowLeft" };
+
+// The pane sits at the inline start, so a right-to-left page widens it leftwards.
+function isRtl(element: Element) {
+  return getComputedStyle(element).direction === "rtl";
+}
+
 // The handle between the Folders view's left pane and the open folder
 // (CORE-3853): a focusable window splitter, as the sidebar's (CORE-2734).
 // Pointer drag follows the cursor, arrow keys step, Home and End jump to the
@@ -68,9 +75,7 @@ export function FolderPaneResizer({
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
-    // The pane sits at the inline start, so a right-to-left page widens it leftwards.
-    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
-    const dx = (event.clientX - current.startX) * (rtl ? -1 : 1);
+    const dx = (event.clientX - current.startX) * (isRtl(event.currentTarget) ? -1 : 1);
     const next = clampFolderPaneWidth(current.startWidth + dx, max);
     if (next !== drawn) set(next, false);
   }
@@ -84,7 +89,8 @@ export function FolderPaneResizer({
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const next = folderPaneWidthForKey(event.key, drawn, max);
+    const key = (isRtl(event.currentTarget) && MIRRORED_KEYS[event.key]) || event.key;
+    const next = folderPaneWidthForKey(key, drawn, max);
     if (next == null) return;
     event.preventDefault();
     // A step past the limit moves nothing, so it keeps the saved width too.

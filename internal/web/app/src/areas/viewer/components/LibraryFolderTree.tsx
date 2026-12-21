@@ -136,7 +136,8 @@ export function LibraryFolderTree({
   // from an earlier epoch is ignored. When the epoch moves, expanded folders keep
   // their old rows until the new read lands; collapsed ones are forgotten and
   // read again when expanded. A failed first read collapses the folder rather
-  // than retrying in a loop; expanding it again asks again.
+  // than retrying in a loop, and a failed re-read keeps the old rows; expanding
+  // the folder again asks again.
   useEffect(() => {
     if (readEpoch.current !== engagementEpoch) {
       readEpoch.current = engagementEpoch;
@@ -156,9 +157,9 @@ export function LibraryFolderTree({
           if (readEpoch.current === engagementEpoch) remember(path, page.folders);
         })
         .catch(() => {
-          if (readEpoch.current !== engagementEpoch || known) return;
+          if (readEpoch.current !== engagementEpoch) return;
           requested.current.delete(path);
-          setOpen(path, false);
+          if (!known) setOpen(path, false);
         });
     }
   }, [expanded, children, libraryID, remember, setOpen, engagementEpoch]);

@@ -536,6 +536,39 @@ describe("Library folder tree (CORE-3853)", () => {
     await waitFor(() => expect(b).not.toHaveAttribute("aria-expanded"));
   });
 
+  it("reads a folder again on reopening after its engagement refresh failed", async () => {
+    let offline = false;
+    let hidden = false;
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+      if (request.path === "/a" && offline) throw new Error("offline");
+      const page = folderFor(request);
+      return request.path === "/a" && hidden ? { ...page, folders: [] } : page;
+    });
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders&folder=%2Fb");
+
+    const tree = await screen.findByRole("tree", { name: "Folder tree" });
+    const a = within(tree).getByRole("treeitem", { name: "a, 4 items" });
+    a.focus();
+    await user.keyboard("{ArrowRight}");
+    await within(tree).findByRole("treeitem", { name: "Trips, 1 item" });
+
+    offline = true;
+    hidden = true;
+    vi.mocked(fetchLibraryFolder).mockClear();
+    await act(async () => notifyEngagementChanged());
+    await waitFor(() =>
+      expect(vi.mocked(fetchLibraryFolder).mock.calls.some(([r]) => r.path === "/a")).toBe(true),
+    );
+    // The old rows stay up while the server is away.
+    within(tree).getByRole("treeitem", { name: "Trips, 1 item" });
+
+    offline = false;
+    await user.keyboard("{ArrowLeft}{ArrowRight}");
+    await waitFor(() => expect(a).not.toHaveAttribute("aria-expanded"));
+    expect(within(tree).queryByRole("treeitem", { name: "Trips, 1 item" })).toBeNull();
+  });
+
   it("steps one level at a time in the folder pane while the Media beside it follow", async () => {
     vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
     const user = userEvent.setup();
@@ -642,6 +675,17 @@ describe("Library folder tree (CORE-3853)", () => {
     await user.keyboard("{Enter}");
     expect(handle).toHaveAttribute("aria-valuenow", "288");
     expect(window.localStorage.getItem("beamfall.folderPaneWidth")).toBeNull();
+  });
+
+  it("moves the handle the way the arrow points on a right-to-left page", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    renderAt("/n/archive/all?view=folders");
+    const handle = await screen.findByRole("separator", { name: "Resize folder pane" });
+    handle.style.direction = "rtl";
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(handle).toHaveAttribute("aria-valuenow", "304");
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(handle).toHaveAttribute("aria-valuenow", "288");
   });
 
   it("resizes from the drawn width when half the split is narrower than the saved one", async () => {
