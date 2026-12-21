@@ -5,6 +5,7 @@ package devlive
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -157,5 +158,50 @@ func TestPrivatePlayoutEncoderDiagnostics(t *testing.T) {
 	_, _ = b.Write(bytes.Repeat([]byte("x"), 4*tailLimit))
 	if len(b.String()) != tailLimit {
 		t.Fatalf("diagnostic not bounded: %d", len(b.String()))
+	}
+}
+
+// Hostile encoder input is refused before FFmpeg starts (Aikido core #75).
+func TestPrivatePlayoutRefusesHostileEncoderInput(t *testing.T) {
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "ran")
+	script := "#!/bin/sh\ntouch '" + marker + "'\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte(script), 0o700); err != nil { // #nosec G306 -- the stand-in encoder must be executable.
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for _, tc := range []struct {
+		name         string
+		url          string
+		seek, offset time.Duration
+	}{
+		{"option", "-f lavfi -i testsrc", 0, 0},
+		{"option url", "-http://127.0.0.1:1/x.mp4", 0, 0},
+		{"file", "file:///etc/passwd", 0, 0},
+		{"remote host", "http://example.com:80/x.mp4", 0, 0},
+		{"private address", "http://10.0.0.1:80/x.mp4", 0, 0},
+		{"no port", "http://127.0.0.1/x.mp4", 0, 0},
+		{"zero port", "http://127.0.0.1:0/x.mp4", 0, 0},
+		{"userinfo", "http://a@127.0.0.1:1/x.mp4", 0, 0},
+		{"query", "http://127.0.0.1:1/x.mp4?a=b", 0, 0},
+		{"fragment", "http://127.0.0.1:1/x.mp4#a", 0, 0},
+		{"traversal", "http://127.0.0.1:1/../x.mp4", 0, 0},
+		{"encoded", "http://127.0.0.1:1/%2Dx.mp4", 0, 0},
+		{"concat", "concat:http://127.0.0.1:1/x.mp4", 0, 0},
+		{"negative seek", "http://127.0.0.1:1/x.mp4", -time.Second, 0},
+		{"negative offset", "http://127.0.0.1:1/x.mp4", 0, -time.Second},
+	} {
+		err := encode(t.Context(), tc.url, &bytes.Buffer{}, tc.seek, tc.offset, time.Second)
+		if !errors.Is(err, errUnsafeEncodeInput) {
+			t.Errorf("%s: encode(%q) = %v, want refusal", tc.name, tc.url, err)
+		}
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("FFmpeg ran for refused input: %v", err)
+	}
+	for _, ok := range []string{"http://127.0.0.1:41234/" + rand.Text() + ".mp4", "http://[::1]:8080/x.mp4"} {
+		if err := checkEncodeInput(ok, time.Second, time.Second); err != nil {
+			t.Errorf("checkEncodeInput(%q) = %v, want accepted", ok, err)
+		}
 	}
 }
