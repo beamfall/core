@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { AppShell } from "@/components/chrome/AppShell";
 import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -101,11 +101,11 @@ function Station({ library }: { library: string }) {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(true);
   const [now, setNow] = useState(Date.now);
-  function tune(after = "") {
+  const tune = useCallback((after = "") => {
     setPlay(null);
     setPending(true);
     setRequest((r) => ({ serial: r.serial + 1, after }));
-  }
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -114,7 +114,10 @@ function Station({ library }: { library: string }) {
     setGuide([]);
     async function read() {
       const [provider, rows] = await Promise.all([
-        (engine ??= loadProvider()),
+        (engine ??= loadProvider().catch((error) => {
+          engine = undefined;
+          throw error;
+        })),
         fetchSourceItems(
           {
             kind: "all-items",
@@ -163,7 +166,6 @@ function Station({ library }: { library: string }) {
     read()
       .catch(() => {
         if (!signal.aborted) {
-          engine = undefined;
           setError("Could not load the channel. Check the preview connection and try again.");
         }
       })
@@ -188,7 +190,7 @@ function Station({ library }: { library: string }) {
   if (!current || pending) return <InlineAlert>Loading schedule…</InlineAlert>;
   return (
     <div className="grid gap-5">
-      {play && <ChannelPlayer key={play.serial} play={play} advance={() => tune(play.id)} />}
+      {play && <ChannelPlayer key={play.serial} play={play} advance={tune} />}
       <section className="rounded-xl border p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -224,9 +226,9 @@ function Station({ library }: { library: string }) {
   );
 }
 
-function ChannelPlayer({ play, advance }: { play: Play; advance: () => void }) {
+function ChannelPlayer({ play, advance }: { play: Play; advance: (after: string) => void }) {
   const t = useT();
-  const { videoRef, state } = usePlayer(
+  const { videoRef, state, partVideo } = usePlayer(
     play.id,
     {
       couldNotReachServer: t("couldNotReachServer"),
@@ -256,6 +258,28 @@ function ChannelPlayer({ play, advance }: { play: Play; advance: () => void }) {
     false,
     true,
   );
+  // Multipart playback swaps the active element. Keep the original React
+  // node mounted and let the player consume intermediate ends in capture.
+  useLayoutEffect(() => {
+    const original = videoRef.current;
+    if (!original) return;
+    const video = partVideo ?? original;
+    if (video !== original) {
+      original.hidden = true;
+      video.controls = true;
+      video.className = original.className;
+      original.after(video);
+    }
+    const ended = () => advance(play.id);
+    video.addEventListener("ended", ended);
+    return () => {
+      video.removeEventListener("ended", ended);
+      if (video !== original) {
+        video.remove();
+        original.hidden = false;
+      }
+    };
+  }, [videoRef, partVideo, advance, play.id]);
   return (
     <section className="grid gap-2">
       <video
@@ -263,7 +287,6 @@ function ChannelPlayer({ play, advance }: { play: Play; advance: () => void }) {
         controls
         playsInline
         className="bf-media aspect-video max-h-[55vh] w-full rounded-xl"
-        onEnded={advance}
       />
       <p>Playing · {play.title}</p>
       {state.phase === "message" || state.phase === "terminal" ? (
