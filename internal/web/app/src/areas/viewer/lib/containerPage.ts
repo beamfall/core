@@ -103,6 +103,7 @@ export async function confirmedEmptyCopies(
   groups: readonly RelatedEntityGroup[],
   readMedia: (id: string) => Promise<SourceItem[]>,
   readEntity: (id: string) => Promise<EntityInfo | null>,
+  signal?: AbortSignal,
 ): Promise<Set<string>> {
   const candidates = new Set<string>();
   const populatedByKind = new Map<string, Set<string>>();
@@ -129,23 +130,31 @@ export async function confirmedEmptyCopies(
     }
   }
   const empty = new Set<string>();
-  await Promise.allSettled(
-    [...candidates].map(async (id) => {
-      if ((await readMedia(id)).length) return;
-      const detail = await readEntity(id);
-      if (
-        detail?.relatedEntities &&
-        !detail.relatedEntities.some(
-          (group) =>
-            group.archetype === "container" &&
-            group.direction !== "parent" &&
-            group.items.length > 0,
-        )
-      ) {
-        empty.add(id);
+  // Share one iterator so at most three candidate reads are in flight.
+  const pending = candidates.values();
+  async function checkNext() {
+    for (const id of pending) {
+      if (signal?.aborted) return;
+      try {
+        if ((await readMedia(id)).length || signal?.aborted) continue;
+        const detail = await readEntity(id);
+        if (
+          detail?.relatedEntities &&
+          !detail.relatedEntities.some(
+            (group) =>
+              group.archetype === "container" &&
+              group.direction !== "parent" &&
+              group.items.length > 0,
+          )
+        ) {
+          empty.add(id);
+        }
+      } catch {
+        // Keep this card visible and continue checking the remaining candidates.
       }
-    }),
-  );
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, candidates.size) }, checkNext));
   return empty;
 }
 

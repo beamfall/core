@@ -346,6 +346,34 @@ describe("similarContainers (CORE-2512)", () => {
     ]);
   });
 
+  it("bounds copy checks and stops scheduling reads on navigation", async () => {
+    const items = Array.from({ length: 10 }, (_, i) =>
+      entityItem(String(i), "One", { artwork: poster(String(i)) }),
+    );
+    items[0].engagement = { totalCount: 4 };
+    const group = { kind: "whole", archetype: "container", items };
+    const controller = new AbortController();
+    let active = 0;
+    let peak = 0;
+    let calls = 0;
+    const read = async () => {
+      calls++;
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return [];
+    };
+    const detail = async (id: string) => ({ ...through(id, []), relatedEntities: [] });
+    const empty = await confirmedEmptyCopies([group], read, detail);
+    expect(empty.size).toBe(9);
+    expect(peak).toBe(3);
+    calls = 0;
+    const pending = confirmedEmptyCopies([group], read, detail, controller.signal);
+    controller.abort();
+    expect((await pending).size).toBe(0);
+    expect(calls).toBe(3);
+  });
+
   it("requires successful empty reads and keeps unknown classes and child containers", async () => {
     const items = ["empty", "mixed", "parent", "offline", "full"].map((id) =>
       entityItem(id, "One", { artwork: poster(id) }),

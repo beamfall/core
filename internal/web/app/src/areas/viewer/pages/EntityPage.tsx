@@ -592,6 +592,7 @@ export function EntityPage() {
           e.relatedEntities ?? [],
           (id) => fetchMediaForEntity(id, controller.signal),
           (id) => fetchEntity(id, controller.signal),
+          controller.signal,
         ).then((empty) => {
           if (alive && empty.size) setEmptyCopies(empty);
         });
@@ -723,12 +724,17 @@ export function EntityPage() {
       async (reads) => {
         if (!alive) return;
         const found = reads.map((read) => (read.status === "fulfilled" ? read.value : null));
+        setSimilar({
+          id: similarFrom.id,
+          items: similarContainers(similarFrom, found, SIMILAR_LIMIT),
+        });
         const empty = await confirmedEmptyCopies(
           found.flatMap((e) => e?.relatedEntities ?? []).filter((g) => g.kind === similarFrom.kind),
           (id) => fetchMediaForEntity(id, controller.signal),
           (id) => fetchEntity(id, controller.signal),
+          controller.signal,
         );
-        if (!alive) return;
+        if (!alive || !empty.size) return;
         setSimilar({
           id: similarFrom.id,
           items: similarContainers(similarFrom, found, SIMILAR_LIMIT, empty),
