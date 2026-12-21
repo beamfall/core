@@ -864,7 +864,11 @@ func (a *hydrationAdapter) scopedEntityID(ctx context.Context, libraryID store.L
 	if err != nil || !exists {
 		return scoped, err
 	}
-	scope := identify.EntityIDForName(libraryID, a.declaredRelationSpecs[mapped.Kind+"\x00"+relation].ToKind, mapped.Scope)
+	parent := HydrationEntity{Kind: a.scopeKind(mapped.Kind), Title: mapped.Scope}
+	scope, err := a.entityID(ctx, libraryID, parent, resolved)
+	if err != nil {
+		return "", err
+	}
 	for _, target := range targets {
 		if target != scope {
 			return scoped, nil

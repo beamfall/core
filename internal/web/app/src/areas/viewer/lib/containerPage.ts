@@ -83,6 +83,26 @@ export function groupHeading(group: RelatedEntityGroup, locale: string): string 
   );
 }
 
+function containerKey(item: { title: string; byline?: string[] }): string {
+  return JSON.stringify([item.title.trim().toLowerCase(), item.byline ?? []]);
+}
+
+// A legacy split can leave an empty container attached to the same credit.
+// Only suppress the shell when a populated counterpart is present.
+function withoutEmptyCopies(items: SourceItem[]): SourceItem[] {
+  const populated = new Set(
+    items.filter((item) => (item.engagement?.totalCount ?? 0) > 0).map(containerKey),
+  );
+  return items.filter(
+    (item) =>
+      !item.title.trim() ||
+      item.year ||
+      item.locked ||
+      (item.engagement?.totalCount ?? 0) > 0 ||
+      !populated.has(containerKey(item)),
+  );
+}
+
 /** One heading's share of a related group: its key, heading, size and cards. */
 export interface RelatedSection {
   key: string;
@@ -104,7 +124,7 @@ export function groupSections(group: RelatedEntityGroup, locale: string): Relate
     {
       key: `${group.kind}:${group.direction ?? ""}:${group.items[0]?.id ?? ""}`,
       title: heading,
-      items: group.items,
+      items: group.archetype === "container" ? withoutEmptyCopies(group.items) : group.items,
     },
   ];
   const sections = group.sections ?? [];
@@ -114,11 +134,13 @@ export function groupSections(group: RelatedEntityGroup, locale: string): Relate
   let start = 0;
   for (const section of sections) {
     if (section.count <= 0) continue;
+    const run = group.items.slice(start, start + section.count);
+    const items = group.archetype === "container" ? withoutEmptyCopies(run) : run;
     out.push({
       key: `${group.kind}:${group.direction ?? ""}:${group.items[start].id}`,
       title: section.value ? displayString(section.displayName, locale) || section.value : heading,
-      count: section.count,
-      items: group.items.slice(start, start + section.count),
+      count: items.length,
+      items,
     });
     start += section.count;
   }
@@ -233,11 +255,12 @@ export function similarityGroups(entity: EntityInfo | null | undefined): Related
  * The page's own Entity never appears.
  */
 export function similarContainers(
-  entity: { id: string; kind: string },
+  entity: { id: string; kind: string; title?: string },
   through: readonly (EntityInfo | null)[],
   limit: number,
 ): SourceItem[] {
   const scores = new Map<string, { item: SourceItem; shared: number; first: number }>();
+  let self: SourceItem | undefined;
   let order = 0;
   for (const shared of through) {
     const reached = new Set<string>();
@@ -245,7 +268,11 @@ export function similarContainers(
     for (const group of shared?.relatedEntities ?? []) {
       if (group.kind !== entity.kind) continue;
       for (const item of group.items) {
-        if (item.id === entity.id || reached.has(item.id)) continue;
+        if (item.id === entity.id) {
+          self = item;
+          continue;
+        }
+        if (reached.has(item.id)) continue;
         reached.add(item.id);
         const entry = scores.get(item.id);
         if (entry) entry.shared += 1;
@@ -253,10 +280,28 @@ export function similarContainers(
       }
     }
   }
-  return [...scores.values()]
-    .sort((a, b) => b.shared - a.shared || a.first - b.first)
-    .slice(0, limit)
-    .map((entry) => entry.item);
+  // Copies can have different IDs and playback counts. Keep the best match
+  // intact and fill the rail from the remaining distinct titles.
+  const ranked = [...scores.values()].sort((a, b) => b.shared - a.shared || a.first - b.first);
+  const seen = new Set<string>();
+  const result: SourceItem[] = [];
+  const ownKey = containerKey(self ?? { title: entity.title ?? "" });
+  for (const item of withoutEmptyCopies(ranked.map((entry) => entry.item))) {
+    if (result.length >= limit) break;
+    const title = item.title.trim().toLowerCase();
+    if (
+      title &&
+      containerKey(item) === ownKey &&
+      (!self?.year || !item.year || self.year === item.year)
+    ) {
+      continue;
+    }
+    const key = JSON.stringify([title, item.year ?? 0, item.byline ?? []]);
+    if (title && seen.has(key)) continue;
+    seen.add(key);
+    result.push(item);
+  }
+  return result;
 }
 
 /** The Source kinds whose shelves list the catalog and are ranked on the client. */
