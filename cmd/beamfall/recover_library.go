@@ -1,0 +1,208 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/beamfall/core/internal/app"
+	"github.com/beamfall/core/internal/store"
+)
+
+var errRecoveryRefused = errors.New("offline recovery refused; verify the stopped source, credentials, quarantined catalog and unused output path")
+
+func recoverLibrary(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	if out == nil {
+		out = io.Discard
+	}
+	flags := commandFlagSet("beamfall recover-library", io.Discard)
+	if helpArg(args) {
+		flags.SetOutput(out)
+		flags.PrintDefaults()
+		return nil
+	}
+	source := flags.String("data-dir", "", "stopped data directory")
+	output := flags.String("output", "", "new private directory (result in data/)")
+	id := flags.String("library-id", "", "one quarantined library; pipe administrator password then recovery key on two lines")
+	if help, err := parseCommandFlags(flags, args); help || err != nil {
+		if err != nil {
+			return errRecoveryRefused
+		}
+		return nil
+	}
+	if flags.NArg() != 0 || *source == "" || *output == "" || *id == "" {
+		return errRecoveryRefused
+	}
+	// Never accept secrets in argv or echo them to an interactive terminal.
+	if f, ok := in.(*os.File); ok {
+		info, err := f.Stat()
+		if err != nil || info.Mode()&os.ModeCharDevice != 0 {
+			return errRecoveryRefused
+		}
+	}
+	lines := bufio.NewScanner(in)
+	if !lines.Scan() {
+		return errRecoveryRefused
+	}
+	password := lines.Text()
+	if password == "" || !lines.Scan() || lines.Text() == "" {
+		return errRecoveryRefused
+	}
+	key := lines.Text()
+	if lines.Scan() || lines.Err() != nil {
+		return errRecoveryRefused
+	}
+	err := recoverOffline(ctx, *source, *output, store.LibraryID(*id), password, key)
+	if err != nil {
+		fmt.Fprintln(out, "recover-library: failed")
+		if errors.Is(err, errOfflineServerRunning) {
+			return errOfflineServerRunning
+		}
+		return errRecoveryRefused
+	}
+	fmt.Fprintln(out, "recover-library: verified copy published in data/; original retained")
+	return nil
+}
+
+func recoverOffline(ctx context.Context, source, output string, id store.LibraryID, password, key string) error {
+	source, err := filepath.Abs(source)
+	if err != nil {
+		return err
+	}
+	output, err = filepath.Abs(output)
+	if err != nil {
+		return err
+	}
+	for _, p := range []string{source, filepath.Dir(output)} {
+		resolved, e := filepath.EvalSymlinks(p)
+		if e != nil || resolved != p {
+			return errRecoveryRefused
+		}
+	}
+	rel, err := filepath.Rel(source, output)
+	if err != nil || filepath.IsLocal(rel) {
+		return errRecoveryRefused
+	}
+	root, err := os.OpenRoot(source)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if info, e := root.Lstat(serverLockName); e == nil && !info.Mode().IsRegular() || e != nil && !errors.Is(e, fs.ErrNotExist) {
+		return errRecoveryRefused
+	}
+	if info, e := root.Lstat("db"); e != nil || !info.IsDir() {
+		return errRecoveryRefused
+	}
+	if info, e := root.Lstat(filepath.Join("db", "catalog.db")); e != nil || !info.Mode().IsRegular() {
+		return errRecoveryRefused
+	}
+	release, err := lockOfflineDataDir(source, false)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Reject aliases on case-insensitive filesystems as well.
+	srcInfo, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	for p := filepath.Dir(output); ; p = filepath.Dir(p) {
+		info, e := os.Stat(p)
+		if e != nil || os.SameFile(srcInfo, info) {
+			return errRecoveryRefused
+		}
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
+	if err = os.Mkdir(output, 0700); err != nil {
+		return err
+	}
+	stage := filepath.Join(output, ".incomplete")
+	published := false
+	defer func() {
+		if !published {
+			_ = os.RemoveAll(stage)
+			_ = os.Remove(output)
+		}
+	}()
+	if err = os.Mkdir(stage, 0700); err != nil {
+		return err
+	}
+	// Authenticate and repair the staged databases before copying large objects.
+	if err = copyRecoverySource(ctx, root, stage, true); err != nil {
+		return err
+	}
+	if err = app.RecoverOfflineLibrary(ctx, stage, id, password, key); err != nil {
+		return err
+	}
+	if err = copyRecoverySource(ctx, root, stage, false); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	target := filepath.Join(output, "data")
+	if err = os.Rename(stage, target); err != nil {
+		return err
+	}
+	published = true
+	return syncRestoreDataDirParent(target)
+}
+
+func copyRecoverySource(ctx context.Context, source *os.Root, stage string, metadata bool) error {
+	dest, err := os.OpenRoot(stage)
+	if err != nil {
+		return err
+	}
+	defer dest.Close()
+	return fs.WalkDir(source.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if path == "." || path == serverLockName {
+			return nil
+		}
+		top, _, _ := strings.Cut(path, "/")
+		if (top == "db" || top == "secrets") != metadata {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return dest.MkdirAll(path, 0700)
+		}
+		if !d.Type().IsRegular() {
+			return errRecoveryRefused
+		}
+		info, e := d.Info()
+		if e != nil || !info.Mode().IsRegular() || (top == "secrets" && info.Mode().Perm()&0077 != 0) {
+			return errRecoveryRefused
+		}
+		from, err := source.Open(path)
+		if err != nil {
+			return err
+		}
+		defer from.Close()
+		to, err := dest.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		n, err := io.Copy(to, from)
+		if n != info.Size() {
+			err = errors.Join(err, io.ErrUnexpectedEOF)
+		}
+		return errors.Join(err, to.Sync(), to.Close())
+	})
+}

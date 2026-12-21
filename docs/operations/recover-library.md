@@ -1,0 +1,44 @@
+# Recover a quarantined encrypted library
+
+Use `beamfall recover-library` after an interrupted shutdown or failed
+checkpoint leaves a working database. This command needs the stopped
+server's data directory, the local administrator password and the selected
+library's **recovery key**. A backup key unlocks a backup and cannot replace
+either credential.
+
+1. Stop Beamfall and any other writers. Keep a protected, independent copy
+   of the source including its databases, WAL files, secrets and encrypted
+   originals. Leave the working directory intact.
+2. Choose a new output name under a trusted, private directory on encrypted
+   storage with room for the entire data directory and temporary databases.
+   Use real paths without symbolic links. Run under the server account.
+3. Connect a trusted credential provider to standard input. It must write
+   the administrator password on line one and recovery key on line two,
+   then close the pipe. Never put either value in arguments or shell history.
+   The command rejects interactive terminal input.
+
+```sh
+beamfall recover-library --data-dir /srv/beamfall \
+  --library-id LIBRARY_ID --output /srv/recovery/attempt-01
+```
+
+The example shows the receiving end of the pipe. Check the exit status and
+retain the redacted result in your operator log. Recovery takes the server
+lock, checks credentials in a private staging copy, checkpoints committed
+transactions, checks SQLite integrity and ownership, then decrypts the new
+seal to compare its digest. Recovery needs one unambiguous quarantined
+catalog containing media rows. It refuses empty, mixed or multiple affected
+catalogs and unsupported working files. Ordinary unlock never runs repair.
+
+A successful run publishes `/srv/recovery/attempt-01/data`. Treat the copy
+as sensitive. It includes credentials and shares the server identity. Keep
+the original offline. Start the copy in isolation, unlock the library and
+compare every expected original, caption, membership and access grant before
+cutover. Temporary privileges expire. Managed encrypted paths rebind on
+unlock. External files outside the data directory still need their own
+backup and mounts. A valid catalog does not prove those files exist.
+
+If interrupted, keep the original as the rollback source. Protect any
+remaining `.incomplete` directory as plaintext evidence. Never start it.
+If a result exists after a filesystem error, keep it isolated until checked.
+Resolve the failure and retry from the original with a fresh output name.

@@ -76,6 +76,8 @@ func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 		return pluginServerCommand(ctx, args[1:], stdout)
 	case "release":
 		return releaseCommand(ctx, args[1:], stdout)
+	case "recover-library":
+		return recoverLibrary(ctx, args[1:], os.Stdin, stdout)
 	case "reset-admin-password":
 		return resetAdminPassword(ctx, args[1:], stdout)
 	case "restore":
@@ -107,6 +109,7 @@ Commands:
   plugin                 manage dynamic plugin registries and addons
   plugin-server          run a self-hosted signed plugin registry HTTP server
   release                release helper commands
+  recover-library        recover a quarantined catalog into a new offline copy
   reset-admin-password   set the local admin password while the server is stopped
   restore                restore a backup while the server is stopped
   scan                   queue a library scan
