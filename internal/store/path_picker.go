@@ -88,7 +88,7 @@ type pathPickerConfig struct {
 func loadPathPickerAllowedRoots(dataDir string, configured []string) ([]string, error) {
 	roots := append([]string{}, configured...)
 	path := pathPickerConfigPath(dataDir)
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // fixed path-picker config name inside the server data directory
 	if err == nil {
 		var cfg pathPickerConfig
 		if err := json.Unmarshal(raw, &cfg); err != nil {

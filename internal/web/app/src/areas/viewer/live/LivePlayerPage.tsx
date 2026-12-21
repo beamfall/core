@@ -44,6 +44,7 @@ export function LivePlayerPage() {
   const source = sources?.find((entry) => entry.id === sourceId);
   const [tune, setTune] = useState<TuneState>({ phase: "tuning" });
   const [attempt, setAttempt] = useState(0);
+  const [chromeHidden, setChromeHidden] = useState(false);
 
   useDocumentTitle(source?.title ?? t("liveTvTitle"), t("brand"));
 
@@ -81,11 +82,12 @@ export function LivePlayerPage() {
   const current = source && isAiring(source.now, now) ? source.now : null;
 
   return (
-    <div className="bf-live-player">
+    <div className="bf-live-player" data-idle={chromeHidden ? "" : undefined}>
       {tune.phase === "playing" && (
         <LiveVideo
           url={tune.url}
           onFatal={() => setTune({ phase: "failed", failure: "unavailable" })}
+          onChromeHidden={setChromeHidden}
         />
       )}
       <header className="bf-live-player-top">
@@ -117,7 +119,16 @@ export function LivePlayerPage() {
   );
 }
 
-function LiveVideo({ url, onFatal }: { url: string; onFatal: () => void }) {
+function LiveVideo({
+  url,
+  onFatal,
+  onChromeHidden,
+}: {
+  url: string;
+  onFatal: () => void;
+  /** The header and controls hide together while playing and idle. */
+  onChromeHidden: (hidden: boolean) => void;
+}) {
   const t = useT();
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -177,6 +188,13 @@ function LiveVideo({ url, onFatal }: { url: string; onFatal: () => void }) {
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
+  const chromeHidden = useRef(onChromeHidden);
+  chromeHidden.current = onChromeHidden;
+  useEffect(() => {
+    chromeHidden.current(idle && !paused);
+  }, [idle, paused]);
+  useEffect(() => () => chromeHidden.current(false), []);
+
   useEffect(() => () => window.clearTimeout(idleTimer.current), []);
 
   // Paused, the edge keeps moving while currentTime stands still.
@@ -194,6 +212,28 @@ function LiveVideo({ url, onFatal }: { url: string; onFatal: () => void }) {
     window.clearTimeout(idleTimer.current);
     idleTimer.current = window.setTimeout(() => setIdle(true), IDLE_MS);
   }, []);
+
+  const hidden = useRef(false);
+  hidden.current = idle && !paused;
+  // Set when a touch lands on hidden chrome, so its click only reveals it.
+  const revealTap = useRef(false);
+
+  // Any pointer movement or press over the stage, header included, shows the
+  // chrome. Touch has no hover, so the press is how a phone brings it back.
+  useEffect(() => {
+    const stage = videoRef.current?.closest(".bf-live-player");
+    const onDown = (event: Event) => {
+      revealTap.current = hidden.current && (event as PointerEvent).pointerType !== "mouse";
+      wake();
+    };
+    stage?.addEventListener("pointermove", wake);
+    stage?.addEventListener("pointerdown", onDown);
+    wake();
+    return () => {
+      stage?.removeEventListener("pointermove", wake);
+      stage?.removeEventListener("pointerdown", onDown);
+    };
+  }, [wake]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -243,8 +283,14 @@ function LiveVideo({ url, onFatal }: { url: string; onFatal: () => void }) {
         ref={videoRef}
         className="bf-live-player-video"
         playsInline
-        onClick={togglePlay}
-        onPlay={() => setPaused(false)}
+        onClick={() => {
+          if (revealTap.current) revealTap.current = false;
+          else togglePlay();
+        }}
+        onPlay={() => {
+          setPaused(false);
+          wake();
+        }}
         onPause={() => setPaused(true)}
         onVolumeChange={(event) => {
           setMuted(event.currentTarget.muted);
@@ -254,13 +300,8 @@ function LiveVideo({ url, onFatal }: { url: string; onFatal: () => void }) {
           const video = event.currentTarget;
           setBehind(behindLive(video.currentTime, liveEdge(video, hlsRef.current)));
         }}
-        onPointerMove={wake}
       />
-      <div
-        className="bf-live-player-controls"
-        data-idle={idle && !paused ? "" : undefined}
-        onPointerMove={wake}
-      >
+      <div className="bf-live-player-controls">
         <Button
           variant="ghost"
           size="icon"

@@ -25,9 +25,13 @@ check govulncheck "$GOVULNCHECK_VERSION" \
 check "Node major" "${NODE_VERSION%%.*}" \
   "$(sed -n 's/^ *node-version: *//p' "$workflow" | head -n 1)" "$workflow"
 # The image name is a hash of pins.env and the Dockerfile: a base named by tag could change under it.
-case $(pin DEBIAN_IMAGE) in
+# The Dockerfile's default must be the same pin, so a build without provision.sh gets it too.
+debian_image=$(pin DEBIAN_IMAGE)
+case $debian_image in
   *@sha256:????????????????????????????????????????????????????????????????) ;;
   *) echo "check-pins: DEBIAN_IMAGE must name the base image by digest (NAME@sha256:...)" >&2; bad=1 ;;
 esac
-[ "$bad" -eq 0 ] && echo "check-pins: pins.env matches go.mod and $workflow"
+check "DEBIAN_IMAGE" "$debian_image" "$(sed -n 's/^ARG DEBIAN_IMAGE=//p' "$here/Dockerfile")" \
+  "$here/Dockerfile's ARG default"
+[ "$bad" -eq 0 ] && echo "check-pins: pins.env matches go.mod, $workflow and the Dockerfile default"
 exit "$bad"

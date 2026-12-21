@@ -11,7 +11,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,12 +206,42 @@ var listenLoopback = func() (net.Listener, error) { return net.Listen("tcp", "12
 // much early to keep timestamps rising into the next programme.
 const tailMargin = 3 * 1024 * time.Second / 48000
 
+// errUnsafeEncodeInput refuses FFmpeg input that playProgramme would not generate.
+var errUnsafeEncodeInput = errors.New("devlive: refusing unsafe encoder input")
+
+// inputPath is the per-programme path playProgramme serves: a random token and ".mp4".
+var inputPath = regexp.MustCompile(`^/[A-Za-z0-9]+\.mp4$`)
+
+// checkEncodeInput keeps FFmpeg's argv to what playProgramme generates. exec runs
+// FFmpeg without a shell, so this guards argument injection: the input must be
+// http://<loopback IP>:<port>/<token>.mp4 exactly (so it can never start with "-"),
+// and the clock values must not be negative.
+func checkEncodeInput(inputURL string, seek, offset time.Duration) error {
+	if seek < 0 || offset < 0 {
+		return fmt.Errorf("%w: negative seek or offset", errUnsafeEncodeInput)
+	}
+	u, err := url.Parse(inputURL)
+	if err != nil || u.Scheme != "http" || !inputPath.MatchString(u.Path) ||
+		inputURL != "http://"+u.Host+u.Path {
+		return fmt.Errorf("%w: input is not a loopback programme URL", errUnsafeEncodeInput)
+	}
+	host, port, err := net.SplitHostPort(u.Host)
+	ip := net.ParseIP(host)
+	if n, perr := strconv.ParseUint(port, 10, 16); err != nil || perr != nil || n == 0 || ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("%w: input is not on a loopback address", errUnsafeEncodeInput)
+	}
+	return nil
+}
+
 func encode(ctx context.Context, inputURL string, out io.Writer, seek, offset, remaining time.Duration) error {
+	if err := checkEncodeInput(inputURL, seek, offset); err != nil {
+		return err
+	}
 	seconds := func(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), 'f', 3, 64) }
 	end := seconds(max(remaining-tailMargin, time.Millisecond))
 	// Match codecs, geometry and time base across programme changes. Seek
 	// before decoding and pace output so the guide and playout share a clock.
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-loglevel", "error", // #nosec G204 -- fixed argv, generated loopback URL and clock offsets only.
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-loglevel", "error", // #nosec G204 -- no shell; fixed argv, checkEncodeInput admits only a loopback URL and non-negative typed durations.
 		"-protocol_whitelist", "http,tcp", "-rw_timeout", "12000000", "-f", "mov",
 		"-ss", seconds(seek), "-re", "-readrate_initial_burst", "6", "-i", inputURL,
 		"-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=854:480:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,trim=end="+end,

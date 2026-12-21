@@ -63,7 +63,7 @@ type fileConfig struct {
 // file, or an endpoint whose secret cannot be resolved, is an error so a
 // misconfiguration fails at boot rather than silently dropping deliveries.
 func LoadConfig(path string, secrets SecretSource) (Config, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // operator webhook config path from server configuration
 	if errors.Is(err, os.ErrNotExist) {
 		return Config{}, nil // dormant: no config file
 	}

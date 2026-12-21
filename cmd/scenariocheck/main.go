@@ -224,7 +224,7 @@ func scanMarkers(job scanJob) map[string]bool {
 		if err != nil || d.IsDir() || !hasSuffix(path, job.suffixes) {
 			return nil
 		}
-		data, readErr := os.ReadFile(path)
+		data, readErr := os.ReadFile(path) //nolint:gosec // source file walked under a repository directory
 		if readErr != nil {
 			return nil
 		}
@@ -237,7 +237,7 @@ func scanMarkers(job scanJob) map[string]bool {
 }
 
 func parseRegistry(path string) (targets []string, scenarios []scenario, err error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // registry path from the developer tool's command line
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading registry: %w", err)
 	}
