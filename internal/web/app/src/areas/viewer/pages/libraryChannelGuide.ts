@@ -205,7 +205,8 @@ export async function lineup(
   if (!entries.some((entry) => entry.group)) return entries;
   const groups = await (progress?.load(c.libraryID) ?? orderedLibrary(c.libraryID, signal));
   signal.throwIfAborted();
-  return selectProgrammes(entries, c, any, groups, channelItems);
+  const selected = selectProgrammes(entries, c, any, groups, channelItems);
+  return c.folder ? selected : selected.slice(0, 200);
 }
 
 async function candidates(c: Channel, signal: AbortSignal) {
@@ -217,24 +218,48 @@ async function candidates(c: Channel, signal: AbortSignal) {
   }
   // Browse applies grouping and random ordering to the whole authorized library
   // before paging. A stable seed keeps the editor and future tunes in sync.
-  const data = await graphql<{ libraryItems: { items: SourceItem[] | null } }>(
-    `query ChannelLineup($libraryID: String!, $sort: String, $seed: String, $groupFilters: Map) {
-      libraryItems(libraryID: $libraryID, sort: $sort, direction: "asc", seed: $seed, groupFilters: $groupFilters, limit: 200) {
+  const entries: Entry[] = [];
+  const seen = new Set<string>();
+  for (let offset = 0; ; offset += 200) {
+    signal.throwIfAborted();
+    const data = await graphql<{ libraryItems: { total: number; items: SourceItem[] | null } }>(
+      `query ChannelLineup($libraryID: String!, $sort: String, $seed: String, $groupFilters: Map, $offset: Int) {
+      libraryItems(libraryID: $libraryID, sort: $sort, direction: "asc", seed: $seed, groupFilters: $groupFilters, limit: 200, offset: $offset) {
+        total
         items { id kind title locked mediaClass sequence index durationSeconds artwork { poster dominantColor } artworkSlots container { id title artwork { poster dominantColor } } engagement { completed } }
       }
     }`,
-    {
-      libraryID: c.libraryID,
-      sort: c.shuffle ? "random" : "added",
-      seed: c.shuffle ? c.seed || c.id : undefined,
-      groupFilters: c.filter ? { [c.filter.kind]: c.filter.name } : undefined,
-    },
-    signal,
-  );
-  return channelItems(
-    (data.libraryItems.items ?? []).map((row) => ({ ...row, libraryID: c.libraryID })),
-    c.libraryID,
-  );
+      {
+        libraryID: c.libraryID,
+        offset,
+        sort: c.shuffle ? "random" : "added",
+        seed: c.shuffle ? c.seed || c.id : undefined,
+        groupFilters: c.filter ? { [c.filter.kind]: c.filter.name } : undefined,
+      },
+      signal,
+    );
+    const rows = data.libraryItems.items ?? [];
+    const before = seen.size;
+    const page = rows.filter((row) => {
+      if (seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    });
+    entries.push(
+      ...channelItems(
+        page.map((row) => ({ ...row, libraryID: c.libraryID })),
+        c.libraryID,
+      ),
+    );
+    if (
+      !c.filter ||
+      !entries.some((item) => item.group) ||
+      offset + rows.length >= data.libraryItems.total ||
+      !rows.length
+    )
+      return entries;
+    if (before === seen.size) throw new Error("Filtered paging did not advance");
+  }
 }
 
 // The plugin returns one rotated cycle. Repeat it to fill the time window,

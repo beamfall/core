@@ -237,7 +237,7 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
     return () => {
       active = false;
     };
-  }, []);
+  }, [refresh]);
   const discover = useCallback((items: Entry[]) => {
     if (!items.some((item) => item.group)) return;
     setGroups((old) => {
@@ -456,6 +456,8 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
               saves.current.clear();
               pending.current?.abort();
               setTuning("");
+              setAny(null);
+              setRows({});
               setGroups(new Map());
               setRefresh((v) => v + 1);
             }}

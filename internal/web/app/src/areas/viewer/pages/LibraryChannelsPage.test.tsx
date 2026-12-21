@@ -225,7 +225,13 @@ it("handles a filtered library with no matching titles", async () => {
     ).toEqual([]);
     expect(request).toHaveBeenCalledWith(
       expect.stringContaining("ChannelLineup"),
-      { libraryID: "lib", groupFilters: { genre: "Comedy" }, sort: "random", seed: "test" },
+      {
+        libraryID: "lib",
+        offset: 0,
+        groupFilters: { genre: "Comedy" },
+        sort: "random",
+        seed: "test",
+      },
       signal,
     );
   } finally {
@@ -322,6 +328,35 @@ describe("Programme selection", () => {
     );
     expect(pick(members, keys, channel, 1)).toEqual(pick(members, keys, channel, 1));
   });
+  it("includes a filtered Next Up match on a later page", async () => {
+    const request = vi
+      .spyOn(api, "graphql")
+      .mockResolvedValueOnce({
+        libraryItems: {
+          total: 201,
+          items: [
+            episode(1),
+            ...Array.from({ length: 199 }, (_, i) => ({ ...episode(i + 10), locked: true })),
+          ],
+        },
+      })
+      .mockResolvedValueOnce({ libraryItems: { total: 201, items: [episode(2)] } });
+    try {
+      const result = await lineup(
+        { ...channel, custom: true, filter: { kind: "genre", name: "Test" } },
+        new AbortController().signal,
+        new Set(),
+        { close: () => {}, load: async () => new Map([[group.id, members.slice(0, 2)]]) },
+      );
+      expect(result.map((item) => item.id)).toEqual(["2"]);
+      expect(request.mock.calls[1][1]).toMatchObject({
+        offset: 200,
+        groupFilters: { genre: "Test" },
+      });
+    } finally {
+      request.mockRestore();
+    }
+  });
   it("orders across pages and excludes locked and unrelated children", async () => {
     const read = vi
       .fn()
@@ -338,6 +373,7 @@ describe("Programme selection", () => {
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as viewer from "@/lib/graphql/viewer";
+import { I18nProvider } from "@/lib/i18n";
 import { ChannelChoices } from "./ChannelChoices";
 
 it("persists and clears Any episode only for the selected show", async () => {
@@ -353,6 +389,7 @@ it("persists and clears Any episode only for the selected show", async () => {
   try {
     const view = render(
       <ChannelChoices groups={groups} any={new Set([other])} changed={changed} />,
+      { wrapper: I18nProvider },
     );
     fireEvent.click(screen.getByRole("button", { name: "Episode rules" }));
     fireEvent.click(control());
