@@ -29,16 +29,20 @@ type admittedFile struct {
 	info os.FileInfo
 }
 
-// openAdmission opens path without following a symlink leaf and returns it as
-// a candidate admitted file, its identity taken from the open handle. Only a
-// path whose Lstat shows a regular file is opened, and the handle must name
-// that same file. The caller still confines the path and calls stillAt.
-func openAdmission(path string) *admittedFile {
-	pre, err := os.Lstat(path)
+// openAdmission opens rel beneath the approved root handle dir and returns it
+// as a candidate admitted file, its identity taken from the open handle. The
+// open goes through dir, so no component of rel, even one swapped after the
+// caller's check, can lead outside it. os.Root follows a leaf symlink that
+// stays inside dir, so the leaf must Lstat as a regular file and the handle
+// must name that same file. os.Root opens each directory on the way, so the
+// Beamfall user needs read access, not only search access, to the approved
+// root and the directories beneath it.
+func openAdmission(dir *os.Root, rel string) *admittedFile {
+	pre, err := dir.Lstat(rel)
 	if err != nil || !pre.Mode().IsRegular() {
 		return nil
 	}
-	file, err := os.OpenFile(path, os.O_RDONLY|sourceOpenFlags, 0) //nolint:gosec // a regular file under review by rootGuard.admitFile, opened only to pin its identity (CORE-4900)
+	file, err := dir.OpenFile(rel, os.O_RDONLY|sourceOpenFlags, 0)
 	if err != nil {
 		return nil
 	}
@@ -53,13 +57,6 @@ func openAdmission(path string) *admittedFile {
 		return &admittedFile{info: info}
 	}
 	return &admittedFile{pin: file, info: info}
-}
-
-// stillAt reports whether path, not following a symlink leaf, still names the
-// admitted file unchanged.
-func (a *admittedFile) stillAt(path string) bool {
-	current, err := os.Lstat(path)
-	return err == nil && sameAdmitted(a.identity(), current)
 }
 
 // identity is the admitted file's Lstat, or nil when nothing was admitted.

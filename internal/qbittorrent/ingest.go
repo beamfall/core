@@ -256,6 +256,7 @@ func (i *Ingestor) Run(ctx context.Context) (RunResult, error) {
 	if err != nil {
 		return result, err
 	}
+	defer guard.close()
 	var ledgerErr error
 	for _, item := range items {
 		if runCtx.Err() != nil {

@@ -17,8 +17,14 @@ import (
 // check, held open (on unix) until the test ends.
 func admitPinned(t *testing.T, path string) *admittedFile {
 	t.Helper()
-	admitted := openAdmission(path)
-	if admitted == nil || !admitted.stillAt(path) {
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dir.Close() }()
+	admitted := openAdmission(dir, filepath.Base(path))
+	current, err := os.Lstat(path)
+	if admitted == nil || err != nil || !sameAdmitted(admitted.identity(), current) {
 		t.Fatalf("openAdmission(%s) refused an unchanged file", path)
 	}
 	t.Cleanup(func() { _ = admitted.Close() })
