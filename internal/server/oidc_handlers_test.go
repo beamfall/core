@@ -328,7 +328,7 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	}
 
 	// Browser navigations (Accept: text/html) redirect to /web/enroll?oidc_error=not_linked on unlinked subject.
-	startReq3 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{}`)))
+	startReq3 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{"next":"/watch/a%3Ab?t=42"}`)))
 	startReq3.RemoteAddr = "127.0.0.1:12345"
 	startReq3.Header.Set(auth.CSRFHeader, "1")
 	startRec3 := httptest.NewRecorder()
@@ -357,12 +357,13 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	htmlUnlinked.AddCookie(stateCookie3)
 	htmlUnlinkedRec := httptest.NewRecorder()
 	srv.ServeHTTP(htmlUnlinkedRec, htmlUnlinked)
-	if htmlUnlinkedRec.Code != http.StatusSeeOther || htmlUnlinkedRec.Header().Get("Location") != "/web/enroll?oidc_error=not_linked" {
+	retry, err := htmlUnlinkedRec.Result().Location()
+	if err != nil || htmlUnlinkedRec.Code != http.StatusSeeOther || retry.Path != "/web/enroll" || retry.Query().Get("oidc_error") != "not_linked" || retry.Query().Get("next") != "/watch/a%3Ab?t=42" {
 		t.Fatalf("browser unlinked callback = %d location=%q, want 303 /web/enroll?oidc_error=not_linked", htmlUnlinkedRec.Code, htmlUnlinkedRec.Header().Get("Location"))
 	}
 
 	// Browser refusal redirects with oidc_error=refused.
-	htmlRefused := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?error=access_denied", nil)
+	htmlRefused := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?error=access_denied&next=/watch/untrusted", nil)
 	htmlRefused.RemoteAddr = "127.0.0.1:12345"
 	htmlRefused.Header.Set("Accept", "text/html")
 	htmlRefusedRec := httptest.NewRecorder()
