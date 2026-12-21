@@ -189,7 +189,7 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setOIDCStateCookie(w, r, tx.State, tx.ExpiresAt)
+	setOIDCStateCookie(w, r, tx)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"authorizationURL": authURL,
 		"state":            tx.State,
@@ -205,15 +205,15 @@ func oidcStateCookiePath(r *http.Request) string {
 	return cookiePath
 }
 
-func setOIDCStateCookie(w http.ResponseWriter, r *http.Request, state string, expires time.Time) {
+func setOIDCStateCookie(w http.ResponseWriter, r *http.Request, tx oidc.AuthTransaction) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure mirrors requestIsHTTPS for LAN HTTP compatibility; HttpOnly and SameSite=Lax are set.
 		Name:     oidcStateCookieName,
-		Value:    state,
+		Value:    tx.State,
 		Path:     oidcStateCookiePath(r),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   600,
-		Expires:  expires.UTC(),
+		MaxAge:   int(tx.RetryUntil().Sub(tx.CreatedAt) / time.Second),
+		Expires:  tx.RetryUntil().UTC(),
 		Secure:   requestIsHTTPS(r),
 	})
 }

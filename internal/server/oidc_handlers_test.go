@@ -424,16 +424,37 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 		t.Fatalf("browser success callback missing session cookie")
 	}
 	// A late callback may retain only the validated path, once, for a fresh login.
-	expired, err := ctrl.txs.StartWithReturnPath("http://127.0.0.1/api/web/oidc/callback", oidcReturnPath("/watch/a?t=42"))
-	if err != nil {
+	lateStart := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{"next":"/watch/a?t=42"}`)))
+	lateStart.RemoteAddr = "127.0.0.1:12345"
+	lateStart.Header.Set(auth.CSRFHeader, "1")
+	lateRec := httptest.NewRecorder()
+	srv.ServeHTTP(lateRec, lateStart)
+	var expired struct {
+		State     string
+		ExpiresAt time.Time
+	}
+	if err := json.Unmarshal(lateRec.Body.Bytes(), &expired); err != nil || expired.State == "" || !expired.ExpiresAt.Equal(now.Add(10*time.Minute)) {
+		t.Fatal("unexpected login response or extended sign-in lifetime")
+	}
+	var stateCookieLate *http.Cookie
+	for _, c := range lateRec.Result().Cookies() {
+		if c.Name == oidcStateCookieName {
+			stateCookieLate = c
+		}
+	}
+	if stateCookieLate == nil || stateCookieLate.MaxAge != 900 || !stateCookieLate.Expires.Equal(now.Add(15*time.Minute)) {
+		t.Fatal("expected a bounded five-minute retry window after login expiry")
+	}
+	now = expired.ExpiresAt.Add(time.Minute)
+	// Another browser starting a login prunes the store before this callback.
+	if _, err := ctrl.txs.Start(ctrl.cfg.RedirectURL); err != nil {
 		t.Fatal(err)
 	}
-	now = expired.ExpiresAt
 	for _, want := range []struct{ kind, next string }{{"expired", "/watch/a?t=42"}, {"failed", ""}} {
 		req := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?code=user-alice&next=/watch/untrusted&state="+url.QueryEscape(expired.State), nil)
 		req.RemoteAddr = "127.0.0.1:12345"
 		req.Header.Set("Accept", "text/html")
-		req.AddCookie(&http.Cookie{Name: oidcStateCookieName, Value: expired.State})
+		req.AddCookie(stateCookieLate)
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 		location, err := rec.Result().Location()

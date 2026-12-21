@@ -328,6 +328,15 @@ type AuthTransaction struct {
 	ExpiresAt     time.Time
 }
 
+// RetryUntil bounds the lifetime of the state cookie and local navigation
+// hint only. Authentication always ends at ExpiresAt.
+func (tx AuthTransaction) RetryUntil() time.Time {
+	if tx.ReturnPath == "" || tx.ReturnPath == "/web/" {
+		return tx.ExpiresAt
+	}
+	return tx.ExpiresAt.Add(5 * time.Minute)
+}
+
 // TransactionStore issues and validates single-use PKCE S256 login
 // transactions in memory with bounded capacity and automatic expiration pruning.
 type TransactionStore struct {
@@ -423,7 +432,10 @@ func (s *TransactionStore) Consume(state string) (AuthTransaction, error) {
 	if !ok {
 		return AuthTransaction{}, ErrInvalidTransaction
 	}
-	if !now.Before(tx.ExpiresAt) {
+	if tx.State == "" || !now.Before(tx.ExpiresAt) {
+		if !now.Before(tx.RetryUntil()) {
+			return AuthTransaction{}, ErrExpiredTransaction
+		}
 		return AuthTransaction{ReturnPath: tx.ReturnPath}, ErrExpiredTransaction
 	}
 	return tx, nil
@@ -439,8 +451,11 @@ func (s *TransactionStore) Count() int {
 
 func (s *TransactionStore) pruneLocked(now time.Time) {
 	for k, tx := range s.entries {
-		if !now.Before(tx.ExpiresAt) {
+		if !now.Before(tx.RetryUntil()) {
 			delete(s.entries, k)
+		} else if !now.Before(tx.ExpiresAt) {
+			// Keep the hint under the same capacity bound, without any login material.
+			s.entries[k] = AuthTransaction{ReturnPath: tx.ReturnPath, ExpiresAt: tx.ExpiresAt}
 		}
 	}
 }
