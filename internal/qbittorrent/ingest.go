@@ -452,7 +452,7 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 			// after the loop.
 			continue
 		}
-		dst, err := incomingDestination(incoming, item.ID, mediaFile.relPath, mediaFile.absolutePath)
+		dst, err := incomingDestination(incoming, item.ID, mediaFile.relPath, mediaFile.absolutePath, admitted)
 		if err != nil {
 			return libraryID, linkedAny, OutcomeError, i.recordError(item, libraryID, "destination unavailable")
 		}
@@ -464,7 +464,7 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 			i.logger.Warn("qbittorrent: skipping file resolving outside incoming folder", "library", string(libraryID), "rel", mediaFile.relPath)
 			continue
 		}
-		mode, err := relocateFile(mediaFile.absolutePath, dst)
+		mode, err := relocateFile(mediaFile.absolutePath, dst, admitted)
 		if err != nil {
 			return libraryID, linkedAny, OutcomeError, i.recordError(item, libraryID, "relocate failed")
 		}

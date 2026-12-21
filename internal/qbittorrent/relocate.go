@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
 )
+
+// errSourceChanged reports that a payload path no longer names the file the
+// containment guard admitted, so nothing was linked or copied (CORE-4900).
+var errSourceChanged = errors.New("relocate: source changed after containment check")
 
 // RelocateMode records how a payload landed in the Library (visible in status,
 // ADR-0020 §2).
@@ -28,15 +33,21 @@ const (
 // import of a multi-file payload can retry member by member (CORE-0701); any
 // other pre-existing destination remains an error so a silent clobber is
 // impossible.
-func relocateFile(src, dst string) (RelocateMode, error) {
+//
+// admitted is the identity rootGuard.confinedFileInfo admitted for src. The
+// path is opened or linked again after that check, so a symlink or file
+// swapped in between could name a file outside the approved download roots;
+// both the link and the copy therefore prove they reached the admitted inode
+// and refuse with errSourceChanged otherwise (CORE-4900).
+func relocateFile(src, dst string, admitted os.FileInfo) (RelocateMode, error) {
+	if admitted == nil || !admitted.Mode().IsRegular() {
+		return "", errSourceChanged
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return "", err
 	}
 	if dstInfo, err := os.Lstat(dst); err == nil {
-		srcInfo, srcErr := os.Stat(src)
-		if srcErr != nil {
-			return "", srcErr
-		}
+		srcInfo := admitted
 		if os.SameFile(srcInfo, dstInfo) {
 			return RelocateHardlink, nil
 		}
@@ -53,30 +64,93 @@ func relocateFile(src, dst string) (RelocateMode, error) {
 	}
 	// Try a hardlink first. The most common failure is EXDEV (cross-device),
 	// which means a copy is required; any other error is real and surfaced.
-	if err := os.Link(src, dst); err == nil {
+	if linked, err := linkAdmitted(src, dst, admitted); err == nil || !isCrossDevice(err) {
+		if !linked {
+			return "", err
+		}
 		return RelocateHardlink, nil
-	} else if !isCrossDevice(err) {
-		return "", err
 	}
-	if err := copyFile(src, dst); err != nil {
+	if err := copyFile(src, dst, admitted); err != nil {
 		return "", err
 	}
 	return RelocateCopy, nil
 }
 
+// linkAdmitted hardlinks src to dst through a short hidden staging name
+// beside dst (see linkStagingPath).
+// link(2) may follow a symlink leaf, and a swapped parent directory redirects
+// it anyway, so the staged link reaches dst only once it is proven to name the
+// admitted inode; a mismatch is removed from the staging name and never
+// appears at dst. The final link refuses an existing dst, as before. A stale
+// staging file from an interrupted attempt is this function's own and is
+// replaced (CORE-0701).
+func linkAdmitted(src, dst string, admitted os.FileInfo) (bool, error) {
+	tmp := linkStagingPath(dst)
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err := os.Link(src, tmp); err != nil {
+		return false, err
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	staged, err := os.Lstat(tmp)
+	if err != nil {
+		return false, err
+	}
+	if !os.SameFile(staged, admitted) {
+		return false, errSourceChanged
+	}
+	if err := os.Link(tmp, dst); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// linkStagingPath names the hardlink staging file for dst: a dot-name, which
+// the scanner skips, of fixed length, so a media filename already near the
+// filesystem's name limit still stages. It is derived from dst, so a stale
+// staging file from an interrupted attempt is found and replaced.
+func linkStagingPath(dst string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(filepath.Base(dst)))
+	return filepath.Join(filepath.Dir(dst), fmt.Sprintf(".link-%016x", h.Sum64()))
+}
+
+// openAdmitted opens src for reading without following a symlink leaf or
+// blocking on a FIFO, and returns it only if it is the admitted regular file.
+func openAdmitted(src string, admitted os.FileInfo) (*os.File, os.FileInfo, error) {
+	if admitted == nil {
+		return nil, nil, errSourceChanged
+	}
+	in, err := os.OpenFile(src, os.O_RDONLY|sourceOpenFlags, 0) //nolint:gosec // source admitted by importItem's rootGuard; the opened inode must match the admitted one (CORE-4900)
+	if err != nil {
+		if isNoFollowRefusal(err) {
+			return nil, nil, errSourceChanged
+		}
+		return nil, nil, err
+	}
+	info, err := in.Stat()
+	if err != nil {
+		_ = in.Close()
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(info, admitted) {
+		_ = in.Close()
+		return nil, nil, errSourceChanged
+	}
+	return in, info, nil
+}
+
 // copyFile streams src to a temp file beside dst, then renames into place, so
 // the scanner never observes a half-written file (same-filesystem rename is
-// atomic). The temp file is removed on any failure.
-func copyFile(src, dst string) (err error) {
-	in, err := os.Open(src) //nolint:gosec // source admitted by importItem's rootGuard to an approved download root; check-to-open race tracked in CORE-4900
+// atomic). The temp file is removed on any failure. The opened source must be
+// the admitted inode (see relocateFile), or nothing is written.
+func copyFile(src, dst string, admitted os.FileInfo) (err error) {
+	in, info, err := openAdmitted(src, admitted)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return err
-	}
 	// Ensure the destination directory exists. relocateFile already creates it,
 	// but copyFile must not depend on its single caller having done so.
 	if err = os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -119,7 +193,10 @@ func sameRegularContent(src string, srcInfo os.FileInfo, dst string, dstInfo os.
 	if !dstInfo.Mode().IsRegular() || !srcInfo.Mode().IsRegular() || dstInfo.Size() != srcInfo.Size() {
 		return false, nil
 	}
-	a, err := os.Open(src) // #nosec G304 -- src is the confined payload member being relocated.
+	a, _, err := openAdmitted(src, srcInfo)
+	if errors.Is(err, errSourceChanged) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -159,8 +236,10 @@ func sameRegularContent(src string, srcInfo os.FileInfo, dst string, dstInfo os.
 // different bytes already hold it; then the file goes under a per-torrent
 // <incoming>/<id>/<relPath>, so distinct torrents never collide and never
 // overwrite. The choice is stable across retries: an existing per-torrent
-// destination wins, and a plain path holding this payload is reused.
-func incomingDestination(incoming, id, relPath, src string) (string, error) {
+// destination wins, and a plain path holding this payload is reused. admitted
+// is the identity the containment guard admitted for src; the content
+// comparison reads src only if it is still that inode (CORE-4900).
+func incomingDestination(incoming, id, relPath, src string, admitted os.FileInfo) (string, error) {
 	plain := filepath.Join(incoming, relPath)
 	owned := filepath.Join(incoming, filepath.Base(filepath.Clean("/"+id)), relPath)
 	if _, err := os.Lstat(owned); err == nil {
@@ -175,14 +254,13 @@ func incomingDestination(incoming, id, relPath, src string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	srcInfo, err := os.Stat(src)
-	if err != nil {
-		return "", err
+	if admitted == nil {
+		return "", errSourceChanged
 	}
-	if os.SameFile(srcInfo, dstInfo) {
+	if os.SameFile(admitted, dstInfo) {
 		return plain, nil
 	}
-	same, err := sameRegularContent(src, srcInfo, plain, dstInfo)
+	same, err := sameRegularContent(src, admitted, plain, dstInfo)
 	if err != nil {
 		return "", err
 	}

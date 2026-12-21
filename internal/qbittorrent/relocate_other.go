@@ -9,3 +9,11 @@ package qbittorrent
 func isCrossDevice(error) bool {
 	return false
 }
+
+// sourceOpenFlags adds nothing elsewhere; the identity check after the open
+// still refuses a swapped source.
+const sourceOpenFlags = 0
+
+func isNoFollowRefusal(error) bool {
+	return false
+}
