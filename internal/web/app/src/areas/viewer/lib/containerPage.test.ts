@@ -264,13 +264,11 @@ describe("similarContainers (CORE-2512)", () => {
 
   it("keeps the highest-ranked copy and its count before limiting the rail", () => {
     const copy = entityItem("copy", " The Rehearsal ", {
-      year: 2022,
-      artworkSlots: { poster: "/art/shared" },
+      artworkSlots: { poster: "/api/entity/artwork/copy/poster?v=av1" },
       engagement: { remainingCount: 3 },
     });
     const best = entityItem("best", "The Rehearsal", {
-      year: 2022,
-      artworkSlots: { poster: "/art/shared" },
+      artworkSlots: { poster: "/api/entity/artwork/best/poster?v=av1" },
       engagement: { remainingCount: 9 },
     });
     const remake = entityItem("other", "The Rehearsal", { year: 1990 });
@@ -290,15 +288,19 @@ describe("similarContainers (CORE-2512)", () => {
   it("omits a second ID for the current container and keeps a different year", () => {
     const self = entityItem("self", "One", {
       year: 2022,
-      artwork: { poster: "/art/one" },
+      artwork: { poster: "/api/entity/artwork/self/poster?v=av1" },
       engagement: { totalCount: 12 },
     });
     const other = { ...self, id: "other", year: 1990 };
     const namesake = { ...self, id: "namesake", byline: ["Another artist"] };
-    const sameYear = { ...self, id: "different", artwork: { poster: "/art/different" } };
+    const sameYear = {
+      ...self,
+      id: "different",
+      artwork: { poster: "/api/entity/artwork/different/poster?v=av2" },
+    };
     const items = [
       entityItem("shell", "ONE"),
-      { ...self, id: "copy" },
+      { ...self, id: "copy", artwork: { poster: "/api/entity/artwork/copy/poster?v=av1" } },
       other,
       self,
       namesake,

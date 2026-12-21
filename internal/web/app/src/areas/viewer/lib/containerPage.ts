@@ -298,13 +298,15 @@ export function similarContainers(
   const result: SourceItem[] = [];
   const candidates = ranked.map((entry) => entry.item);
   // Include the current card as evidence for empty copies and reserve its
-  // place before ranking. Populated namesakes need a shared poster and year.
+  // place before ranking. Distinct IDs can serve identical poster bytes.
   if (self) candidates.unshift(self);
   for (const item of withoutEmptyCopies(candidates)) {
     if (result.length >= limit) break;
     const poster = item.artworkSlots?.poster || item.artwork?.poster;
-    if (item.title.trim() && item.year && poster) {
-      const key = JSON.stringify([containerKey(item), item.year, poster]);
+    // Entity poster paths include the ID, but v is the content version.
+    const version = poster?.match(/^\/api\/entity\/artwork\/[^/]+\/poster\?v=([a-z0-9]+)$/)?.[1];
+    if (item.title.trim() && version) {
+      const key = JSON.stringify([containerKey(item), item.year ?? 0, version]);
       if (seen.has(key)) continue;
       seen.add(key);
     }
