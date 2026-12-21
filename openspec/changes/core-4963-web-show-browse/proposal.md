@@ -14,3 +14,6 @@ Extend CORE-4963 with library listening views, a direct route to the existing pr
 
 ## Discovery preferences
 CORE-4963 also lets a viewer dismiss unwanted Discover results on this browser and restore them without changing any subscription.
+
+## Discover search
+CORE-4963 adds local typeahead and focused previews to preserve the listener’s place.

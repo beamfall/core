@@ -44,3 +44,10 @@ Web SHALL allow listeners to hide directory results and local suggestions from D
 #### Scenario: Restore a result
 - **WHEN** a listener reveals hidden results and restores a show
 - **THEN** it is eligible for discovery again
+
+### Requirement: Find and preview shows
+Discover SHALL surface matches from loaded shows and categories while typing without sending partial searches to the directory. Submitted searches SHALL remain available.
+
+#### Scenario: Inspect a show
+- **WHEN** a listener opens a preview in Discover and then dismisses it
+- **THEN** the artwork grid retains its layout and the listener can continue browsing
