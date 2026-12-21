@@ -1218,6 +1218,76 @@ class GateLatestTest(unittest.TestCase):
             self.assertTrue(cache.is_absolute())
             self.assertTrue(cache.exists())
 
+    def test_lint_shares_analysis_across_checkouts_and_keeps_both_passes(self) -> None:
+        binary_dir = self.directory / "bin"
+        binary_dir.mkdir()
+        capture = self.directory / "lint-runs"
+        linter = binary_dir / "golangci-lint"
+        linter.write_text(
+            '#!/bin/sh\n'
+            'printf "%s|%s|%s\\n" "$GOOS" "$GOLANGCI_LINT_CACHE" "$*" >> "$LINT_CAPTURE"\n'
+            '[ "$GOOS" != "$FAIL_OS" ]\n',
+            encoding="utf-8",
+        )
+        linter.chmod(0o755)
+        cache = self.directory / "user cache"
+        env = dict(
+            os.environ,
+            XDG_CACHE_HOME=str(cache),
+            LINT_CAPTURE=str(capture),
+            PATH=f"{binary_dir}{os.pathsep}{os.environ['PATH']}",
+        )
+        env.pop("GOLANGCI_LINT_CACHE", None)
+
+        def run(name, host="darwin", fail="", **extra):
+            checkout = self.directory / name
+            (checkout / "tools/gate").mkdir(parents=True)
+            for path in ("Makefile", "tools/gate/targets.mk"):
+                shutil.copyfile(ROOT / path, checkout / path)
+            capture.write_text("", encoding="utf-8")
+            result = subprocess.run(
+                ["make", "-s", "lint"],
+                cwd=checkout,
+                capture_output=True,
+                text=True,
+                env=dict(env, GOOS=host, FAIL_OS=fail, TMPDIR=str(checkout), **extra),
+                timeout=5,
+            )
+            self.assertEqual(result.returncode != 0, bool(fail), result.stderr)
+            return capture.read_text(encoding="utf-8").splitlines()
+
+        def expected(target, path):
+            return f"{target}|{path}|run --allow-serial-runners ./..."
+
+        base = cache / "beamfall/golangci-lint"
+        native = expected("darwin", base)
+        linux = expected("linux", f"{base}-linux")
+        self.assertEqual(run("first"), [native, linux])
+        self.assertEqual(run("second checkout"), [native, linux])
+        self.assertEqual(run("native failure", fail="darwin"), [native])
+        self.assertEqual(run("linux failure", fail="linux"), [native, linux])
+        override = self.directory / "explicit cache"
+        self.assertEqual(
+            run("override", GOLANGCI_LINT_CACHE=str(override)),
+            [expected("darwin", override), expected("linux", f"{override}-linux")],
+        )
+        self.assertEqual(run("linux only", host="linux"), [expected("linux", base)])
+
+        home = self.directory / "home"
+        default = home / ("Library/Caches" if os.uname().sysname == "Darwin" else ".cache")
+        default /= "beamfall/golangci-lint"
+        self.assertEqual(
+            run("home", HOME=str(home), XDG_CACHE_HOME=""),
+            [expected("darwin", default), expected("linux", f"{default}-linux")],
+        )
+
+        # A cache parent that is a file cannot hold analysis. Use local scratch.
+        fallback = self.directory / "fallback/beamfall-golangci-lint-fallback"
+        self.assertEqual(
+            run("fallback", XDG_CACHE_HOME=str(linter)),
+            [expected("darwin", fallback), expected("linux", f"{fallback}-linux")],
+        )
+
     def test_lint_inherits_caller_cache(self) -> None:
         binary_dir = self.directory / "bin"
         binary_dir.mkdir()
@@ -1232,6 +1302,7 @@ class GateLatestTest(unittest.TestCase):
         environment["PATH"] = f"{binary_dir}{os.pathsep}{environment['PATH']}"
         environment["GOCACHE"] = str(self.directory / "lint cache")
         environment["LINT_CAPTURE"] = str(capture)
+        environment["XDG_CACHE_HOME"] = str(self.directory / "user cache")
         completed = subprocess.run(
             ["make", "-s", "lint"],
             cwd=ROOT,
