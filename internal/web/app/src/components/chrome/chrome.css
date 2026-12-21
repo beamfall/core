@@ -3397,6 +3397,12 @@
         width: 36px;
         min-width: 36px;
       }
+
+      /* Reaches past the full-screen button to the player's edge, so all of it shows. */
+      .bf-settings {
+        right: -44px;
+        width: min(320px, calc(100cqw - 16px));
+      }
     }
 
     @container inline-player (max-width: 359px) {

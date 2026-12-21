@@ -73,7 +73,10 @@ import { offersCulling } from "../lib/photoCull";
 import { startPlayQueue } from "../lib/playQueue";
 import { useTimelineField } from "../lib/timeline";
 import { useLibraryChoice } from "../lib/useLibraryChoice";
-import { useRequestedSearchParams } from "../lib/useRequestedSearchParams";
+import {
+  RequestedSearchParamsProvider,
+  useRequestedSearchParams,
+} from "../lib/useRequestedSearchParams";
 import { navTitleState, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
 import { LibraryViews } from "./LibraryViews";
 
@@ -124,20 +127,21 @@ export function LibraryBrowsePage() {
   }
   const { libraryID } = node;
   return (
-    <LibraryViews
-      key={libraryID}
-      libraryID={libraryID}
-      nodeID={node.id}
-      title={node.title}
-      media={(switcher) => (
-        <LibraryBrowse
-          libraryID={libraryID}
-          nodeID={node.id}
-          title={node.title}
-          switcher={switcher}
-        />
-      )}
-    />
+    <RequestedSearchParamsProvider key={libraryID}>
+      <LibraryViews
+        libraryID={libraryID}
+        nodeID={node.id}
+        title={node.title}
+        media={(switcher) => (
+          <LibraryBrowse
+            libraryID={libraryID}
+            nodeID={node.id}
+            title={node.title}
+            switcher={switcher}
+          />
+        )}
+      />
+    </RequestedSearchParamsProvider>
   );
 }
 

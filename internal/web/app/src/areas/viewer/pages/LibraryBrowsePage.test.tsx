@@ -313,6 +313,16 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(page.where()).toBe("/n/films/all?q=sun");
   });
 
+  it("keeps a search and a view chosen together (CORE-2568)", async () => {
+    const page = await renderSlowBrowse("/n/films/all?watch=unwatched");
+    fireEvent.change(page.search, { target: { value: "sun" } });
+    fireEvent.blur(page.search);
+    fireEvent.click(await screen.findByRole("button", { name: "Folders" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Remove filter/ }));
+    await page.finish();
+    expect(page.where()).toBe("/n/films/all?q=sun&view=folders");
+  });
+
   it("lets Clear all win over searches that have not applied (CORE-2568)", async () => {
     const page = await renderSlowBrowse("/n/films/all?watch=unwatched&decade=1990");
     fireEvent.change(page.search, { target: { value: "moon" } });

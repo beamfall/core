@@ -1,5 +1,4 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
 import { displayString } from "@/lib/display";
@@ -99,7 +98,7 @@ export function LibraryViews({
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { searchParams, requestedParams, requestParams } = useRequestedSearchParams();
   const requested = searchParams.get(LIBRARY_VIEW_PARAM);
   // A Library with a Timeline opens on the Media view, which is that Timeline.
   const timeline = !!useTimelineField(libraryID);
@@ -176,8 +175,7 @@ export function LibraryViews({
         );
   const view = selectedView(views, requested);
   const facets = useLibraryFacets(libraryID, !!view?.kind && plan !== null && plan !== "failed");
-  const choose = (id: string) =>
-    setSearchParams(viewSearchParams(searchParams, id), { replace: true });
+  const choose = (id: string) => requestParams(viewSearchParams(requestedParams, id));
   const switcher =
     views.length > 0 && view ? (
       <LibraryViewSwitcher views={views} selected={view.id} onSelect={choose} />
