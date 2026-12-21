@@ -91,7 +91,7 @@ import {
 import { deliverPlayerCommand } from "../remote/remoteControl";
 import { MediaDetailPage } from "./MediaDetailPage";
 import { NotificationsPage } from "./NotificationsPage";
-import { buildTimestampedLink, HostedPlayer, PlayerPage } from "./PlayerPage";
+import { HostedPlayer, PlayerPage, playbackSharePath } from "./PlayerPage";
 
 const viewer = vi.hoisted(() => ({
   profileID: "profile-a",
@@ -300,10 +300,10 @@ describe("PlayerPage timestamp links", () => {
 
   it.each([
     ["media/alpha", "media%2Falpha"],
-    ["media-sample1-a371bff46385f7ded", "sample1.a371bff46385f7ded"],
-  ])("keeps a shared playback link for %s under the Vite base URL", (id, token) => {
+    ["media-sample1-a371bff46385f7ded", "media-sample1-a371bff46385f7ded"],
+  ])("shares the exact ID of %s without the local origin", (id, token) => {
     vi.stubEnv("BASE_URL", "/web/");
-    expect(buildTimestampedLink(id, 42)).toBe(`${window.location.origin}/web/watch/${token}?t=42`);
+    expect(playbackSharePath(id, 42)).toBe(`/watch/${token}?t=42`);
   });
 });
 

@@ -44,6 +44,7 @@ ProcessIdentity = tuple[int, int]
 # even from same-UID readers, so owned_process_ids proves those by ancestry
 # instead (CORE-3962).
 ENVIRONMENT_HIDDEN = "environment-hidden"
+PROCARGS_TRANSIENT = "procargs-transient"
 
 
 class InspectionIndeterminate(RuntimeError):
@@ -189,6 +190,8 @@ def process_has_token(
         ctypes.set_errno(0)
         if darwin_libc().sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
             error = ctypes.get_errno()
+            if error == errno.EIO:
+                return PROCARGS_TRANSIENT
             if error == errno.ESRCH:
                 return False
             if error in (errno.EPERM, errno.EACCES):
@@ -222,6 +225,8 @@ def process_matches_effective_uid(pid: int) -> Optional[bool]:
     is not global inventory ambiguity. Same-UID and non-proc platforms remain
     fail-closed when token inspection is unavailable.
     """
+    if sys.platform == "darwin":
+        return None
     proc = Path("/proc")
     if not proc.is_dir():
         return None
@@ -249,6 +254,8 @@ def parse_linux_process_identity(pid: int, stat_text: str) -> Optional[ProcessId
 
 
 def linux_process_identity(pid: int) -> Optional[ProcessIdentity]:
+    if sys.platform == "darwin":
+        return None
     proc = Path("/proc")
     if not proc.is_dir():
         return None
@@ -300,15 +307,13 @@ def linux_proc_shows_all_pids() -> bool:
 def process_identity(pid: int) -> Optional[ProcessIdentity]:
     """Return a PID-reuse-safe identity for a live process."""
     identity = linux_process_identity(pid)
-    if identity is not None or Path("/proc").is_dir():
+    if identity is not None or sys.platform != "darwin":
         return identity
-    if sys.platform == "darwin":
-        info = darwin_process_info(pid)
-        if info is None:
-            return None
-        _, _, started_seconds, started_microseconds = info
-        return pid, started_seconds * 1_000_000 + started_microseconds
-    return None
+    info = darwin_process_info(pid)
+    if info is None:
+        return None
+    _, _, started_seconds, started_microseconds = info
+    return pid, started_seconds * 1_000_000 + started_microseconds
 
 
 def enable_linux_child_subreaper() -> bool:
@@ -370,6 +375,11 @@ def preexisting_indeterminate_identities(token: str) -> Optional[frozenset[Proce
                 continue
             return None
         return frozenset(identities)
+    darwin_buffer = (
+        ctypes.create_string_buffer(darwin_procargs_capacity())
+        if sys.platform == "darwin"
+        else None
+    )
     for pid in process_ids:
         if process_matches_effective_uid(pid) is False:
             # Another user's process cannot carry our token, but it can be the
@@ -392,8 +402,8 @@ def preexisting_indeterminate_identities(token: str) -> Optional[frozenset[Proce
                 return None
             identities.add(identity)
             continue
-        token_match = process_has_token(pid, token_entry)
-        if token_match is None:
+        token_match = process_has_token(pid, token_entry, darwin_buffer)
+        if token_match is None or token_match is PROCARGS_TRANSIENT:
             identity = process_identity(pid)
             if identity is None:
                 return None
@@ -469,6 +479,7 @@ def owned_process_ids(
     )
     found: list[ProcessIdentity] = []
     hidden: dict[int, ProcessIdentity] = {}
+    retry: dict[int, ProcessIdentity] = {}
     indeterminate = False
     try:
         process_ids = all_process_ids()
@@ -532,7 +543,7 @@ def owned_process_ids(
             if identity is not None:
                 hidden[pid] = identity
             continue
-        if token_match is None:
+        if token_match is None or token_match is PROCARGS_TRANSIENT:
             if session_id is not None:
                 peer = descends_from_protected_process(
                     pid, session_id, preexisting_indeterminate
@@ -547,7 +558,32 @@ def owned_process_ids(
                     elif identity not in found:
                         found.append(identity)
                     continue
-            indeterminate = True
+            if token_match is PROCARGS_TRANSIENT and identity is not None:
+                retry[pid] = identity
+            else:
+                indeterminate = True
+
+    # KERN_PROCARGS2 can fail with EIO during exec. Retry only unresolved
+    # reads, sharing one bounded backoff across the sweep. Never transfer a
+    # result across PID generations or discard evidence already collected.
+    for delay in (0, 0.002, 0.008, 0.025, 0.055):
+        if not retry:
+            break
+        if delay:
+            time.sleep(delay)
+        for pid, identity in list(retry.items()):
+            match = process_has_token(pid, token_entry, darwin_buffer)
+            if match is PROCARGS_TRANSIENT:
+                continue
+            del retry[pid]
+            if match is None or process_identity(pid) != identity:
+                indeterminate = True
+            elif match is True:
+                found.append(identity)
+            elif match is ENVIRONMENT_HIDDEN:
+                hidden[pid] = identity
+    if retry:
+        indeterminate = True
     for identity in hidden_descendants_of_owned(hidden, found):
         if identity not in found:
             found.append(identity)
@@ -1437,6 +1473,29 @@ def main() -> int:
         print("test process supervisor cannot identify its guardian", file=sys.stderr)
         return 1
     runtime_protected = preexisting_indeterminate | frozenset({guardian_identity})
+    # CORE-4609: the child can publish a generation before Popen returns.
+    # Catch cancellation before spawning, without blocking signals in the
+    # child or signalling a numeric PID before we know its session.
+    session_id: Optional[int] = None
+    pending_signals: list[int] = []
+    forwarded_signal = 0
+    forwarded_at = 0.0
+
+    def forward(signum: int, _frame: object) -> None:
+        nonlocal forwarded_signal, forwarded_at
+        if session_id is None:
+            pending_signals.append(signum)
+            return
+        forwarded_signal = signum
+        if not forwarded_at:
+            forwarded_at = time.monotonic()
+        signal_owned(
+            session_id, token, signal.Signals(signum), runtime_protected
+        )
+
+    for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, forward)
+
     try:
         child = subprocess.Popen(
             [
@@ -1460,6 +1519,8 @@ def main() -> int:
         )
         raise
     session_id = child.pid
+    for signum in pending_signals:
+        forward(signum, None)
     if session_file:
         if session_file_delay:
             time.sleep(session_file_delay)
@@ -1480,25 +1541,11 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-    forwarded_signal = 0
-    forwarded_at = 0.0
     escalated = False
     timed_out = False
     timeout_deadline = (
         time.monotonic() + timeout_seconds if timeout_seconds else 0.0
     )
-
-    def forward(signum: int, _frame: object) -> None:
-        nonlocal forwarded_signal, forwarded_at
-        forwarded_signal = signum
-        if not forwarded_at:
-            forwarded_at = time.monotonic()
-        signal_owned(
-            session_id, token, signal.Signals(signum), runtime_protected
-        )
-
-    for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, forward)
 
     try:
         startup_barrier = os.environ.get(

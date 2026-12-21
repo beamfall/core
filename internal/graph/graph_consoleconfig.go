@@ -48,7 +48,7 @@ type ConsoleConfigInfo struct {
 	ViewerPairingCodesDisabled bool `json:"viewerPairingCodesDisabled"`
 	// LANViewerAutoJoin lets a device on the local network that asks to join
 	// as a Viewer enroll on the owner Profile without an admin's Approve
-	// (CORE-2067). Default true: anyone on the Wi-Fi, guests included, can
+	// (CORE-2067). Default false. When enabled, anyone on the Wi-Fi, guests included, can
 	// then connect as a Viewer. It never grants manager, never applies to
 	// relay or off-LAN requests, and is refused while Viewer pairing codes
 	// are disabled.
