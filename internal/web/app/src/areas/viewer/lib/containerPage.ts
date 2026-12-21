@@ -356,8 +356,9 @@ export function similarContainers(
     if (empty?.has(item.id)) continue;
     if (result.length >= limit) break;
     const identity = containerKey(item);
-    if (identity && hasOrderedMedia(item)) {
-      const key = JSON.stringify([identity, item.year ?? 0]);
+    // Undated releases can share artwork and credits without being copies.
+    if (identity && item.year && hasOrderedMedia(item)) {
+      const key = JSON.stringify([identity, item.year]);
       if (seen.has(key)) continue;
       seen.add(key);
     }

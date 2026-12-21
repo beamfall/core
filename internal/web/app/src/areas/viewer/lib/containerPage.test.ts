@@ -267,10 +267,12 @@ describe("similarContainers (CORE-2512)", () => {
 
   it("keeps the highest-ranked copy and its count before limiting the rail", () => {
     const copy = entityItem("copy", " The Rehearsal ", {
+      year: 2022,
       artworkSlots: { poster: "/api/entity/artwork/copy/poster?v=av1" },
       engagement: { remainingCount: 3 },
     });
     const best = entityItem("best", "The Rehearsal", {
+      year: 2022,
       artworkSlots: { poster: "/api/entity/artwork/best/poster?v=av1" },
       engagement: { remainingCount: 9 },
     });
@@ -318,8 +320,12 @@ describe("similarContainers (CORE-2512)", () => {
   });
 
   it("keeps populated namesakes when the year is unknown", () => {
-    const self = entityItem("self", "One", { engagement: { totalCount: 8 } });
-    const other = { ...self, id: "other" };
+    const self = entityItem("self", "One", {
+      artwork: poster("self"),
+      byline: ["Artist"],
+      engagement: { totalCount: 8 },
+    });
+    const other = { ...self, id: "other", artwork: poster("other") };
     const remake = { ...other, id: "remake", year: 2020 };
     const items = [self, other, remake];
     const shared = { ...through("g", []), relatedEntities: [{ kind: "whole", items }] };
