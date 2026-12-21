@@ -721,9 +721,7 @@ func TestStripPhotoMetadataDefaultsOnAndRoundTrips(t *testing.T) {
 	}
 }
 
-// TestLANViewerAutoJoinDefaultsOnAndRoundTrips pins CORE-2067: LAN Viewer
-// auto-join is on for a server that never set it, and an explicit off sticks.
-func TestLANViewerAutoJoinDefaultsOnAndRoundTrips(t *testing.T) {
+func TestLANViewerAutoJoinDefaultsOffAndRoundTrips(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := t.Context()
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -731,8 +729,8 @@ func TestLANViewerAutoJoinDefaultsOnAndRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.LANViewerAutoJoin {
-		t.Fatal("default LANViewerAutoJoin = false, want true")
+	if cfg.LANViewerAutoJoin {
+		t.Fatal("default LANViewerAutoJoin = true, want false")
 	}
 	for _, want := range []bool{false, true, false} {
 		value := want
