@@ -9,3 +9,4 @@ Provide a development-only web route using the Virtual Channels provider compile
 Extend CORE-4968 to manage repeating channels through existing authenticated channel mutations and show a multi-row programme grid. Only explicit saves persist a definition. The preview keeps programme data and playback transient.
 
 CORE-4968 also makes scheduled video selection respect profile progress, with a per-container option for independent viewing.
+CORE-4968 also applies local plugin recommendations when the profile has no explicit choice.

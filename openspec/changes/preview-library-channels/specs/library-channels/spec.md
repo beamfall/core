@@ -54,3 +54,10 @@ The guide SHALL default each ordered video container to the profile's Next Up se
 #### Scenario: Independent viewing
 - **WHEN** the viewer selects Any episode for a container
 - **THEN** choose from its eligible children regardless of progress and retain that choice when the guide reloads
+
+### Requirement: Automatic viewing order
+The preview SHALL use source plugin guidance for a numbered container unless the profile overrides it. Missing guidance SHALL keep Next Up. Automatic selection SHALL NOT write preferences.
+
+#### Scenario: Override and restore
+- **WHEN** a viewer explicitly chooses Next Up or Any episode and later returns to Auto
+- **THEN** respect the explicit choice until cleared and resume plugin guidance afterwards
