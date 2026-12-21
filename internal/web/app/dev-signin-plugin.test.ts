@@ -8,6 +8,7 @@ import {
   coreAdminSignIn,
   coreCheckSession,
   coreRenewSession,
+  coreSetupRequired,
   type DevSignInOptions,
   devSignIn,
   isLocalPageLoad,
@@ -69,7 +70,8 @@ function install(
 ) {
   const middlewares: Middleware[] = [];
   const log = vi.fn();
-  const plugin = devSignIn({ log, ...options });
+  const core = { setupRequired: async () => false, ...options.core };
+  const plugin = devSignIn({ log, ...options, core });
   const hook = plugin.configureServer as (server: unknown) => void;
   hook({
     config: {
@@ -244,6 +246,7 @@ describe("devSignIn requests", () => {
     );
     const { middleware } = install({ env: {}, core: { signIn } });
     const loads = [run(middleware, browserRequest()), run(middleware, browserRequest())];
+    await vi.waitFor(() => expect(signIn).toHaveBeenCalled());
     release(SIGNED_IN);
     const [first, second] = await Promise.all(loads);
     expect(signIn).toHaveBeenCalledTimes(1);
@@ -297,6 +300,25 @@ describe("devSignIn requests", () => {
     await run(middleware, browserRequest());
     expect(signIn).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("HTTP 401"));
+  });
+
+  it("sends no password while Core needs setup, then signs in without a restart", async () => {
+    const setupRequired = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const signIn = vi.fn(async () => SIGNED_IN);
+    const { middleware } = install({ env: {}, core: { setupRequired, signIn } });
+    expect((await run(middleware, browserRequest())).get("set-cookie")).toBeUndefined();
+    expect(signIn).not.toHaveBeenCalled();
+    expect((await run(middleware, browserRequest())).get("set-cookie")).toEqual(SIGNED_IN.cookies);
+  });
+
+  it("signs in when Core's setup state cannot be read", async () => {
+    const setupRequired = vi.fn(async () => Promise.reject(new Error("HTTP 500")));
+    const signIn = vi.fn(async () => SIGNED_IN);
+    const { middleware } = install({ env: {}, core: { setupRequired, signIn } });
+    expect((await run(middleware, browserRequest())).get("set-cookie")).toEqual(SIGNED_IN.cookies);
   });
 
   it("keeps trying when Core is down or failing, since that costs no sign-in attempt", async () => {
@@ -363,9 +385,30 @@ describe("dev proxy", () => {
   });
 });
 
-describe("coreAdminSignIn", () => {
+describe("Core calls", () => {
   let core: ReturnType<typeof createServer> | undefined;
   afterEach(() => core?.close());
+
+  it("reads Core's public setup state and rejects an error answer", async () => {
+    const answers = [
+      { status: 200, body: '{"required":true}' },
+      { status: 200, body: '{"required":false}' },
+      { status: 500, body: "{}" },
+    ];
+    const seen: string[] = [];
+    core = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      const answer = answers.shift();
+      res.writeHead(answer?.status ?? 500);
+      res.end(answer?.body);
+    });
+    await new Promise<void>((resolve) => core?.listen(0, "127.0.0.1", resolve));
+    const target = new URL(`http://127.0.0.1:${(core.address() as AddressInfo).port}`);
+    expect(await coreSetupRequired(target)).toBe(true);
+    expect(await coreSetupRequired(target)).toBe(false);
+    await expect(coreSetupRequired(target)).rejects.toThrow("HTTP 500");
+    expect(seen).toEqual(Array(3).fill("GET /api/setup"));
+  });
 
   it("posts Core's web admin sign-in with the browser Host and CSRF header", async () => {
     const seen: {
