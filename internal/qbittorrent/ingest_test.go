@@ -217,7 +217,7 @@ func TestIngestCopyFallbackRecordsCopyMode(t *testing.T) {
 	src := filepath.Join(tmp, "src.mkv")
 	writePayload(t, src)
 	dst := filepath.Join(tmp, "out", "copied.mkv")
-	if err := copyFile(src, dst, admittedInfo(t, src)); err != nil {
+	if err := copyFile(src, dst, admitPinned(t, src)); err != nil {
 		t.Fatalf("copyFile: %v", err)
 	}
 	srcInfo, _ := os.Stat(src)
@@ -864,7 +864,7 @@ func TestAuditDistinctTorrentsSameFilename(t *testing.T) {
 			t.Fatalf("%s = %q, %v, want %q", path, got, err, want)
 		}
 	}
-	retry, err := incomingDestination(incoming, "hash-b", "movie.mkv", b, admittedInfo(t, b))
+	retry, err := incomingDestination(incoming, "hash-b", "movie.mkv", b, admitPinned(t, b))
 	if err != nil || retry != filepath.Join(incoming, "hash-b", "movie.mkv") {
 		t.Fatalf("retry destination = %q, %v, want the per-torrent path", retry, err)
 	}

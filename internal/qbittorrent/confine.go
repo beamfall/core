@@ -2,7 +2,6 @@ package qbittorrent
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 )
 
@@ -80,26 +79,24 @@ func (g rootGuard) confinesPath(path string) bool {
 	return true
 }
 
-// confinedFileInfo adds a no-follow leaf check to confinesPath and returns
-// the identity of the regular file admitted by the guard. Later opens and
-// links of the path compare against this identity (CORE-4900).
-func (g rootGuard) confinedFileInfo(path string) os.FileInfo {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
+// admitFile adds a no-follow leaf check to confinesPath and returns the
+// regular file admitted by the guard. The file is opened before the check and
+// its identity is taken from the open handle, then the path is confined and
+// checked to still name that inode. On unix the handle stays open so no
+// replacement can reuse that inode's number (CORE-4900). The caller closes
+// it once the file is relocated. Each step resolves parent directories
+// afresh, so a parent swapped for a symlink mid-admission is not yet
+// excluded (CORE-4948).
+func (g rootGuard) admitFile(path string) *admittedFile {
+	admitted := openAdmission(path)
+	if admitted == nil {
 		return nil
 	}
-	// On Windows os.SameFile reads the file ID lazily from the path; read it
-	// now so the identity is the file Lstat saw, not whatever the path names
-	// at the first later comparison.
-	_ = os.SameFile(info, info)
-	if !g.confinesPath(path) {
+	// confinesPath resolves the path afresh: confirm it still names the
+	// opened file afterwards.
+	if !g.confinesPath(path) || !admitted.stillAt(path) {
+		_ = admitted.Close()
 		return nil
 	}
-	// confinesPath resolved the path afresh: confirm it still names the
-	// admitted file, so the check and the identity describe the same inode.
-	current, err := os.Lstat(path)
-	if err != nil || !os.SameFile(info, current) {
-		return nil
-	}
-	return info
+	return admitted
 }

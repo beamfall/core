@@ -1,32 +1,35 @@
 package qbittorrent
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
 
-// admittedInfo returns the identity the containment guard would admit for
-// path: its no-follow Lstat.
-func admittedInfo(t *testing.T, path string) os.FileInfo {
+// admitPinned admits path as the containment guard would, without the root
+// check, held open (on unix) until the test ends.
+func admitPinned(t *testing.T, path string) *admittedFile {
 	t.Helper()
-	info, err := os.Lstat(path)
-	if err != nil {
-		t.Fatal(err)
+	admitted := openAdmission(path)
+	if admitted == nil || !admitted.stillAt(path) {
+		t.Fatalf("openAdmission(%s) refused an unchanged file", path)
 	}
-	_ = os.SameFile(info, info) // fix the Windows file ID now, as the guard does
-	return info
+	t.Cleanup(func() { _ = admitted.Close() })
+	return admitted
 }
 
 // swapFixture admits a payload under downloads/, then replaces the admitted
 // leaf with swap(src, secret) before relocation, as a process with write
 // access to the download folder could between the guard and the open
 // (CORE-4900).
-func swapFixture(t *testing.T, swap func(src, secret string)) (src, dst string, admitted os.FileInfo) {
+func swapFixture(t *testing.T, swap func(src, secret string)) (src, dst string, admitted *admittedFile) {
 	t.Helper()
 	tmp := t.TempDir()
 	src = filepath.Join(tmp, "downloads", "movie.mkv")
@@ -38,7 +41,7 @@ func swapFixture(t *testing.T, swap func(src, secret string)) (src, dst string, 
 	if err := os.WriteFile(secret, []byte("SECRET!"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	admitted = admittedInfo(t, src)
+	admitted = admitPinned(t, src)
 	// Move the admitted file aside rather than deleting it, so its inode
 	// cannot be reused by the replacement and satisfy os.SameFile.
 	if err := os.Rename(src, filepath.Join(tmp, "admitted-original.mkv")); err != nil {
@@ -107,6 +110,97 @@ func TestCopyFileRefusesSourceSwappedAfterAdmission(t *testing.T) {
 			}
 			assertNothingWritten(t, dst)
 		})
+	}
+}
+
+// TestRelocateRefusesReplacementOfDeletedSource reproduces the inode-reuse
+// swap: the admitted file is deleted, not moved aside, and a file with the
+// same size and modification time is created at its path. Filesystems such as
+// ext4 hand a freed inode number straight to the next file, so
+// without the pin the replacement could pass os.SameFile and every other
+// identity check. The pin keeps the admitted inode allocated, so the
+// replacement always has another number and nothing is linked or copied
+// (CORE-4900).
+func TestRelocateRefusesReplacementOfDeletedSource(t *testing.T) {
+	for name, relocate := range map[string]func(src, dst string, admitted *admittedFile) error{
+		"relocate": func(src, dst string, admitted *admittedFile) error {
+			_, err := relocateFile(src, dst, admitted)
+			return err
+		},
+		"copy": copyFile,
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			src := filepath.Join(tmp, "downloads", "movie.mkv")
+			writePayload(t, src)
+			dst := filepath.Join(tmp, "incoming", "movie.mkv")
+			admitted := admitPinned(t, src)
+			if err := os.Remove(src); err != nil {
+				t.Fatal(err)
+			}
+			// Most filesystems never reuse an inode number this quickly,
+			// so assert the pin itself: the unlinked inode is still open.
+			if runtime.GOOS != "windows" {
+				if admitted.file == nil {
+					t.Fatal("admitted file is not held open through relocation")
+				}
+				if _, err := admitted.file.Stat(); err != nil {
+					t.Fatalf("pinned handle lost after unlink: %v", err)
+				}
+			}
+			replacement := bytes.Repeat([]byte{'S'}, int(admitted.info.Size()))
+			if err := os.WriteFile(src, replacement, 0o600); err != nil { //nolint:gosec // src is under t.TempDir()
+				t.Fatal(err)
+			}
+			mtime := admitted.info.ModTime()
+			if err := os.Chtimes(src, mtime, mtime); err != nil {
+				t.Fatal(err)
+			}
+			replaced, err := os.Lstat(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if os.SameFile(replaced, admitted.info) {
+				if holdAdmittedOpen {
+					t.Fatal("replacement reused the pinned inode")
+				}
+				t.Skip("file ID reused where admitted files are not held open")
+			}
+			if err := relocate(src, dst, admitted); !errors.Is(err, errSourceChanged) {
+				t.Fatalf("%s = %v; want errSourceChanged", name, err)
+			}
+			assertNothingWritten(t, dst)
+		})
+	}
+}
+
+// TestSameAdmittedRefusesChangedSizeOrTime covers the second line of defence:
+// an inode that matches but whose size or modification time changed since
+// admission is not the admitted file.
+func TestSameAdmittedRefusesChangedSizeOrTime(t *testing.T) {
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "movie.mkv")
+	writePayload(t, src)
+	admitted := admitPinned(t, src)
+	current, err := os.Lstat(src)
+	if err != nil || !sameAdmitted(admitted.info, current) {
+		t.Fatalf("unchanged file refused (err=%v)", err)
+	}
+	later := admitted.info.ModTime().Add(time.Hour)
+	if err := os.Chtimes(src, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if current, err = os.Lstat(src); err != nil || sameAdmitted(admitted.info, current) {
+		t.Fatalf("file with a new modification time admitted (err=%v)", err)
+	}
+	if err := os.Truncate(src, admitted.info.Size()+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(src, admitted.info.ModTime(), admitted.info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if current, err = os.Lstat(src); err != nil || sameAdmitted(admitted.info, current) {
+		t.Fatalf("file with a new size admitted (err=%v)", err)
 	}
 }
 
@@ -181,7 +275,7 @@ func TestRelocateHardlinksNameAtLengthLimit(t *testing.T) {
 	src := filepath.Join(tmp, "downloads", name)
 	writePayload(t, src)
 	dst := filepath.Join(tmp, "incoming", name)
-	mode, err := relocateFile(src, dst, admittedInfo(t, src))
+	mode, err := relocateFile(src, dst, admitPinned(t, src))
 	if err != nil || mode != RelocateHardlink {
 		t.Fatalf("relocateFile = %q, %v, want hardlink", mode, err)
 	}

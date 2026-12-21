@@ -14,6 +14,12 @@ func isCrossDevice(error) bool {
 // still refuses a swapped source.
 const sourceOpenFlags = 0
 
+// holdAdmittedOpen is false here: Go opens files on Windows without
+// FILE_SHARE_DELETE, so a held handle would stop the hardlink staging name
+// and the seed itself from being removed or renamed. The identity check then
+// relies on the file ID plus the size and modification time (sameAdmitted).
+const holdAdmittedOpen = false
+
 func isNoFollowRefusal(error) bool {
 	return false
 }

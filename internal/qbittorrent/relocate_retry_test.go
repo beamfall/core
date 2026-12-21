@@ -17,10 +17,10 @@ func TestRelocateRetryAcceptsFinishedCopy(t *testing.T) {
 	src := filepath.Join(tmp, "src.mkv")
 	writePayload(t, src)
 	dst := filepath.Join(tmp, "out", "copied.mkv")
-	if err := copyFile(src, dst, admittedInfo(t, src)); err != nil {
+	if err := copyFile(src, dst, admitPinned(t, src)); err != nil {
 		t.Fatalf("copyFile: %v", err)
 	}
-	mode, err := relocateFile(src, dst, admittedInfo(t, src))
+	mode, err := relocateFile(src, dst, admitPinned(t, src))
 	if err != nil || mode != RelocateCopy {
 		t.Fatalf("retry relocate = %q, %v; want copy accepted", mode, err)
 	}
@@ -30,7 +30,7 @@ func TestRelocateRetryAcceptsFinishedCopy(t *testing.T) {
 	if err := os.WriteFile(other, []byte("PAYLOAD"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := relocateFile(src, other, admittedInfo(t, src)); err == nil {
+	if _, err := relocateFile(src, other, admitPinned(t, src)); err == nil {
 		t.Fatal("relocate onto different content succeeded; want refusal")
 	}
 	if data, _ := os.ReadFile(other); string(data) != "PAYLOAD" { // #nosec G304 -- under t.TempDir().
@@ -42,7 +42,7 @@ func TestRelocateRetryAcceptsFinishedCopy(t *testing.T) {
 	if err := os.Symlink(dst, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := relocateFile(src, link, admittedInfo(t, src)); err == nil {
+	if _, err := relocateFile(src, link, admitPinned(t, src)); err == nil {
 		t.Fatal("relocate onto a symlink succeeded; want refusal")
 	}
 }
@@ -60,7 +60,7 @@ func TestCopyFileResumesAfterInterruptedCopy(t *testing.T) {
 	if err := os.WriteFile(dst+".partial", []byte("pay"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyFile(src, dst, admittedInfo(t, src)); err != nil {
+	if err := copyFile(src, dst, admitPinned(t, src)); err != nil {
 		t.Fatalf("copyFile with stale partial: %v", err)
 	}
 	if data, _ := os.ReadFile(dst); string(data) != "payload" { // #nosec G304 -- under t.TempDir().
