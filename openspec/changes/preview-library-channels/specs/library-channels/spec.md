@@ -10,3 +10,18 @@ The development viewer SHALL offer a clock-based schedule from a selected visibl
 #### Scenario: Change identity
 - **WHEN** the active profile or reveal state changes
 - **THEN** the viewer discards the prior lineup and playback
+
+### Requirement: Custom schedules and shared time axis
+The development viewer SHALL show visible library presets and the profile's custom channels on a common clock. Managers may save a named repeating channel using the existing channel mutations, a visible library, optional plugin grouping and ordering policy.
+
+#### Scenario: Filter before scheduling
+- **WHEN** a viewer chooses a grouping value in the editor
+- **THEN** only eligible items matching that value are scheduled and the viewer can preview the result before saving
+
+#### Scenario: Browse and tune
+- **WHEN** the viewer moves the guide forward and tunes a row
+- **THEN** the guide shows upcoming programmes at their scheduled times and playback joins the current programme using a fresh authorized read
+
+#### Scenario: Edit
+- **WHEN** a manager edits a supported private channel and reloads the guide
+- **THEN** the saved channel retains the new name, filter and order without changing unrelated channels

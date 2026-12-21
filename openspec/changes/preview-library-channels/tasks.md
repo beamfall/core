@@ -1,2 +1,4 @@
 - [x] Load the provider and authorized library items.
 - [x] Tune through Beamfall and verify preview isolation.
+- [ ] Load and edit profile channel definitions with optional grouping filters.
+- [ ] Verify synchronized programme rows, time navigation and tuning.
