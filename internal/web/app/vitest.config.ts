@@ -16,7 +16,12 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
-    include: ["src/**/*.{test,spec}.{ts,tsx}", "sw-plugin.test.ts", "brand-splash-plugin.test.ts"],
+    include: [
+      "src/**/*.{test,spec}.{ts,tsx}",
+      "sw-plugin.test.ts",
+      "brand-splash-plugin.test.ts",
+      "dev-signin-plugin.test.ts",
+    ],
     passWithNoTests: true,
     // Half the CPUs, not Vitest's default of all but one: the gate and other
     // sessions often run a second suite at the same time, and two default-sized
