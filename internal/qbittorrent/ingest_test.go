@@ -33,6 +33,7 @@ type fakeCatalog struct {
 	roots        map[store.LibraryID][]string
 	fingerprints map[string]store.MediaID // existing fingerprint -> media
 	existsErr    error
+	onLookup     func() // runs at each fingerprint lookup, after admission
 }
 
 func (c *fakeCatalog) AllLibraryRoots(context.Context) ([]string, error) {
@@ -46,6 +47,9 @@ func (c *fakeCatalog) LibraryRoots(_ context.Context, id store.LibraryID) ([]str
 	return c.roots[id], nil
 }
 func (c *fakeCatalog) LiveMediaFileExistsByFingerprint(_ context.Context, sample, full string) (store.MediaID, bool, error) {
+	if c.onLookup != nil {
+		c.onLookup()
+	}
 	if c.existsErr != nil {
 		return "", false, c.existsErr
 	}
@@ -213,7 +217,7 @@ func TestIngestCopyFallbackRecordsCopyMode(t *testing.T) {
 	src := filepath.Join(tmp, "src.mkv")
 	writePayload(t, src)
 	dst := filepath.Join(tmp, "out", "copied.mkv")
-	if err := copyFile(src, dst); err != nil {
+	if err := copyFile(src, dst, admitPinned(t, src)); err != nil {
 		t.Fatalf("copyFile: %v", err)
 	}
 	srcInfo, _ := os.Stat(src)
@@ -860,7 +864,7 @@ func TestAuditDistinctTorrentsSameFilename(t *testing.T) {
 			t.Fatalf("%s = %q, %v, want %q", path, got, err, want)
 		}
 	}
-	retry, err := incomingDestination(incoming, "hash-b", "movie.mkv", b)
+	retry, err := incomingDestination(incoming, "hash-b", "movie.mkv", b, admitPinned(t, b))
 	if err != nil || retry != filepath.Join(incoming, "hash-b", "movie.mkv") {
 		t.Fatalf("retry destination = %q, %v, want the per-torrent path", retry, err)
 	}
