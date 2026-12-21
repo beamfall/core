@@ -1,7 +1,7 @@
 import { graphql } from "@/lib/api";
 import type { EntityFilter, SourceItem } from "@/lib/graphql/types";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
-import { DEFAULT_BROWSE_STATE, fetchLibraryItems } from "../lib/libraryBrowse";
+import type { LibraryItemsGrouping } from "../lib/libraryBrowse";
 
 import { folderVideos } from "./channelFolders";
 export type Channel = {
@@ -162,6 +162,17 @@ export async function saveChannel(c: Channel, profile: string, signal: AbortSign
   return saved;
 }
 
+export async function channelGroups(libraryID: string, signal: AbortSignal) {
+  const data = await graphql<{ libraryItems: { facets: { groupings: LibraryItemsGrouping[] } } }>(
+    `query ChannelGroups($libraryID: String!) {
+      libraryItems(libraryID: $libraryID, limit: 1) { facets { groupings { kind title values } } }
+    }`,
+    { libraryID },
+    signal,
+  );
+  return data.libraryItems.facets.groupings ?? [];
+}
+
 export async function lineup(c: Channel, signal: AbortSignal) {
   if (c.split) return [];
   if (c.folder) return folderVideos(c, signal);
@@ -181,23 +192,22 @@ export async function lineup(c: Channel, signal: AbortSignal) {
   }
   // Browse applies grouping and random ordering to the whole authorized library
   // before paging. A stable seed keeps the editor and future tunes in sync.
-  const page = await fetchLibraryItems(
+  const data = await graphql<{ libraryItems: { items: SourceItem[] } }>(
+    `query ChannelLineup($libraryID: String!, $sort: String, $seed: String, $groupFilters: Map) {
+      libraryItems(libraryID: $libraryID, sort: $sort, direction: "asc", seed: $seed, groupFilters: $groupFilters, limit: 200) {
+        items { id kind title locked mediaClass durationSeconds }
+      }
+    }`,
     {
       libraryID: c.libraryID,
-      limit: 200,
-      offset: 0,
-      shuffleSeed: c.shuffle ? c.seed || c.id : undefined,
-      state: {
-        ...DEFAULT_BROWSE_STATE,
-        sort: "added",
-        direction: "asc",
-        groups: c.filter ? { [c.filter.kind]: c.filter.name } : {},
-      },
+      sort: c.shuffle ? "random" : "added",
+      seed: c.shuffle ? c.seed || c.id : undefined,
+      groupFilters: c.filter ? { [c.filter.kind]: c.filter.name } : undefined,
     },
     signal,
   );
   return channelItems(
-    page.items.map((row) => ({ ...row, libraryID: row.libraryID ?? c.libraryID })),
+    data.libraryItems.items.map((row) => ({ ...row, libraryID: c.libraryID })),
     c.libraryID,
   );
 }

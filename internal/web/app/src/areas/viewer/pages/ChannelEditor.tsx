@@ -19,13 +19,15 @@ import {
 import { displayString } from "@/lib/display";
 import type { LibrarySummary } from "@/lib/graphql/types";
 import { useDisplayLocale } from "@/lib/i18n";
-import {
-  DEFAULT_BROWSE_STATE,
-  fetchLibraryItems,
-  type LibraryItemsGrouping,
-} from "../lib/libraryBrowse";
+import { type LibraryItemsGrouping } from "../lib/libraryBrowse";
 import { folderStations } from "./channelFolders";
-import { type Channel, type Entry, lineup, saveChannel } from "./libraryChannelGuide";
+import {
+  type Channel,
+  channelGroups,
+  type Entry,
+  lineup,
+  saveChannel,
+} from "./libraryChannelGuide";
 
 export function ChannelEditor({
   initial,
@@ -52,12 +54,9 @@ export function ChannelEditor({
     const c = new AbortController();
     setGroups(null);
     if (draft.folder) return;
-    fetchLibraryItems(
-      { libraryID: draft.libraryID, state: DEFAULT_BROWSE_STATE, limit: 1, offset: 0 },
-      c.signal,
-    )
-      .then((page) => {
-        if (!c.signal.aborted) setGroups(page.facets.groupings);
+    channelGroups(draft.libraryID, c.signal)
+      .then((categories) => {
+        if (!c.signal.aborted) setGroups(categories);
       })
       .catch(() => {
         if (!c.signal.aborted) setError("Categories could not be loaded.");
