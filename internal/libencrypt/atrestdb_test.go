@@ -64,6 +64,26 @@ func TestCancelledCatalogSealRetainsWorkingAndPriorSnapshot(t *testing.T) {
 		t.Fatalf("late cancellation: %v", err)
 	}
 	check()
+	// A retry must replace the old file and retire plaintext only after the
+	// platform-specific durability barrier succeeds.
+	err = box.SealPrepared(testLib, func(c OperationCipher) error {
+		return c.SealDBFileContext(t.Context(), testLib, filepath.Join(dir, "working"), filepath.Join(dir, "prior"), LibraryDBObjectContext(testLib))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat("working"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("working file survived successful seal: %v", err)
+	}
+	if err := box.AutoUnseal(testLib); err != nil {
+		t.Fatal(err)
+	}
+	if err := box.UnsealDBFile(testLib, filepath.Join(dir, "prior"), filepath.Join(dir, "working"), LibraryDBObjectContext(testLib)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := root.ReadFile("working"); err != nil || !bytes.Equal(got, original) {
+		t.Fatal("published snapshot did not round-trip")
+	}
 }
 
 func TestCancelledCatalogWipeRetiresPlaintext(t *testing.T) {

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -605,7 +604,7 @@ func (c OperationCipher) SealDBFileContext(ctx context.Context, libraryID, worki
 	if err := encryptFileWithDEKContext(ctx, workingPath, ciphertextPath, c.dek, c.format, obj); err != nil {
 		return err
 	}
-	if err := syncDirs([]string{filepath.Dir(ciphertextPath)}); err != nil {
+	if err := syncPublishedFile(ciphertextPath); err != nil {
 		return err
 	}
 	return wipeFileContext(ctx, workingPath)

@@ -307,7 +307,7 @@ func atomicWriteContext(ctx context.Context, dst string, write func(io.Writer) e
 		_ = os.Remove(tmpName) // #nosec G703 -- exclusively owned temporary file created by stagedAtomicWrite
 		return err
 	}
-	if err := os.Rename(tmpName, dst); err != nil { // #nosec G703 -- path is derived from the library layout by the manager, never request input
+	if err := publishStagedFile(tmpName, dst); err != nil {
 		_ = os.Remove(tmpName) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 		return err
 	}
