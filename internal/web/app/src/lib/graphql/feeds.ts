@@ -35,8 +35,10 @@ const FEED_SUBSCRIPTIONS_QUERY = `query FeedSubscriptions($libraryID: String!) {
 const FEED_SUBSCRIPTION_IDS_QUERY =
   "query FeedSubscriptionIDs($libraryID: String!) { subscriptions(libraryID: $libraryID) { id } }";
 const FOLLOW_FEED_MUTATION = `mutation FollowFeed($feedURL: String!, $libraryID: String, $downloadPolicy: String, $latestN: Int) { followFeed(feedURL: $feedURL, libraryID: $libraryID, downloadPolicy: $downloadPolicy, latestN: $latestN) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
-const PREVIEW_FEED_MUTATION =
+const LEGACY_PREVIEW_FEED_MUTATION =
   "mutation PreviewFeed($feedURL: String!, $libraryID: String, $entryID: String) { previewFeed(feedURL: $feedURL, libraryID: $libraryID, entryID: $entryID) { title mediaID entries { entryID title publishedAt durationSeconds } } }";
+const PREVIEW_FEED_MUTATION =
+  "mutation PreviewFeed($feedURL: String!, $libraryID: String, $entryID: String) { previewFeed(feedURL: $feedURL, libraryID: $libraryID, entryID: $entryID) { title author description entryCount mediaID entries { entryID title publishedAt durationSeconds } } }";
 const REFRESH_SUBSCRIPTION_MUTATION = `mutation RefreshSubscription($id: String!) { refreshSubscription(id: $id) { id title healthStatus lastErrorClass failingSince nextPollAt } }`;
 const SET_DOWNLOAD_POLICY_MUTATION = `mutation SetSubscriptionDownloadPolicy($id: String!, $downloadPolicy: String!, $latestN: Int, $confirmEverything: Boolean) { setSubscriptionDownloadPolicy(id: $id, downloadPolicy: $downloadPolicy, latestN: $latestN, confirmEverything: $confirmEverything) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
 const SET_FOLLOW_MUTATION =
@@ -149,12 +151,27 @@ export async function previewFeed(
   feedURL: string,
   options: { libraryID?: string; entryID?: string } = {},
 ): Promise<FeedPreview> {
-  const data = await graphql<{ previewFeed: FeedPreview }>(PREVIEW_FEED_MUTATION, {
+  const variables = {
     feedURL,
     libraryID: options.libraryID ?? null,
     entryID: options.entryID ?? null,
-  });
-  return data.previewFeed;
+  };
+  const read = async (query: string) =>
+    (await graphql<{ previewFeed: FeedPreview }>(query, variables)).previewFeed;
+  // Playback registers a stream. Never repeat this mutation to probe capabilities.
+  if (options.entryID) return read(LEGACY_PREVIEW_FEED_MUTATION);
+  try {
+    return await read(PREVIEW_FEED_MUTATION);
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !/undeclared field "(author|description|entryCount)" selected on "previewfeed"/i.test(
+        error.message,
+      )
+    )
+      throw error;
+    return read(LEGACY_PREVIEW_FEED_MUTATION);
+  }
 }
 
 /** Ask for a poll now. The server refuses with THROTTLED inside five minutes

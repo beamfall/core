@@ -3,6 +3,10 @@
 // from. Domain-neutral: "feed".
 export const feedDiscoverStrings = {
   en: {
+    discoverRecent: "Recent episodes",
+    discoverTypical: "Typical length · {time}",
+    discoverMore: "Read more",
+    discoverLess: "Show less",
     discoverReadLimit: "The feed may be too large or incorrectly formatted.",
     discoverSize: "Cover size",
     discoverWhyFollows: "Based on shows you follow and hide",
@@ -39,6 +43,10 @@ export const feedDiscoverStrings = {
     feedsCategoryFailed: "Could not load this category.",
   },
   fr: {
+    discoverRecent: "Épisodes récents",
+    discoverTypical: "Durée habituelle · {time}",
+    discoverMore: "Lire la suite",
+    discoverLess: "Réduire",
     discoverReadLimit: "Le flux est peut-être trop volumineux ou mal formaté.",
     discoverSize: "Taille des pochettes",
     discoverWhyFollows: "Selon les émissions suivies et masquées",
@@ -75,6 +83,10 @@ export const feedDiscoverStrings = {
     feedsCategoryFailed: "Impossible de charger cette catégorie.",
   },
   de: {
+    discoverRecent: "Neue Folgen",
+    discoverTypical: "Übliche Länge · {time}",
+    discoverMore: "Mehr lesen",
+    discoverLess: "Weniger anzeigen",
     discoverReadLimit: "Der Feed ist möglicherweise zu groß oder falsch formatiert.",
     discoverSize: "Covergröße",
     discoverWhyFollows: "Basierend auf Abos und ausgeblendeten Sendungen",
@@ -112,6 +124,10 @@ export const feedDiscoverStrings = {
     feedsCategoryFailed: "Diese Kategorie konnte nicht geladen werden.",
   },
   es: {
+    discoverRecent: "Episodios recientes",
+    discoverTypical: "Duración habitual · {time}",
+    discoverMore: "Leer más",
+    discoverLess: "Mostrar menos",
     discoverReadLimit: "Es posible que el feed sea demasiado grande o tenga un formato incorrecto.",
     discoverSize: "Tamaño de portada",
     discoverWhyFollows: "Según los programas que sigues y ocultas",
@@ -148,6 +164,10 @@ export const feedDiscoverStrings = {
     feedsCategoryFailed: "No se pudo cargar esta categoría.",
   },
   pt: {
+    discoverRecent: "Episódios recentes",
+    discoverTypical: "Duração habitual · {time}",
+    discoverMore: "Ler mais",
+    discoverLess: "Mostrar menos",
     discoverReadLimit: "O feed pode ser demasiado grande ou estar mal formatado.",
     discoverSize: "Tamanho da capa",
     discoverWhyFollows: "Com base nos programas que segue e oculta",

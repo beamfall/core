@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/html"
+
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/store"
 )
@@ -37,9 +39,11 @@ type FeedPreviewEntry struct {
 // FeedPreviewListing is what a previewer returns: the feed's title, its recent
 // entries and, when an entry was selected, the Media it plays as.
 type FeedPreviewListing struct {
-	Title   string
-	Entries []FeedPreviewEntry
-	MediaID store.MediaID
+	Author, Description string
+	EntryCount          int
+	Title               string
+	Entries             []FeedPreviewEntry
+	MediaID             store.MediaID
 }
 
 // FeedPreviewer fetches a public feed through the egress-guarded feed engine,
@@ -66,9 +70,12 @@ type FeedPreviewEntryInfo struct {
 // FeedPreviewInfo is a feed preview. MediaID is set only when an entry was
 // selected; the client plays it through the ordinary playback decision.
 type FeedPreviewInfo struct {
-	Title   string                 `json:"title"`
-	Entries []FeedPreviewEntryInfo `json:"entries"`
-	MediaID string                 `json:"mediaID,omitempty"`
+	Author      string                 `json:"author,omitempty"`
+	Description string                 `json:"description,omitempty"`
+	EntryCount  int                    `json:"entryCount"`
+	Title       string                 `json:"title"`
+	Entries     []FeedPreviewEntryInfo `json:"entries"`
+	MediaID     string                 `json:"mediaID,omitempty"`
 }
 
 func (h *Handler) previewFeed(ctx context.Context, scope auth.Scope, req request) (FeedPreviewInfo, error) {
@@ -99,7 +106,7 @@ func (h *Handler) previewFeed(ctx context.Context, scope auth.Scope, req request
 	if err != nil {
 		return FeedPreviewInfo{}, clientError("feed could not be read: " + string(h.classifyFeedError(err)))
 	}
-	info := FeedPreviewInfo{Title: strings.TrimSpace(listing.Title), Entries: make([]FeedPreviewEntryInfo, 0, len(listing.Entries)), MediaID: string(listing.MediaID)}
+	info := FeedPreviewInfo{Author: previewText(listing.Author, 200), Description: previewText(listing.Description, 3000), EntryCount: listing.EntryCount, Title: strings.TrimSpace(listing.Title), Entries: make([]FeedPreviewEntryInfo, 0, len(listing.Entries)), MediaID: string(listing.MediaID)}
 	for _, entry := range listing.Entries {
 		info.Entries = append(info.Entries, FeedPreviewEntryInfo{
 			EntryID:         entry.EntryID,
@@ -117,4 +124,37 @@ func previewOwner(scope auth.Scope) string {
 		return string(scope.ProfileID)
 	}
 	return "session"
+}
+
+// Feed summaries can contain publisher HTML. Keep only bounded text, never
+// image sources, link targets, markup, or embedded scripts.
+func previewText(raw string, limit int) string {
+	z := html.NewTokenizer(strings.NewReader(raw))
+	var b strings.Builder
+	for b.Len() < limit*4 {
+		switch z.Next() {
+		case html.ErrorToken:
+			return trimPreviewText(b.String(), limit)
+		case html.StartTagToken:
+			tag, _ := z.TagName()
+			switch string(tag) {
+			case "script", "style":
+				z.Next()
+			case "p", "br", "li", "div":
+				b.WriteByte(' ')
+			}
+		case html.TextToken:
+			data := z.Text()
+			b.Write(data[:min(len(data), limit*4-b.Len())])
+		}
+	}
+	return trimPreviewText(b.String(), limit)
+}
+
+func trimPreviewText(value string, limit int) string {
+	text := []rune(strings.Join(strings.Fields(value), " "))
+	if len(text) > limit {
+		return string(text[:limit-1]) + "…"
+	}
+	return string(text)
 }

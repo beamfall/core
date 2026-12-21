@@ -35,7 +35,7 @@ func TestFeedPreviewPlaysWithoutSubscription(t *testing.T) {
 		switch r.URL.Path {
 		case "/feed.xml":
 			w.Header().Set("Content-Type", "application/rss+xml")
-			_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Preview Feed</title>`+
+			_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Preview Feed</title><itunes:author>Studio</itunes:author><description><![CDATA[<p>About <b>this</b> show.</p><img src="https://example.org/x">]]></description>`+
 				`<item><title>First</title><guid>guid-1</guid><enclosure url="%s/files/one.mp3" type="audio/mpeg" length="%d"/></item>`+
 				`</channel></rss>`, origin.URL, len(body))
 		case "/files/one.mp3":
@@ -62,9 +62,11 @@ func TestFeedPreviewPlaysWithoutSubscription(t *testing.T) {
 	}
 	preview := func(feedURL, entryID string) (data struct {
 		PreviewFeed struct {
-			Title   string `json:"title"`
-			MediaID string `json:"mediaID"`
-			Entries []struct {
+			Author, Description string
+			EntryCount          int
+			Title               string `json:"title"`
+			MediaID             string `json:"mediaID"`
+			Entries             []struct {
 				EntryID string `json:"entryID"`
 				Title   string `json:"title"`
 			} `json:"entries"`
@@ -77,7 +79,7 @@ func TestFeedPreviewPlaysWithoutSubscription(t *testing.T) {
 		}
 		raw, _ := json.Marshal(map[string]any{
 			"query": `mutation($feedURL: String!, $libraryID: String, $entryID: String) {
-				previewFeed(feedURL: $feedURL, libraryID: $libraryID, entryID: $entryID) { title mediaID entries { entryID title } }
+				previewFeed(feedURL: $feedURL, libraryID: $libraryID, entryID: $entryID) { title author description entryCount mediaID entries { entryID title } }
 			}`,
 			"variables": vars,
 		})
@@ -100,7 +102,7 @@ func TestFeedPreviewPlaysWithoutSubscription(t *testing.T) {
 	}
 
 	listing, errs := preview(origin.URL+"/feed.xml", "")
-	if len(errs) != 0 || len(listing.PreviewFeed.Entries) != 1 {
+	if len(errs) != 0 || len(listing.PreviewFeed.Entries) != 1 || listing.PreviewFeed.Author != "Studio" || listing.PreviewFeed.Description != "About this show." || listing.PreviewFeed.EntryCount != 1 {
 		t.Fatalf("listing = %+v errors %s", listing, errs)
 	}
 	picked, errs := preview(origin.URL+"/feed.xml", listing.PreviewFeed.Entries[0].EntryID)

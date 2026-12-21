@@ -107,6 +107,7 @@ function FeedFollowContent({
   const profile = useSession().session?.profileID;
   const hidden = useHiddenFeeds(discover ? profile : undefined);
   const navigate = useNavigate();
+  const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<FeedSearchResult | null>(null);
   const previewOpen = selected?.feedURL;
   const [size, setSize] = useState(() => {
@@ -230,6 +231,7 @@ function FeedFollowContent({
       return;
     }
     const request = ++previewSeq.current;
+    setExpanded(false);
     setSelected({ feedURL, title, artworkURL, description });
     setPreviewError(null);
     if (previews[feedURL]) return;
@@ -266,6 +268,7 @@ function FeedFollowContent({
     }
   }
 
+  const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
   function previewPanel(feedURL: string, title: string) {
     if (previewOpen !== feedURL) return null;
     const preview = previews[feedURL];
@@ -293,11 +296,15 @@ function FeedFollowContent({
             {t("tryAgain")}
           </Button>
         )}
+        {discover && preview && preview.entries.length > 0 && (
+          <h4 className="m-0 text-base font-semibold">{t("discoverRecent")}</h4>
+        )}
         {preview && !preview.entries.length && <p>{t("discoverEmpty")}</p>}
         {preview && (
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {preview.entries.map((entry) => {
               const entryTitle = entry.title || t("feedsUntitled");
+              const date = entry.publishedAt ? Date.parse(entry.publishedAt) : NaN;
               return (
                 <li key={entry.entryID} className="flex items-center gap-3 py-1">
                   <button
@@ -310,7 +317,17 @@ function FeedFollowContent({
                   >
                     <Play aria-hidden className="size-4" />
                   </button>
-                  <span className="min-w-0 flex-1 break-words text-sm">{entryTitle}</span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="break-words text-sm">{entryTitle}</span>
+                    {Number.isFinite(date) && (
+                      <time
+                        dateTime={entry.publishedAt ?? undefined}
+                        className="text-xs text-[var(--text-muted)]"
+                      >
+                        {dates.format(date)}
+                      </time>
+                    )}
+                  </div>
                   {entry.durationSeconds > 0 && (
                     <span className="text-xs tabular-nums text-[var(--text-muted)]">
                       {formatDuration(entry.durationSeconds)}
@@ -543,7 +560,7 @@ function FeedFollowContent({
           style={
             discover && !list
               ? {
-                  gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${size}px),1fr))`,
+                  gridTemplateColumns: `repeat(auto-fill,min(100%,${size}px))`,
                   columnGap: size < 120 ? 12 : 18,
                 }
               : undefined
@@ -591,6 +608,14 @@ function FeedFollowContent({
     );
   }
 
+  const metadata = selected ? previews[selected.feedURL] : undefined;
+  const about = metadata?.description?.trim() || selected?.description?.trim() || "";
+  const excerpt = brief(about, 180);
+  const durations = (metadata?.entries ?? [])
+    .map((entry) => entry.durationSeconds)
+    .filter((seconds) => seconds > 0)
+    .sort((a, b) => a - b);
+  const typical = durations.length >= 3 ? durations[Math.floor(durations.length / 2)] : undefined;
   const detail = discover && selected && (
     <>
       <div className="flex gap-4 pe-7">
@@ -601,11 +626,39 @@ function FeedFollowContent({
           ) : (
             <DialogTitle className="break-words">{selected.title}</DialogTitle>
           )}
+          {metadata?.author && (
+            <p className="text-sm break-words text-[var(--text-secondary)]">{metadata.author}</p>
+          )}
           {followButton(selected.feedURL, selected.title, () => follow(selected.feedURL))}
         </div>
       </div>
-      {selected.description && (
-        <p className="text-sm text-[var(--text-secondary)]">{brief(selected.description)}</p>
+      {metadata?.entryCount || typical ? (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium text-[var(--text-secondary)]">
+          {!!metadata?.entryCount && (
+            <span>
+              {t("episodeHeading")} · {metadata.entryCount.toLocaleString(locale)}
+            </span>
+          )}
+          {typical && <span>{t("discoverTypical", { time: formatDuration(typical) })}</span>}
+        </div>
+      ) : null}
+      {about && (
+        <p className="m-0 break-words text-sm leading-relaxed text-[var(--text-secondary)]">
+          {expanded ? about : excerpt}
+          {about.replace(/\s+/g, " ") !== excerpt && (
+            <>
+              {" "}
+              <button
+                className="font-medium text-[var(--accent-text)] hover:underline"
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
+              >
+                {t(expanded ? "discoverLess" : "discoverMore")}
+              </button>
+            </>
+          )}
+        </p>
       )}
       {followFailed !== null && <InlineAlert tone="danger">{t("feedsFollowFailed")}</InlineAlert>}
       <div className="border-t border-[var(--border-hairline)] pt-3">

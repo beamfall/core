@@ -20,4 +20,4 @@
 - [x] 4.5 Check adjustable artwork size.
 
 ## 5. Show details
-- [ ] 5.1 Check fixed artwork dimensions, metadata, older servers and dated episodes.
+- [x] 5.1 Check fixed artwork dimensions, metadata, older servers and dated episodes.

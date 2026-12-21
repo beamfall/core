@@ -54851,6 +54851,16 @@
     "kind": "object",
     "children": [
       {
+        "name": "author",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "description",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "entries",
         "kind": "list",
         "nullable": true,
@@ -54895,6 +54905,10 @@
             "kind": "scalar"
           }
         ]
+      },
+      {
+        "name": "entryCount",
+        "kind": "scalar"
       },
       {
         "name": "mediaID",

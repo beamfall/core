@@ -390,7 +390,12 @@ describe("FeedFollowPanel", () => {
     vi.mocked(fetchFeedCategories).mockResolvedValue([{ id: "1", label: "Science" }]);
     vi.mocked(previewFeed).mockResolvedValue({
       title: "Science Café",
-      entries: [{ entryID: "e", title: "Pilot", durationSeconds: 60 }],
+      author: "Studio One",
+      entryCount: 42,
+      description: "A show about discoveries. ".repeat(12) + "Last sentence.",
+      entries: [
+        { entryID: "e", title: "Pilot", durationSeconds: 60, publishedAt: "2026-01-22T12:00:00Z" },
+      ],
     });
     wrap(<FeedFollowPanel discover libraryID="lib" onFollowed={vi.fn()} />);
     await screen.findByText("Other");
@@ -403,6 +408,11 @@ describe("FeedFollowPanel", () => {
     await user.click(screen.getByText("Science Café"));
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText("Pilot")).toBeInTheDocument();
+    expect(within(dialog).getByText("Studio One")).toBeInTheDocument();
+    expect(within(dialog).getByText("Episodes · 42")).toBeInTheDocument();
+    expect(dialog.querySelector("time")).toHaveAttribute("datetime", "2026-01-22T12:00:00Z");
+    await user.click(within(dialog).getByRole("button", { name: "Read more" }));
+    expect(dialog).toHaveTextContent("Last sentence.");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("searchbox")).toHaveValue("sci cafe");

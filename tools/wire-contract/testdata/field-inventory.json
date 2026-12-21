@@ -3942,7 +3942,10 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "author",
+        "description",
         "entries",
+        "entryCount",
         "mediaID",
         "title"
       ]

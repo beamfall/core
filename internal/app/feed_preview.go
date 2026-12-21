@@ -51,11 +51,12 @@ func newFeedPreviewer(poller *ingest.Poller, st *store.Store, tee *proxytee.Serv
 }
 
 func (p *feedPreviewer) PreviewFeed(ctx context.Context, owner string, library store.LibraryID, feedURL, entryID string, limit int) (graph.FeedPreviewListing, error) {
-	title, entries, err := p.poller.PreviewFeed(ctx, feedURL, 0)
+	doc, err := p.poller.PreviewFeed(ctx, feedURL, 0)
 	if err != nil {
 		return graph.FeedPreviewListing{}, err
 	}
-	listing := graph.FeedPreviewListing{Title: title}
+	entries := doc.Entries
+	listing := graph.FeedPreviewListing{Title: doc.Title, Author: doc.Author, Description: doc.Description, EntryCount: len(entries)}
 	var selected *scrape.FeedEntry
 	for i := range entries {
 		entry := &entries[i]

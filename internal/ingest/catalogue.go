@@ -204,22 +204,23 @@ func (p *Poller) ProbeFeed(ctx context.Context, feedURL string) (title string, e
 }
 
 // PreviewFeed fetches a public feed through the same egress-guarded engine
-// ProbeFeed uses and returns its title and up to limit enclosure-bearing
+// ProbeFeed uses and returns its metadata and up to limit enclosure-bearing
 // entries, newest feed position first. Nothing is stored (CORE-3672).
-func (p *Poller) PreviewFeed(ctx context.Context, feedURL string, limit int) (string, []scrape.FeedEntry, error) {
+func (p *Poller) PreviewFeed(ctx context.Context, feedURL string, limit int) (scrape.FeedDocument, error) {
 	result, err := p.engine.FetchFeed(ctx, feedURL, "", "", "")
 	if err != nil {
-		return "", nil, err
+		return scrape.FeedDocument{}, err
 	}
 	document, err := scrape.ParseFeed(result.Data)
 	if err != nil {
-		return "", nil, &feedParseError{err: err}
+		return scrape.FeedDocument{}, &feedParseError{err: err}
 	}
 	entries := catalogueEntries(document)
 	if limit > 0 && len(entries) > limit {
 		entries = entries[:limit]
 	}
-	return document.Title, entries, nil
+	document.Entries = entries
+	return document, nil
 }
 
 // PollSubscriptionNow starts a due Subscription poll in the background after

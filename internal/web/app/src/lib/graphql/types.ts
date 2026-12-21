@@ -1483,6 +1483,9 @@ export interface FeedPreviewEntry {
 
 /** A feed preview (graph.FeedPreviewInfo). mediaID is set only when an entry was selected. */
 export interface FeedPreview {
+  author?: string;
+  description?: string;
+  entryCount?: number;
   title: string;
   entries: FeedPreviewEntry[];
   mediaID?: string | null;
