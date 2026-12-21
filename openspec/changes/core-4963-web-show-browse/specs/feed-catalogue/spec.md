@@ -14,3 +14,22 @@ Web SHALL offer case-insensitive episode title search for local audio shows in a
 #### Scenario: Discover on a phone
 - **WHEN** a listener opens Following at phone width
 - **THEN** artwork, provenance, preview and follow controls fit without horizontal scrolling
+
+### Requirement: Navigate listening views and manage the profile queue
+Web SHALL provide addressable listening views for new releases, unfinished episodes, recent listening, discovery and the profile play queue. Podcast browsing shortcuts SHALL preserve typing, modal controls and the full player's bindings. Directory categories SHALL be reachable before the chart and reversible. The queue SHALL preserve identity, current-item and lock protections.
+
+#### Scenario: Resume from another show
+- **WHEN** a listener chooses In progress
+- **THEN** the library's resumable episodes are available with their progress and playback actions
+
+#### Scenario: Plan a listening session
+- **WHEN** a listener queues an unlocked episode and opens Up next
+- **THEN** the profile queue provides playback, reorder and removal of eligible items
+
+#### Scenario: Browse a category and return
+- **WHEN** a listener chooses a directory category and then clears it
+- **THEN** the chart and suggestions return without another directory fetch
+
+#### Scenario: Type in search
+- **WHEN** focus is in a search input
+- **THEN** listening navigation shortcuts do not intercept typing

@@ -8,3 +8,6 @@ Use existing library identity and listening state to present searchable episodes
 
 ## Impact
 Web viewer only. No schema, subscription policy or persistence changes.
+
+## Listening workflow
+Extend CORE-4963 with library listening views, a direct route to the existing profile queue, directory category browsing and scoped keyboard navigation. Reuse existing sources and player semantics.
