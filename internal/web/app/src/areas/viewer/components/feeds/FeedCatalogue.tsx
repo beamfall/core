@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { NativeSelect } from "@/components/ui/select";
 import { ActionTooltip } from "@/components/ui/tooltip";
-import { getExpectedIdentity, getIdentityEpochSignal } from "@/lib/api";
+import { getIdentityEpochSignal } from "@/lib/api";
 import { type SubscriptionEntry, setWatched } from "@/lib/graphql";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
@@ -21,19 +21,11 @@ import {
 } from "../../lib/feeds";
 import { mediaPath } from "../../lib/mediaAddress";
 import { feedEntryLinkState, mediaLinkState } from "../../lib/mediaDetail";
-import { editServerQueue } from "../../lib/musicQueue";
 import { playState } from "../../lib/trackList";
-import {
-  dispatchAddToQueueToActivePlayer,
-  dispatchPlayNextToActivePlayer,
-  getActivePlayingMediaID,
-  type PlayQueueItem,
-  stagePlayNext,
-  unstagePlayNext,
-  useActivePlayingMediaID,
-} from "../../lib/watchQueue";
+import { type PlayQueueItem, useActivePlayingMediaID } from "../../lib/watchQueue";
 import { preloadPlayer } from "../../player/preload";
 import { EpisodeSearch } from "./EpisodeBrowser";
+import { queueEpisode } from "./queueEpisode";
 
 const FILTER_KEYS: Record<CatalogueFilter, StringKey> = {
   all: "feedsFilterAll",
@@ -100,29 +92,11 @@ export function FeedCatalogue({
 
   async function queueItem(item: PlayQueueItem, placement: "next" | "end") {
     const epoch = getIdentityEpochSignal();
-    const expectedIdentity = getExpectedIdentity();
     if (pending.has(item.id)) return;
     settle(item.id, true);
     try {
-      const nextItem: PlayQueueItem = { ...item, mediaClass: "audio" };
-      const handled =
-        placement === "next"
-          ? await dispatchPlayNextToActivePlayer(nextItem, identity)
-          : await dispatchAddToQueueToActivePlayer(nextItem, identity);
+      await queueEpisode(item, identity, placement, epoch);
       if (epoch?.aborted) return;
-      if (!handled) {
-        await editServerQueue({
-          mediaID: item.id,
-          placement,
-          expectedProfileID: expectedIdentity?.profileID,
-          expectedIdentity,
-          currentPlayingMediaID: getActivePlayingMediaID,
-          signal: epoch,
-        });
-        if (epoch?.aborted) return;
-        if (placement === "next") stagePlayNext(identity, nextItem);
-        else unstagePlayNext(identity, nextItem.id);
-      }
       setNotice({
         kind: "status",
         text: t(placement === "next" ? "feedsQueuedNext" : "cardQueuedEnd", { title: item.title }),

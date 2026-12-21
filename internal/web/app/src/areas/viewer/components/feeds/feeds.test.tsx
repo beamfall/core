@@ -418,49 +418,57 @@ describe("FeedFollowPanel", () => {
     expect(screen.getByRole("searchbox")).toHaveValue("sci cafe");
   });
 
-  it("does not navigate after leaving a pending preview", async () => {
-    const user = userEvent.setup();
-    vi.mocked(fetchTrendingFeeds).mockResolvedValue([
-      { title: "Daily", feedURL: "https://example.org/a", source: "directory-chart" },
-    ]);
-    const preview = {
-      title: "Daily",
-      entries: [{ entryID: "e", title: "Pilot", durationSeconds: 60 }],
-    };
-    let finish!: () => void;
-    vi.mocked(previewFeed)
-      .mockResolvedValueOnce(preview)
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finish = () => resolve({ ...preview, mediaID: "late" });
-          }),
+  it.each(["Play preview of Pilot", "Add Pilot to queue"])(
+    "respects pending intent after leaving: %s",
+    async (action) => {
+      const user = userEvent.setup();
+      vi.mocked(fetchTrendingFeeds).mockResolvedValue([
+        { title: "Daily", feedURL: "https://example.org/a", source: "directory-chart" },
+      ]);
+      const preview = {
+        title: "Daily",
+        entries: [{ entryID: "e", title: "Pilot", durationSeconds: 60 }],
+      };
+      let finish!: () => void;
+      vi.mocked(previewFeed)
+        .mockResolvedValueOnce(preview)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve({ ...preview, mediaID: "late" });
+            }),
+        );
+      function Page() {
+        const [show, setShow] = useState(true);
+        return show ? (
+          <>
+            <button type="button" onClick={() => setShow(false)}>
+              Leave
+            </button>
+            <FeedFollowPanel libraryID="lib" onFollowed={vi.fn()} />
+          </>
+        ) : (
+          <p>Left</p>
+        );
+      }
+      wrap(
+        <Routes>
+          <Route path="/" element={<Page />} />
+          <Route path="/watch/:id" element={<p>Player</p>} />
+        </Routes>,
       );
-    function Page() {
-      const [show, setShow] = useState(true);
-      return show ? (
-        <>
-          <button type="button" onClick={() => setShow(false)}>
-            Leave
-          </button>
-          <FeedFollowPanel libraryID="lib" onFollowed={vi.fn()} />
-        </>
-      ) : (
-        <p>Left</p>
-      );
-    }
-    wrap(
-      <Routes>
-        <Route path="/" element={<Page />} />
-        <Route path="/watch/:id" element={<p>Player</p>} />
-      </Routes>,
-    );
-    await user.click(await screen.findByRole("button", { name: "Preview episodes" }));
-    await user.click(await screen.findByRole("button", { name: "Play preview of Pilot" }));
-    await user.click(screen.getByRole("button", { name: "Leave" }));
-    await act(async () => finish());
-    expect(screen.getByText("Left")).toBeInTheDocument();
-  });
+      await user.click(await screen.findByRole("button", { name: "Preview episodes" }));
+      await user.click(await screen.findByRole("button", { name: action }));
+      await user.click(screen.getByRole("button", { name: "Leave" }));
+      await act(async () => finish());
+      expect(screen.getByText("Left")).toBeInTheDocument();
+      if (action === "Add Pilot to queue") {
+        expect(editServerQueue).toHaveBeenCalledWith(
+          expect.objectContaining({ mediaID: "late", placement: "end" }),
+        );
+      } else expect(editServerQueue).not.toHaveBeenCalled();
+    },
+  );
 
   it("imports only the active profile and keeps unconfirmed legacy dismissals for retry", async () => {
     const user = userEvent.setup();
@@ -647,6 +655,14 @@ describe("FeedFollowPanel", () => {
     expect(previewFeed).toHaveBeenCalledWith("https://feeds.example.org/morning.xml", {
       libraryID: "lib-1",
     });
+    await user.click(await screen.findByRole("button", { name: "Add Pilot to queue" }));
+    await waitFor(() =>
+      expect(editServerQueue).toHaveBeenCalledWith(
+        expect.objectContaining({ mediaID: "preview-media-1", placement: "end" }),
+      ),
+    );
+    expect(followFeed).not.toHaveBeenCalled();
+    expect(screen.queryByText("player")).not.toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Play preview of Pilot" }));
     await waitFor(() =>
       expect(previewFeed).toHaveBeenCalledWith("https://feeds.example.org/morning.xml", {

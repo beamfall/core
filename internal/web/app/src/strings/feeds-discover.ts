@@ -33,6 +33,7 @@ export const feedDiscoverStrings = {
     listenHistoryEmpty: "No listening history yet.",
     listenQueueScope: "Your profile’s audio queue across libraries",
     listenAdd: "Add {title} to queue",
+    listenPreviewExpiry: "Queued previews expire after 4 hours or when the server restarts.",
     feedsTrendingSourceSearch: "Directory search",
     feedsSuggestionSourceLocal: "On this server",
     feedsBecauseYouFollow: "Because you follow {title}",
@@ -73,6 +74,8 @@ export const feedDiscoverStrings = {
     listenHistoryEmpty: "Aucun historique d’écoute.",
     listenQueueScope: "File audio de votre profil, toutes bibliothèques confondues",
     listenAdd: "Ajouter {title} à la file",
+    listenPreviewExpiry:
+      "Les extraits en file expirent après 4 heures ou au redémarrage du serveur.",
     feedsTrendingSourceSearch: "Recherche dans le répertoire",
     feedsSuggestionSourceLocal: "Sur ce serveur",
     feedsBecauseYouFollow: "Parce que vous suivez {title}",
@@ -114,6 +117,8 @@ export const feedDiscoverStrings = {
     listenHistoryEmpty: "Noch kein Hörverlauf.",
     listenQueueScope: "Audiowarteschlange deines Profils für alle Bibliotheken",
     listenAdd: "{title} zur Warteschlange hinzufügen",
+    listenPreviewExpiry:
+      "Vorschauen in der Warteschlange verfallen nach 4 Stunden oder beim Serverneustart.",
     feedsTrendingSourceSearch: "Verzeichnissuche",
     feedsSuggestionSourceLocal: "Auf diesem Server",
     feedsBecauseYouFollow: "Weil du {title} folgst",
@@ -154,6 +159,8 @@ export const feedDiscoverStrings = {
     listenHistoryEmpty: "Todavía no hay historial.",
     listenQueueScope: "Cola de audio del perfil de todas las bibliotecas",
     listenAdd: "Añadir {title} a la cola",
+    listenPreviewExpiry:
+      "Las vistas previas en cola caducan tras 4 horas o al reiniciar el servidor.",
     feedsTrendingSourceSearch: "Búsqueda en el directorio",
     feedsSuggestionSourceLocal: "En este servidor",
     feedsBecauseYouFollow: "Porque sigues {title}",
@@ -194,6 +201,7 @@ export const feedDiscoverStrings = {
     listenHistoryEmpty: "Ainda não há histórico.",
     listenQueueScope: "Fila de áudio do perfil em todas as bibliotecas",
     listenAdd: "Adicionar {title} à fila",
+    listenPreviewExpiry: "As prévias na fila expiram após 4 horas ou quando o servidor reinicia.",
     feedsTrendingSourceSearch: "Busca no diretório",
     feedsSuggestionSourceLocal: "Neste servidor",
     feedsBecauseYouFollow: "Porque você segue {title}",

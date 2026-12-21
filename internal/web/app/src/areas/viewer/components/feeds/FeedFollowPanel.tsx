@@ -5,6 +5,7 @@ import {
   EyeOff,
   LayoutGrid,
   List,
+  ListEnd,
   Play,
   Plus,
   Search,
@@ -25,7 +26,8 @@ import { Popover } from "@/components/ui/astryx-primitives";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { graphqlErrorCode } from "@/lib/api";
+import { ActionTooltip } from "@/components/ui/tooltip";
+import { getIdentityEpochSignal, graphqlErrorCode } from "@/lib/api";
 import {
   type FeedPreview,
   type FeedSearchResult,
@@ -55,6 +57,7 @@ import { formatDuration, playState } from "../../lib/trackList";
 import { preloadPlayer } from "../../player/preload";
 import { FeedDiscover } from "./FeedDiscover";
 import { PreviewDivider, previewRatio } from "./PreviewDivider";
+import { queueEpisode } from "./queueEpisode";
 import { useHiddenFeeds } from "./useHiddenFeeds";
 
 type SearchState =
@@ -233,6 +236,8 @@ function FeedFollowContent({
     const request = ++previewSeq.current;
     setExpanded(false);
     setSelected({ feedURL, title, artworkURL, description });
+    setPendingEntry(null);
+    setQueued(null);
     setPreviewError(null);
     if (previews[feedURL]) return;
     try {
@@ -253,18 +258,34 @@ function FeedFollowContent({
 
   // The server registers the episode's stream and answers with the Media it
   // plays as; the ordinary player takes it from there. No Subscription exists.
-  async function playPreview(feedURL: string, entryID: string, title: string) {
+  const [pendingEntry, setPendingEntry] = useState<string | null>(null);
+  const [queued, setQueued] = useState<string | null>(null);
+
+  async function playPreview(feedURL: string, entryID: string, title: string, enqueue = false) {
+    const epoch = getIdentityEpochSignal();
+    setPendingEntry(entryID);
+    setQueued(null);
     const request = ++previewSeq.current;
     setPreviewError(null);
     try {
       const preview = await previewFeed(feedURL, { libraryID, entryID });
-      if (request !== previewSeq.current) return;
+      // Queue intent survives browsing away, but never a profile change.
+      if (!enqueue && request !== previewSeq.current) return;
       if (!preview.mediaID) throw new Error("no media");
+      if (epoch?.aborted || epoch !== getIdentityEpochSignal()) return;
+      if (enqueue) {
+        await queueEpisode({ id: preview.mediaID, title }, identity, "end", epoch);
+        if (!epoch?.aborted && request === previewSeq.current) setQueued(entryID);
+        return;
+      }
       navigate(mediaPath("watch", preview.mediaID), {
         state: playState(identity, [], { id: preview.mediaID, title }),
       });
     } catch {
-      if (request === previewSeq.current) setPreviewError(t("feedsPreviewPlayFailed"));
+      if (request === previewSeq.current)
+        setPreviewError(t(enqueue ? "feedsActionFailed" : "feedsPreviewPlayFailed"));
+    } finally {
+      if (request === previewSeq.current) setPendingEntry(null);
     }
   }
 
@@ -300,6 +321,9 @@ function FeedFollowContent({
           <h4 className="m-0 text-base font-semibold">{t("discoverRecent")}</h4>
         )}
         {preview && !preview.entries.length && <p>{t("discoverEmpty")}</p>}
+        {preview && preview.entries.length > 0 && (
+          <span className="text-xs text-[var(--text-muted)]">{t("listenPreviewExpiry")}</span>
+        )}
         {preview && (
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {preview.entries.map((entry) => {
@@ -311,6 +335,7 @@ function FeedFollowContent({
                     type="button"
                     className="inline-grid size-9 shrink-0 place-items-center rounded-full bg-[var(--bg-raised)] text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
                     aria-label={t("feedsPreviewPlay", { title: entryTitle })}
+                    disabled={pendingEntry !== null}
                     onClick={() => void playPreview(feedURL, entry.entryID, entryTitle)}
                     onPointerEnter={preloadPlayer}
                     onFocus={preloadPlayer}
@@ -331,6 +356,23 @@ function FeedFollowContent({
                   {entry.durationSeconds > 0 && (
                     <span className="text-xs tabular-nums text-[var(--text-muted)]">
                       {formatDuration(entry.durationSeconds)}
+                    </span>
+                  )}
+                  <ActionTooltip label={t("listenAdd", { title: entryTitle })}>
+                    <button
+                      type="button"
+                      className="bf-row-play shrink-0"
+                      aria-label={t("listenAdd", { title: entryTitle })}
+                      disabled={pendingEntry !== null}
+                      aria-busy={pendingEntry === entry.entryID}
+                      onClick={() => void playPreview(feedURL, entry.entryID, entryTitle, true)}
+                    >
+                      {queued === entry.entryID ? <Check aria-hidden /> : <ListEnd aria-hidden />}
+                    </button>
+                  </ActionTooltip>
+                  {queued === entry.entryID && (
+                    <span role="status" className="sr-only">
+                      {t("cardQueuedEnd", { title: entryTitle })}
                     </span>
                   )}
                 </li>

@@ -22,4 +22,4 @@
 ## 5. Show details
 - [x] 5.1 Check fixed artwork dimensions, metadata, older servers and dated episodes.
 
-- [ ] Verify playing and queueing unfollowed episodes in Discover and Up Next.
+- [x] Verify playing and queueing unfollowed episodes in Discover and Up Next.
