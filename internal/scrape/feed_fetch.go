@@ -34,6 +34,10 @@ type FeedResult struct {
 // because public feeds move between hosts. A feed carrying Authorization or
 // URL userinfo remains pinned to its original origin.
 func (e *Engine) FetchFeed(ctx context.Context, rawURL, etag, lastModified, authHeader string) (FeedResult, error) {
+	return e.fetchConditional(ctx, rawURL, etag, lastModified, authHeader, e.maxFeedBytes)
+}
+
+func (e *Engine) fetchConditional(ctx context.Context, rawURL, etag, lastModified, authHeader string, limit int64) (FeedResult, error) {
 	current, err := url.Parse(rawURL)
 	if err != nil {
 		// Never wrap the parse error: it embeds the raw URL.
@@ -89,7 +93,7 @@ func (e *Engine) FetchFeed(ctx context.Context, rawURL, etag, lastModified, auth
 			current = next
 			continue
 		}
-		result, err := e.readFeedResponse(current, resp, etag, lastModified, temporary)
+		result, err := readFeedResponse(current, resp, etag, lastModified, temporary, limit)
 		_ = resp.Body.Close()
 		if err != nil {
 			return FeedResult{}, err
@@ -119,7 +123,7 @@ func redirectTarget(current *url.URL, resp *http.Response) (*url.URL, bool) {
 	return next, true
 }
 
-func (e *Engine) readFeedResponse(current *url.URL, resp *http.Response, etag, lastModified string, temporary bool) (FeedResult, error) {
+func readFeedResponse(current *url.URL, resp *http.Response, etag, lastModified string, temporary bool, limit int64) (FeedResult, error) {
 	ccValues := resp.Header.Values("Cache-Control")
 	hasCacheControl := hasNonEmptyCacheControl(ccValues)
 	maxAge := parseCacheControlMaxAge(ccValues)
@@ -133,12 +137,12 @@ func (e *Engine) readFeedResponse(current *url.URL, resp *http.Response, etag, l
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return FeedResult{}, &statusError{host: current.Hostname(), code: resp.StatusCode, temporaryFeedRedirect: temporary}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, e.maxResponseBytes+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return FeedResult{}, sanitizedTransportError(current, err)
 	}
-	if int64(len(data)) > e.maxResponseBytes {
-		return FeedResult{}, fmt.Errorf("%w: response from %s exceeds the %d-byte cap", ErrResponseTooLarge, current.Hostname(), e.maxResponseBytes)
+	if int64(len(data)) > limit {
+		return FeedResult{}, fmt.Errorf("%w: response from %s exceeds the %d-byte cap", ErrResponseTooLarge, current.Hostname(), limit)
 	}
 	return FeedResult{
 		ConditionalResult: ConditionalResult{

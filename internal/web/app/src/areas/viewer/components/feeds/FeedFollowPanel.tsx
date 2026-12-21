@@ -54,6 +54,7 @@ import { mediaPath } from "../../lib/mediaAddress";
 import { formatDuration, playState } from "../../lib/trackList";
 import { preloadPlayer } from "../../player/preload";
 import { FeedDiscover } from "./FeedDiscover";
+import { PreviewDivider, previewRatio } from "./PreviewDivider";
 import { useHiddenFeeds } from "./useHiddenFeeds";
 
 type SearchState =
@@ -80,7 +81,12 @@ function localeSubtags(locale: string): { language?: string; region?: string } {
 // followed feed's row shows before confirming.
 export function FeedFollowPanel(props: React.ComponentProps<typeof FeedFollowContent>) {
   const identity = useViewerIdentity();
-  return <FeedFollowContent key={JSON.stringify([identity, props.libraryID])} {...props} />;
+  return (
+    <FeedFollowContent
+      key={JSON.stringify([identity, props.libraryID, props.discover])}
+      {...props}
+    />
+  );
 }
 
 function FeedFollowContent({
@@ -88,9 +94,11 @@ function FeedFollowContent({
   onFollowed,
   beforeDiscovery,
   discover = false,
+  follows = [],
 }: {
   beforeDiscovery?: ReactNode;
   discover?: boolean;
+  follows?: string[];
   libraryID: string;
   onFollowed: (subscription: FeedSubscription) => void;
 }) {
@@ -101,9 +109,19 @@ function FeedFollowContent({
   const navigate = useNavigate();
   const [selected, setSelected] = useState<FeedSearchResult | null>(null);
   const previewOpen = selected?.feedURL;
+  const [size, setSize] = useState(() => {
+    try {
+      const value = Number(localStorage.getItem("beamfall.discover.coverSize"));
+      if (value >= 88 && value <= 200) return value;
+    } catch {}
+    return 128;
+  });
   const [list, setList] = useState(false);
   const host = useRef<HTMLElement>(null);
-  const [wide, setWide] = useState(false);
+  const [width, setWidth] = useState(0);
+  const [ratio, setRatio] = useState(previewRatio);
+  const wide = width >= 660;
+  const pane = Math.max(300, Math.min(width - 340, Math.round(ratio * width)));
   const previewSeq = useRef(0);
   useLayoutEffect(
     () => () => {
@@ -122,7 +140,7 @@ function FeedFollowContent({
   useEffect(() => {
     if (!discover || !host.current || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWide(entry.contentRect.width >= 660);
+      if (entry) setWidth(Math.floor(entry.contentRect.width));
     });
     observer.observe(host.current);
     return () => observer.disconnect();
@@ -132,9 +150,7 @@ function FeedFollowContent({
     setSelected(null);
   }
   const [previews, setPreviews] = useState<Record<string, FeedPreview>>({});
-  const [previewError, setPreviewError] = useState<
-    "feedsPreviewFailed" | "feedsPreviewPlayFailed" | null
-  >(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const id = useId();
   const locale = useDisplayLocale();
   const [input, setInput] = useState("");
@@ -207,8 +223,9 @@ function FeedFollowContent({
     title: string,
     artworkURL?: string | null,
     description?: string | null,
+    retry = false,
   ) {
-    if (previewOpen === feedURL) {
+    if (!retry && previewOpen === feedURL) {
       closePreview();
       return;
     }
@@ -220,8 +237,15 @@ function FeedFollowContent({
       const preview = await previewFeed(feedURL, { libraryID });
       if (request !== previewSeq.current) return;
       setPreviews((prev) => ({ ...prev, [feedURL]: preview }));
-    } catch {
-      if (request === previewSeq.current) setPreviewError("feedsPreviewFailed");
+    } catch (err) {
+      const reason = followErrorClass(err);
+      if (request === previewSeq.current)
+        setPreviewError(
+          t("feedsPreviewFailed") +
+            (reason
+              ? " " + t(reason === "parse" ? "discoverReadLimit" : errorClassKey(reason))
+              : ""),
+        );
     }
   }
 
@@ -238,7 +262,7 @@ function FeedFollowContent({
         state: playState(identity, [], { id: preview.mediaID, title }),
       });
     } catch {
-      if (request === previewSeq.current) setPreviewError("feedsPreviewPlayFailed");
+      if (request === previewSeq.current) setPreviewError(t("feedsPreviewPlayFailed"));
     }
   }
 
@@ -254,8 +278,20 @@ function FeedFollowContent({
         )}
         {previewError && (
           <span role="alert" className="text-sm text-[var(--text-muted)]">
-            {t(previewError)}
+            {previewError}
           </span>
+        )}
+        {previewError && !preview && selected && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="self-start"
+            onClick={() =>
+              void togglePreview(feedURL, title, selected.artworkURL, selected.description, true)
+            }
+          >
+            {t("tryAgain")}
+          </Button>
         )}
         {preview && !preview.entries.length && <p>{t("discoverEmpty")}</p>}
         {preview && (
@@ -378,6 +414,7 @@ function FeedFollowContent({
         type="button"
         variant="ghost"
         size="icon"
+        disabled={hidden.busy || hidden.failed}
         title={action}
         aria-label={action}
         className={
@@ -387,7 +424,7 @@ function FeedFollowContent({
         }
         onClick={() => {
           if (previewURL && previewURL === previewOpen) closePreview();
-          hidden.toggle(row.key);
+          void hidden.toggle(row.key);
         }}
       >
         {dismissed ? <Eye /> : <EyeOff />}
@@ -503,11 +540,19 @@ function FeedFollowContent({
     return (
       <>
         <ul
+          style={
+            discover && !list
+              ? {
+                  gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${size}px),1fr))`,
+                  columnGap: size < 120 ? 12 : 18,
+                }
+              : undefined
+          }
           className={
             discover
               ? list
                 ? "bf-directory bf-directory-list m-0 grid list-none p-0"
-                : "bf-directory m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-x-5 gap-y-6 p-0"
+                : "bf-directory m-0 grid list-none gap-y-5 p-0"
               : "m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-x-8 p-0"
           }
         >
@@ -671,21 +716,60 @@ function FeedFollowContent({
         )}
       </form>
 
-      {chart && hidden.count > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" aria-pressed={hidden.reveal} onClick={hidden.flip}>
-            <EyeOff aria-hidden />
-            {t("discoverHidden", { count: hidden.count })}
-          </Button>
-          {hidden.reveal && (
-            <Button size="sm" variant="ghost" onClick={() => hidden.toggle()}>
-              {t("discoverReset")}
-            </Button>
+      {discover && (!list || (chart && hidden.count > 0)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {!list && (
+            <label className="flex items-center gap-3 text-sm text-[var(--text-secondary)]">
+              {t("discoverSize")}
+              <input
+                type="range"
+                min={88}
+                max={200}
+                step={8}
+                value={size}
+                className="w-28 cursor-pointer accent-[var(--accent)]"
+                onChange={(event) => {
+                  const value = event.currentTarget.valueAsNumber;
+                  setSize(value);
+                  try {
+                    localStorage.setItem("beamfall.discover.coverSize", String(value));
+                  } catch {}
+                }}
+              />
+            </label>
+          )}
+          {chart && hidden.count > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                aria-pressed={hidden.reveal}
+                onClick={hidden.flip}
+              >
+                <EyeOff aria-hidden />
+                {t("discoverHidden", { count: hidden.count })}
+              </Button>
+              {hidden.reveal && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={hidden.busy || hidden.failed}
+                  onClick={() => void hidden.toggle()}
+                >
+                  {t("discoverReset")}
+                </Button>
+              )}
+            </div>
           )}
         </div>
       )}
       {discover && hidden.failed && (
-        <InlineAlert tone="danger">{t("discoverSaveFailed")}</InlineAlert>
+        <InlineAlert tone="danger">
+          {t("discoverSyncFailed")}{" "}
+          <Button variant="outline" size="sm" disabled={hidden.busy} onClick={hidden.retry}>
+            {t("tryAgain")}
+          </Button>
+        </InlineAlert>
       )}
       {!discover && policies}
 
@@ -722,11 +806,12 @@ function FeedFollowContent({
         </ul>
       )}
       <div
-        className={
+        style={
           discover && selected && wide
-            ? "grid grid-cols-[minmax(0,1fr)_minmax(20rem,38%)] items-start gap-6"
-            : "min-w-0"
+            ? { gridTemplateColumns: `minmax(0,1fr) 24px ${pane}px` }
+            : undefined
         }
+        className={discover && selected && wide ? "grid items-start" : "min-w-0"}
       >
         <div className="min-w-0">
           {state.kind === "results" && state.results.length > 0 && resultList(state.results)}
@@ -739,6 +824,11 @@ function FeedFollowContent({
           >
             <FeedDiscover
               discover={discover}
+              libraryID={libraryID}
+              follows={follows}
+              personalize={hidden.personalize}
+              hidden={hidden.has}
+              reveal={hidden.reveal}
               query={chart && !asFeedURL(input.trim()) ? input.trim() : ""}
               onCategory={() => {
                 setInput("");
@@ -753,22 +843,31 @@ function FeedFollowContent({
         </div>
         {detail &&
           (wide ? (
-            <aside
-              key={previewOpen}
-              aria-label={selected?.title}
-              className="sticky top-20 flex max-h-[calc(100dvh-11rem)] flex-col gap-4 overflow-y-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
-            >
-              <Button
-                size="icon"
-                variant="ghost"
-                className="absolute end-2 top-2"
-                aria-label={t("dialogClose")}
-                onClick={closePreview}
+            <>
+              <PreviewDivider
+                width={width}
+                pane={pane}
+                resize={setRatio}
+                controls={id + "-detail"}
+              />
+              <aside
+                id={id + "-detail"}
+                key={previewOpen}
+                aria-label={selected?.title}
+                className="sticky top-20 flex max-h-[calc(100dvh-11rem)] flex-col gap-4 overflow-y-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
               >
-                <X />
-              </Button>
-              {detail}
-            </aside>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="absolute end-2 top-2"
+                  aria-label={t("dialogClose")}
+                  onClick={closePreview}
+                >
+                  <X />
+                </Button>
+                {detail}
+              </aside>
+            </>
           ) : (
             <Dialog
               open

@@ -1437,6 +1437,7 @@ export interface SubscriptionHealth {
 /** A followed feed as the feed home shows it (graph.SubscriptionInfo, the
  * CORE-2957 selection). Never selects feedURL: it is secret-class. */
 export interface FeedSubscription extends SubscriptionHealth {
+  followed?: boolean;
   id: string;
   libraryID: string;
   title: string;

@@ -208,9 +208,9 @@ func WithTimeout(timeout time.Duration) Option {
 	return func(e *Engine) { e.timeout = timeout }
 }
 
-// WithMaxResponseBytes overrides the response size cap (default 5 MiB).
+// WithMaxResponseBytes overrides the response size cap (default 5 MiB, 10 MiB for subscription feeds).
 func WithMaxResponseBytes(limit int64) Option {
-	return func(e *Engine) { e.maxResponseBytes = limit }
+	return func(e *Engine) { e.maxResponseBytes, e.maxFeedBytes = limit, limit }
 }
 
 // WithReleaseVersion sets the Beamfall version advertised to upstreams.
@@ -273,6 +273,7 @@ type Engine struct {
 	config           ConfigSource
 	timeout          time.Duration
 	maxResponseBytes int64
+	maxFeedBytes     int64
 	userAgent        string
 	insecureLoopback bool
 	client           *http.Client
@@ -326,6 +327,7 @@ func New(opts ...Option) *Engine {
 	e := &Engine{
 		timeout:          defaultTimeout,
 		maxResponseBytes: defaultMaxResponseBytes,
+		maxFeedBytes:     10 << 20,
 		userAgent:        fmt.Sprintf(userAgentFormat, "development"),
 		tokens:           map[string]cachedToken{},
 		lastRequest:      map[string]time.Time{},

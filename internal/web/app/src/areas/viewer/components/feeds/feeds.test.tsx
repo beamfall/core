@@ -9,8 +9,10 @@ import {
   type FeedSearchResult,
   type FeedSubscription,
   fetchCategoryFeeds,
+  fetchClientPrefs,
   fetchFeedCategories,
   fetchFollowSuggestions,
+  fetchSourceItems,
   fetchTrendingFeeds,
   followFeed,
   previewFeed,
@@ -19,6 +21,7 @@ import {
   type SubscriptionEntry,
   type SubscriptionHealth,
   searchFeeds,
+  setClientPref,
   setFollow,
   setSubscriptionDownloadPolicy,
   setWatched,
@@ -52,6 +55,9 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/graphql")>();
   return {
     ...actual,
+    fetchClientPrefs: vi.fn(),
+    setClientPref: vi.fn(),
+    fetchSourceItems: vi.fn(),
     searchFeeds: vi.fn(),
     fetchTrendingFeeds: vi.fn(),
     fetchFeedCategories: vi.fn(),
@@ -73,6 +79,18 @@ vi.mock("@/lib/session", () => ({
 }));
 
 beforeEach(() => {
+  const prefs = new Map<string, string>();
+  vi.mocked(fetchClientPrefs)
+    .mockReset()
+    .mockImplementation(async () => [...prefs].map(([key, value]) => ({ key, value })));
+  vi.mocked(setClientPref)
+    .mockReset()
+    .mockImplementation(async (key, value) => {
+      if (value) prefs.set(key, value);
+      else prefs.delete(key);
+      return { key };
+    });
+  vi.mocked(fetchSourceItems).mockReset().mockResolvedValue([]);
   vi.mocked(editServerQueue).mockReset();
   vi.mocked(searchFeeds).mockReset();
   vi.mocked(fetchTrendingFeeds).mockReset();
@@ -276,6 +294,20 @@ describe("FeedFollowPanel", () => {
     expect(screen.queryByRole("heading", { name: "Trending" })).not.toBeInTheDocument();
   });
 
+  it("keeps local recommendations visible without a directory chart", async () => {
+    vi.mocked(fetchFollowSuggestions).mockResolvedValue([
+      {
+        anchorTitle: "Science",
+        via: ["Earth"],
+        items: [{ subscriptionID: "local", title: "Planet", source: "local" }],
+      },
+    ]);
+    wrap(<FeedFollowPanel discover libraryID="lib" onFollowed={vi.fn()} />);
+    await screen.findByText("Planet");
+    expect(screen.queryByRole("button", { name: "Trending" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "For you" })).toBeInTheDocument();
+  });
+
   it("shows on-box suggestions labelled with their provenance and what they share", async () => {
     const user = userEvent.setup();
     vi.mocked(fetchFollowSuggestions).mockResolvedValue([
@@ -420,6 +452,68 @@ describe("FeedFollowPanel", () => {
     expect(screen.getByText("Left")).toBeInTheDocument();
   });
 
+  it("imports only the active profile and keeps unconfirmed legacy dismissals for retry", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("beamfall.hiddenFeeds.v1.p1", JSON.stringify(["abc", "def"]));
+    localStorage.setItem("beamfall.hiddenFeeds.v1.p2", JSON.stringify(["ghi"]));
+    vi.mocked(setClientPref)
+      .mockResolvedValueOnce({ key: "web.discover.hidden.abc" })
+      .mockRejectedValueOnce(new Error("offline"));
+    wrap(<FeedFollowPanel discover libraryID="lib" onFollowed={vi.fn()} />);
+    await screen.findByText("Could not sync hidden shows with your profile.");
+    expect(localStorage.getItem("beamfall.hiddenFeeds.v1.p1")).toBe('["def"]');
+    expect(fetchSourceItems).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(localStorage.getItem("beamfall.hiddenFeeds.v1.p1")).toBeNull());
+    expect(localStorage.getItem("beamfall.hiddenFeeds.v1.p2")).toBe('["ghi"]');
+    localStorage.removeItem("beamfall.hiddenFeeds.v1.p2");
+  });
+
+  it("prioritizes related results using opted-in history and keeps Trending accessible", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchClientPrefs).mockResolvedValue([{ key: "recommend.opt-in", value: "on" }]);
+    vi.mocked(fetchSourceItems).mockResolvedValue([
+      {
+        kind: "media",
+        title: "Stars",
+        id: "1",
+        mediaClass: "audio",
+        container: { id: "a", title: "Space research" },
+      },
+    ]);
+    vi.mocked(fetchTrendingFeeds).mockResolvedValue(
+      ["Other", "Space science"].map((title) => ({
+        title,
+        feedURL: "https://example.org/" + title,
+        source: "directory-chart" as const,
+      })),
+    );
+    wrap(<FeedFollowPanel discover libraryID="lib" onFollowed={vi.fn()} />);
+    await screen.findByRole("button", { name: "For you" });
+    expect(screen.getByText("Space science")).toBeInTheDocument();
+    expect(screen.queryByText("Other")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Trending" }));
+    expect(screen.getByText("Other")).toBeInTheDocument();
+  });
+
+  it("retries a classified preview failure without following", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchTrendingFeeds).mockResolvedValue([
+      { title: "Daily", feedURL: "https://example.org/a", source: "directory-chart" },
+    ]);
+    vi.mocked(previewFeed)
+      .mockRejectedValueOnce(new Error("feed could not be read: network"))
+      .mockResolvedValueOnce({
+        title: "Daily",
+        entries: [{ entryID: "1", title: "Pilot", durationSeconds: 60 }],
+      });
+    wrap(<FeedFollowPanel discover libraryID="lib" onFollowed={vi.fn()} />);
+    await user.click(await screen.findByText("Daily"));
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByText("Pilot");
+    expect(followFeed).not.toHaveBeenCalled();
+  });
+
   it("hides a chart item across visits and categories, then restores it", async () => {
     const user = userEvent.setup();
     const item = {
@@ -434,7 +528,11 @@ describe("FeedFollowPanel", () => {
     const view = wrap(panel);
     await user.click(await screen.findByRole("button", { name: "Hide Daily from Discover" }));
     expect(screen.queryByText("Daily")).toBeNull();
-    expect(localStorage.getItem("beamfall.hiddenFeeds.v1.p1")).not.toContain(item.feedURL);
+    expect(setClientPref).toHaveBeenCalledWith(
+      expect.stringMatching(/^web\.discover\.hidden\.[a-z0-9]+$/),
+      "on",
+    );
+    expect(localStorage.getItem("beamfall.hiddenFeeds.v1.p1")).toBeNull();
     view.unmount();
     wrap(panel);
     await screen.findByText("All results here are hidden.");

@@ -211,6 +211,7 @@ export function LibraryFeedsPage() {
             {canFollow && (!feedLibrary || view || !items.length) && (
               <FeedFollowPanel
                 discover={view?.id === "discover"}
+                follows={items.filter((item) => item.followed).map((item) => item.title)}
                 key={libraryID}
                 libraryID={libraryID}
                 onFollowed={onFollowed}

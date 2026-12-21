@@ -11,9 +11,12 @@ import {
   fetchCategoryFeeds,
   fetchFeedCategories,
   fetchFollowSuggestions,
+  fetchSourceItems,
   fetchTrendingFeeds,
+  type SourceItem,
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import { discoveryPicks } from "./discoveryRanking";
 
 type CategoryState =
   | { kind: "none" }
@@ -28,6 +31,11 @@ type CategoryState =
 // renders nothing, so a server with no directory shows only on-box rows.
 export function FeedDiscover({
   discover = false,
+  libraryID,
+  follows = [],
+  personalize = false,
+  hidden = () => false,
+  reveal = false,
   query = "",
   onCategory,
   language,
@@ -36,6 +44,11 @@ export function FeedDiscover({
   renderSuggestions,
 }: {
   discover?: boolean;
+  libraryID?: string;
+  follows?: string[];
+  personalize?: boolean;
+  hidden?: (value: string) => boolean;
+  reveal?: boolean;
   query?: string;
   onCategory?: () => void;
   language?: string;
@@ -95,6 +108,33 @@ export function FeedDiscover({
     }
   }
 
+  const [history, setHistory] = useState<SourceItem[]>([]);
+  useEffect(() => {
+    if (!personalize || !libraryID) {
+      setHistory([]);
+      return;
+    }
+    const controller = new AbortController();
+    fetchSourceItems(
+      {
+        kind: "recently-played",
+        libraryID,
+        entityID: "",
+        fieldFilters: null,
+        limit: 40,
+        offset: 0,
+      },
+      controller.signal,
+    )
+      .then((rows) => {
+        if (!controller.signal.aborted) setHistory(rows);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHistory([]);
+      });
+    return () => controller.abort();
+  }, [libraryID, personalize]);
+  const [showChart, setShowChart] = useState(false);
   const [open, setOpen] = useState(false);
   if (query) {
     const normalize = (value: string) =>
@@ -129,6 +169,13 @@ export function FeedDiscover({
       </section>
     );
   }
+  const picks =
+    discover && !reveal && category.kind === "none"
+      ? discoveryPicks(trending, suggestions, follows, personalize ? history : [], hidden)
+      : null;
+  const hasPicks = !!picks && (picks.ranked.length > 0 || picks.related.length > 0);
+  const canChoose = hasPicks && trending.length > 0;
+  const showingPicks = hasPicks && (!canChoose || !showChart);
   const choices = (
     <ul className="m-0 flex list-none gap-2 flex-wrap p-0">
       <li>
@@ -166,25 +213,54 @@ export function FeedDiscover({
       })}
     </ul>
   );
+  const switcher = canChoose && (
+    <div className="flex items-center gap-2">
+      <Button
+        variant={showChart ? "ghost" : "secondary"}
+        aria-pressed={!showChart}
+        onClick={() => {
+          setShowChart(false);
+          onCategory?.();
+        }}
+      >
+        {t("discoverPicks")}
+      </Button>
+      <Button
+        variant={showChart ? "secondary" : "ghost"}
+        aria-pressed={showChart}
+        onClick={() => {
+          setShowChart(true);
+          onCategory?.();
+        }}
+      >
+        {t("feedsTrendingHeading")}
+      </Button>
+    </div>
+  );
   return (
     <>
+      {!categories.length && switcher}
       {categories.length > 0 && (
         <section aria-labelledby={`${id}-categories`} className="flex flex-col gap-2">
           <h3 id={`${id}-categories`} className="sr-only">
             {t("feedsCategoriesHeading")}
           </h3>
           {discover ? (
-            <div className="flex items-center justify-between gap-2">
-              <h3
-                className="bf-section-title m-0"
-                id={category.kind === "none" ? id + "-trending" : id + "-category"}
-              >
-                {category.kind !== "none"
-                  ? category.category.label
-                  : trending.length
-                    ? t("feedsTrendingHeading")
-                    : t("feedsCategoriesHeading")}
-              </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {switcher || (
+                <h3
+                  className="bf-section-title m-0"
+                  id={category.kind === "none" ? id + "-trending" : id + "-category"}
+                >
+                  {category.kind !== "none"
+                    ? category.category.label
+                    : showingPicks
+                      ? t("discoverPicks")
+                      : trending.length
+                        ? t("feedsTrendingHeading")
+                        : t("feedsCategoriesHeading")}
+                </h3>
+              )}
               <Popover.Root open={open} onOpenChange={setOpen}>
                 <Popover.Trigger render={<Button variant="ghost" size="sm" />}>
                   {category.kind === "none" ? t("listenCategories") : t("feedsCategoriesHeading")}{" "}
@@ -232,11 +308,38 @@ export function FeedDiscover({
           )}
         </section>
       )}
-      {category.kind === "none" && (
+      {picks && showingPicks && (
+        <section className="flex flex-col gap-3" aria-labelledby={id + "-picks"}>
+          <h3
+            id={id + "-picks"}
+            className={canChoose || categories.length ? "sr-only" : "bf-section-title m-0"}
+          >
+            {t("discoverPicks")}
+          </h3>
+          <p className="text-sm text-[var(--text-secondary)]">
+            {t(personalize ? "discoverWhy" : "discoverWhyFollows")}
+          </p>
+          {picks.ranked.length > 0 && renderResults(picks.ranked)}
+          {picks.related.map((group, index) => (
+            <div key={group.anchorTitle + index}>
+              <h4 className="text-sm font-medium">
+                {t("feedsBecauseYouFollow", { title: group.anchorTitle })}
+              </h4>
+              {group.via.length > 0 && (
+                <p className="text-xs text-[var(--text-muted)]">
+                  {t("feedsSuggestionVia", { names: group.via.join(", ") })}
+                </p>
+              )}
+              {renderSuggestions(group.items)}
+            </div>
+          ))}
+        </section>
+      )}
+      {category.kind === "none" && !showingPicks && (
         <>
           {trending.length > 0 && (
-            <section aria-labelledby={`${id}-trending`} className="flex flex-col gap-2">
-              {(!discover || !categories.length) && (
+            <section aria-label={t("feedsTrendingHeading")} className="flex flex-col gap-2">
+              {(!discover || !categories.length) && !hasPicks && (
                 <h3 id={`${id}-trending`} className="bf-section-title m-0">
                   {t("feedsTrendingHeading")}
                 </h3>
@@ -244,23 +347,24 @@ export function FeedDiscover({
               {renderResults(trending)}
             </section>
           )}
-          {suggestions.map((group, index) => (
-            <section
-              key={`${group.anchorTitle}-${index}`}
-              aria-labelledby={`${id}-suggest-${index}`}
-              className="flex flex-col gap-2"
-            >
-              <h3 id={`${id}-suggest-${index}`} className="bf-section-title m-0">
-                {t("feedsBecauseYouFollow", { title: group.anchorTitle })}
-              </h3>
-              {group.via.length > 0 && (
-                <p className="m-0 text-sm text-[var(--text-muted)]">
-                  {t("feedsSuggestionVia", { names: group.via.join(", ") })}
-                </p>
-              )}
-              {renderSuggestions(group.items)}
-            </section>
-          ))}
+          {(!picks || (!hasPicks && !trending.length)) &&
+            suggestions.map((group, index) => (
+              <section
+                key={`${group.anchorTitle}-${index}`}
+                aria-labelledby={`${id}-suggest-${index}`}
+                className="flex flex-col gap-2"
+              >
+                <h3 id={`${id}-suggest-${index}`} className="bf-section-title m-0">
+                  {t("feedsBecauseYouFollow", { title: group.anchorTitle })}
+                </h3>
+                {group.via.length > 0 && (
+                  <p className="m-0 text-sm text-[var(--text-muted)]">
+                    {t("feedsSuggestionVia", { names: group.via.join(", ") })}
+                  </p>
+                )}
+                {renderSuggestions(group.items)}
+              </section>
+            ))}
           <EditionsSlot />
         </>
       )}

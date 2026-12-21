@@ -817,7 +817,12 @@ let clientPrefsInflight: Promise<ClientPref[]> | null = null;
  * player page and the capability probe do, on the same load) share one round
  * trip; the next call after it settles reads afresh (CORE-1368).
  */
-export function fetchClientPrefs(): Promise<ClientPref[]> {
+export function fetchClientPrefs(signal?: AbortSignal): Promise<ClientPref[]> {
+  // A cancellable, identity-bound read must not join a previous viewer's request.
+  if (signal)
+    return graphql<{ clientPrefs: ClientPref[] | null }>(CLIENT_PREFS_QUERY, {}, signal).then(
+      (data) => data.clientPrefs ?? [],
+    );
   if (clientPrefsInflight) return clientPrefsInflight;
   const request = graphql<{ clientPrefs: ClientPref[] | null }>(CLIENT_PREFS_QUERY, {}).then(
     (data) => data.clientPrefs ?? [],

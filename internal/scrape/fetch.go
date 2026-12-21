@@ -289,7 +289,7 @@ func (e *Engine) FetchConditional(ctx context.Context, rawURL, etag, lastModifie
 }
 
 func (e *Engine) FetchConditionalAuth(ctx context.Context, rawURL, etag, lastModified string, authHeader string) (ConditionalResult, error) {
-	result, err := e.FetchFeed(ctx, rawURL, etag, lastModified, authHeader)
+	result, err := e.fetchConditional(ctx, rawURL, etag, lastModified, authHeader, e.maxResponseBytes)
 	return result.ConditionalResult, err
 }
 

@@ -41,7 +41,8 @@ export const profileSearchStrings = {
     settingsReduceMotionLead: "Minimize non-essential animations across the app.",
     settingsRecommendHeading: "Recommendations",
     settingsRecommendOptIn: "Personalized recommendations",
-    settingsRecommendOptInLead: "Let “Suggested for you” search use what this profile has watched.",
+    settingsRecommendOptInLead:
+      "Use this profile’s viewing and listening history for “Suggested for you” search and Discover.",
     settingsCreditsHeading: "Credits",
     settingsCreditsLead: "Metadata on this server comes from these sources.",
     settingsManagedNote:
@@ -101,7 +102,7 @@ export const profileSearchStrings = {
     settingsRecommendHeading: "Recommandations",
     settingsRecommendOptIn: "Recommandations personnalisées",
     settingsRecommendOptInLead:
-      "Permettre à la recherche « Suggestions pour vous » d’utiliser ce que ce profil a regardé.",
+      "Utiliser l’historique de visionnage et d’écoute de ce profil pour la recherche « Suggestions pour vous » et Découvrir.",
     settingsCreditsHeading: "Crédits",
     settingsCreditsLead: "Les métadonnées de ce serveur proviennent de ces sources.",
     settingsManagedNote:
@@ -160,7 +161,7 @@ export const profileSearchStrings = {
     settingsRecommendHeading: "Empfehlungen",
     settingsRecommendOptIn: "Personalisierte Empfehlungen",
     settingsRecommendOptInLead:
-      "Erlaubt der Suche „Für dich vorgeschlagen“, zu nutzen, was dieses Profil angesehen hat.",
+      "Den Wiedergabe- und Hörverlauf dieses Profils für die Suche „Für dich vorgeschlagen“ und Entdecken verwenden.",
     settingsCreditsHeading: "Quellenangaben",
     settingsCreditsLead: "Die Metadaten auf diesem Server stammen aus diesen Quellen.",
     settingsManagedNote:
@@ -221,7 +222,7 @@ export const profileSearchStrings = {
     settingsRecommendHeading: "Recomendaciones",
     settingsRecommendOptIn: "Recomendaciones personalizadas",
     settingsRecommendOptInLead:
-      "Permite que la búsqueda «Sugerencias para ti» use lo que este perfil ha visto.",
+      "Usar el historial de reproducción de este perfil para la búsqueda «Sugerencias para ti» y Descubrir.",
     settingsCreditsHeading: "Créditos",
     settingsCreditsLead: "Los metadatos de este servidor provienen de estas fuentes.",
     settingsManagedNote:
@@ -280,7 +281,7 @@ export const profileSearchStrings = {
     settingsRecommendHeading: "Recomendações",
     settingsRecommendOptIn: "Recomendações personalizadas",
     settingsRecommendOptInLead:
-      "Permite que a busca “Sugestões para você” use o que este perfil assistiu.",
+      "Usar o histórico de reprodução deste perfil para a busca “Sugestões para você” e Descobrir.",
     settingsCreditsHeading: "Créditos",
     settingsCreditsLead: "Os metadados deste servidor vêm destas fontes.",
     settingsManagedNote:

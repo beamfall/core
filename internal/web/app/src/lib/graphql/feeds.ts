@@ -19,7 +19,7 @@ import type {
 } from "./types";
 
 const FEED_SUBSCRIPTION_FIELDS =
-  "id libraryID title downloadPolicy downloadLatestN healthStatus lastErrorClass failingSince nextPollAt lastPolledAt entryCount downloadedCount catalogBytes";
+  "id libraryID title followed downloadPolicy downloadLatestN healthStatus lastErrorClass failingSince nextPollAt lastPolledAt entryCount downloadedCount catalogBytes";
 
 const SEARCH_FEEDS_QUERY =
   "query SearchFeeds($query: String!) { searchFeeds(query: $query) { title feedURL artworkURL description } }";

@@ -13,8 +13,8 @@
 - [x] 3.3 Check split browsing and narrow layouts.
 
 ## 4. Profile discovery
-- [ ] 4.1 Sync and import hidden shows, verify profile isolation and retry.
-- [ ] 4.2 Prioritize related shows and respect history preferences.
-- [ ] 4.3 Verify pane resizing and preview recovery.
-- [ ] 4.4 Test feed bounds and a long-running public show.
-- [ ] 4.5 Check adjustable artwork size.
+- [x] 4.1 Sync and import hidden shows, verify profile isolation and retry.
+- [x] 4.2 Prioritize related shows and respect history preferences.
+- [x] 4.3 Verify pane resizing and preview recovery.
+- [x] 4.4 Test feed bounds and a long-running public show.
+- [x] 4.5 Check adjustable artwork size.
