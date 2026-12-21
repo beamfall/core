@@ -8,7 +8,9 @@ either credential.
 
 1. Stop Beamfall and any other writers. Keep a protected, independent copy
    of the source including its databases, WAL files, secrets and encrypted
-   originals. Leave the working directory intact.
+   originals. Leave the working directory intact. On Windows, retain the
+   stopped server’s `server.lock` file. Windows recovery requires it because
+   the command cannot safely remove an open temporary lock there.
 2. Choose a new output name under a trusted, private directory on encrypted
    storage with room for the entire data directory and temporary databases.
    Use real paths without symbolic links or parent (`..`) components. Run under the server account.

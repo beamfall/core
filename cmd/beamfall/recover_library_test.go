@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +148,13 @@ func TestRecoverLibraryOffline(t *testing.T) {
 			t.Fatal("unexpected output")
 		}
 	}
+	if _, err := files.Lstat(serverLockName); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("expected a lockless source")
+	}
+	refuse(run(ctx, "incorrect", key.Display))
+	if _, err := files.Lstat(serverLockName); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("refusal left a lock on the original")
+	}
 	release, err := lockServeDataDir(source)
 	must(err)
 	e := run(ctx, admin, key.Display)
@@ -156,7 +164,14 @@ func TestRecoverLibraryOffline(t *testing.T) {
 	}
 	refuse(e)
 	refuse(run(ctx, "incorrect", key.Display))
+	lock, err := files.Lstat(serverLockName)
+	must(err)
 	refuse(run(ctx, admin, "wrong-key"))
+	retained, err := files.Lstat(serverLockName)
+	must(err)
+	if !os.SameFile(lock, retained) {
+		t.Fatal("replaced existing server lock")
+	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	refuse(run(canceled, admin, key.Display))
@@ -252,7 +267,15 @@ func TestRecoverLibraryOffline(t *testing.T) {
 	if !errors.Is(late.Err(), context.Canceled) {
 		t.Fatal("never reached post-repair copy")
 	}
+	if runtime.GOOS != "windows" {
+		must(files.Remove(serverLockName))
+	}
 	must(run(ctx, admin, key.Display))
+	if runtime.GOOS != "windows" {
+		if _, err := files.Lstat(serverLockName); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("successful repair left a new source lock")
+		}
+	}
 	if _, err := root.Stat("libenc-bundle-" + id); err != nil {
 		t.Fatal("original bundle moved")
 	}

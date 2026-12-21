@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/beamfall/core/internal/app"
@@ -112,7 +113,7 @@ func recoverOffline(ctx context.Context, source, output string, id store.Library
 	if info, e := root.Lstat(filepath.Join("db", "catalog.db")); e != nil || !info.Mode().IsRegular() {
 		return errRecoveryRefused
 	}
-	release, err := lockOfflineDataDir(source, false)
+	release, err := lockRecoverySource(root, source)
 	if err != nil {
 		return err
 	}
@@ -179,6 +180,48 @@ func recoverOffline(ctx context.Context, source, output string, id store.Library
 	}
 	published = true
 	return errors.Join(syncRestoreDataDirParent(target), syncRestoreDataDirParent(output))
+}
+
+// A restored copy may lack server.lock. Never unlink a pre-existing lock:
+// another server may already have it open. For a new lock, remove our name
+// while still holding the lock, after the last source read. Other openers
+// recheck the locked inode before using it (lockDataDir).
+func lockRecoverySource(root *os.Root, source string) (func(), error) {
+	if err := refuseInterruptedRestore(source); err != nil {
+		return nil, err
+	}
+	f, err := root.OpenFile(serverLockName, os.O_RDWR, 0)
+	created := errors.Is(err, fs.ErrNotExist)
+	if created && runtime.GOOS != "windows" {
+		// Windows cannot unlink an open server lock safely.
+		f, err = root.OpenFile(serverLockName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFileExclusive(f); err != nil {
+		_ = f.Close()
+		if errors.Is(err, errServerLockHeld) {
+			return nil, errOfflineServerRunning
+		}
+		return nil, err
+	}
+	held, err := f.Stat()
+	release := func() {
+		if created && held != nil {
+			if current, e := root.Lstat(serverLockName); e == nil && os.SameFile(held, current) {
+				_ = root.Remove(serverLockName)
+			}
+		}
+		_ = unlockFile(f)
+		_ = f.Close()
+	}
+	if err != nil || !held.Mode().IsRegular() || refuseInterruptedRestore(source) != nil ||
+		!lockStillAt(f, filepath.Join(source, serverLockName)) {
+		release()
+		return nil, errRecoveryRefused
+	}
+	return release, nil
 }
 
 func copyRecoverySource(ctx context.Context, source *os.Root, stage string, metadata bool) error {
