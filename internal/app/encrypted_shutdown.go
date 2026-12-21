@@ -11,7 +11,7 @@ import (
 // errors here, which can include sensitive working paths. Keep trying peers.
 func (a *App) sealEncryptedLibraries(ctx context.Context) error {
 	// A held reader must not consume the shutdown budget of every peer.
-	// The store serializes WAL checkpoints before releasing closed planes for sealing.
+	// The store detaches each plane before its WAL checkpoint and seal.
 	ids := a.store.BeginEncryptedLibraryShutdown()
 	results := make(chan bool, len(ids))
 	for _, id := range ids {

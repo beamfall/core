@@ -358,29 +358,28 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 		return err
 	}
 	db.state = "sealing"
-	var err error
-	if db.reader != nil {
-		err = errors.Join(err, db.reader.Close())
-		db.reader = nil
-	}
-	if db.writer != nil {
-		checkpointErr := checkpointEncryptedLibraryWAL(ctx, db.writer)
-		err = errors.Join(err, checkpointErr)
-		err = errors.Join(err, db.writer.Close())
-		db.writer = nil
-	}
-	if err != nil {
-		s.quarantineEncryptedLibraryDBLocked(libraryID, err.Error())
-		return err
-	}
-	// At terminal shutdown registration is frozen, both handles are closed
-	// and the sealing plane is ineligible for grants. A stalled filesystem
-	// must not hold up Store.Close. Interactive seals retain serialization.
+	// Transfer exclusive handle ownership before dropping the lock so
+	// Store.Close cannot wait on or close a checkpointing plane twice.
+	reader, writer := db.reader, db.writer
+	db.reader, db.writer = nil, nil
 	var cleanupErr error
-	err = func() error {
+	err := func() error {
+		// Terminal registration and backups are frozen. The sealing plane
+		// cannot obtain grants. Interactive seals retain serialization.
 		if s.encryptedDBStopping {
 			s.mu.Unlock()
 			defer s.mu.Lock()
+		}
+		var closeErr error
+		if reader != nil {
+			closeErr = reader.Close()
+		}
+		if writer != nil {
+			checkpointErr := checkpointEncryptedLibraryWAL(ctx, writer)
+			closeErr = errors.Join(closeErr, checkpointErr, writer.Close())
+		}
+		if closeErr != nil {
+			return closeErr
 		}
 		if err := cipher.SealDBFile(ctx, libraryID, db.workingPath, db.ciphertextPath); err != nil {
 			return err
