@@ -3362,9 +3362,10 @@
       display: none;
     }
 
-    /* As on a phone, a row that still runs long (the volume slider sliding
-     * out) scrolls sideways instead of clipping. */
-    .bf-controls {
+    /* The volume slider sliding out can make the row run long: it scrolls
+     * sideways then, and only then, because a scrolling row also clips the
+     * Settings panel and the title tips that open above it. */
+    .bf-controls:has(.bf-volume:is(:hover, :focus-within)):not(:has(.bf-settings)) {
       margin: -4px -14px;
       padding: 4px 14px;
       overflow-x: auto;
@@ -3381,7 +3382,7 @@
   /* A mouse can hit closer targets, which fits every button that is left. */
   @media (pointer: fine) and (min-width: 641px) {
     @container inline-player (max-width: 499px) {
-      .bf-control.is-icon {
+      .bf-control.is-icon:not(.is-primary) {
         width: 36px;
         min-width: 36px;
       }
