@@ -861,30 +861,43 @@ raise SystemExit(99)
         supervisor = PROCESS_SUPERVISOR
         busy = supervisor.PROCARGS_TRANSIENT
         hidden = supervisor.ENVIRONMENT_HIDDEN
-        for outcome, retired, next_pids, expected in (
-            (False, True, [], ([], False)),
-            (False, True, [300], ([(300, 2)], False)),
-            (False, False, [], ([], True)),
-            (hidden, True, [300], ([(300, 2)], False)),
-            (hidden, False, [], ([], True)),
+        protected = frozenset({(100, 1)})
+        for outcome, retired, anchor, next_pids, expected in (
+            (False, True, (100, 1), [], ([], False)),
+            (False, True, (100, 1), [300], ([(300, 2)], False)),
+            (False, False, (100, 1), [], ([], True)),
+            (hidden, True, (100, 1), [300], ([(300, 2)], False)),
+            (hidden, False, (100, 1), [], ([], True)),
+            # A detached parent could have left a hidden orphan. An absent
+            # or reused session witness must not permit a green rescan.
+            (False, True, None, [300], ([], True)),
+            (hidden, True, (100, 2), [300], ([], True)),
         ):
-            with self.subTest(outcome=outcome, retired=retired, next_pids=next_pids), mock.patch.object(
-                supervisor, "all_process_ids", side_effect=[[200], next_pids]
+            with self.subTest(outcome=outcome, retired=retired, anchor=anchor), mock.patch.object(
+                supervisor, "all_process_ids", side_effect=[[200, 100], next_pids]
             ) as scans, mock.patch.object(
                 supervisor, "process_matches_effective_uid", return_value=True
             ), mock.patch.object(
-                supervisor, "process_identity",
-                side_effect=lambda pid: (300, 2) if pid == 300 else next(generations),
+                supervisor, "process_identity", side_effect=lambda pid: next(identities[pid])
             ), mock.patch.object(
-                supervisor, "process_has_token",
-                side_effect=lambda pid, *_: True if pid == 300 else next(reads),
+                supervisor, "process_has_token", side_effect=lambda pid, *_: next(reads[pid])
+            ), mock.patch.object(
+                supervisor, "active_subreaper_identity", return_value=None
+            ), mock.patch.object(
+                supervisor, "descends_from_protected_process", return_value=None
+            ), mock.patch.object(
+                supervisor.os, "getsid", return_value=50
             ), mock.patch.object(
                 supervisor, "pid_retired", return_value=retired
             ), mock.patch.object(supervisor.time, "sleep"):
-                generations = iter([(200, 1)] + [None] * 6)
-                reads = iter([busy] + [outcome] * 6)
-                self.assertEqual(supervisor.owned_process_ids(None, "a" * 48), expected)
-                self.assertEqual(scans.call_count, 2 if retired else 1)
+                identities = {
+                    100: iter([(100, 1), anchor]),
+                    200: iter([(200, 1)] * 2 + [None] * 5),
+                    300: iter([(300, 2)]),
+                }
+                reads = {200: iter([busy] + [outcome] * 5), 300: iter([True])}
+                self.assertEqual(supervisor.owned_process_ids(77, "a" * 48, protected), expected)
+                self.assertEqual(scans.call_count, 2 if retired and anchor == (100, 1) else 1)
 
     def test_confirmation_rechecks_busy_process_after_regular_backoff(self) -> None:
         supervisor = PROCESS_SUPERVISOR

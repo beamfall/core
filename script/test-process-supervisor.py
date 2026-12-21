@@ -484,6 +484,8 @@ def owned_process_ids(
     found: list[ProcessIdentity] = []
     hidden: dict[int, ProcessIdentity] = {}
     retry: dict[int, ProcessIdentity] = {}
+    session_members: dict[int, ProcessIdentity] = {}
+    busy_sessions: dict[int, int] = {}
     indeterminate = False
     try:
         process_ids = all_process_ids()
@@ -495,16 +497,17 @@ def owned_process_ids(
         # and signalling; capturing first and revalidating before append keeps
         # a reused PID from turning an old ownership proof into a signal target.
         identity = process_identity(pid)
+        sid = None
         if session_id is not None:
             try:
-                same_session = os.getsid(pid) == session_id
+                sid = os.getsid(pid)
             except ProcessLookupError:
                 continue
             except PermissionError:
                 if process_matches_effective_uid(pid) is not False:
                     indeterminate = True
                 continue
-            if same_session:
+            if sid == session_id:
                 if sys.platform == "linux" and linux_process_is_zombie(pid):
                     continue
                 if identity is None:
@@ -520,6 +523,8 @@ def owned_process_ids(
             # This exact PID/starttime existed before the per-run token was
             # minted, so it cannot belong to this invocation. Check this before
             # environ: shared CI hosts may have thousands of protected peers.
+            if sid is not None and sid > 1:
+                session_members.setdefault(sid, identity)
             continue
         subreaper = active_subreaper_identity()
         if session_id is not None and subreaper is not None:
@@ -548,6 +553,11 @@ def owned_process_ids(
                 hidden[pid] = identity
             continue
         if token_match is None or token_match is PROCARGS_TRANSIENT:
+            if (
+                token_match is PROCARGS_TRANSIENT and sid is not None
+                and identity is not None and process_identity(pid) == identity
+            ):
+                busy_sessions[pid] = sid
             if session_id is not None:
                 peer = descends_from_protected_process(
                     pid, session_id, preexisting_indeterminate
@@ -594,6 +604,17 @@ def owned_process_ids(
                 # redacted read. Missing metadata alone never proves exit.
                 if not pid_retired(pid):
                     continue
+                # The child starts in a new session. Neither it nor a
+                # detached descendant can join a pre-launch peer's session.
+                # Without that proof a vanished parent could have left a
+                # redacted orphan that a fresh inventory cannot attribute.
+                sid = busy_sessions.get(pid)
+                member = session_members.get(sid) if sid is not None else None
+                try:
+                    if member is None or os.getsid(member[0]) != sid or process_identity(member[0]) != member:
+                        indeterminate = True
+                except OSError:
+                    indeterminate = True
                 retired = True
             elif match is None or current != identity:
                 indeterminate = True
