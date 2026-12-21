@@ -8164,3 +8164,45 @@ describe("PlayerPage always-skip tracks", () => {
     }
   });
 });
+
+describe("a player inside another page (CORE-4977)", () => {
+  it("is a region that leaves the page's heading, title and address alone", async () => {
+    vi.mocked(usePlayer).mockReturnValue({
+      videoRef: { current: null },
+      hlsRef: { current: null },
+      state: playerState({ phase: "playing" }),
+      retry: vi.fn(),
+      restart: vi.fn(),
+      switchToHls: vi.fn(() => false as const),
+      adjustment: DEFAULT_ADJUSTMENT,
+      adjust: vi.fn(),
+    });
+    document.title = "Training";
+    const onStop = vi.fn();
+    let pathname = "";
+    function Where() {
+      pathname = useLocation().pathname;
+      return null;
+    }
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/n/training/all"]}>
+          <HostedPlayer
+            entry={{ mediaId: "media-alpha", search: "", state: { skipPrePlay: true } }}
+            docked={false}
+            inline
+            onAudioChange={vi.fn()}
+            onAdvanceDocked={vi.fn()}
+            onStop={onStop}
+          />
+          <Where />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("region")).toHaveClass("bf-inline-player");
+    expect(screen.queryByRole("main")).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(document.title).toBe("Training");
+    expect(pathname).toBe("/n/training/all");
+  });
+});

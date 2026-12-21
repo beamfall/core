@@ -12,16 +12,20 @@ import { Link, useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
 import { ActionTooltip } from "@/components/ui/tooltip";
+import type { SourceItem } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { useViewerIdentity } from "@/lib/session";
 import type { StringKey } from "@/strings";
 import { useEngagementEpoch } from "../actions";
 import { FolderPaneResizer } from "../components/FolderPaneResizer";
+import { FolderWatchPane } from "../components/FolderWatchPane";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
 import { LibraryFolderList, type OpenFolderPage } from "../components/LibraryFolderList";
 import { LibraryFolderTree } from "../components/LibraryFolderTree";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { PosterSizeControl } from "../components/PosterSizeControl";
+import { VideoClickSelect } from "../components/VideoClickSelect";
 import { ViewerActions } from "../components/ViewerActions";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
 import {
@@ -31,14 +35,25 @@ import {
   writeFolderPaneMode,
   writeFolderPaneWidth,
 } from "../lib/folderPane";
-import { libraryViewClass } from "../lib/libraryBrowse";
+import { type LibraryViewMode, libraryViewClass } from "../lib/libraryBrowse";
 import {
   fetchLibraryFolder,
   folderPath,
   folderSearch,
   LIBRARY_FOLDER_PAGE,
 } from "../lib/libraryFolders";
-import { playQueueOf } from "../lib/watchQueue";
+import {
+  clickQueue,
+  isVideoItem,
+  playsOnClick,
+  readVideoClick,
+  readWatchLayout,
+  writeVideoClick,
+  writeWatchLayout,
+} from "../lib/libraryWatch";
+import { useLibraryChoice } from "../lib/useLibraryChoice";
+import { navTitleState, newStartID, playQueueOf, queueWindow } from "../lib/watchQueue";
+import { usePlayerHost, type WatchEntry } from "../player/PlayerHost";
 
 const PANE_MODES = [
   { mode: "tree", label: "libraryFoldersPaneTree", Icon: ListTree },
@@ -72,6 +87,18 @@ export function LibraryFolders({
   const [loadingMore, setLoadingMore] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
   const [viewMode, chooseViewMode] = useLibraryViewMode(libraryID);
+  const [videoClick, chooseVideoClick] = useLibraryChoice(
+    libraryID,
+    readVideoClick,
+    writeVideoClick,
+  );
+  const [watching, chooseWatching] = useLibraryChoice(libraryID, readWatchLayout, writeWatchLayout);
+  // What the watch layout plays. It outlives a step to another folder, but not
+  // the layout or the Library it was started in (CORE-4977).
+  const [started, setStarted] = useState<{ libraryID: string; entry: WatchEntry } | null>(null);
+  const playing = watching && started?.libraryID === libraryID ? started.entry : null;
+  const identity = useViewerIdentity();
+  const host = usePlayerHost();
   const engagementEpoch = useEngagementEpoch();
   const paneId = useId();
   const [paneWidth, setPaneWidth] = useState(readFolderPaneWidth);
@@ -147,8 +174,37 @@ export function LibraryFolders({
   // between two folders with Media does not shift the panes.
   const hadItemsRef = useRef(false);
   if (page || failed) hadItemsRef.current = items.length > 0;
-  const showDisplay = hadItemsRef.current;
+  // The watch layout keeps them in every folder, so its player can be left.
+  const showDisplay = hadItemsRef.current || watching;
   const queue = useMemo(() => playQueueOf(items), [items]);
+  const videos = useMemo(() => playQueueOf(items.filter(isVideoItem)), [items]);
+  const display: LibraryViewMode = watching ? "list" : viewMode;
+
+  function setEntry(entry: WatchEntry) {
+    setStarted({ libraryID, entry });
+  }
+
+  function chooseDisplay(next: LibraryViewMode) {
+    setStarted(null);
+    chooseWatching(false);
+    chooseViewMode(next);
+  }
+
+  function watchHere(item: SourceItem) {
+    // Music docked by the player host would play over the video.
+    host?.stop();
+    setEntry({
+      mediaId: item.id,
+      search: "",
+      state: {
+        ...navTitleState(identity, item.title),
+        queue: queueWindow(videos, item.id),
+        queueIdentity: identity,
+        explicitQueue: true,
+        startID: newStartID(),
+      },
+    });
+  }
   const repeated = useMemo(() => repeatedTitles(items), [items]);
   const crumbs = page?.crumbs ?? [];
   const openName = crumbs.at(-1)?.name ?? t("libraryFoldersAll");
@@ -170,8 +226,19 @@ export function LibraryFolders({
           {switcher}
           {showDisplay && (
             <div className="bf-folder-display">
-              {(viewMode === "poster" || viewMode === "thumbnail") && <PosterSizeControl />}
-              <LibraryDisplayToggle mode={viewMode} onChange={chooseViewMode} />
+              {!watching && videos.length > 0 && (
+                <VideoClickSelect
+                  value={videoClick ?? (viewMode === "list" ? "play" : "details")}
+                  onChange={chooseVideoClick}
+                />
+              )}
+              {(display === "poster" || display === "thumbnail") && <PosterSizeControl />}
+              <LibraryDisplayToggle
+                mode={viewMode}
+                onChange={chooseDisplay}
+                watching={watching}
+                onWatch={() => chooseWatching(true)}
+              />
             </div>
           )}
         </div>
@@ -236,107 +303,131 @@ export function LibraryFolders({
               onChange={setPaneWidth}
               onCommit={writeFolderPaneWidth}
             />
-            <div className="bf-folder-content">
-              <div className="bf-folder-head">
-                <nav aria-label={t("libraryFoldersPathLabel")}>
-                  <ol className="bf-crumbs">
-                    {/* The root list is a step back only when it lists more than one root. */}
-                    {(page ? page.rootCount > 1 || !page.path : !path) && (
-                      <Crumb
-                        label={t("libraryFoldersAll")}
-                        search={folderSearch()}
-                        current={page ? !page.path : !path}
-                      />
-                    )}
-                    {crumbs.map((crumb, index) => (
-                      <Crumb
-                        key={crumb.path}
-                        label={crumb.name}
-                        search={folderSearch(crumb.path)}
-                        current={index === crumbs.length - 1}
-                      />
-                    ))}
-                  </ol>
-                </nav>
-                <p role="status" className="bf-folder-total">
-                  {page === null
-                    ? failed
-                      ? ""
-                      : t("loading")
-                    : page.path
-                      ? t("libraryBrowseCount", { count: folderCount })
-                      : ""}
-                </p>
+            <div className="bf-folder-main">
+              <div className={watching ? "bf-folder-watch" : undefined}>
+                <div className="bf-folder-content">
+                  <div className="bf-folder-head">
+                    <nav aria-label={t("libraryFoldersPathLabel")}>
+                      <ol className="bf-crumbs">
+                        {/* The root list is a step back only when it lists more than one root. */}
+                        {(page ? page.rootCount > 1 || !page.path : !path) && (
+                          <Crumb
+                            label={t("libraryFoldersAll")}
+                            search={folderSearch()}
+                            current={page ? !page.path : !path}
+                          />
+                        )}
+                        {crumbs.map((crumb, index) => (
+                          <Crumb
+                            key={crumb.path}
+                            label={crumb.name}
+                            search={folderSearch(crumb.path)}
+                            current={index === crumbs.length - 1}
+                          />
+                        ))}
+                      </ol>
+                    </nav>
+                    <p role="status" className="bf-folder-total">
+                      {page === null
+                        ? failed
+                          ? ""
+                          : t("loading")
+                        : page.path
+                          ? t("libraryBrowseCount", { count: folderCount })
+                          : ""}
+                    </p>
+                  </div>
+                  {failed && (
+                    <div role="alert" className="bf-empty flex flex-col gap-3">
+                      <p className="text-sm text-[var(--text-secondary)]">
+                        {t("libraryFoldersLoadFailed")}
+                      </p>
+                      <Button variant="outline" onClick={() => setRetryTick((tick) => tick + 1)}>
+                        {t("jobRetryAction")}
+                      </Button>
+                    </div>
+                  )}
+                  {empty && !failed && (
+                    <div role="status" className="bf-empty">
+                      <p className="text-sm text-[var(--text-secondary)]">
+                        {t("libraryFoldersEmpty")}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* The one-level pane lists the subfolders, so point at it. */}
+                  {page && paneMode === "list" && page.folders.length > 0 && page.total === 0 && (
+                    <p className="bf-folder-hint">{t("libraryFoldersChoose")}</p>
+                  )}
+
+                  {page && paneMode === "tree" && page.folders.length > 0 && (
+                    <ul aria-label={t("libraryFoldersListLabel")} className="bf-folder-list">
+                      {page.folders.map((folder) => (
+                        <li key={folder.path}>
+                          <Link to={{ search: folderSearch(folder.path) }} className="bf-folder">
+                            <Folder aria-hidden className="bf-folder-icon size-4 shrink-0" />
+                            <span className="bf-folder-name">
+                              <span>{folder.name}</span>
+                            </span>
+                            <span className="bf-folder-count">
+                              {t("libraryBrowseCount", { count: folder.mediaCount })}
+                            </span>
+                            <ChevronRight
+                              aria-hidden
+                              className="bf-folder-chevron size-4 shrink-0"
+                            />
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {items.length > 0 && page && (
+                    <>
+                      {/* The server orders the folder's Media by their ordinals, then file name. */}
+                      <ul aria-label={openName} className={libraryViewClass(display)}>
+                        {items.map((item, index) => (
+                          <MediaItemCard
+                            key={item.id}
+                            item={item}
+                            queue={clickQueue(item, watching ? "play" : videoClick, queue, videos)}
+                            posInSet={index + 1}
+                            setSize={page.total}
+                            showYear={showsYear(item, repeated)}
+                            playOnActivate={playsOnClick(
+                              item,
+                              watching ? "play" : videoClick,
+                              display === "list",
+                            )}
+                            display={display}
+                            onPlay={
+                              watching && isVideoItem(item) && !item.locked ? watchHere : undefined
+                            }
+                            current={playing?.mediaId === item.id}
+                          />
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {page && items.length < page.total && (
+                    <Button
+                      variant="outline"
+                      className="self-center"
+                      disabled={loadingMore}
+                      onClick={() => void loadMore()}
+                    >
+                      {t("libraryFoldersLoadMore")}
+                    </Button>
+                  )}
+                </div>
+                {watching && (
+                  <FolderWatchPane
+                    entry={playing}
+                    onAdvance={setEntry}
+                    onStop={() => setStarted(null)}
+                  />
+                )}
               </div>
-              {failed && (
-                <div role="alert" className="bf-empty flex flex-col gap-3">
-                  <p className="text-sm text-[var(--text-secondary)]">
-                    {t("libraryFoldersLoadFailed")}
-                  </p>
-                  <Button variant="outline" onClick={() => setRetryTick((tick) => tick + 1)}>
-                    {t("jobRetryAction")}
-                  </Button>
-                </div>
-              )}
-              {empty && !failed && (
-                <div role="status" className="bf-empty">
-                  <p className="text-sm text-[var(--text-secondary)]">{t("libraryFoldersEmpty")}</p>
-                </div>
-              )}
-
-              {/* The one-level pane lists the subfolders, so point at it. */}
-              {page && paneMode === "list" && page.folders.length > 0 && page.total === 0 && (
-                <p className="bf-folder-hint">{t("libraryFoldersChoose")}</p>
-              )}
-
-              {page && paneMode === "tree" && page.folders.length > 0 && (
-                <ul aria-label={t("libraryFoldersListLabel")} className="bf-folder-list">
-                  {page.folders.map((folder) => (
-                    <li key={folder.path}>
-                      <Link to={{ search: folderSearch(folder.path) }} className="bf-folder">
-                        <Folder aria-hidden className="bf-folder-icon size-4 shrink-0" />
-                        <span className="bf-folder-name">
-                          <span>{folder.name}</span>
-                        </span>
-                        <span className="bf-folder-count">
-                          {t("libraryBrowseCount", { count: folder.mediaCount })}
-                        </span>
-                        <ChevronRight aria-hidden className="bf-folder-chevron size-4 shrink-0" />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {items.length > 0 && page && (
-                <>
-                  {/* The server orders the folder's Media by their ordinals, then file name. */}
-                  <ul aria-label={openName} className={libraryViewClass(viewMode)}>
-                    {items.map((item, index) => (
-                      <MediaItemCard
-                        key={item.id}
-                        item={item}
-                        queue={queue}
-                        posInSet={index + 1}
-                        setSize={page.total}
-                        showYear={showsYear(item, repeated)}
-                        playOnActivate={viewMode === "list"}
-                        display={viewMode}
-                      />
-                    ))}
-                  </ul>
-                </>
-              )}
-              {page && items.length < page.total && (
-                <Button
-                  variant="outline"
-                  className="self-center"
-                  disabled={loadingMore}
-                  onClick={() => void loadMore()}
-                >
-                  {t("libraryFoldersLoadMore")}
-                </Button>
-              )}
             </div>
           </div>
         </div>

@@ -800,7 +800,7 @@
   padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
     env(safe-area-inset-left, 0px);
   background: var(--bg-root);
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .bf-tab-list {
@@ -2607,7 +2607,7 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border: 1px solid color-mix(in srgb, var(--border-subtle) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-hairline) 35%, transparent);
   border-radius: 10px;
   background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
 }
@@ -3301,6 +3301,116 @@
   max-block-size: calc(100dvh - 96px);
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+[data-register="viewer"] .bf-folder-main {
+  container: folder-main / inline-size;
+  min-inline-size: 0;
+}
+
+/* The watch layout (CORE-4977): the player sits above the folder's rows and
+ * stays in view as they scroll, or beside them where both fit. */
+[data-register="viewer"] .bf-folder-watch {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+[data-register="viewer"] .bf-folder-player {
+  position: sticky;
+  z-index: 2;
+  /* Below the 60px sticky header, as the folder pane sits. */
+  inset-block-start: 72px;
+  order: -1;
+  min-inline-size: 0;
+}
+
+.bf-inline-player {
+  overflow: hidden;
+  container: inline-player / size;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+
+/* The transport is laid out for the window; here it has a pane. Full screen
+ * gives it the window back, so none of this applies there. */
+.bf-inline-player .bf-player-stage:not(:fullscreen) {
+  /* Keeps the fixed gesture feedback and settings sheet over this player. */
+  contain: layout;
+
+  .bf-transport-bottom {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 14px 8px;
+  }
+
+  .bf-player-meta h2 {
+    font-size: 16px;
+  }
+
+  .bf-settings {
+    max-height: calc(100cqh - 76px);
+  }
+
+  @container inline-player (max-width: 680px) {
+    .bf-control.is-chapter,
+    .bf-player-control-status {
+      display: none;
+    }
+  }
+
+  @container inline-player (max-width: 499px) {
+    .bf-control:is(.is-share, .is-pip) {
+      display: none;
+    }
+  }
+
+  /* A phone's centred controls need the room the title takes; the highlighted
+   * row already names the video. */
+  @media (max-width: 640px) {
+    .bf-player-meta {
+      display: none;
+    }
+
+    .bf-primary-controls {
+      top: 38%;
+      gap: 8px;
+    }
+  }
+}
+
+[data-register="viewer"] .bf-folder-player-empty {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  padding: 16px;
+  text-align: center;
+}
+
+[data-register="viewer"] .bf-stack .bf-card[aria-current="true"] {
+  background: color-mix(in srgb, var(--library-accent, var(--accent-fg)) 14%, transparent);
+}
+
+/* Course files carry their subject at the end of one long unbroken name. */
+[data-register="viewer"] .bf-folder-watch .bf-stack .bf-card-title {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  -webkit-line-clamp: 3;
+}
+
+@container folder-main (min-width: 640px) {
+  [data-register="viewer"] .bf-folder-watch {
+    display: grid;
+    grid-template-columns: minmax(15rem, 2fr) minmax(0, 3fr);
+    align-items: start;
+  }
+
+  [data-register="viewer"] .bf-folder-player {
+    order: 0;
+  }
 }
 
 [data-register="viewer"] .bf-folder-content {

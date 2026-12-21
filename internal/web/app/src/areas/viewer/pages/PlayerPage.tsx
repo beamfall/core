@@ -354,6 +354,7 @@ export function HostedPlayer(props: HostedPlayerProps) {
 function FeaturePlayer({
   entry,
   docked = false,
+  inline = false,
   onAudioChange,
   onAdvanceDocked,
   onStop,
@@ -388,8 +389,11 @@ function FeaturePlayer({
   queueMatchesProfileRef.current = queueMatchesProfile;
   const searchRef = useRef(entry.search);
   searchRef.current = entry.search;
-  const dockedRef = useRef(docked);
-  dockedRef.current = docked;
+  // Neither a docked nor an inline player owns the page, so neither changes the
+  // route to advance.
+  const advancesInPlace = docked || inline;
+  const dockedRef = useRef(advancesInPlace);
+  dockedRef.current = advancesInPlace;
   const onAdvanceDockedRef = useRef(onAdvanceDocked);
   onAdvanceDockedRef.current = onAdvanceDocked;
   const navigateRef = useRef(navigate);
@@ -714,8 +718,11 @@ function FeaturePlayer({
   // Docked, the browse page under the mini player names the tab (CORE-2322).
   // A Revealed session may be playing a restricted title, which stays out of
   // the browser history (tab titles are kept there).
-  useDocumentTitle(docked ? null : serverQueueRun ? "" : revealed ? null : navTitle, t("brand"));
-  useCanonicalMediaAddress("watch", media, !docked && !serverQueueRun);
+  useDocumentTitle(
+    advancesInPlace ? null : serverQueueRun ? "" : revealed ? null : navTitle,
+    t("brand"),
+  );
+  useCanonicalMediaAddress("watch", media, !advancesInPlace && !serverQueueRun);
   const startAtSeconds = parseTimestampParam(params.get("t"));
   // Media classes playback-info has reported (this item's and its declared
   // next item's), by Media id (CORE-1490).
@@ -939,7 +946,7 @@ function FeaturePlayer({
   // know its class) belongs in the image viewer (CORE-0542). Leaving the
   // watch route detaches the host, which drops a non-audio entry.
   const imageEntry =
-    !docked &&
+    !advancesInPlace &&
     !serverQueueRun &&
     !!mediaId &&
     ((infoIsCurrent && state.info?.mediaClass === "image") ||
@@ -1292,7 +1299,7 @@ function FeaturePlayer({
                 }
               : {}),
           };
-      if (docked && onAdvanceDocked) {
+      if (advancesInPlace && onAdvanceDocked) {
         const titleSelectionEpoch = selectPartyTitle ? hostTitleSelectionEpoch() : undefined;
         onAdvanceDocked({ mediaId: id, state, search, titleSelectionEpoch });
         return;
@@ -1306,7 +1313,7 @@ function FeaturePlayer({
       navState.catalogKey,
       navState.queueScope,
       explicitQueue,
-      docked,
+      advancesInPlace,
       onAdvanceDocked,
       identity,
     ],
@@ -2681,9 +2688,9 @@ function FeaturePlayer({
   // unrevealed, and docking must not pause it.
   const wasRevealed = useRef(revealed);
   useEffect(() => {
-    if (wasRevealed.current && !revealed && docked) onStop?.();
+    if (wasRevealed.current && !revealed && advancesInPlace) onStop?.();
     wasRevealed.current = revealed;
-  }, [revealed, docked, onStop]);
+  }, [revealed, advancesInPlace, onStop]);
 
   // The host keeps an audio Media playing once the watch route closes
   // (CORE-1633); anything else stops with the route. Docked, a terminal block,
@@ -2963,6 +2970,10 @@ function FeaturePlayer({
   );
 
   function back() {
+    if (inline) {
+      onStop?.();
+      return;
+    }
     if (location.key !== "default") navigate(-1);
     else navigate("/", { replace: true });
   }
@@ -2973,6 +2984,7 @@ function FeaturePlayer({
   // ends host playback first (CORE-1875).
   function stopRemotely() {
     onStop?.();
+    if (inline) return;
     navigate(mediaId ? mediaPath("media", mediaId) : "/", { replace: true });
   }
 
@@ -2999,60 +3011,71 @@ function FeaturePlayer({
   // Docked, the full player stays mounted but hidden, so its media element
   // (and with it playback) outlives the watch route; only the mini player
   // shows. The fragment keeps the element in the same place in both modes.
+  // Inline, the page around the player already has its <main>, heading and way
+  // back, so the player is a named region without them.
+  const Frame = inline ? "section" : "main";
   return (
     <>
-      <main hidden={docked} className="flex min-h-screen flex-col bf-media bg-scrim">
-        <SkipLink />
-        <h1 className="sr-only">
-          {navTitle ||
-            (showAudioStage &&
-              !mediaReadIsCurrent &&
-              !serverQueueRun &&
-              (stage.title || t("playerLoading"))) ||
-            t("brand")}
-        </h1>
-        <div className="bf-player-bar">
-          <Button variant="outline" size="sm" onClick={back}>
-            {t("back")}
-          </Button>
-          {/* Radio tuning sits beside Back so the two never overlap (CORE-2772). */}
-          {station && showAudioStage && !docked && (
-            <RadioTuning
-              station={station}
-              credits={stage.credits}
-              currentMediaID={mediaId}
-              upcomingMediaIDs={upcomingRadioIDs}
-              onQueueSteered={() => void refreshMusicQueue(true)}
-            />
-          )}
-          {showKaraokeControls && adjustmentRanges ? (
-            <KaraokeControls
-              ranges={adjustmentRanges}
-              adjustment={adjustment}
-              applied={karaokeApplied}
-              onChange={adjust}
-            />
-          ) : null}
-          {mediaId && look.showWatchPartyButton && (
-            <WatchPartyPanel
-              party={watchParty.party}
-              open={partyOpen}
-              onOpenChange={setPartyOpen}
-              onStart={watchParty.start}
-              onLeave={watchParty.leave}
-              onJoinedMedia={(item) => {
-                if (item && item !== mediaId) {
-                  navigate(mediaPath("watch", item), { state: { skipPrePlay: true } });
-                }
-              }}
-            />
-          )}
-        </div>
+      <Frame
+        hidden={docked}
+        aria-label={inline ? navTitle || t("libraryFoldersPlayer") : undefined}
+        className={`flex flex-col bf-media bg-scrim${inline ? " bf-inline-player" : " min-h-screen"}`}
+      >
+        {!inline && <SkipLink />}
+        {!inline && (
+          <h1 className="sr-only">
+            {navTitle ||
+              (showAudioStage &&
+                !mediaReadIsCurrent &&
+                !serverQueueRun &&
+                (stage.title || t("playerLoading"))) ||
+              t("brand")}
+          </h1>
+        )}
+        {!inline && (
+          <div className="bf-player-bar">
+            <Button variant="outline" size="sm" onClick={back}>
+              {t("back")}
+            </Button>
+            {/* Radio tuning sits beside Back so the two never overlap (CORE-2772). */}
+            {station && showAudioStage && !docked && (
+              <RadioTuning
+                station={station}
+                credits={stage.credits}
+                currentMediaID={mediaId}
+                upcomingMediaIDs={upcomingRadioIDs}
+                onQueueSteered={() => void refreshMusicQueue(true)}
+              />
+            )}
+            {showKaraokeControls && adjustmentRanges ? (
+              <KaraokeControls
+                ranges={adjustmentRanges}
+                adjustment={adjustment}
+                applied={karaokeApplied}
+                onChange={adjust}
+              />
+            ) : null}
+            {mediaId && look.showWatchPartyButton && (
+              <WatchPartyPanel
+                party={watchParty.party}
+                open={partyOpen}
+                onOpenChange={setPartyOpen}
+                onStart={watchParty.start}
+                onLeave={watchParty.leave}
+                onJoinedMedia={(item) => {
+                  if (item && item !== mediaId) {
+                    navigate(mediaPath("watch", item), { state: { skipPrePlay: true } });
+                  }
+                }}
+              />
+            )}
+          </div>
+        )}
 
         {!stageMounted ? (
           <div
             ref={messageRef}
-            id={docked ? undefined : MAIN_CONTENT_ID}
+            id={advancesInPlace ? undefined : MAIN_CONTENT_ID}
             tabIndex={-1}
             className="flex flex-1 items-center justify-center p-6"
           >
@@ -3097,7 +3120,7 @@ function FeaturePlayer({
         ) : (
           <div
             ref={stageRef}
-            id={docked ? undefined : MAIN_CONTENT_ID}
+            id={advancesInPlace ? undefined : MAIN_CONTENT_ID}
             tabIndex={-1}
             data-playlist-pinned={playlistPinnedActive ? "true" : undefined}
             {...playerLookAttributes(look)}
@@ -3326,6 +3349,7 @@ function FeaturePlayer({
                 profileID={session?.profileID ?? ""}
                 metadataAttribution={media?.metadataAttribution}
                 stageRef={stageRef}
+                inline={inline}
                 skipBack={skipBack}
                 skipForward={skipForward}
                 onSkipBackChange={(value) => setSkipIntervalDirection("back", value)}
@@ -3475,7 +3499,7 @@ function FeaturePlayer({
             )}
           </div>
         )}
-      </main>
+      </Frame>
       {docked && queueFailureNotice}
       {shareLinkNode}
       {docked && queueAllowed && (

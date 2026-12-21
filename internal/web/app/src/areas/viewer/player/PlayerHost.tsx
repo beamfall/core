@@ -52,6 +52,12 @@ export interface HostedPlayerProps {
   entry: WatchEntry;
   /** Docked: no watch route is open, so the player shows as the mini player. */
   docked: boolean;
+  /**
+   * Inline: the player is part of a page that keeps its own heading, title and
+   * address (CORE-4977). It advances through onAdvanceDocked and leaves through
+   * onStop, never by a route change. Fixed for the life of the player.
+   */
+  inline?: boolean;
   /** Whether the playing Media is audio, which decides what detach does. */
   onAudioChange: (audio: boolean) => void;
   /** Plays another entry without a route change (an advance while docked). */
