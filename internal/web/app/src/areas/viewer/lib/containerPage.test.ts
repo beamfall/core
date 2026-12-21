@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EntityInfo, SourceItem } from "@/lib/graphql/types";
 import {
   ancestorOf,
+  confirmedEmptyCopies,
   groupHeading,
   groupSections,
   isRankedShelf,
@@ -309,7 +310,7 @@ describe("similarContainers (CORE-2512)", () => {
       sameYear,
     ];
     const shared = { ...through("g", []), relatedEntities: [{ kind: "whole", items }] };
-    expect(similarContainers({ ...self, kind: "whole" }, [shared], 3)).toEqual([
+    expect(similarContainers({ ...self, kind: "whole" }, [shared], 3, new Set(["shell"]))).toEqual([
       other,
       namesake,
       sameYear,
@@ -345,7 +346,25 @@ describe("similarContainers (CORE-2512)", () => {
     ]);
   });
 
-  it("recognizes an uncredited shell without dropping a different credit", () => {
+  it("requires successful empty reads and keeps unknown classes and child containers", async () => {
+    const items = ["empty", "mixed", "parent", "offline", "full"].map((id) =>
+      entityItem(id, "One", { artwork: poster(id) }),
+    );
+    items[4].engagement = { totalCount: 1 };
+    const group = { kind: "whole", archetype: "container", items };
+    const empty = await confirmedEmptyCopies(
+      [group],
+      async (id) => {
+        if (id === "offline") throw new Error("offline");
+        return id === "mixed" ? [media("m", "Playable")] : [];
+      },
+      async (id) => ({ ...through(id, []), relatedEntities: id === "parent" ? [group] : [] }),
+    );
+    expect([...empty]).toEqual(["empty"]);
+    expect(groupSections(group, "en", empty)[0].items).toEqual(items.slice(1));
+  });
+
+  it("recognizes an uncredited shell without dropping a different credit", async () => {
     const full = entityItem("full", "One", {
       artwork: poster("full"),
       byline: ["A"],
@@ -354,12 +373,19 @@ describe("similarContainers (CORE-2512)", () => {
     const distinct = entityItem("other", "One", { artwork: poster("other"), byline: ["B"] });
     const items = [entityItem("shell", "One", { artwork: poster("shell") }), full, distinct];
     const group = { kind: "whole", archetype: "container", items };
-    expect(groupSections(group, "en")[0].items).toEqual([full, distinct]);
+    const empty = await confirmedEmptyCopies(
+      [group],
+      async () => [],
+      async (id) => ({ ...through(id, []), relatedEntities: [] }),
+    );
+    expect(groupSections(group, "en", empty)[0].items).toEqual([full, distinct]);
     const shared = { ...through("g", []), relatedEntities: [group] };
-    expect(similarContainers({ id: "full", kind: "whole" }, [shared], 2)).toEqual([distinct]);
+    expect(similarContainers({ id: "full", kind: "whole" }, [shared], 2, empty)).toEqual([
+      distinct,
+    ]);
   });
 
-  it("drops an empty copy on a person page and in Related, keeping the populated card", () => {
+  it("drops an empty copy on a person page and in Related, keeping the populated card", async () => {
     const full = entityItem("full", "One", {
       artwork: poster("full"),
       year: 2022,
@@ -371,9 +397,17 @@ describe("similarContainers (CORE-2512)", () => {
       entityItem("other", "Two"),
     ];
     const group = { kind: "whole", archetype: "container", items };
-    expect(groupSections(group, "en")[0].items).toEqual([full, items[2]]);
+    const empty = await confirmedEmptyCopies(
+      [group],
+      async () => [],
+      async (id) => ({ ...through(id, []), relatedEntities: [] }),
+    );
+    expect(groupSections(group, "en", empty)[0].items).toEqual([full, items[2]]);
     const split = { ...group, sections: [{ value: "all", count: 3 }] };
-    expect(groupSections(split, "en")[0]).toMatchObject({ count: 2, items: [full, items[2]] });
+    expect(groupSections(split, "en", empty)[0]).toMatchObject({
+      count: 2,
+      items: [full, items[2]],
+    });
     const classified = {
       ...group,
       items: [full, items[0], items[2]],
@@ -383,12 +417,12 @@ describe("similarContainers (CORE-2512)", () => {
         { value: "single", count: 1 },
       ],
     };
-    expect(groupSections(classified, "en")).toMatchObject([
+    expect(groupSections(classified, "en", empty)).toMatchObject([
       { title: "album", count: 1, items: [full] },
       { title: "single", count: 1, items: [items[2]] },
     ]);
     const shared = { ...through("g", []), relatedEntities: [group] };
-    expect(similarContainers({ id: "self", kind: "whole" }, [shared], 1)).toEqual([full]);
+    expect(similarContainers({ id: "self", kind: "whole" }, [shared], 1, empty)).toEqual([full]);
   });
 
   it("caps the rail and finds nothing through nothing", () => {

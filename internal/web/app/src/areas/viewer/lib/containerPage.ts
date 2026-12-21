@@ -97,22 +97,53 @@ function hasOrderedMedia(item: SourceItem): boolean {
   return (item.engagement?.totalCount ?? 0) > 0 || (item.engagement?.remainingCount ?? 0) > 0;
 }
 
-function withoutEmptyCopies(items: SourceItem[]): SourceItem[] {
-  const populated = new Set<string>();
-  for (const item of items) {
-    if (!hasOrderedMedia(item)) continue;
-    const key = containerKey(item);
-    if (!key) continue;
-    populated.add(key);
-    // An empty card has no linked media class to supply its audio byline.
-    if (item.byline?.length) populated.add(containerKey(item, true) ?? key);
+// Ordered counts exclude unordered media. Check actual membership only for
+// plausible shells and leave uncertain or unreadable cards visible.
+export async function confirmedEmptyCopies(
+  groups: readonly RelatedEntityGroup[],
+  readMedia: (id: string) => Promise<SourceItem[]>,
+  readEntity: (id: string) => Promise<EntityInfo | null>,
+): Promise<Set<string>> {
+  const candidates = new Set<string>();
+  const populatedByKind = new Map<string, Set<string>>();
+  for (const group of groups) {
+    if (group.archetype !== "container") continue;
+    const populated = populatedByKind.get(group.kind) ?? new Set<string>();
+    populatedByKind.set(group.kind, populated);
+    for (const item of group.items) {
+      if (!hasOrderedMedia(item)) continue;
+      const key = containerKey(item);
+      if (!key) continue;
+      populated.add(key);
+      // A card without linked audio can lack its counterpart's byline.
+      if (item.byline?.length) populated.add(containerKey(item, true) ?? key);
+    }
   }
-  return items.filter((item) => {
-    // Unordered media can have a class but no engagement counts.
-    if (item.year || item.locked || item.mediaClass || item.engagement) return true;
-    const key = containerKey(item);
-    return !key || !populated.has(key);
-  });
+  for (const group of groups) {
+    const populated = populatedByKind.get(group.kind);
+    if (group.archetype !== "container" || !populated?.size) continue;
+    for (const item of group.items) {
+      if (item.year || item.locked || item.mediaClass || item.engagement) continue;
+      const key = containerKey(item);
+      if (key && populated.has(key)) candidates.add(item.id);
+    }
+  }
+  const empty = new Set<string>();
+  await Promise.allSettled(
+    [...candidates].map(async (id) => {
+      if ((await readMedia(id)).length) return;
+      const detail = await readEntity(id);
+      if (
+        detail?.relatedEntities &&
+        !detail.relatedEntities.some(
+          (group) => group.archetype === "container" && group.items.length > 0,
+        )
+      ) {
+        empty.add(id);
+      }
+    }),
+  );
+  return empty;
 }
 
 /** One heading's share of a related group: its key, heading, size and cards. */
@@ -130,13 +161,17 @@ export interface RelatedSection {
  * the group's own heading. A group without sections, or with sections that do
  * not cover its items exactly, is one run under the group heading.
  */
-export function groupSections(group: RelatedEntityGroup, locale: string): RelatedSection[] {
+export function groupSections(
+  group: RelatedEntityGroup,
+  locale: string,
+  empty?: ReadonlySet<string>,
+): RelatedSection[] {
   const heading = groupHeading(group, locale);
   const whole = [
     {
       key: `${group.kind}:${group.direction ?? ""}:${group.items[0]?.id ?? ""}`,
       title: heading,
-      items: group.archetype === "container" ? withoutEmptyCopies(group.items) : group.items,
+      items: empty?.size ? group.items.filter((item) => !empty.has(item.id)) : group.items,
     },
   ];
   const sections = group.sections ?? [];
@@ -274,6 +309,7 @@ export function similarContainers(
   entity: { id: string; kind: string },
   through: readonly (EntityInfo | null)[],
   limit: number,
+  empty?: ReadonlySet<string>,
 ): SourceItem[] {
   const scores = new Map<string, { item: SourceItem; shared: number; first: number }>();
   let self: SourceItem | undefined;
@@ -302,10 +338,10 @@ export function similarContainers(
   const seen = new Set<string>();
   const result: SourceItem[] = [];
   const candidates = ranked.map((entry) => entry.item);
-  // Include the current card as evidence for empty copies and reserve its
-  // place before ranking. Distinct IDs can serve identical poster bytes.
+  // Reserve the current card before ranking. Distinct IDs can serve identical poster bytes.
   if (self) candidates.unshift(self);
-  for (const item of withoutEmptyCopies(candidates)) {
+  for (const item of candidates) {
+    if (empty?.has(item.id)) continue;
     if (result.length >= limit) break;
     const identity = containerKey(item);
     if (identity && hasOrderedMedia(item)) {
