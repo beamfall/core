@@ -307,7 +307,7 @@ function PersonListening({
       {elsewhere.length > 0 && (
         <section className="bf-section flex flex-col gap-3">
           <h2 className="bf-section-title">
-            <span>{t("personAppearsOn")}</span>
+            <span>{t("personAppearsOn")}</span>{" "}
             {showAppearsOnCount && <span className="bf-section-count">{elsewhere.length}</span>}
           </h2>
           <ul className="bf-grid" aria-label={t("personAppearsOn")}>

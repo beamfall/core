@@ -516,7 +516,7 @@ export function EntityMasterDetailBrowse({
     <section className="bf-section bf-master-detail">
       {gridHeading && (
         <h2 className="bf-section-title">
-          <span>{gridHeading}</span>
+          <span>{gridHeading}</span>{" "}
           {headingCount !== undefined && <span className="bf-section-count">{headingCount}</span>}
         </h2>
       )}
