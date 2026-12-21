@@ -323,8 +323,18 @@ type AuthTransaction struct {
 	CodeVerifier  string `json:"-"`
 	CodeChallenge string
 	RedirectURL   string
+	ReturnPath    string `json:"-"`
 	CreatedAt     time.Time
 	ExpiresAt     time.Time
+}
+
+// RetryUntil bounds the lifetime of the state cookie and local navigation
+// hint only. Authentication always ends at ExpiresAt.
+func (tx AuthTransaction) RetryUntil() time.Time {
+	if tx.ReturnPath == "" || tx.ReturnPath == "/web/" {
+		return tx.ExpiresAt
+	}
+	return tx.ExpiresAt.Add(5 * time.Minute)
 }
 
 // TransactionStore issues and validates single-use PKCE S256 login
@@ -357,6 +367,12 @@ func NewTransactionStore(ttl time.Duration, clock func() time.Time) *Transaction
 // Start allocates a cryptographically random state, nonce, and PKCE S256
 // verifier/challenge pair and records the transaction until Consume or TTL expiry.
 func (s *TransactionStore) Start(redirectURL string) (AuthTransaction, error) {
+	return s.StartWithReturnPath(redirectURL, "")
+}
+
+// StartWithReturnPath binds a caller-validated local destination to this
+// single-use transaction. It is never sent to the identity provider.
+func (s *TransactionStore) StartWithReturnPath(redirectURL, returnPath string) (AuthTransaction, error) {
 	state, err := randomURLToken(32)
 	if err != nil {
 		return AuthTransaction{}, err
@@ -381,6 +397,7 @@ func (s *TransactionStore) Start(redirectURL string) (AuthTransaction, error) {
 		CodeVerifier:  verifier,
 		CodeChallenge: challenge,
 		RedirectURL:   strings.TrimSpace(redirectURL),
+		ReturnPath:    returnPath,
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(s.ttl),
 	}
@@ -397,7 +414,8 @@ func (s *TransactionStore) Start(redirectURL string) (AuthTransaction, error) {
 }
 
 // Consume atomically removes and returns the transaction for state. A state may
-// only be consumed once; expired transactions return ErrExpiredTransaction.
+// only be consumed once. On expiry, return only the local retry destination
+// alongside ErrExpiredTransaction. Never return expired login material.
 func (s *TransactionStore) Consume(state string) (AuthTransaction, error) {
 	if state == "" {
 		return AuthTransaction{}, ErrInvalidTransaction
@@ -414,8 +432,11 @@ func (s *TransactionStore) Consume(state string) (AuthTransaction, error) {
 	if !ok {
 		return AuthTransaction{}, ErrInvalidTransaction
 	}
-	if !now.Before(tx.ExpiresAt) {
-		return AuthTransaction{}, ErrExpiredTransaction
+	if tx.State == "" || !now.Before(tx.ExpiresAt) {
+		if !now.Before(tx.RetryUntil()) {
+			return AuthTransaction{}, ErrExpiredTransaction
+		}
+		return AuthTransaction{ReturnPath: tx.ReturnPath}, ErrExpiredTransaction
 	}
 	return tx, nil
 }
@@ -430,8 +451,11 @@ func (s *TransactionStore) Count() int {
 
 func (s *TransactionStore) pruneLocked(now time.Time) {
 	for k, tx := range s.entries {
-		if !now.Before(tx.ExpiresAt) {
+		if !now.Before(tx.RetryUntil()) {
 			delete(s.entries, k)
+		} else if !now.Before(tx.ExpiresAt) {
+			// Keep the hint under the same capacity bound, without any login material.
+			s.entries[k] = AuthTransaction{ReturnPath: tx.ReturnPath, ExpiresAt: tx.ExpiresAt}
 		}
 	}
 }

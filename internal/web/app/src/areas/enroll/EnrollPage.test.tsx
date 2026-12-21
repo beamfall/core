@@ -329,6 +329,7 @@ describe("EnrollPage", () => {
       providerName: "Authentik",
       issuer: "https://sso.example.test",
     });
+    window.location.search = "?next=%2Fwatch%2Fid%3Ft%3D42";
     vi.mocked(startOIDCSignIn).mockResolvedValue({
       authorizationURL: "https://sso.example.test/authorize?state=abc",
       state: "abc",
@@ -343,7 +344,7 @@ describe("EnrollPage", () => {
 
     const button = await screen.findByRole("button", { name: "Sign in with Authentik" });
     await userEvent.click(button);
-    expect(startOIDCSignIn).toHaveBeenCalledWith("Web Browser");
+    expect(startOIDCSignIn).toHaveBeenCalledWith("Web Browser", "/watch/id?t=42");
     expect(assign).toHaveBeenCalledWith("https://sso.example.test/authorize?state=abc");
   });
 
