@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -51,6 +52,22 @@ while not (Path(root) / peer).exists():
             paths = {Path((root / name).read_text()) for name in ("first", "second", "peer")}
             self.assertEqual(len(paths), 3)
             self.assertFalse(any(path.exists() for path in paths))
+
+    def test_coordinators_are_reaped_in_order_even_with_spare_workers(self):
+        start = subprocess.Popen
+        launched = []
+
+        def observe(command, **kwargs):
+            if launched:
+                self.assertEqual(launched[-1].returncode, 0, "coordinator overlap")
+            process = start(command, **kwargs)
+            launched.append(process)
+            return process
+
+        commands = [python("pass", "one"), python("pass", "two")]
+        with patch.object(subprocess, "Popen", observe):
+            self.assertEqual(support.run(commands, [], 3), 0)
+        self.assertEqual([process.args for process in launched], commands)
 
     def test_nonzero_and_signal_are_blocking(self):
         red = python("raise SystemExit(17)", "red")
