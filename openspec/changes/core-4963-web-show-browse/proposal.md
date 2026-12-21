@@ -1,0 +1,10 @@
+# Make shows easier to browse on Web
+
+## Why
+CORE-4963. Imported shows currently appear as albums. Following also separates directory results from the controls needed to find a particular episode.
+
+## What Changes
+Use existing library identity and listening state to present searchable episodes, keep ordinary albums intact and give directory results responsive artwork and actions.
+
+## Impact
+Web viewer only. No schema, subscription policy or persistence changes.
