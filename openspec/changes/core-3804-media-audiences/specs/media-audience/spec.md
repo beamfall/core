@@ -105,8 +105,17 @@ joins. Merged Media, and merged containers, SHALL keep only the viewers allowed 
 #### Scenario: Merged shows
 
 - **WHEN** a show whose audience is A is merged into a show without an audience
+- **AND** A has the Library
 - **THEN** the remaining show's audience is A
 - **AND** an episode added later is visible only to A
+
+#### Scenario: Merged shows when the named viewer lacks the Library
+
+- **WHEN** a manager without an Admin Session merges a show whose audience is A into a show without an
+  audience
+- **AND** A does not have the Library
+- **THEN** A cannot see the remaining show's earlier episodes or any episode added later, until an
+  admin confirms it
 
 #### Scenario: Re-match
 
