@@ -46,12 +46,35 @@ func (s *Service) SetLiveTuner(tuner LiveTuner) {
 
 // liveRendition picks the live encode for a client: remux only when the
 // source's video codec is known to be H.264 and the client plays it,
-// otherwise the H.264 transcode every HLS client takes.
-func liveRendition(media store.Media, profile CapabilityProfile) livetune.Rendition {
+// otherwise the H.264 transcode every HLS client takes. Audio is 5.1 E-AC-3
+// when the client could take the on-demand E-AC-3 target, else stereo AAC
+// (CORE-4891).
+func liveRendition(media store.Media, profile CapabilityProfile, ov quirkOverlay) livetune.Rendition {
+	rendition := livetune.RenditionH264
 	if strings.EqualFold(media.Codec, composedCodec) && profileTakesComposedVideo(profile) {
-		return livetune.RenditionRemux
+		rendition = livetune.RenditionRemux
 	}
-	return livetune.RenditionH264
+	return rendition.WithSurround(liveSurroundAudio(profile, ov))
+}
+
+// liveVerdict is the playbackInfo verdict for a live rendition: a remux is a
+// direct stream whatever its audio, since only the video decides it.
+func liveVerdict(rendition livetune.Rendition) Decision {
+	if rendition.CopiesVideo() {
+		return DecisionDirectStream
+	}
+	return DecisionTranscode
+}
+
+// liveSurroundAudio mirrors hlsAudioProfile's E-AC-3 target for a source
+// whose channel count is unknown, which a live origin always is. A quirk
+// channel cap below six keeps stereo rather than encoding a narrower E-AC-3
+// layout the live renditions do not offer.
+func liveSurroundAudio(profile CapabilityProfile, ov quirkOverlay) bool {
+	if ov.MaxAudioChannels > 0 && ov.MaxAudioChannels < 6 {
+		return false
+	}
+	return hlsAudioSupportsEAC3(profile) && !ov.deniesAudioCodec("eac3")
 }
 
 // liveDecision tunes a file-less Live Source Media. ok is false when media is
@@ -79,7 +102,7 @@ func (s *Service) liveDecision(ctx context.Context, scope auth.Scope, media stor
 	if err := s.tokens.GuardIssueAuthority(); err != nil {
 		return decision{}, true, err
 	}
-	rendition := liveRendition(media, profile)
+	rendition := liveRendition(media, profile, ov)
 	if _, err := s.liveTuner.Tune(ctx, livetune.Tune{Tuning: tuning, Rendition: rendition, Viewer: string(scope.SessionID)}); err != nil {
 		if errors.Is(err, livetune.ErrTuneLimit) {
 			return unavailable(ReasonLiveTuneLimit)
@@ -111,10 +134,7 @@ func (s *Service) liveDecision(ctx context.Context, scope auth.Scope, media stor
 	if err != nil {
 		return decision{}, false, err
 	}
-	verdict := DecisionTranscode
-	if rendition == livetune.RenditionRemux {
-		verdict = DecisionDirectStream
-	}
+	verdict := liveVerdict(rendition)
 	return decision{
 		media:   media,
 		verdict: verdict,
