@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import importlib.util
 import os
@@ -13,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from threading import Event
 import time
 from typing import Optional
 import unittest
@@ -203,7 +201,17 @@ def capacity_repository(test: unittest.TestCase, directory: Path) -> Path:
     return directory / "repository"
 
 
-class GateLatestTest(unittest.TestCase):
+class CoordinatorCase(unittest.TestCase):
+    def run(self, result=None):
+        try:
+            return super().run(result)
+        except KeyboardInterrupt:
+            # unittest propagates Ctrl-C before it runs registered cleanups.
+            self.doCleanups()
+            raise
+
+
+class GateLatestTest(CoordinatorCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -1306,7 +1314,7 @@ CANONICAL_ROUTING_ENV = (
 )
 
 
-class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
+class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
     """GATECAP-NESTED-REENTRY-1 (CORE-0392): the real evidence-wrapper ->
     make gate -> gate-entry -> fixture guard -> coordinator routing, with only
     the gate body faked."""
@@ -1743,39 +1751,61 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
 
 
 def run_all() -> int:
-    # Each class owns its repositories, locks, event files and child processes.
-    # Keep the timing-sensitive cases within a class serial. Let unittest discover
-    # the groups so a new test or class cannot fall off a hand-written list.
-    interrupted = Event()
+    # Each class owns its repositories, locks and child processes. Keep a
+    # class together and use at most two interpreters, so each can unwind
+    # the active unittest and its cleanups on Ctrl-C.
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    lanes: list[list[str]] = [[], []]
+    for index, group in enumerate(suite):
+        lanes[index % 2].extend(test.id().removeprefix("__main__.") for test in group)
+    if not suite.countTestCases() or sum(map(len, lanes)) != suite.countTestCases():
+        raise SystemExit("gate_latest_test: incomplete test discovery")
 
-    class Group(unittest.TestSuite):
-        def __iter__(self):
-            for test in super().__iter__():
-                if interrupted.is_set():
-                    return
-                yield test
+    # Record cancellation even during Popen, before we can register its PID.
+    cancelled = 0
 
-    loader = unittest.TestLoader()
-    loader.suiteClass = Group
-    suite = loader.loadTestsFromModule(sys.modules[__name__])
-    expected = suite.countTestCases()
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        try:
-            runs = [pool.submit(unittest.TextTestRunner().run, group) for group in suite]
-            results = [run.result() for run in runs]
-        except BaseException:
-            # Only the main thread gets Ctrl-C. Finish active cleanups but
-            # stop both workers before they start another case.
-            interrupted.set()
-            raise
-    if not expected or sum(result.testsRun for result in results) != expected:
-        raise SystemExit("gate_latest_test: incomplete test run")
-    return 0 if all(result.wasSuccessful() for result in results) else 1
+    def interrupt(signum, _frame):
+        nonlocal cancelled
+        cancelled = signum
+
+    for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, interrupt)
+    workers = []
+    try:
+        for names in lanes:
+            if names and not cancelled:
+                workers.append(subprocess.Popen(
+                    [sys.executable, __file__, "--worker", *names]
+                ))
+        while not cancelled and any(p.poll() is None for p in workers):
+            time.sleep(0.05)
+    finally:
+        for worker in workers:
+            if worker.poll() is None:
+                worker.send_signal(signal.SIGINT)
+        for worker in workers:
+            worker.wait()
+    if cancelled:
+        return 128 + cancelled
+    return 0 if all(p.returncode == 0 for p in workers) else 1
 
 
 if __name__ == "__main__":
-    # A nested supervisor test invokes a single case in this file.
-    if len(sys.argv) > 1:
+    if sys.argv[1:2] == ["--worker"]:
+        def cancel_worker(_signum, _frame):
+            # A terminal signal can also reach us through the parent.
+            for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+                signal.signal(sig, signal.SIG_IGN)
+            raise KeyboardInterrupt
+
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            signal.signal(sig, cancel_worker)
+        program = unittest.main(argv=[__file__, *sys.argv[2:]], exit=False)
+        if program.result.testsRun != len(sys.argv) - 2:
+            raise SystemExit("gate_latest_test: incomplete test run")
+        sys.exit(0 if program.result.wasSuccessful() else 1)
+    # Focused invocations, including a nested supervisor test, stay serial.
+    elif len(sys.argv) > 1:
         unittest.main()
     else:
         sys.exit(run_all())
