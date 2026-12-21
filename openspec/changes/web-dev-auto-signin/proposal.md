@@ -21,9 +21,12 @@ machine should open the library directly.
   owner Profile, exactly as if the owner had typed the password.
 - Browsers share cookies across ports, so a device cookie may come from another Core on the same
   host (for example the embedded build on `beamfall.localhost:18801`). When the page load carries
-  one, the dev server first asks the proxied Core to renew it (`POST /api/web/session/renew`, as
-  the app does on load). A device that Core knows is renewed; one it refuses (401) is replaced by
-  a fresh admin sign-in, which overwrites that other Core's cookies in this browser.
+  one, the dev server first reads the current session from the proxied Core (`currentSession`
+  over `POST /api/graphql`). A session Core accepts is left alone, because a renewal replaces it
+  with a locked one and would drop Reveal and an Admin Session on every reload. Only after a 401
+  does it ask Core to renew the device (`POST /api/web/session/renew`, as the app does). A device
+  that Core knows is renewed; one it refuses (401) is replaced by a fresh admin sign-in, which
+  overwrites that other Core's cookies in this browser.
 - Concurrent page loads share one sign-in attempt.
 - Password source, first match wins: `BEAMFALL_DEV_ADMIN_PASSWORD_FILE`,
   `BEAMFALL_DEV_ADMIN_PASSWORD`, then the `make dev-run` default `beamfall-dev-admin`.

@@ -29,6 +29,7 @@ import type { Plugin, ProxyOptions } from "vite";
 /** `make dev-run`'s default BEAMFALL_ADMIN_PASSWORD (Makefile). */
 export const DEV_RUN_ADMIN_PASSWORD = "beamfall-dev-admin";
 const DEVICE_COOKIE = "beamfall_device";
+const SESSION_COOKIE = "beamfall_session";
 const DEVICE_NAME = "Local dev server";
 const TIMEOUT_MS = 10_000;
 
@@ -42,6 +43,8 @@ export type CoreCalls = {
   signIn: (target: URL, host: string, password: string, language?: string) => Promise<SignInResult>;
   /** POST /api/web/session/renew with the browser's own cookies. */
   renew: (target: URL, host: string, cookie: string) => Promise<SignInResult>;
+  /** Reads the browser's current session; resolves with the HTTP status. */
+  checkSession: (target: URL, host: string, cookie: string) => Promise<number>;
 };
 
 export type DevSignInOptions = {
@@ -56,6 +59,7 @@ export function devSignIn(options: DevSignInOptions = {}): Plugin {
   const readFile = options.readFile ?? ((path: string) => readFileSync(path, "utf8"));
   const signIn = options.core?.signIn ?? coreAdminSignIn;
   const renew = options.core?.renew ?? coreRenewSession;
+  const checkSession = options.core?.checkSession ?? coreCheckSession;
   return {
     name: "beamfall-dev-signin",
     apply: "serve",
@@ -133,17 +137,28 @@ export function devSignIn(options: DevSignInOptions = {}): Plugin {
         // another Core on this host. Ask this Core: a device it knows is renewed
         // as the app itself would; one it refuses is replaced with a fresh
         // sign-in. Anything else (throttle, Core down) is left to the app.
-        renew(target, host, cookie).then(
-          (result) => {
-            if (result.status === 200 && result.cookies.length > 0) {
-              appendCookies(res, result.cookies);
-              return next();
-            }
-            if (result.status === 401) return signInFresh();
-            next();
-          },
+        const renewOrReplace = () =>
+          renew(target, host, cookie).then(
+            (result) => {
+              if (result.status === 200 && result.cookies.length > 0) {
+                appendCookies(res, result.cookies);
+                return next();
+              }
+              if (result.status === 401) return signInFresh();
+              next();
+            },
+            (error: Error) => {
+              log(`[dev-signin] Core session renewal failed: ${error.message}`);
+              next();
+            },
+          );
+        if (!hasCookie(cookie, SESSION_COOKIE)) return renewOrReplace();
+        // A renewal replaces the session with a locked one, so a session this
+        // Core still accepts is kept, with its Reveal and Admin Session state.
+        checkSession(target, host, cookie).then(
+          (status) => (status === 401 ? renewOrReplace() : next()),
           (error: Error) => {
-            log(`[dev-signin] Core session renewal failed: ${error.message}`);
+            log(`[dev-signin] Core session check failed: ${error.message}`);
             next();
           },
         );
@@ -266,6 +281,15 @@ export function coreRenewSession(target: URL, host: string, cookie: string): Pro
     body: "{}",
     headers: { Cookie: cookie },
   });
+}
+
+/** Reads Core's current session with the browser's cookies; resolves with the HTTP status. */
+export async function coreCheckSession(target: URL, host: string, cookie: string): Promise<number> {
+  const result = await corePost(target, "/api/graphql", host, {
+    body: JSON.stringify({ query: "{ currentSession { id } }" }),
+    headers: { Cookie: cookie },
+  });
+  return result.status;
 }
 
 function corePost(

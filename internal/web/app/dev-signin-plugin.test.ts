@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   adminPassword,
   coreAdminSignIn,
+  coreCheckSession,
   coreRenewSession,
   DEV_RUN_ADMIN_PASSWORD,
   type DevSignInOptions,
@@ -191,6 +192,47 @@ describe("devSignIn requests", () => {
     }
   });
 
+  it("keeps a session this Core still accepts, so Reveal and Admin Session survive a reload", async () => {
+    const signIn = vi.fn();
+    const renew = vi.fn();
+    const checkSession = vi.fn(async () => 200);
+    const { middleware } = install({ env: {}, core: { signIn, renew, checkSession } });
+    const cookie = "beamfall_session=s; beamfall_device=d; beamfall_device_secret=x";
+    const headers = await run(middleware, browserRequest({}, { cookie }));
+    expect(checkSession).toHaveBeenCalledWith(new URL(CORE), "beamfall.localhost:5193", cookie);
+    expect(renew).not.toHaveBeenCalled();
+    expect(signIn).not.toHaveBeenCalled();
+    expect(headers.get("set-cookie")).toBeUndefined();
+  });
+
+  it("renews only after Core refuses the current session", async () => {
+    const renewed = { status: 200, cookies: ["beamfall_session=r; Path=/; HttpOnly"] };
+    const renew = vi.fn(async () => renewed);
+    const checkSession = vi.fn(async () => 401);
+    const { middleware } = install({ env: {}, core: { signIn: vi.fn(), renew, checkSession } });
+    const cookie = "beamfall_session=old; beamfall_device=d";
+    const headers = await run(middleware, browserRequest({}, { cookie }));
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(headers.get("set-cookie")).toEqual(renewed.cookies);
+  });
+
+  it("leaves the request alone when the session check fails for another reason", async () => {
+    for (const checkSession of [
+      vi.fn(async () => 500),
+      vi.fn(async () => 403),
+      vi.fn(async () => Promise.reject(new Error("ECONNREFUSED"))),
+    ]) {
+      const signIn = vi.fn();
+      const renew = vi.fn();
+      const { middleware } = install({ env: {}, core: { signIn, renew, checkSession } });
+      const cookie = "beamfall_session=s; beamfall_device=d";
+      const headers = await run(middleware, browserRequest({}, { cookie }));
+      expect(renew).not.toHaveBeenCalled();
+      expect(signIn).not.toHaveBeenCalled();
+      expect(headers.get("set-cookie")).toBeUndefined();
+    }
+  });
+
   it("shares one sign-in between page loads that arrive together", async () => {
     let release: (result: SignInResult) => void = () => {};
     const signIn = vi.fn(
@@ -354,5 +396,34 @@ describe("coreAdminSignIn", () => {
     expect(seen.headers?.cookie).toBe(cookie);
     expect(seen.headers?.host).toBe("localhost:5193");
     expect(seen.headers?.["x-beamfall-csrf"]).toBe("1");
+  });
+
+  it("reads Core's current session with the browser's cookies, Host and CSRF header", async () => {
+    const seen: { url?: string; headers?: IncomingMessage["headers"]; body?: string } = {};
+    core = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        Object.assign(seen, { url: req.url, headers: req.headers, body });
+        res.writeHead(401);
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => core?.listen(0, "127.0.0.1", resolve));
+    const { port } = core.address() as AddressInfo;
+    const cookie = "beamfall_session=s; beamfall_device=d";
+    const status = await coreCheckSession(
+      new URL(`http://127.0.0.1:${port}`),
+      "localhost:5193",
+      cookie,
+    );
+    expect(status).toBe(401);
+    expect(seen.url).toBe("/api/graphql");
+    expect(seen.headers?.cookie).toBe(cookie);
+    expect(seen.headers?.host).toBe("localhost:5193");
+    expect(seen.headers?.["x-beamfall-csrf"]).toBe("1");
+    expect(JSON.parse(seen.body ?? "")).toEqual({ query: "{ currentSession { id } }" });
   });
 });

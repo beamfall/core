@@ -14,9 +14,16 @@ and it SHALL NOT change how Core authenticates any request.
 - **THEN** the dev server relays Core's credential cookies and the app opens signed in as a
   Manager device on the owner Profile, without showing the enroll page
 
+#### Scenario: Session this Core accepts is kept
+
+- **WHEN** the page load carries a session cookie that the proxied Core accepts
+- **THEN** the dev server makes no renewal or admin sign-in and sets no cookies, so the session
+  keeps its Reveal and Admin Session state
+
 #### Scenario: Device cookie from this Core is renewed
 
-- **WHEN** the page load carries a device cookie that the proxied Core accepts for session renewal
+- **WHEN** the page load carries no session the proxied Core accepts and a device cookie that the
+  proxied Core accepts for session renewal
 - **THEN** the dev server relays the renewed session cookies and makes no admin sign-in
 
 #### Scenario: Device cookie from another Core is replaced

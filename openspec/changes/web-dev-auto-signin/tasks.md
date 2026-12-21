@@ -7,7 +7,7 @@
 - [x] 1.3 vitest: serve-only, off cases, every refused request, refusal stop, retry on 5xx and
       network errors, renewal and replacement, shared attempts, password order, the requests sent
       to Core
-- [x] 1.4 Renew a device cookie through the proxied Core before deciding; share concurrent sign-ins
+- [x] 1.4 Keep a session Core accepts; otherwise renew a device cookie through the proxied Core before deciding; share concurrent sign-ins
 
 ## 2. Verification
 
