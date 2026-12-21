@@ -18,6 +18,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Make-propagated settings a caller may inherit (`make gate GOFLAGS=...`).
+MAKE_INHERITED_ENV = ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL")
 RUNNER = ROOT / "tools/gate/gate_latest.py"
 CAPACITY = ROOT / "script/gate-capacity.py"
 PROCESS_SUPERVISOR = ROOT / "script/test-process-supervisor.py"
@@ -1255,7 +1258,7 @@ class GateLatestTest(CoordinatorCase):
         linter = binary_dir / "golangci-lint"
         linter.write_text(
             '#!/bin/sh\n'
-            'printf "%s|%s|%s\\n" "$GOOS" "$GOLANGCI_LINT_CACHE" "$*" >> "$LINT_CAPTURE"\n'
+            'printf "%s|%s|%s|%s\\n" "$GOOS" "$GOLANGCI_LINT_CACHE" "$(go env GOFLAGS)" "$*" >> "$LINT_CAPTURE"\n'
             '[ "$GOOS" != "$FAIL_OS" ]\n',
             encoding="utf-8",
         )
@@ -1263,11 +1266,14 @@ class GateLatestTest(CoordinatorCase):
         cache = self.directory / "user cache"
         env = dict(
             os.environ,
+            GOENV="off",
             XDG_CACHE_HOME=str(cache),
             LINT_CAPTURE=str(capture),
             PATH=f"{binary_dir}{os.pathsep}{os.environ['PATH']}",
         )
-        env.pop("GOLANGCI_LINT_CACHE", None)
+        # Make settings (e.g. `make gate GOFLAGS=...`) re-export through MAKEFLAGS.
+        for name in ("GOFLAGS", "GOLANGCI_LINT_CACHE", *MAKE_INHERITED_ENV):
+            env.pop(name, None)
 
         def run(name, host="darwin", fail="", **extra):
             checkout = self.directory / name
@@ -1286,8 +1292,8 @@ class GateLatestTest(CoordinatorCase):
             self.assertEqual(result.returncode != 0, bool(fail), result.stderr)
             return capture.read_text(encoding="utf-8").splitlines()
 
-        def expected(target, path):
-            return f"{target}|{path}|run --allow-serial-runners ./..."
+        def expected(target, path, flags="-trimpath"):
+            return f"{target}|{path}|{flags}|run --allow-serial-runners ./..."
 
         base = cache / "beamfall/golangci-lint"
         native = expected("darwin", base)
@@ -1302,6 +1308,13 @@ class GateLatestTest(CoordinatorCase):
             [expected("darwin", override), expected("linux", f"{override}-linux")],
         )
         self.assertEqual(run("linux only", host="linux"), [expected("linux", base)])
+
+        flags = "-tags=example -trimpath=false"
+        custom = [expected("darwin", base, flags), expected("linux", f"{base}-linux", flags)]
+        self.assertEqual(run("caller flags", GOFLAGS=flags), custom)
+        config = self.directory / "goenv"
+        config.write_text(f"GOFLAGS={flags}\n", encoding="utf-8")
+        self.assertEqual(run("configured flags", GOENV=str(config)), custom)
 
         home = self.directory / "home"
         default = home / ("Library/Caches" if os.uname().sysname == "Darwin" else ".cache")
@@ -1329,6 +1342,8 @@ class GateLatestTest(CoordinatorCase):
         )
         fake_lint.chmod(0o755)
         environment = os.environ.copy()
+        for name in MAKE_INHERITED_ENV:
+            environment.pop(name, None)
         environment["PATH"] = f"{binary_dir}{os.pathsep}{environment['PATH']}"
         environment["GOCACHE"] = str(self.directory / "lint cache")
         environment["LINT_CAPTURE"] = str(capture)
