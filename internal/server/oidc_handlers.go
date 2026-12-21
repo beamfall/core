@@ -10,6 +10,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -128,7 +130,25 @@ func (s *Server) oidcStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+var oidcShareRoute = regexp.MustCompile(`^/(watch|n)/([a-zA-Z0-9._:%-]{1,768})([?]t=[0-9]{1,10})?$`)
+var oidcShareID = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,256}$`)
+
+// Only resume a shared destination after a successful browser sign-in.
+// Match shareDestination in the web client, including encoded identifiers.
+func oidcReturnPath(next string) string {
+	parts := oidcShareRoute.FindStringSubmatch(next)
+	if parts == nil || (parts[1] == "n" && parts[3] != "") {
+		return "/web/"
+	}
+	id, err := url.PathUnescape(parts[2])
+	if err != nil || id == "." || id == ".." || !oidcShareID.MatchString(id) {
+		return "/web/"
+	}
+	return "/web" + next
+}
+
 type oidcStartRequest struct {
+	Next       string `json:"next"`
 	DeviceName string `json:"deviceName"`
 }
 
@@ -158,7 +178,7 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusBadGateway, "OIDC discovery failed", err)
 		return
 	}
-	tx, err := s.oidc.txs.Start(s.oidc.cfg.RedirectURL)
+	tx, err := s.oidc.txs.StartWithReturnPath(s.oidc.cfg.RedirectURL, oidcReturnPath(req.Next))
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "could not initialize OIDC transaction", err)
 		return
@@ -328,7 +348,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	expiresAt := sess.ExpiresAt.UTC().Format(time.RFC3339)
 	setWebSignInCookies(w, r, string(sess.ID), expiresAt, string(sess.DeviceID), deviceSecret)
 	if oidcWantsHTMLRedirect(r) {
-		http.Redirect(w, r, "/web/", http.StatusSeeOther)
+		http.Redirect(w, r, tx.ReturnPath, http.StatusSeeOther)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{

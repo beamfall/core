@@ -371,7 +371,7 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 		t.Fatalf("browser refused callback = %d location=%q, want 303 /web/enroll?oidc_error=refused", htmlRefusedRec.Code, htmlRefusedRec.Header().Get("Location"))
 	}
 
-	// Browser success redirects to /web/ and sets session cookies.
+	// Browser success resumes the shared destination and sets session cookies.
 	relinkReq := newJSONRequest(http.MethodPost, "/api/web/oidc/links", bytes.NewReader([]byte(`{"profileID":"profile-default","subject":"user-alice"}`)))
 	relinkReq.RemoteAddr = "127.0.0.1:12345"
 	relinkReq.Header.Set(auth.CSRFHeader, "1")
@@ -381,7 +381,7 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	if relinkRec.Code != http.StatusCreated {
 		t.Fatalf("relink status = %d, want 201", relinkRec.Code)
 	}
-	startReq4 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{}`)))
+	startReq4 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{"next":"/watch/a%3Ab?t=42"}`)))
 	startReq4.RemoteAddr = "127.0.0.1:12345"
 	startReq4.Header.Set(auth.CSRFHeader, "1")
 	startRec4 := httptest.NewRecorder()
@@ -410,8 +410,8 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	htmlSuccess.AddCookie(stateCookie4)
 	htmlSuccessRec := httptest.NewRecorder()
 	srv.ServeHTTP(htmlSuccessRec, htmlSuccess)
-	if htmlSuccessRec.Code != http.StatusSeeOther || htmlSuccessRec.Header().Get("Location") != "/web/" {
-		t.Fatalf("browser success callback = %d location=%q, want 303 /web/", htmlSuccessRec.Code, htmlSuccessRec.Header().Get("Location"))
+	if htmlSuccessRec.Code != http.StatusSeeOther || htmlSuccessRec.Header().Get("Location") != "/web/watch/a%3Ab?t=42" {
+		t.Fatalf("browser success callback = %d location=%q, want 303 /web/watch/a%%3Ab?t=42", htmlSuccessRec.Code, htmlSuccessRec.Header().Get("Location"))
 	}
 	var hasSessionCookie bool
 	for _, c := range htmlSuccessRec.Result().Cookies() {
@@ -444,5 +444,16 @@ func TestOIDCStateCookiePathHonorsBaseURL(t *testing.T) {
 	cookies := rec.Result().Cookies()
 	if len(cookies) != 1 || cookies[0].Path != "/beamfall/api/web/oidc" {
 		t.Fatalf("clearOIDCStateCookie cookies = %#v, want Path=/beamfall/api/web/oidc", cookies)
+	}
+}
+
+func TestOIDCReturnPath(t *testing.T) {
+	for _, next := range []string{"", "//evil.test", "/watch/..", "/n/%2E", "/watch/a%2fb", "/watch/a%252fb", "/watch/a?token=x", "/n/id?t=2", "/watch/id#secret", "/watch/a%0D%0A"} {
+		if got := oidcReturnPath(next); got != "/web/" {
+			t.Errorf("unsafe return %q produced %q", next, got)
+		}
+	}
+	if got := oidcReturnPath("/n/library-1"); got != "/web/n/library-1" {
+		t.Errorf("library return = %q", got)
 	}
 }

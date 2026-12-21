@@ -20,7 +20,7 @@ import {
 } from "@/lib/api";
 import { adminSignIn, enroll } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
-import { appHandoff } from "@/lib/shareAddress";
+import { appHandoff, shareDestination } from "@/lib/shareAddress";
 import type { StringKey } from "@/strings";
 import { AskToJoinPanel, useAskToJoin } from "./AskToJoin";
 import { FormFeedback, normalizePairingCode, PAIRING_CODE_INPUT } from "./AuthShell";
@@ -143,7 +143,11 @@ export function EnrollPage() {
     setError(null);
     setRejected(false);
     try {
-      const res = await startOIDCSignIn(deviceName.trim() || fallbackName);
+      const next = new URLSearchParams(window.location.search).get("next") ?? "";
+      const res = await startOIDCSignIn(
+        deviceName.trim() || fallbackName,
+        shareDestination(next) ? next : undefined,
+      );
       window.location.assign(res.authorizationURL);
     } catch (err) {
       setOidcBusy(false);

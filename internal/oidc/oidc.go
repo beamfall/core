@@ -323,6 +323,7 @@ type AuthTransaction struct {
 	CodeVerifier  string `json:"-"`
 	CodeChallenge string
 	RedirectURL   string
+	ReturnPath    string `json:"-"`
 	CreatedAt     time.Time
 	ExpiresAt     time.Time
 }
@@ -357,6 +358,12 @@ func NewTransactionStore(ttl time.Duration, clock func() time.Time) *Transaction
 // Start allocates a cryptographically random state, nonce, and PKCE S256
 // verifier/challenge pair and records the transaction until Consume or TTL expiry.
 func (s *TransactionStore) Start(redirectURL string) (AuthTransaction, error) {
+	return s.StartWithReturnPath(redirectURL, "")
+}
+
+// StartWithReturnPath binds a caller-validated local destination to this
+// single-use transaction. It is never sent to the identity provider.
+func (s *TransactionStore) StartWithReturnPath(redirectURL, returnPath string) (AuthTransaction, error) {
 	state, err := randomURLToken(32)
 	if err != nil {
 		return AuthTransaction{}, err
@@ -381,6 +388,7 @@ func (s *TransactionStore) Start(redirectURL string) (AuthTransaction, error) {
 		CodeVerifier:  verifier,
 		CodeChallenge: challenge,
 		RedirectURL:   strings.TrimSpace(redirectURL),
+		ReturnPath:    returnPath,
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(s.ttl),
 	}
