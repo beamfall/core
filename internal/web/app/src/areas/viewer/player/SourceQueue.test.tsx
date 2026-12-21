@@ -1,9 +1,12 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { local, type Member } from "@/lib/circleDirectory";
+import { I18nProvider } from "@/lib/i18n";
 import { personalKey } from "../actions/SourceActions";
 import type { Copy } from "../lib/sourceCatalog";
 import { PlayerHost, usePlayerHost } from "./PlayerHost";
+import { SourcePlayback } from "./SourcePlayback";
 import { SourceQueue, useSourceQueue } from "./SourceQueue";
 
 const env = vi.hoisted(() => ({
@@ -134,6 +137,11 @@ it("cancels a pending advance when the listener goes back", async () => {
   expect(result.current!.nextTitle).toBe("two");
 });
 
+vi.mock("../pages/CirclesPage", () => ({
+  Player: ({ expansion }: { expansion: { expanded: boolean } }) => (
+    <span>{expansion.expanded ? "Expanded peer" : "Docked peer"}</span>
+  ),
+}));
 vi.mock("./LazyPlayerPage", () => ({ LazyHostedPlayer: () => null }));
 it("keeps adopted tracks when expanding the same native track, but clears on a new selection", () => {
   const { result } = renderHook(() => ({ host: usePlayerHost()!, queue: useSourceQueue()! }), {
@@ -152,4 +160,54 @@ it("keeps adopted tracks when expanding the same native track, but clears on a n
   expect(result.current.queue.nextTitle).toBe("linked");
   act(() => result.current.host.attach({ ...entry, mediaId: "other" }));
   expect(result.current.queue.current).toBeUndefined();
+});
+
+it("advances the expanded route and keeps the queue on attachment", async () => {
+  const { result } = renderHook(
+    () => ({
+      host: usePlayerHost()!,
+      queue: useSourceQueue()!,
+      route: useLocation().pathname,
+      navigate: useNavigate(),
+    }),
+    {
+      wrapper: ({ children }) => (
+        <I18nProvider initialLocale="en">
+          <MemoryRouter>
+            <SourceQueue>
+              <PlayerHost>
+                <SourcePlayback />
+                {children}
+              </PlayerHost>
+            </SourceQueue>
+          </MemoryRouter>
+        </I18nProvider>
+      ),
+    },
+  );
+  await act(async () =>
+    result.current.queue.start([
+      copy(local, "first"),
+      copy(local, "second"),
+      copy("Production", "third"),
+    ]),
+  );
+  expect(result.current.route).toBe("/");
+  act(() => {
+    result.current.navigate("/watch/first");
+    result.current.host.attach({ mediaId: "first", search: "", state: null });
+  });
+  act(() => result.current.queue.onNext!());
+  await waitFor(() => expect(result.current.route).toBe("/watch/second"));
+  act(() => result.current.host.attach({ mediaId: "second", search: "", state: null }));
+  expect(result.current.queue.current?.item.id).toBe("second");
+  act(() => result.current.queue.onPrevious!());
+  await waitFor(() => expect(result.current.route).toBe("/watch/first"));
+  act(() => result.current.queue.onNext!());
+  await waitFor(() => expect(result.current.route).toBe("/watch/second"));
+  act(() => result.current.queue.onNext!());
+  await waitFor(() => expect(result.current.route).toBe("/"));
+  await waitFor(() => expect(document.body.textContent).toContain("Expanded peer"));
+  act(() => result.current.queue.onPrevious!());
+  await waitFor(() => expect(result.current.route).toBe("/watch/second"));
 });

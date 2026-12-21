@@ -190,6 +190,7 @@ function trackStop(source: string, request: Promise<unknown>) {
 
 type PlayerProps = {
   transport?: Neighbours;
+  expansion?: { expanded: boolean; expand: (value: boolean) => void };
   longForm?: boolean;
   handoff?: SourceItemEngagement;
   onProgress?: (e: SourceItemEngagement) => void;
@@ -220,6 +221,7 @@ function LocalStart({ id }: { id: string }) {
   return ready === id ? <Navigate to={mediaPath("watch", id)} /> : null;
 }
 function PeerPlayer({
+  expansion,
   transport,
   longForm,
   choice,
@@ -230,7 +232,8 @@ function PeerPlayer({
 }: PlayerProps) {
   const { members } = useDirectory();
   const [saveError, setSaveError] = useState(false);
-  const [expanded, expand] = useState(false);
+  const [open, setOpen] = useState(false);
+  const { expanded, expand } = expansion ?? { expanded: open, expand: setOpen };
   const [preferences, setPreferences] = useState<ClientPref[]>([]);
   const docked = !!transport;
   useEffect(() => {

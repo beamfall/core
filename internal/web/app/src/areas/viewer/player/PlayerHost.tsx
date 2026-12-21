@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { local } from "@/lib/circleDirectory";
 import {
   dispatchAddToQueueToActivePlayer,
   dispatchPlayNextToActivePlayer,
@@ -82,10 +83,9 @@ export function PlayerHost({ children }: { children: ReactNode }) {
   const attach = useCallback((next: WatchEntry) => {
     const queue = sourceRef.current;
     const sameEntry = next.mediaId === entryRef.current?.mediaId;
-    const adopted = queue?.adopted && queue.current?.item.id === next.mediaId;
-    if (queue?.current && !(sameEntry && (entryRef.current?.fromSources || adopted))) queue.clear();
-    if (entryRef.current?.fromSources && next.mediaId === entryRef.current.mediaId)
-      next = { ...next, fromSources: true };
+    const queued = queue?.current?.source === local && queue.current.item.id === next.mediaId;
+    if (queued && !queue?.adopted) next = { ...next, fromSources: true };
+    else if (queue?.current && !(queued && sameEntry && queue.adopted)) queue.clear();
     entryRef.current = next;
     setEntry(next);
     setAttached(true);
