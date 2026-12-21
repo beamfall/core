@@ -115,6 +115,8 @@ image-buildability-check:
 # GOOS keeps its own cache dir so the passes do not evict each other.
 # Keep analysis warm across linked worktrees and per-session TMPDIRs. CI
 # and callers with their own cache still choose its location explicitly.
+# Go otherwise keys compiled export data by checkout directory. Default to
+# portable paths for lint alone, respecting shell and go env -w settings.
 lint:
 	@cache_dir="$${GOLANGCI_LINT_CACHE:-}"; \
 	if [ -z "$$cache_dir" ]; then \
@@ -129,6 +131,8 @@ lint:
 		esac; \
 		cache_dir="$${cache_dir:-$${TMPDIR:-/tmp}/beamfall-golangci-lint-$$(basename "$$PWD")}"; \
 	fi; \
+	flags="$$(go env GOFLAGS)" || exit $$?; \
+	if [ -z "$$flags" ]; then export GOFLAGS=-trimpath; fi; \
 	GOLANGCI_LINT_CACHE="$$cache_dir" golangci-lint run --allow-serial-runners ./... && \
 	if [ "$$(go env GOOS)" != linux ]; then \
 		GOOS=linux GOLANGCI_LINT_CACHE="$$cache_dir-linux" \
