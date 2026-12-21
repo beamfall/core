@@ -212,6 +212,24 @@ def capacity_repository(test: unittest.TestCase, directory: Path) -> Path:
 
 
 class CoordinatorCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.template_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.template_dir.cleanup)
+
+    def init_fixture_repository(self, repository: Path) -> Path:
+        # Each worker runs one case at a time. Only publish a fully committed
+        # fixture, and never run a command in it after publication.
+        template = Path(self.template_dir.name) / "template"
+        if not template.exists():
+            with tempfile.TemporaryDirectory(dir=self.template_dir.name) as staging:
+                source = Path(staging) / "repository"
+                self.prepare_repository(source)
+                source.rename(template)
+        # Include .git without hard links or alternates. Even two repositories
+        # in the same case must have independent refs, objects and locks.
+        return shutil.copytree(template, repository, symlinks=True)
+
     def run(self, result=None):
         try:
             return super().run(result)
@@ -261,7 +279,7 @@ class GateLatestTest(CoordinatorCase):
             text=True,
         ).stdout.strip()
 
-    def init_fixture_repository(self, repository: Path) -> Path:
+    def prepare_repository(self, repository: Path) -> None:
         repository.mkdir()
         self.git(repository, "init", "-q", "-b", "main")
         self.git(repository, "config", "user.email", "gate-test@example.invalid")
@@ -271,7 +289,6 @@ class GateLatestTest(CoordinatorCase):
         shutil.copy2(RUNNER, runner)
         self.git(repository, "add", "tools/gate/gate_latest.py")
         self.git(repository, "commit", "-q", "-m", "fixture")
-        return repository
 
     def linked_worktree(self, name: str) -> Path:
         worktree = self.directory / name
@@ -1427,7 +1444,11 @@ class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
         self.release = self.directory / "release"
         # Registered first so it runs after every per-process cleanup.
         self.addCleanup(self.temporary.cleanup)
-        self.init_fixture_repository()
+        self.init_fixture_repository(self.repository)
+        self.assertEqual(
+            (self.repository / "Makefile").read_text(encoding="utf-8"),
+            self.fixture_makefile(),
+        )
 
     def canonical_recipe(self, target: str) -> str:
         lines = (ROOT / "Makefile").read_text(encoding="utf-8").splitlines()
@@ -1439,8 +1460,20 @@ class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
                 return recipe
         self.fail(f"Makefile has no {target} target")
 
-    def init_fixture_repository(self) -> None:
-        repository = self.repository
+    def fixture_makefile(self) -> str:
+        # Use the canonical recipes byte-for-byte, minus prerequisites that
+        # need the full repository. Check the copied recipes for every case.
+        prerequisites = (
+            "seeded-red-canary-controls relay-vector-freshness-prove "
+            "relay-vector-freshness sibling-freshness"
+        )
+        return (
+            f"gate:\n{self.canonical_recipe('gate')}\n"
+            f"gate-preflight:\n{self.canonical_recipe('gate-preflight')}\n"
+            f"{prerequisites}:\n\t@:\n"
+        )
+
+    def prepare_repository(self, repository: Path) -> None:
         (repository / "tools/gate").mkdir(parents=True)
         (repository / "script").mkdir()
         for relative in (
@@ -1464,18 +1497,7 @@ class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
             "script/consumer-pin-freshness.py",
         ):
             (repository / relative).write_text("", encoding="utf-8")
-        prerequisites = (
-            "seeded-red-canary-controls relay-vector-freshness-prove "
-            "relay-vector-freshness sibling-freshness"
-        )
-        # The canonical recipes byte-for-byte, minus prerequisites that need
-        # the full repository.
-        (repository / "Makefile").write_text(
-            f"gate:\n{self.canonical_recipe('gate')}\n"
-            f"gate-preflight:\n{self.canonical_recipe('gate-preflight')}\n"
-            f"{prerequisites}:\n\t@:\n",
-            encoding="utf-8",
-        )
+        (repository / "Makefile").write_text(self.fixture_makefile(), encoding="utf-8")
         (repository / ".gitignore").write_text(".agent-evidence/\n", encoding="utf-8")
         for args in (
             ("init", "-q", "-b", "main"),
