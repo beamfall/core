@@ -144,3 +144,28 @@ func TestCopyPeakAcceptsFFprobeSectionPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCopyPeakLeadingReorderedPresentationTimes(t *testing.T) {
+	// Matroska H.264 can omit DTS until the decoder reorder buffer fills.
+	const prefix = "packet,0,N/A,0.02,100,K__\npacket,0.16,N/A,0.02,200,___\npacket,0.08,N/A,0.02,300,___\n"
+	in := prefix + pkt(.04, 0, .02, 400, false) + pkt(4.06, 4, 1, 100, true)
+	got, err := AnalyzeCopyPeak(strings.NewReader(in), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Segments != 2 || got.Duration != 5*time.Second || got.PeakBitsPerSecond != 2000 || got.AverageBitsPerSecond != 1760 {
+		t.Fatalf("all pre-roll bytes must count in the first measured segment: %+v", got)
+	}
+	for name, bad := range map[string]string{
+		"unresolved":      prefix,
+		"before start":    prefix + pkt(.04, -.02, .02, 100, false),
+		"keyframe in gap": prefix + "0.12,N/A,0.02,100,K__\n" + pkt(.04, 0, .02, 100, false),
+		"regressing DTS":  in + pkt(5, 3, 1, 100, false),
+		"late gap":        pkt(0, 0, 1, 100, true) + "1,N/A,1,100,__\n" + pkt(2, .5, 1, 100, false),
+		"excessive gap":   prefix + strings.Repeat("0.12,N/A,0.02,100,__\n", 17) + pkt(.04, 0, .02, 100, false),
+	} {
+		if _, err := AnalyzeCopyPeak(strings.NewReader(bad), 0); !errors.Is(err, ErrCopyPeakTimestamps) {
+			t.Errorf("%s: got %v, want timestamps error", name, err)
+		}
+	}
+}

@@ -67,6 +67,7 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 	sc.Buffer(make([]byte, 0, copyPeakMaxLineBytes), copyPeakMaxLineBytes)
 	var (
 		packets          int
+		prefix           copyPeakPrefix
 		started          bool
 		segStart, lastDT time.Duration
 		firstStart       time.Duration
@@ -97,7 +98,7 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 		if packets > copyPeakMaxPackets {
 			return CopyPeak{}, ErrCopyPeakTooManyPkts
 		}
-		dts, dur, size, key, err := parseCopyPeakLine(line)
+		dts, dur, size, key, hasDTS, err := parseCopyPeakLine(line)
 		if err != nil {
 			return CopyPeak{}, err
 		}
@@ -107,8 +108,11 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 				continue
 			}
 			started, segStart, firstStart = true, dts, dts
+			if !hasDTS {
+				prefix.count = 1
+			}
 		} else {
-			if dts < lastDT {
+			if !prefix.accept(firstStart, lastDT, dts, key, hasDTS) {
 				return CopyPeak{}, ErrCopyPeakTimestamps
 			}
 			if key && dts-segStart >= target {
@@ -130,6 +134,9 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 	if !started {
 		return CopyPeak{}, ErrCopyPeakNoVideo
 	}
+	if prefix.reordered {
+		return CopyPeak{}, ErrCopyPeakTimestamps
+	}
 	if err := closeSegment(lastDT + lastDur); err != nil {
 		return CopyPeak{}, err
 	}
@@ -138,33 +145,64 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 	return out, nil
 }
 
+// A Matroska stream can start with a keyframe and a short run of packets
+// without decode timestamps. Their PTS can reorder and do not mark cuts.
+// Keep counting every byte. Accept a regression only when an actual DTS
+// anchors that prefix at or after the opening keyframe, before another cut.
+// Monotone PTS-only streams retain their existing fallback.
+type copyPeakPrefix struct {
+	count     int
+	reordered bool
+}
+
+func (p *copyPeakPrefix) accept(start, previous, current time.Duration, key, hasDTS bool) bool {
+	if p.count == 0 {
+		return current >= previous
+	}
+	if current < start {
+		return false
+	}
+	if hasDTS {
+		*p = copyPeakPrefix{}
+		return true
+	}
+	// Bound the exception to the initial reorder window (at most 16 frames).
+	if key || p.count >= 16 {
+		p.count = 0
+		return !p.reordered && current >= previous
+	}
+	p.count++
+	p.reordered = p.reordered || current < previous
+	return true
+}
+
 // parseCopyPeakLine reads "pts_time,dts_time,duration_time,size,flags". A
 // missing dts falls back to pts; a missing duration is zero.
-func parseCopyPeakLine(line string) (dts, dur time.Duration, size int64, key bool, err error) {
+func parseCopyPeakLine(line string) (dts, dur time.Duration, size int64, key, hasDTS bool, err error) {
 	f := strings.Split(line, ",")
 	if len(f) == 6 && f[0] == "packet" { // csv=p=1 keeps the section name
 		f = f[1:]
 	}
 	if len(f) != 5 {
-		return 0, 0, 0, false, ErrCopyPeakMalformed
+		return 0, 0, 0, false, false, ErrCopyPeakMalformed
 	}
 	pts, okPTS := parseSeconds(f[0])
 	d, okDTS := parseSeconds(f[1])
 	if !okDTS {
 		if strings.TrimSpace(f[1]) != "N/A" || !okPTS {
-			return 0, 0, 0, false, ErrCopyPeakTimestamps
+			return 0, 0, 0, false, false, ErrCopyPeakTimestamps
 		}
 		d = pts
 	}
 	du, _ := parseSeconds(f[2])
 	if du < 0 {
-		return 0, 0, 0, false, ErrCopyPeakMalformed
+		return 0, 0, 0, false, false, ErrCopyPeakMalformed
 	}
 	size, perr := strconv.ParseInt(strings.TrimSpace(f[3]), 10, 64)
 	if perr != nil || size < 0 || size > copyPeakMaxPacket {
-		return 0, 0, 0, false, ErrCopyPeakMalformed
+		return 0, 0, 0, false, false, ErrCopyPeakMalformed
 	}
-	return d, du, size, strings.Contains(f[4], "K"), nil
+	return d, du, size, strings.Contains(f[4], "K"), okDTS, nil
 }
 
 // parseSeconds converts ffprobe's decimal seconds into a Duration, rejecting
