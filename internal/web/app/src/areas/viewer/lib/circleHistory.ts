@@ -10,6 +10,7 @@ import { isUnknownMedia } from "./mediaDetail";
 
 type Choice = { source: string; item: Entry };
 type Stream = {
+  primaryOnly?: boolean;
   resumableAudio?: boolean;
   stopKey?: string;
   positionSeconds?: number;
@@ -237,7 +238,8 @@ export function followPlayback(
     if (saved && saved > 0 && saved < video.duration) video.currentTime = saved;
   };
   const report = (paused: boolean, end = false, target?: number, absolute?: number) => {
-    if (end && parts && !parts.isFinalPart()) return;
+    // A primary-only fallback cannot establish book-wide progress.
+    if (stream.primaryOnly || (end && parts && !parts.isFinalPart())) return;
     const position = absolute ?? (parts ? parts.position(target) : (target ?? video.currentTime));
     if (
       !active ||

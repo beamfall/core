@@ -136,9 +136,13 @@ export function LibraryFolders({
       setPage((current) =>
         current && current.path === next.path
           ? back
-            ? { ...next, epoch:current.epoch, start: Math.max(0, page.start - LIBRARY_FOLDER_PAGE) }
+            ? {
+                ...next,
+                epoch: current.epoch,
+                start: Math.max(0, page.start - LIBRARY_FOLDER_PAGE),
+              }
             : current.items.length >= LIBRARY_FOLDER_PAGE
-              ? { ...next, epoch:current.epoch, start: page.start + page.items.length }
+              ? { ...next, epoch: current.epoch, start: page.start + page.items.length }
               : { ...current, total: next.total, items: [...current.items, ...next.items] }
           : current,
       );
@@ -317,11 +321,15 @@ export function LibraryFolders({
 
               {items.length > 0 && page && (
                 <>
-            {page.start > 0 && (
-              <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore(true)}>
-                {t("circleEarlier")}
-              </Button>
-            )}
+                  {page.start > 0 && (
+                    <Button
+                      variant="outline"
+                      disabled={loadingMore}
+                      onClick={() => void loadMore(true)}
+                    >
+                      {t("circleEarlier")}
+                    </Button>
+                  )}
                   {/* The server orders the folder's Media by their ordinals, then file name. */}
                   <ul aria-label={openName} className={libraryViewClass(viewMode)}>
                     {items.map((item, index) => (

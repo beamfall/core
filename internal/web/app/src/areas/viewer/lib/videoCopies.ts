@@ -46,13 +46,24 @@ export function longestFirst(a: { durationSeconds?: number }, b: { durationSecon
 // ranges sparse and translating virtual rows back to the original server offsets.
 export type VideoOffsets = {
   hidden: Set<number>;
+  signatures: Map<number, string>;
   winners: Map<number, SourceItem>;
 };
 export function videoGrid(pages: Map<number, SourceItem[]>, size: number, previous?: VideoOffsets) {
   const first = new Map<string, number>();
   const cards = new Map<number, SourceItem>();
   // Only a longer representative from another page needs to outlive
-  // eviction. The caller discards this index whenever membership changes.
+  // eviction. Validate the original rows of each duplicate pair when a
+  // page returns. A rescan can change membership without changing the query.
+  const signature = (item: SourceItem) =>
+    JSON.stringify([item.id, videoKey(item), item.durationSeconds]);
+  const signatures = new Map(previous?.signatures);
+  for (const [offset, expected] of signatures) {
+    const items = pages.get(Math.floor(offset / size));
+    if (!items) continue;
+    const item = items[offset % size];
+    if (!item || signature(item) !== expected) return videoGrid(pages, size);
+  }
   const removedOffsets = new Set(previous?.hidden);
   const winners = new Map(previous?.winners);
   for (const page of [...pages.keys()].sort((a, b) => a - b)) {
@@ -72,6 +83,8 @@ export function videoGrid(pages: Map<number, SourceItem[]>, size: number, previo
         }
       } else {
         removedOffsets.add(offset);
+        signatures.set(offset, signature(item));
+        signatures.set(slot, signature(pages.get(Math.floor(slot / size))![slot % size]));
         const current = cards.get(slot)!;
         if (item.id === current.id || longestFirst(item, current) < 0) {
           cards.set(slot, item);
@@ -105,7 +118,7 @@ export function videoGrid(pages: Map<number, SourceItem[]>, size: number, previo
     });
   }
   return {
-    offsets: { hidden: removedOffsets, winners },
+    offsets: { hidden: removedOffsets, winners, signatures },
     removed: hidden.length,
     raw,
     rail,

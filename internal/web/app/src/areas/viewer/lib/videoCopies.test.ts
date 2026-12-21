@@ -83,3 +83,25 @@ it("keeps the full film after evicting the next page with its longer copy", () =
   expect(videoGrid(pages, 2, empty.offsets).at(1)).toBe(full);
   expect(videoGrid(pages, 2).at(1)).toBe(clip);
 });
+
+it("rechecks the files occupying duplicate slots after a rescan", () => {
+  const before = videoGrid(
+    new Map([
+      [0, [clip]],
+      [1, [full]],
+    ]),
+    1,
+  );
+  const replacement = { ...full, id: "other", title: "Other" };
+  const after = videoGrid(
+    new Map([
+      [0, [clip]],
+      [1, [replacement]],
+    ]),
+    1,
+    before.offsets,
+  );
+  expect(after.at(0)).toBe(clip);
+  expect(after.at(1)).toBe(replacement);
+  expect(after.removed).toBe(0);
+});

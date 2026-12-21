@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -279,6 +280,7 @@ func TestPeerBookBindsPartsToStream(t *testing.T) {
 	if err := os.WriteFile("libraries.json", []byte(`{"peer":"peer","libraries":{"a":{"plugin":"demo","mode":"fallback"}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	var hls atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/manifest":
@@ -286,6 +288,10 @@ func TestPeerBookBindsPartsToStream(t *testing.T) {
 		case "/api/graphql":
 			_, _ = w.Write([]byte(`{"data":{"media":{"id":"sample","libraryID":"a"}}}`))
 		case "/api/playback-info":
+			if hls.Load() {
+				_, _ = w.Write([]byte(`{"mediaClass":"audio","streams":[{"kind":"hls","url":"/api/media/hls/token/index.m3u8"}],"parts":[{"ordinal":0},{"ordinal":1}]}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"mediaClass":"audio","timeline":{"durationSeconds":80,"resumableAudio":true},"streams":[{"kind":"direct-play","url":"/api/media/direct/token"}],"parts":[{"ordinal":0,"selector":"a.first","startSeconds":0,"durationSeconds":80},{"ordinal":1,"selector":"b.second","startSeconds":80,"durationSeconds":20}]}`))
 		default:
 			t.Error(r.URL.Path)
@@ -310,5 +316,16 @@ func TestPeerBookBindsPartsToStream(t *testing.T) {
 	grant := o.streams[got.StopKey]
 	if len(got.Parts) != 2 || got.DurationSeconds != 100 || grant.Duration != 100 || !grant.Parts["b.second"] || grant.Parts["other"] {
 		t.Fatal("incomplete timeline or incorrect part grant")
+	}
+	hls.Store(true)
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("POST", "/", strings.NewReader("{}"))
+	var fallback struct {
+		Kind        string
+		PrimaryOnly bool
+		Parts       []audioPart
+	}
+	if !o.play(w, r, "sample") || json.Unmarshal(w.Body.Bytes(), &fallback) != nil || fallback.Kind != "hls" || !fallback.PrimaryOnly || len(fallback.Parts) != 0 {
+		t.Fatal("expected primary HLS fallback", w.Body.String())
 	}
 }

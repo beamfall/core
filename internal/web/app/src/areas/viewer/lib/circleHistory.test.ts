@@ -454,3 +454,21 @@ it("keeps presented time on pause and commits an explicit pending target on clos
   await drainHistory(id);
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ positionSeconds: 80 }));
 });
+
+it("does not complete a whole book from a primary-only stream", () => {
+  const v = video(),
+    changed = vi.fn();
+  const close = followPlayback(
+    v,
+    choice,
+    { primaryOnly: true, durationSeconds: 300 },
+    card,
+    changed,
+    vi.fn(),
+  );
+  v.dispatchEvent(new Event("playing"));
+  v.dispatchEvent(new Event("ended"));
+  close();
+  expect(changed).not.toHaveBeenCalled();
+  expect(reportPlayback).not.toHaveBeenCalled();
+});

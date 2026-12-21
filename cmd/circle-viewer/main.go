@@ -544,11 +544,8 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 			continue
 		}
 		var parts map[string]bool
-		if data.MediaClass == "audio" && len(data.Parts) > 1 {
-			// Only a complete, timed direct-play decision grants sequential files.
-			if kind != "direct" || s.Kind != "direct-play" {
-				continue
-			}
+		multipart := data.MediaClass == "audio" && len(data.Parts) > 1
+		if multipart && kind == "direct" && s.Kind == "direct-play" && data.Parts[0].Start != nil && data.Parts[0].Duration != nil {
 			parts = make(map[string]bool, len(data.Parts))
 			end := 0.0
 			for index, p := range data.Parts {
@@ -564,6 +561,9 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 		result := map[string]any{"kind": kind, "directPath": s.URL, "stopKey": key}
 		if parts != nil {
 			result["parts"] = data.Parts
+		} else if multipart {
+			// Core supplies only the primary file when not all parts direct-play.
+			result["primaryOnly"] = true
 		}
 		duration := data.Timeline.DurationSeconds
 		if data.MediaClass == "audio" {

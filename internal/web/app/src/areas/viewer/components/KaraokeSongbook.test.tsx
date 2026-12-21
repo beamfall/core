@@ -383,6 +383,12 @@ it("opens two 50,100-song libraries with two reads, jumps to Z directly and page
     const prior = await catalog.read(request, undefined, { at: last.cursor!.before, back: true });
     expect(prior.items[0].title).toBe("Song 49900");
     expect(requests).toEqual([0, 50000, 49900]);
+    const second = await catalog.read(request, undefined, { at: first.cursor!.after, back: false });
+    const back = await catalog.read(request, undefined, { at: second.cursor!.before, back: true });
+    expect(catalog.choices!(back.items[0]).map((c) => c.member.source)).toEqual([
+      "Production",
+      local,
+    ]);
     expect(fetchLibraryItems.mock.calls.map(([r]) => r.offset)).toEqual(requests);
   } finally {
     vi.unstubAllGlobals();

@@ -245,13 +245,13 @@ export function songCatalog(
           cursor[i] = row.position + (back ? 0 : 1);
           const previousPosition = seen.get(id);
           const position = i + "/" + row.position;
-          if (previousPosition && previousPosition !== position && !picks.has(id)) continue;
           const copy = { member: members[i], item: row.item };
           const choices = alternatives.get(id) ?? [];
           if (!choices.some((c) => memberKey(c.member) === memberKey(copy.member)))
             choices.push(copy);
           alternatives.set(id, choices);
           sources.set(row.item, copy);
+          if (previousPosition && previousPosition !== position && !picks.has(id)) continue;
           if (preferred(members[i], picks.get(id))) {
             picks.set(id, copy);
             seen.set(id, position);
