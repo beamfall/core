@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from pathlib import Path
@@ -84,13 +85,64 @@ def source_inventory(repo: Path, policy: dict[str, Any]) -> None:
                 raise PolicyError(f"{package}/{name} requires an explicit {special} exclusion")
 
 
-def policy_at(repo: Path, commit: str) -> Optional[dict[str, Any]]:
+def history_batch(repo: Path, args: list[str], requests: list[str]) -> bytes:
     result = subprocess.run(
-        ["git", "-C", str(repo), "show", f"{commit}:{POLICY}"], text=True, capture_output=True
+        ["git", "-C", str(repo), *args],
+        input="".join(line + "\n" for line in requests).encode(),
+        capture_output=True,
     )
-    if result.returncode != 0:
-        return None
-    return parse_policy(result.stdout, current=False)
+    if result.returncode:
+        raise PolicyError(result.stderr.decode(errors="replace").strip() or "git batch failed")
+    return result.stdout
+
+
+def historical_policies(repo: Path, commits: list[str]) -> dict[str, Optional[dict[str, Any]]]:
+    requests = [f"{commit}:{POLICY}" for commit in commits]
+    stream = io.BytesIO(history_batch(repo, ["cat-file", "--batch"], requests))
+    policies: dict[str, Optional[dict[str, Any]]] = {}
+    for commit, request in zip(commits, requests):
+        header = stream.readline()
+        if header == f"{request} missing\n".encode():
+            policies[commit] = None
+            continue
+        fields = header.split()
+        if len(fields) != 3 or fields[1] != b"blob" or not fields[2].isdigit():
+            raise PolicyError(f"{commit}: invalid policy blob header")
+        data = stream.read(int(fields[2]))
+        if stream.read(1) != b"\n":
+            raise PolicyError(f"{commit}: truncated policy blob")
+        policies[commit] = parse_policy(data.decode(), current=False)
+    if stream.read(1):
+        raise PolicyError("unexpected policy batch output")
+    return policies
+
+
+def historical_renames(repo: Path, parents: dict[str, list[str]]) -> dict[str, list[str]]:
+    # rev-list rewrites parents under a path filter. Supply each pair explicitly,
+    # including every merge parent, and require a header even for an empty diff.
+    pairs = [f"{commit} {parent}" for commit, ancestors in parents.items() for parent in ancestors]
+    args = [
+        "diff-tree", "--stdin", "--always", "--format=%H %P", "-r", "-M",
+        "--diff-filter=R", "--name-status", "--",
+    ]
+    rows = history_batch(repo, args, pairs).decode().splitlines()
+    result: dict[str, list[str]] = {}
+    current = None
+    for row in rows:
+        if not row:  # Git separates the commit header from changed paths.
+            continue
+        if row.startswith("R"):
+            if current is None or len(row.split("\t")) != 3:
+                raise PolicyError("malformed mutation history rename")
+            current.append(row)
+        else:
+            if len(result) >= len(pairs) or row != pairs[len(result)]:
+                raise PolicyError("unexpected mutation history diff")
+            current = []
+            result[row] = current
+    if len(result) != len(pairs):
+        raise PolicyError("incomplete mutation history diff")
+    return result
 
 
 def migrations(policy: Optional[dict[str, Any]]) -> set[tuple[str, str, str]]:
@@ -124,16 +176,17 @@ def validate_history(repo: Path, current: dict[str, Any], ref: str = "HEAD") -> 
         "--",
         POLICY,
     ).splitlines()
-    policies: dict[str, Optional[dict[str, Any]]] = {}
-    parents: dict[str, list[str]] = {}
+    parents = {}
+    for line in lines:
+        commit, *ancestors = line.split()
+        parents[commit] = ancestors
+    policies = historical_policies(repo, list(parents))
+    renames = historical_renames(repo, parents)
     seen: dict[str, set[str]] = {}
     identity_edges: list[tuple[str, str]] = []
     historical_caps: dict[str, list[int]] = {}
-    for line in lines:
-        commit, *commit_parents = line.split()
-        parents[commit] = commit_parents
-        policy = policy_at(repo, commit)
-        policies[commit] = policy
+    for commit, commit_parents in parents.items():
+        policy = policies[commit]
         packages = set(policy.get("packages", {})) if policy else set()
         commit_seen = set(packages)
         commit_migrations = migrations(policy)
@@ -148,8 +201,7 @@ def validate_history(repo: Path, current: dict[str, Any], ref: str = "HEAD") -> 
             for package in packages - parent_packages:
                 if package in parent_seen and ("reintroduce", package, package) not in commit_migrations:
                     raise PolicyError(f"{commit}: {package} reappeared without a reintroduce migration")
-            diff = git(repo, "diff-tree", "-r", "-M", "--name-status", parent, commit, "--").splitlines()
-            for row in diff:
+            for row in renames[f"{commit} {parent}"]:
                 fields = row.split("\t")
                 if len(fields) == 3 and fields[0].startswith("R"):
                     old_dir = "./" + str(Path(fields[1]).parent).replace(os.sep, "/")
