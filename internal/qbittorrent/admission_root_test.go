@@ -135,3 +135,24 @@ func TestAdmitFileUsesNestedRootClearOfLibrary(t *testing.T) {
 	}
 	_ = admitted.Close()
 }
+
+// TestAdmitFileRefusesApprovedRootSwappedToOutsideSymlink swaps the approved
+// root itself, so the root handle opens the outside directory; the
+// re-confinement after the open refuses it.
+func TestAdmitFileRefusesApprovedRootSwappedToOutsideSymlink(t *testing.T) {
+	tmp, payload, _, _ := parentSwapFixture(t)
+	downloads := filepath.Join(tmp, "downloads")
+	guard := rootGuard{approved: []string{downloads}}
+	swapAfterConfined(t, func() {
+		if err := os.Rename(downloads, filepath.Join(tmp, "aside")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(tmp, "outside"), downloads); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if admitted := guard.admitFile(payload); admitted != nil {
+		_ = admitted.Close()
+		t.Fatal("admitted a file reached through an approved root swapped for an outside symlink")
+	}
+}

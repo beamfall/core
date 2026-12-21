@@ -108,8 +108,8 @@ func (g rootGuard) containsLibrary(root string) bool {
 // is resolved again by that open, beneath the root and never outside it, so
 // a parent directory swapped for a symlink after the check cannot make the
 // opened file one outside the approved roots (CORE-4948). The leaf must be a
-// regular file, the identity is taken from the open handle, and path must
-// still name that file. On unix the handle stays open so no replacement can
+// regular file, the identity is taken from the open handle, and after the
+// open path must still confine and still name that file. On unix the handle stays open so no replacement can
 // reuse the inode's number (CORE-4900). The caller closes it once the file
 // is relocated.
 func (g rootGuard) admitFile(path string) *admittedFile {
@@ -124,9 +124,12 @@ func (g rootGuard) admitFile(path string) *admittedFile {
 	if admitted == nil {
 		return nil
 	}
-	// Relocation links or copies path itself: confirm it still names the
-	// opened file.
-	if !admitted.stillAt(path) {
+	// The root was opened by path, so a swap of the approved root itself (or
+	// an ancestor) is not excluded by the handle: confirm path still confines
+	// to an approved root and still names the opened file, which relocation
+	// links or copies by path. A swap left in place fails the confinement; a
+	// swap undone again leaves path naming a different file.
+	if !g.confinesPath(path) || !admitted.stillAt(path) {
 		_ = admitted.Close()
 		return nil
 	}
