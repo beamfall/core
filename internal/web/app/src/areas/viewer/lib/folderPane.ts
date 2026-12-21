@@ -91,3 +91,12 @@ export function writeFolderPaneMode(mode: FolderPaneMode) {
     // a convenience only
   }
 }
+
+/** Scroll the pane by as little as shows the whole row; a row already in view leaves it alone. */
+export function scrollRowIntoPane(pane: HTMLElement, row: Element) {
+  const { top: rowTop, height } = row.getBoundingClientRect();
+  const top = rowTop - pane.getBoundingClientRect().top;
+  const below = top + height - pane.clientHeight;
+  if (top < 0) pane.scrollTop += top;
+  else if (below > 0) pane.scrollTop += below;
+}

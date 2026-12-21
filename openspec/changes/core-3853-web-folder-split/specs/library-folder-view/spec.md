@@ -17,7 +17,8 @@ the URL.
 #### Scenario: Opening a shared folder link
 
 - **WHEN** a viewer opens a Library URL that names a nested folder
-- **THEN** the tree expands every ancestor of that folder and marks it as selected
+- **THEN** the tree expands every ancestor of that folder, marks it as selected and scrolls it into
+  view
 
 #### Scenario: Narrow screen
 

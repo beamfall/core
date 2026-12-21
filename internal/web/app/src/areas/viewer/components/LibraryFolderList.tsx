@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/lib/i18n";
+import { scrollRowIntoPane } from "../lib/folderPane";
 import {
   fetchLibraryFolder,
   folderSearch,
@@ -95,12 +96,8 @@ export function LibraryFolderList({
     if (placed?.columnPath === columnPath && placed.selectedPath === selectedPath) return;
     placedRef.current = { columnPath, selectedPath };
     if (placed?.columnPath !== columnPath) pane.scrollTop = 0;
-    const open = nav.querySelector('[aria-current="page"]')?.getBoundingClientRect();
-    if (!open) return;
-    const top = open.top - pane.getBoundingClientRect().top;
-    const below = top + open.height - pane.clientHeight;
-    if (top < 0) pane.scrollTop += top;
-    else if (below > 0) pane.scrollTop += below;
+    const open = nav.querySelector('[aria-current="page"]');
+    if (open) scrollRowIntoPane(pane, open);
   }, [columnPath, selectedPath]);
 
   // A step replaces the link that held focus, so focus returns to the list for

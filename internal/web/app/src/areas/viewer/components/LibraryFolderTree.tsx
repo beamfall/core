@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -12,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Tree } from "@/components/ui/tree";
 import { useT } from "@/lib/i18n";
 import { useEngagementEpoch } from "../actions";
+import { scrollRowIntoPane } from "../lib/folderPane";
 import {
   fetchLibraryFolder,
   folderSearch,
@@ -111,9 +113,14 @@ export function LibraryFolderTree({
   }, [libraryID, remember, rootsTick, engagementEpoch]);
 
   // The open folder's read already lists its subfolders, and its crumbs name
-  // every ancestor: expand them all so the open folder is in view.
+  // every ancestor: expand them all so the open folder is in view. The root list
+  // forgets the last one, so going Back to it expands them again.
   useEffect(() => {
-    if (!openPage?.path) return;
+    if (!openPage) return;
+    if (!openPage.path) {
+      revealed.current = null;
+      return;
+    }
     remember(openPage.path, openPage.folders);
     if (revealed.current === openPage.path) return;
     revealed.current = openPage.path;
@@ -156,6 +163,20 @@ export function LibraryFolderTree({
     }
   }, [expanded, children, libraryID, remember, setOpen, engagementEpoch]);
 
+  // Bring the open folder's row into view once per opening, as soon as its
+  // ancestors' reads (`children`, `expanded`) have drawn it. Focus stays put.
+  const treeRef = useRef<HTMLDivElement>(null);
+  const placed = useRef({ path: "", done: false });
+  useLayoutEffect(() => {
+    if (placed.current.path !== selectedPath) placed.current = { path: selectedPath, done: false };
+    if (placed.current.done) return;
+    const pane = treeRef.current?.parentElement;
+    const row = treeRef.current?.querySelector('[aria-selected="true"]');
+    if (!pane || !row) return;
+    placed.current.done = true;
+    scrollRowIntoPane(pane, row);
+  }, [selectedPath, children, expanded]);
+
   function choose(path: string) {
     setOpen(path, true);
     if (path !== selectedPath) navigate({ search: folderSearch(path) });
@@ -187,62 +208,64 @@ export function LibraryFolderTree({
   walk(roots, 1);
 
   return (
-    <Tree.Root aria-label={t("libraryFoldersTreeLabel")} className="bf-folder-tree">
-      {rows.map(({ folder, level }) => {
-        const known = children[folder.path];
-        // A folder is a leaf once its read finds no subfolders; until then it
-        // may hold some, so it offers to expand.
-        const leaf = known !== undefined && known.length === 0;
-        const open = !leaf && expanded.has(folder.path);
-        const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            choose(folder.path);
-          } else if (event.key === "ArrowRight" && !leaf && !open) {
-            // Expand in place; the tree moves into the children on the next press.
-            event.preventDefault();
-            event.stopPropagation();
-            setOpen(folder.path, true);
-          } else if (event.key === "ArrowLeft" && open) {
-            // Collapse in place; the tree moves to the parent on the next press.
-            event.preventDefault();
-            event.stopPropagation();
-            setOpen(folder.path, false);
-          }
-        };
-        return (
-          <Tree.Item
-            key={folder.path}
-            aria-label={`${folder.name}, ${t("libraryBrowseCount", { count: folder.mediaCount })}`}
-            aria-level={level}
-            aria-selected={folder.path === selectedPath}
-            aria-expanded={leaf ? undefined : open}
-            className="bf-folder-node"
-            style={{ "--bf-folder-depth": level - 1 } as CSSProperties}
-            onClick={() => choose(folder.path)}
-            onKeyDown={onKeyDown}
-          >
-            <span
-              aria-hidden
-              className="bf-folder-node-toggle"
-              data-open={open || undefined}
-              data-leaf={leaf || undefined}
-              onClick={(event) => {
-                if (leaf) return;
-                event.stopPropagation();
-                setOpen(folder.path, !open);
-              }}
+    <div ref={treeRef}>
+      <Tree.Root aria-label={t("libraryFoldersTreeLabel")} className="bf-folder-tree">
+        {rows.map(({ folder, level }) => {
+          const known = children[folder.path];
+          // A folder is a leaf once its read finds no subfolders; until then it
+          // may hold some, so it offers to expand.
+          const leaf = known !== undefined && known.length === 0;
+          const open = !leaf && expanded.has(folder.path);
+          const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              choose(folder.path);
+            } else if (event.key === "ArrowRight" && !leaf && !open) {
+              // Expand in place; the tree moves into the children on the next press.
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(folder.path, true);
+            } else if (event.key === "ArrowLeft" && open) {
+              // Collapse in place; the tree moves to the parent on the next press.
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(folder.path, false);
+            }
+          };
+          return (
+            <Tree.Item
+              key={folder.path}
+              aria-label={`${folder.name}, ${t("libraryBrowseCount", { count: folder.mediaCount })}`}
+              aria-level={level}
+              aria-selected={folder.path === selectedPath}
+              aria-expanded={leaf ? undefined : open}
+              className="bf-folder-node"
+              style={{ "--bf-folder-depth": level - 1 } as CSSProperties}
+              onClick={() => choose(folder.path)}
+              onKeyDown={onKeyDown}
             >
-              <ChevronRight className="size-3.5" />
-            </span>
-            <Folder aria-hidden className="bf-folder-icon size-4 shrink-0" />
-            <span className="bf-folder-node-name">{folder.name}</span>
-            <span aria-hidden className="bf-folder-node-count">
-              {folder.mediaCount}
-            </span>
-          </Tree.Item>
-        );
-      })}
-    </Tree.Root>
+              <span
+                aria-hidden
+                className="bf-folder-node-toggle"
+                data-open={open || undefined}
+                data-leaf={leaf || undefined}
+                onClick={(event) => {
+                  if (leaf) return;
+                  event.stopPropagation();
+                  setOpen(folder.path, !open);
+                }}
+              >
+                <ChevronRight className="size-3.5" />
+              </span>
+              <Folder aria-hidden className="bf-folder-icon size-4 shrink-0" />
+              <span className="bf-folder-node-name">{folder.name}</span>
+              <span aria-hidden className="bf-folder-node-count">
+                {folder.mediaCount}
+              </span>
+            </Tree.Item>
+          );
+        })}
+      </Tree.Root>
+    </div>
   );
 }

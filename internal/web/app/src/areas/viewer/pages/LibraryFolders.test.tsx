@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
@@ -106,7 +106,15 @@ function folderFor(request: LibraryFolderRequest): LibraryFolderPage {
 
 function Where() {
   const location = useLocation();
-  return <output data-testid="where">{location.pathname + location.search}</output>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="where">{location.pathname + location.search}</output>
+      <button type="button" onClick={() => navigate(-1)}>
+        Test back
+      </button>
+    </>
+  );
 }
 
 function renderAt(entry: string) {
@@ -569,6 +577,53 @@ describe("Library folder tree (CORE-3853)", () => {
       "aria-current",
       "page",
     );
+  });
+
+  it("expands a collapsed ancestor again when Back reopens the folder from the root list", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders&folder=%2Fa%2FTrips");
+
+    const tree = await screen.findByRole("tree", { name: "Folder tree" });
+    await within(tree).findByRole("treeitem", { name: "Trips, 1 item" });
+    within(tree).getByRole("treeitem", { name: "a, 4 items" }).focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(within(tree).queryByRole("treeitem", { name: "Trips, 1 item" })).toBeNull();
+
+    await user.click(screen.getByRole("link", { name: "All folders" }));
+    await screen.findByRole("link", { name: /^b\b/ });
+    await user.click(screen.getByRole("button", { name: "Test back" }));
+    expect(await within(tree).findByRole("treeitem", { name: "Trips, 1 item" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("scrolls the tree to a deep-linked folder once, without moving focus", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    // jsdom has no layout: draw the open folder's row 400px down a pane of no height.
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      return new DOMRect(0, this.getAttribute("aria-selected") === "true" ? 400 : 0, 100, 30);
+    });
+    try {
+      const user = userEvent.setup();
+      renderAt("/n/archive/all?view=folders&folder=%2Fa%2FTrips");
+      const tree = await screen.findByRole("tree", { name: "Folder tree" });
+      await within(tree).findByRole("treeitem", { name: "Trips, 1 item" });
+      const pane = tree.parentElement?.parentElement as HTMLElement;
+      expect(pane.scrollTop).toBe(430);
+      expect(document.body).toHaveFocus();
+
+      // The viewer's own scrolling and expanding is left alone.
+      pane.scrollTop = 10;
+      within(tree).getByRole("treeitem", { name: "b, 1 item" }).focus();
+      await user.keyboard("{ArrowRight}");
+      expect(pane.scrollTop).toBe(10);
+    } finally {
+      rect.mockRestore();
+    }
   });
 
   it("resizes the folder pane by keyboard and remembers the width", async () => {
