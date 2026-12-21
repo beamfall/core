@@ -33,3 +33,14 @@ Web SHALL provide addressable listening views for new releases, unfinished episo
 #### Scenario: Type in search
 - **WHEN** focus is in a search input
 - **THEN** listening navigation shortcuts do not intercept typing
+
+### Requirement: Hide unwanted discovery results
+Web SHALL allow listeners to hide directory results and local suggestions from Discover per profile on this browser. Hidden results SHALL remain searchable. The preference SHALL store no feed addresses and SHALL be reversible without modifying subscriptions.
+
+#### Scenario: Dismiss a show
+- **WHEN** a listener hides a trending result and returns to Discover
+- **THEN** the same feed is omitted from the chart and category results for that listener
+
+#### Scenario: Restore a result
+- **WHEN** a listener reveals hidden results and restores a show
+- **THEN** it is eligible for discovery again

@@ -7,7 +7,10 @@ CORE-4963. Imported shows currently appear as albums. Following also separates d
 Use existing library identity and listening state to present searchable episodes, keep ordinary albums intact and give directory results responsive artwork and actions.
 
 ## Impact
-Web viewer only. No schema, subscription policy or persistence changes.
+Web viewer only. No schema, subscription policy or server persistence changes.
 
 ## Listening workflow
 Extend CORE-4963 with library listening views, a direct route to the existing profile queue, directory category browsing and scoped keyboard navigation. Reuse existing sources and player semantics.
+
+## Discovery preferences
+CORE-4963 also lets a viewer dismiss unwanted Discover results on this browser and restore them without changing any subscription.

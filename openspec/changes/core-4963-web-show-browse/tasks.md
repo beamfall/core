@@ -6,3 +6,6 @@
 - [x] 2.1 Add navigable listening views and queue management.
 - [x] 2.2 Improve discovery and provide scoped keyboard help.
 - [x] 2.3 Verify navigation, queue protections and responsive layouts.
+
+## 3. Discovery preferences
+- [ ] 3.1 Simplify the chart and test hiding and restoring results.
