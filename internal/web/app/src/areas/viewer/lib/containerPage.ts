@@ -298,12 +298,13 @@ export function similarContainers(
   const result: SourceItem[] = [];
   const candidates = ranked.map((entry) => entry.item);
   // Include the current card as evidence for empty copies and reserve its
-  // place before ranking. A missing year cannot identify a populated remake.
+  // place before ranking. Populated namesakes need a shared poster and year.
   if (self) candidates.unshift(self);
   for (const item of withoutEmptyCopies(candidates)) {
     if (result.length >= limit) break;
-    if (item.title.trim() && item.year) {
-      const key = JSON.stringify([containerKey(item), item.year]);
+    const poster = item.artworkSlots?.poster || item.artwork?.poster;
+    if (item.title.trim() && item.year && poster) {
+      const key = JSON.stringify([containerKey(item), item.year, poster]);
       if (seen.has(key)) continue;
       seen.add(key);
     }
