@@ -415,18 +415,24 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 	linkedAny := false
 	refusedAny := false
 	var lastMode RelocateMode
+	// One member is pinned at a time: the next iteration releases the
+	// previous pin, and the deferred close releases the last.
+	var admitted *admittedFile
+	defer func() { _ = admitted.Close() }()
 	for _, mediaFile := range mediaFiles {
 		// Final containment gate, immediately before the first byte of payload
 		// work: the resolved file must still confine to an approved download
 		// root, sit outside every Library root, and be a regular file (never a
-		// symlink leaf). Both fingerprints must describe the admitted inode.
-		admitted := guard.confinedFileInfo(mediaFile.absolutePath)
+		// symlink leaf). Both fingerprints must describe the admitted inode,
+		// which stays open until this member is relocated (CORE-4900).
+		_ = admitted.Close()
+		admitted = guard.admitFile(mediaFile.absolutePath)
 		if admitted == nil {
 			i.logger.Warn("qbittorrent: refusing file outside approved download roots", "torrent", item.ID, "path", mediaFile.relPath)
 			refusedAny = true
 			continue
 		}
-		sample, fingerprint, err := i.fingerprintPayload(ctx, mediaFile.absolutePath, admitted)
+		sample, fingerprint, err := i.fingerprintPayload(ctx, mediaFile.absolutePath, admitted.info)
 		if err != nil {
 			return libraryID, linkedAny, OutcomeError, i.recordError(item, libraryID, "fingerprint failed")
 		}
@@ -452,7 +458,7 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 			// after the loop.
 			continue
 		}
-		dst, err := incomingDestination(incoming, item.ID, mediaFile.relPath, mediaFile.absolutePath)
+		dst, err := incomingDestination(incoming, item.ID, mediaFile.relPath, mediaFile.absolutePath, admitted)
 		if err != nil {
 			return libraryID, linkedAny, OutcomeError, i.recordError(item, libraryID, "destination unavailable")
 		}
@@ -464,7 +470,7 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 			i.logger.Warn("qbittorrent: skipping file resolving outside incoming folder", "library", string(libraryID), "rel", mediaFile.relPath)
 			continue
 		}
-		mode, err := relocateFile(mediaFile.absolutePath, dst)
+		mode, err := relocateFile(mediaFile.absolutePath, dst, admitted)
 		if err != nil {
 			return libraryID, linkedAny, OutcomeError, i.recordError(item, libraryID, "relocate failed")
 		}
