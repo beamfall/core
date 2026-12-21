@@ -141,10 +141,11 @@ func TestRelocateRefusesReplacementOfDeletedSource(t *testing.T) {
 			// Most filesystems never reuse an inode number this quickly,
 			// so assert the pin itself: the unlinked inode is still open.
 			if runtime.GOOS != "windows" {
-				if admitted.file == nil {
+				pinned, ok := admitted.pin.(*os.File)
+				if !ok || pinned == nil {
 					t.Fatal("admitted file is not held open through relocation")
 				}
-				if _, err := admitted.file.Stat(); err != nil {
+				if _, err := pinned.Stat(); err != nil {
 					t.Fatalf("pinned handle lost after unlink: %v", err)
 				}
 			}
