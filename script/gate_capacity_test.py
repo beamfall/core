@@ -409,7 +409,9 @@ class GateCapacityTest(unittest.TestCase):
         time.sleep(0.1)
         self.assertFalse(self.event_seen("start waiter"))
         waiter.send_signal(signal.SIGTERM)
-        self.assertEqual(waiter.wait(timeout=3), 143)
+        # The signal can arrive before gate-capacity.py installs its handler.
+        # Both exits mean the waiter stopped without acquiring the lock.
+        self.assertIn(waiter.wait(timeout=3), (143, -signal.SIGTERM))
         self.assertEqual(first.wait(timeout=5), 0)
         replacement = self.run_command(
             self.command(linked, "serial", "replacement", 0),
