@@ -18,6 +18,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Make-propagated settings a caller may inherit (`make gate GOFLAGS=...`).
+MAKE_INHERITED_ENV = ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL")
 RUNNER = ROOT / "tools/gate/gate_latest.py"
 CAPACITY = ROOT / "script/gate-capacity.py"
 PROCESS_SUPERVISOR = ROOT / "script/test-process-supervisor.py"
@@ -1268,8 +1271,9 @@ class GateLatestTest(CoordinatorCase):
             LINT_CAPTURE=str(capture),
             PATH=f"{binary_dir}{os.pathsep}{os.environ['PATH']}",
         )
-        env.pop("GOFLAGS", None)
-        env.pop("GOLANGCI_LINT_CACHE", None)
+        # Make settings (e.g. `make gate GOFLAGS=...`) re-export through MAKEFLAGS.
+        for name in ("GOFLAGS", "GOLANGCI_LINT_CACHE", *MAKE_INHERITED_ENV):
+            env.pop(name, None)
 
         def run(name, host="darwin", fail="", **extra):
             checkout = self.directory / name
@@ -1338,6 +1342,8 @@ class GateLatestTest(CoordinatorCase):
         )
         fake_lint.chmod(0o755)
         environment = os.environ.copy()
+        for name in MAKE_INHERITED_ENV:
+            environment.pop(name, None)
         environment["PATH"] = f"{binary_dir}{os.pathsep}{environment['PATH']}"
         environment["GOCACHE"] = str(self.directory / "lint cache")
         environment["LINT_CAPTURE"] = str(capture)
