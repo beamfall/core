@@ -43,3 +43,14 @@ A manager SHALL be able to start a channel definition from a catalog folder and 
 #### Scenario: One channel per subfolder
 - **WHEN** a manager saves the separate channels option
 - **THEN** each direct child folder with videos yields a named channel including its own descendants, and refresh discovers new child folders
+
+### Requirement: Profile-aware programme selection
+The guide SHALL default each ordered video container to the profile's Next Up selection and allow a per-container Any episode override shared by that profile's channels. It SHALL preserve library, grouping and folder restrictions and leave playback history unchanged.
+
+#### Scenario: Follow an ordered container
+- **WHEN** eligible children belong to an ordered video container
+- **THEN** schedule only its in-progress or next child under the viewer's normal Next Up rules and do not advance the profile when the channel rolls over
+
+#### Scenario: Independent viewing
+- **WHEN** the viewer selects Any episode for a container
+- **THEN** choose from its eligible children regardless of progress and retain that choice when the guide reloads
