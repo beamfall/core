@@ -37,9 +37,9 @@ nobody. Smart Collections and Entities that are not containers SHALL NOT accept 
 
 ### Requirement: The narrowest audience decides
 
-An audience on the Media SHALL decide alone. Otherwise a viewer SHALL be included by every audience
-on a container or Collection that holds the Media, parents included. Otherwise the Library access
-list SHALL decide.
+An audience an admin set on the Media itself SHALL decide alone. Otherwise a viewer SHALL be included
+by every audience on a container or Collection that holds the Media, parents included. Otherwise the
+Library access list SHALL decide.
 
 #### Scenario: Two restricted Collections
 
@@ -94,8 +94,8 @@ visibility predicate and SHALL withhold the Media if the rule or the viewer cann
 ### Requirement: A rule stays with Media that moves
 
 When a Media leaves a restricted container or Collection in any way, the server SHALL carry its
-effective audience with the Media in the same transaction, until an admin clears it. The carried rule SHALL apply together with those of any container or Collection the Media
-joins. Merged Media, and merged containers, SHALL keep only the viewers allowed by every source.
+effective audience with the Media in the same transaction, until an admin clears it. Merged Media, and
+merged containers, SHALL keep only the viewers allowed by every source.
 
 #### Scenario: Unlinked by a manager
 
@@ -131,6 +131,22 @@ joins. Merged Media, and merged containers, SHALL keep only the viewers allowed 
 
 - **WHEN** an admin removes a Media from a restricted Collection
 - **THEN** the preview asks whether to keep the audience on that Media
+
+### Requirement: A carried rule counts as a container rule
+
+A carried rule SHALL count as a container's audience, not as one set on the Media itself, so a viewer
+needs to be included by it and by every container or Collection the Media joins. An audience an admin
+set on the Media itself SHALL move with it unchanged and still decide alone.
+
+#### Scenario: Moved to a narrower show
+
+- **WHEN** an episode of a show whose audience is A and B moves to a show whose audience is A
+- **THEN** only A can see the episode
+
+#### Scenario: Moved with its own audience
+
+- **WHEN** an episode whose own audience is A and B moves to a show whose audience is A
+- **THEN** A and B can see the episode
 
 ### Requirement: Only an admin can widen access
 
