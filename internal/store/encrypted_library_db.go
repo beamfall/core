@@ -685,7 +685,7 @@ func wipeOrRemoveFile(path string) error {
 		return os.RemoveAll(path)
 	}
 	var wipeErr error
-	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY, 0o600) //nolint:gosec // server-owned plaintext leftover in the encrypted-library working or partial backup directory
 	if err != nil {
 		wipeErr = fmt.Errorf("wipe %s: %w", path, err)
 	} else {
@@ -716,7 +716,7 @@ func wipeOrRemoveFile(path string) error {
 }
 
 func copyFile0600(src, dst string) error {
-	in, err := os.Open(src)
+	in, err := os.Open(src) //nolint:gosec // server-owned database, encrypted-library or operational file, or a source confined to a verified backup set
 	if err != nil {
 		return err
 	}

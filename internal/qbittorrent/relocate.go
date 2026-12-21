@@ -68,7 +68,7 @@ func relocateFile(src, dst string) (RelocateMode, error) {
 // the scanner never observes a half-written file (same-filesystem rename is
 // atomic). The temp file is removed on any failure.
 func copyFile(src, dst string) (err error) {
-	in, err := os.Open(src)
+	in, err := os.Open(src) //nolint:gosec // source admitted by importItem's rootGuard to an approved download root; check-to-open race tracked in CORE-4900
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func copyFile(src, dst string) (err error) {
 	if err = os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()) //nolint:gosec // partial beside a destination the caller confined to the incoming directory
 	if err != nil {
 		return err
 	}

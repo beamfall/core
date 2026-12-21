@@ -24,7 +24,7 @@ const (
 // Artifacts. It is the bridge between release.sh's checksum step and the signed
 // manifest.
 func ParseSums(path string) ([]Artifact, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // SHA256SUMS in the dist directory the release CLI was given
 	if err != nil {
 		return nil, fmt.Errorf("release: open %s: %w", filepath.Base(path), err)
 	}
@@ -86,7 +86,7 @@ func verifyDist(dir string, verify func(Manifest) error) error {
 		if err := validateArtifact(a); err != nil {
 			return err
 		}
-		b, err := os.ReadFile(filepath.Join(dir, a.Name))
+		b, err := os.ReadFile(filepath.Join(dir, a.Name)) //nolint:gosec // artifact name checked by validateArtifact, inside the release CLI's dist directory
 		if err != nil {
 			return fmt.Errorf("release: refused — cannot read signed artifact %s: %w", a.Name, err)
 		}
