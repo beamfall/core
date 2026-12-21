@@ -83,31 +83,36 @@ export function groupHeading(group: RelatedEntityGroup, locale: string): string 
   );
 }
 
-function containerKey(item: { title: string; byline?: string[] }): string {
-  return JSON.stringify([item.title.trim().toLowerCase(), item.byline ?? []]);
+// Entity poster paths include the ID, but v identifies the image bytes.
+// Neither a missing count nor a shared title alone identifies a duplicate.
+function containerKey(item: SourceItem, omitByline = false): string | undefined {
+  const poster = item.artworkSlots?.poster || item.artwork?.poster;
+  const version = poster?.match(/^\/api\/entity\/artwork\/[^/]+\/poster\?v=([a-z0-9]+)$/)?.[1];
+  const title = item.title.trim().toLowerCase();
+  if (!title || !version) return;
+  return JSON.stringify([title, version, omitByline ? [] : (item.byline ?? [])]);
 }
 
-// A legacy split can leave an empty container attached to the same credit.
-// Only suppress the shell when a populated counterpart is present.
+function hasOrderedMedia(item: SourceItem): boolean {
+  return (item.engagement?.totalCount ?? 0) > 0 || (item.engagement?.remainingCount ?? 0) > 0;
+}
+
 function withoutEmptyCopies(items: SourceItem[]): SourceItem[] {
-  const hasMedia = (item: SourceItem) =>
-    (item.engagement?.totalCount ?? 0) > 0 || (item.engagement?.remainingCount ?? 0) > 0;
   const populated = new Set<string>();
   for (const item of items) {
-    if (!hasMedia(item)) continue;
-    populated.add(containerKey(item));
+    if (!hasOrderedMedia(item)) continue;
+    const key = containerKey(item);
+    if (!key) continue;
+    populated.add(key);
     // An empty card has no linked media class to supply its audio byline.
-    // Match that shell too, while preserving any explicitly different credit.
-    if (item.byline?.length) populated.add(containerKey({ title: item.title }));
+    if (item.byline?.length) populated.add(containerKey(item, true) ?? key);
   }
-  return items.filter(
-    (item) =>
-      !item.title.trim() ||
-      item.year ||
-      item.locked ||
-      hasMedia(item) ||
-      !populated.has(containerKey(item)),
-  );
+  return items.filter((item) => {
+    // Unordered media can have a class but no engagement counts.
+    if (item.year || item.locked || item.mediaClass || item.engagement) return true;
+    const key = containerKey(item);
+    return !key || !populated.has(key);
+  });
 }
 
 /** One heading's share of a related group: its key, heading, size and cards. */
@@ -302,11 +307,9 @@ export function similarContainers(
   if (self) candidates.unshift(self);
   for (const item of withoutEmptyCopies(candidates)) {
     if (result.length >= limit) break;
-    const poster = item.artworkSlots?.poster || item.artwork?.poster;
-    // Entity poster paths include the ID, but v is the content version.
-    const version = poster?.match(/^\/api\/entity\/artwork\/[^/]+\/poster\?v=([a-z0-9]+)$/)?.[1];
-    if (item.title.trim() && version) {
-      const key = JSON.stringify([containerKey(item), item.year ?? 0, version]);
+    const identity = containerKey(item);
+    if (identity && hasOrderedMedia(item)) {
+      const key = JSON.stringify([identity, item.year ?? 0]);
       if (seen.has(key)) continue;
       seen.add(key);
     }
