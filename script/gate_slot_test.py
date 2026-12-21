@@ -7,6 +7,7 @@ disturbs the real one, including when it runs inside a gate that holds it.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -74,7 +75,10 @@ class SlotCase(unittest.TestCase):
         self.events = self.directory / "events"
         self.hold = self.directory / "hold.py"
         self.hold.write_text(HOLD, encoding="utf-8")
-        self.repository = self.fixture_repository("repository")
+        # Copy the entire Git directory too. No case shares locks, refs,
+        # objects or edits to the coordinator scripts with any other case.
+        self.repository = self.directory / "repository"
+        shutil.copytree(self.template, self.repository, symlinks=True)
         self.head = self.git(self.repository, "rev-parse", "--short", "HEAD")
         self.processes: list[subprocess.Popen] = []
         self.environment = {
@@ -88,14 +92,21 @@ class SlotCase(unittest.TestCase):
     def tearDown(self) -> None:
         for process in self.processes:
             if process.poll() is None:
-                process.kill()
+                # On assertion failure let the coordinator retire its
+                # separate child session before removing the fixture.
+                process.terminate()
+                try:
+                    process.wait(timeout=TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    process.kill()
             process.wait()
             for stream in (process.stdout, process.stderr):
                 if stream is not None:
                     stream.close()
         self.temporary.cleanup()
 
-    def git(self, repository: Path, *arguments: str) -> str:
+    @staticmethod
+    def git(repository: Path, *arguments: str) -> str:
         return subprocess.run(
             ["git", "-C", str(repository), *arguments],
             check=True,
@@ -103,19 +114,35 @@ class SlotCase(unittest.TestCase):
             text=True,
         ).stdout.strip()
 
-    def fixture_repository(self, name: str) -> Path:
-        """A repository carrying the coordinator and the slot, as core does."""
-        repository = self.directory / name
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Build the same committed fixture once per class. Only copies run.
+        # The Mac's Python 3.9 shares addClassCleanup callbacks across
+        # classes. Keep ownership explicit so a faster class cannot remove
+        # the other class's template while its tests are still running.
+        cls.template_dir = tempfile.TemporaryDirectory()
+        cls.template = Path(cls.template_dir.name).resolve()
+        try:
+            cls.prepare_repository(cls.template)
+        except BaseException:
+            cls.template_dir.cleanup()
+            raise
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.template_dir.cleanup()
+
+    @classmethod
+    def prepare_repository(cls, repository: Path) -> None:
         (repository / "tools/gate").mkdir(parents=True)
         (repository / "script").mkdir()
         shutil.copy2(LATEST, repository / "tools/gate/gate_latest.py")
         shutil.copy2(SLOT, repository / "script/gate-slot.py")
-        self.git(repository, "init", "-q", "-b", "main")
-        self.git(repository, "config", "user.email", "gate-test@example.invalid")
-        self.git(repository, "config", "user.name", "Gate Test")
-        self.git(repository, "add", ".")
-        self.git(repository, "commit", "-q", "-m", "fixture")
-        return repository
+        cls.git(repository, "init", "-q", "-b", "main")
+        cls.git(repository, "config", "user.email", "gate-test@example.invalid")
+        cls.git(repository, "config", "user.name", "Gate Test")
+        cls.git(repository, "add", ".")
+        cls.git(repository, "commit", "-q", "-m", "fixture")
 
     def start(self, arguments: list[str], cwd: Path | None = None, **environment: str) -> subprocess.Popen:
         process = subprocess.Popen(
@@ -723,5 +750,39 @@ class CoordinatorSlotTest(SlotCase):
         self.assertEqual(self.finish(holder)[0], 0)
 
 
+def run_all() -> int:
+    # Each class has a private template. Keep its cases serial, including
+    # class setup and cleanup, and never run more than two at a time.
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    expected = suite.countTestCases()
+    runner = unittest.TextTestRunner()
+    results = [runner.resultclass(runner.stream, True, runner.verbosity) for _ in suite]
+    cancelled = 0
+
+    def interrupt(signum, _frame):
+        nonlocal cancelled
+        cancelled = signum
+        # Let active tests reap their children before their directories go.
+        for result in results:
+            result.stop()
+
+    for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, interrupt)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        list(workers.map(lambda group, result: group(result), suite, results))
+    for result in results:
+        result.printErrors()
+    total = sum(result.testsRun for result in results)
+    print(f"Ran {total} tests", file=sys.stderr)
+    if cancelled:
+        return 128 + cancelled
+    if not expected or total != expected:
+        raise SystemExit("gate_slot_test: incomplete test run")
+    return 0 if all(result.wasSuccessful() for result in results) else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) > 1:
+        unittest.main()
+    else:
+        sys.exit(run_all())
