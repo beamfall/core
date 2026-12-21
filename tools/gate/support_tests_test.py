@@ -125,6 +125,8 @@ signum = int(sys.argv.pop(1))
 start = subprocess.Popen
 def launch(*args, **kwargs):
     child = start(*args, **kwargs)
+    if args[0][0] == "/usr/bin/xcrun":
+        return child  # Tool lookup precedes worker launch.
     deadline = time.monotonic() + 10
     while not os.fstat(kwargs["stdout"].fileno()).st_size:
         if time.monotonic() >= deadline:
@@ -147,6 +149,36 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 self.assertEqual(result.returncode, 128 + sig, result.stderr)
                 self.assertIn(b"started\n", result.stdout)
                 self.assertNotIn(b"unexpected", result.stdout)
+
+    def test_developer_tools_respect_path_and_lookup_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = root / "git"
+            git.symlink_to(sys.executable)
+            with patch.object(sys, "platform", "darwin"), patch.object(
+                support.shutil, "which", side_effect=["/usr/bin/git", "/custom/make", "/usr/bin/python3"]
+            ), patch.object(subprocess, "run", side_effect=[
+                subprocess.CompletedProcess([], 0, os.fsencode(git) + b"\n"),
+                subprocess.TimeoutExpired("xcrun", 5),
+            ]) as lookup:
+                tools = support.developer_tools(lambda: 0)
+            self.assertEqual(tools, [git])
+            self.assertEqual([call.args[0][-1] for call in lookup.call_args_list], ["git", "python3"])
+            directory = root / "worker"
+            directory.mkdir()
+            env = support.fixture_env(directory, tools)
+            first, rest = env["PATH"].split(os.pathsep, 1)
+            self.assertEqual(rest, os.environ["PATH"])
+            self.assertTrue((Path(first) / "git").samefile(git))
+            self.assertEqual(list(Path(first).iterdir()), [Path(first) / "git"])
+            self.assertEqual(support.fixture_env(root)["PATH"], rest)
+
+    def test_cancellation_stops_tool_lookup(self):
+        with patch.object(sys, "platform", "darwin"), patch.object(
+            support.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"
+        ), patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"")) as lookup:
+            self.assertEqual(support.developer_tools(lambda: lookup.called), [])
+            lookup.assert_called_once()
 
     def test_limits(self):
         for jobs in (0, 4):

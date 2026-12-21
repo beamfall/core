@@ -18,6 +18,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Make-propagated settings a caller may inherit (`make gate GOFLAGS=...`).
+MAKE_INHERITED_ENV = ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL")
 RUNNER = ROOT / "tools/gate/gate_latest.py"
 CAPACITY = ROOT / "script/gate-capacity.py"
 PROCESS_SUPERVISOR = ROOT / "script/test-process-supervisor.py"
@@ -117,10 +120,15 @@ elif mode == "cache":
     # sentinels must coexist in it), not isolated per-run caches.
     if len(set(cache_paths)) != 1 or len(list(cache.glob("*.sentinel"))) != 2:
         raise SystemExit(94)
-elif mode == "outer-checks":
+elif mode in ("outer-checks", "outer-pending"):
     for check in ("web-pre", "pins", "vuln", "contracts", "web-post"):
         append(events, f"check {os.environ['GATE_RUN_ID']} {check}")
-        time.sleep(float(delay))
+        if mode == "outer-pending":
+            # Keep the first check in flight until the coordinator supersedes
+            # it. A slow replacement can outlast any simulated check duration.
+            while Path(events).exists():
+                time.sleep(1)
+            raise SystemExit("fixture removed before supersession")
 
 time.sleep(float(delay))
 append(events, f"end {label}")
@@ -700,7 +708,7 @@ class GateLatestTest(CoordinatorCase):
     def test_outer_checks_execute_once_for_winning_generation(self) -> None:
         state = self.directory / "outer-state"
         old_command, old_environment = self.invocation(
-            state, "outer-checks", "outer-old", 0.15, 0
+            state, "outer-pending", "outer-old", 0, 0
         )
         old = subprocess.Popen(old_command, env=old_environment)
         self.addCleanup(self.cleanup_invocation, old)
@@ -715,6 +723,7 @@ class GateLatestTest(CoordinatorCase):
         winner = subprocess.run(new_command, env=new_environment, check=False, timeout=8)
         self.assertEqual(winner.returncode, 0)
         self.assertEqual(old.wait(timeout=5), 75)
+        self.assertFalse(self.event_seen("end outer-old"))
         winning_checks = [
             line
             for line in self.events.read_text(encoding="utf-8").splitlines()
@@ -1255,7 +1264,7 @@ class GateLatestTest(CoordinatorCase):
         linter = binary_dir / "golangci-lint"
         linter.write_text(
             '#!/bin/sh\n'
-            'printf "%s|%s|%s\\n" "$GOOS" "$GOLANGCI_LINT_CACHE" "$*" >> "$LINT_CAPTURE"\n'
+            'printf "%s|%s|%s|%s\\n" "$GOOS" "$GOLANGCI_LINT_CACHE" "$(go env GOFLAGS)" "$*" >> "$LINT_CAPTURE"\n'
             '[ "$GOOS" != "$FAIL_OS" ]\n',
             encoding="utf-8",
         )
@@ -1263,11 +1272,14 @@ class GateLatestTest(CoordinatorCase):
         cache = self.directory / "user cache"
         env = dict(
             os.environ,
+            GOENV="off",
             XDG_CACHE_HOME=str(cache),
             LINT_CAPTURE=str(capture),
             PATH=f"{binary_dir}{os.pathsep}{os.environ['PATH']}",
         )
-        env.pop("GOLANGCI_LINT_CACHE", None)
+        # Make settings (e.g. `make gate GOFLAGS=...`) re-export through MAKEFLAGS.
+        for name in ("GOFLAGS", "GOLANGCI_LINT_CACHE", *MAKE_INHERITED_ENV):
+            env.pop(name, None)
 
         def run(name, host="darwin", fail="", **extra):
             checkout = self.directory / name
@@ -1286,8 +1298,8 @@ class GateLatestTest(CoordinatorCase):
             self.assertEqual(result.returncode != 0, bool(fail), result.stderr)
             return capture.read_text(encoding="utf-8").splitlines()
 
-        def expected(target, path):
-            return f"{target}|{path}|run --allow-serial-runners ./..."
+        def expected(target, path, flags="-trimpath"):
+            return f"{target}|{path}|{flags}|run --allow-serial-runners ./..."
 
         base = cache / "beamfall/golangci-lint"
         native = expected("darwin", base)
@@ -1302,6 +1314,13 @@ class GateLatestTest(CoordinatorCase):
             [expected("darwin", override), expected("linux", f"{override}-linux")],
         )
         self.assertEqual(run("linux only", host="linux"), [expected("linux", base)])
+
+        flags = "-tags=example -trimpath=false"
+        custom = [expected("darwin", base, flags), expected("linux", f"{base}-linux", flags)]
+        self.assertEqual(run("caller flags", GOFLAGS=flags), custom)
+        config = self.directory / "goenv"
+        config.write_text(f"GOFLAGS={flags}\n", encoding="utf-8")
+        self.assertEqual(run("configured flags", GOENV=str(config)), custom)
 
         home = self.directory / "home"
         default = home / ("Library/Caches" if os.uname().sysname == "Darwin" else ".cache")
@@ -1329,6 +1348,8 @@ class GateLatestTest(CoordinatorCase):
         )
         fake_lint.chmod(0o755)
         environment = os.environ.copy()
+        for name in MAKE_INHERITED_ENV:
+            environment.pop(name, None)
         environment["PATH"] = f"{binary_dir}{os.pathsep}{environment['PATH']}"
         environment["GOCACHE"] = str(self.directory / "lint cache")
         environment["LINT_CAPTURE"] = str(capture)
@@ -1828,13 +1849,18 @@ class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
 
 
 def run_all() -> int:
-    # Each class owns its repositories, locks and child processes. Keep a
-    # class together and use at most two interpreters, so each can unwind
-    # the active unittest and its cleanups on Ctrl-C.
+    # Each case owns its repositories, locks and child processes. Run the two
+    # nested-session cases with the shorter evidence suite so both workers
+    # stay busy. Each interpreter still unwinds one active case on Ctrl-C.
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     lanes: list[list[str]] = [[], []]
-    for index, group in enumerate(suite):
-        lanes[index % 2].extend(test.id().removeprefix("__main__.") for test in group)
+    for group in suite:
+        for test in group:
+            name = test.id().removeprefix("__main__.")
+            with_evidence = isinstance(test, EvidenceWrappedCanonicalGateTest) or name.startswith(
+                "GateLatestTest.test_canonical_wrapper_reaps_nested_session_"
+            )
+            lanes[0 if with_evidence else 1].append(name)
     if not suite.countTestCases() or sum(map(len, lanes)) != suite.countTestCases():
         raise SystemExit("gate_latest_test: incomplete test discovery")
 
