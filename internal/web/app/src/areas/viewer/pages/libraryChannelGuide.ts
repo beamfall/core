@@ -192,7 +192,7 @@ export async function lineup(c: Channel, signal: AbortSignal) {
   }
   // Browse applies grouping and random ordering to the whole authorized library
   // before paging. A stable seed keeps the editor and future tunes in sync.
-  const data = await graphql<{ libraryItems: { items: SourceItem[] } }>(
+  const data = await graphql<{ libraryItems: { items: SourceItem[] | null } }>(
     `query ChannelLineup($libraryID: String!, $sort: String, $seed: String, $groupFilters: Map) {
       libraryItems(libraryID: $libraryID, sort: $sort, direction: "asc", seed: $seed, groupFilters: $groupFilters, limit: 200) {
         items { id kind title locked mediaClass durationSeconds }
@@ -207,7 +207,7 @@ export async function lineup(c: Channel, signal: AbortSignal) {
     signal,
   );
   return channelItems(
-    data.libraryItems.items.map((row) => ({ ...row, libraryID: c.libraryID })),
+    (data.libraryItems.items ?? []).map((row) => ({ ...row, libraryID: c.libraryID })),
     c.libraryID,
   );
 }

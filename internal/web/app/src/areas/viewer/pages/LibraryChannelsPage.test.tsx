@@ -169,7 +169,7 @@ describe("recursive stations", () => {
 
 import { vi } from "vitest";
 import * as api from "@/lib/api";
-import { channels, saveChannel } from "./libraryChannelGuide";
+import { channels, lineup, saveChannel } from "./libraryChannelGuide";
 
 describe("Profile channel round trip", () => {
   it.each([
@@ -204,4 +204,31 @@ describe("Profile channel round trip", () => {
       request.mockRestore();
     }
   });
+});
+
+it("handles a filtered library with no matching titles", async () => {
+  const request = vi.spyOn(api, "graphql").mockResolvedValueOnce({ libraryItems: { items: null } });
+  try {
+    const signal = new AbortController().signal;
+    expect(
+      await lineup(
+        {
+          id: "test",
+          name: "Test",
+          libraryID: "lib",
+          custom: true,
+          shuffle: true,
+          filter: { kind: "genre", name: "Comedy" },
+        },
+        signal,
+      ),
+    ).toEqual([]);
+    expect(request).toHaveBeenCalledWith(
+      expect.stringContaining("ChannelLineup"),
+      { libraryID: "lib", groupFilters: { genre: "Comedy" }, sort: "random", seed: "test" },
+      signal,
+    );
+  } finally {
+    request.mockRestore();
+  }
 });
