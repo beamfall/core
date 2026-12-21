@@ -95,3 +95,10 @@ Discover SHALL present available publisher and description text alongside dated 
 #### Scenario: Inspect a show from a chart
 - **WHEN** a chart supplies no description but the feed includes one
 - **THEN** the listener can read the feed summary and preview recent episodes without losing the grid size
+
+### Requirement: Queue individual previews
+Discover SHALL allow queueing a playable preview without subscribing or interrupting playback.
+
+#### Scenario: Queue without following
+- **WHEN** a listener adds a preview episode from an unfollowed show
+- **THEN** Up Next includes that episode for the current profile and the show remains unfollowed

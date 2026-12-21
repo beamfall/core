@@ -30,3 +30,5 @@ Allow listeners to adjust artwork density independently of preview width.
 
 ## Show details
 CORE-4963 exposes bounded public author and description text from the same guarded feed read. Show dates and recent episodes alongside the details.
+
+Discover also offers Up Next for an individual preview without following the show. The existing temporary preview lifetime applies.
