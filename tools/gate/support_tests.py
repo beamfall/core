@@ -6,13 +6,39 @@ import argparse
 import os
 from pathlib import Path
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 
-def fixture_env(directory: Path) -> dict[str, str]:
+
+def developer_tools(cancellation_status) -> list[Path]:
+    # Apple's /usr/bin launchers rediscover the developer tools on every
+    # invocation. Resolve once for this suite, keeping caller overrides.
+    tools = []
+    if sys.platform != "darwin":
+        return tools
+    for name in ("git", "make", "python3"):
+        if cancellation_status():
+            break
+        if shutil.which(name) != f"/usr/bin/{name}":
+            continue
+        try:
+            result = subprocess.run(
+                ["/usr/bin/xcrun", "--find", name], capture_output=True, timeout=1,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        path = Path(os.fsdecode(result.stdout.rstrip(b"\n")))
+        if (result.returncode == 0 and path.is_absolute() and path.name == name
+                and path.is_file() and os.access(path, os.X_OK)):
+            tools.append(path)
+    return tools
+
+
+def fixture_env(directory: Path, tools=()) -> dict[str, str]:
     # Nested gates must neither believe they own the enclosing gate's locks
     # nor write its signal, abort, cache or evidence files. Keep supervisor
     # tokens and ancestry so cancellation still reaches detached descendants.
@@ -34,6 +60,13 @@ def fixture_env(directory: Path) -> dict[str, str]:
         BEAMFALL_GATE_SLOT_DIR=str(directory / "slots"),
         GATE_STEP_REUSE_DIR=str(directory / "reuse"),
     )
+    if tools and os.pathsep not in str(directory):
+        # Keep the links private to each worker and expose only those tools.
+        bin_dir = directory / ".developer-tools"
+        bin_dir.mkdir()
+        for tool in tools:
+            (bin_dir / tool.name).symlink_to(tool)
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", os.defpath)
     return env
 
 
@@ -49,7 +82,7 @@ def report(command, log, started, code, offset=0):
     return offset + len(data)
 
 
-def run(coordinator, independent, jobs: int, cancellation_status=lambda: 0) -> int:
+def run(coordinator, independent, jobs: int, cancellation_status=lambda: 0, *, tools=()) -> int:
     if not 1 <= jobs <= 3:
         raise ValueError("GATE_SUPPORT_JOBS must be 1, 2 or 3")
     exclusive = iter(coordinator)
@@ -75,7 +108,7 @@ def run(coordinator, independent, jobs: int, cancellation_status=lambda: 0) -> i
                     started = time.monotonic()
                     with log.open("wb") as stream:
                         process = subprocess.Popen(
-                            command, env=fixture_env(directory),
+                            command, env=fixture_env(directory, tools),
                             stdout=stream, stderr=subprocess.STDOUT,
                         )
                     active[process] = command, log, started
@@ -134,5 +167,8 @@ if __name__ == "__main__":
     parser.add_argument("--independent", nargs="+", required=True, type=shlex.split)
     args = parser.parse_args()
     jobs = int(os.environ.get("GATE_SUPPORT_JOBS", "3"))
-    result = run(args.coordinator, args.independent, jobs, lambda: termination)
+    def cancelled():
+        return termination
+
+    result = run(args.coordinator, args.independent, jobs, cancelled, tools=developer_tools(cancelled))
     sys.exit(termination or result)
