@@ -37,11 +37,16 @@ def fixture_env(directory: Path) -> dict[str, str]:
     return env
 
 
-def report(command, log, started, code):
+def report(command, log, started, code, offset=0):
     elapsed = time.monotonic() - started
     print(f"support {command[-1]} status={code} elapsed={elapsed:.2f}s", flush=True)
-    sys.stdout.buffer.write(log.read_bytes())
-    sys.stdout.buffer.flush()
+    with log.open("rb") as stream:
+        stream.seek(offset)
+        data = stream.read()
+    if data:
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    return offset + len(data)
 
 
 def run(coordinator, independent, jobs: int) -> int:
@@ -94,15 +99,22 @@ def run(coordinator, independent, jobs: int) -> int:
             for process in active:
                 if process.poll() is None:
                     process.terminate()
-            for process in active:
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-            # Reap every child before writing to a potentially closed gate log.
+            # The outer supervisor can escalate before a resistant worker
+            # exits. Flush available bytes now, then only the remaining tail.
+            offsets = {}
+            try:
+                for process, details in active.items():
+                    offsets[process] = report(*details, "interrupted")
+            finally:
+                # A broken output pipe must not prevent reaping.
+                for process in active:
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
             for process, details in active.items():
-                report(*details, process.returncode)
+                report(*details, process.returncode, offsets[process])
 
 
 if __name__ == "__main__":

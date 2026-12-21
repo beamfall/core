@@ -83,10 +83,14 @@ while not (Path(root) / peer).exists():
         with tempfile.TemporaryDirectory() as tmp:
             ready = Path(tmp) / "ready"
             command = python("""
-import pathlib, sys, time
+import pathlib, signal, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
 print("partial output", flush=True)
-pathlib.Path(sys.argv[1]).touch()
-time.sleep(30)
+ready = pathlib.Path(sys.argv[1])
+ready.touch()
+while ready.exists():
+    time.sleep(0.01)
+print("late output", flush=True)
 """, ready)
             deadline = time.monotonic() + 10
 
@@ -98,10 +102,19 @@ time.sleep(30)
 
             with patch.object(support, "time", wraps=time) as clock, patch.object(sys, "stdout") as output:
                 clock.sleep.side_effect = cancel_when_ready
+                # Only release the TERM-resistant child once its log is visible.
+                def observe(data):
+                    if data == b"partial output\n":
+                        ready.unlink()
+
+                output.buffer.write.side_effect = observe
                 with self.assertRaises(SystemExit) as stopped:
                     support.run([command], [], 1)
                 self.assertEqual(stopped.exception.code, 143)
-                output.buffer.write.assert_called_once_with(b"partial output\n")
+                self.assertEqual(
+                    [args[0] for args, _ in output.buffer.write.call_args_list],
+                    [b"partial output\n", b"late output\n"],
+                )
 
     def test_limits(self):
         for jobs in (0, 4):
