@@ -884,14 +884,31 @@ def wait_owned_quiescent(
     token: str,
     preexisting_indeterminate: frozenset[ProcessIdentity] = frozenset(),
     grace_seconds: float = 0.15,
+    *,
+    inspection_grace: float = 0.0,
 ) -> bool:
     """Require sustained absence so a delayed descendant cannot race disarm."""
     if grace_seconds <= 0:
         return not owned_alive(session_id, token, preexisting_indeterminate)
     deadline = time.monotonic() + grace_seconds * 3
+    original_deadline = deadline
     quiet_since: Optional[float] = None
     while time.monotonic() < deadline:
-        if owned_alive(session_id, token, preexisting_indeterminate):
+        if inspection_grace:
+            # An uncertain sweep resets the entire quiet window. Allow
+            # bounded time to prove absence before the parent starts reaping,
+            # but never extend the lifetime of a known process or group.
+            pids, uncertain = owned_process_ids(session_id, token, preexisting_indeterminate)
+            present = bool(pids) or (session_id is not None and group_alive(session_id))
+            if present:
+                deadline = original_deadline
+                inspection_grace = 0.0
+            elif uncertain:
+                deadline = original_deadline + inspection_grace
+            busy = present or uncertain
+        else:
+            busy = owned_alive(session_id, token, preexisting_indeterminate)
+        if busy:
             quiet_since = None
         elif quiet_since is None:
             quiet_since = time.monotonic()
@@ -1662,6 +1679,7 @@ def main() -> int:
                 token,
                 runtime_protected,
                 grace_seconds=quiescence_grace,
+                inspection_grace=sum(DISARM_RETRY_DELAYS) if sys.platform == "darwin" else 0.0,
             )
         )
         cleanup_inventory = (

@@ -563,6 +563,39 @@ raise SystemExit(99)
             )
         reap_owned.assert_not_called()
 
+    def test_parent_retries_only_uncertain_inventories_before_reaping(self) -> None:
+        supervisor = PROCESS_SUPERVISOR
+        for outcome, expected in (
+            ("clears", True), ("persistent", False), ("owned", False), ("group", False)
+        ):
+            clock = [0.0]
+            def inspect(*_args):
+                if clock[0] < 0.5 or outcome == "persistent":
+                    return [], True
+                if outcome == "owned":
+                    return [(200, 1)], False
+                return [], False
+
+            with self.subTest(outcome=outcome), mock.patch.object(
+                supervisor, "owned_process_ids", side_effect=inspect
+            ), mock.patch.object(
+                supervisor, "group_alive", side_effect=lambda _: outcome == "group" and clock[0] >= 0.5
+            ), mock.patch.object(
+                supervisor.time, "monotonic", side_effect=lambda: clock[0]
+            ), mock.patch.object(
+                supervisor.time, "sleep", side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay)
+            ):
+                self.assertEqual(
+                    supervisor.wait_owned_quiescent(77, "a" * 48, inspection_grace=1.5),
+                    expected,
+                )
+                if expected:
+                    self.assertGreaterEqual(clock[0], 0.65)
+                elif outcome == "persistent":
+                    self.assertLess(clock[0], 2.0)
+                else:
+                    self.assertLess(clock[0], 0.55)
+
     def test_quiescence_requires_stable_absence(self) -> None:
         ownership = iter([False, True, False, False, False, False])
         clock = [100.0]
