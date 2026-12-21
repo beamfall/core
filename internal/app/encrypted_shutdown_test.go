@@ -91,12 +91,34 @@ func TestEncryptedShutdown(t *testing.T) {
 				if err := a.store.UnsealEncryptedLibraryDB(ctx, locked, appLibEncryptDBCipher{manager: a.libEncrypt}); !errors.Is(err, store.ErrClosed) {
 					t.Fatalf("unlock during checkpoint: %v", err)
 				}
+				// Keep the first library busy. Its reader must not block the other checkpoint.
+				first, peer := locked, auto
+				if first > peer {
+					first, peer = peer, first
+				}
+				dir := t.TempDir()
+				src, dst := filepath.Join(dir, "input"), filepath.Join(dir, "sealed")
+				must(os.WriteFile(src, []byte("fixture"), 0600))
+				object := libencrypt.MediaObjectContext(string(first), "sha256:test-fixture")
+				must(a.libEncrypt.EncryptFile(string(first), src, dst, object))
+				reader, err := a.libEncrypt.OpenDecryptReader(string(first), dst, object)
+				must(err)
+				box := a
 				done := make(chan error, 2)
 				for range 2 {
 					go func(box *App) { done <- box.Close() }(a)
 				}
+				deadline := time.Now().Add(5 * time.Second)
+				for (!box.libEncrypt.SealPending(string(first)) || box.store.EncryptedLibraryDBRegistered(peer)) && time.Now().Before(deadline) {
+					time.Sleep(10 * time.Millisecond)
+				}
+				blocked := box.store.EncryptedLibraryDBRegistered(peer) || !box.libEncrypt.SealPending(string(first))
+				must(reader.Close())
 				must(<-done)
 				must(<-done)
+				if blocked {
+					t.Fatal("reader prevented independent checkpoint")
+				}
 			}
 			if err := a.store.UnsealEncryptedLibraryDB(ctx, locked, appLibEncryptDBCipher{manager: a.libEncrypt}); !errors.Is(err, store.ErrClosed) {
 				t.Fatalf("late unlock: %v", err)

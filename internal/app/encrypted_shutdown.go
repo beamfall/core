@@ -10,13 +10,22 @@ import (
 // Seal through the ordinary lease and WAL checkpoint path. Never log cipher
 // errors here, which can include sensitive working paths. Keep trying peers.
 func (a *App) sealEncryptedLibraries() error {
+	// A held reader must not consume the shutdown budget of every peer.
+	// The store still serializes WAL and snapshot writes under its lock.
+	ids := a.store.BeginEncryptedLibraryShutdown()
+	results := make(chan bool, len(ids))
+	for _, id := range ids {
+		go func() {
+			err := a.libEncrypt.SealPrepared(string(id), func(c libencrypt.OperationCipher) error {
+				return a.store.SealEncryptedLibraryDB(context.Background(), id, appOperationDBCipher{cipher: c})
+			})
+			// A previously sealed manager can skip the callback.
+			results <- (err == nil && !a.store.EncryptedLibraryDBRegistered(id))
+		}()
+	}
 	var failed bool
-	for _, id := range a.store.BeginEncryptedLibraryShutdown() {
-		err := a.libEncrypt.SealPrepared(string(id), func(c libencrypt.OperationCipher) error {
-			return a.store.SealEncryptedLibraryDB(context.Background(), id, appOperationDBCipher{cipher: c})
-		})
-		// A previously sealed manager can skip the callback.
-		if err != nil || a.store.EncryptedLibraryDBRegistered(id) {
+	for range ids {
+		if !<-results {
 			failed = true
 		}
 	}
