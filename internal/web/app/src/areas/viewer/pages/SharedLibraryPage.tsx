@@ -55,6 +55,7 @@ import { compareParts, playbackPages } from "../lib/sourcePlayback";
 import { formatDuration } from "../lib/trackList";
 import { longestFirst, videoKey } from "../lib/videoCopies";
 import { distance, preferNearby } from "../lib/videoPreference";
+import type { StartTracks } from "../lib/watchQueue";
 import { useSourceQueue } from "../player/SourceQueue";
 import { Avatar, avatarKey, CircleCover, Player } from "./CirclesPage";
 import { useLibraryViewPlan } from "./LibraryViews";
@@ -831,6 +832,7 @@ function Collection({
     shuffle: boolean,
     select: (hits: Hit[], signal: AbortSignal) => Promise<Hit[]>,
     from?: Hit,
+    picks?: StartTracks,
   ) {
     if (!queue || results.stale) return;
     listing.current?.abort();
@@ -875,7 +877,7 @@ function Collection({
       const page = await read(signal);
       if (signal.aborted) return;
       if (!page.items.length) throw Error("No playable items");
-      queue.start(page.items, page.more);
+      queue.start(page.items, page.more, undefined, picks);
       listStatus(undefined);
     } catch {
       if (!signal.aborted) listStatus("failed");
@@ -904,18 +906,21 @@ function Collection({
             m.id === hit.item.libraryID &&
             (m.mode === "direct" || m.mode === "fallback"),
         )));
-  function start(hit: Hit) {
+  const albumTrack = (hit: Hit) =>
+    queue && browsingEntities && !origin && hit.item.mediaClass === "audio" && !hit.item.playsAlone;
+  function start(hit: Hit, picks?: StartTracks) {
     listing.current?.abort();
     listStatus(undefined);
     if (!canPlay(hit)) return;
     if (queue && hit.item.mediaClass === "audio") {
       setPlaying(undefined);
-      if (browsingEntities && !origin && !hit.item.playsAlone) {
+      if (albumTrack(hit)) {
         void playList(
           false,
           async (copies) =>
             copies.filter((c) => c.source === local || !personal?.get(c).hidden).sort(compareParts),
           hit,
+          picks,
         );
       } else queue.start([hit]);
     } else {
@@ -1046,7 +1051,11 @@ function Collection({
     playable.every((h) => eligibleQuality(h) === eligibleQuality(playable[0]))
       ? playable[0]
       : undefined;
-  const actions = (version?: MediaTrackVersion, playLocal?: () => void) =>
+  const actions = (
+    version?: MediaTrackVersion,
+    playLocal?: () => void,
+    picks?: StartTracks | null,
+  ) =>
     selected ? (
       <div className="flex flex-wrap items-center gap-3">
         {progress && (
@@ -1110,6 +1119,7 @@ function Collection({
               disabled={!canPlay(hit)}
               onClick={() => {
                 if (hit.source === local && hit.item.id === match?.id && playLocal) {
+                  if (albumTrack(hit)) return start(hit, picks ?? undefined);
                   setPlaying(undefined);
                   if (!current) {
                     playLocal();

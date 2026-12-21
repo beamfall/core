@@ -168,6 +168,7 @@ it("advances the expanded route and keeps the queue on attachment", async () => 
       host: usePlayerHost()!,
       queue: useSourceQueue()!,
       route: useLocation().pathname,
+      state: useLocation().state,
       navigate: useNavigate(),
     }),
     {
@@ -186,11 +187,12 @@ it("advances the expanded route and keeps the queue on attachment", async () => 
     },
   );
   await act(async () =>
-    result.current.queue.start([
-      copy(local, "first"),
-      copy(local, "second"),
-      copy("Production", "third"),
-    ]),
+    result.current.queue.start(
+      [copy(local, "first"), copy(local, "second"), copy("Production", "third")],
+      undefined,
+      undefined,
+      { mediaID: "first", versionID: "lossless", audioIndex: 2 },
+    ),
   );
   expect(result.current.route).toBe("/");
   act(() => {
@@ -199,10 +201,16 @@ it("advances the expanded route and keeps the queue on attachment", async () => 
   });
   act(() => result.current.queue.onNext!());
   await waitFor(() => expect(result.current.route).toBe("/watch/second"));
+  expect(result.current.state.tracks).toBeUndefined();
   act(() => result.current.host.attach({ mediaId: "second", search: "", state: null }));
   expect(result.current.queue.current?.item.id).toBe("second");
   act(() => result.current.queue.onPrevious!());
   await waitFor(() => expect(result.current.route).toBe("/watch/first"));
+  expect(result.current.state.tracks).toEqual({
+    mediaID: "first",
+    versionID: "lossless",
+    audioIndex: 2,
+  });
   act(() => result.current.queue.onNext!());
   await waitFor(() => expect(result.current.route).toBe("/watch/second"));
   act(() => result.current.queue.onNext!());

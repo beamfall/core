@@ -5,9 +5,13 @@ import { useViewerIdentity } from "@/lib/session";
 import { type Copy, copyAllowed, covered } from "../lib/sourceCatalog";
 import type { QueueFeed } from "../lib/sourcePlayback";
 
-import { newStartID } from "../lib/watchQueue";
+import { newStartID, type StartTracks } from "../lib/watchQueue";
 
-type Track = Copy & { plugin: string; seek?: { seconds: number; token: string } };
+type Track = Copy & {
+  plugin: string;
+  picks?: StartTracks;
+  seek?: { seconds: number; token: string };
+};
 type Run = {
   adopted?: boolean;
   more?: QueueFeed;
@@ -44,7 +48,7 @@ type Queue = Neighbours & {
   selection?: number;
   adopted?: boolean;
   native: { current?: { copies: Copy[]; id: string } };
-  start: (copies: Copy[], more?: QueueFeed, startAt?: number) => void;
+  start: (copies: Copy[], more?: QueueFeed, startAt?: number, picks?: StartTracks) => void;
   retry?: () => void;
   insert: (copy: Copy, next: boolean) => boolean;
   clear: () => void;
@@ -143,8 +147,10 @@ export function SourceQueue({ children }: { children: ReactNode }) {
     nextTitle: next?.title,
     onPrevious: previous?.go,
     previousTitle: previous?.title,
-    start(copies, more, startAt) {
+    start(copies, more, startAt, picks) {
       const tracks = copies.flatMap((c) => resolveTrack(c, members) ?? []);
+      if (picks && tracks[0]?.source === local && tracks[0].item.id === picks.mediaID)
+        tracks[0].picks = picks;
       if (
         startAt !== undefined &&
         tracks.length === 1 &&

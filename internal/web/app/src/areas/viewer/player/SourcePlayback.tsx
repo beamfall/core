@@ -48,7 +48,7 @@ export function SourcePlayback() {
     const { id, title } = current.item;
     void drainHistory(id).then(() => {
       if (!live) return;
-      const state = navTitleState(identity, title);
+      const state = { ...navTitleState(identity, title), tracks: current.picks };
       const { watching, peerExpanded, navigate } = view.current;
       if (watching || peerExpanded) {
         setPeerExpanded(false);

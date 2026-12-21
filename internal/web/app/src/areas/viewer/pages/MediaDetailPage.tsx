@@ -152,7 +152,11 @@ export function MediaDetailPage({
     card: SourceItem;
     /** No local media address is valid for a projection from another owner. */
     external?: { artwork: ReactNode; byline: ReactNode; rows: ReactNode };
-    actions: (version: MediaTrackVersion | undefined, playLocal: () => void) => ReactNode;
+    actions: (
+      version: MediaTrackVersion | undefined,
+      playLocal: () => void,
+      picks: StartTracks | null,
+    ) => ReactNode;
     /** An explicit null keeps markers readable on browse-only shares. */
     playAt?: ((seconds: number) => void) | null;
     back: () => void;
@@ -857,7 +861,7 @@ export function MediaDetailPage({
                   onSettled={() => setAttempt((n) => n + 1)}
                 />
               ) : shared ? (
-                shared.actions(version, () => watch(false))
+                shared.actions(version, () => watch(false), trackPicks)
               ) : copies ? (
                 <VideoCopies
                   items={copies}
