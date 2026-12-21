@@ -367,3 +367,100 @@ describe("Library folder view (CORE-2359)", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("Library folder tree (CORE-3853)", () => {
+  it("lists the roots and opens the folder chosen in the tree", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders");
+
+    const tree = await screen.findByRole("tree", { name: "Folder tree" });
+    expect(
+      within(tree)
+        .getAllByRole("treeitem")
+        .map((node) => node.getAttribute("aria-label")),
+    ).toEqual(["a, 4 items", "b, 1 item"]);
+
+    await user.click(within(tree).getByRole("treeitem", { name: "a, 4 items" }));
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/n/archive/all?view=folders&folder=%2Fa",
+    );
+    expect(await screen.findByRole("list", { name: "a" })).toBeInTheDocument();
+    const a = within(tree).getByRole("treeitem", { name: "a, 4 items" });
+    expect(a).toHaveAttribute("aria-selected", "true");
+    expect(a).toHaveAttribute("aria-expanded", "true");
+    const trips = await within(tree).findByRole("treeitem", { name: "Trips, 1 item" });
+    expect(trips).toHaveAttribute("aria-level", "2");
+
+    await user.click(trips);
+    expect(screen.getByTestId("where")).toHaveTextContent("folder=%2Fa%2FTrips");
+    await waitFor(() => expect(trips).toHaveAttribute("aria-selected", "true"));
+    expect(a).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("opens a shared folder link with its ancestors expanded", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    renderAt("/n/archive/all?view=folders&folder=%2Fa%2FTrips");
+
+    const tree = await screen.findByRole("tree", { name: "Folder tree" });
+    const trips = await within(tree).findByRole("treeitem", { name: "Trips, 1 item" });
+    expect(trips).toHaveAttribute("aria-selected", "true");
+    // Trips has no subfolders, so it is a leaf.
+    expect(trips).not.toHaveAttribute("aria-expanded");
+    expect(within(tree).getByRole("treeitem", { name: "a, 4 items" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("expands and collapses by keyboard without opening, and opens on Enter", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders");
+
+    const tree = await screen.findByRole("tree", { name: "Folder tree" });
+    const a = within(tree).getByRole("treeitem", { name: "a, 4 items" });
+    a.focus();
+    expect(a).toHaveAttribute("aria-expanded", "false");
+
+    await user.keyboard("{ArrowRight}");
+    expect(a).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await within(tree).findByRole("treeitem", { name: "Trips, 1 item" }),
+    ).toBeInTheDocument();
+    expect(a).toHaveFocus();
+    expect(screen.getByTestId("where")).toHaveTextContent("/n/archive/all?view=folders");
+    expect(screen.getByTestId("where")).not.toHaveTextContent("folder=");
+
+    await user.keyboard("{ArrowLeft}");
+    expect(a).toHaveAttribute("aria-expanded", "false");
+    expect(within(tree).queryByRole("treeitem", { name: "Trips, 1 item" })).toBeNull();
+    expect(a).toHaveFocus();
+
+    await user.keyboard("{ArrowDown}");
+    expect(within(tree).getByRole("treeitem", { name: "b, 1 item" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("where")).toHaveTextContent("folder=%2Fb");
+  });
+
+  it("shows a single-root Library's root expanded", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => ({
+      rootCount: 1,
+      path: "/r",
+      crumbs: [{ path: "/r", name: "Training" }],
+      folders: request.path === "/r/x" ? [] : [{ path: "/r/x", name: "x", mediaCount: 2 }],
+      total: 0,
+      items: [],
+    }));
+    renderAt("/n/archive/all?view=folders");
+
+    const tree = await screen.findByRole("tree", { name: "Folder tree" });
+    const root = await within(tree).findByRole("treeitem", { name: "Training, 2 items" });
+    expect(root).toHaveAttribute("aria-expanded", "true");
+    expect(root).toHaveAttribute("aria-selected", "true");
+    expect(await within(tree).findByRole("treeitem", { name: "x, 2 items" })).toHaveAttribute(
+      "aria-level",
+      "2",
+    );
+  });
+});

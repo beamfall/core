@@ -1,0 +1,225 @@
+import { ChevronRight, Folder } from "lucide-react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { useNavigate } from "react-router";
+import { Button } from "@/components/ui/button";
+import { Tree } from "@/components/ui/tree";
+import { useT } from "@/lib/i18n";
+import {
+  fetchLibraryFolder,
+  folderSearch,
+  type LibraryFolderEntry,
+  type LibraryFolderPage,
+} from "../lib/libraryFolders";
+
+// The tree reads only each folder's subfolders, so it asks for one Media.
+const TREE_READ_LIMIT = 1;
+// Children are keyed by their parent's path; the roots sit under "".
+const ROOTS = "";
+
+type Children = Record<string, LibraryFolderEntry[]>;
+
+// LibraryFolderTree is the left pane of the Folders view (CORE-3853): the
+// Library's folders as an ARIA tree beside the open folder. It starts at the
+// roots, or at the single root expanded, and reads a folder's subfolders only
+// when it is expanded. The open folder's own read (`openPage`) seeds its
+// children, and its crumbs expand every ancestor, so a shared link opens with
+// the path to the folder already showing. Choosing a folder navigates, keeping
+// it in the URL as the breadcrumbs and folder links do.
+export function LibraryFolderTree({
+  libraryID,
+  openPage,
+}: {
+  libraryID: string;
+  /** The open folder's read, or null while it loads. */
+  openPage: LibraryFolderPage | null;
+}) {
+  const t = useT();
+  const navigate = useNavigate();
+  const [children, setChildren] = useState<Children>({});
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [rootsFailed, setRootsFailed] = useState(false);
+  const [rootsTick, setRootsTick] = useState(0);
+  const requested = useRef(new Set<string>());
+  // Reads answer for the Library they were asked of; a later Library ignores them.
+  const libraryRef = useRef(libraryID);
+  libraryRef.current = libraryID;
+
+  const remember = useCallback((path: string, folders: LibraryFolderEntry[]) => {
+    setChildren((current) => ({ ...current, [path]: folders }));
+  }, []);
+
+  // A new Library starts a new tree.
+  useEffect(() => {
+    setChildren({});
+    setExpanded(new Set());
+    requested.current = new Set();
+  }, [libraryID]);
+
+  // The roots. A Library with one root answers with that root already open:
+  // show it as the single top node, expanded, with its subfolders under it.
+  useEffect(() => {
+    const controller = new AbortController();
+    setRootsFailed(false);
+    fetchLibraryFolder(
+      { libraryID, path: ROOTS, limit: TREE_READ_LIMIT, offset: 0 },
+      controller.signal,
+    )
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        if (page.path) {
+          const name = page.crumbs.at(-1)?.name ?? page.path;
+          const mediaCount =
+            page.total + page.folders.reduce((sum, folder) => sum + folder.mediaCount, 0);
+          remember(ROOTS, [{ path: page.path, name, mediaCount }]);
+          remember(page.path, page.folders);
+          setExpanded((current) => new Set(current).add(page.path));
+        } else {
+          remember(ROOTS, page.folders);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRootsFailed(true);
+      });
+    return () => controller.abort();
+  }, [libraryID, remember, rootsTick]);
+
+  // The open folder's read already lists its subfolders, and its crumbs name
+  // every ancestor: expand them all so the open folder is in view.
+  useEffect(() => {
+    if (!openPage?.path) return;
+    remember(openPage.path, openPage.folders);
+    setExpanded((current) => {
+      const next = new Set(current);
+      for (const crumb of openPage.crumbs) next.add(crumb.path);
+      return next;
+    });
+  }, [openPage, remember]);
+
+  // Read the subfolders of every expanded folder not yet known, once each. The
+  // reads are not aborted when another one lands (that re-runs this effect);
+  // an answer for an earlier Library is dropped instead. A failed read leaves
+  // the folder empty rather than retrying in a loop.
+  useEffect(() => {
+    for (const path of expanded) {
+      if (children[path] || requested.current.has(path)) continue;
+      requested.current.add(path);
+      const asked = libraryID;
+      fetchLibraryFolder({ libraryID, path, limit: TREE_READ_LIMIT, offset: 0 })
+        .then((page) => {
+          if (libraryRef.current === asked) remember(path, page.folders);
+        })
+        .catch(() => {
+          if (libraryRef.current === asked) remember(path, []);
+        });
+    }
+  }, [expanded, children, libraryID, remember]);
+
+  const selectedPath = openPage?.path ?? "";
+
+  function setOpen(path: string, open: boolean) {
+    setExpanded((current) => {
+      if (current.has(path) === open) return current;
+      const next = new Set(current);
+      if (open) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }
+
+  function choose(path: string) {
+    setOpen(path, true);
+    if (path !== selectedPath) navigate({ search: folderSearch(path) });
+  }
+
+  const roots = children[ROOTS];
+  if (rootsFailed) {
+    return (
+      <div role="alert" className="bf-folder-tree-note">
+        <p>{t("libraryFoldersLoadFailed")}</p>
+        <Button variant="outline" size="sm" onClick={() => setRootsTick((tick) => tick + 1)}>
+          {t("jobRetryAction")}
+        </Button>
+      </div>
+    );
+  }
+  if (!roots) {
+    return <p className="bf-folder-tree-note">{t("loading")}</p>;
+  }
+
+  const rows: { folder: LibraryFolderEntry; level: number }[] = [];
+  const walk = (folders: LibraryFolderEntry[], level: number) => {
+    for (const folder of folders) {
+      rows.push({ folder, level });
+      const below = children[folder.path];
+      if (expanded.has(folder.path) && below) walk(below, level + 1);
+    }
+  };
+  walk(roots, 1);
+
+  return (
+    <Tree.Root aria-label={t("libraryFoldersTreeLabel")} className="bf-folder-tree">
+      {rows.map(({ folder, level }) => {
+        const known = children[folder.path];
+        // A folder is a leaf once its read finds no subfolders; until then it
+        // may hold some, so it offers to expand.
+        const leaf = known !== undefined && known.length === 0;
+        const open = !leaf && expanded.has(folder.path);
+        const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            choose(folder.path);
+          } else if (event.key === "ArrowRight" && !leaf && !open) {
+            // Expand in place; the tree moves into the children on the next press.
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(folder.path, true);
+          } else if (event.key === "ArrowLeft" && open) {
+            // Collapse in place; the tree moves to the parent on the next press.
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(folder.path, false);
+          }
+        };
+        return (
+          <Tree.Item
+            key={folder.path}
+            aria-label={`${folder.name}, ${t("libraryBrowseCount", { count: folder.mediaCount })}`}
+            aria-level={level}
+            aria-selected={folder.path === selectedPath}
+            aria-expanded={leaf ? undefined : open}
+            className="bf-folder-node"
+            style={{ "--bf-folder-depth": level - 1 } as CSSProperties}
+            onClick={() => choose(folder.path)}
+            onKeyDown={onKeyDown}
+          >
+            <span
+              aria-hidden
+              className="bf-folder-node-toggle"
+              data-open={open || undefined}
+              data-leaf={leaf || undefined}
+              onClick={(event) => {
+                if (leaf) return;
+                event.stopPropagation();
+                setOpen(folder.path, !open);
+              }}
+            >
+              <ChevronRight className="size-3.5" />
+            </span>
+            <Folder aria-hidden className="bf-folder-icon size-4 shrink-0" />
+            <span className="bf-folder-node-name">{folder.name}</span>
+            <span aria-hidden className="bf-folder-node-count">
+              {folder.mediaCount}
+            </span>
+          </Tree.Item>
+        );
+      })}
+    </Tree.Root>
+  );
+}

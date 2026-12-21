@@ -3191,6 +3191,150 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Folders view split (CORE-3853): the folder tree beside the open folder,
+ * stacked above it below 768px. The tree pane takes a bounded width and
+ * scrolls on its own, so a deep tree never pushes the Media down. */
+[data-register="viewer"] .bf-folder-split {
+  display: grid;
+  grid-template-columns: clamp(14rem, 24vw, 22rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+[data-register="viewer"] .bf-folder-tree-pane {
+  position: sticky;
+  inset-block-start: 12px;
+  max-block-size: calc(100dvh - 140px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
+}
+
+[data-register="viewer"] .bf-folder-content {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+
+[data-register="viewer"] .bf-folder-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+[data-register="viewer"] .bf-folder-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  padding-block: 4px;
+  padding-inline: calc(4px + var(--bf-folder-depth, 0) * 16px) 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-folder-node[aria-selected="true"] {
+  color: var(--text-primary);
+  background: var(--control-bg-hover);
+  box-shadow: inset 2px 0 0 var(--library-accent, var(--accent-fg));
+}
+
+[data-register="viewer"] .bf-folder-node[aria-selected="true"] .bf-folder-icon {
+  color: var(--library-accent, var(--accent-fg));
+}
+
+[data-register="viewer"] .bf-folder-node:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  [data-register="viewer"] .bf-folder-node:hover {
+    color: var(--text-primary);
+    background: var(--control-bg-hover);
+  }
+}
+
+[data-register="viewer"] .bf-folder-node-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-folder-node-toggle[data-open] {
+  transform: rotate(90deg);
+}
+
+[data-register="viewer"] .bf-folder-node-toggle[data-leaf] {
+  visibility: hidden;
+}
+
+[data-register="viewer"] .bf-folder-node-toggle:dir(rtl):not([data-open]) {
+  transform: scaleX(-1);
+}
+
+[data-register="viewer"] .bf-folder-node-name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-register="viewer"] .bf-folder-node-count {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-register="viewer"] .bf-folder-tree-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 767px) {
+  [data-register="viewer"] .bf-folder-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  [data-register="viewer"] .bf-folder-tree-pane {
+    position: static;
+    max-block-size: 40dvh;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-register="viewer"] .bf-folder-node {
+    min-block-size: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-register="viewer"] .bf-folder-node-toggle {
+    transition: none;
+  }
+}
+
 @media (pointer: coarse) {
   [data-register="viewer"] .bf-folder {
     min-block-size: 50px;

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
 import { useEngagementEpoch } from "../actions";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
+import { LibraryFolderTree } from "../components/LibraryFolderTree";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { PosterSizeControl } from "../components/PosterSizeControl";
@@ -25,7 +26,9 @@ import { playQueueOf } from "../lib/watchQueue";
 // roots, then the subfolders and Media of the open folder, one level at a time.
 // Each folder is a link, so Back walks up the way the viewer came down and a
 // folder can be shared like any other view. It is one of the Library's views
-// (LibraryViews, CORE-2362), so the view switcher sits under its heading.
+// (LibraryViews, CORE-2362), so the view switcher sits under its heading. The
+// folder tree sits beside the open folder, stacked above it on narrow screens
+// (CORE-3853).
 export function LibraryFolders({
   libraryID,
   nodeID,
@@ -172,74 +175,83 @@ export function LibraryFolders({
           </nav>
         </div>
 
-        {failed && (
-          <div role="alert" className="bf-empty flex flex-col gap-3">
-            <p className="text-sm text-[var(--text-secondary)]">{t("libraryFoldersLoadFailed")}</p>
-            <Button variant="outline" onClick={() => setRetryTick((tick) => tick + 1)}>
-              {t("jobRetryAction")}
-            </Button>
-          </div>
-        )}
-        {empty && !failed && (
-          <div role="status" className="bf-empty">
-            <p className="text-sm text-[var(--text-secondary)]">{t("libraryFoldersEmpty")}</p>
-          </div>
-        )}
+        <div className="bf-folder-split">
+          <aside className="bf-folder-tree-pane">
+            <LibraryFolderTree libraryID={libraryID} openPage={page} />
+          </aside>
+          <div className="bf-folder-content">
+            {failed && (
+              <div role="alert" className="bf-empty flex flex-col gap-3">
+                <p className="text-sm text-[var(--text-secondary)]">
+                  {t("libraryFoldersLoadFailed")}
+                </p>
+                <Button variant="outline" onClick={() => setRetryTick((tick) => tick + 1)}>
+                  {t("jobRetryAction")}
+                </Button>
+              </div>
+            )}
+            {empty && !failed && (
+              <div role="status" className="bf-empty">
+                <p className="text-sm text-[var(--text-secondary)]">{t("libraryFoldersEmpty")}</p>
+              </div>
+            )}
 
-        {page && page.folders.length > 0 && (
-          <ul aria-label={t("libraryFoldersListLabel")} className="bf-folder-list">
-            {page.folders.map((folder) => (
-              <li key={folder.path}>
-                <Link to={{ search: folderSearch(folder.path) }} className="bf-folder">
-                  <Folder aria-hidden className="bf-folder-icon size-4 shrink-0" />
-                  <span className="bf-folder-name">
-                    <span>{folder.name}</span>
-                  </span>
-                  <span className="bf-folder-count">
-                    {t("libraryBrowseCount", { count: folder.mediaCount })}
-                  </span>
-                  <ChevronRight aria-hidden className="bf-folder-chevron size-4 shrink-0" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
+            {page && page.folders.length > 0 && (
+              <ul aria-label={t("libraryFoldersListLabel")} className="bf-folder-list">
+                {page.folders.map((folder) => (
+                  <li key={folder.path}>
+                    <Link to={{ search: folderSearch(folder.path) }} className="bf-folder">
+                      <Folder aria-hidden className="bf-folder-icon size-4 shrink-0" />
+                      <span className="bf-folder-name">
+                        <span>{folder.name}</span>
+                      </span>
+                      <span className="bf-folder-count">
+                        {t("libraryBrowseCount", { count: folder.mediaCount })}
+                      </span>
+                      <ChevronRight aria-hidden className="bf-folder-chevron size-4 shrink-0" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-        {items.length > 0 && page && (
-          <>
-            <div className="flex flex-wrap items-center gap-3">
-              <LibraryDisplayToggle mode={viewMode} onChange={chooseViewMode} />
-              {(viewMode === "poster" || viewMode === "thumbnail") && (
-                <PosterSizeControl className="ml-auto" />
-              )}
-            </div>
-            {/* The server orders the folder's Media by their ordinals, then file name. */}
-            <ul aria-label={openName} className={libraryViewClass(viewMode)}>
-              {items.map((item, index) => (
-                <MediaItemCard
-                  key={item.id}
-                  item={item}
-                  queue={queue}
-                  posInSet={index + 1}
-                  setSize={page.total}
-                  showYear={showsYear(item, repeated)}
-                  playOnActivate={viewMode === "list"}
-                  display={viewMode}
-                />
-              ))}
-            </ul>
-          </>
-        )}
-        {page && items.length < page.total && (
-          <Button
-            variant="outline"
-            className="self-center"
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
-          >
-            {t("libraryFoldersLoadMore")}
-          </Button>
-        )}
+            {items.length > 0 && page && (
+              <>
+                <div className="flex flex-wrap items-center gap-3">
+                  <LibraryDisplayToggle mode={viewMode} onChange={chooseViewMode} />
+                  {(viewMode === "poster" || viewMode === "thumbnail") && (
+                    <PosterSizeControl className="ml-auto" />
+                  )}
+                </div>
+                {/* The server orders the folder's Media by their ordinals, then file name. */}
+                <ul aria-label={openName} className={libraryViewClass(viewMode)}>
+                  {items.map((item, index) => (
+                    <MediaItemCard
+                      key={item.id}
+                      item={item}
+                      queue={queue}
+                      posInSet={index + 1}
+                      setSize={page.total}
+                      showYear={showsYear(item, repeated)}
+                      playOnActivate={viewMode === "list"}
+                      display={viewMode}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
+            {page && items.length < page.total && (
+              <Button
+                variant="outline"
+                className="self-center"
+                disabled={loadingMore}
+                onClick={() => void loadMore()}
+              >
+                {t("libraryFoldersLoadMore")}
+              </Button>
+            )}
+          </div>
+        </div>
       </div>
     </AppShell>
   );
