@@ -8,7 +8,7 @@ import { fetchMutes } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { notifyEngagementChanged } from "../actions/engagementSync";
-import { BROWSE_SEARCH_DEBOUNCE_MS } from "../components/LibraryBrowseToolbar";
+import { BROWSE_SEARCH_DEBOUNCE_MS, BrowseSearch } from "../components/LibraryBrowseToolbar";
 import { letterRailOwner } from "../components/LibraryLetterRail";
 import { fetchLibraryItems, type LibraryItemsRequest } from "../lib/libraryBrowse";
 import { LibraryBrowsePage } from "./LibraryBrowsePage";
@@ -181,6 +181,34 @@ describe("Library browse", { timeout: 20_000 }, () => {
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/n/films/all"));
     expect(await screen.findByText("1,200 items")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Remove filter/ })).toBeNull();
+  });
+
+  it("keeps newer input when an earlier search commit arrives late", async () => {
+    const user = userEvent.setup();
+    const commit = vi.fn();
+    const box = (value: string) => (
+      <I18nProvider>
+        <BrowseSearch value={value} label="Search" onCommit={commit} />
+      </I18nProvider>
+    );
+    const { rerender } = render(box(""));
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "n");
+    await waitFor(() => expect(commit).toHaveBeenCalledWith("n"));
+    await user.type(search, "o{Enter}w");
+    expect(commit).toHaveBeenCalledWith("no");
+    rerender(box("n"));
+    expect(search).toHaveValue("now");
+    rerender(box("no"));
+    expect(search).toHaveValue("now");
+    await waitFor(() => expect(commit).toHaveBeenCalledWith("now"));
+    rerender(box("now"));
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    await user.type(search, "x");
+    rerender(box(""));
+    expect(search).toHaveValue("x");
+    rerender(box("external"));
+    expect(search).toHaveValue("external");
   });
 
   it("searches the whole library from the toolbar, debounced, and keeps it in the URL (CORE-2568)", async () => {
