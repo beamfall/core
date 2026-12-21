@@ -202,7 +202,7 @@ import { usePlayer } from "../player/usePlayer";
 import { hasOpenPlayerOverlay, toggleVideoPlayback } from "../player/usePlayerShortcuts";
 import { usePlayingNext } from "../player/usePlayingNext";
 import { useSequenceFinish } from "../player/useSequenceFinish";
-import { useShareLink } from "../player/useShareLink";
+import { useRemoteShare } from "../player/useShareLink";
 import { useStillWatching } from "../player/useStillWatching";
 import { useUpNext } from "../player/useUpNext";
 import { useWakeLock } from "../player/useWakeLock";
@@ -2854,7 +2854,7 @@ function FeaturePlayer({
     [storePrefs],
   );
 
-  const { share: shareLink, node: shareLinkNode } = useShareLink(navTitle || t("brand"));
+  const { open: shareLink, node: shareLinkNode } = useRemoteShare(navTitle || t("brand"));
   // A chosen speed goes to the container's own key while its override is on,
   // else to the item's own key for resumable audio (CORE-3012), else to the
   // Profile's default (CORE-2960).
@@ -2957,7 +2957,7 @@ function FeaturePlayer({
 
   const shareAt = useCallback(
     (seconds: number) => {
-      if (mediaId) shareLink(buildTimestampedLink(mediaId, seconds));
+      if (mediaId) shareLink(playbackSharePath(mediaId, seconds));
     },
     [mediaId, shareLink],
   );
@@ -3640,11 +3640,6 @@ function parseTimestampParam(raw: string | null): number | undefined {
   return Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : undefined;
 }
 
-export function buildTimestampedLink(mediaId: string, seconds: number): string {
-  const url = new URL(
-    `${import.meta.env.BASE_URL}${mediaPath("watch", mediaId).slice(1)}`,
-    window.location.origin,
-  );
-  url.searchParams.set("t", String(Math.max(0, Math.floor(seconds))));
-  return url.href;
+export function playbackSharePath(mediaId: string, seconds: number): string {
+  return `${mediaPath("watch", mediaId, "exact")}?t=${Math.max(0, Math.floor(seconds))}`;
 }

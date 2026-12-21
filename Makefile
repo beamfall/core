@@ -113,8 +113,22 @@ image-buildability-check:
 # macOS, so `//go:build linux` files such as the confinement layer would
 # otherwise never be linted, and Linux is the production server target. Each
 # GOOS keeps its own cache dir so the passes do not evict each other.
+# Keep analysis warm across linked worktrees and per-session TMPDIRs. CI
+# and callers with their own cache still choose its location explicitly.
 lint:
-	@cache_dir="$${GOLANGCI_LINT_CACHE:-$${TMPDIR:-/tmp}/beamfall-golangci-lint-$$(basename "$$PWD")}"; \
+	@cache_dir="$${GOLANGCI_LINT_CACHE:-}"; \
+	if [ -z "$$cache_dir" ]; then \
+		root="$${XDG_CACHE_HOME:-}"; \
+		if [ -z "$$root" ] && [ -n "$${HOME:-}" ]; then \
+			case "$$(uname -s)" in Darwin) root="$$HOME/Library/Caches" ;; *) root="$$HOME/.cache" ;; esac; \
+		fi; \
+		case "$$root" in /*) \
+			if mkdir -p "$$root/beamfall" 2>/dev/null && [ -w "$$root/beamfall" ]; then \
+				cache_dir="$$root/beamfall/golangci-lint"; \
+			fi ;; \
+		esac; \
+		cache_dir="$${cache_dir:-$${TMPDIR:-/tmp}/beamfall-golangci-lint-$$(basename "$$PWD")}"; \
+	fi; \
 	GOLANGCI_LINT_CACHE="$$cache_dir" golangci-lint run --allow-serial-runners ./... && \
 	if [ "$$(go env GOOS)" != linux ]; then \
 		GOOS=linux GOLANGCI_LINT_CACHE="$$cache_dir-linux" \
