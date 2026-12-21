@@ -26,16 +26,23 @@ type admittedFile struct {
 	info os.FileInfo
 }
 
-// openAdmission opens path without following a symlink leaf and returns it as
-// a candidate admitted file, its identity taken from the open handle. Only a
-// path whose Lstat shows a regular file is opened, and the handle must name
-// that same file. The caller still confines the path and calls stillAt.
-func openAdmission(path string) *admittedFile {
-	pre, err := os.Lstat(path)
+// openAdmission opens rel beneath root without following a symlink leaf and
+// returns it as a candidate admitted file, its identity taken from the open
+// handle. The open goes through an os.Root on root, so no component of rel,
+// even one swapped after the caller's check, can lead outside root. Only a
+// leaf whose Lstat shows a regular file is opened, and the handle must name
+// that same file. The caller still calls stillAt on the payload path.
+func openAdmission(root, rel string) *admittedFile {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = dir.Close() }()
+	pre, err := dir.Lstat(rel)
 	if err != nil || !pre.Mode().IsRegular() {
 		return nil
 	}
-	file, err := os.OpenFile(path, os.O_RDONLY|sourceOpenFlags, 0) //nolint:gosec // a regular file under review by rootGuard.admitFile, opened only to pin its identity (CORE-4900)
+	file, err := dir.OpenFile(rel, os.O_RDONLY|sourceOpenFlags, 0)
 	if err != nil {
 		return nil
 	}

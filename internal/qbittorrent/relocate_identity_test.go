@@ -17,7 +17,7 @@ import (
 // check, held open (on unix) until the test ends.
 func admitPinned(t *testing.T, path string) *admittedFile {
 	t.Helper()
-	admitted := openAdmission(path)
+	admitted := openAdmission(filepath.Dir(path), filepath.Base(path))
 	if admitted == nil || !admitted.stillAt(path) {
 		t.Fatalf("openAdmission(%s) refused an unchanged file", path)
 	}

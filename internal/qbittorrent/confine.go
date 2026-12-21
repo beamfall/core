@@ -50,6 +50,11 @@ func (i *Ingestor) buildGuard(ctx context.Context, approved []string) (rootGuard
 		}
 		guard.library = append(guard.library, resolved)
 	}
+	for _, root := range guard.approved {
+		if guard.containsLibrary(root) {
+			i.logger.Warn("qbittorrent: approved download root contains a Library root; nothing is imported from it", "root", root)
+		}
+	}
 	return guard, nil
 }
 
@@ -57,46 +62,77 @@ func (i *Ingestor) buildGuard(ctx context.Context, approved []string) (rootGuard
 // beneath (or at) an approved download root and outside every Library root.
 // Any resolution failure is a refusal.
 func (g rootGuard) confinesPath(path string) bool {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return false
-	}
-	underApproved := false
-	for _, root := range g.approved {
-		if resolved == root || isSubpath(resolved, root) {
-			underApproved = true
-			break
-		}
-	}
-	if !underApproved {
-		return false
-	}
-	for _, root := range g.library {
-		if resolved == root || isSubpath(resolved, root) {
-			return false
-		}
-	}
-	return true
+	_, _, ok := g.confine(path)
+	return ok
 }
 
-// admitFile adds a no-follow leaf check to confinesPath and returns the
-// regular file admitted by the guard. The file is opened before the check and
-// its identity is taken from the open handle, then the path is confined and
-// checked to still name that inode. On unix the handle stays open so no
-// replacement can reuse that inode's number (CORE-4900). The caller closes
-// it once the file is relocated. Each step resolves parent directories
-// afresh, so a parent swapped for a symlink mid-admission is not yet
-// excluded (CORE-4948).
+// confine resolves path and returns an approved root it lies beneath and
+// its path relative to that root. An approved root that contains a Library
+// root is never used: a file opened beneath it could be redirected into the
+// Library by a directory swap after the path check (CORE-4948). Any
+// resolution failure is a refusal.
+func (g rootGuard) confine(path string) (root, rel string, ok bool) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", "", false
+	}
+	for _, library := range g.library {
+		if resolved == library || isSubpath(resolved, library) {
+			return "", "", false
+		}
+	}
+	for _, approved := range g.approved {
+		if (resolved == approved || isSubpath(resolved, approved)) && !g.containsLibrary(approved) {
+			rel, err = filepath.Rel(approved, resolved)
+			if err != nil {
+				return "", "", false
+			}
+			return approved, rel, true
+		}
+	}
+	return "", "", false
+}
+
+// containsLibrary reports whether root is, or contains, a Library root.
+func (g rootGuard) containsLibrary(root string) bool {
+	for _, library := range g.library {
+		if library == root || isSubpath(library, root) {
+			return true
+		}
+	}
+	return false
+}
+
+// admitFile confines path and returns the regular file it names, opened
+// through a handle on the approved root it resolved under. Every component
+// is resolved again by that open, beneath the root and never outside it, so
+// a parent directory swapped for a symlink after the check cannot make the
+// opened file one outside the approved roots (CORE-4948). The leaf must be a
+// regular file, the identity is taken from the open handle, and path must
+// still name that file. On unix the handle stays open so no replacement can
+// reuse the inode's number (CORE-4900). The caller closes it once the file
+// is relocated.
 func (g rootGuard) admitFile(path string) *admittedFile {
-	admitted := openAdmission(path)
+	root, rel, ok := g.confine(path)
+	if !ok {
+		return nil
+	}
+	if afterAdmissionConfined != nil {
+		afterAdmissionConfined()
+	}
+	admitted := openAdmission(root, rel)
 	if admitted == nil {
 		return nil
 	}
-	// confinesPath resolves the path afresh: confirm it still names the
-	// opened file afterwards.
-	if !g.confinesPath(path) || !admitted.stillAt(path) {
+	// Relocation links or copies path itself: confirm it still names the
+	// opened file.
+	if !admitted.stillAt(path) {
 		_ = admitted.Close()
 		return nil
 	}
 	return admitted
 }
+
+// afterAdmissionConfined, when set by a test, runs between the containment
+// check and the open, where a directory swap would race admission.
+var afterAdmissionConfined func()
