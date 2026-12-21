@@ -13,7 +13,7 @@ import (
 )
 
 func TestEncryptedShutdown(t *testing.T) {
-	for _, path := range []string{"close", "service", "expired", "failed-write", "prior-failure"} {
+	for _, path := range []string{"close", "service", "expired", "stalled-storage", "failed-write", "prior-failure"} {
 		t.Run(path, func(t *testing.T) {
 			ctx := context.Background()
 			must := func(err error) {
@@ -60,6 +60,40 @@ func TestEncryptedShutdown(t *testing.T) {
 			check(locked)
 			check(auto)
 			switch path {
+			case "stalled-storage":
+				if len(a.store.BeginEncryptedLibraryShutdown()) != 2 {
+					t.Fatal("missing registered catalogs")
+				}
+				stalled := stalledSeal{appLibEncryptDBCipher{manager: a.libEncrypt}, make(chan struct{}), make(chan struct{})}
+				sealDone := make(chan error, 1)
+				go func() { sealDone <- a.store.SealEncryptedLibraryDB(ctx, locked, stalled) }()
+				select {
+				case <-stalled.entered:
+				case err := <-sealDone:
+					t.Fatalf("seal did not reach storage: %v", err)
+				case <-time.After(5 * time.Second):
+					close(stalled.release)
+					t.Fatal("seal did not start")
+				}
+				closed := make(chan error, 1)
+				go func() { closed <- a.store.Close() }()
+				select {
+				case err := <-closed:
+					close(stalled.release)
+					must(err)
+				case <-time.After(5 * time.Second):
+					close(stalled.release)
+					<-closed
+					<-sealDone
+					t.Fatal("stalled file operation blocked store close")
+				}
+				if !errors.Is(<-sealDone, context.Canceled) {
+					t.Fatal("stalled seal failure lost")
+				}
+				if _, ok := a.store.EncryptedLibraryDBQuarantine(locked); !ok {
+					t.Fatal("missing quarantine")
+				}
+				return
 			case "expired":
 				// Use the real checkpoint closure with an already expired budget.
 				// No catalog may publish, and Close must retain the failure.
@@ -188,4 +222,15 @@ func TestEncryptedShutdown(t *testing.T) {
 			must(a.Close())
 		})
 	}
+}
+
+type stalledSeal struct {
+	appLibEncryptDBCipher
+	entered, release chan struct{}
+}
+
+func (s stalledSeal) SealDBFile(context.Context, store.LibraryID, string, string) error {
+	close(s.entered)
+	<-s.release
+	return context.Canceled
 }

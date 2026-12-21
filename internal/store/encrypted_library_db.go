@@ -340,6 +340,9 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 		paths := s.encryptedLibraryDBPaths(libraryID)
 		return cleanupEncryptedLibraryWorkingDir(filepath.Dir(paths.working), paths.working)
 	}
+	if db.state == "sealing" {
+		return ErrClosed
+	}
 	if db.state == "failed-quarantined" {
 		return fmt.Errorf("%w: %s", ErrEncryptedLibraryDBQuarantined, db.quarantine)
 	}
@@ -370,21 +373,36 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 		s.quarantineEncryptedLibraryDBLocked(libraryID, err.Error())
 		return err
 	}
-	if err := cipher.SealDBFile(ctx, libraryID, db.workingPath, db.ciphertextPath); err != nil {
+	// At terminal shutdown registration is frozen, both handles are closed
+	// and the sealing plane is ineligible for grants. A stalled filesystem
+	// must not hold up Store.Close. Interactive seals retain serialization.
+	var cleanupErr error
+	err = func() error {
+		if s.encryptedDBStopping {
+			s.mu.Unlock()
+			defer s.mu.Lock()
+		}
+		if err := cipher.SealDBFile(ctx, libraryID, db.workingPath, db.ciphertextPath); err != nil {
+			return err
+		}
+		// Failure to retire the marker only repeats validation on next unlock.
+		if db.restorePending {
+			if err := os.Remove(db.ciphertextPath + managedRestoreSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+				s.logger.Warn("could not retire managed restore check")
+			}
+		}
+		cleanupErr = cleanupEncryptedLibraryWorkingDir(filepath.Dir(db.workingPath), db.workingPath)
+		return nil
+	}()
+	if err != nil {
 		s.quarantineEncryptedLibraryDBLocked(libraryID, err.Error())
 		return err
 	}
-	// Failure to retire the marker only repeats validation on next unlock.
-	if db.restorePending {
-		if err := os.Remove(db.ciphertextPath + managedRestoreSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			s.logger.Warn("could not retire managed restore check")
-		}
+	if cleanupErr != nil {
+		s.quarantineEncryptedLibraryDBWithKindLocked(libraryID, encryptedLibraryLeftoverQuarantine, cleanupErr.Error())
+		return cleanupErr
 	}
 	delete(s.encryptedDBs, libraryID)
-	if err := cleanupEncryptedLibraryWorkingDir(filepath.Dir(db.workingPath), db.workingPath); err != nil {
-		s.quarantineEncryptedLibraryDBWithKindLocked(libraryID, encryptedLibraryLeftoverQuarantine, err.Error())
-		return err
-	}
 	return nil
 }
 

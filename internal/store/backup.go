@@ -308,6 +308,11 @@ func (s *Store) backupPlaintextWithOptions(ctx context.Context, destDir string, 
 		return BackupResult{}, err
 	}
 
+	// Terminal seals publish outside the lock after closing their writers.
+	// Never snapshot a stale or missing catalog during that handoff.
+	if s.encryptedDBStopping {
+		return BackupResult{}, ErrClosed
+	}
 	catalog, err := snapshotDatabase(ctx, s.catalogW, s.catalogPath, "catalog", filepath.Join(partialDir, "catalog.db"))
 	if err != nil {
 		return BackupResult{}, err
