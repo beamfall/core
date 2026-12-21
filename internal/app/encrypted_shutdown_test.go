@@ -85,11 +85,15 @@ func TestEncryptedShutdown(t *testing.T) {
 				waitForShutdownRun(t, done)
 				must(a.Close())
 			case "close":
-				if len(a.store.BeginEncryptedLibraryShutdown()) != 2 {
-					t.Fatal("missing open planes")
-				}
-				if err := a.store.UnsealEncryptedLibraryDB(ctx, locked, appLibEncryptDBCipher{manager: a.libEncrypt}); !errors.Is(err, store.ErrClosed) {
-					t.Fatalf("unlock during checkpoint: %v", err)
+				// Freeze registrations while a duplicate unlock owns the key lease.
+				must(a.libEncrypt.PassphraseUnsealPrepared(string(locked), pass, func(c libencrypt.OperationCipher) error {
+					if len(a.store.BeginEncryptedLibraryShutdown()) != 2 {
+						return errors.New("missing open planes")
+					}
+					return a.store.UnsealEncryptedLibraryDB(ctx, locked, appOperationDBCipher{cipher: c})
+				}))
+				if err := a.store.UnsealEncryptedLibraryDB(ctx, "new-plane", appLibEncryptDBCipher{manager: a.libEncrypt}); !errors.Is(err, store.ErrClosed) {
+					t.Fatalf("new unlock during checkpoint: %v", err)
 				}
 				// Keep the first library busy. Its reader must not block the other checkpoint.
 				first, peer := locked, auto

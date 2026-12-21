@@ -276,9 +276,6 @@ func (s *Store) encryptedLibraryUnsealNeededLocked(libraryID LibraryID) (bool, e
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	if s.encryptedDBStopping {
-		return false, ErrClosed
-	}
 	if !s.encryptedDBLifecycleEnable {
 		return false, ErrEncryptedLibraryDBDisabled
 	}
@@ -289,6 +286,12 @@ func (s *Store) encryptedLibraryUnsealNeededLocked(libraryID LibraryID) (bool, e
 		case "unsealed-registered":
 			return false, nil
 		}
+	}
+	// Reject only new registration. A duplicate prepared unlock that already
+	// holds the lease must keep its registered key for the pending checkpoint.
+	// Returning an error for that no-op would make the manager drop the key.
+	if s.encryptedDBStopping {
+		return false, ErrClosed
 	}
 	return true, nil
 }
