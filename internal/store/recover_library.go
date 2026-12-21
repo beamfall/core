@@ -83,11 +83,36 @@ func (s *Store) RecoverStagedLibrary(ctx context.Context, id LibraryID, cipher E
 }
 
 func validateWorkingCatalog(ctx context.Context, path string, id LibraryID) (err error) {
+	// Record the physical log before SQLite can discard a damaged tail.
+	// Rebuild the transient WAL index only in this private offline copy.
+	var logBytes int64
+	if info, e := os.Stat(path + "-wal"); e == nil {
+		logBytes = info.Size()
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	if e := os.Remove(path + "-shm"); e != nil && !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
 	db, err := openEncryptedLibrarySQLiteWriter(path, "", nil)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
+	if logBytes != 0 {
+		var pageSize, busy, frames, applied int64
+		if err = db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err != nil {
+			return err
+		}
+		if err = db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(FULL)").Scan(&busy, &frames, &applied); err != nil {
+			return err
+		}
+		// SQLite WAL format has a 32-byte header and a 24-byte frame header.
+		// An uncommitted or recycled tail is ambiguous too. Keep the original.
+		if busy != 0 || frames < 1 || frames != applied || logBytes != 32+frames*(24+pageSize) {
+			return errUnsafeRecovery
+		}
+	}
 	var check string
 	if err = db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&check); err != nil || check != "ok" {
 		return errUnsafeRecovery

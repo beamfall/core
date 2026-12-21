@@ -71,6 +71,14 @@ func recoverLibrary(ctx context.Context, args []string, in io.Reader, out io.Wri
 }
 
 func recoverOffline(ctx context.Context, source, output string, id store.LibraryID, password, key string) error {
+	// Cleaning link/../name first could silently select a different volume.
+	for _, name := range []string{source, output} {
+		for _, part := range strings.Split(filepath.ToSlash(name), "/") {
+			if part == ".." {
+				return errRecoveryRefused
+			}
+		}
+	}
 	source, err := filepath.Abs(source)
 	if err != nil {
 		return err

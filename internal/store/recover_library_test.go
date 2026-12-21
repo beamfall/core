@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -29,6 +31,30 @@ func TestRecoverLibraryMixedOwnership(t *testing.T) {
 	must(validateWorkingCatalog(ctx, path, id))
 	db, err := openEncryptedLibrarySQLiteWriter(path, "", nil)
 	must(err)
+	// Freeze a committed change while the WAL still owns the update.
+	_, err = db.ExecContext(ctx, "UPDATE collection SET name=? WHERE id=?", "committed", album.ID)
+	must(err)
+	frozen := t.TempDir()
+	valid := filepath.Join(frozen, "valid")
+	damaged := filepath.Join(frozen, "damaged")
+	for _, target := range []string{valid, damaged} {
+		must(copyFile0600(path, target))
+		must(copyFile0600(path+"-wal", target+"-wal"))
+	}
+	must(validateWorkingCatalog(ctx, valid, id))
+	log, err := os.OpenRoot(frozen)
+	must(err)
+	defer log.Close()
+	b, err := log.ReadFile("damaged-wal")
+	must(err)
+	if len(b) < 56 {
+		t.Fatal("missing WAL frame")
+	}
+	b[len(b)-1] ^= 1
+	must(log.WriteFile("damaged-wal", b, 0600))
+	if err = validateWorkingCatalog(ctx, damaged, id); !errors.Is(err, errUnsafeRecovery) {
+		t.Fatalf("damaged WAL accepted: %v", err)
+	}
 	result, err := db.ExecContext(ctx, "UPDATE collection SET library_id=? WHERE id=?", "other", album.ID)
 	must(err)
 	n, err := result.RowsAffected()

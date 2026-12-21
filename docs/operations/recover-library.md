@@ -11,7 +11,7 @@ either credential.
    originals. Leave the working directory intact.
 2. Choose a new output name under a trusted, private directory on encrypted
    storage with room for the entire data directory and temporary databases.
-   Use real paths without symbolic links. Run under the server account.
+   Use real paths without symbolic links or parent (`..`) components. Run under the server account.
 3. Connect a trusted credential provider to standard input. It must write
    the administrator password on line one and recovery key on line two,
    then close the pipe. Never put either value in arguments or shell history.
@@ -28,7 +28,11 @@ lock, checks credentials in a private staging copy, checkpoints committed
 transactions, checks SQLite integrity and ownership, then decrypts the new
 seal to compare its digest. Recovery needs one unambiguous quarantined
 catalog containing media rows. It refuses empty, mixed or multiple affected
-catalogs and unsupported working files. Ordinary unlock never runs repair.
+catalogs and unsupported working files. Recovery also refuses a nonempty WAL
+when SQLite cannot account for the entire file. A partial, recycled or
+uncommitted tail can cause this refusal even when some data is readable.
+Preserve the log for inspection. Do not truncate it. Ordinary unlock never
+runs repair.
 
 A successful run publishes `/srv/recovery/attempt-01/data`. Treat the copy
 as sensitive. It includes credentials and shares the server identity. Keep

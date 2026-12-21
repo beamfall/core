@@ -172,7 +172,7 @@ func TestRecoverLibraryRejectsUnsafeDestinations(t *testing.T) {
 	if err = os.Symlink(base, filepath.Join(base, "link")); err != nil {
 		t.Skip(err)
 	}
-	for _, dest := range []string{base, filepath.Join(base, "nested"), filepath.Join(base, "link", "target")} {
+	for _, dest := range []string{base, base + "/link/../outside", filepath.Join(base, "nested"), filepath.Join(base, "link", "target")} {
 		if err = recoverOffline(context.Background(), base, dest, "test", "test", "test"); !errors.Is(err, errRecoveryRefused) {
 			t.Fatalf("unsafe destination: %v", err)
 		}
