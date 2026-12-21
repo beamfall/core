@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 import { visualizer } from "rollup-plugin-visualizer";
 import { defineConfig, type PluginOption } from "vite";
 import { brandSplash } from "./brand-splash-plugin";
+import { devSignIn } from "./dev-signin-plugin";
 import { packLocaleCatalogs } from "./locale-catalog-plugin";
 import { beamfallShellSW } from "./sw-plugin";
 
@@ -33,6 +34,8 @@ export default defineConfig({
     brandSplash({ appDir: fileURLToPath(new URL(".", import.meta.url)) }),
     packLocaleCatalogs(),
     beamfallShellSW({ base: "/web/" }),
+    // `vite` (serve) only: signs a local browser in to the loopback Core.
+    devSignIn(),
     ...analyzePlugins,
   ],
   resolve: {
