@@ -1215,7 +1215,7 @@ type demoMediaManifestFile struct {
 
 func loadDemoMediaManifest(dataDir string) map[MediaID]demoMediaManifestFile {
 	manifestPath := filepath.Join(dataDir, "seed-media", "demo", "manifest.json")
-	data, err := os.ReadFile(manifestPath)
+	data, err := os.ReadFile(manifestPath) //nolint:gosec // fixed demo manifest name inside the server data directory
 	if errors.Is(err, os.ErrNotExist) {
 		slog.Info("demo seed media manifest missing; using placeholder files", "path", manifestPath, "generator", "script/gen_demo_media.sh --data-dir "+dataDir)
 		return nil

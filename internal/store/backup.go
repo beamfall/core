@@ -1558,7 +1558,7 @@ func sanitizeEntryName(name string) string {
 }
 
 func readManifestFile(manifestPath string) (backupSetManifest, error) {
-	data, err := os.ReadFile(manifestPath)
+	data, err := os.ReadFile(manifestPath) //nolint:gosec // fixed manifest name in a set under a sanctioned backup root, or a CLI or scratch path
 	if err != nil {
 		return backupSetManifest{}, err
 	}
@@ -1666,7 +1666,7 @@ func readVerifiedBackupManifest(ctx context.Context, manifestPath string) (backu
 	if strings.TrimSpace(manifestPath) == "" {
 		return backupSetManifest{}, errors.New("backup manifest is required")
 	}
-	data, err := os.ReadFile(manifestPath)
+	data, err := os.ReadFile(manifestPath) //nolint:gosec // manifest from the restore CLI or a decrypted set in a server scratch directory
 	if err != nil {
 		return backupSetManifest{}, err
 	}
@@ -2390,7 +2390,7 @@ func snapshotDatabase(ctx context.Context, db *sql.DB, sourcePath string, name s
 // before returning, so the bytes are durable on disk (plain os.WriteFile leaves
 // them in the page cache). Used for the backup manifest.
 func writeFileSync0600(path string, data []byte) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // server-owned file under the data, backup or restore-transaction directory, never request input
 	if err != nil {
 		return err
 	}
@@ -2409,7 +2409,7 @@ func writeFileSync0600(path string, data []byte) error {
 // are durable. A directory fsync is the POSIX barrier that makes a rename
 // crash-safe.
 func syncDir(path string) error {
-	dir, err := os.Open(path)
+	dir, err := os.Open(path) //nolint:gosec // server-built data, cache, backup, restore or library-trash directory, never request input
 	if err != nil {
 		return err
 	}
@@ -2421,7 +2421,7 @@ func syncDir(path string) error {
 }
 
 func fileSizeAndSHA256(path string) (int64, string, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) //nolint:gosec // server-owned file under the data directory (live identity, backup, migration or restore), or a set confined by VerifyBackupSet
 	if err != nil {
 		return 0, "", err
 	}

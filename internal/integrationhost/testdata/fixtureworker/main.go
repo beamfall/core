@@ -162,7 +162,7 @@ func validateNegotiationResponse(raw []byte) error {
 
 func runIsolationProbe(secretPath string, networkProbe bool) {
 	if secretPath != "" {
-		if _, err := os.ReadFile(secretPath); err == nil {
+		if _, err := os.ReadFile(secretPath); err == nil { //nolint:gosec // test fixture deliberately probes the path the isolation test supplies
 			fmt.Println("BREACH: unrelated secret was readable")
 			os.Exit(1)
 		}
