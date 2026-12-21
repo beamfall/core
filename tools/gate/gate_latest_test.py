@@ -76,6 +76,8 @@ if mode == "release":
     release = Path(auxiliary)
     (release.parent / f"{release.name}.ready").touch()
     while not release.exists():
+        if not release.parent.exists():
+            raise SystemExit("fixture removed before release")
         time.sleep(0.02)
 elif mode == "stubborn":
     append(auxiliary, str(os.getpid()))
@@ -1289,6 +1291,7 @@ fi
 if [ -n "${FAKE_GATE_RELEASE:-}" ]; then
   : >"$FAKE_GATE_RELEASE.ready"
   while [ ! -e "$FAKE_GATE_RELEASE" ]; do
+    [ -e "$FAKE_GATE_RELEASE.ready" ] || exit 1
     sleep 0.02
   done
 fi
@@ -1534,7 +1537,10 @@ class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
                 "--",
                 "sh",
                 "-c",
-                'touch "$1"; while [ ! -e "$2" ]; do sleep 0.02; done',
+                # Cancellation can remove the fixture between spawn and
+                # addCleanup. Never wait for a release file after that.
+                'touch "$1" || exit 1; '
+                'while [ ! -e "$2" ]; do [ -e "$1" ] || exit 1; sleep 0.02; done',
                 "sh",
                 str(started),
                 str(release),
