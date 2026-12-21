@@ -5,8 +5,10 @@
 # Not here, on purpose: Docker (the FFmpeg tone-map and image steps SKIP without
 # a daemon unless the change reaches them, and then the gate fails closed and
 # the run belongs on the Mac), Playwright browsers, Rust, and Android emulators.
-# No default: pins.env names the base by digest, and check-pins.sh refuses a tag.
-ARG DEBIAN_IMAGE
+# The default is pins.env's DEBIAN_IMAGE, by tag and digest, so a build without
+# provision.sh still gets the pinned base; check-pins.sh refuses a tag in either
+# place and a default that differs from pins.env.
+ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
 FROM ${DEBIAN_IMAGE}
 
 ARG GO_VERSION

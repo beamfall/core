@@ -17,7 +17,7 @@ const oshashChunkSize = 64 * 1024
 // than the window sum their whole content twice (head and tail overlap); a
 // trailing partial word is zero-padded. Pure file I/O — no FFmpeg.
 func OSHash(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // file found by the library scan under a configured library root
 	if err != nil {
 		return "", err
 	}

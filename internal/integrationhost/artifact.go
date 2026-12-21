@@ -384,7 +384,7 @@ func installImmutableObject(dir, path string, data []byte, mode os.FileMode) err
 // HashFile returns the lowercase-hex SHA-256 of a file. The install path uses it
 // to record the verified artifact hash on the worker row.
 func HashFile(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // content-addressed artifact from InstallVerified*, or the test fixture's command-line path
 	if err != nil {
 		return "", err
 	}

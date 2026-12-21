@@ -240,7 +240,7 @@ func flatImageEnrich() ImageEnrich {
 const maxEnrichPixels = 1 << 26
 
 func analyzeImageFile(path string) ImageEnrich {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // catalog media file path from the store, under a library root
 	if err != nil {
 		return flatImageEnrich()
 	}

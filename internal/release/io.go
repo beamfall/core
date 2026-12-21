@@ -9,7 +9,7 @@ import (
 // LoadManifest reads and decodes a release-manifest.json. A missing or
 // malformed manifest is an error the caller must treat as fail-closed.
 func LoadManifest(path string) (Manifest, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // release manifest in the dist directory the release CLI was given
 	if err != nil {
 		return Manifest{}, fmt.Errorf("release: read manifest: %w", err)
 	}

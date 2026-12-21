@@ -238,7 +238,7 @@ func parseCoverageProfile(path string) (float64, map[string]int, error) {
 }
 
 func loadFloors(path string) (*floorFile, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // floors path from the developer tool's command line
 	if err != nil {
 		return nil, fmt.Errorf("read floor file %s: %w", path, err)
 	}
