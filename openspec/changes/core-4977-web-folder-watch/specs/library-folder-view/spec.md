@@ -57,3 +57,7 @@ The Folders view SHALL offer a watch layout that shows the folders, the open fol
 
 - **WHEN** focus is outside that player
 - **THEN** the player's keyboard shortcuts do nothing and its controls stay as they are
+
+#### Scenario: Reaching the player's keys without a mouse
+- **WHEN** a viewer tabs to the player and presses one of its shortcuts
+- **THEN** the shortcut works on that player

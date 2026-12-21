@@ -3125,7 +3125,11 @@ function FeaturePlayer({
           <div
             ref={stageRef}
             id={advancesInPlace ? undefined : MAIN_CONTENT_ID}
-            tabIndex={-1}
+            // The player's keys only work from inside an inline player, and its
+            // buttons keep their own, so the stage itself is a Tab stop there.
+            tabIndex={inline ? 0 : -1}
+            role={inline ? "group" : undefined}
+            aria-label={inline ? t("libraryFoldersPlayer") : undefined}
             data-playlist-pinned={playlistPinnedActive ? "true" : undefined}
             {...playerLookAttributes(look)}
             className={
@@ -3292,12 +3296,14 @@ function FeaturePlayer({
                 </p>
               ) : null}
             </div>
-            <WatchPartySyncIndicator
-              playback={watchParty.playback}
-              driftMS={watchParty.driftMS}
-              needsTap={watchParty.needsTap}
-              onResume={watchParty.resume}
-            />
+            {inline ? null : (
+              <WatchPartySyncIndicator
+                playback={watchParty.playback}
+                driftMS={watchParty.driftMS}
+                needsTap={watchParty.needsTap}
+                onResume={watchParty.resume}
+              />
+            )}
             {(playing || (queueReady && advancing)) && !docked && (
               <PlayerTransport
                 listening={

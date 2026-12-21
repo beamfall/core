@@ -3332,6 +3332,11 @@
   border-radius: 12px;
 }
 
+.bf-inline-player .bf-player-stage:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 /* The transport is laid out for the window; here it has a pane. Full screen
  * gives it the window back, so none of this applies there. */
 .bf-inline-player .bf-player-stage:not(:fullscreen) {
@@ -3351,16 +3356,35 @@
     max-height: calc(100cqh - 76px);
   }
 
-  @container inline-player (max-width: 680px) {
+  @container inline-player (max-width: 720px) {
     .bf-control.is-chapter,
     .bf-player-control-status {
       display: none;
     }
+
+    /* As on a phone, a row that still runs long (the volume slider sliding
+     * out) scrolls sideways instead of clipping. */
+    .bf-controls {
+      margin: -4px -14px;
+      padding: 4px 14px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
   }
 
-  @container inline-player (max-width: 499px) {
+  @container inline-player (max-width: 599px) {
     .bf-control:is(.is-share, .is-pip) {
       display: none;
+    }
+  }
+
+  /* A mouse can hit closer targets, which fits every button that is left. */
+  @media (pointer: fine) and (min-width: 641px) {
+    @container inline-player (max-width: 499px) {
+      .bf-control.is-icon {
+        width: 36px;
+        min-width: 36px;
+      }
     }
   }
 
