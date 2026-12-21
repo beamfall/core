@@ -3195,8 +3195,14 @@
 }
 
 /* Folders view split (CORE-3853): the folder tree beside the open folder,
- * stacked above it below 768px. The tree pane takes a bounded width and
- * scrolls on its own, so a deep tree never pushes the Media down. */
+ * stacked above it below 768px, or when a wide sidebar leaves the view itself
+ * too narrow for both the pane and one thumbnail card. The tree pane takes a
+ * bounded width and scrolls on its own, so a deep tree never pushes the Media
+ * down. */
+[data-register="viewer"] .bf-folder-view {
+  container: folder-view / inline-size;
+}
+
 [data-register="viewer"] .bf-folder-split {
   display: grid;
   /* The viewer's chosen pane width, never more than half the view. */
@@ -3440,6 +3446,23 @@
 }
 
 @media (max-width: 767px) {
+  [data-register="viewer"] .bf-folder-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  [data-register="viewer"] .bf-folder-resizer {
+    display: none;
+  }
+
+  [data-register="viewer"] .bf-folder-tree-pane {
+    position: static;
+    max-block-size: 40dvh;
+  }
+}
+
+/* Half of 520px, less the handle and gaps, still fits a 220px thumbnail card. */
+@container folder-view (max-width: 519px) {
   [data-register="viewer"] .bf-folder-split {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;

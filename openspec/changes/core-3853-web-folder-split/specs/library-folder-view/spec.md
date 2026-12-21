@@ -25,6 +25,11 @@ the URL.
 - **WHEN** a viewer opens the Folders view 375px wide
 - **THEN** the tree sits above the open folder's content and nothing scrolls sideways
 
+#### Scenario: Wide sidebar in a small window
+
+- **WHEN** the sidebar leaves the Folders view too narrow for the pane and one thumbnail card
+- **THEN** the tree sits above the open folder's content and nothing scrolls sideways
+
 ### Requirement: The folder tree is usable by keyboard
 
 The folder tree SHALL follow the ARIA tree pattern: Up and Down move between folders, Home and End
