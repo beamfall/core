@@ -74,19 +74,12 @@ visibility predicate and SHALL withhold the Media if the rule or the viewer cann
 - **THEN** the show is absent from browse and search
 - **AND** no Library, genre or person count includes it
 
-### Requirement: Access never widens as a side effect
+### Requirement: A rule stays with Media that moves
 
 When a Media leaves a restricted container or Collection through a re-match, merge or deletion, the
-server SHALL carry its effective audience with the Media in the same transaction, and SHALL apply the
-carried rule together with those of any container or Collection it joins. Merged Media SHALL
-keep only the viewers allowed by every source. In a Library with a container audience, new Media
-SHALL be visible only to an Admin Session until it has been grouped. A server that does not support
-audiences SHALL refuse a catalog that has them.
-
-#### Scenario: New episode of a restricted show
-
-- **WHEN** a scan adds an episode to a show whose audience is A
-- **THEN** no other viewer can see the episode at any point during the scan
+server SHALL carry its effective audience with the Media in the same transaction, until an admin
+clears it. The carried rule SHALL apply together with those of any container or Collection the Media
+joins. Merged Media SHALL keep only the viewers allowed by every source.
 
 #### Scenario: Re-match
 
@@ -97,6 +90,25 @@ audiences SHALL refuse a catalog that has them.
 
 - **WHEN** a Media from a show for A and B is re-matched to a show for A
 - **THEN** only A can see it
+
+### Requirement: New Media is held until it is grouped
+
+In a Library with a container audience, new Media SHALL be visible only to an Admin Session until it
+has been grouped into its containers.
+
+#### Scenario: New episode of a restricted show
+
+- **WHEN** a scan adds an episode to a show whose audience is A
+- **THEN** no other viewer can see the episode at any point during the scan
+
+### Requirement: Older servers refuse a catalog with audiences
+
+A server that does not support audiences SHALL refuse to open a catalog that has them.
+
+#### Scenario: Rolled-back binary
+
+- **WHEN** an older server starts on a catalog that has audiences
+- **THEN** it stops with an error and serves no Media
 
 ### Requirement: Only an admin changes audiences
 
