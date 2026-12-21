@@ -1246,32 +1246,8 @@ wait_parallel() {
 run_support_orchestration_tests() {
   (
     unset GATE_PREFLIGHT
-    script/check-quarantine_test.sh &&
-    script/l10n-add-locale_test.sh &&
-    python3 script/check_contract_registry_test.py &&
-    script/client-drm-eme-check_test.sh &&
-    python3 script/source_artifact_test.py &&
-    python3 script/test_commands_test.py &&
-    script/gate-affected_test.sh &&
-    script/clean-checkout-canary_test.sh &&
-    script/release-gate-evidence_test.sh &&
-    script/compat-matrix-check_test.sh &&
-    script/release-workflow-test.sh &&
-    script/nightly-freshness_test.sh &&
-    script/crossrepo-conformance_pin_test.sh &&
-    python3 script/gate_capacity_test.py &&
-    python3 script/gate_disk_space_test.py &&
-    python3 script/gate_slot_test.py &&
-    script/gate_host_test.sh &&
-    python3 tools/gate/gate_latest_test.py &&
-    tools/gate/web_runner_test.sh &&
-    tools/gate/design-token-drift_test.sh &&
-    script/ui_catalog_test.sh &&
-    tools/gate/race_short_cache_test.sh &&
-    tools/gate/gate_rerun_test.sh &&
-    tools/gate/gate_step_reuse_test.sh &&
-    tools/gate/gate_cleanup_test.sh &&
-    tools/gate/race_prove_test.sh
+    python3 tools/gate/support_tests_test.py &&
+    python3 tools/gate/support_tests.py
   )
 }
 

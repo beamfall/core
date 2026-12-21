@@ -1,0 +1,71 @@
+"""Exercise the support scheduler with real subprocesses and isolated fixtures."""
+
+import os
+from pathlib import Path
+import signal
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import support_tests as support
+
+
+def python(code, *args):
+    return (sys.executable, "-c", code, *map(str, args))
+
+
+class SupportTests(unittest.TestCase):
+    def test_overlap_and_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            probe = """
+import os, sys, time
+from pathlib import Path
+root, name, peer = sys.argv[1:]
+here = Path(os.environ["TMPDIR"])
+for key in ("AGENT_EVIDENCE_DIR", "BEAMFALL_GATE_SLOT_DIR", "GATE_STEP_REUSE_DIR"):
+    path = Path(os.environ[key])
+    assert path.parent == here
+    path.mkdir()
+for key in ("GATE_STEP_SIGNAL_FILE", "GATE_INFRASTRUCTURE_ABORT_FILE",
+            "BEAMFALL_GATE_CAPACITY_FD", "GATE_PROCESS_GROUP_OWNED"):
+    assert key not in os.environ
+assert os.environ["BEAMFALL_PROCESS_SUPERVISOR_TOKEN_probe"] == "retained"
+(here / "same-name").touch(exist_ok=False)
+(Path(root) / name).write_text(str(here))
+deadline = time.monotonic() + 10
+while not (Path(root) / peer).exists():
+    assert time.monotonic() < deadline
+    time.sleep(0.01)
+"""
+            with patch.dict(os.environ, {
+                "GATE_STEP_SIGNAL_FILE": "outer", "GATE_INFRASTRUCTURE_ABORT_FILE": "outer",
+                "BEAMFALL_GATE_CAPACITY_FD": "88", "GATE_PROCESS_GROUP_OWNED": "1",
+                "BEAMFALL_PROCESS_SUPERVISOR_TOKEN_probe": "retained",
+            }):
+                first = python(probe, root, "first", "peer")
+                second = python(probe, root, "second", "peer")
+                peer = python(probe, root, "peer", "first")
+                self.assertEqual(support.run([first, second], [peer], 2), 0)
+            paths = {Path((root / name).read_text()) for name in ("first", "second", "peer")}
+            self.assertEqual(len(paths), 3)
+            self.assertFalse(any(path.exists() for path in paths))
+
+    def test_nonzero_and_signal_are_blocking(self):
+        red = python("raise SystemExit(17)", "red")
+        green = python("pass", "green")
+        killed = python("import os,signal; os.kill(os.getpid(), signal.SIGTERM)", "signal")
+        self.assertEqual(support.run([green], [red], 2), 17)
+        self.assertEqual(support.run([killed], [], 1), 128 + signal.SIGTERM)
+        with self.assertRaises(FileNotFoundError):
+            support.run([], [("/nonexistent/support-test",)], 1)
+
+    def test_limits(self):
+        for jobs in (0, 4):
+            with self.assertRaises(ValueError):
+                support.run([], [], jobs)
+
+
+if __name__ == "__main__":
+    unittest.main()
