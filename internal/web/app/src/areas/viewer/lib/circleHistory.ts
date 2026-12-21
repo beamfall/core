@@ -98,7 +98,7 @@ export function matchKey({ source, item }: Choice) {
   return JSON.stringify([source, item.libraryID, item.mediaClass, item.id]);
 }
 
-export type NativeMatch = { card: SourceItem; rating?: number };
+export type NativeMatch = { card: SourceItem; rating?: number; muted?: boolean };
 export async function matchPage(
   choices: Choice[],
   members: Member[],
@@ -226,6 +226,7 @@ export function followPlayback(
           : stream.positionSeconds;
   const saved = startAt ?? resume;
   let explicitStart = startAt === 0;
+  let presented: number | undefined;
   let active = false,
     finished = false,
     last = 0,
@@ -235,14 +236,14 @@ export function followPlayback(
   const seek = () => {
     if (saved && saved > 0 && saved < video.duration) video.currentTime = saved;
   };
-  const report = (paused: boolean, end = false, target?: number) => {
+  const report = (paused: boolean, end = false, target?: number, absolute?: number) => {
     if (end && parts && !parts.isFinalPart()) return;
-    const position = parts ? parts.position(target) : (target ?? video.currentTime);
+    const position = absolute ?? (parts ? parts.position(target) : (target ?? video.currentTime));
     if (
       !active ||
       video.error ||
       finished ||
-      (video.seeking && target === undefined) ||
+      (video.seeking && target === undefined && absolute === undefined) ||
       epoch?.aborted ||
       profile !== getExpectedProfile()
     )
@@ -308,6 +309,7 @@ export function followPlayback(
     () => {
       if (finished) {
         finished = false;
+        presented = undefined;
         last = 0;
       }
       active = true;
@@ -317,6 +319,8 @@ export function followPlayback(
   video.addEventListener(
     "timeupdate",
     () => {
+      if (active && !video.seeking && !video.paused)
+        presented = parts?.position() ?? video.currentTime;
       if (!video.paused) report(false);
     },
     options,
@@ -329,7 +333,21 @@ export function followPlayback(
     },
     options,
   );
-  video.addEventListener("pause", () => report(true, video.ended), options);
+  video.addEventListener(
+    "pause",
+    () => {
+      // Only a viewer action can commit an unpresented seek. During buffering
+      // or stream recovery keep the most recent confirmed media position.
+      const target = video.seeking ? takeViewerSeek(video) : undefined;
+      report(
+        true,
+        video.ended,
+        target,
+        video.seeking && target === undefined ? presented : undefined,
+      );
+    },
+    options,
+  );
   video.addEventListener(
     "ended",
     () => {

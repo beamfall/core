@@ -258,7 +258,7 @@ it.each(["matched", "guest", "owner"])(
     seekFromControls(v, 95);
     seekFromControls(v, 42.8);
     v.dispatchEvent(new Event("pause"));
-    expect(changed).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ positionSeconds: 42 }));
     close();
     await drainHistory(id);
     expect(changed).toHaveBeenCalledWith({
@@ -418,4 +418,22 @@ it("advances a peer book without marking the first file complete and seeks in me
   parts.advance();
   parts.advance();
   expect(next).toHaveBeenCalledOnce();
+});
+
+it("saves the last presented time on pause during an automatic seek", async () => {
+  const v = video(),
+    changed = vi.fn();
+  const close = followPlayback(v, choice, {}, card, changed, vi.fn());
+  Object.defineProperty(v, "paused", { value: false });
+  v.dispatchEvent(new Event("playing"));
+  for (const time of [30, 40]) {
+    v.currentTime = time;
+    v.dispatchEvent(new Event("timeupdate"));
+  }
+  Object.defineProperty(v, "seeking", { value: true });
+  v.currentTime = 200;
+  v.dispatchEvent(new Event("pause"));
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ positionSeconds: 40 }));
+  close();
+  await drainHistory(id);
 });

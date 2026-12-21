@@ -370,6 +370,22 @@ function EntityShelf({
     </div>
   );
 }
+async function nativeMatches(
+  copies: Hit[],
+  members: Member[],
+  signal: AbortSignal,
+  ratings: boolean,
+) {
+  const matches = await matchPage(copies, members, signal, ratings);
+  if (matches.size) {
+    const muted = new Set(
+      (await fetchMutes(signal)).filter((m) => m.kind === "media").map((m) => m.targetID),
+    );
+    for (const match of matches.values()) match.muted = muted.has(match.card.id);
+  }
+  return matches;
+}
+
 function useNativeMatches(copies: Hit[], members: Member[], ratings: boolean) {
   const identity = useViewerIdentity();
   const epoch = useEngagementEpoch();
@@ -386,7 +402,7 @@ function useNativeMatches(copies: Hit[], members: Member[], ratings: boolean) {
     if (!copies.length) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void matchPage(copies, members, signal, ratings).then(
+    void nativeMatches(copies, members, signal, ratings).then(
       (matches) => {
         if (!signal.aborted) set({ scope, matches });
       },
@@ -670,7 +686,15 @@ export function MergedLibrary({
   function selectRows(copies: Hit[], matches?: Map<string, NativeMatch>) {
     const selected: Hit[] = [];
     for (const copy of copies) {
+      if (
+        matchPeers &&
+        !matches &&
+        copy.source !== local &&
+        /^media-sha256-[a-f0-9]{16,64}$/.test(copy.item.id)
+      )
+        continue;
       const match = matches?.get(matchKey(copy));
+      if (match?.muted && !query.trim() && !filterPersonal) continue;
       const value: Personal | undefined = match
         ? { engagement: match.card.engagement, rating: match.rating }
         : personal?.get(copy);
@@ -767,7 +791,9 @@ export function MergedLibrary({
     )
       return null;
     async function select(copies: Hit[], signal: AbortSignal) {
-      const matches = matchPeers ? await matchPage(copies, compatible, signal, ratings) : undefined;
+      const matches = matchPeers
+        ? await nativeMatches(copies, compatible, signal, ratings)
+        : undefined;
       const allowed = selectRows(copies, matches);
       // The queue feed deduplicates by source and ID across later batches.
       for (const hit of hiddenLocal)

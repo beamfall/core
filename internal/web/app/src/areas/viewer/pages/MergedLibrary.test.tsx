@@ -304,87 +304,92 @@ it.each(["Favorites", "Watchlist", "Road trip", "Hidden items"])(
   },
 );
 
-it("uses verified native progress and favorites in a linked-only view", async () => {
-  const user = userEvent.setup();
-  const id = "media-sha256-0123456789abcdef";
-  const linked = {
-    ...first,
-    source: "Production",
-    item: { ...first.item, libraryID: "b", id, engagement: undefined },
-  };
-  const other = {
-    ...second,
-    source: "Production",
-    item: { ...second.item, libraryID: "b", id: "unmatched", engagement: undefined },
-  };
-  const card = { ...first.item, id, kind: "media", libraryID: "a" };
-  const owners = members.map((m) => ({ ...m, pluginID: "audiobook" }));
-  const dir = directory.useDirectory;
-  const store = vi.spyOn(actions, "usePersonal").mockReturnValue({
-    get: () => ({}),
-    lists: [],
-    load: vi.fn(),
-    retry: vi.fn(),
-    update: vi.fn(),
-    pending: () => false,
-    failed: () => false,
-  });
-  const read = vi.spyOn(api, "graphql").mockResolvedValue({ m0: card });
-  const mutes = vi
-    .spyOn(viewer, "fetchMutes")
-    .mockResolvedValue([
-      { kind: "media", targetID: id, includeDescendants: false, mutedAt: "now" },
-    ]);
-  const media = vi.spyOn(viewer, "fetchMedia").mockResolvedValue({ ...card, favorited: false });
-  const feed = vi.spyOn(viewer, "fetchSourceItems").mockResolvedValue([card]);
-  const lists = vi.spyOn(manage, "fetchCollections").mockResolvedValue([]);
-  const override = vi
-    .spyOn(directory, "useDirectory")
-    .mockReturnValue({ members: owners } as ReturnType<typeof dir>);
-  try {
-    render(
-      <I18nProvider initialLocale="en">
-        <MemoryRouter initialEntries={["/shared/Production/b/all?watch=in-progress"]}>
-          <MergedLibrary
-            title="Books"
-            members={[owners[1]]}
-            rows={[[linked], [other]]}
-            tab="all"
-            mode="poster"
-            chooseMode={() => {}}
-            busy={false}
-            complete
-            canPlay={() => true}
-            play={() => {}}
-            itemKey={(h) => h.item.id}
-            footer={null}
-          />
-        </MemoryRouter>
-      </I18nProvider>,
-    );
-    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^Second/ })).toBeNull();
-    await user.click(screen.getByRole("combobox", { name: "My library" }));
-    await user.click(await screen.findByRole("option", { name: "Favorites" }));
-    await waitFor(() =>
-      expect(feed).toHaveBeenCalledWith(
-        expect.objectContaining({ kind: "favorites", libraryID: "a" }),
-        expect.any(AbortSignal),
-      ),
-    );
-    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
-    await user.click(screen.getByRole("combobox", { name: "My library" }));
-    await user.click(await screen.findByRole("option", { name: "Hidden items" }));
-    await waitFor(() => expect(mutes).toHaveBeenCalled());
-    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^Second/ })).toBeNull();
-  } finally {
-    override.mockRestore();
-    media.mockRestore();
-    mutes.mockRestore();
-    lists.mockRestore();
-    feed.mockRestore();
-    read.mockRestore();
-    store.mockRestore();
-  }
-});
+it.each(["", "&q=First"])(
+  "applies native mutes and membership to linked results %s",
+  async (search) => {
+    const user = userEvent.setup();
+    const id = "media-sha256-0123456789abcdef";
+    const linked = {
+      ...first,
+      source: "Production",
+      item: { ...first.item, libraryID: "b", id, engagement: undefined },
+    };
+    const other = {
+      ...second,
+      source: "Production",
+      item: { ...second.item, libraryID: "b", id: "unmatched", engagement: undefined },
+    };
+    const card = { ...first.item, id, kind: "media", libraryID: "a" };
+    const owners = members.map((m) => ({ ...m, pluginID: "audiobook" }));
+    const dir = directory.useDirectory;
+    const store = vi.spyOn(actions, "usePersonal").mockReturnValue({
+      get: () => ({}),
+      lists: [],
+      load: vi.fn(),
+      retry: vi.fn(),
+      update: vi.fn(),
+      pending: () => false,
+      failed: () => false,
+    });
+    const read = vi.spyOn(api, "graphql").mockResolvedValue({ m0: card });
+    const mutes = vi
+      .spyOn(viewer, "fetchMutes")
+      .mockResolvedValue([
+        { kind: "media", targetID: id, includeDescendants: false, mutedAt: "now" },
+      ]);
+    const media = vi.spyOn(viewer, "fetchMedia").mockResolvedValue({ ...card, favorited: false });
+    const feed = vi.spyOn(viewer, "fetchSourceItems").mockResolvedValue([card]);
+    const lists = vi.spyOn(manage, "fetchCollections").mockResolvedValue([]);
+    const override = vi
+      .spyOn(directory, "useDirectory")
+      .mockReturnValue({ members: owners } as ReturnType<typeof dir>);
+    try {
+      render(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/shared/Production/b/all?watch=in-progress" + search]}>
+            <MergedLibrary
+              title="Books"
+              members={[owners[1]]}
+              rows={[[linked], [other]]}
+              tab="all"
+              mode="poster"
+              chooseMode={() => {}}
+              busy={false}
+              complete
+              canPlay={() => true}
+              play={() => {}}
+              itemKey={(h) => h.item.id}
+              footer={null}
+            />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(mutes).toHaveBeenCalled());
+      if (search) expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+      else expect(screen.queryByRole("link", { name: /^First/ })).toBeNull();
+      expect(screen.queryByRole("link", { name: /^Second/ })).toBeNull();
+      await user.click(screen.getByRole("combobox", { name: "My library" }));
+      await user.click(await screen.findByRole("option", { name: "Favorites" }));
+      await waitFor(() =>
+        expect(feed).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: "favorites", libraryID: "a" }),
+          expect.any(AbortSignal),
+        ),
+      );
+      expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "My library" }));
+      await user.click(await screen.findByRole("option", { name: "Hidden items" }));
+      await waitFor(() => expect(mutes).toHaveBeenCalled());
+      expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /^Second/ })).toBeNull();
+    } finally {
+      override.mockRestore();
+      media.mockRestore();
+      mutes.mockRestore();
+      lists.mockRestore();
+      feed.mockRestore();
+      read.mockRestore();
+      store.mockRestore();
+    }
+  },
+);
