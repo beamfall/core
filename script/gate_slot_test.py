@@ -68,6 +68,13 @@ append(f"{label} end {entry}")
 
 
 class SlotCase(unittest.TestCase):
+    cancelled = 0
+    active: set[subprocess.Popen] = set()
+
+    def check_cancelled(self) -> None:
+        if self.cancelled:
+            self.fail("slot selftest interrupted")
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name).resolve()
@@ -100,6 +107,7 @@ class SlotCase(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     process.kill()
             process.wait()
+            self.active.discard(process)
             for stream in (process.stdout, process.stderr):
                 if stream is not None:
                     stream.close()
@@ -145,6 +153,7 @@ class SlotCase(unittest.TestCase):
         cls.git(repository, "commit", "-q", "-m", "fixture")
 
     def start(self, arguments: list[str], cwd: Path | None = None, **environment: str) -> subprocess.Popen:
+        self.check_cancelled()
         process = subprocess.Popen(
             arguments,
             cwd=cwd or self.repository,
@@ -154,6 +163,9 @@ class SlotCase(unittest.TestCase):
             text=True,
         )
         self.processes.append(process)
+        self.active.add(process)
+        # Cover a signal during Popen, before the child was registered.
+        self.check_cancelled()
         return process
 
     def slot(self, *command: str, options: tuple[str, ...] = (), cwd: Path | None = None, **environment: str):
@@ -207,6 +219,7 @@ class SlotCase(unittest.TestCase):
     def wait_for(self, condition, what: str) -> None:
         deadline = time.monotonic() + TIMEOUT
         while not condition():
+            self.check_cancelled()
             if time.monotonic() > deadline:
                 self.fail(f"timed out waiting for {what}; events={self.seen()}")
             time.sleep(0.02)
@@ -757,14 +770,18 @@ def run_all() -> int:
     expected = suite.countTestCases()
     runner = unittest.TextTestRunner()
     results = [runner.resultclass(runner.stream, True, runner.verbosity) for _ in suite]
-    cancelled = 0
 
     def interrupt(signum, _frame):
-        nonlocal cancelled
-        cancelled = signum
-        # Let active tests reap their children before their directories go.
+        if SlotCase.cancelled:
+            return
+        SlotCase.cancelled = signum
         for result in results:
             result.stop()
+        # Wake communicate and pipe reads immediately. Each worker still
+        # reaps its own children in tearDown before removing the fixture.
+        for process in tuple(SlotCase.active):
+            if process.poll() is None:
+                process.terminate()
 
     for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, interrupt)
@@ -774,8 +791,8 @@ def run_all() -> int:
         result.printErrors()
     total = sum(result.testsRun for result in results)
     print(f"Ran {total} tests", file=sys.stderr)
-    if cancelled:
-        return 128 + cancelled
+    if SlotCase.cancelled:
+        return 128 + SlotCase.cancelled
     if not expected or total != expected:
         raise SystemExit("gate_slot_test: incomplete test run")
     return 0 if all(result.wasSuccessful() for result in results) else 1
