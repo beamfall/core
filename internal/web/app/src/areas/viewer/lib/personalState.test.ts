@@ -80,3 +80,21 @@ it.each([true, false])(
     });
   },
 );
+
+it("discovers off-page playlists, refreshes after edits and clears on profile change", async () => {
+  const ctrl = new AbortController();
+  const db = personalState("p", false, ctrl.signal);
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    expect(body.includeLists).toBe(true);
+    return Response.json(
+      body.keys ? { value: [{}], lists: ["Deep"] } : { value: body.patch, lists: ["Deep", "New"] },
+    );
+  });
+  await db.load(["first"]);
+  expect(db.lists).toEqual(["Deep"]);
+  await db.save("first", { lists: ["New"] });
+  expect(db.lists).toEqual(["Deep", "New"]);
+  ctrl.abort();
+  expect(db.lists).toEqual([]);
+});

@@ -45,6 +45,8 @@ export function personalState(profile: string, revealed: boolean, epoch?: AbortS
   const failed = new Set<string>();
   const listeners = new Set<() => void>();
   let version = 0;
+  let lists: string[] | undefined;
+  let listQueue = Promise.resolve();
   function publish() {
     version++;
     for (const notify of listeners) notify();
@@ -53,6 +55,7 @@ export function personalState(profile: string, revealed: boolean, epoch?: AbortS
     "abort",
     () => {
       records.clear();
+      lists = undefined;
       pending.clear();
       failed.clear();
       unsaved.clear();
@@ -60,7 +63,18 @@ export function personalState(profile: string, revealed: boolean, epoch?: AbortS
     },
     { once: true },
   );
-  async function request(body: object) {
+  // List edits on different rows share a single profile index. Apply their
+  // snapshots in server order even when requests would otherwise race.
+  function request(body: object, includeLists = false) {
+    if (!includeLists) return send(body, false);
+    const result = listQueue.then(() => send(body, true));
+    listQueue = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+  async function send(body: object, includeLists: boolean) {
     epoch?.throwIfAborted();
     const timeout = AbortSignal.timeout(8000);
     const prefix = peers[0]?.prefix;
@@ -71,12 +85,17 @@ export function personalState(profile: string, revealed: boolean, epoch?: AbortS
       redirect: "error",
       keepalive: true,
       headers: { "Content-Type": "application/json", "X-Beamfall-Csrf": "1" },
-      body: JSON.stringify({ profile, revealed, ...body }),
+      body: JSON.stringify({ profile, revealed, ...body, includeLists }),
       signal: epoch ? AbortSignal.any([epoch, timeout]) : timeout,
     });
     if (!response.ok) throw Error("Profile storage unavailable");
     const value = await response.json();
     epoch?.throwIfAborted();
+    // Older bridges return only the requested records.
+    if (includeLists && Array.isArray(value?.lists) && Object.hasOwn(value, "value")) {
+      lists = value.lists;
+      return value.value;
+    }
     return value;
   }
   function track(keys: string[], work: Promise<void>) {
@@ -106,7 +125,7 @@ export function personalState(profile: string, revealed: boolean, epoch?: AbortS
         track(
           part,
           Promise.all(part.map(digest))
-            .then((keys) => request({ keys }))
+            .then((keys) => request({ keys }, at === 0 && lists === undefined))
             .then((values) => {
               if (!Array.isArray(values) || values.length !== part.length)
                 throw Error("Invalid personal state");
@@ -140,7 +159,10 @@ export function personalState(profile: string, revealed: boolean, epoch?: AbortS
           if (!Object.keys(changes).length) return;
           epoch?.throwIfAborted();
           unsaved.set(key, changes);
-          const value = await request({ key: await digest(key), patch: changes });
+          const value = await request(
+            { key: await digest(key), patch: changes },
+            changes.lists !== undefined,
+          );
           if (!value || typeof value !== "object" || Array.isArray(value))
             throw Error("Invalid personal state");
           unsaved.delete(key);
@@ -152,6 +174,9 @@ export function personalState(profile: string, revealed: boolean, epoch?: AbortS
     load,
     save,
     retry: (key: string) => (unsaved.has(key) ? save(key, {}) : load([key])),
+    get lists(): string[] {
+      return lists ?? [...new Set(Array.from(records.values()).flatMap((r) => r.lists ?? []))];
+    },
     records,
     pending,
     failed,

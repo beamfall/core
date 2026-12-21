@@ -56,13 +56,19 @@ export function personalState(directory, session, input) {
     if (e.code !== "ENOENT") throw e;
   }
   if (!data || Array.isArray(data) || typeof data !== "object") throw Error("Invalid document");
+  // Playlist names belong to this profile and reveal mode. Membership and
+  // all other fields remain restricted to the requested keys.
+  const result = (value) =>
+    input.includeLists === true
+      ? { value, lists: [...new Set(Object.values(data).flatMap((row) => row.lists ?? []))] }
+      : value;
   if (Array.isArray(input.keys)) {
     if (
       input.keys.length > 256 ||
       !input.keys.every((k) => typeof k === "string" && validKey.test(k))
     )
       throw Error("Invalid keys");
-    return input.keys.map((key) => data[key] ?? {});
+    return result(input.keys.map((key) => data[key] ?? {}));
   }
   const { key, patch } = input;
   if (
@@ -86,7 +92,7 @@ export function personalState(directory, session, input) {
     } catch {}
     throw e;
   }
-  return data[key];
+  return result(data[key]);
 }
 
 export async function servePersonal(req, res, { directory, origin, profile, session }) {

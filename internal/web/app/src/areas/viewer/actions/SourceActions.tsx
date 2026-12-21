@@ -44,7 +44,7 @@ export function usePersonal(plugin?: string | null, copies?: Copy[]): Store | un
       pending: (copy: Copy) => db.pending.has(key(copy)),
       failed: (copy: Copy) => db.failed.has(key(copy)),
       get lists() {
-        return [...new Set(Array.from(db.records.values()).flatMap((r) => r.lists ?? []))];
+        return db.lists;
       },
     };
   }, [db, plugin]);

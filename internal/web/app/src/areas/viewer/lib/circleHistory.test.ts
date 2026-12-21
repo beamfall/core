@@ -99,6 +99,37 @@ it("seeks to local progress, drains the peer pause, and resumes another copy at 
   );
   expect(failed).not.toHaveBeenCalled();
 });
+it("records the close position after replay in the same player", async () => {
+  const v = video();
+  const save = vi.fn().mockResolvedValue(undefined);
+  const close = followPlayback(
+    v,
+    choice,
+    { durationSeconds: 300 },
+    undefined,
+    vi.fn(),
+    vi.fn(),
+    undefined,
+    save,
+  );
+  v.dispatchEvent(new Event("playing"));
+  v.currentTime = 300;
+  v.dispatchEvent(new Event("ended"));
+  v.dispatchEvent(new Event("pause"));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ completed: true }));
+  v.currentTime = 0;
+  v.dispatchEvent(new Event("playing"));
+  Object.defineProperty(v, "seeking", { value: true });
+  seekFromControls(v, 60);
+  close();
+  await drainHistory(id);
+  expect(save).toHaveBeenLastCalledWith({
+    positionSeconds: 60,
+    durationSeconds: 300,
+    completed: false,
+  });
+});
 it("never writes before playback or after a profile change", () => {
   const v = video(),
     stop = followPlayback(v, choice, {}, card, vi.fn(), vi.fn());

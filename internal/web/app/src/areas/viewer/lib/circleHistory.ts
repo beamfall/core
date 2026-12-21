@@ -298,6 +298,10 @@ export function followPlayback(
   video.addEventListener(
     "playing",
     () => {
+      if (finished) {
+        finished = false;
+        last = 0;
+      }
       active = true;
     },
     options,

@@ -142,3 +142,27 @@ test("the guest terminates profile requests without connecting to the owner", as
   assert.deepEqual(await send({ keys: [key] }), [{ favorite: true }]);
   assert.deepEqual(calls, [core + "/api/graphql", core + "/api/graphql"]);
 });
+
+test("discovers off-page names without exposing membership or crossing profiles", (t) => {
+  const directory = folder(t);
+  const names = (session) =>
+    personalState(directory, session, {
+      profile: session.profileID,
+      revealed: session.revealed,
+      keys: ["b".repeat(64)],
+      includeLists: true,
+    });
+  personalState(directory, viewer, {
+    ...identity,
+    key,
+    patch: { favorite: true, lists: ["Deep"] },
+  });
+  assert.deepEqual(names(viewer), { value: [{}], lists: ["Deep"] });
+  assert.deepEqual(names({ ...viewer, revealed: true }), { value: [{}], lists: [] });
+  assert.deepEqual(names({ ...viewer, profileID: "other" }), { value: [{}], lists: [] });
+  assert.deepEqual(
+    personalState(directory, viewer, { ...identity, key, patch: { lists: [] }, includeLists: true })
+      .lists,
+    [],
+  );
+});
