@@ -105,6 +105,18 @@ function shownCards(container: HTMLElement): string[] {
   );
 }
 
+/**
+ * Waits for card `id`, then for the effects of the render that showed it. A session's photos load
+ * outside act(), so React runs that render's effects, the view's key listener among them, in a
+ * later scheduler task, and waitFor can return first on a loaded host: a key pressed then is lost
+ * (CORE-4833, CORE-4940). An empty act() does not run them; React does before its next render, so
+ * this renders `ui` again unchanged.
+ */
+async function cardsReady(view: ReturnType<typeof render>, ui: ReactNode, id: string) {
+  await waitFor(() => expect(view.container.querySelector(`[data-media-id="${id}"]`)).toBeTruthy());
+  view.rerender(ui);
+}
+
 function scaleOf(letter: string): number {
   return Number(screen.getByTestId(`photo-cull-transform-${letter}`).dataset.scale);
 }
@@ -1048,7 +1060,7 @@ describe("photo cull session", () => {
   it("keeps its photos and culling state when a reload fails, and retries in place", async () => {
     const loadPage = vi.fn(async () => page(["a", "b"].map(photo)));
     const view = render(plainSession(loadPage));
-    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeTruthy());
+    await cardsReady(view, plainSession(loadPage), "b");
     press(" ", { code: "Space" });
     loadPage.mockRejectedValueOnce(new Error("offline"));
     view.rerender(plainSession(loadPage, 1));
@@ -1081,7 +1093,7 @@ describe("photo cull session", () => {
         />,
       );
     const view = render(session(0));
-    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeTruthy());
+    await cardsReady(view, session(0), "b");
     // Select a and b, then the gallery drops b (a rating or Hide watched change).
     press(" ", { code: "Space" });
     press("ArrowRight");
@@ -1113,7 +1125,7 @@ describe("photo cull session", () => {
         />,
       );
     const view = render(session("q="));
-    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeTruthy());
+    await cardsReady(view, session("q="), "b");
     press(" ", { code: "Space" });
     press("ArrowRight");
     press(" ", { code: "Space" });
@@ -1142,7 +1154,7 @@ describe("photo cull session", () => {
         />,
       );
     const view = render(session(0));
-    await waitFor(() => expect(view.container.querySelector('[data-media-id="b"]')).toBeTruthy());
+    await cardsReady(view, session(0), "b");
     openCompareOf(2);
     expect(view.container.querySelector('[data-cull-context="compare"]')).toBeTruthy();
     shown = ["a", "c"];
