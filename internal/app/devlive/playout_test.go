@@ -165,7 +165,8 @@ func TestPrivatePlayoutEncoderDiagnostics(t *testing.T) {
 func TestPrivatePlayoutRefusesHostileEncoderInput(t *testing.T) {
 	bin := t.TempDir()
 	marker := filepath.Join(bin, "ran")
-	script := "#!/bin/sh\ntouch '" + marker + "'\nexit 0\n"
+	// A redirection, not touch: PATH holds only the stand-in.
+	script := "#!/bin/sh\n: >'" + marker + "'\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte(script), 0o700); err != nil { // #nosec G306 -- the stand-in encoder must be executable.
 		t.Fatal(err)
 	}
