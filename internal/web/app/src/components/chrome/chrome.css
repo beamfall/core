@@ -3379,7 +3379,25 @@
     }
   }
 
-  /* A mouse can hit closer targets, which fits every button that is left. */
+  /* Closer targets, then no Previous and Next: the video list is beside the
+   * player, and the seek bar reaches chapters. This leaves room for a Cast
+   * button. Touch keeps full-size targets for as long as they fit. */
+  @media (min-width: 641px) {
+    @container inline-player (max-width: 399px) {
+      .bf-neighbour,
+      .bf-control.is-shuttle {
+        display: none;
+      }
+    }
+
+    @container inline-player (max-width: 379px) {
+      .bf-control.is-icon:not(.is-primary) {
+        width: 36px;
+        min-width: 36px;
+      }
+    }
+  }
+
   @media (pointer: fine) and (min-width: 641px) {
     @container inline-player (max-width: 499px) {
       .bf-control.is-icon:not(.is-primary) {
@@ -3389,10 +3407,8 @@
     }
   }
 
-  /* Touch keeps the full-size targets, so the narrowest pane gives up Previous
-   * and Next: the video list is beside it, and the seek bar reaches chapters. */
   @media (pointer: coarse) and (min-width: 641px) {
-    @container inline-player (max-width: 419px) {
+    @container inline-player (max-width: 459px) {
       .bf-neighbour,
       .bf-control.is-shuttle {
         display: none;
@@ -5422,7 +5438,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 
 /* Same rule as the hidden transport: only touch loses the hidden bar's
    controls; a mouse click on one acts on the first click (CORE-2322). */
-@media (pointer: coarse) and (min-width: 641px) {
+@media not all and (pointer: fine) {
   main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar > * {
     pointer-events: none;
   }
