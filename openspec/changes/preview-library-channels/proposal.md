@@ -1,0 +1,7 @@
+## Why
+
+CORE-4968 needs a working Beamfall trial against existing libraries before enabling a permanent host integration.
+
+## What Changes
+
+Provide a development-only web route using the Virtual Channels provider compiled locally for the browser. Use authenticated source reads and Beamfall playback. Keep previews transient and suppress engagement reports. Persist no channel configuration or media. No shared server change.
