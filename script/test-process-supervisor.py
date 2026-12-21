@@ -254,6 +254,8 @@ def parse_linux_process_identity(pid: int, stat_text: str) -> Optional[ProcessId
 
 
 def linux_process_identity(pid: int) -> Optional[ProcessIdentity]:
+    if sys.platform == "darwin":
+        return None
     proc = Path("/proc")
     if not proc.is_dir():
         return None
@@ -304,13 +306,14 @@ def linux_proc_shows_all_pids() -> bool:
 
 def process_identity(pid: int) -> Optional[ProcessIdentity]:
     """Return a PID-reuse-safe identity for a live process."""
-    if sys.platform == "darwin":
-        info = darwin_process_info(pid)
-        if info is None:
-            return None
-        _, _, started_seconds, started_microseconds = info
-        return pid, started_seconds * 1_000_000 + started_microseconds
-    return linux_process_identity(pid)
+    identity = linux_process_identity(pid)
+    if identity is not None or sys.platform != "darwin":
+        return identity
+    info = darwin_process_info(pid)
+    if info is None:
+        return None
+    _, _, started_seconds, started_microseconds = info
+    return pid, started_seconds * 1_000_000 + started_microseconds
 
 
 def enable_linux_child_subreaper() -> bool:
