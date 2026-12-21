@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import ctypes
+import errno
 import importlib.util
 import os
 from pathlib import Path
@@ -38,7 +40,7 @@ def token_in_guardian_argv(pid: int, token: str) -> bool:
         # KERN_PROCARGS2 backs process_has_token on Darwin and covers both argv
         # and environment; a raw token followed by NUL catches either channel.
         visible = PROCESS_SUPERVISOR.process_has_token(pid, token.encode("ascii"))
-        if visible is None:
+        if visible is None or visible is PROCESS_SUPERVISOR.PROCARGS_TRANSIENT:
             raise AssertionError("guardian argv/environment inspection was indeterminate")
         # A withheld environment still leaves argv readable in the image.
         return visible is True
@@ -119,6 +121,56 @@ def stop_process(process: subprocess.Popen[bytes]) -> None:
 
 
 class ProcessSupervisorTokenTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires process identities")
+    def test_signal_before_spawn_returns_reaches_the_published_child(self) -> None:
+        # Hold the real Popen return until the child is ready, like a
+        # coordinator publishing its generation while its parent is descheduled.
+        driver = r"""
+import os, runpy, signal, subprocess, sys, time
+from pathlib import Path
+_, supervisor, number, directory, child = sys.argv
+root = Path(directory)
+spawn = subprocess.Popen
+
+def delayed_return(*args, **kwargs):
+    process = spawn(*args, **kwargs)
+    if "--supervised-child" in args[0]:
+        deadline = time.monotonic() + 10
+        while not (root / "ready").exists():
+            if process.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("fixture did not publish readiness")
+            time.sleep(0.01)
+        (root / "injected").touch()
+        os.kill(os.getpid(), int(number))
+    return process
+
+subprocess.Popen = delayed_return
+sys.argv = [supervisor, "SPAWN_TEST", sys.executable, "-c", child, directory]
+runpy.run_path(supervisor, run_name="__main__")
+"""
+        child = r"""
+import os, signal, sys, time
+from pathlib import Path
+root = Path(sys.argv[1])
+def received(signum, frame):
+    (root / "received").write_text(str(signum))
+    raise SystemExit(128 + signum)
+for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, received)
+(root / "ready").touch()
+time.sleep(15)
+raise SystemExit(99)
+"""
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig), tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run(
+                    [sys.executable, "-c", driver, str(SUPERVISOR), str(int(sig)), tmp, child],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertTrue((Path(tmp) / "injected").exists(), result.stderr)
+                self.assertEqual(result.returncode, 128 + sig, result.stderr)
+                self.assertEqual((Path(tmp) / "received").read_text(), str(int(sig)))
+
     def test_supervisor_rejects_nonfinite_timeouts(self) -> None:
         for value in ("nan", "inf", "-inf"):
             with self.subTest(value=value):
@@ -754,6 +806,42 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
                 ([(200, 2)], False),
             )
 
+    def test_darwin_busy_procargs_is_distinct_from_denied_access(self) -> None:
+        library = mock.Mock()
+        library.sysctl.return_value = -1
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(
+            PROCESS_SUPERVISOR, "darwin_libc", return_value=library
+        ):
+            for error, expected in (
+                (errno.EIO, PROCESS_SUPERVISOR.PROCARGS_TRANSIENT),
+                (errno.EACCES, None),
+                (errno.EPERM, None),
+            ):
+                with self.subTest(error=error), mock.patch.object(ctypes, "get_errno", return_value=error):
+                    self.assertIs(PROCESS_SUPERVISOR.process_has_token(100, b"probe"), expected)
+
+    def test_busy_procargs_requires_a_resolved_read_of_the_same_process(self) -> None:
+        busy = PROCESS_SUPERVISOR.PROCARGS_TRANSIENT
+        for outcome, generation, expected in (
+            (True, 1, ([(200, 1)], False)),
+            (False, 1, ([], False)),
+            (True, 2, ([], True)),
+            (False, 2, ([], True)),
+            (None, 1, ([], True)),
+            (busy, 1, ([], True)),
+        ):
+            with self.subTest(outcome=outcome, generation=generation), mock.patch.object(
+                PROCESS_SUPERVISOR, "all_process_ids", return_value=[200]
+            ), mock.patch.object(
+                PROCESS_SUPERVISOR, "process_matches_effective_uid", return_value=True
+            ), mock.patch.object(
+                PROCESS_SUPERVISOR, "process_identity", side_effect=[(200, 1), (200, generation)]
+            ), mock.patch.object(
+                PROCESS_SUPERVISOR, "process_has_token", side_effect=[busy] + [outcome] * 5
+            ) as read, mock.patch.object(PROCESS_SUPERVISOR.time, "sleep"):
+                self.assertEqual(PROCESS_SUPERVISOR.owned_process_ids(None, "a" * 48), expected)
+                self.assertEqual(read.call_count, 6 if outcome is busy else 2)
+
     def test_procargs_image_without_environment_is_hidden(self) -> None:
         def image(argv: list[bytes], env: list[bytes]) -> bytes:
             return (
@@ -1011,6 +1099,8 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "requires Linux child subreapers")
     def test_double_fork_setsid_descendant_reparents_to_subreaper(self) -> None:
         probe = f'''\
+import ctypes
+import errno
 import importlib.util
 import os
 import signal
@@ -1060,6 +1150,8 @@ assert module.process_identity(grandchild) is None
     def test_zombie_supervisor_parent_cannot_hide_detached_descendant(self) -> None:
         probe_token = secrets.token_hex(24)
         probe = f'''\
+import ctypes
+import errno
 import importlib.util
 import os
 import signal
