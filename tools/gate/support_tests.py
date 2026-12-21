@@ -2,48 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
 import tempfile
 import time
-
-# These suites exercise supervisor teardown or time-sensitive lock handoffs.
-# Run one at a time alongside independent fixture work.
-COORDINATOR = (
-    ("python3", "tools/gate/gate_latest_test.py"),
-    ("python3", "script/gate_capacity_test.py"),
-    ("python3", "script/gate_slot_test.py"),
-    ("tools/gate/gate_cleanup_test.sh",),
-    ("tools/gate/gate_rerun_test.sh",),
-)
-
-INDEPENDENT = (
-    ("tools/gate/gate_step_reuse_test.sh",),
-    ("script/nightly-freshness_test.sh",),
-    ("python3", "script/check_contract_registry_test.py"),
-    ("script/crossrepo-conformance_pin_test.sh",),
-    ("script/gate_host_test.sh",),
-    ("script/release-gate-evidence_test.sh",),
-    ("script/clean-checkout-canary_test.sh",),
-    ("script/compat-matrix-check_test.sh",),
-    ("script/gate-affected_test.sh",),
-    ("script/check-quarantine_test.sh",),
-    ("script/l10n-add-locale_test.sh",),
-    ("script/client-drm-eme-check_test.sh",),
-    ("python3", "script/source_artifact_test.py"),
-    ("python3", "script/test_commands_test.py"),
-    ("script/release-workflow-test.sh",),
-    ("python3", "script/gate_disk_space_test.py"),
-    ("tools/gate/web_runner_test.sh",),
-    ("tools/gate/design-token-drift_test.sh",),
-    ("script/ui_catalog_test.sh",),
-    ("tools/gate/race_short_cache_test.sh",),
-    ("tools/gate/race_prove_test.sh",),
-)
-
 
 def fixture_env(directory: Path) -> dict[str, str]:
     # Nested gates must neither believe they own the enclosing gate's locks
@@ -137,4 +104,8 @@ if __name__ == "__main__":
         raise SystemExit(128 + signum)
 
     signal.signal(signal.SIGTERM, interrupted)
-    sys.exit(run(COORDINATOR, INDEPENDENT, int(os.environ.get("GATE_SUPPORT_JOBS", "3"))))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--coordinator", nargs="+", required=True, type=shlex.split)
+    parser.add_argument("--independent", nargs="+", required=True, type=shlex.split)
+    args = parser.parse_args()
+    sys.exit(run(args.coordinator, args.independent, int(os.environ.get("GATE_SUPPORT_JOBS", "3"))))
