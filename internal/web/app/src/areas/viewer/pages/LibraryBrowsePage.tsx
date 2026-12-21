@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { PageContainer } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -73,6 +73,7 @@ import { offersCulling } from "../lib/photoCull";
 import { startPlayQueue } from "../lib/playQueue";
 import { useTimelineField } from "../lib/timeline";
 import { useLibraryChoice } from "../lib/useLibraryChoice";
+import { useRequestedSearchParams } from "../lib/useRequestedSearchParams";
 import { navTitleState, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
 import { LibraryViews } from "./LibraryViews";
 
@@ -157,7 +158,7 @@ function LibraryBrowse({
   const navigate = useNavigate();
   const identity = useViewerIdentity();
   const { session } = useSession();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { searchParams, requestedParams, requestParams } = useRequestedSearchParams();
   // A Library with a date to lay out (photos) opens on its Timeline, newest
   // first (CORE-2985); that default stays out of the URL like any other.
   const timelineField = useTimelineField(libraryID);
@@ -166,6 +167,10 @@ function LibraryBrowse({
   const gallery = plugin === "photos";
   const defaults = timelineField ? TIMELINE_BROWSE_STATE : DEFAULT_BROWSE_STATE;
   const state = useMemo(() => parseBrowseState(searchParams, defaults), [searchParams, defaults]);
+  const requested = useMemo(
+    () => parseBrowseState(requestedParams, defaults),
+    [requestedParams, defaults],
+  );
   const stateKey = browseStateParams(state, defaults).toString();
   const heading = displayString(title, displayLocale);
 
@@ -411,10 +416,10 @@ function LibraryBrowse({
   );
 
   function update(patch: Partial<LibraryBrowseState>) {
-    const params = browseStateParams({ ...state, ...patch }, defaults);
-    const view = searchParams.get(LIBRARY_VIEW_PARAM);
+    const params = browseStateParams({ ...requested, ...patch }, defaults);
+    const view = requestedParams.get(LIBRARY_VIEW_PARAM);
     if (view) params.set(LIBRARY_VIEW_PARAM, view);
-    startTransition(() => setSearchParams(params, { replace: true }));
+    requestParams(params);
   }
 
   // Leaving the page, or changing library, drops a Play all still loading:
@@ -571,7 +576,7 @@ function LibraryBrowse({
           }
         />
         <LibraryBrowseToolbar
-          state={state}
+          state={requested}
           facets={facets}
           audioOnly={audioOnly}
           onUpdate={update}
