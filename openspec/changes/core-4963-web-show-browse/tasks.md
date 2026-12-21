@@ -11,3 +11,8 @@
 - [x] 3.1 Simplify the chart and test hiding and restoring results.
 - [x] 3.2 Verify local matches and preview dismissal.
 - [x] 3.3 Check split browsing and narrow layouts.
+
+## 4. Profile discovery
+- [ ] 4.1 Sync and import hidden shows, verify profile isolation and retry.
+- [ ] 4.2 Prioritize related shows and respect history preferences.
+- [ ] 4.3 Verify pane resizing and preview recovery.

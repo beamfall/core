@@ -35,7 +35,7 @@ Web SHALL provide addressable listening views for new releases, unfinished episo
 - **THEN** listening navigation shortcuts do not intercept typing
 
 ### Requirement: Hide unwanted discovery results
-Web SHALL allow listeners to hide directory results and local suggestions from Discover per profile on this browser. Hidden results SHALL remain searchable. The preference SHALL store no feed addresses and SHALL be reversible without modifying subscriptions.
+Web SHALL allow listeners to hide directory results and local suggestions from Discover per profile across Web devices. Hidden results SHALL remain searchable. The preference SHALL store no feed addresses and SHALL be reversible without modifying subscriptions.
 
 #### Scenario: Dismiss a show
 - **WHEN** a listener hides a trending result and returns to Discover
@@ -55,3 +55,25 @@ Discover SHALL surface matches from loaded shows and categories while typing wit
 #### Scenario: Compare shows
 - **WHEN** a listener opens a Discover preview with sufficient room
 - **THEN** results remain accessible beside episode details and switching between grid and list retains the selection
+
+### Requirement: Profile discovery
+Web SHALL import existing browser dismissals without deleting unconfirmed changes and use the profile preference service to hide and restore results across devices. Discover SHALL use follows, hides and opted-in recent listening to prioritize related results locally while preserving access to the original chart.
+
+#### Scenario: Resume discovery elsewhere
+- **WHEN** a listener hides a result and opens Discover on another Web device using the same profile
+- **THEN** the result stays hidden until restored, independently of other profiles
+
+#### Scenario: Find relevant shows
+- **WHEN** recommendations are enabled and relevant results are available
+- **THEN** Discover prioritizes related shows, excludes hidden results and identifies the basis of the suggestions
+
+### Requirement: Adjustable and recoverable previews
+Web SHALL support pointer and keyboard resizing of the wide preview and preserve readable minimum widths. Failed previews SHALL offer recovery without following.
+
+#### Scenario: Compare shows
+- **WHEN** the listener resizes the split and switches shows
+- **THEN** the new preview retains the chosen width where space permits
+
+#### Scenario: Retry a failed read
+- **WHEN** previewing fails
+- **THEN** the listener may retry and see the available failure classification without exposing feed addresses

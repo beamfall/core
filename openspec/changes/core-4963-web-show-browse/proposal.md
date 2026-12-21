@@ -19,3 +19,6 @@ CORE-4963 also lets a viewer dismiss unwanted Discover results on this browser a
 CORE-4963 adds local typeahead and focused previews to preserve the listener’s place.
 
 Use an adjacent details pane where space permits and offer compact list browsing alongside the grid.
+
+## Profile discovery and preview recovery
+CORE-4963 uses existing per-profile preferences for hidden results and imports browser dismissals. A resizable pane and recoverable previews support comparison. Rank relevant suggestions locally using visible follows, opted-in listening history and dismissals. Do not send private signals to directories.
