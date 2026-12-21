@@ -39,3 +39,7 @@ A manager SHALL be able to start a channel definition from a catalog folder and 
 #### Scenario: Nested archive
 - **WHEN** the viewer tunes a folder channel
 - **THEN** resolve visible videos via the authorized folder listing including nested folders, without duplicate IDs, hidden media or sibling folders
+
+#### Scenario: One channel per subfolder
+- **WHEN** a manager saves the separate channels option
+- **THEN** each direct child folder with videos yields a named channel including its own descendants, and refresh discovers new child folders
