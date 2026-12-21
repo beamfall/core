@@ -80,11 +80,10 @@ export function PlayerHost({ children }: { children: ReactNode }) {
   entryRef.current = entry;
 
   const attach = useCallback((next: WatchEntry) => {
-    if (
-      sourceRef.current?.current &&
-      !(entryRef.current?.fromSources && next.mediaId === entryRef.current.mediaId)
-    )
-      sourceRef.current.clear();
+    const queue = sourceRef.current;
+    const sameEntry = next.mediaId === entryRef.current?.mediaId;
+    const adopted = queue?.adopted && queue.current?.item.id === next.mediaId;
+    if (queue?.current && !(sameEntry && (entryRef.current?.fromSources || adopted))) queue.clear();
     if (entryRef.current?.fromSources && next.mediaId === entryRef.current.mediaId)
       next = { ...next, fromSources: true };
     entryRef.current = next;

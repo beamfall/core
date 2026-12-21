@@ -187,7 +187,7 @@ it("keeps the source restriction while switching between native browse views", (
   }
 });
 
-it.each(["Favorites", "Watchlist", "Road trip"])(
+it.each(["Favorites", "Watchlist", "Road trip", "Hidden items"])(
   "includes Core membership in %s for the grid and Play All",
   async (label) => {
     const user = userEvent.setup();
@@ -197,9 +197,24 @@ it.each(["Favorites", "Watchlist", "Road trip"])(
       source: "Production",
       item: { ...second.item, id: "remote", title: "Linked" },
     };
-    const copies = [first, second, remote];
+    const copies = label === "Hidden items" ? [second, remote] : [first, second, remote];
+    const mutes = vi
+      .spyOn(viewer, "fetchMutes")
+      .mockResolvedValue([
+        { kind: "media", targetID: first.item.id, includeDescendants: false, mutedAt: "now" },
+      ]);
+    const media = vi
+      .spyOn(viewer, "fetchMedia")
+      .mockResolvedValue({ ...first.item, libraryID: "a", favorited: false });
     const get = (copy: { source: string }) =>
-      copy.source === local ? {} : { favorite: true, watchlisted: true, lists: ["Road trip"] };
+      copy.source === local
+        ? {}
+        : {
+            favorite: true,
+            watchlisted: true,
+            lists: ["Road trip"],
+            hidden: label === "Hidden items",
+          };
     const store = vi.spyOn(actions, "usePersonal").mockReturnValue({
       get,
       lists: [],
@@ -259,10 +274,12 @@ it.each(["Favorites", "Watchlist", "Road trip"])(
         (await playList.mock.calls[0][1](copies, new AbortController().signal)).map(
           (c: typeof first) => c.item.id,
         ),
-      ).toEqual(["a1", "remote"]);
+      ).toEqual(label === "Hidden items" ? ["remote", "a1"] : ["a1", "remote"]);
     } finally {
       store.mockRestore();
       items.mockRestore();
+      mutes.mockRestore();
+      media.mockRestore();
       lists.mockRestore();
     }
   },
@@ -294,6 +311,12 @@ it("uses verified native progress and favorites in a linked-only view", async ()
     failed: () => false,
   });
   const read = vi.spyOn(api, "graphql").mockResolvedValue({ m0: card });
+  const mutes = vi
+    .spyOn(viewer, "fetchMutes")
+    .mockResolvedValue([
+      { kind: "media", targetID: id, includeDescendants: false, mutedAt: "now" },
+    ]);
+  const media = vi.spyOn(viewer, "fetchMedia").mockResolvedValue({ ...card, favorited: false });
   const feed = vi.spyOn(viewer, "fetchSourceItems").mockResolvedValue([card]);
   const lists = vi.spyOn(manage, "fetchCollections").mockResolvedValue([]);
   const override = vi
@@ -331,8 +354,15 @@ it("uses verified native progress and favorites in a linked-only view", async ()
       ),
     );
     expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "My library" }));
+    await user.click(await screen.findByRole("option", { name: "Hidden items" }));
+    await waitFor(() => expect(mutes).toHaveBeenCalled());
+    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Second/ })).toBeNull();
   } finally {
     override.mockRestore();
+    media.mockRestore();
+    mutes.mockRestore();
     lists.mockRestore();
     feed.mockRestore();
     read.mockRestore();

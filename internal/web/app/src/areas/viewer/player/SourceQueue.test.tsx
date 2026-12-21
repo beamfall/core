@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { local, type Member } from "@/lib/circleDirectory";
 import { personalKey } from "../actions/SourceActions";
 import type { Copy } from "../lib/sourceCatalog";
+import { PlayerHost, usePlayerHost } from "./PlayerHost";
 import { SourceQueue, useSourceQueue } from "./SourceQueue";
 
 const env = vi.hoisted(() => ({
@@ -131,4 +132,24 @@ it("cancels a pending advance when the listener goes back", async () => {
   await act(async () => finish({ items: [copy("Production", "more")] }));
   expect(result.current!.current?.item.id).toBe("one");
   expect(result.current!.nextTitle).toBe("two");
+});
+
+vi.mock("./LazyPlayerPage", () => ({ LazyHostedPlayer: () => null }));
+it("keeps adopted tracks when expanding the same native track, but clears on a new selection", () => {
+  const { result } = renderHook(() => ({ host: usePlayerHost()!, queue: useSourceQueue()! }), {
+    wrapper: ({ children }) => (
+      <SourceQueue>
+        <PlayerHost>{children}</PlayerHost>
+      </SourceQueue>
+    ),
+  });
+  const entry = { mediaId: "playing", state: null, search: "" };
+  act(() => result.current.host.playDocked!(entry));
+  result.current.queue.native.current = { id: "playing", copies: [copy(local, "playing")] };
+  act(() => result.current.queue.insert(copy("Production", "linked"), true));
+  act(() => result.current.host.attach(entry));
+  expect(result.current.queue.adopted).toBe(true);
+  expect(result.current.queue.nextTitle).toBe("linked");
+  act(() => result.current.host.attach({ ...entry, mediaId: "other" }));
+  expect(result.current.queue.current).toBeUndefined();
 });

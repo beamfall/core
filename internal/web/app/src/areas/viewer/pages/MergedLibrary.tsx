@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { type Entry, local, type Member, memberKey, useDirectory } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
-import { fetchSourceItems } from "@/lib/graphql/viewer";
+import { fetchMedia, fetchMutes, fetchSourceItems } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { useEngagementEpoch } from "../actions/engagementSync";
@@ -36,6 +36,7 @@ import {
   type LibraryViewMode,
   libraryViewClass,
 } from "../lib/libraryBrowse";
+import { isUnknownMedia } from "../lib/mediaDetail";
 import { type Containers, useContainers, useRelatedAlbums } from "../lib/mergedContainers";
 import { type Personal, viewerCopy } from "../lib/personalState";
 import { loadPlaylists } from "../lib/playlists";
@@ -407,7 +408,12 @@ function useLocalMembership(members: Member[], filter: string) {
   const libraries = members.map((m) => m.id);
   const scope = JSON.stringify([identity, epoch, libraries]);
   const [playlists, setPlaylists] = useState<{ scope: string; lists: Map<string, Set<string>> }>();
-  const [feed, setFeed] = useState<{ scope: string; kind: string; ids: Set<string> }>();
+  const [feed, setFeed] = useState<{
+    scope: string;
+    kind: string;
+    ids: Set<string>;
+    hidden?: Hit[];
+  }>();
   const [failed, setFailed] = useState(false);
   const [retry, reload] = useState(0);
   useEffect(() => {
@@ -430,12 +436,44 @@ function useLocalMembership(members: Member[], filter: string) {
   useEffect(() => {
     setFailed(false);
     setFeed(undefined);
-    if (!libraries.length || (filter !== "favorite" && filter !== "watchlist")) return;
+    if (
+      !libraries.length ||
+      (filter !== "favorite" && filter !== "watchlist" && filter !== "hidden")
+    )
+      return;
     const controller = new AbortController();
     const { signal } = controller;
     const kind = filter === "favorite" ? "favorites" : "watchlist";
     async function load() {
       const ids = new Set<string>();
+      if (filter === "hidden") {
+        // Passive library pages exclude directly muted media. Resolve only
+        // this profile's explicit media mutes and recheck library visibility.
+        const mutes = (await fetchMutes(signal)).filter((m) => m.kind === "media");
+        const hidden: Hit[] = [];
+        for (let i = 0; i < mutes.length; i += 4) {
+          signal.throwIfAborted();
+          const batch = await Promise.all(
+            mutes.slice(i, i + 4).map(async ({ targetID }) => {
+              const item = await fetchMedia(targetID, signal).catch((error) => {
+                if (isUnknownMedia(error)) return null;
+                throw error;
+              });
+              if (!item || item.locked || item.id !== targetID) return;
+              const owner = members.find((m) => m.id === item.libraryID);
+              if (!owner) return;
+              return { item, source: local, mode: owner.mode, libraryTitle: owner.title };
+            }),
+          );
+          for (const hit of batch)
+            if (hit) {
+              ids.add(hit.item.id);
+              hidden.push(hit);
+            }
+        }
+        if (!signal.aborted) setFeed({ scope, kind: filter, ids, hidden });
+        return;
+      }
       const limit = 200;
       for (const libraryID of libraries) {
         for (let offset = 0; ; offset += limit) {
@@ -464,12 +502,13 @@ function useLocalMembership(members: Member[], filter: string) {
       : undefined;
   return {
     lists: [...(lists?.keys() ?? [])],
+    hidden: filter === "hidden" && feed?.scope === scope ? feed.hidden : undefined,
     ids,
     pending:
       libraries.length > 0 &&
       (filter.startsWith("list:")
         ? !lists
-        : (filter === "favorite" || filter === "watchlist") && !ids),
+        : (filter === "favorite" || filter === "watchlist" || filter === "hidden") && !ids),
     retry: failed ? () => reload((n) => n + 1) : undefined,
   };
 }
@@ -567,6 +606,11 @@ export function MergedLibrary({
     personal && tab === "all" && !entitySection ? (matchPeers ? homes : localMembers) : [],
     filterPersonal,
   );
+  const hiddenMatches = new Map(
+    native.hidden
+      ?.filter((h) => /^media-sha256-[a-f0-9]{16,64}$/.test(h.item.id))
+      .map((h) => [h.item.id, h.item.mediaClass]),
+  );
   function selectRows(copies: Hit[], matches?: Map<string, NativeMatch>) {
     const selected: Hit[] = [];
     for (const copy of copies) {
@@ -583,7 +627,11 @@ export function MergedLibrary({
           continue;
         if (indexed.state.minRating > (value?.rating ?? 0)) continue;
       }
-      if (copy.source === local || match) {
+      if (
+        copy.source === local ||
+        match ||
+        (copy.item.mediaClass && hiddenMatches.get(copy.item.id) === copy.item.mediaClass)
+      ) {
         if (!filterPersonal || native.ids?.has(copy.item.id)) selected.push(hit);
         continue;
       }
@@ -599,6 +647,37 @@ export function MergedLibrary({
   const rows = rawRows
     .map((row) => selectRows(row, resolved.matches))
     .filter((row) => row.length > 0);
+  // Never add a local file to a linked-only selection. Keep other active
+  // browse constraints authoritative when the card lacks their metadata.
+  const constraints = indexed?.state;
+  const hiddenLocal = (native.hidden ?? []).filter(
+    ({ item }) =>
+      localMembers.some((m) => m.id === item.libraryID) &&
+      (!query || item.title.toLowerCase().includes(query.toLowerCase())) &&
+      !watch &&
+      !(
+        constraints &&
+        (constraints.watch ||
+          constraints.minRating ||
+          constraints.quality ||
+          constraints.decade ||
+          constraints.yearFrom ||
+          constraints.yearTo ||
+          Object.keys(constraints.groups).length)
+      ),
+  );
+  for (const hit of hiddenLocal) {
+    const existing = rows.find((group) =>
+      group.some(
+        (copy) =>
+          copy.item.id === hit.item.id &&
+          (copy.source === local ||
+            (hiddenMatches.has(hit.item.id) && hit.item.mediaClass === copy.item.mediaClass)),
+      ),
+    );
+    if (!existing) rows.push([hit]);
+    else if (!existing.some((copy) => copy.source === local)) existing.unshift(hit);
+  }
   const visible = rows;
   const fallback = browseRows(visible, params);
   const { sort, direction } = fallback;
@@ -665,6 +744,15 @@ export function MergedLibrary({
     async function select(copies: Hit[], signal: AbortSignal) {
       const matches = matchPeers ? await matchPage(copies, compatible, signal, ratings) : undefined;
       const allowed = selectRows(copies, matches);
+      // The queue feed deduplicates by source and ID across later batches.
+      for (const hit of hiddenLocal)
+        if (
+          hit.item.mediaClass === "audio" &&
+          !hit.item.playsAlone &&
+          canPlay(hit) &&
+          !allowed.some((copy) => copy.item.id === hit.item.id && copy.source === local)
+        )
+          allowed.push(hit);
       if (entitySection) return allowed.sort(compareParts);
       if (indexed) return allowed;
       return browseRows(
