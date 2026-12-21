@@ -87,15 +87,25 @@ export function devSignIn(options: DevSignInOptions = {}): Plugin {
       // a refusal costs Core's throttle one attempt and success one Device.
       let pending: Promise<SignInResult | undefined> | undefined;
 
-      // Resolves with undefined, having sent no password, while Core still
-      // needs first-run setup: it would answer 401, which is not a refusal of
-      // this password and must not turn the plugin off.
+      // Resolves with undefined when there is no sign-in to make. While Core
+      // still needs first-run setup it would answer 401, which is not a refusal
+      // of this password, so the password is not even read and the plugin stays on.
       const adminSignIn = (host: string, language?: string): Promise<SignInResult | undefined> => {
         if (pending) return pending;
-        const password = adminPassword(env, readFile);
         pending = setupRequired(target)
           .catch(() => false)
-          .then((required) => (required ? undefined : signIn(target, host, password, language)))
+          .then((required) => {
+            if (required) return undefined;
+            let password: string;
+            try {
+              password = adminPassword(env, readFile);
+            } catch (error) {
+              stopped = true;
+              log(`[dev-signin] off: no admin password (${(error as Error).message}).`);
+              return undefined;
+            }
+            return signIn(target, host, password, language);
+          })
           .finally(() => {
             pending = undefined;
           });
@@ -109,15 +119,7 @@ export function devSignIn(options: DevSignInOptions = {}): Plugin {
         const signInFresh = () => {
           // A refusal may have landed while this load was renewing.
           if (stopped) return next();
-          let attempt: Promise<SignInResult | undefined>;
-          try {
-            attempt = adminSignIn(host, header(req, "accept-language"));
-          } catch (error) {
-            stopped = true;
-            log(`[dev-signin] off: no admin password (${(error as Error).message}).`);
-            return next();
-          }
-          attempt.then(
+          adminSignIn(host, header(req, "accept-language")).then(
             (result) => {
               if (!result) return next();
               if (result.status === 201 && result.cookies.length > 0) {

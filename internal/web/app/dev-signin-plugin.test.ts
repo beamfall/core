@@ -308,8 +308,14 @@ describe("devSignIn requests", () => {
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(false);
     const signIn = vi.fn(async () => SIGNED_IN);
-    const { middleware } = install({ env: {}, core: { setupRequired, signIn } });
+    const readFile = vi.fn(() => "written-during-setup\n");
+    const { middleware } = install({
+      env: { BEAMFALL_DEV_ADMIN_PASSWORD_FILE: "/created-later" },
+      readFile,
+      core: { setupRequired, signIn },
+    });
     expect((await run(middleware, browserRequest())).get("set-cookie")).toBeUndefined();
+    expect(readFile).not.toHaveBeenCalled();
     expect(signIn).not.toHaveBeenCalled();
     expect((await run(middleware, browserRequest())).get("set-cookie")).toEqual(SIGNED_IN.cookies);
   });
