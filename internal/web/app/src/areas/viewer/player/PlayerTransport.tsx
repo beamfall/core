@@ -1392,7 +1392,7 @@ export function PlayerTransport({
           disabled={previousChapter === null}
           aria-label={t("previousChapter")}
           title={t("previousChapter")}
-          className="bf-control is-icon"
+          className="bf-control is-icon is-shuttle"
         >
           <SkipBack aria-hidden="true" />
           <span className="sr-only">{t("previousChapter")}</span>
@@ -1422,7 +1422,7 @@ export function PlayerTransport({
           disabled={nextChapter === null}
           aria-label={t("nextChapter")}
           title={t("nextChapter")}
-          className="bf-control is-icon"
+          className="bf-control is-icon is-shuttle"
         >
           <SkipForward aria-hidden="true" />
           <span className="sr-only">{t("nextChapter")}</span>

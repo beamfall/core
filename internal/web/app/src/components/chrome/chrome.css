@@ -3389,6 +3389,17 @@
     }
   }
 
+  /* Touch keeps the full-size targets, so the narrowest pane gives up Previous
+   * and Next: the video list is beside it, and the seek bar reaches chapters. */
+  @media (pointer: coarse) and (min-width: 641px) {
+    @container inline-player (max-width: 419px) {
+      .bf-neighbour,
+      .bf-control.is-shuttle {
+        display: none;
+      }
+    }
+  }
+
   /* A phone's centred controls need the room the title takes; the highlighted
    * row already names the video. */
   @media (max-width: 640px) {
@@ -5411,7 +5422,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 
 /* Same rule as the hidden transport: only touch loses the hidden bar's
    controls; a mouse click on one acts on the first click (CORE-2322). */
-@media not all and (pointer: fine) {
+@media (pointer: coarse) and (min-width: 641px) {
   main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar > * {
     pointer-events: none;
   }
