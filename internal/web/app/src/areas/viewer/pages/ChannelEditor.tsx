@@ -22,6 +22,7 @@ import { useDisplayLocale } from "@/lib/i18n";
 import { type LibraryItemsGrouping } from "../lib/libraryBrowse";
 import { folderStations } from "./channelFolders";
 import type { ProgressIndex } from "./channelProgress";
+import type { Rules } from "./channelRecommendations";
 import {
   type Channel,
   channelGroups,
@@ -31,7 +32,7 @@ import {
 } from "./libraryChannelGuide";
 
 export function ChannelEditor({
-  any,
+  ruleset,
   progress,
   initial,
   libraries,
@@ -40,7 +41,7 @@ export function ChannelEditor({
   saved,
 }: {
   progress?: ProgressIndex;
-  any: ReadonlySet<string>;
+  ruleset: Rules;
   initial: Channel;
   libraries: LibrarySummary[];
   profile: string;
@@ -72,11 +73,11 @@ export function ChannelEditor({
     const c = new AbortController();
     setSample(null);
     async function preview() {
-      if (!draft.split) return lineup(draft, c.signal, any, progress);
+      if (!draft.split) return lineup(draft, c.signal, ruleset, progress);
       const stations = await folderStations(draft, c.signal);
       const matches: Entry[] = [];
       for (const child of stations) {
-        const videos = await lineup(child, c.signal, any, progress);
+        const videos = await lineup(child, c.signal, ruleset, progress);
         if (videos.length)
           matches.push({
             id: child.id,
@@ -94,7 +95,7 @@ export function ChannelEditor({
         if (!c.signal.aborted) setError("Could not preview this lineup.");
       });
     return () => c.abort();
-  }, [draft, any, progress]);
+  }, [draft, ruleset, progress]);
   const choices = useMemo(
     () =>
       groups?.flatMap((g) =>

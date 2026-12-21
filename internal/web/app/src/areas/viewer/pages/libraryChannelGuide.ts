@@ -5,6 +5,7 @@ import { channelArtwork } from "./channelArtwork";
 import { folderVideos } from "./channelFolders";
 import type { ProgressIndex } from "./channelProgress";
 import { orderedContainer, orderedLibrary, selectProgrammes, sourcePage } from "./channelProgress";
+import { type Rules, recommendations, type Suggestion } from "./channelRecommendations";
 import { programmeTitle } from "./programmeTitle";
 export type Channel = {
   folder?: string;
@@ -59,7 +60,7 @@ async function loadProvider(): Promise<Tune> {
     beamfallVirtualTune: Tune;
   };
   const go = new host.Go();
-  const response = await fetch(base + "channels.wasm?v=1640576");
+  const response = await fetch(base + "channels.wasm?v=cd32104");
   if (!response.ok) throw new Error("Missing preview provider");
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
   void go.run(instance);
@@ -195,17 +196,24 @@ export async function channelGroups(libraryID: string, signal: AbortSignal) {
 export async function lineup(
   c: Channel,
   signal: AbortSignal,
-  any: ReadonlySet<string> = new Set(),
+  rules: Rules = { overrides: new Map(), plugins: new Map() },
   progress?: ProgressIndex,
-  discover?: (entries: Entry[]) => void,
+  discover?: (suggestions: Map<string, Suggestion>) => void,
 ) {
   const entries = await candidates(c, signal);
   signal.throwIfAborted();
-  discover?.(entries);
+
   if (!entries.some((entry) => entry.group)) return c.folder ? entries : entries.slice(0, 200);
   const groups = await (progress?.load(c.libraryID) ?? orderedLibrary(c.libraryID, signal));
   signal.throwIfAborted();
-  const selected = selectProgrammes(entries, c, any, groups, channelItems);
+  const { suggestions, independent } = recommendations(
+    entries,
+    groups,
+    rules.plugins.get(c.libraryID) ?? "",
+    rules.overrides,
+  );
+  discover?.(suggestions);
+  const selected = selectProgrammes(entries, c, independent, groups, channelItems);
   return c.folder ? selected : selected.slice(0, 200);
 }
 

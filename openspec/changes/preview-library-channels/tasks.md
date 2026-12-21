@@ -4,4 +4,4 @@
 - [x] Verify synchronized programme rows, time navigation and tuning.
 - [x] Verify folder traversal, pagination and visibility boundaries.
 - [x] Verify Next Up selection, per-container overrides and source boundaries.
-- [ ] Check automatic selection and both manual choices.
+- [x] Check automatic selection and both manual choices.

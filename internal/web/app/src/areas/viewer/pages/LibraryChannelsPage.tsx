@@ -17,6 +17,7 @@ import { ChannelEditor } from "./ChannelEditor";
 import { programmeColour } from "./channelArtwork";
 import { folderStations } from "./channelFolders";
 import { createProgressIndex } from "./channelProgress";
+import type { Rules, Suggestion } from "./channelRecommendations";
 import {
   type Channel,
   channels,
@@ -207,30 +208,50 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
     });
     return () => c.abort();
   }, [rules]);
-  const [any, setAny] = useState<Set<string> | null>(null);
+  const [overrides, setOverrides] = useState<Map<string, boolean> | null>(null);
+  const [automatic, setAutomatic] = useState(true);
+  const ruleset = useMemo<Rules | null>(
+    () =>
+      overrides
+        ? {
+            overrides,
+            plugins: new Map(
+              automatic ? sources.map((l) => [l.id, l.pluginID ?? ""] as const) : [],
+            ),
+          }
+        : null,
+    [overrides, sources, automatic],
+  );
   const progress = useRef<ReturnType<typeof createProgressIndex> | null>(null);
   useEffect(() => {
     const index = createProgressIndex();
     progress.current = index;
     return () => index.close();
   }, [refresh]);
-  const [groups, setGroups] = useState(new Map<string, string>());
+  const [groups, setGroups] = useState(new Map<string, Suggestion>());
   useEffect(() => {
     let active = true;
     fetchClientPrefs()
       .then((prefs) => {
-        if (active)
-          setAny(
-            new Set(
+        if (active) {
+          setAutomatic(true);
+          setOverrides(
+            new Map(
               prefs
-                .filter((p) => p.key.startsWith(PREF_KEYS.channelAny + ".") && p.value === "on")
-                .map((p) => p.key),
+                .filter(
+                  (p) =>
+                    p.key.startsWith(PREF_KEYS.channelAny + ".") &&
+                    (p.value === "on" || p.value === "off"),
+                )
+                .map((p) => [p.key, p.value === "on"]),
             ),
           );
+        }
       })
       .catch(() => {
         if (active) {
-          setAny(new Set());
+          setAutomatic(false);
+          setOverrides(new Map());
           setWarning("Episode rules unavailable. Using Next Up.");
         }
       });
@@ -238,24 +259,19 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
       active = false;
     };
   }, [refresh]);
-  const discover = useCallback((items: Entry[]) => {
-    if (!items.some((item) => item.group)) return;
-    setGroups((old) => {
-      const copy = new Map(old);
-      for (const item of items) if (item.group) copy.set(item.group.id, item.group.title);
-      return copy;
-    });
+  const discover = useCallback((items: Map<string, Suggestion>) => {
+    setGroups((old) => new Map([...old, ...items]));
   }, []);
   const readRows = useCallback(
     (items: Channel[]) => {
-      if (!any) return;
+      if (!ruleset) return;
       const c = new AbortController();
       void pooled(items, c.signal, async (channel) => {
         try {
           const entries = await lineup(
             channel,
             c.signal,
-            any,
+            ruleset,
             progress.current ?? undefined,
             discover,
           );
@@ -268,14 +284,14 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
       });
       return () => c.abort();
     },
-    [any, discover],
+    [ruleset, discover],
   );
   useEffect(() => readRows(presets), [presets, readRows, refresh]);
   useEffect(() => readRows(custom), [custom, readRows]);
 
   const tune = useCallback(
     async (channel: Channel, after = "") => {
-      if (!any) return;
+      if (!ruleset) return;
       pending.current?.abort();
       const c = new AbortController();
       pending.current = c;
@@ -284,7 +300,7 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
       setWarning("");
       setDetail(null);
       try {
-        const [items, fn] = await Promise.all([lineup(channel, c.signal, any), provider()]);
+        const [items, fn] = await Promise.all([lineup(channel, c.signal, ruleset), provider()]);
         if (c.signal.aborted) return;
         // Refresh can replace the definition while an auto-advance is loading.
         if (!currentList.current.includes(channel)) {
@@ -312,7 +328,7 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
         if (!c.signal.aborted) setTuning("");
       }
     },
-    [any],
+    [ruleset],
   );
   const playing = list.find((c) => c.id === play?.channel.id);
   const advance = useCallback(
@@ -367,16 +383,16 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
         subtitle="Live schedules from your library. Channel playback leaves your watch history unchanged."
         actions={
           <>
-            {any && groups.size > 0 && (
+            {ruleset && groups.size > 0 && (
               <ChannelChoices
                 groups={groups}
-                any={any}
+                overrides={ruleset.overrides}
                 changed={(keys) => {
                   pending.current?.abort();
                   setTuning("");
                   setRows({});
                   setDetail(null);
-                  setAny(keys);
+                  setOverrides(keys);
                 }}
               />
             )}
@@ -401,9 +417,9 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
           </>
         }
       />
-      {editor && any && (
+      {editor && ruleset && (
         <ChannelEditor
-          any={any}
+          ruleset={ruleset}
           progress={progress.current ?? undefined}
           initial={editor}
           libraries={libraries}
@@ -456,7 +472,7 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
               saves.current.clear();
               pending.current?.abort();
               setTuning("");
-              setAny(null);
+              setOverrides(null);
               setRows({});
               setGroups(new Map());
               setRefresh((v) => v + 1);

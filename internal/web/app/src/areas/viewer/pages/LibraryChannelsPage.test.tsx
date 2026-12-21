@@ -347,7 +347,7 @@ describe("Programme selection", () => {
         const result = await lineup(
           { ...channel, custom: true, filter: { kind: "genre", name: "Test" } },
           new AbortController().signal,
-          new Set(),
+          undefined,
           { close: () => {}, load: async () => new Map([[group.id, members.slice(0, 2)]]) },
         );
         expect(result.map((item) => item.id)).toEqual(["2"]);
@@ -379,28 +379,50 @@ import * as viewer from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
 import { ChannelChoices } from "./ChannelChoices";
 
-it("persists and clears Any episode only for the selected show", async () => {
+import { recommendations } from "./channelRecommendations";
+
+it("uses local recommendations unless explicitly overridden", () => {
+  const entry = { id: "e", title: "Pilot", duration: 100, group: { id: "s", title: "Example" } };
+  const recommend = vi.fn(() => ({ independent: true, reason: "standalone" }));
+  const key = choiceKey("s");
+  expect(
+    recommendations([entry, entry], new Map(), "plugin", new Map(), recommend).independent.has(key),
+  ).toBe(true);
+  expect(recommend).toHaveBeenCalledTimes(1);
+  expect(
+    recommendations(
+      [entry],
+      new Map(),
+      "plugin",
+      new Map([[key, false]]),
+      recommend,
+    ).independent.has(key),
+  ).toBe(false);
+  expect(recommendations([entry], new Map(), "", new Map(), recommend).independent.size).toBe(0);
+  expect(
+    recommendations([entry], new Map(), "", new Map([[key, true]]), recommend).independent.has(key),
+  ).toBe(true);
+});
+
+it("pins Next Up over an automatic choice and clears only that override", async () => {
   const key = choiceKey("one");
   const save = vi.spyOn(viewer, "setClientPref").mockResolvedValue({ key });
   const changed = vi.fn();
-  const groups = new Map([
-    ["one", "First"],
-    ["two", "Second"],
-  ]);
+  const groups = new Map([["one", { name: "First", independent: true, reason: "standalone" }]]);
   const other = choiceKey("two");
-  const control = () => screen.getByRole("switch", { name: "Any episode for First" });
+  const current = new Map([[other, true]]);
   try {
-    const view = render(
-      <ChannelChoices groups={groups} any={new Set([other])} changed={changed} />,
-      { wrapper: I18nProvider },
-    );
+    const view = render(<ChannelChoices groups={groups} overrides={current} changed={changed} />, {
+      wrapper: I18nProvider,
+    });
     fireEvent.click(screen.getByRole("button", { name: "Episode rules" }));
-    fireEvent.click(control());
-    await waitFor(() => expect(changed).toHaveBeenCalledWith(new Set([other, key])));
-    expect(save).toHaveBeenCalledWith(key, "on");
-    view.rerender(<ChannelChoices groups={groups} any={new Set([other, key])} changed={changed} />);
-    fireEvent.click(control());
-    await waitFor(() => expect(changed).toHaveBeenLastCalledWith(new Set([other])));
+    fireEvent.click(screen.getByRole("switch", { name: "Any episode for First" }));
+    const updated = new Map(current).set(key, false);
+    await waitFor(() => expect(changed).toHaveBeenCalledWith(updated));
+    expect(save).toHaveBeenCalledWith(key, "off");
+    view.rerender(<ChannelChoices groups={groups} overrides={updated} changed={changed} />);
+    fireEvent.click(screen.getByRole("button", { name: "Restore Auto for First" }));
+    await waitFor(() => expect(changed).toHaveBeenLastCalledWith(current));
     expect(save).toHaveBeenLastCalledWith(key, "");
   } finally {
     cleanup();

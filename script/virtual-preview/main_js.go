@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	tv "github.com/beamfall/plugin-livetv"
+	"github.com/beamfall/plugin-livetv/viewingorder"
 	"syscall/js"
 	"time"
 )
@@ -16,6 +17,10 @@ func values(v js.Value) []string {
 }
 
 func main() {
+	js.Global().Set("beamfallVirtualOrder", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		reason := viewingorder.Recommendation(args[0].String(), args[1].String(), values(args[2]))
+		return map[string]any{"independent": viewingorder.AnyEpisode(reason), "reason": reason}
+	}))
 	js.Global().Set("beamfallVirtualSourceMode", js.FuncOf(func(_ js.Value, args []js.Value) any {
 		return tv.VirtualSourceMode(values(args[0]), values(args[1]))
 	}))
