@@ -340,8 +340,11 @@ run_case() {
   local inherited_capacity_fd="${9:-}"
   local signal_before_ready="${10:-}"
   local session_file_delay="${11:-0}"
+  # Ticks the runner waits for the supervisor's identity; "default" leaves the runner's own default.
+  local identity_wait_ticks="${12:-500}"
+  [[ "${identity_wait_ticks}" == default ]] && identity_wait_ticks=""
   local runner="${ROOT}/script/web-ui-e2e-${runner_name}.sh"
-  local case_dir="${TMP}/${runner_name}-${mode}-${signal:-none}${5:+-load${5}}${6:+-grace${6}}${7:+-delay${7}}"
+  local case_dir="${TMP}/${runner_name}-${mode}-${signal:-none}${5:+-load${5}}${6:+-grace${6}}${7:+-delay${7}}${12:+-ticks${12}}"
   local launch_barrier=""
   if [[ "${signal_before_ready}" == 1 ]]; then
     launch_barrier="${case_dir}/launch-barrier"
@@ -399,7 +402,7 @@ run_case() {
     BEAMFALL_PROCESS_SUPERVISOR_OWNER_IDENTITY_DELAY_SECONDS="${owner_identity_delay}" \
     BEAMFALL_PROCESS_SUPERVISOR_SESSION_FILE_DELAY_SECONDS="${session_file_delay}" \
     BEAMFALL_WEB_E2E_FULL_LAUNCH_BARRIER="${launch_barrier}" \
-    BEAMFALL_WEB_E2E_SUPERVISOR_IDENTITY_WAIT_TICKS=500 \
+    BEAMFALL_WEB_E2E_SUPERVISOR_IDENTITY_WAIT_TICKS="${identity_wait_ticks}" \
     BEAMFALL_WEB_E2E_SUPERVISOR_CLEANUP_SECONDS=2 \
     BEAMFALL_WEB_E2E_TERM_GRACE_TICKS=2 \
     BEAMFALL_WEB_E2E_KILL_WAIT_TICKS="${KILL_WAIT_TICKS}" \
@@ -561,6 +564,12 @@ run_case smoke hang TERM 143 1000000 2
 # publication. The pending exit must wait for the bound identity, then retain
 # it in diagnostics before control-pipe cleanup.
 run_case smoke hang "" 124 1000000 1 3 1 19
+# CORE-4778: the default identity wait outlasts a supervisor that takes 2s to
+# publish (the old 100-tick default gave up after 1s and failed the run).
+run_case smoke success "" 0 "" "" 2 "" "" "" "" default
+# CORE-4778: a timeout deferred during launch still exits 124 when the identity
+# wait runs out first (guards the pending_exit path after a failed bind).
+run_case smoke hang "" 124 1000000 1 3 1 19 "" "" 200
 launch_timeout_diagnostics="${TMP}/smoke-hang-none-load1000000-grace1-delay3/output/runner-diagnostics.txt"
 if grep -q '^reason=timeout$' "${launch_timeout_diagnostics}" \
   && grep -Eq '^active_supervisor_identity=[0-9]+:[0-9]+$' "${launch_timeout_diagnostics}" \
