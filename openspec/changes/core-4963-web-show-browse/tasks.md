@@ -17,3 +17,4 @@
 - [ ] 4.2 Prioritize related shows and respect history preferences.
 - [ ] 4.3 Verify pane resizing and preview recovery.
 - [ ] 4.4 Test feed bounds and a long-running public show.
+- [ ] 4.5 Check adjustable artwork size.

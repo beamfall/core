@@ -25,3 +25,5 @@ CORE-4963 uses existing per-profile preferences for hidden results and imports b
 
 ## Large feeds
 CORE-4963 also covers valid feeds rejected by the existing 5 MiB document limit. Bound feed reads at 10 MiB by default and retain explicit limits.
+
+Allow listeners to adjust artwork density independently of preview width.

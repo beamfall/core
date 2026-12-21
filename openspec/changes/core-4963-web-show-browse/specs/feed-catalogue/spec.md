@@ -84,3 +84,7 @@ Public feed preview and ingestion SHALL accept valid feed documents up to 10 MiB
 #### Scenario: Preview a long-running show
 - **WHEN** the server reads a valid 8 MiB feed using default limits
 - **THEN** its entries are available for preview and documents over 10 MiB remain rejected
+
+#### Scenario: Fit more shows
+- **WHEN** a listener changes the artwork size slider
+- **THEN** the grid responds immediately and remembers the choice on this device independently of pane width
