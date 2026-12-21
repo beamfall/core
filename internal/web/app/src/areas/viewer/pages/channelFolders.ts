@@ -1,6 +1,7 @@
 import { fetchLibraryFolder } from "../lib/libraryFolders";
 import { channelArtwork } from "./channelArtwork";
 import type { Channel, Entry } from "./libraryChannelGuide";
+import { programmeTitle } from "./programmeTitle";
 
 // Visit catalog children only. A moved or inaccessible folder must never
 // silently expand the station to a library root.
@@ -46,7 +47,7 @@ export async function folderVideos(
         if (duration > 0 && Number.isSafeInteger(duration))
           videos.set(row.id, {
             id: row.id,
-            title: row.title,
+            ...programmeTitle(row),
             duration,
             ...channelArtwork(row, true),
           });

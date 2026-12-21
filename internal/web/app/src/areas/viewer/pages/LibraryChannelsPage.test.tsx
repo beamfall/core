@@ -252,3 +252,21 @@ it("uses wide artwork, protects unplayed stills and colours missing art consiste
   ).toBe("/parent?bucket=w320");
   expect(programmeColour("a")).not.toBe(programmeColour("b"));
 });
+
+it("names the show above its episode and keeps the full programme label", () => {
+  const item: SourceItem = {
+    id: "ep",
+    kind: "media",
+    title: "S01E01 · Pilot",
+    libraryID: "lib",
+    durationSeconds: 1260,
+    mediaClass: "video",
+    container: { id: "series", title: "Example Show" },
+  };
+  expect(channelItems([item], "lib")[0]).toMatchObject({
+    heading: "Example Show",
+    subtitle: item.title,
+    title: "Example Show · S01E01 · Pilot",
+  });
+  expect(channelItems([{ ...item, container: undefined }], "lib")[0].title).toBe(item.title);
+});

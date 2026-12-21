@@ -554,7 +554,12 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
                             textShadow: "0 1px 3px var(--night-950), 0 0 6px var(--night-950)",
                           }}
                         >
-                          <span className="block truncate font-semibold">{slot.title}</span>
+                          <span className="block truncate font-semibold">
+                            {entry?.heading ?? slot.title}
+                          </span>
+                          {entry?.subtitle && (
+                            <span className="block truncate text-xs">{entry.subtitle}</span>
+                          )}
                           <span className="block truncate text-xs opacity-90">
                             {on ? "On air · " : ""}
                             {clock(slot.start)} – {clock(slot.end)}

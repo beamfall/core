@@ -3,7 +3,7 @@ import { artworkBucketURL, artworkSlotURL } from "../lib/artwork";
 import { isSpoilerCandidate } from "../lib/spoilerGuard";
 
 export function channelArtwork(item: SourceItem, posterOnly = false) {
-  // Folder listings omit engagement and container data, so avoid stills there.
+  // Use posters for folder listings and avoid unplayed stills.
   const guarded = isSpoilerCandidate(item, item.container?.id);
   const parent = item.container?.artwork;
   const art = guarded ? parent : item.artwork;
