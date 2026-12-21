@@ -7,12 +7,24 @@ import type { QueueFeed } from "../lib/sourcePlayback";
 
 import { newStartID, type StartTracks } from "../lib/watchQueue";
 
+import {
+  effectiveShuffleMode,
+  nextRepeat,
+  nextShuffleMode,
+  type PlayModes,
+  playOrder,
+  readPlayModes,
+  writePlayModes,
+} from "./nowPlaying";
+
 type Track = Copy & {
+  slot: string;
   plugin: string;
   picks?: StartTracks;
   seek?: { seconds: number; token: string };
 };
 type Run = {
+  modes: PlayModes;
   adopted?: boolean;
   more?: QueueFeed;
   tail?: Track[];
@@ -23,7 +35,7 @@ type Run = {
   identity: string;
   epoch?: AbortSignal;
 };
-export function resolveTrack(copy: Copy, members: Member[]): Track | undefined {
+function allowedPlugin(copy: Copy, members: Member[]) {
   const plugin = members.find(
     (m) => m.source === copy.source && m.id === copy.item.libraryID,
   )?.pluginID;
@@ -35,9 +47,26 @@ export function resolveTrack(copy: Copy, members: Member[]): Track | undefined {
     copy.item.mediaClass !== "audio"
   )
     return;
-  return { ...copy, plugin };
+  return plugin;
+}
+export function resolveTrack(copy: Copy, members: Member[]): Track | undefined {
+  const plugin = allowedPlugin(copy, members);
+  return plugin ? { ...copy, plugin, slot: newStartID() } : undefined;
+}
+function initialModes(track: Track) {
+  return { ...readPlayModes(), anchor: track.slot };
+}
+function ordered(run: Run) {
+  const slots = run.tracks.map((track, index) => ({
+    id: track.slot,
+    index,
+    artistKey: track.item.byline?.[0],
+  }));
+  return playOrder(slots, run.modes, slots[run.index].id);
 }
 export type Neighbours = {
+  shuffle?: { on: boolean; onToggle: () => void };
+  repeat?: { mode: PlayModes["repeat"]; onCycle: () => void };
   onNext?: () => void;
   onPrevious?: () => void;
   nextTitle?: string;
@@ -67,7 +96,7 @@ export function SourceQueue({ children }: { children: ReactNode }) {
   const native = useRef<{ current?: { copies: Copy[]; id: string } }>({});
   const [run, set] = useState<Run>();
   const epoch = getIdentityEpochSignal();
-  const valid = (track: Track) => resolveTrack(track, members)?.plugin === track.plugin;
+  const valid = (track: Track) => allowedPlugin(track, members) === track.plugin;
   const active =
     run &&
     run.identity === identity &&
@@ -82,8 +111,9 @@ export function SourceQueue({ children }: { children: ReactNode }) {
     epoch?.addEventListener("abort", expire);
     return () => epoch?.removeEventListener("abort", expire);
   }, [run, active, epoch]);
-  const feed =
-    active && !active.failed && active.tracks.length - active.index <= 6 ? active.more : undefined;
+  const order = active ? ordered(active) : [];
+  const cursor = order.findIndex((slot) => slot.index === active?.index);
+  const feed = active && !active.failed && order.length - cursor <= 6 ? active.more : undefined;
   useEffect(() => {
     if (!feed) return;
     const controller = new AbortController();
@@ -95,7 +125,12 @@ export function SourceQueue({ children }: { children: ReactNode }) {
         set((old) => {
           if (!old || old.more !== feed) return old;
           const items = old.tracks.concat(tracks, page.more ? [] : (old.tail ?? []));
-          const index = old.waiting && items.length > old.index + 1 ? old.index + 1 : old.index;
+          const updated = ordered({ ...old, tracks: items });
+          const at = updated.findIndex((slot) => slot.index === old.index);
+          const index = old.waiting
+            ? (updated[at + 1]?.index ??
+              (!page.more && old.modes.repeat === "all" ? updated[0].index : old.index))
+            : old.index;
           return {
             ...old,
             tracks: items,
@@ -116,7 +151,11 @@ export function SourceQueue({ children }: { children: ReactNode }) {
     return <Context.Provider value={null}>{children}</Context.Provider>;
   function neighbour(step: number) {
     if (!active) return;
-    for (let i = active.index + step; i >= 0 && i < active.tracks.length; i += step) {
+    const wrap = !active.more && active.modes.repeat === "all" && order.length > 1;
+    for (let n = 1; n < order.length; n++) {
+      const position = cursor + n * step;
+      if (!wrap && (position < 0 || position >= order.length)) return;
+      const i = order[(position + order.length) % order.length].index;
       const track = active.tracks[i];
       if (valid(track))
         return {
@@ -130,7 +169,34 @@ export function SourceQueue({ children }: { children: ReactNode }) {
   }
   const next = neighbour(1),
     previous = neighbour(-1);
+  function changeModes(modes: PlayModes) {
+    if (!active) return;
+    writePlayModes(modes);
+    set((old) => (old === active ? { ...old, modes } : old));
+  }
   const value: Queue = {
+    shuffle:
+      active && (order.length > 1 || active.more)
+        ? {
+            on: active.modes.shuffle,
+            onToggle: () => {
+              const shuffleMode = nextShuffleMode(effectiveShuffleMode(active.modes));
+              changeModes({
+                ...active.modes,
+                shuffleMode,
+                shuffle: shuffleMode !== "off",
+                anchor: active.tracks[active.index].slot,
+                seed: Math.floor(Math.random() * 0x7fffffff),
+              });
+            },
+          }
+        : undefined,
+    repeat: active
+      ? {
+          mode: active.modes.repeat,
+          onCycle: () => changeModes({ ...active.modes, repeat: nextRepeat(active.modes.repeat) }),
+        }
+      : undefined,
     selection: active?.index,
     native: native.current,
     adopted: active?.adopted,
@@ -161,7 +227,8 @@ export function SourceQueue({ children }: { children: ReactNode }) {
         tracks[0].seek = { seconds: startAt, token: newStartID() };
       }
       if (tracks.length > 1 && tracks.some((t) => t.item.playsAlone)) return;
-      if (tracks.length && !epoch?.aborted) set({ tracks, index: 0, epoch, identity, more });
+      if (tracks.length && !epoch?.aborted)
+        set({ tracks, modes: initialModes(tracks[0]), index: 0, epoch, identity, more });
     },
     insert(copy, next) {
       const track = resolveTrack(copy, members);
@@ -180,12 +247,21 @@ export function SourceQueue({ children }: { children: ReactNode }) {
       if (!active && running && (index < 0 || queue[index].item.playsAlone)) return false;
       set((old) => {
         const base = old?.identity === identity && old.epoch === epoch ? old : undefined;
-        if (!base && !running) return { tracks: [track], index: 0, identity, epoch };
+        if (!base && !running)
+          return { tracks: [track], modes: initialModes(track), index: 0, identity, epoch };
         if (base?.more && !next) return { ...base, tail: [...(base.tail ?? []), track] };
         const tracks = base?.tracks.slice() ?? queue.slice();
         const at = base?.index ?? index;
         tracks.splice(next ? at + 1 : tracks.length, 0, track);
-        return { ...base, identity, epoch, index: at, adopted: base ? base.adopted : true, tracks };
+        return {
+          ...base,
+          modes: base?.modes ?? initialModes(tracks[at]),
+          identity,
+          epoch,
+          index: at,
+          adopted: base ? base.adopted : true,
+          tracks,
+        };
       });
       return true;
     },

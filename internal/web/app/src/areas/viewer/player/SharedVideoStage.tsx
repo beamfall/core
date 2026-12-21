@@ -19,6 +19,7 @@ import { playerLookAttributes, usePlayerLook } from "./playerLook";
 import type { Neighbours } from "./SourceQueue";
 import { idleChromeClass, useChromeAutoHide } from "./useChromeAutoHide";
 import { useMediaLoading } from "./useMediaLoading";
+import { useMediaSession } from "./useMediaSession";
 import type { PlayerState } from "./usePlayer";
 import { toggleVideoPlayback } from "./usePlayerShortcuts";
 
@@ -55,6 +56,7 @@ export function SharedVideoStage({
 }: {
   audio?: Neighbours & {
     multipart?: PartPlayback;
+    onFinished: () => void;
     docked: boolean;
     artwork: string;
     skipBack: number;
@@ -71,6 +73,17 @@ export function SharedVideoStage({
 }) {
   const t = useT();
   const docked = !!audio?.docked;
+  useMediaSession({
+    videoRef,
+    active: !!audio && !error,
+    title,
+    artworkURL: audio?.artwork,
+    skipBack: audio?.skipBack,
+    skipForward: audio?.skipForward,
+    multipart: audio?.multipart,
+    onNextTrack: audio?.onNext,
+    onPreviousTrack: audio?.onPrevious,
+  });
   const stageRef = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -137,7 +150,7 @@ export function SharedVideoStage({
             ref={videoRef}
             playsInline
             controls={false}
-            onEnded={audio?.multipart ? undefined : audio?.onNext}
+            onEnded={audio?.multipart ? undefined : audio?.onFinished}
             onClick={(event) => {
               if (menuOpen || (event.nativeEvent as PointerEvent).pointerType === "touch") return;
               toggleVideoPlayback(event.currentTarget);
@@ -175,6 +188,8 @@ export function SharedVideoStage({
                 audioStage={!!audio}
                 skipBack={audio?.skipBack}
                 skipForward={audio?.skipForward}
+                shuffle={audio?.shuffle}
+                repeat={audio?.repeat}
                 onNextInQueue={audio?.onNext}
                 onPreviousInQueue={audio?.onPrevious}
                 nextTitle={audio?.nextTitle}

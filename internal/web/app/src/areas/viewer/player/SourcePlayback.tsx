@@ -6,7 +6,7 @@ import { useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { drainHistory } from "../lib/circleHistory";
 import { mediaPath } from "../lib/mediaAddress";
-import { navTitleState } from "../lib/watchQueue";
+import { navTitleState, newStartID } from "../lib/watchQueue";
 import { usePlayerHost } from "./PlayerHost";
 import { useSourceQueue } from "./SourceQueue";
 
@@ -48,7 +48,11 @@ export function SourcePlayback() {
     const { id, title } = current.item;
     void drainHistory(id).then(() => {
       if (!live) return;
-      const state = { ...navTitleState(identity, title), tracks: current.picks };
+      const state = {
+        ...navTitleState(identity, title),
+        startID: newStartID(),
+        tracks: current.picks,
+      };
       const { watching, peerExpanded, navigate } = view.current;
       if (watching || peerExpanded) {
         setPeerExpanded(false);
@@ -80,6 +84,7 @@ export function SourcePlayback() {
             current.item.libraryID,
             current.item.id,
             queue.selection,
+            current.slot,
             current.seek?.token,
           ])}
           choice={current}

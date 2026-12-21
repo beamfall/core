@@ -453,8 +453,13 @@ function FeaturePlayer({
   const [localModes, setPlayModes] = useState<PlayModes>(readPlayModes);
   const serverModes = serverQueueRun && queueMatchesProfile ? musicQueue?.modes : undefined;
   const playModes = useMemo<PlayModes>(
-    () => (serverModes ? { ...DEFAULT_PLAY_MODES, repeat: serverModes.repeat } : localModes),
-    [serverModes, localModes],
+    () =>
+      sourceRun?.repeat
+        ? { ...DEFAULT_PLAY_MODES, repeat: sourceRun.repeat.mode }
+        : serverModes
+          ? { ...DEFAULT_PLAY_MODES, repeat: serverModes.repeat }
+          : localModes,
+    [serverModes, localModes, sourceRun?.repeat?.mode],
   );
   const setServerMode = useCallback(
     (change: { shuffle: boolean } | { repeat: RepeatMode }) => {
@@ -2377,12 +2382,14 @@ function FeaturePlayer({
   // the start (CORE-1637); a fresh start keeps progress reporting going.
   // A server queue resolves repeat in its fresh ended read instead; repeat all
   // loops only a card queue known to hold this item alone.
-  const loopItem =
-    !serverQueueRun &&
-    (playModes.repeat === "one" ||
-      (playModes.repeat === "all" &&
-        !skippedIDs.has(mediaId || "") &&
-        (catalogNeighbours.selfOnly || (catalogQueue !== undefined && catalogQueue.length <= 1))));
+  const loopItem = sourceRun
+    ? sourceRun.repeat?.mode === "one" || (sourceRun.repeat?.mode === "all" && !sourceRun.onNext)
+    : !serverQueueRun &&
+      (playModes.repeat === "one" ||
+        (playModes.repeat === "all" &&
+          !skippedIDs.has(mediaId || "") &&
+          (catalogNeighbours.selfOnly ||
+            (catalogQueue !== undefined && catalogQueue.length <= 1))));
   const advancedForRef = useRef<string | null>(null);
   const playStartRef = useRef<AudioPlayStart | null>(null);
   const lastValidAudioTimeRef = useRef<{ mediaID: string; currentTime: number }>({
@@ -3440,45 +3447,49 @@ function FeaturePlayer({
                 onLyricsOpenChange={setLyricsOpen}
                 onSpeed={listening ? setSpeed : undefined}
                 shuffle={
-                  showAudioStage && (queue?.length ?? 0) >= 2
-                    ? {
-                        on: serverModes ? serverModes.shuffle : localModes.shuffle,
-                        label: serverModes
-                          ? undefined
-                          : effectiveShuffleMode(localModes) === "discovery"
-                            ? t("radioShuffleDiscovery")
-                            : effectiveShuffleMode(localModes) === "smart"
-                              ? t("radioShuffleSmart")
-                              : t("radioShuffleOff"),
-                        onToggle: () =>
-                          serverModes
-                            ? setServerMode({ shuffle: !serverModes.shuffle })
-                            : updatePlayModes((modes) => {
-                                const nextMode = nextShuffleMode(effectiveShuffleMode(modes));
-                                return {
-                                  ...modes,
-                                  shuffle: nextMode !== "off",
-                                  shuffleMode: nextMode,
-                                  seed: Math.floor(Math.random() * 0x7fffffff),
-                                  anchor: mediaId || "",
-                                };
-                              }),
-                      }
-                    : undefined
+                  sourceRun
+                    ? sourceRun.shuffle
+                    : showAudioStage && (queue?.length ?? 0) >= 2
+                      ? {
+                          on: serverModes ? serverModes.shuffle : localModes.shuffle,
+                          label: serverModes
+                            ? undefined
+                            : effectiveShuffleMode(localModes) === "discovery"
+                              ? t("radioShuffleDiscovery")
+                              : effectiveShuffleMode(localModes) === "smart"
+                                ? t("radioShuffleSmart")
+                                : t("radioShuffleOff"),
+                          onToggle: () =>
+                            serverModes
+                              ? setServerMode({ shuffle: !serverModes.shuffle })
+                              : updatePlayModes((modes) => {
+                                  const nextMode = nextShuffleMode(effectiveShuffleMode(modes));
+                                  return {
+                                    ...modes,
+                                    shuffle: nextMode !== "off",
+                                    shuffleMode: nextMode,
+                                    seed: Math.floor(Math.random() * 0x7fffffff),
+                                    anchor: mediaId || "",
+                                  };
+                                }),
+                        }
+                      : undefined
                 }
                 repeat={
-                  showAudioStage
-                    ? {
-                        mode: playModes.repeat,
-                        onCycle: () =>
-                          serverModes
-                            ? setServerMode({ repeat: nextRepeat(serverModes.repeat) })
-                            : updatePlayModes((modes) => ({
-                                ...modes,
-                                repeat: nextRepeat(modes.repeat),
-                              })),
-                      }
-                    : undefined
+                  sourceRun
+                    ? sourceRun.repeat
+                    : showAudioStage
+                      ? {
+                          mode: playModes.repeat,
+                          onCycle: () =>
+                            serverModes
+                              ? setServerMode({ repeat: nextRepeat(serverModes.repeat) })
+                              : updatePlayModes((modes) => ({
+                                  ...modes,
+                                  repeat: nextRepeat(modes.repeat),
+                                })),
+                        }
+                      : undefined
                 }
                 onStop={back}
                 onRemoteStop={stopRemotely}

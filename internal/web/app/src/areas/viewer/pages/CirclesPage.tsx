@@ -253,8 +253,7 @@ function PeerPlayer({
       live = false;
     };
   }, [docked]);
-  const next = useRef(transport?.onNext);
-  next.current = transport?.onNext;
+
   const changed = useRef(onProgress);
   changed.current = onProgress;
   const t = useT();
@@ -270,6 +269,19 @@ function PeerPlayer({
     "circleConnecting",
   );
   const ref = useRef<HTMLVideoElement>(null);
+  function finished() {
+    const video = ref.current;
+    const repeat = transport?.repeat?.mode;
+    if (video && (repeat === "one" || (repeat === "all" && !transport?.onNext))) {
+      if (multipart) multipart.seek(0);
+      else video.currentTime = 0;
+      void video.play().catch((e) => {
+        if (e.name !== "AbortError") setError(true);
+      });
+    } else transport?.onNext?.();
+  }
+  const next = useRef(finished);
+  next.current = finished;
   const hlsRef = useRef<Hls | null>(null);
   const [tracksVersion, updateTracks] = useState(0);
   const [error, setError] = useState(false);
@@ -509,6 +521,7 @@ function PeerPlayer({
           notice={notice}
           audio={{
             ...transport,
+            onFinished: finished,
             multipart,
             onPrevious: previous,
             ...skip,

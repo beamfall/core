@@ -1,4 +1,5 @@
 import { local, type Member } from "@/lib/circleDirectory";
+import { alternateKey, sampleKey } from "./catalogMatch";
 import { type CatalogPage, type Copy, copyAllowed, mergePage } from "./sourceCatalog";
 
 export type QueueFeed = (signal: AbortSignal) => Promise<{ items: Copy[]; more?: QueueFeed }>;
@@ -23,8 +24,13 @@ export function compareParts(a: Copy, b: Copy) {
 // library's scrolling window. Reissuing it after cancellation is safe.
 export function playbackPages(options: Options): QueueFeed {
   const { members, read, compare, limit, shuffle, select } = options;
-  const keyOf = ({ source, item: { id, libraryID } }: Copy) =>
-    /^media-sha256-[a-f0-9]{16,64}$/.test(id) ? id : JSON.stringify([source, libraryID, id]);
+  // Equivalence only groups rows. Playback and history keep the selected Copy.
+  const keyOf = ({ source, item }: Copy) =>
+    alternateKey(item) ??
+    sampleKey(item) ??
+    (/^media-sha256-[a-f0-9]{16,64}$/.test(item.id)
+      ? item.id
+      : JSON.stringify([source, item.libraryID, item.id]));
   const next =
     (starts: number[], seen: Set<string>, from?: Copy): QueueFeed =>
     async (signal) => {

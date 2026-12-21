@@ -126,3 +126,22 @@ it("can shuffle later album pages into the first batch", async () => {
     random.mockRestore();
   }
 });
+
+it("groups equivalent recordings but starts the explicitly selected file", async () => {
+  const left = copy(0, "local"),
+    right = copy(1, "peer");
+  for (const row of [left, right])
+    Object.assign(row.item, { title: "Same", durationSeconds: 150, byline: ["Band"] });
+  const sample = "media-sample1-" + "a".repeat(17);
+  const read = playbackPages({
+    members: owners,
+    limit: 2,
+    shuffle: false,
+    from: right,
+    select,
+    read: async (i) => ({ items: [i ? right : left, copy(i, sample)], more: false }),
+  });
+  const page = await read(new AbortController().signal);
+  expect(page.items.map((c) => c.item.id)).toEqual(["peer", sample]);
+  expect(page.items[0]).toBe(right);
+});

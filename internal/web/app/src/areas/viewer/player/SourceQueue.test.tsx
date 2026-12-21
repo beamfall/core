@@ -202,6 +202,14 @@ it("advances the expanded route and keeps the queue on attachment", async () => 
   act(() => result.current.queue.onNext!());
   await waitFor(() => expect(result.current.route).toBe("/watch/second"));
   expect(result.current.state.tracks).toBeUndefined();
+  const start = result.current.state.startID;
+  expect(start).toBeTruthy();
+  act(() => result.current.queue.insert(copy(local, "second"), true));
+  act(() => result.current.queue.onNext!());
+  await waitFor(() => expect(result.current.state.startID).not.toBe(start));
+  expect(result.current.route).toBe("/watch/second");
+  act(() => result.current.queue.onPrevious!());
+  await waitFor(() => expect(result.current.queue.selection).toBe(1));
   act(() => result.current.host.attach({ mediaId: "second", search: "", state: null }));
   expect(result.current.queue.current?.item.id).toBe("second");
   act(() => result.current.queue.onPrevious!());
@@ -213,6 +221,8 @@ it("advances the expanded route and keeps the queue on attachment", async () => 
   });
   act(() => result.current.queue.onNext!());
   await waitFor(() => expect(result.current.route).toBe("/watch/second"));
+  act(() => result.current.queue.onNext!());
+  await waitFor(() => expect(result.current.queue.selection).toBe(2));
   act(() => result.current.queue.onNext!());
   await waitFor(() => expect(result.current.route).toBe("/"));
   await waitFor(() => expect(document.body.textContent).toContain("Expanded peer"));
@@ -230,4 +240,31 @@ it("carries an explicit marker only on the selected peer track", () => {
   expect(result.current?.current?.seek?.token).not.toBe(token);
   act(() => result.current!.start([copy("Production", "book")]));
   expect(result.current?.current?.seek).toBeUndefined();
+});
+
+it("wraps and shuffles mixed tracks without replacing the current copy", () => {
+  const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  try {
+    act(() =>
+      result.current!.start([copy(local, "one"), copy("Production", "two"), copy(local, "three")]),
+    );
+    const first = result.current!.current;
+    act(() => result.current!.repeat!.onCycle());
+    expect(result.current!.previousTitle).toBe("three");
+    act(() => result.current!.onPrevious!());
+    expect(result.current!.nextTitle).toBe("one");
+    act(() => result.current!.onNext!());
+    act(() => result.current!.shuffle!.onToggle());
+    expect(result.current!.shuffle!.on).toBe(true);
+    expect(result.current!.current).toBe(first);
+    const seen = new Set();
+    for (let i = 0; i < 3; i++) {
+      seen.add(result.current!.current?.item.id);
+      act(() => result.current!.onNext!());
+    }
+    expect(seen.size).toBe(3);
+    expect(result.current!.current).toBe(first);
+  } finally {
+    localStorage.clear();
+  }
 });
