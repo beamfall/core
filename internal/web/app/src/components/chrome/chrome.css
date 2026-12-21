@@ -3260,7 +3260,7 @@
   gap: 2px;
 }
 
-[data-register="viewer"] .bf-folder-level-name {
+[data-register="viewer"] .bf-folder-node.bf-folder-level-name {
   flex: 1;
   min-inline-size: 0;
   color: var(--text-primary);
@@ -3463,6 +3463,14 @@
   [data-register="viewer"] .bf-folder-up {
     inline-size: 44px;
     block-size: 44px;
+  }
+
+  [data-register="viewer"] a.bf-crumb {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
 }
 

@@ -631,6 +631,88 @@ describe("Library folder tree (CORE-3853)", () => {
     expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
   });
 
+  it("drops Loading in the one-level pane when the first read fails", async () => {
+    vi.mocked(fetchLibraryFolder).mockRejectedValue(new Error("offline"));
+    window.localStorage.setItem("beamfall.folderPaneMode", "list");
+    renderAt("/n/archive/all?view=folders&folder=%2Fa");
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the last level up while the next loads, then starts at its top", async () => {
+    let land = () => {};
+    const held = new Promise<void>((resolve) => {
+      land = resolve;
+    });
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+      if (request.path === "/a") await held;
+      return folderFor(request);
+    });
+    window.localStorage.setItem("beamfall.folderPaneMode", "list");
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders");
+
+    const a = await screen.findByRole("link", { name: "a, 4 items" });
+    expect(screen.getByText("Choose a folder to see what's in it.")).toBeInTheDocument();
+    const pane = screen.getByRole("navigation", { name: "Folders" });
+    const scroller = pane.parentElement as HTMLElement;
+    scroller.scrollTop = 120;
+    await user.click(a);
+    expect(a).toBeInTheDocument();
+    expect(a).toHaveAttribute("aria-current", "page");
+    expect(scroller.scrollTop).toBe(120);
+
+    // Focus the viewer moved elsewhere meanwhile stays there.
+    const handle = screen.getByRole("separator", { name: "Resize folder pane" });
+    handle.focus();
+    act(() => land());
+    await within(pane).findByRole("link", { name: "Trips, 1 item" });
+    expect(scroller.scrollTop).toBe(0);
+    expect(handle).toHaveFocus();
+    expect(screen.queryByText("Choose a folder to see what's in it.")).not.toBeInTheDocument();
+  });
+
+  it("falls back to a leaf folder's own level when its parent's read fails", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+      if (request.path === "/a") throw new Error("offline");
+      return folderFor(request);
+    });
+    window.localStorage.setItem("beamfall.folderPaneMode", "list");
+    renderAt("/n/archive/all?view=folders&folder=%2Fa%2FTrips");
+
+    const pane = await screen.findByRole("navigation", { name: "Folders" });
+    expect(within(pane).getByRole("link", { name: "Trips" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(within(pane).getByRole("link", { name: "Up to a" })).toBeInTheDocument();
+    expect(within(pane).getByText("No subfolders")).toBeInTheDocument();
+  });
+
+  it("re-reads the one-level pane for a leaf opened after engagement changed", async () => {
+    let changed = false;
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+      const page = folderFor(request);
+      if (!changed || request.path !== "/a") return page;
+      // The open folder's own re-read never lands; the pane's (one Media) does.
+      if (request.limit !== 1) return new Promise<LibraryFolderPage>(() => {});
+      return {
+        ...page,
+        folders: [...page.folders, { path: "/a/New", name: "New", mediaCount: 2 }],
+      };
+    });
+    window.localStorage.setItem("beamfall.folderPaneMode", "list");
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders&folder=%2Fa");
+
+    const trips = await screen.findByRole("link", { name: "Trips, 1 item" });
+    changed = true;
+    act(() => notifyEngagementChanged());
+    await user.click(trips);
+    expect(await screen.findByRole("link", { name: "New, 2 items" })).toBeInTheDocument();
+  });
+
   it("shows a single-root Library's root expanded", async () => {
     vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => ({
       rootCount: 1,

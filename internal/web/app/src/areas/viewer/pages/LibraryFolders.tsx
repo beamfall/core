@@ -17,7 +17,7 @@ import type { StringKey } from "@/strings";
 import { useEngagementEpoch } from "../actions";
 import { FolderPaneResizer } from "../components/FolderPaneResizer";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
-import { LibraryFolderList } from "../components/LibraryFolderList";
+import { LibraryFolderList, type OpenFolderPage } from "../components/LibraryFolderList";
 import { LibraryFolderTree } from "../components/LibraryFolderTree";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
@@ -37,7 +37,6 @@ import {
   folderPath,
   folderSearch,
   LIBRARY_FOLDER_PAGE,
-  type LibraryFolderPage,
 } from "../lib/libraryFolders";
 import { playQueueOf } from "../lib/watchQueue";
 
@@ -68,7 +67,7 @@ export function LibraryFolders({
   const t = useT();
   const [searchParams] = useSearchParams();
   const path = folderPath(searchParams);
-  const [page, setPage] = useState<LibraryFolderPage | null>(null);
+  const [page, setPage] = useState<OpenFolderPage | null>(null);
   const [failed, setFailed] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
@@ -79,7 +78,7 @@ export function LibraryFolders({
   const [paneMode, setPaneMode] = useState<FolderPaneMode>(readFolderPaneMode);
   const folderKey = `${libraryID}\n${path}\n${retryTick}`;
   const seenFolderKeyRef = useRef(folderKey);
-  const pageRef = useRef<LibraryFolderPage | null>(null);
+  const pageRef = useRef<OpenFolderPage | null>(null);
   pageRef.current = page;
   const loadSeqRef = useRef(0);
 
@@ -110,7 +109,7 @@ export function LibraryFolders({
         items.push(...next.items);
       }
       if (!controller.signal.aborted) {
-        setPage({ ...first, items });
+        setPage({ ...first, items, epoch: engagementEpoch });
         setFailed(false);
       }
     })().catch(() => {
