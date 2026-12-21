@@ -1,0 +1,358 @@
+// @vitest-environment node
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  adminPassword,
+  coreAdminSignIn,
+  coreRenewSession,
+  DEV_RUN_ADMIN_PASSWORD,
+  type DevSignInOptions,
+  devSignIn,
+  isLocalPageLoad,
+  isLoopbackBind,
+  isLoopbackHost,
+  type SignInResult,
+} from "./dev-signin-plugin";
+
+type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void;
+
+const CORE = "http://127.0.0.1:18801";
+const SIGNED_IN: SignInResult = {
+  status: 201,
+  cookies: [
+    "beamfall_session=s; Path=/; HttpOnly; SameSite=Strict",
+    "beamfall_device=d; Path=/; HttpOnly",
+  ],
+};
+
+function browserRequest(
+  overrides: Partial<{ url: string; method: string; remote: string }> = {},
+  headers = {},
+) {
+  return {
+    method: overrides.method ?? "GET",
+    url: overrides.url ?? "/web/",
+    socket: { remoteAddress: overrides.remote ?? "127.0.0.1" },
+    headers: {
+      host: "beamfall.localhost:5193",
+      accept: "text/html,application/xhtml+xml",
+      "sec-fetch-dest": "document",
+      "sec-fetch-site": "none",
+      ...headers,
+    },
+  } as unknown as IncomingMessage;
+}
+
+function fakeResponse() {
+  const headers = new Map<string, unknown>();
+  return {
+    headers,
+    res: {
+      getHeader: (name: string) => headers.get(name),
+      setHeader: (name: string, value: unknown) => headers.set(name, value),
+    } as unknown as ServerResponse,
+  };
+}
+
+/** Runs the plugin's configureServer against a stub Vite server. */
+function install(
+  options: DevSignInOptions,
+  server: {
+    host?: string | boolean;
+    proxy?: Record<string, unknown>;
+    base?: string;
+    middlewareMode?: boolean;
+  } = {},
+) {
+  const middlewares: Middleware[] = [];
+  const log = vi.fn();
+  const plugin = devSignIn({ log, ...options });
+  const hook = plugin.configureServer as (server: unknown) => void;
+  hook({
+    config: {
+      base: server.base ?? "/web/",
+      server: {
+        host: server.host,
+        middlewareMode: server.middlewareMode,
+        proxy: server.proxy ?? { "/api": { target: CORE } },
+      },
+      logger: { warn: log },
+    },
+    middlewares: { use: (fn: Middleware) => middlewares.push(fn) },
+  });
+  return { middleware: middlewares[0], log };
+}
+
+async function run(middleware: Middleware, req: IncomingMessage) {
+  const { res, headers } = fakeResponse();
+  await new Promise<void>((resolve) => middleware(req, res, resolve));
+  return headers;
+}
+
+describe("devSignIn plugin scope", () => {
+  it("applies only to the dev server, never to a production build", () => {
+    expect(devSignIn().apply).toBe("serve");
+  });
+
+  it("stays off when the dev server listens beyond loopback", () => {
+    for (const host of [true, "0.0.0.0", "::", "192.168.1.20", "example.com"]) {
+      const signIn = vi.fn();
+      const { middleware, log } = install({ env: {}, core: { signIn } }, { host });
+      expect(middleware).toBeUndefined();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("beyond loopback"));
+    }
+  });
+
+  it("stays off in middleware mode, where Vite does not own the listener (Storybook)", () => {
+    expect(install({ env: {} }, { middlewareMode: true }).middleware).toBeUndefined();
+  });
+
+  it("stays off when the /api proxy target is not a loopback Core", () => {
+    for (const target of [
+      "http://192.168.4.3:8801",
+      "https://beamfall.example.com",
+      "https://127.0.0.1:8443",
+      "http://beamfall.localhost:8801",
+      "not a url",
+    ]) {
+      const { middleware } = install({ env: {} }, { proxy: { "/api": target } });
+      expect(middleware, target).toBeUndefined();
+    }
+    expect(install({ env: {} }, { proxy: {} }).middleware).toBeUndefined();
+    expect(
+      install({ env: {} }, { proxy: { "/api": "http://localhost:8090" } }).middleware,
+    ).toBeDefined();
+  });
+
+  it("stays off when BEAMFALL_DEV_SIGNIN=0", () => {
+    expect(install({ env: { BEAMFALL_DEV_SIGNIN: "0" } }).middleware).toBeUndefined();
+  });
+
+  it("accepts Vite's default and explicit loopback binds", () => {
+    for (const host of [undefined, false, "localhost", "127.0.0.1", "::1"]) {
+      expect(isLoopbackBind(host)).toBe(true);
+    }
+    // *.localhost binds go through the OS resolver: not trusted for the bind.
+    expect(isLoopbackBind("beamfall.localhost")).toBe(false);
+    expect(isLoopbackHost("beamfall.localhost")).toBe(true);
+    expect(isLoopbackHost("[::1]")).toBe(true);
+    expect(isLoopbackHost("127.0.0.1.nip.io")).toBe(false);
+    expect(isLoopbackHost("localhost.example.com")).toBe(false);
+  });
+});
+
+describe("devSignIn requests", () => {
+  it("signs a direct page load in and relays Core's cookies", async () => {
+    const signIn = vi.fn(async () => SIGNED_IN);
+    const renew = vi.fn();
+    const { middleware } = install({
+      env: { BEAMFALL_DEV_ADMIN_PASSWORD: "pw" },
+      core: { signIn, renew },
+    });
+    const headers = await run(middleware, browserRequest());
+    expect(signIn).toHaveBeenCalledWith(new URL(CORE), "beamfall.localhost:5193", "pw", undefined);
+    expect(renew).not.toHaveBeenCalled();
+    expect(headers.get("set-cookie")).toEqual(SIGNED_IN.cookies);
+  });
+
+  it("renews a device this Core knows instead of signing in again", async () => {
+    const renewed = { status: 200, cookies: ["beamfall_session=r; Path=/; HttpOnly"] };
+    const signIn = vi.fn();
+    const renew = vi.fn(async () => renewed);
+    const { middleware } = install({ env: {}, core: { signIn, renew } });
+    const cookie = "beamfall_device=d; beamfall_device_secret=s";
+    const headers = await run(middleware, browserRequest({}, { cookie }));
+    expect(renew).toHaveBeenCalledWith(new URL(CORE), "beamfall.localhost:5193", cookie);
+    expect(signIn).not.toHaveBeenCalled();
+    expect(headers.get("set-cookie")).toEqual(renewed.cookies);
+  });
+
+  it("replaces a device cookie this Core refuses (another Core on the same host)", async () => {
+    const signIn = vi.fn(async () => SIGNED_IN);
+    const renew = vi.fn(async () => ({ status: 401, cookies: [] }));
+    const { middleware } = install({ env: {}, core: { signIn, renew } });
+    const headers = await run(middleware, browserRequest({}, { cookie: "beamfall_device=other" }));
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(headers.get("set-cookie")).toEqual(SIGNED_IN.cookies);
+  });
+
+  it("leaves a throttled or failed renewal to the app", async () => {
+    for (const renew of [
+      vi.fn(async () => ({ status: 429, cookies: [] })),
+      vi.fn(async () => ({ status: 500, cookies: [] })),
+      vi.fn(async () => Promise.reject(new Error("ECONNREFUSED"))),
+    ]) {
+      const signIn = vi.fn();
+      const { middleware } = install({ env: {}, core: { signIn, renew } });
+      const headers = await run(middleware, browserRequest({}, { cookie: "beamfall_device=d" }));
+      expect(signIn).not.toHaveBeenCalled();
+      expect(headers.get("set-cookie")).toBeUndefined();
+    }
+  });
+
+  it("shares one sign-in between page loads that arrive together", async () => {
+    let release: (result: SignInResult) => void = () => {};
+    const signIn = vi.fn(
+      () =>
+        new Promise<SignInResult>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const { middleware } = install({ env: {}, core: { signIn } });
+    const loads = [run(middleware, browserRequest()), run(middleware, browserRequest())];
+    release(SIGNED_IN);
+    const [first, second] = await Promise.all(loads);
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(first.get("set-cookie")).toEqual(SIGNED_IN.cookies);
+    expect(second.get("set-cookie")).toEqual(SIGNED_IN.cookies);
+  });
+
+  it("makes no sign-in call for anything but a local browser page load without a device", () => {
+    const refused: [string, IncomingMessage][] = [
+      ["LAN socket", browserRequest({ remote: "192.168.1.20" })],
+      ["public socket", browserRequest({ remote: "203.0.113.9" })],
+      ["public IPv6 socket", browserRequest({ remote: "2001:db8::1" })],
+      ["rebound Host", browserRequest({}, { host: "attacker.example:5193" })],
+      ["IP-mapped public Host", browserRequest({}, { host: "127.0.0.1.nip.io:5193" })],
+      ["forwarded", browserRequest({}, { "x-forwarded-for": "203.0.113.9" })],
+      ["Forwarded", browserRequest({}, { forwarded: "for=203.0.113.9" })],
+      ["via proxy", browserRequest({}, { via: "1.1 proxy" })],
+      ["cross-site navigation", browserRequest({}, { "sec-fetch-site": "cross-site" })],
+      ["same-site navigation", browserRequest({}, { "sec-fetch-site": "same-site" })],
+      ["foreign Origin", browserRequest({}, { origin: "http://attacker.example" })],
+      ["subresource", browserRequest({}, { "sec-fetch-dest": "script" })],
+      ["API call", browserRequest({ url: "/api/graphql" })],
+      ["outside base", browserRequest({ url: "/health" })],
+      ["base without its slash", browserRequest({ url: "/web" })],
+      ["POST", browserRequest({ method: "POST" })],
+    ];
+    for (const [why, req] of refused) {
+      expect(isLocalPageLoad(req, "/web/"), why).toBe(false);
+    }
+    expect(isLocalPageLoad(browserRequest({ remote: "::ffff:127.0.0.1" }), "/web/")).toBe(true);
+    expect(
+      isLocalPageLoad(browserRequest({}, { origin: "http://beamfall.localhost:5193" }), "/web/"),
+    ).toBe(true);
+    const noFetchMetadata = browserRequest({ url: "/web/library" });
+    delete noFetchMetadata.headers["sec-fetch-dest"];
+    delete noFetchMetadata.headers["sec-fetch-site"];
+    expect(isLocalPageLoad(noFetchMetadata, "/web/")).toBe(true);
+    noFetchMetadata.headers.accept = "*/*";
+    expect(isLocalPageLoad(noFetchMetadata, "/web/")).toBe(false);
+  });
+
+  it("stops after one refusal so it never feeds Core's throttle", async () => {
+    const signIn = vi.fn(async () => ({ status: 401, cookies: [] }));
+    const { middleware, log } = install({ env: {}, core: { signIn } });
+    expect((await run(middleware, browserRequest())).get("set-cookie")).toBeUndefined();
+    await run(middleware, browserRequest());
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("HTTP 401"));
+  });
+
+  it("keeps trying when Core is down or failing, since that costs no sign-in attempt", async () => {
+    const signIn = vi
+      .fn<() => Promise<SignInResult>>()
+      .mockRejectedValueOnce(new Error("ECONNREFUSED"))
+      .mockResolvedValueOnce({ status: 503, cookies: [] })
+      .mockResolvedValueOnce(SIGNED_IN);
+    const { middleware } = install({ env: {}, core: { signIn } });
+    await run(middleware, browserRequest());
+    await run(middleware, browserRequest());
+    expect((await run(middleware, browserRequest())).get("set-cookie")).toEqual(SIGNED_IN.cookies);
+  });
+
+  it("stops when the password file cannot be read", async () => {
+    const signIn = vi.fn();
+    const { middleware, log } = install({
+      env: { BEAMFALL_DEV_ADMIN_PASSWORD_FILE: "/missing" },
+      readFile: () => {
+        throw new Error("ENOENT");
+      },
+      core: { signIn },
+    });
+    await run(middleware, browserRequest());
+    await run(middleware, browserRequest());
+    expect(signIn).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the password file before the variables and falls back to make dev-run's default", () => {
+    const readFile = vi.fn(() => "from-file\n");
+    expect(
+      adminPassword(
+        { BEAMFALL_DEV_ADMIN_PASSWORD_FILE: "/p", BEAMFALL_DEV_ADMIN_PASSWORD: "x" },
+        readFile,
+      ),
+    ).toBe("from-file");
+    expect(adminPassword({ BEAMFALL_DEV_ADMIN_PASSWORD: "x" }, readFile)).toBe("x");
+    expect(adminPassword({}, readFile)).toBe(DEV_RUN_ADMIN_PASSWORD);
+  });
+});
+
+describe("coreAdminSignIn", () => {
+  let core: ReturnType<typeof createServer> | undefined;
+  afterEach(() => core?.close());
+
+  it("posts Core's web admin sign-in with the browser Host and CSRF header", async () => {
+    const seen: {
+      method?: string;
+      url?: string;
+      headers?: IncomingMessage["headers"];
+      body?: string;
+    } = {};
+    core = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        Object.assign(seen, { method: req.method, url: req.url, headers: req.headers, body });
+        res.writeHead(201, { "Set-Cookie": SIGNED_IN.cookies });
+        res.end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => core?.listen(0, "127.0.0.1", resolve));
+    const { port } = core.address() as AddressInfo;
+    const result = await coreAdminSignIn(
+      new URL(`http://127.0.0.1:${port}`),
+      "beamfall.localhost:5193",
+      "pw",
+      "fr-CA",
+    );
+    expect(result).toEqual(SIGNED_IN);
+    expect(seen.method).toBe("POST");
+    expect(seen.url).toBe("/api/web/admin-signin");
+    expect(seen.headers?.host).toBe("beamfall.localhost:5193");
+    expect(seen.headers?.["x-beamfall-csrf"]).toBe("1");
+    expect(seen.headers?.["accept-language"]).toBe("fr-CA");
+    expect(seen.headers?.["x-forwarded-for"]).toBeUndefined();
+    expect(JSON.parse(seen.body ?? "")).toEqual({ password: "pw", deviceName: "Local dev server" });
+  });
+
+  it("posts Core's session renewal with the browser's cookies, Host and CSRF header", async () => {
+    const seen: { url?: string; headers?: IncomingMessage["headers"] } = {};
+    core = createServer((req, res) => {
+      Object.assign(seen, { url: req.url, headers: req.headers });
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(401);
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => core?.listen(0, "127.0.0.1", resolve));
+    const { port } = core.address() as AddressInfo;
+    const cookie = "beamfall_device=d; beamfall_device_secret=s";
+    const result = await coreRenewSession(
+      new URL(`http://127.0.0.1:${port}`),
+      "localhost:5193",
+      cookie,
+    );
+    expect(result).toEqual({ status: 401, cookies: [] });
+    expect(seen.url).toBe("/api/web/session/renew");
+    expect(seen.headers?.cookie).toBe(cookie);
+    expect(seen.headers?.host).toBe("localhost:5193");
+    expect(seen.headers?.["x-beamfall-csrf"]).toBe("1");
+  });
+});
