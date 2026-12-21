@@ -117,3 +117,67 @@ func BenchmarkManagedRecoveryFirstUnlock(b *testing.B) {
 		}
 	}
 }
+
+func TestManagedRecoverySurvivesSealAndRestart(t *testing.T) {
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup := t.TempDir()
+	root := t.TempDir()
+	src, err := Open(ctx, root, Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true, AllowedRoots: []string{backup}})
+	must(err)
+	defer src.Close()
+	const id LibraryID = "library-local"
+	cipher := wrappingEncryptedLibraryDBCipher{}
+	must(src.SetLibraryBacking(ctx, id, true, true))
+	must(src.UnsealEncryptedLibraryDB(ctx, id, cipher))
+	body := "synthetic managed object"
+	filter := LibraryFilter{AllowedIDs: []LibraryID{id}, Revealed: true}
+	item, err := src.BackupIngest(ctx, BackupIngestRequest{
+		LibraryID: id, ProfileID: "profile-default", Title: "Example", Container: "jpg", Class: MediaClassImage,
+		SizeBytes: int64(len(body)), Filter: filter, Encryptor: cipher, PlainReader: strings.NewReader(body),
+	})
+	must(err)
+	// Objects remain managed even after the library stops accepting uploads.
+	must(src.SetLibraryBacking(ctx, id, false, true))
+	must(src.SealEncryptedLibraryDB(ctx, id, cipher))
+	set, err := src.backupPlaintextWithOptions(ctx, backup, BackupOptions{EncryptedLibraryDBCipher: cipher})
+	must(err)
+	must(src.Close())
+	dest := filepath.Join(t.TempDir(), "replacement")
+	must(RestoreBackup(ctx, set.Manifest, dest))
+	tree := filepath.Join("backups", "ingest", string(id))
+	must(os.CopyFS(filepath.Join(dest, tree), os.DirFS(filepath.Join(root, tree))))
+	must(os.Rename(root, filepath.Join(t.TempDir(), "offline")))
+	for boot := 0; boot < 2; boot++ {
+		receiver, err := Open(ctx, dest, Options{EnableEncryptedLibraryDBLifecycle: true})
+		must(err)
+		marker := receiver.encryptedLibraryDBPaths(id).ciphertext + managedRestoreSuffix
+		checkMarker := func(want bool) {
+			t.Helper()
+			_, err := os.Lstat(marker)
+			if want && err != nil || !want && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("boot %d, expected pending=%t, stat %v", boot, want, err)
+			}
+		}
+		checkMarker(boot == 0)
+		must(receiver.UnsealEncryptedLibraryDB(ctx, id, cipher))
+		checkMarker(boot == 0)
+		files, err := receiver.MediaFilesForMedia(ctx, item.Media.ID, filter)
+		must(err)
+		want := receiver.backupIngestCiphertextPath(id, strings.TrimPrefix(item.Fingerprint, "sha256:"))
+		if len(files) != 1 || files[0].Path != want {
+			t.Fatalf("boot %d: original not rebound", boot)
+		}
+		if _, err := os.Stat(want); err != nil {
+			t.Fatal(err)
+		}
+		must(receiver.SealEncryptedLibraryDB(ctx, id, cipher))
+		checkMarker(false)
+		must(receiver.Close())
+	}
+}
