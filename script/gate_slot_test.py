@@ -208,8 +208,12 @@ class GateSlotTest(SlotCase):
         self.wait_started("first")
         second = self.slot(*self.holding("second"))
         self.wait_queued(2)
+        # Queue insertion precedes the notice. Keep the queue at 1 of 1
+        # until the waiter has actually observed that position.
+        notice = self.read_error_line(second)
         third = self.slot(*self.holding("third"))
         self.wait_queued(3)
+        third_notice = self.read_error_line(third)
         self.release("third").touch()
         self.release("second").touch()
         time.sleep(1.5)
@@ -219,6 +223,7 @@ class GateSlotTest(SlotCase):
         self.assertEqual(self.finish(first)[0], 0)
         second_status, second_errors = self.finish(second)
         third_status, third_errors = self.finish(third)
+        third_errors = third_notice + third_errors
         self.assertEqual((second_status, third_status), (0, 0))
         self.assertEqual(
             self.seen(),
@@ -228,7 +233,7 @@ class GateSlotTest(SlotCase):
         # The waiter names the holder (repository, head, pid, elapsed time,
         # command) and its own place.
         self.assertRegex(
-            second_errors,
+            notice + second_errors,
             r"waiting for the machine gate slot, queue position 1 of 1; held by "
             + f"{self.repository} \\(main @ {self.head}\\) pid {first.pid}, [0-9]+s: {re.escape(sys.executable)} ",
         )
@@ -567,6 +572,9 @@ class CoordinatorSlotTest(SlotCase):
         self.wait_started("other")
         gate = self.gate(*self.holding("gate"))
         self.wait_queued(2)
+        # Enrollment alone does not prove the coordinator saw the live holder.
+        # Keep the exclusion check and wait for its notice before releasing.
+        notice = self.read_error_line(gate)
         time.sleep(1.0)
         self.assertEqual(self.seen(), ["other start"])
         self.release("other").touch()
@@ -581,7 +589,7 @@ class CoordinatorSlotTest(SlotCase):
         status, errors = self.finish(gate)
         self.assertEqual(status, 0, errors)
         self.assertRegex(
-            errors,
+            notice + errors,
             r"gate: run 1 waiting for the machine gate slot, queue position 1 of 1; "
             + f"held by {elsewhere} \\(no head\\) pid {holder.pid}, ",
         )
