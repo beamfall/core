@@ -212,10 +212,11 @@ it for a lost session.
 ### LAN Viewer auto-join (CORE-2067)
 
 Console setting **Let devices on this network join as Viewers** (`lanViewerAutoJoin` on
-`consoleConfig` / `setConsoleConfig`, stored as `enrollment.lan_viewer_auto_join`). It is **on by
-default** for new servers and for existing ones that never set it (owner decision 2026-12-12); an
-administrator turns it off in Console settings, and from then on every request waits for approval
-again.
+`consoleConfig` / `setConsoleConfig`, stored as `enrollment.lan_viewer_auto_join`). It is **off by
+default** on new servers and on upgrades without a saved choice. Approve the device request or
+give the device a one-time pairing code. Upgrades preserve explicit settings and existing
+enrollments. Enable this option only if everyone on the local network, including guests, may
+use the owner Profile as a Viewer.
 
 While it is on, a request is approved at once, with no administrator, only when all of these hold:
 

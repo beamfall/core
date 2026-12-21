@@ -73,10 +73,8 @@ const (
 	// pairing codes and refuses to redeem Viewer codes minted earlier. Manager
 	// pairing and the demo Viewer enrollment are unaffected.
 	configViewerPairingCodesDisabled = "enrollment.viewer_pairing_codes_disabled"
-	// LAN Viewer auto-join (CORE-2067). Default ON (no override → on, for new
-	// and existing servers alike; owner decision 2026-12-12): a device-initiated
-	// pairing request that asks for Viewer from the local network enrolls
-	// without an admin's Approve. "0" restores the approval flow.
+	// LAN Viewer auto-join (CORE-2067). Only an explicit "1" lets
+	// eligible local Viewers join the owner Profile without approval.
 	configLANViewerAutoJoin = "enrollment.lan_viewer_auto_join"
 	// Server-wide remote playback bitrate cap (CORE-1717), in bits per
 	// second. Absent or 0 means no server-wide cap. It applies only to
@@ -148,7 +146,7 @@ type ConsoleConfig struct {
 	ViewerPairingCodesDisabled bool
 	// LANViewerAutoJoin lets a device-initiated pairing request that asks for
 	// the Viewer role from the local network enroll on the owner Profile
-	// without an admin's Approve (CORE-2067). Default ON. It never applies to
+	// without an admin's Approve (CORE-2067). Default OFF. It never applies to
 	// the manager role, to relay or off-LAN origins, or while
 	// ViewerPairingCodesDisabled is on.
 	LANViewerAutoJoin bool
@@ -320,7 +318,7 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 		UpdateCheckChannel:      defaultUpdateCheckChannel,
 		RemoteEnrollmentEnabled: false,
 		StripPhotoMetadata:      true,
-		LANViewerAutoJoin:       true,
+		LANViewerAutoJoin:       false,
 		EventsRetentionDays:     defaults.EventsRetentionDays,
 		SessionLifetimeDays:     DefaultSessionLifetimeDays,
 		AdminSessionMinutes:     DefaultAdminSessionMinutes,
@@ -367,7 +365,7 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 		cfg.ViewerPairingCodesDisabled = raw == "1"
 	}
 	if raw, ok := values[configLANViewerAutoJoin]; ok {
-		cfg.LANViewerAutoJoin = raw != "0"
+		cfg.LANViewerAutoJoin = raw == "1"
 	}
 	if raw, ok := values[configObservabilityEnabled]; ok {
 		cfg.ObservabilityEnabled = raw == "1"

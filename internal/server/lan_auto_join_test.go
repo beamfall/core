@@ -89,7 +89,7 @@ func TestParseDefaultGateways(t *testing.T) {
 }
 
 // TestDevicePairingLANViewerAutoJoinOverHTTP runs the setting end to end: a
-// LAN Viewer is enrolled with no approval, while a spoofed forwarded address
+// LAN Viewer needs approval until opt-in, while a spoofed forwarded address
 // and a manager request wait for an admin.
 func TestDevicePairingLANViewerAutoJoinOverHTTP(t *testing.T) {
 	srv, st := newTestServerWithStore(t)
@@ -119,6 +119,14 @@ func TestDevicePairingLANViewerAutoJoinOverHTTP(t *testing.T) {
 		poll := devicePairingCall(t, srv, http.MethodPost, "/api/pairing-requests/poll", secretBody(req.RequestSecret), authorize)
 		wantDevicePairingStatus(t, poll, http.StatusOK, name+" poll")
 		return decodeDevicePairing[pairing.DevicePollResponse](t, poll)
+	}
+
+	pending := try("default", `{"deviceName":"New TV"}`, from("192.168.1.40:5000", nil))
+	if pending.Status != pairing.DeviceRequestPending || pending.Enrollment != nil {
+		t.Fatal("unconfigured LAN Viewer must wait for approval without credentials")
+	}
+	if _, err := st.SetConsoleConfig(ctx, store.ConsoleConfigPatch{LANViewerAutoJoin: &enabled}, time.Unix(1, 0).UTC()); err != nil {
+		t.Fatal(err)
 	}
 
 	lan := try("LAN viewer", `{"deviceName":"Kitchen TV"}`, from("192.168.1.40:5000", nil))

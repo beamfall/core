@@ -1460,8 +1460,8 @@ func TestConsoleConfiguresAndUninstallsSDKIncompatiblePlugin(t *testing.T) {
 	}
 }
 
-// TestSetConsoleConfigLANViewerAutoJoin pins CORE-2067's graph half: the
-// setting reads on by default and the Console can turn it off.
+// TestSetConsoleConfigLANViewerAutoJoin pins CORE-4938's graph half: the
+// setting reads off by default and the Console can turn it on.
 func TestSetConsoleConfigLANViewerAutoJoin(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newConsoleHandler(t, st)
@@ -1473,26 +1473,26 @@ func TestSetConsoleConfigLANViewerAutoJoin(t *testing.T) {
 	}
 	var before ConsoleConfigInfo
 	mustUnmarshal(t, data["consoleConfig"], &before)
-	if !before.LANViewerAutoJoin {
-		t.Fatal("default lanViewerAutoJoin = false, want true")
+	if before.LANViewerAutoJoin {
+		t.Fatal("default lanViewerAutoJoin = true, want false")
 	}
 
 	data, errs = post(t, handler,
-		`{"query":"mutation S($on: Boolean!){ setConsoleConfig(lanViewerAutoJoin:$on){ lanViewerAutoJoin } }","variables":{"on":false}}`,
+		`{"query":"mutation S($on: Boolean!){ setConsoleConfig(lanViewerAutoJoin:$on){ lanViewerAutoJoin } }","variables":{"on":true}}`,
 		authorizeManager)
 	if len(errs) != 0 {
 		t.Fatalf("setConsoleConfig errors = %#v", errs)
 	}
 	var after ConsoleConfigInfo
 	mustUnmarshal(t, data["setConsoleConfig"], &after)
-	if after.LANViewerAutoJoin {
-		t.Fatal("setConsoleConfig lanViewerAutoJoin = true, want false")
+	if !after.LANViewerAutoJoin {
+		t.Fatal("setConsoleConfig lanViewerAutoJoin = false, want true")
 	}
 	cfg, err := st.ConsoleConfig(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.LANViewerAutoJoin {
-		t.Fatal("store LANViewerAutoJoin = true after graph write, want false")
+	if !cfg.LANViewerAutoJoin {
+		t.Fatal("store LANViewerAutoJoin = false after graph write, want true")
 	}
 }

@@ -31,6 +31,7 @@ func newLANAutoJoinHarness(t *testing.T) *deviceRequestHarness {
 	if err := h.st.SetProfileOwner(context.Background(), "profile-default"); err != nil {
 		t.Fatal(err)
 	}
+	setLANViewerAutoJoin(t, h, true)
 	return h
 }
 
@@ -80,11 +81,29 @@ func TestLANViewerAutoJoinEnrollsALANViewerAndAuditsIt(t *testing.T) {
 	}
 }
 
-func TestLANViewerAutoJoinIsOnByDefault(t *testing.T) {
-	h := newLANAutoJoinHarness(t)
-	cfg, err := h.st.ConsoleConfig(context.Background())
-	if err != nil || !cfg.LANViewerAutoJoin {
-		t.Fatalf("default LANViewerAutoJoin = %v, %v; want on", cfg.LANViewerAutoJoin, err)
+func TestLANViewerAutoJoinIsOffByDefault(t *testing.T) {
+	h := newDeviceRequestHarness(t)
+	ctx := context.Background()
+	if err := h.st.SetProfileOwner(ctx, "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := h.st.ConsoleConfig(ctx)
+	if err != nil || cfg.LANViewerAutoJoin {
+		t.Fatalf("default LANViewerAutoJoin = %v, %v; want off", cfg.LANViewerAutoJoin, err)
+	}
+	req, err := h.lanJoin("192.168.1.40:5000", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	polled, err := h.lanPoll(req.RequestSecret, "192.168.1.40:5001", true)
+	if err != nil || polled.Status != DeviceRequestPending || polled.Enrollment != nil {
+		t.Fatalf("default LAN viewer poll = %+v, %v; want pending without credentials", polled, err)
+	}
+	if list, _ := h.service.ListDeviceRequests(ctx, h.admin()); len(list.Requests) != 1 {
+		t.Fatalf("default LAN viewer request is not waiting for an admin: %+v", list)
+	}
+	if audits := lanAutoJoinAudits(t, h.st); len(audits) != 0 {
+		t.Fatalf("default LAN viewer was audited as auto-joined: %+v", audits)
 	}
 }
 
@@ -203,6 +222,7 @@ func TestLANViewerAutoJoinIsCappedPerSource(t *testing.T) {
 
 func TestLANViewerAutoJoinNeedsAnOwnerProfile(t *testing.T) {
 	h := newDeviceRequestHarness(t)
+	setLANViewerAutoJoin(t, h, true)
 	req, err := h.lanJoin("192.168.1.48:5000", "")
 	if err != nil {
 		t.Fatal(err)
