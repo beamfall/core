@@ -1,8 +1,9 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { graphql } from "@/lib/api";
 import { I18nProvider } from "@/lib/i18n";
-import { useShareLink } from "./useShareLink";
+import { useRemoteShare, useShareLink } from "./useShareLink";
 
 const LINK = "http://192.168.4.3:8800/web/watch/abc?t=42";
 
@@ -65,4 +66,54 @@ describe("useShareLink", () => {
     expect(screen.queryByText("Link copied")).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue(LINK)).not.toBeInTheDocument();
   });
+});
+
+vi.mock("@/lib/api", () => ({ graphql: vi.fn() }));
+
+function RemoteHarness({ path }: { path: string }) {
+  const remote = useRemoteShare("Sample");
+  return (
+    <>
+      <button type="button" onClick={() => remote.open(path)}>
+        Get link
+      </button>
+      {remote.node}
+    </>
+  );
+}
+it.each(["/watch/media-alpha?t=0", "/n/library-local"])(
+  "shares %s with only the public origin",
+  async (path) => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    stubNav(share);
+    vi.mocked(graphql).mockResolvedValue({
+      connectionEndpoints: {
+        endpoints: [{ kind: "self-hosted-relay", url: "https://relay.example" }],
+      },
+    });
+    render(
+      <I18nProvider>
+        <RemoteHarness path={path} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByText("Get link"));
+    const url = "https://relay.example/web" + path;
+    expect(await screen.findByDisplayValue(url)).toBeInTheDocument();
+    expect(screen.queryByText("Open in Beamfall") !== null).toBe(path.startsWith("/watch/"));
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    expect(share).toHaveBeenCalledWith({ title: "Sample", url });
+  },
+);
+it("explains missing endpoints without sharing a LAN URL", async () => {
+  const share = vi.fn();
+  stubNav(share);
+  vi.mocked(graphql).mockRejectedValue(new Error("offline"));
+  render(
+    <I18nProvider>
+      <RemoteHarness path="/watch/media-alpha?t=20" />
+    </I18nProvider>,
+  );
+  fireEvent.click(screen.getByText("Get link"));
+  expect(await screen.findByText(/No public address/)).toBeInTheDocument();
+  expect(share).not.toHaveBeenCalled();
 });

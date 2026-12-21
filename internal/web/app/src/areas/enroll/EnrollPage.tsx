@@ -20,6 +20,7 @@ import {
 } from "@/lib/api";
 import { adminSignIn, enroll } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import { appHandoff } from "@/lib/shareAddress";
 import type { StringKey } from "@/strings";
 import { AskToJoinPanel, useAskToJoin } from "./AskToJoin";
 import { FormFeedback, normalizePairingCode, PAIRING_CODE_INPUT } from "./AuthShell";
@@ -62,6 +63,10 @@ const OIDC_ERROR_KEYS = {
 // server or put in Referer, and it is wiped from the address bar as soon as it
 // has been read.
 export function EnrollPage() {
+  const handoff = appHandoff(
+    window.location.origin,
+    new URLSearchParams(window.location.search).get("next") ?? "",
+  );
   const t = useT();
   const codeID = useId();
   const deviceNameID = useId();
@@ -189,6 +194,11 @@ export function EnrollPage() {
     <PageShell>
       <GlassCard>
         <SurfaceHeading title={t("enrollTitle")} lead={t("signInLead")} />
+        {handoff && (
+          <a className="block text-center font-medium underline underline-offset-2" href={handoff}>
+            {t("shareOpenApp")}
+          </a>
+        )}
         <form onSubmit={onSubmit} className="space-y-5" noValidate>
           <div>
             <FieldLabel htmlFor={codeID}>{t("pairingCode")}</FieldLabel>

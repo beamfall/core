@@ -187,8 +187,23 @@ export interface CastLoad {
 
 export type CastLoadProblem = "no-route";
 
-function absolute(url: string, origin: string): string {
-  return new URL(url, origin).toString();
+// A receiver needs only the signed media path on this server. Never pass
+// account credentials, a foreign host or an arbitrary API route to Cast.
+function receiverURL(path: string, origin: string): string | null {
+  try {
+    const url = new URL(path, origin);
+    if (
+      url.origin !== origin ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      !/^\/api\/media\/(direct|hls|live|proxy|subtitle|sidecar|assets)\//.test(url.pathname)
+    )
+      return null;
+    return url.href;
+  } catch {
+    return null;
+  }
 }
 
 function isWebVTT(track: CastCaptionTrack): boolean {
@@ -223,19 +238,26 @@ export function buildCastLoad(
 ): CastLoad | CastLoadProblem {
   const stream: PlaybackStream | undefined = (info.streams ?? [])[0];
   if (!stream?.url) return "no-route";
+  const contentId = receiverURL(stream.url, options.origin);
+  if (!contentId) return "no-route";
   const hls = stream.kind === "hls" || /\.m3u8(\?|$)/.test(stream.url);
   const vtt = (info.captionTracks ?? []).filter(isWebVTT);
-  const tracks = vtt.map((track, index) => ({
-    trackId: index + 1,
-    url: absolute(track.url ?? "", options.origin),
-    language: track.language ?? "",
-    captions: !!track.sdh,
-  }));
+  const tracks: CastTextTrack[] = [];
+  for (const [index, track] of vtt.entries()) {
+    const url = receiverURL(track.url ?? "", options.origin);
+    if (!url) return "no-route";
+    tracks.push({
+      trackId: index + 1,
+      url,
+      language: track.language ?? "",
+      captions: !!track.sdh,
+    });
+  }
   const selected = selectedTrackIndex(vtt, info.selectedSubtitleTrack);
   const local = options.localSeconds ?? 0;
   const resume = info.timeline?.positionSeconds ?? 0;
   return {
-    contentId: absolute(stream.url, options.origin),
+    contentId,
     contentType: hls ? "application/x-mpegurl" : "video/mp4",
     hls,
     title: options.title,

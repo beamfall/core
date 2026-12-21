@@ -1,4 +1,4 @@
-import { Pencil } from "lucide-react";
+import { Pencil, Share2 } from "lucide-react";
 import { useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
@@ -28,6 +28,7 @@ import { libraryOffersStations } from "../lib/radio";
 import { type HomeLibrarySeeAllState, seeAllTargetFor } from "../lib/seeall";
 import { LiveTvView } from "../live/LiveTvView";
 import { isLiveLibrary } from "../live/liveGuide";
+import { useRemoteShare } from "../player/useShareLink";
 
 // Browse view, ported from the vanilla renderNavigation / selectEntry /
 // renderLayout (app.js). Resolves a NavigationNode to its Layout and renders it
@@ -39,6 +40,7 @@ import { isLiveLibrary } from "../live/liveGuide";
 // than drawing Home's shelves under another node's address.
 export function BrowsePage() {
   const t = useT();
+  const libraryShare = useRemoteShare(t("brand"));
   const displayLocale = useDisplayLocale();
   const { nodeId } = useParams();
   const { manifest, loading } = useSession();
@@ -97,6 +99,7 @@ export function BrowsePage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
+      {libraryShare.node}
       {node && libraryID ? (
         // A Library node leads with its name and the pivots between its views
         // (CORE-2437): these hubs are the Recommended pivot. An empty Library
@@ -108,9 +111,21 @@ export function BrowsePage() {
             libraryID={libraryID}
             heading={displayString(node.title, displayLocale)}
             aside={
-              !karaoke &&
-              !live &&
-              emptyNode !== node.id && <PosterSizeControl className="ml-auto" />
+              <>
+                <ActionTooltip label={t("shareLibraryLink")}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("shareLibraryLink")}
+                    onClick={() => libraryShare.open(nodePath(node.id, "", libraryID))}
+                  >
+                    <Share2 aria-hidden />
+                  </Button>
+                </ActionTooltip>
+                {!karaoke && !live && emptyNode !== node.id && (
+                  <PosterSizeControl className="ml-auto" />
+                )}
+              </>
             }
             pivots={!live && (karaoke || emptyNode !== node.id)}
           />
