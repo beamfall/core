@@ -33,5 +33,5 @@ case $debian_image in
 esac
 check "DEBIAN_IMAGE" "$debian_image" "$(sed -n 's/^ARG DEBIAN_IMAGE=//p' "$here/Dockerfile")" \
   "$here/Dockerfile's ARG default"
-[ "$bad" -eq 0 ] && echo "check-pins: pins.env matches go.mod and $workflow"
+[ "$bad" -eq 0 ] && echo "check-pins: pins.env matches go.mod, $workflow and the Dockerfile default"
 exit "$bad"
