@@ -82,7 +82,22 @@ func (s *Store) RecoverStagedLibrary(ctx context.Context, id LibraryID, cipher E
 	return nil
 }
 
-func validateWorkingCatalog(ctx context.Context, path string, id LibraryID) (err error) {
+// CheckStagedRecoveryLogs must run before opening a staged store. Otherwise
+// SQLite could ignore an unreadable privilege change before authentication.
+func CheckStagedRecoveryLogs(ctx context.Context, stage string) error {
+	for _, name := range []string{"catalog.db", "events.db"} {
+		path := filepath.Join(stage, "db", name)
+		if info, e := os.Stat(path); e != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return errUnsafeRecovery
+		}
+		if err := checkpointRecoveryLog(ctx, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkpointRecoveryLog(ctx context.Context, path string) (err error) {
 	// Record the physical log before SQLite can discard a damaged tail.
 	// Rebuild the transient WAL index only in this private offline copy.
 	var logBytes int64
@@ -113,6 +128,18 @@ func validateWorkingCatalog(ctx context.Context, path string, id LibraryID) (err
 			return errUnsafeRecovery
 		}
 	}
+	return checkpointEncryptedLibraryWAL(ctx, db)
+}
+
+func validateWorkingCatalog(ctx context.Context, path string, id LibraryID) (err error) {
+	if err = checkpointRecoveryLog(ctx, path); err != nil {
+		return err
+	}
+	db, err := openEncryptedLibrarySQLiteWriter(path, "", nil)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
 	var check string
 	if err = db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&check); err != nil || check != "ok" {
 		return errUnsafeRecovery

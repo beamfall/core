@@ -13,6 +13,9 @@ import (
 
 // RecoverOfflineLibrary operates exclusively on an unpublished private copy.
 func RecoverOfflineLibrary(ctx context.Context, stage string, id store.LibraryID, password, key string) error {
+	if err := store.CheckStagedRecoveryLogs(ctx, stage); err != nil {
+		return err
+	}
 	st, err := store.Open(ctx, stage, store.Options{RequireExisting: true, EnableEncryptedLibraryDBLifecycle: true, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		return err

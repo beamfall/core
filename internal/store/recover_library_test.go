@@ -67,3 +67,50 @@ func TestRecoverLibraryMixedOwnership(t *testing.T) {
 		t.Fatalf("mixed ownership accepted: %v", err)
 	}
 }
+
+func TestRecoverLibraryRejectsDamagedAuthorityWAL(t *testing.T) {
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := migratedDataDir(t)
+	st, err := Open(ctx, source, Options{})
+	must(err)
+	defer st.Close()
+	must(st.SetAdminPassword(ctx, "prior-password-fixture", time.Now()))
+	must(checkpointEncryptedLibraryWAL(ctx, st.catalogW))
+	must(st.SetAdminPassword(ctx, "rotated-password-fixture", time.Now()))
+	must(st.VerifyAdminPassword(ctx, "rotated-password-fixture"))
+	for _, damage := range []bool{false, true} {
+		stage := t.TempDir()
+		dir := filepath.Join(stage, "db")
+		must(os.Mkdir(dir, 0700))
+		for _, file := range []string{"catalog.db", "events.db", "catalog.db-wal"} {
+			must(copyFile0600(filepath.Join(source, "db", file), filepath.Join(dir, file)))
+		}
+		if damage {
+			root, err := os.OpenRoot(dir)
+			must(err)
+			b, err := root.ReadFile("catalog.db-wal")
+			must(err)
+			if len(b) < 56 {
+				t.Fatal("missing credential transaction")
+			}
+			b[len(b)-1] ^= 1
+			must(root.WriteFile("catalog.db-wal", b, 0600))
+			must(root.Close())
+			if err = CheckStagedRecoveryLogs(ctx, stage); !errors.Is(err, errUnsafeRecovery) {
+				t.Fatalf("damaged authority log accepted: %v", err)
+			}
+		} else {
+			must(CheckStagedRecoveryLogs(ctx, stage))
+			check, err := OpenCatalogForInspection(ctx, stage)
+			must(err)
+			must(check.VerifyAdminPassword(ctx, "rotated-password-fixture"))
+			must(check.Close())
+		}
+	}
+}
