@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/app"
+	"github.com/beamfall/core/internal/restorestage"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -123,6 +124,11 @@ func recoverOffline(ctx context.Context, source, output string, id store.Library
 	}
 	pinned, e := root.Stat(".")
 	if e != nil || !os.SameFile(pinned, srcInfo) {
+		return errRecoveryRefused
+	}
+	// Startup would apply a copied Console restore over the repaired catalog.
+	// Refuse incomplete staging too, while holding the offline source lock.
+	if _, e := root.Lstat(restorestage.DirName); !errors.Is(e, fs.ErrNotExist) {
 		return errRecoveryRefused
 	}
 	if err = store.CheckLibraryRecoverySource(source); err != nil {

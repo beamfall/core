@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/libencrypt"
+	"github.com/beamfall/core/internal/restorestage"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -42,6 +43,29 @@ func (c recoveryTestCipher) UnsealDBFile(_ context.Context, id store.LibraryID, 
 }
 func (c recoveryTestCipher) SealDBFile(_ context.Context, id store.LibraryID, src, dst string) error {
 	return c.m.SealDBFile(string(id), src, dst, libencrypt.LibraryDBObjectContext(string(id)))
+}
+
+type failedRecoverySeal struct {
+	recoveryTestCipher
+	failure error
+}
+
+func (c failedRecoverySeal) SealDBFile(context.Context, store.LibraryID, string, string) error {
+	return c.failure
+}
+
+// Interrupt the second copy pass when it creates the staged worker file.
+type cancelRecoveryAfterCopy struct {
+	context.Context
+	cancel context.CancelFunc
+	path   string
+}
+
+func (c cancelRecoveryAfterCopy) Err() error {
+	if _, err := os.Stat(c.path); err == nil {
+		c.cancel()
+	}
+	return c.Context.Err()
 }
 
 func TestRecoverLibraryOffline(t *testing.T) {
@@ -81,7 +105,13 @@ func TestRecoverLibraryOffline(t *testing.T) {
 	otherKey, err := manager.Provision(string(other.ID), libencrypt.UnsealModePassphrase, "second-disposable-secret")
 	must(err)
 	manager.Seal(string(other.ID))
-	// Deliberately close the handles without a server checkpoint.
+	failure := errors.New("fixture seal failed")
+	if err := st.SealEncryptedLibraryDB(ctx, id, failedRecoverySeal{cipher, failure}); !errors.Is(err, failure) {
+		t.Fatalf("seal injection: %v", err)
+	}
+	if _, ok := st.EncryptedLibraryDBQuarantine(id); !ok {
+		t.Fatal("failed seal did not quarantine the catalog")
+	}
 	must(st.Close())
 	manager.Seal(id)
 	working := filepath.Join(source, "db", "encrypted-library-working", id, "working.db")
@@ -140,6 +170,18 @@ func TestRecoverLibraryOffline(t *testing.T) {
 	must(os.Mkdir(journal, 0700))
 	refuse(run(ctx, admin, key.Display))
 	must(os.Remove(journal))
+	must(files.Mkdir(restorestage.DirName, 0700))
+	refuse(run(ctx, admin, key.Display))
+	marker := filepath.Join(restorestage.DirName, "staged.json")
+	payload, err := json.Marshal(restorestage.Marker{StagedAt: time.Now().UTC().Format(time.RFC3339)})
+	must(err)
+	must(files.WriteFile(marker, payload, 0600))
+	if _, pending, err := restorestage.Pending(source); err != nil || !pending {
+		t.Fatalf("staged restore fixture: pending=%v err=%v", pending, err)
+	}
+	refuse(run(ctx, admin, key.Display))
+	must(files.Remove(marker))
+	must(files.Remove(restorestage.DirName))
 	tag := filepath.Join(filepath.Dir(ownerDir), "CACHEDIR.TAG")
 	must(os.Rename(tag, filepath.Join(base, "saved-tag")))
 	must(os.Mkdir(tag, 0700))
@@ -203,6 +245,12 @@ func TestRecoverLibraryOffline(t *testing.T) {
 	must(copyRecoverySource(ctx, files, first, true))
 	if _, err := os.Stat(filepath.Join(first, ".pre-migration/session-fixture/manifest")); err != nil {
 		t.Fatal("migration metadata was not staged before open")
+	}
+	late, stop := context.WithCancel(ctx)
+	defer stop()
+	refuse(run(cancelRecoveryAfterCopy{late, stop, filepath.Join(dest, ".incomplete", worker)}, admin, key.Display))
+	if !errors.Is(late.Err(), context.Canceled) {
+		t.Fatal("never reached post-repair copy")
 	}
 	must(run(ctx, admin, key.Display))
 	if _, err := root.Stat("libenc-bundle-" + id); err != nil {

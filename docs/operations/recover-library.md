@@ -28,7 +28,10 @@ lock, checks credentials in a private staging copy, checkpoints committed
 transactions, checks SQLite integrity and ownership, then decrypts the new
 seal to compare its digest. Recovery needs one unambiguous quarantined
 catalog containing media rows. It refuses empty, mixed or multiple affected
-catalogs, pending key rotations and unsupported working files. Resolve a
+catalogs, pending key rotations and unsupported working files. It also
+refuses a staged Console restore, even an incomplete one. On startup a
+pending restore could replace the repaired catalog. Preserve the staged
+set and resolve the restore separately before retrying recovery. Resolve a
 pending rotation on the original installation before taking a new copy. Recovery also refuses a nonempty WAL
 when SQLite cannot account for the entire file. A partial, recycled or
 uncommitted tail can cause this refusal even when some data is readable.
