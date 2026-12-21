@@ -65,7 +65,7 @@ import { offersCulling } from "../lib/photoCull";
 import { startPlayQueue } from "../lib/playQueue";
 import { readLibraryPage } from "../lib/sourceCatalog";
 import { useTimelineField } from "../lib/timeline";
-import { videoGrid } from "../lib/videoCopies";
+import { type VideoOffsets, videoGrid } from "../lib/videoCopies";
 import { navTitleState, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
 import { LibraryViews } from "./LibraryViews";
 
@@ -174,7 +174,7 @@ function LibraryBrowse({
   // Pages arrive out of order as the window moves; the map is keyed by page
   // index and `loadedTick` re-renders when one lands.
   const pagesRef = useRef(new Map<number, SourceItem[]>());
-  const duplicateOffsets = useRef(new Set<number>());
+  const duplicateOffsets = useRef<VideoOffsets | undefined>(undefined);
   const pendingRef = useRef(new Set<number>());
   const pendingResetRef = useRef(false);
   const generationRef = useRef(0);
@@ -224,7 +224,7 @@ function LibraryBrowse({
           pendingRef.current.delete(pageIndex);
           if (pendingResetRef.current && pageIndex === 0) {
             pagesRef.current = new Map();
-            duplicateOffsets.current = new Set();
+            duplicateOffsets.current = undefined;
             pendingResetRef.current = false;
             setRefetching(false);
           }
@@ -321,7 +321,7 @@ function LibraryBrowse({
     }
     generationRef.current += 1;
     pagesRef.current = new Map();
-    duplicateOffsets.current = new Set();
+    duplicateOffsets.current = undefined;
     pendingRef.current = new Set();
     // The first page carries the count, so an empty result can gain an item.
     loadPage(0);
@@ -335,7 +335,7 @@ function LibraryBrowse({
     if (!failed) return;
     generationRef.current += 1;
     pagesRef.current = new Map();
-    duplicateOffsets.current = new Set();
+    duplicateOffsets.current = undefined;
     pendingRef.current = new Set();
     setFailed(false);
     loadPage(0);
@@ -348,7 +348,7 @@ function LibraryBrowse({
     [loadedTick],
   );
   useEffect(() => {
-    duplicateOffsets.current = grid.removedOffsets;
+    duplicateOffsets.current = grid.offsets;
   }, [grid]);
   const letters = useMemo(() => grid.rail(rawLetters), [grid, rawLetters]);
   const dates = useMemo(() => grid.rail(rawDates), [grid, rawDates]);

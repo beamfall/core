@@ -67,19 +67,24 @@ func (o *owner) libraryPage(r *http.Request, lib library, offset int, value stri
 	if len(page.Items) > opts.Limit || page.Total < 0 {
 		return false
 	}
-	visible := []item{}
-	for _, it := range page.Items {
+	type visibleItem struct {
+		item
+		PageOffset int `json:"pageOffset"`
+	}
+	visible := []visibleItem{}
+	for index, it := range page.Items {
 		if it.Library != lib.ID || it.Locked || !safeID.MatchString(it.ID) {
 			continue
 		}
 		it.HasSpecs = it.Class == "video" || it.Class == "audio"
-		visible = append(visible, it)
+		visible = append(visible, visibleItem{it, index})
 	}
 	out["items"] = visible
 	out["total"] = page.Total
 	out["letters"] = page.Letters
 	out["facets"] = page.Facets
-	out["more"] = offset+opts.Limit < page.Total
+	out["span"] = len(page.Items)
+	out["more"] = offset+len(page.Items) < page.Total
 	return true
 }
 

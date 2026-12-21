@@ -28,7 +28,7 @@ export function playbackPages(options: Options): QueueFeed {
       const emitted = new Set(seen);
       while (offsets.some((n) => n >= 0)) {
         signal.throwIfAborted();
-        const pages = await Promise.all(
+        const pages: CatalogPage[] = await Promise.all(
           offsets.map((n, i) => (n < 0 ? { items: [], more: false } : read(i, n, signal))),
         );
         signal.throwIfAborted();
@@ -37,8 +37,9 @@ export function playbackPages(options: Options): QueueFeed {
         if (batch) rows.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
         offsets = pages.map((page, i) => {
           if (offsets[i] < 0) return -1;
-          const end = batch?.next[i] ?? offsets[i] + limit;
-          return !page.more && end - offsets[i] >= page.items.length ? -1 : end;
+          const end = batch?.next[i] ?? offsets[i] + (page.span ?? limit);
+          const consumed = batch?.pages[i].items.length ?? page.items.length;
+          return !page.more && consumed === page.items.length ? -1 : end;
         });
         const chosen = await select(
           rows.filter(

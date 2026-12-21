@@ -399,3 +399,25 @@ it("bounds the rendered window and restores earlier pages without re-reading the
   expect(document.querySelectorAll(".bf-song")).toHaveLength(300);
   expect(fetchLibraryItems.mock.calls.map(([r]) => r.offset)).toEqual([0, 100, 200, 300, 400, 100]);
 }, 15000);
+
+it("merges numbered songs using owner ordering and custom title keys", async () => {
+  const member = { id: LIBRARY, title: "Songs", source: local, pluginID: "karaoke" };
+  fetchLibraryItems.mockImplementation(async ({ libraryID }) =>
+    page(
+      libraryID === LIBRARY
+        ? [
+            { ...SONGS[0], id: "10", title: "Song 10" },
+            { ...SONGS[1], id: "2", title: "Song 2" },
+          ]
+        : [{ ...SONGS[2], id: "3", title: "Custom", browseTitleKey: "song 3" }],
+    ),
+  );
+  const catalog = songCatalog([member, { ...member, id: "second" }], "en", vi.fn(), vi.fn());
+  const result = await catalog.read({
+    libraryID: LIBRARY,
+    limit: 100,
+    offset: 0,
+    state: DEFAULT_BROWSE_STATE,
+  });
+  expect(result.items.map((i) => i.id)).toEqual(["10", "2", "3"]);
+});

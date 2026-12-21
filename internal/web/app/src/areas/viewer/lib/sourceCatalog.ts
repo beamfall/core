@@ -17,12 +17,14 @@ export function covered(plugin?: string | null) {
 }
 export type Copy = {
   rank?: number;
+  pageOffset?: number;
   source: string;
   libraryTitle: string;
   item: Entry;
   mode?: string;
 };
 export type CatalogPage = {
+  span?: number;
   items: Copy[];
   more: boolean;
   facets?: LibraryItemsFacets;
@@ -55,7 +57,7 @@ export async function readLibraryPage(
   request: LibraryItemsRequest,
   signal?: AbortSignal,
   owner?: Member,
-): Promise<LibraryItemsPage> {
+): Promise<LibraryItemsPage & { span?: number; positions?: number[] }> {
   if (!owner || owner.source === local) return fetchLibraryItems(request, signal);
   if (owner.id !== request.libraryID || !owner.indexed) throw Error("Library unavailable");
   // Apply viewer filters on the guest. Never ask about the sharing profile's activity.
@@ -76,10 +78,28 @@ export async function readLibraryPage(
     page.total < 0
   )
     throw Error("Invalid library page");
+  const span = page.span ?? Math.min(request.limit, Math.max(0, page.total - request.offset));
+  if (!Number.isSafeInteger(span) || span < page.items.length || span > request.limit)
+    throw Error("Invalid page span");
+  const positions: number[] = [];
+  const items = page.items.flatMap(
+    (i: Entry & { locked?: boolean; pageOffset?: number }, index: number) => {
+      if (i.locked || i.libraryID !== libraryID || !i.id) return [];
+      const position = i.pageOffset ?? index;
+      if (
+        !Number.isSafeInteger(position) ||
+        position <= (positions.at(-1) ?? -1) ||
+        position >= span
+      )
+        throw Error("Invalid row offset");
+      positions.push(position);
+      return [{ ...i, kind: "media" }];
+    },
+  );
   return {
-    items: page.items
-      .filter((i: Entry & { locked?: boolean }) => !i.locked && i.libraryID === libraryID && i.id)
-      .map((i: Entry) => ({ ...i, kind: "media" })),
+    items,
+    positions,
+    span,
     total: page.total,
     facets: {
       groupings: page.facets?.groupings ?? [],
@@ -103,16 +123,24 @@ export async function ownerPage(
     signal,
     m,
   );
+  const span = page.span ?? page.items.length;
+  if (!span && offset < page.total) throw Error("Empty library page");
   return {
-    items: page.items
-      .filter((i) => !i.locked && (!i.libraryID || i.libraryID === m.id))
-      .map((item) => ({
-        item: { ...item, libraryID: m.id },
-        source: m.source,
-        libraryTitle: m.title,
-        mode: m.mode,
-      })),
-    more: offset + limit < page.total,
+    span,
+    items: page.items.flatMap((item, index) =>
+      item.locked || (item.libraryID && item.libraryID !== m.id)
+        ? []
+        : [
+            {
+              pageOffset: page.positions?.[index] ?? index,
+              item: { ...item, libraryID: m.id },
+              source: m.source,
+              libraryTitle: m.title,
+              mode: m.mode,
+            },
+          ],
+    ),
+    more: offset + span < page.total,
     total: page.total,
     facets: page.facets,
     letters: page.letters,
@@ -167,6 +195,16 @@ export function comparableState(
     ? { ...state, sort: "title", direction: "asc" }
     : state;
 }
+export function compareTitles(
+  a: Pick<Entry, "title" | "browseTitleKey" | "id">,
+  b: Pick<Entry, "title" | "browseTitleKey" | "id">,
+) {
+  const lexical = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+  return (
+    lexical(a.browseTitleKey ?? a.title.toLowerCase(), b.browseTitleKey ?? b.title.toLowerCase()) ||
+    lexical(a.id, b.id)
+  );
+}
 export function compareCopies(state: LibraryBrowseState) {
   const sign = state.direction === "desc" ? -1 : 1;
   const field =
@@ -180,7 +218,6 @@ export function compareCopies(state: LibraryBrowseState) {
   if (!field && state.sort !== "title") return null;
   // Server order is lexical by title key and ID. Numeric ties always use
   // ascending titles, including when the primary field is descending.
-  const lexical = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
   return (a: Copy, b: Copy) => {
     if (field) {
       const x = a.item[field],
@@ -189,11 +226,7 @@ export function compareCopies(state: LibraryBrowseState) {
         if (!!x !== !!y) return x ? -1 : 1;
       } else if (x !== y) return sign * (x - y);
     }
-    const title = lexical(
-      a.item.browseTitleKey ?? a.item.title.toLowerCase(),
-      b.item.browseTitleKey ?? b.item.title.toLowerCase(),
-    );
-    return (field ? 1 : sign) * (title || lexical(a.item.id, b.item.id));
+    return (field ? 1 : sign) * compareTitles(a.item, b.item);
   };
 }
 
@@ -208,7 +241,9 @@ export function mergePage(
 ) {
   const used = pages.map(() => 0);
   const items: Copy[][] = pages.map(() => []);
-  for (let rank = 0; rank < limit; rank++) {
+  // An entirely filtered page must advance before comparing the other heads.
+  const waiting = pages.some((page) => page.more && !page.items.length);
+  for (let rank = 0; !waiting && rank < limit; rank++) {
     let best = -1;
     for (const [index, page] of pages.entries()) {
       const copy = page.items[used[index]];
@@ -221,9 +256,13 @@ export function mergePage(
   const more = pages.some((page, i) => page.more || used[i] < page.items.length);
   return {
     pages: pages.map((page, i) => ({ ...page, items: items[i], more })),
-    next: offsets.map(
-      (offset, i) =>
-        offset + (pages[i].more && used[i] === pages[i].items.length ? limit : used[i]),
-    ),
+    next: offsets.map((offset, i) => {
+      const page = pages[i];
+      const next = page.items[used[i]];
+      return (
+        offset +
+        (next ? (next.pageOffset ?? used[i]) : (page.span ?? (page.more ? limit : used[i])))
+      );
+    }),
   };
 }

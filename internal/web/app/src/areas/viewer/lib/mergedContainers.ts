@@ -138,6 +138,8 @@ export function useContainers(
   singlePeer = false,
 ) {
   const [attempt, retry] = useState(0);
+  // Fetch all children once per parent. The current part selects targets below
+  // on every render, and usePages keys its track request by those targets.
   const base = JSON.stringify([
     kind,
     role,

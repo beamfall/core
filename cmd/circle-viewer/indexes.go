@@ -97,14 +97,15 @@ func (o *owner) catalogIndex(w http.ResponseWriter, r *http.Request, lib library
 			vars["facetFields"] = opts.FacetFields
 		}
 		type row struct {
-			Position int             `json:"position"`
-			ID       string          `json:"id"`
-			Library  string          `json:"libraryID"`
-			Title    string          `json:"title"`
-			Subtitle json.RawMessage `json:"subtitle"`
-			Duration int             `json:"durationSeconds"`
-			Class    string          `json:"mediaClass"`
-			Locked   bool            `json:"locked"`
+			BrowseTitleKey string          `json:"browseTitleKey,omitempty"`
+			Position       int             `json:"position"`
+			ID             string          `json:"id"`
+			Library        string          `json:"libraryID"`
+			Title          string          `json:"title"`
+			Subtitle       json.RawMessage `json:"subtitle"`
+			Duration       int             `json:"durationSeconds"`
+			Class          string          `json:"mediaClass"`
+			Locked         bool            `json:"locked"`
 		}
 		var data struct {
 			LibraryItems struct {
@@ -124,7 +125,7 @@ func (o *owner) catalogIndex(w http.ResponseWriter, r *http.Request, lib library
 				}
 			}
 		}
-		if o.query(ctx, "query LibraryItems($libraryID:String!,$sort:String,$direction:String,$offset:Int,$query:String,$fieldFilters:Map,$facetFields:[String!]){libraryItems(libraryID:$libraryID,sort:$sort,direction:$direction,offset:$offset,query:$query,fieldFilters:$fieldFilters,facetFields:$facetFields,limit:100){total letters{letter offset count} items{id libraryID title subtitle durationSeconds mediaClass locked} facets{fields{field values counts}}}}", vars, &data) != nil {
+		if o.query(ctx, "query LibraryItems($libraryID:String!,$sort:String,$direction:String,$offset:Int,$query:String,$fieldFilters:Map,$facetFields:[String!]){libraryItems(libraryID:$libraryID,sort:$sort,direction:$direction,offset:$offset,query:$query,fieldFilters:$fieldFilters,facetFields:$facetFields,limit:100){total letters{letter offset count} items{id libraryID title browseTitleKey subtitle durationSeconds mediaClass locked} facets{fields{field values counts}}}}", vars, &data) != nil {
 			return false
 		}
 		page := data.LibraryItems

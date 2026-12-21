@@ -254,7 +254,10 @@ it("browses peer albums before tracks and keeps the selected server's browse-onl
       plugin: "music",
       index: "containers",
       cards: p.has("value")
-        ? []
+        ? [
+            { id: "disc1", title: "Disc One" },
+            { id: "disc2", title: "Disc Two" },
+          ]
         : p.get("kind") === "album"
           ? [
               { id: "record", title: "Record" },
@@ -263,7 +266,7 @@ it("browses peer albums before tracks and keeps the selected server's browse-onl
           : [{ id: "band", title: "Band" }],
       items: [
         { id: "two", index: 2, title: "Alpha" },
-        { id: "one", index: 1, title: "Zulu" },
+        { id: "one", index: 1, title: p.get("part") === "disc2" ? "Bravo" : "Zulu" },
       ].map((i) => ({
         ...i,
         libraryID: "songs",
@@ -279,6 +282,11 @@ it("browses peer albums before tracks and keeps the selected server's browse-onl
   const album = albums[0];
   expect(read).toHaveBeenCalledTimes(1);
   fireEvent.click(album);
+  await screen.findByRole("link", { name: "Zulu" });
+  fireEvent.click(screen.getByRole("link", { name: "Disc Two" }));
+  expect(await screen.findByRole("link", { name: "Bravo" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Zulu" })).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Disc One" }));
   const first = await screen.findByRole("link", { name: "Zulu" });
   expect(first.closest("ol")).toHaveClass("bf-track-list");
   expect(first.querySelector(".bf-track-number")).toHaveTextContent("1");

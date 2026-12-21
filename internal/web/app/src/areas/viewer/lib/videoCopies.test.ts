@@ -64,7 +64,22 @@ it("preserves compact offsets after the duplicate page leaves the window", () =>
   ]);
   const before = videoGrid(pages, 2);
   pages.delete(0);
-  const after = videoGrid(pages, 2, before.removedOffsets);
+  const after = videoGrid(pages, 2, before.offsets);
   expect(after.raw(1)).toBe(before.raw(1));
   expect(after.at(1)).toBe(later);
+});
+
+it("keeps the full film after evicting the next page with its longer copy", () => {
+  const other = { ...clip, title: "Other", id: "other" };
+  const pages = new Map([
+    [0, [other, clip]],
+    [1, [full]],
+  ]);
+  const before = videoGrid(pages, 2);
+  expect(before.at(1)).toBe(full);
+  pages.clear();
+  const empty = videoGrid(pages, 2, before.offsets);
+  pages.set(0, [other, clip]);
+  expect(videoGrid(pages, 2, empty.offsets).at(1)).toBe(full);
+  expect(videoGrid(pages, 2).at(1)).toBe(clip);
 });

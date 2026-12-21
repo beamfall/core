@@ -256,7 +256,7 @@ func (c libraryBrowseCandidate) titleKey() string {
 // Merged library pages need the same title tie-breaker as the issuing store.
 func (q LibraryBrowseQuery) needsBrowseTitleKey() bool {
 	switch q.Sort {
-	case "", LibraryBrowseSortTitle, LibraryBrowseSortYear, LibraryBrowseSortDuration, LibraryBrowseSortAudienceScore:
+	case "", LibraryBrowseSortTitle, LibraryBrowseSortYear, LibraryBrowseSortDuration, LibraryBrowseSortAudienceScore, LibraryBrowseSortField:
 		return true
 	}
 	return false

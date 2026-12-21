@@ -20,7 +20,7 @@ func TestLibraryPageChecksOwnerAndPlaybackPolicy(t *testing.T) {
 		if v["libraryID"] != "a" || v["query"] != "match" || v["offset"] != float64(12) || v["quality"] != "HD" || r.Header.Get("X-Beamfall-Profile") != "viewer" {
 			t.Errorf("wrong scope %v", v)
 		}
-		_, _ = w.Write([]byte(`{"data":{"libraryItems":{"total":24,"items":[{"id":"ok","libraryID":"a","mediaClass":"audio","playsAlone":true,"engagement":{"positionSeconds":31}},{"id":"secret","libraryID":"b"},{"id":"secret","libraryID":"a","locked":true}],"letters":[{"letter":"M","offset":12,"count":3}],"facets":{"decades":[2000]}}}}`))
+		_, _ = w.Write([]byte(`{"data":{"libraryItems":{"total":24,"items":[{"id":"secret","libraryID":"b"},{"id":"ok","libraryID":"a","mediaClass":"audio","playsAlone":true,"engagement":{"positionSeconds":31}},{"id":"secret","libraryID":"a","locked":true}],"letters":[{"letter":"M","offset":12,"count":3}],"facets":{"decades":[2000]}}}}`))
 	}))
 	defer srv.Close()
 	o := owner{client: srv.Client(), endpoint: srv.URL, pin: "p", profile: "viewer"}
@@ -31,7 +31,7 @@ func TestLibraryPageChecksOwnerAndPlaybackPolicy(t *testing.T) {
 		return ok, w.Body.String()
 	}
 	ok, body := read(`{"libraryID":"b","limit":4,"sort":"title","direction":"asc","quality":"HD"}`)
-	if !ok || strings.Contains(body, "engagement") || strings.Contains(body, "secret") || !strings.Contains(body, `"playsAlone":true`) || !strings.Contains(body, `"more":true`) || !strings.Contains(body, `"letter":"M"`) {
+	if !ok || strings.Contains(body, "engagement") || strings.Contains(body, "secret") || !strings.Contains(body, `"pageOffset":1`) || !strings.Contains(body, `"span":3`) || !strings.Contains(body, `"playsAlone":true`) || !strings.Contains(body, `"more":true`) || !strings.Contains(body, `"letter":"M"`) {
 		t.Fatal(body)
 	}
 	for _, opts := range []string{`{"limit":101,"sort":"title","direction":"asc"}`, `{"limit":1,"sort":"random","direction":"asc"}`, `{"limit":1,"sort":"unknown","direction":"asc"}`} {

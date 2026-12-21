@@ -97,6 +97,16 @@ it("advances only consumed rows on skewed servers", async () => {
   const z = page(["Z", "ZZ"]);
   const first = mergePage([page(["A", "B"], true), z], [0, 0], 2, 0, compare);
   expect(first.next).toEqual([2, 0]);
+  const filtered = page(["A", "Z"]);
+  const sparse = {
+    ...filtered,
+    span: 4,
+    items: filtered.items.map((row, i) => ({ ...row, pageOffset: i * 2 + 1 })),
+  };
+  expect(mergePage([sparse, page(["B"])], [10, 0], 2, 0, compare).next).toEqual([13, 1]);
+  expect(mergePage([{ items: [], more: true, span: 4 }, z], [0, 0], 4, 0, compare).next).toEqual([
+    4, 0,
+  ]);
   const second = mergePage([page(["C"]), z], first.next, 2, 1, compare);
   expect(second.pages.flatMap((p) => p.items.map((c) => c.item.title))).toEqual(["C", "Z"]);
   expect(second.next).toEqual([3, 1]);

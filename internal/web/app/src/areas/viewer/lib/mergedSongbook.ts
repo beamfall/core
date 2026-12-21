@@ -2,7 +2,6 @@ import { local, type Member, memberKey } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import type { SourceItem } from "@/lib/graphql/types";
 import { readRemote } from "./catalogIndexes";
-
 import {
   fetchLibraryItems,
   LIBRARY_BROWSE_PAGE,
@@ -12,6 +11,7 @@ import {
   type LibraryItemsRequest,
   libraryItemsVariables,
 } from "./libraryBrowse";
+import { compareTitles } from "./sourceCatalog";
 
 export type SongCopy = { member: Member; item: SourceItem };
 export type SongStep = { at: number[]; back: boolean };
@@ -147,7 +147,6 @@ export function songCatalog(
 ): SongCatalog {
   const sources = new WeakMap<SourceItem, SongCopy>();
   const initials = new WeakMap<SourceItem, string>();
-  const collator = new Intl.Collator(locale || undefined, { sensitivity: "base", numeric: true });
   let current:
     | {
         key: string;
@@ -199,17 +198,19 @@ export function songCatalog(
       const fromStart = step && previous ? previous.fromStart : request.offset === 0;
       current = { key, infos, index, failed: previous?.failed ?? failed, seen, fromStart };
       const ordered = !!request.fieldSort || request.state.sort === "title";
-      const heading = (item: SourceItem) =>
-        request.fieldSort
-          ? item.subtitle
-            ? displayString(item.subtitle, locale)
-            : ""
-          : item.title;
-      const compare = (a: Row, b: Row) =>
-        ordered
-          ? collator.compare(heading(a.item), heading(b.item)) ||
-            collator.compare(a.item.title, b.item.title)
-          : a.position - b.position;
+      const artist = (item: SourceItem) =>
+        item.subtitle ? displayString(item.subtitle, locale).trim().toLowerCase() : "";
+      const compare = (a: Row, b: Row) => {
+        if (!ordered) return a.position - b.position;
+        const sign = request.state.direction === "desc" ? -1 : 1;
+        if (request.fieldSort) {
+          const x = artist(a.item),
+            y = artist(b.item);
+          if (!x || !y) return x ? -1 : y ? 1 : compareTitles(a.item, b.item);
+          if (x !== y) return sign * (x < y ? -1 : 1);
+        }
+        return sign * compareTitles(a.item, b.item);
+      };
       const cursor = [...at],
         used = batches.map(() => 0);
       const picks = new Map<string, SongCopy>();

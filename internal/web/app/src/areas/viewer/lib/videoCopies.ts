@@ -44,28 +44,40 @@ export function longestFirst(a: { durationSeconds?: number }, b: { durationSecon
 
 // The server still pages by file. Compact only known duplicates, keeping unloaded
 // ranges sparse and translating virtual rows back to the original server offsets.
-export function videoGrid(
-  pages: Map<number, SourceItem[]>,
-  size: number,
-  previous: ReadonlySet<number> = new Set(),
-) {
+export type VideoOffsets = {
+  hidden: Set<number>;
+  winners: Map<number, SourceItem>;
+};
+export function videoGrid(pages: Map<number, SourceItem[]>, size: number, previous?: VideoOffsets) {
   const first = new Map<string, number>();
   const cards = new Map<number, SourceItem>();
-  // Keep only duplicate offsets across page eviction. If the original card
-  // was evicted too, its duplicate must still occupy no virtual row.
-  const removedOffsets = new Set(previous);
+  // Only a longer representative from another page needs to outlive
+  // eviction. The caller discards this index whenever membership changes.
+  const removedOffsets = new Set(previous?.hidden);
+  const winners = new Map(previous?.winners);
   for (const page of [...pages.keys()].sort((a, b) => a - b)) {
     pages.get(page)?.forEach((item, i) => {
       const offset = page * size + i;
       const key = videoKey(item);
       const slot = key ? first.get(key) : undefined;
       if (slot === undefined) {
-        if (previous.has(offset)) return;
+        if (removedOffsets.has(offset)) return;
         if (key) first.set(key, offset);
-        cards.set(offset, item);
+        const winner = winners.get(offset);
+        if (winner && key && videoKey(winner) === key && longestFirst(winner, item) < 0) {
+          cards.set(offset, winner);
+        } else {
+          winners.delete(offset);
+          cards.set(offset, item);
+        }
       } else {
         removedOffsets.add(offset);
-        if (longestFirst(item, cards.get(slot)!) < 0) cards.set(slot, item);
+        const current = cards.get(slot)!;
+        if (item.id === current.id || longestFirst(item, current) < 0) {
+          cards.set(slot, item);
+          if (Math.floor(slot / size) !== page) winners.set(slot, item);
+          else winners.delete(slot);
+        }
       }
     });
   }
@@ -93,7 +105,7 @@ export function videoGrid(
     });
   }
   return {
-    removedOffsets,
+    offsets: { hidden: removedOffsets, winners },
     removed: hidden.length,
     raw,
     rail,
