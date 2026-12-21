@@ -23,5 +23,5 @@
 - [x] 5.1 Check fixed artwork dimensions, metadata, older servers and dated episodes.
 
 - [x] Verify playing and queueing unfollowed episodes in Discover and Up Next.
-- [ ] Verify queued playback across expiry, restart and removal.
-- [ ] Verify regular preview profile sync with concurrent event streams.
+- [x] Verify queued playback across expiry, restart and removal.
+- [x] Verify regular preview profile sync with concurrent event streams.

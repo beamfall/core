@@ -2138,6 +2138,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	feedHookAdapter := feedHooks{poller: subscriptionPoller, logger: logger}
 	graphHandler.SetFeedProber(feedHookAdapter)
 	previewer := newFeedPreviewer(subscriptionPoller, st, proxyTee)
+	previewer.sources = secretFiles{dir: filepath.Join(cfg.DataDir, "queued-preview-sources")}
+	if err := st.SetQueuePreviewKeeper(ctx, previewer); err != nil {
+		logger.Warn("queued preview cleanup deferred until maintenance")
+	}
 	graphHandler.SetFeedPreviewer(previewer)
 	playbackInfo.SetFeedPreviews(previewer)
 	graphHandler.SetSubscriptionPoller(feedHookAdapter)

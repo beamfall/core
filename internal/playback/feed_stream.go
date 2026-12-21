@@ -59,7 +59,7 @@ type PreviewStream struct {
 // FeedPreviewLookup resolves a previewed entry's origin by the Media a preview
 // play registered. ok is false when the preview has expired or is unknown.
 type FeedPreviewLookup interface {
-	PreviewStreamForMedia(ctx context.Context, mediaID store.MediaID) (PreviewStream, bool)
+	PreviewStreamForMedia(ctx context.Context, profile store.ProfileID, mediaID store.MediaID) (PreviewStream, bool)
 }
 
 // SetFeedPreviews wires the lookup that lets a previewed entry of an unfollowed
@@ -113,7 +113,7 @@ func (s *Service) feedStreamDecision(ctx context.Context, scope auth.Scope, medi
 		}
 	}
 	if stream.OriginURL == "" && s.feedPreviews != nil {
-		if preview, ok := s.feedPreviews.PreviewStreamForMedia(ctx, media.ID); ok && preview.OriginURL != "" {
+		if preview, ok := s.feedPreviews.PreviewStreamForMedia(ctx, scope.ProfileID, media.ID); ok && preview.OriginURL != "" {
 			stream, enclosureType = preview.FeedStream, preview.EnclosureType
 		}
 	}

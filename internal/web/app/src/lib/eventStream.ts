@@ -97,7 +97,7 @@ export function openEventStream(url: string, handlers: EventStreamHandlers): () 
   let lastEventId = "";
   let retryMs = FIRST_RETRY_MS;
 
-  const readOnce = async (): Promise<boolean> => {
+  const readOnce = async (signal: AbortSignal): Promise<boolean> => {
     const extra = handlers.headers?.() ?? {};
     const headers: Record<string, string> = { ...extra, Accept: "text/event-stream" };
     if (lastEventId) headers["Last-Event-ID"] = lastEventId;
@@ -153,7 +153,13 @@ export function openEventStream(url: string, handlers: EventStreamHandlers): () 
   const run = async () => {
     while (!signal.aborted) {
       try {
-        const shouldContinue = await readOnce();
+        const shouldContinue =
+          import.meta.env.DEV &&
+          typeof navigator !== "undefined" &&
+          typeof navigator.locks?.query === "function"
+            ? await previewStreamTurn(navigator.locks, signal, readOnce)
+            : await readOnce(signal);
+        if (shouldContinue === "yield") continue;
         if (!shouldContinue) return;
       } catch {
         // Fall through to the reconnect below; an abort ends the loop.
@@ -176,4 +182,35 @@ export function openEventStream(url: string, handlers: EventStreamHandlers): () 
   void run();
 
   return () => controller.abort();
+}
+
+// Vite serves HTTP/1.1. Six long-lived requests across tabs can occupy every
+// browser connection, including the ones needed to sync or start playback.
+// Coordinate capacity only. Each reader keeps its own credentials and cursor.
+const previewSlots = ["beamfall.events.1", "beamfall.events.2", "beamfall.events.3"];
+
+async function previewStreamTurn(
+  locks: LockManager,
+  signal: AbortSignal,
+  read: (turn: AbortSignal) => Promise<boolean>,
+): Promise<boolean | "yield"> {
+  const { held = [], pending = [] } = await locks.query();
+  const requests = [...held, ...pending];
+  const load = (slot: string) => requests.filter((lock) => lock.name === slot).length;
+  const slot = [...previewSlots].sort((a, b) => load(a) - load(b))[0];
+  return locks.request(slot, { signal }, async () => {
+    const turn = new AbortController();
+    const timer = setInterval(async () => {
+      const snapshot = await locks.query().catch(() => null);
+      if (snapshot?.pending?.some((lock) => lock.name === slot)) turn.abort();
+    }, 5000);
+    try {
+      return await read(AbortSignal.any([signal, turn.signal]));
+    } catch (error) {
+      if (turn.signal.aborted && !signal.aborted) return "yield" as const;
+      throw error;
+    } finally {
+      clearInterval(timer);
+    }
+  });
 }

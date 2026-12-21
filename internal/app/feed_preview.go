@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -17,8 +19,8 @@ import (
 // Feed preview (CORE-3672). The feed is read with the same egress-guarded
 // engine the follow probe uses, and a selected entry streams through the same
 // proxy-tee, whose origin opener runs the SSRF gate on every enclosure fetch.
-// No Subscription is created: the enclosure URL waits in a bounded in-memory
-// table (server-only, never persisted) until playback resolves the Media.
+// No Subscription is created: only queued entries retain private source files
+// beyond the bounded in-memory preview window.
 
 const (
 	previewStreamTTL  = 4 * time.Hour
@@ -30,10 +32,11 @@ const (
 )
 
 type feedPreviewer struct {
-	poller *ingest.Poller
-	store  *store.Store
-	tee    *proxytee.Service
-	now    func() time.Time
+	sources secretFiles
+	poller  *ingest.Poller
+	store   *store.Store
+	tee     *proxytee.Service
+	now     func() time.Time
 
 	mu      sync.Mutex
 	streams map[store.MediaID]previewStreamEntry
@@ -43,6 +46,7 @@ type feedPreviewer struct {
 type previewStreamEntry struct {
 	stream  playback.PreviewStream
 	owner   string
+	grants  map[store.ProfileID]time.Time
 	expires time.Time
 }
 
@@ -112,6 +116,9 @@ func (p *feedPreviewer) PreviewFeed(ctx context.Context, owner string, library s
 		},
 		EnclosureType: selected.EnclosureType,
 	})
+	if err := p.store.RefreshQueuedPreview(ctx, store.ProfileID(owner), mediaID); err != nil {
+		return graph.FeedPreviewListing{}, err
+	}
 	listing.MediaID = mediaID
 	return listing, nil
 }
@@ -168,7 +175,14 @@ func (p *feedPreviewer) forget(id store.MediaID) {
 func (p *feedPreviewer) remember(mediaID store.MediaID, owner string, stream playback.PreviewStream) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.streams[mediaID] = previewStreamEntry{stream: stream, owner: owner, expires: p.now().Add(previewStreamTTL)}
+	entry := p.streams[mediaID]
+	if entry.grants == nil {
+		entry.grants = make(map[store.ProfileID]time.Time)
+	}
+	entry.stream = stream
+	entry.expires = p.now().Add(previewStreamTTL)
+	entry.grants[store.ProfileID(owner)] = entry.expires
+	p.streams[mediaID] = entry
 }
 
 // reapLocked removes expired previews from the table and returns their ids.
@@ -192,13 +206,62 @@ func (p *feedPreviewer) retire(ctx context.Context, ids []store.MediaID) {
 	}
 }
 
-// PreviewStreamForMedia resolves a previewed Media's origin for playback.
-func (p *feedPreviewer) PreviewStreamForMedia(_ context.Context, mediaID store.MediaID) (playback.PreviewStream, bool) {
+func (p *feedPreviewer) livePreview(profile store.ProfileID, mediaID store.MediaID) (playback.PreviewStream, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	entry, ok := p.streams[mediaID]
-	if !ok || entry.stream.Key == "" || !entry.expires.After(p.now()) {
+	return entry.stream, ok && entry.stream.Key != "" && entry.grants[profile].After(p.now())
+}
+
+// RetainPreview writes only after a queue mutation has passed authorization.
+// Keep these 0600 files outside the credential namespace available to plugins.
+func (p *feedPreviewer) RetainPreview(profile store.ProfileID, id store.MediaID) error {
+	stream, ok := p.livePreview(profile, id)
+	if !ok {
+		return errors.New("preview no longer available")
+	}
+	data, err := json.Marshal(stream)
+	if err != nil {
+		return err
+	}
+	return p.sources.SetSecret(string(id), string(data))
+}
+
+func (p *feedPreviewer) ReleasePreview(id store.MediaID) {
+	// A failed removal is retried by the maintenance sweep. Playback also
+	// requires current membership, independent of the presence of this file.
+	_ = p.sources.SetSecret(string(id), "")
+}
+
+func (p *feedPreviewer) PrunePreviews(queued map[store.MediaID]bool) error {
+	refs, err := p.sources.SecretRefs("media-prov-")
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		id := store.MediaID(ref)
+		if !queued[id] {
+			if err := p.sources.SetSecret(ref, ""); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// PreviewStreamForMedia recovers a queued origin only for a profile that
+// still has the item. Playback re-registers it through the usual guarded tee.
+func (p *feedPreviewer) PreviewStreamForMedia(ctx context.Context, profile store.ProfileID, id store.MediaID) (playback.PreviewStream, bool) {
+	if stream, ok := p.livePreview(profile, id); ok {
+		return stream, true
+	}
+	var stream playback.PreviewStream
+	if !strings.HasPrefix(string(id), "media-prov-") || !p.store.PreviewQueued(ctx, profile, id) {
+		return stream, false
+	}
+	raw, err := p.sources.Secret(string(id))
+	if err != nil || json.Unmarshal([]byte(raw), &stream) != nil || stream.AuthRef != "" || !strings.HasPrefix(stream.Key, "preview:") || store.ProvisionalMediaID(stream.LibraryID, stream.Key) != id {
 		return playback.PreviewStream{}, false
 	}
-	return entry.stream, true
+	return stream, true
 }

@@ -321,9 +321,6 @@ function FeedFollowContent({
           <h4 className="m-0 text-base font-semibold">{t("discoverRecent")}</h4>
         )}
         {preview && !preview.entries.length && <p>{t("discoverEmpty")}</p>}
-        {preview && preview.entries.length > 0 && (
-          <span className="text-xs text-[var(--text-muted)]">{t("listenPreviewExpiry")}</span>
-        )}
         {preview && (
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {preview.entries.map((entry) => {

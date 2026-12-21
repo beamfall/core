@@ -268,3 +268,45 @@ describe("openEventStream", () => {
     expect(onRefused).not.toHaveBeenCalled();
   });
 });
+
+it("leaves capacity for profile reads and yields a busy preview slot without losing the cursor", async () => {
+  vi.useFakeTimers();
+  let active = "";
+  let waiting = false;
+  const query = vi.fn(async () => ({
+    held: [{ name: "beamfall.events.1" }, { name: "beamfall.events.2" }],
+    pending: waiting ? [{ name: active }] : [],
+  }));
+  const request = vi.fn(async (name: string, _opts: unknown, run: () => Promise<unknown>) => {
+    active = name;
+    return run();
+  });
+  vi.stubGlobal("navigator", { locks: { query, request } });
+  const cursors: (string | null)[] = [];
+  const onError = vi.fn();
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    cursors.push(new Headers(init.headers).get("Last-Event-ID"));
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("id: 17\ndata: ready\n\n"));
+          init.signal?.addEventListener("abort", () => controller.error(new Error("aborted")));
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const stop = openEventStream("/api/events", { onEvent: vi.fn(), onError });
+  try {
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(active).toBe("beamfall.events.3");
+    expect(cursors).toEqual([null]);
+    waiting = true;
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(cursors).toEqual([null, "17"]);
+    expect(onError).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});

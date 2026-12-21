@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -75,3 +76,75 @@ func TestPreviewMediaStaysOutOfListingsAndExpires(t *testing.T) {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+type previewKeeperTest struct {
+	fail     bool
+	retained int
+	prunes   int
+	pruneErr error
+}
+
+func (k *previewKeeperTest) RetainPreview(ProfileID, MediaID) error {
+	if k.fail {
+		return ErrQueueMediaNotFound
+	}
+	k.retained++
+	return nil
+}
+func (k *previewKeeperTest) ReleasePreview(MediaID)               { k.retained-- }
+func (k *previewKeeperTest) PrunePreviews(map[MediaID]bool) error { k.prunes++; return k.pruneErr }
+
+func TestPreviewQueueCommitAndDuplicateRemoval(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	id, _, err := st.RegisterProvisionalMedia(ctx, ProvisionalMedia{LibraryID: "library-local", GUID: PreviewStreamKey("https://example.org/feed", "item"), Title: "Preview", TeePath: "/tmp/preview-queue.partial", Class: MediaClassAudio})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeper := &previewKeeperTest{fail: true}
+	if err := st.SetQueuePreviewKeeper(ctx, keeper); err != nil {
+		t.Fatal(err)
+	}
+	auth := QueueWriteAuthorization{ProfileID: "profile-default", SessionID: "session-revealed", Filter: LibraryFilter{AllLibraries: true, Revealed: true}, Now: time.Now, ResolveCertification: testQueueCertification}
+	add := func() (PlayQueue, error) { return st.QueueAddMany(ctx, auth, []MediaID{id}, QueueEnd) }
+	if _, err := add(); err != ErrQueueMediaNotFound || st.PreviewQueued(ctx, auth.ProfileID, id) {
+		t.Fatalf("queue committed without a source: %v", err)
+	}
+	keeper.fail = false
+	if _, err := add(); err != nil {
+		t.Fatal(err)
+	}
+	q, err := add()
+	if err != nil || len(q.Entries) != 2 || keeper.retained != 1 {
+		t.Fatalf("duplicate: %v %d %d", err, len(q.Entries), keeper.retained)
+	}
+	if err := st.QueueRemoveEntry(ctx, auth.ProfileID, q.Entries[0].ID, auth.Filter); err != nil || keeper.retained != 1 {
+		t.Fatalf("first removal: %v %d", err, keeper.retained)
+	}
+	if err := st.QueueClear(ctx, auth.ProfileID, auth.Filter); err != nil || keeper.retained != 0 {
+		t.Fatalf("last removal: %v %d", err, keeper.retained)
+	}
+}
+
+func TestPreviewQueuePrivacyCleanupRetriesAfterEventsCommitted(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	keeper := &previewKeeperTest{}
+	if err := st.SetQueuePreviewKeeper(ctx, keeper); err != nil {
+		t.Fatal(err)
+	}
+	activity := ActivityEntry{OperationID: "preview-cleanup-retry", OccurredAt: time.Unix(101, 0).UTC(), Action: ActivityMyDataDelete, ProfileID: "profile-default", TargetType: "all"}
+	run := func() error {
+		_, err := st.DeleteMyEngagementAudited(ctx, activity.ProfileID, MyDataDeleteAll, "", LibraryFilter{AllLibraries: true, Revealed: true}, activity, nil)
+		return err
+	}
+	keeper.pruneErr = errors.New("injected cleanup failure")
+	if err := run(); !errors.Is(err, keeper.pruneErr) {
+		t.Fatalf("first cleanup: %v", err)
+	}
+	before := keeper.prunes
+	keeper.pruneErr = nil
+	if err := run(); err != nil || keeper.prunes <= before {
+		t.Fatalf("cleanup retry: calls %d -> %d, err %v", before, keeper.prunes, err)
+	}
+}

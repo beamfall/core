@@ -175,6 +175,9 @@ func (s *Store) pruneOrphanedEngagementRowsLocked(ctx context.Context) (Engageme
 	if err := tx.Commit(); err != nil {
 		return EngagementPruneCounts{}, err
 	}
+	if counts.QueueRows > 0 {
+		return counts, s.pruneQueuePreviewsLocked(ctx)
+	}
 	return counts, nil
 }
 

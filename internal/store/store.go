@@ -1201,7 +1201,8 @@ type CertificationConstraint struct {
 
 // Store is the single SQL-backed catalog and events state owner.
 type Store struct {
-	mu sync.RWMutex
+	queuePreviews QueuePreviewKeeper
+	mu            sync.RWMutex
 	// health latches catalog/events corruption (CORE-0483); see sqliteHealth.
 	health *sqliteHealth
 	// liveIdentityMu serializes first-use key provisioning, lineup identity

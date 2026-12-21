@@ -214,7 +214,10 @@ func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID P
 	if err != nil {
 		return "", err
 	}
-	return token, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return token, s.pruneQueuePreviewsLocked(ctx)
 }
 
 func deleteProfileMediaRowsTx(ctx context.Context, tx *sql.Tx, profileID ProfileID, mediaID MediaID) error {
@@ -373,6 +376,11 @@ func (s *Store) resumeProfileDeleteStateLocked(ctx context.Context, state profil
 				return err
 			}
 
+			// A replay may skip the already committed events write. Always
+			// reconcile private sources before advancing the durable phase.
+			if err := s.pruneQueuePreviewsLocked(ctx); err != nil {
+				return err
+			}
 			state.Phase = profileDeleteEventsDeleted
 			if err := s.saveProfileDeleteStateLocked(ctx, state); err != nil {
 				return err

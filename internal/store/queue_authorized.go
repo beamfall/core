@@ -232,7 +232,7 @@ func (s *Store) writeQueue(ctx context.Context, auth QueueWriteAuthorization, ta
 	if err := policy.checkAccess(ctx, catalog, auth.Now()); err != nil {
 		return err
 	}
-	return events.Commit()
+	return s.commitPreviewQueue(ctx, catalog, events, policy.profileID, original, q.entries)
 }
 
 // beginCatalogPolicyTx lets cancellation abort connection acquisition while

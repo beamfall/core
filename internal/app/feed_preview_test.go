@@ -8,6 +8,8 @@ import (
 	"github.com/beamfall/core/internal/graph"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +112,42 @@ func TestFeedPreviewPlaysWithoutSubscription(t *testing.T) {
 		t.Fatalf("pick = %+v errors %s", picked, errs)
 	}
 
+	id := store.MediaID(picked.PreviewFeed.MediaID)
+	ctx := t.Context()
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	if _, ok := beamfall.feedPreviews.PreviewStreamForMedia(ctx, "other", id); ok {
+		t.Fatal("another profile used a live preview")
+	}
+	sourcePath := filepath.Join(cfg.DataDir, "queued-preview-sources", string(id))
+	if _, err := os.Stat(sourcePath); !os.IsNotExist(err) {
+		t.Fatal("unqueued preview persisted")
+	}
+	auth := store.QueueWriteAuthorization{ProfileID: "profile-default", SessionID: "session-manager", Filter: filter, Now: time.Now, ResolveCertification: func([]store.ProfileCertificationCeiling) []store.CertificationConstraint { return nil }}
+	if _, err := beamfall.store.QueueAddMany(ctx, auth, []store.MediaID{id}, store.QueueEnd); err != nil {
+		t.Fatal(err)
+	}
+	if stat, err := os.Stat(sourcePath); err != nil || stat.Mode().Perm() != 0600 {
+		t.Fatalf("private source: %v %v", stat, err)
+	}
+	later := time.Now().Add(48 * time.Hour)
+	beamfall.feedPreviews.now = func() time.Time { return later }
+	if err := beamfall.feedPreviews.admit(ctx, "other", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := beamfall.store.TrashExpiredPreviewMedia(ctx, later.Add(-store.PreviewMediaTTL), later); err != nil || n != 0 {
+		t.Fatalf("queued expiry: %d %v", n, err)
+	}
+	if err := beamfall.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(ctx, cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beamfall = reopened
+	if _, ok := beamfall.feedPreviews.PreviewStreamForMedia(ctx, "other", id); ok {
+		t.Fatal("restored another profile's source")
+	}
 	infoPayload, _ := json.Marshal(map[string]any{
 		"mediaID": picked.PreviewFeed.MediaID,
 		"capabilityProfile": map[string]any{
@@ -136,6 +174,12 @@ func TestFeedPreviewPlaysWithoutSubscription(t *testing.T) {
 		t.Fatalf("subscriptions after preview = %+v, %v; want none", subs, err)
 	}
 
+	if err := beamfall.store.QueueRemove(ctx, "profile-default", id, filter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sourcePath); !os.IsNotExist(err) {
+		t.Fatal("removed queue source still present")
+	}
 	// Progress made on the preview carries to the catalogue Media on follow.
 	resume := true
 	previewMedia := store.MediaID(picked.PreviewFeed.MediaID)
