@@ -3641,5 +3641,5 @@ function parseTimestampParam(raw: string | null): number | undefined {
 }
 
 export function playbackSharePath(mediaId: string, seconds: number): string {
-  return `/watch/${encodeURIComponent(mediaId)}?t=${Math.max(0, Math.floor(seconds))}`;
+  return `${mediaPath("watch", mediaId, "exact")}?t=${Math.max(0, Math.floor(seconds))}`;
 }
