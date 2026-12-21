@@ -63,7 +63,7 @@ const DIRECTION_LABELS: Record<LibraryDirection, StringKey> = {
   asc: "libraryBrowseAscending",
   desc: "libraryBrowseDescending",
 };
-const WATCH_LABELS: Record<string, StringKey> = {
+export const WATCH_LABELS: Record<string, StringKey> = {
   unwatched: "libraryBrowseWatchUnwatched",
   "in-progress": "libraryBrowseWatchInProgress",
   watched: "libraryBrowseWatchWatched",
@@ -120,6 +120,7 @@ export function LibraryBrowseToolbar({
   onUpdate,
   libraryName,
   timeline,
+  allowedSorts,
   leading,
   trailing,
 }: {
@@ -131,6 +132,8 @@ export function LibraryBrowseToolbar({
   libraryName: string;
   /** Whether the Library has a date to lay a Timeline along (CORE-2985). */
   timeline?: boolean;
+  /** Only offer ordering keys comparable across every source. */
+  allowedSorts?: readonly LibrarySort[];
   /** Placed after the search, such as the view switcher. */
   leading?: ReactNode;
   /** Placed at the end of the row, such as the poster size and display toggle. */
@@ -168,7 +171,7 @@ export function LibraryBrowseToolbar({
   const decades = withSelected(facets.decades, state.decade || undefined);
   const qualities =
     audioOnly && !state.quality ? [] : withSelected(facets.qualities, state.quality);
-  const sorts = LIBRARY_SORTS.filter(
+  const sorts = (allowedSorts ?? LIBRARY_SORTS).filter(
     (sort) =>
       sort === state.sort ||
       (sort === "timeline" ? !!timeline : !audioOnly || !LIBRARY_WATCHING_SORTS.includes(sort)),
@@ -508,7 +511,7 @@ function useSheetLayout(): boolean {
 // screen, a modal bottom sheet on a phone (CORE-1787). Both come from the
 // Base UI primitives, so aria-expanded, Escape, outside clicks and focus
 // return are theirs.
-function BrowseFilters({
+export function BrowseFilters({
   count,
   onClear,
   children,
@@ -580,7 +583,7 @@ function BrowseFilters({
 
 // One menu for the order: the sort field and the direction, each a radio
 // group, behind a button that names both.
-function SortMenu({
+export function SortMenu({
   sorts,
   sort,
   direction,
@@ -652,7 +655,7 @@ function SortMenu({
   );
 }
 
-function BrowseSelect({
+export function BrowseSelect({
   id,
   label,
   value,

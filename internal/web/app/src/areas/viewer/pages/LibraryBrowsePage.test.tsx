@@ -1,3 +1,4 @@
+import * as virtualGrid from "../components/useVirtualGrid";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -36,6 +37,7 @@ vi.mock("@/lib/session", () => ({
     manifest: {
       navigation: [
         { id: "films", view: "layout", layoutID: "l", libraryID: "lib", title: { en: "Films" } },
+        { id: "music", view: "layout", layoutID: "m", libraryID: "lib-m", title: { en: "Music" } },
         { id: "songs", view: "layout", layoutID: "k", libraryID: "lib-k", title: { en: "Songs" } },
         {
           id: "photos",
@@ -47,6 +49,7 @@ vi.mock("@/lib/session", () => ({
       ],
       libraries: [
         { id: "lib", pluginID: "films" },
+        { id: "lib-m", pluginID: "music" },
         { id: "lib-k", pluginID: "karaoke" },
         { id: "lib-p", pluginID: "photos" },
       ],
@@ -587,6 +590,51 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(screen.getByText("1,200 items")).toBeInTheDocument();
   });
 
+  it("seeks within 300,000 tracks and refetches an evicted page on return", async () => {
+    let start = 0;
+    const viewport = vi
+      .spyOn(virtualGrid, "useVirtualGrid")
+      .mockImplementation(({ itemCount }) => ({
+        startIndex: start,
+        endIndex: Math.min(itemCount, start + 24),
+        topPad: 0,
+        bottomPad: 0,
+      }));
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => ({
+      ...pageFor({ ...request, offset: 0 }),
+      total: 300000,
+      letters: [],
+      items: pageFor({ ...request, offset: 0 }).items.map((item, i) => ({
+        ...item,
+        mediaClass: "audio",
+        id: "track-" + (request.offset + i),
+        title: "Track " + (request.offset + i),
+      })),
+    }));
+    try {
+      const view = () => (
+        <I18nProvider>
+          <MemoryRouter initialEntries={["/n/music/all"]}>
+            <Routes>
+              <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+            </Routes>
+          </MemoryRouter>
+        </I18nProvider>
+      );
+      const ui = render(view());
+      for (const offset of [0, 150000, 299900, 0]) {
+        start = offset;
+        ui.rerender(view());
+        await screen.findByText("Track " + offset);
+        expect(document.querySelectorAll(".bf-card").length).toBeLessThanOrEqual(24);
+      }
+      expect(vi.mocked(fetchLibraryItems).mock.calls.map(([q]) => q.offset)).toEqual([
+        0, 150000, 299900, 0,
+      ]);
+    } finally {
+      viewport.mockRestore();
+    }
+  });
   function renderBrowse(url: string) {
     render(
       <I18nProvider>

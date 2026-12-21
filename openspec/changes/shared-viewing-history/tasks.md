@@ -6,5 +6,5 @@
 - [x] 1.5 Exercise compatible library suggestions, presentation and source selection across plugin types.
 
 Verification used isolated fixtures for playback, owner metadata and permission changes. The live preview still has a legacy remote adapter. No shared server rollout.
-- [ ] 1.6 Verify automatic grouping and custom group precedence.
-- [ ] 1.7 Verify customization, cancellation and restoration.
+- [x] 1.6 Verify automatic grouping and custom group precedence.
+- [x] 1.7 Verify customization, cancellation and restoration.

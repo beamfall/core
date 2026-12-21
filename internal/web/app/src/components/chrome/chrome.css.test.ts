@@ -119,6 +119,14 @@ describe("poster dominantColor backing and 140ms fade-in", () => {
     expect(rule).toMatch(/var\(--bf-poster-tint\)/);
   });
 
+  it("keeps artwork inside the frame on hover", () => {
+    const hover = rules('[data-register="viewer"] .bf-card:hover .bf-poster img').join("\n");
+    expect(hover).not.toMatch(/scale\(/);
+    expect(
+      rules('[data-register="viewer"] .bf-related-artwork .bf-card .bf-poster img').join(""),
+    ).toContain("object-fit: contain");
+  });
+
   it("fades card poster images from opacity 0 to 1 over 140ms while keeping other posters visible", () => {
     const base = rules('[data-register="viewer"] .bf-poster img').join("\n");
     const unloaded = rules('[data-register="viewer"] .bf-poster img[data-loaded="false"]').join(

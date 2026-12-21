@@ -1,0 +1,994 @@
+import { Play } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Button } from "@/components/ui/button";
+import { type Entry, local, type Member, memberKey } from "@/lib/circleDirectory";
+import { displayString } from "@/lib/display";
+import type { Section, SourceItem } from "@/lib/graphql/types";
+import { useDisplayLocale, useT } from "@/lib/i18n";
+import { usePersonal } from "../actions/SourceActions";
+import {
+  BrowseFilters,
+  BrowseSearch,
+  BrowseSelect,
+  LibraryBrowseToolbar,
+  SortMenu,
+  WATCH_LABELS,
+} from "../components/LibraryBrowseToolbar";
+import { LibraryDisplayToggle } from "../components/LibraryDisplayToggle";
+import { LibraryLetterRail } from "../components/LibraryLetterRail";
+import { LibraryHeading, LibraryPivotLinks } from "../components/LibraryPivots";
+import { MediaItemCard } from "../components/MediaItemCard";
+import { PosterSizeControl } from "../components/PosterSizeControl";
+import { SectionHeading, ShelfFrame } from "../components/SectionView";
+import { SmartStationsShelf } from "../components/SmartStationsShelf";
+import { ContainerTracks, TrackCopy } from "../components/TrackList";
+import type { CatalogIndex } from "../lib/catalogIndexes";
+import {
+  browseStateParams,
+  LIBRARY_SORTS,
+  LIBRARY_WATCH_STATES,
+  type LibraryBrowseState,
+  type LibraryViewMode,
+  libraryViewClass,
+} from "../lib/libraryBrowse";
+import { type Containers, useContainers, useRelatedAlbums } from "../lib/mergedContainers";
+import { viewerCopy } from "../lib/personalState";
+import { type combineIndexes, sharedSorts as sorts } from "../lib/sourceCatalog";
+import { compareParts } from "../lib/sourcePlayback";
+import { albumTrackRows, isAudioListing, listedRow } from "../lib/trackList";
+import { CircleCover } from "./CirclesPage";
+import { MergedSongbook } from "./MergedSongbook";
+import "./library-categories.css";
+
+type Hit = { item: Entry; source: string; mode?: string; libraryTitle: string };
+
+export function browseRows(rows: Hit[][], params: URLSearchParams) {
+  const watch = params.get("watch");
+  const sort = sorts.find((s) => s === params.get("sort")) ?? "title";
+  const direction = params.get("direction") === "desc" ? "desc" : "asc";
+  const items = rows.filter((row) => {
+    const state = row[0].item.engagement;
+    if (watch === "watched") return state?.completed;
+    if (watch === "in-progress") return !state?.completed && (state?.positionSeconds ?? 0) > 0;
+    if (watch === "unwatched") return !state?.completed;
+    return true;
+  });
+  if (sort === "title") {
+    if (direction === "desc") items.reverse();
+  } else {
+    const field =
+      sort === "year" ? "year" : sort === "duration" ? "durationSeconds" : "audienceScore";
+    items.sort(([a], [b]) => {
+      const x = a.item[field],
+        y = b.item[field];
+      if (x == null || y == null) return Number(x == null) - Number(y == null);
+      return direction === "desc" ? y - x : x - y;
+    });
+  }
+  return { items, sort, direction } as const;
+}
+
+export function Shelf({
+  title,
+  children,
+  seeAll,
+}: {
+  title: string;
+  children: ReactNode;
+  seeAll?: () => void;
+}) {
+  const rail = useRef<HTMLUListElement>(null);
+  return (
+    <section className="bf-section flex flex-col gap-3">
+      <SectionHeading title={title} onSeeAll={seeAll} />
+      <ShelfFrame enabled railRef={rail}>
+        <ul className="bf-shelf" ref={rail} aria-label={title}>
+          {children}
+        </ul>
+      </ShelfFrame>
+    </section>
+  );
+}
+
+export function CatalogCard({
+  hit,
+  to,
+  mode,
+  play,
+}: {
+  hit: Hit;
+  to: string;
+  mode: LibraryViewMode;
+  play?: () => void;
+}) {
+  const row = mode === "list" || mode === "table";
+  const item: SourceItem = { ...hit.item, kind: "media", engagement: hit.item.engagement };
+  return (
+    <MediaItemCard
+      item={item}
+      display={mode}
+      quickPlay={!!play}
+      showPlayButton={row && !!play}
+      destination={{
+        to,
+        play,
+        artwork: <CircleCover source={hit.source} id={item.id} className="size-full" />,
+      }}
+    />
+  );
+}
+
+function EntityShelf({
+  singlePeer = false,
+  mode = "poster",
+  section,
+  members,
+  chosen,
+  tab,
+  shelf,
+  square,
+  rows,
+  card,
+  tracks,
+  footer,
+}: {
+  singlePeer?: boolean;
+  mode?: LibraryViewMode;
+  section: Section;
+  members: Member[];
+  chosen?: Containers;
+  tab: string;
+  shelf: string | null;
+  square: boolean;
+  rows: Hit[][];
+  card: (row: Hit[], section?: string) => ReactNode;
+  tracks: ReactNode;
+  footer: ReactNode;
+}) {
+  const t = useT(),
+    locale = useDisplayLocale(),
+    navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const source = params.get("source") ?? "";
+  const selected = !!chosen;
+  const term = shelf ? (params.get("find") ?? "").trim() : "";
+  const directory = useContainers(
+    selected ? "" : (section.source.entityKind ?? ""),
+    members,
+    null,
+    null,
+    section.source.creditRole,
+    [],
+    section.source.creditRole ? "" : term,
+    false,
+    singlePeer,
+  );
+  const containers = selected ? chosen : directory;
+  const target = new URLSearchParams(source ? { source } : {});
+  target.set(tab === "all" ? "view" : "shelf", section.id);
+  const name = displayString(section.title, locale);
+  const parent = params.get("parent");
+  if (term) target.set("find", term);
+  const visible =
+    term && section.source.creditRole
+      ? containers.groups.filter((g) =>
+          g.title.toLocaleLowerCase().includes(term.trim().toLocaleLowerCase()),
+        )
+      : containers.groups;
+  const parentURL = (g: (typeof visible)[number]) => {
+    const url = new URLSearchParams(target);
+    url.set("parent", g.key);
+    if (g.copies.some((c) => c.offset > 0))
+      for (const m of members)
+        url.append(
+          "page",
+          String(g.copies.find((c) => memberKey(c.member) === memberKey(m))?.offset ?? 0),
+        );
+    return url;
+  };
+  const match = containers.match;
+  const albums = useRelatedAlbums(containers);
+  const cards = (shelf || section.kind === "grid" ? visible : visible.slice(0, 20)).map((g) => {
+    const url = parentURL(g);
+    return (
+      <li className="bf-card-shell list-none" key={g.key}>
+        <Link className="bf-card" to={"?" + url} aria-label={g.title}>
+          {mode !== "table" && (
+            <div
+              className={
+                mode === "thumbnail"
+                  ? "bf-poster bf-poster-wide"
+                  : square
+                    ? "bf-poster bf-poster-square"
+                    : "bf-poster"
+              }
+            >
+              <img
+                loading="lazy"
+                alt=""
+                className="size-full object-cover"
+                onError={(e) => {
+                  e.currentTarget.hidden = true;
+                }}
+                src={g.image}
+              />
+            </div>
+          )}
+          <div className="bf-card-copy">
+            <span className="bf-card-title" dir="auto">
+              {g.title}
+            </span>
+          </div>
+        </Link>
+      </li>
+    );
+  });
+  const albumLinks = match &&
+    (albums.items.length > 0 || albums.pending || albums.more || albums.failed) && (
+      <>
+        <SectionHeading title={t("assignLibraryAlbums")} />
+        <nav className="bf-pivots" aria-label={t("assignLibraryAlbums")}>
+          {albums.items.map((p) => {
+            const url = parentURL(match);
+            url.set("part", p.key);
+            return (
+              <Link
+                className="bf-pivot"
+                key={p.key}
+                aria-current={params.get("part") === p.key ? "page" : undefined}
+                to={"?" + url}
+              >
+                {p.title}
+              </Link>
+            );
+          })}
+        </nav>
+        {albums.pending && <p role="status">{t("loading")}</p>}
+        {albums.failed && (
+          <Button variant="ghost" onClick={containers.retry}>
+            {t("circleRetry")}
+          </Button>
+        )}
+        {albums.more && (
+          <Button variant="outline" disabled={albums.pending} onClick={albums.load}>
+            {t("circleLoadMore")}
+          </Button>
+        )}
+      </>
+    );
+  if (!cards.length && !shelf && !containers.failed.length && !containers.pending) return null;
+  return (
+    <div key={section.id} className="flex flex-col gap-3">
+      {!!containers.failed.length && (
+        <div role="alert">
+          {t("circleUnavailable", { source: containers.failed.join(", ") })}
+          <Button variant="ghost" onClick={containers.retry}>
+            {t("circleRetry")}
+          </Button>
+        </div>
+      )}
+      {containers.pending && !containers.groups.length && (!shelf || parent) ? (
+        <p role="status">{t("loading")}</p>
+      ) : parent && containers.chosen ? (
+        <>
+          <SectionHeading title={containers.chosen.title} />
+          {match
+            ? albumLinks
+            : containers.parts.length > 1 && (
+                <nav className="bf-pivots">
+                  {containers.parts.map((p) => {
+                    const url = new URLSearchParams(target);
+                    url.set("parent", parent);
+                    url.set("part", p.key);
+                    for (const offset of params.getAll("page")) url.append("page", offset);
+                    return (
+                      <Link
+                        key={p.key}
+                        className="bf-pivot"
+                        aria-current={
+                          (params.get("part") ?? containers.parts[0].key) === p.key
+                            ? "page"
+                            : undefined
+                        }
+                        to={"?" + url}
+                      >
+                        {p.title}
+                      </Link>
+                    );
+                  })}
+                </nav>
+              )}
+          {tracks ?? (
+            <ul className={libraryViewClass(mode)} aria-label={containers.chosen.title}>
+              {rows.map((row) => card(row, section.id))}
+            </ul>
+          )}
+          {footer}
+        </>
+      ) : shelf || section.kind === "grid" ? (
+        <>
+          <SectionHeading title={name} />
+          {shelf && (
+            <BrowseSearch
+              value={term}
+              label={t("libraryBrowseSearchLabel", { library: name })}
+              onCommit={(value) => {
+                const next = new URLSearchParams(params);
+                if (value) next.set("find", value);
+                else next.delete("find");
+                setParams(next, { replace: true });
+              }}
+            />
+          )}
+          {containers.earlier && (
+            <Button variant="outline" disabled={containers.pending} onClick={containers.previous}>
+              {t("circleEarlier")}
+            </Button>
+          )}
+          {!containers.pending &&
+            !containers.failed.length &&
+            !cards.length &&
+            !containers.more && <p className="bf-empty">{t("circleNoMatchingTitles")}</p>}
+          <ul className={libraryViewClass(mode)} aria-label={name} aria-busy={containers.pending}>
+            {cards}
+          </ul>
+          {containers.more && (
+            <Button variant="outline" disabled={containers.pending} onClick={containers.load}>
+              {t("circleLoadMore")}
+            </Button>
+          )}
+          {match && (
+            <>
+              {albumLinks}
+              {tracks ??
+                (rows.length > 0 && (
+                  <>
+                    <SectionHeading title={t("trackListLabel")} />
+                    <ul className={libraryViewClass(mode)} aria-label={t("trackListLabel")}>
+                      {rows.map((row) => card(row, section.id))}
+                    </ul>
+                  </>
+                ))}
+              {footer}
+            </>
+          )}
+        </>
+      ) : (
+        <Shelf title={name} seeAll={() => navigate("?" + target)}>
+          {cards}
+        </Shelf>
+      )}
+    </div>
+  );
+}
+export function MergedLibrary({
+  songbook = false,
+  indexed,
+  switcher,
+  square = false,
+  view,
+  folders = [],
+  containers,
+  entitySection,
+  shelves,
+  catalog,
+  group,
+  allLabel,
+  title,
+  members,
+  rows: rawRows,
+  tab,
+  mode,
+  chooseMode,
+  busy,
+  complete,
+  canPlay,
+  play,
+  playList,
+  itemKey,
+  footer,
+}: {
+  switcher?: ReactNode;
+  square?: boolean;
+  view?: string;
+  folders?: string[];
+  songbook?: boolean;
+  indexed?: ReturnType<typeof combineIndexes> & {
+    state: LibraryBrowseState;
+    jump: (i: number) => void;
+  };
+  catalog?: CatalogIndex;
+  containers?: Containers;
+  entitySection?: string;
+  shelves?: { section: Section; rows: Hit[][] }[];
+  group?: string;
+  allLabel?: Section["title"];
+  title: string;
+  members: Member[];
+  rows: Hit[][];
+  tab: string;
+  mode: LibraryViewMode;
+  chooseMode: (mode: LibraryViewMode) => void;
+  busy: boolean;
+  complete: boolean;
+  canPlay: (hit: Hit) => boolean;
+  play: (hit: Hit) => void;
+  playList?: (shuffle: boolean, select: (copies: Hit[]) => Hit[]) => void;
+  itemKey: (hit: Hit) => string;
+  footer: ReactNode;
+}) {
+  const t = useT();
+  const locale = useDisplayLocale();
+  const route = useParams();
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const base = group
+    ? "/merged/" + encodeURIComponent(group)
+    : "/shared/" +
+      encodeURIComponent(route.source ?? "") +
+      "/" +
+      encodeURIComponent(route.library ?? "");
+  const source = group ? (params.get("source") ?? "") : "";
+  const query = params.get("q") ?? "";
+  const watch = params.get("watch") ?? "";
+  const personal = usePersonal(members[0]?.pluginID);
+  const [filterPersonal, choosePersonal] = useState("");
+  const include = (copy: Hit) => {
+    const value = personal?.get(copy);
+    if (copy.source !== local && indexed) {
+      const state = viewerCopy(copy, value ?? {}).item.engagement;
+      if (indexed.state.watch === "watched" && !state?.completed) return false;
+      if (indexed.state.watch === "unwatched" && state?.completed) return false;
+      if (indexed.state.watch === "in-progress" && (state?.completed || !state?.positionSeconds))
+        return false;
+      if (indexed.state.minRating > (value?.rating ?? 0)) return false;
+    }
+    if (filterPersonal === "hidden") return !!value?.hidden;
+    if (value?.hidden) return false;
+    if (filterPersonal === "favorite") return !!value?.favorite;
+    if (filterPersonal === "watchlist") return !!value?.watchlisted;
+    if (filterPersonal.startsWith("list:"))
+      return !!value?.lists?.includes(filterPersonal.slice(5));
+    return true;
+  };
+  const project = (hit: Hit) => viewerCopy(hit, personal?.get(hit) ?? {});
+  const rows = rawRows
+    .map((row) => row.filter(include).map(project))
+    .filter((row) => row.length > 0);
+  const visible = rows;
+  const fallback = browseRows(visible, params);
+  const { sort, direction } = fallback;
+  const items = indexed ? visible : fallback.items;
+  const localMembers = members.filter(
+    (m) => m.source === local && (!source || memberKey(m) === source),
+  );
+  const heading = displayString(allLabel, locale) || t("libraryViewAll");
+  const link = (pivot: string) =>
+    base + (pivot ? "/" + pivot : "") + (source ? "?" + new URLSearchParams({ source }) : "");
+  const update = (patch: Record<string, string | undefined>) => {
+    const next = new URLSearchParams(params);
+    if ("source" in patch) {
+      next.delete("folder");
+      next.delete("parent");
+      next.delete("part");
+      next.delete("page");
+    }
+    for (const [key, value] of Object.entries(patch))
+      if (value) next.set(key, value);
+      else next.delete(key);
+    setParams(next, { replace: true });
+  };
+  const sourceSelect = group && (
+    <BrowseSelect
+      id="merged-server"
+      label={t("infoSource")}
+      value={source || "all"}
+      onChange={(v) => update({ source: v === "all" ? "" : v })}
+      options={[
+        { value: "all", label: t("circleAllServers") },
+        ...members.map((m) => ({
+          value: memberKey(m),
+          label: (m.source === local ? t("circleDevelopment") : m.source) + " · " + m.title,
+        })),
+      ]}
+    />
+  );
+  const card = (row: Hit[], section?: string) => {
+    const hit = row[0];
+    const key = itemKey(hit);
+    const detail = new URLSearchParams(params);
+    detail.set("item", key);
+    if (section && !tab && !params.has("parent")) detail.set("shelf", section);
+    return (
+      <CatalogCard
+        key={key}
+        hit={hit}
+        mode={tab === "all" || catalog?.selected ? mode : "poster"}
+        to={"?" + detail}
+        play={row.length === 1 && canPlay(hit) ? () => play(hit) : undefined}
+      />
+    );
+  };
+  const audioItems: SourceItem[] = entitySection
+    ? rows.map(([hit]) => ({ ...hit.item, kind: "media" }))
+    : [];
+  const listening = isAudioListing(audioItems, {});
+  function queueActions(groups: Hit[][]) {
+    if (!playList) return null;
+    if (
+      !groups.some((group) =>
+        group.some((h) => canPlay(h) && h.item.mediaClass === "audio" && !h.item.playsAlone),
+      )
+    )
+      return null;
+    function select(copies: Hit[]) {
+      const allowed = copies.filter(include).map(project);
+      if (entitySection) return allowed.sort(compareParts);
+      if (indexed) return allowed;
+      return browseRows(
+        allowed.map((h) => [h]),
+        params,
+      ).items.flat();
+    }
+    return (
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => playList(false, select)}>
+          {t("libraryBrowsePlayAll")}
+        </Button>
+        <Button disabled={busy} variant="outline" onClick={() => playList(true, select)}>
+          {t("libraryBrowseShuffle")}
+        </Button>
+      </div>
+    );
+  }
+  function audioTracks() {
+    const copies = new Map(audioItems.map((item, i) => [item, rows[i]]));
+    const metadata = Object.fromEntries(
+      audioItems.flatMap((item) => {
+        const info = listedRow(item);
+        return info ? [[item.id, info]] : [];
+      }),
+    );
+    const tracks = albumTrackRows(audioItems, metadata, new Set());
+    return (
+      <>
+        {queueActions(tracks.map((track) => copies.get(track.item)!))}
+        <ContainerTracks
+          tracks={tracks}
+          renderRow={(track) => {
+            const row = copies.get(track.item)!;
+            const hit = row[0];
+            const key = itemKey(hit);
+            const detail = new URLSearchParams(params);
+            detail.set("item", key);
+            return (
+              <li key={key} className="bf-card-shell bf-track">
+                <Link className="bf-track-row" aria-label={track.item.title} to={"?" + detail}>
+                  <TrackCopy row={track} />
+                </Link>
+                {row.length === 1 && canPlay(hit) && (
+                  <div className="bf-child-actions">
+                    <Button
+                      variant="ghost"
+                      className="bf-row-play bf-track-play-slot"
+                      aria-label={t("trackPlay", { title: track.item.title })}
+                      onClick={() => play(hit)}
+                    >
+                      <Play aria-hidden fill="currentColor" />
+                    </Button>
+                  </div>
+                )}
+              </li>
+            );
+          }}
+        />
+      </>
+    );
+  }
+  const shelf = entitySection ?? params.get("shelf");
+  const continuing = rows.filter(
+    ([h]) => !h.item.engagement?.completed && (h.item.engagement?.positionSeconds ?? 0) > 0,
+  );
+  const showLibrary = tab === "all";
+  const scoped = members.filter((m) => !source || memberKey(m) === source);
+  const groups = new Map<string, CatalogIndex["choices"]>();
+  for (const choice of catalog?.choices ?? []) {
+    const values = groups.get(choice.kind) ?? [];
+    values.push(choice);
+    groups.set(choice.kind, values);
+  }
+  const facets = tab === "collections" || tab === "categories";
+  const count = Number(!!source) + Number(!!watch);
+  const activeSource = members.find((m) => memberKey(m) === source);
+  return (
+    <div className="flex flex-col gap-5">
+      <LibraryHeading
+        heading={title}
+        aside={
+          songbook && !tab ? (
+            members.length > 1 ? (
+              sourceSelect
+            ) : null
+          ) : showLibrary && !entitySection && view !== "folders" ? (
+            complete && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {t("libraryBrowseCount", { count: items.length })}
+              </p>
+            )
+          ) : (
+            <PosterSizeControl className="ml-auto" />
+          )
+        }
+      >
+        <LibraryPivotLinks songbook={songbook} href={(path) => link(path.slice(1))} />
+      </LibraryHeading>
+      {source && !facets && !(songbook && !tab) && (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          {activeSource && (
+            <span>
+              {activeSource.source === local ? t("circleDevelopment") : activeSource.source} ·{" "}
+              {activeSource.title}
+            </span>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => update({ source: "" })}>
+            {t("circleAllServers")}
+          </Button>
+        </div>
+      )}
+      {showLibrary && !indexed && switcher}
+      {showLibrary && !listening && (entitySection || view === "folders") && (
+        <div className="bf-browse-toolbar">
+          {group && (
+            <BrowseFilters count={Number(!!source)} onClear={() => update({ source: "" })}>
+              {sourceSelect}
+            </BrowseFilters>
+          )}
+          <LibraryDisplayToggle mode={mode} onChange={chooseMode} />
+        </div>
+      )}
+      {!tab && !shelf && shelves && (localMembers.length > 0 || scoped.some((m) => m.stations)) && (
+        <SmartStationsShelf
+          key={JSON.stringify(scoped.map(memberKey))}
+          members={scoped}
+          libraryID={localMembers[0]?.id ?? ""}
+        />
+      )}
+      {songbook && !tab ? (
+        scoped.length > 0 && (
+          <MergedSongbook
+            key={JSON.stringify([scoped, localMembers])}
+            members={scoped}
+            hostIDs={localMembers.map((m) => m.id)}
+          />
+        )
+      ) : facets ? (
+        <>
+          {catalog?.pending && <p role="status">{t("loading")}</p>}
+          {!!catalog?.failed.length && (
+            <div role="alert">
+              {t("circleUnavailable", { source: catalog.failed.join(", ") })}
+              <Button variant="ghost" onClick={catalog.retry}>
+                {t("circleRetry")}
+              </Button>
+            </div>
+          )}
+          {params.has("bucket") ? (
+            <>
+              <Link className="bf-category-back" to={link(tab)}>
+                {t("back")}
+              </Link>
+              {catalog?.selected && (
+                <>
+                  <SectionHeading title={catalog.selected.name} />
+                  <ul
+                    className={libraryViewClass(mode)}
+                    aria-label={catalog.selected.name}
+                    aria-busy={busy}
+                  >
+                    {rows.map((row) => card(row))}
+                  </ul>
+                  {footer}
+                </>
+              )}
+              {complete && !catalog?.pending && !rows.length && (
+                <p className="bf-empty">{t("circleNoMatchingTitles")}</p>
+              )}
+            </>
+          ) : (
+            <>
+              {Array.from(groups, ([kind, choices]) => (
+                <section className="flex flex-col gap-3" key={kind}>
+                  {kind && (
+                    <SectionHeading
+                      title={(choices[0].title && displayString(choices[0].title, locale)) || kind}
+                    />
+                  )}
+                  <ul className={kind ? "bf-category-chips" : "bf-tile-grid"}>
+                    {choices.map((choice) => (
+                      <li key={choice.key}>
+                        <Link
+                          className={kind ? "bf-chip" : "bf-tile"}
+                          to={
+                            "?" +
+                            new URLSearchParams({
+                              ...(source ? { source } : {}),
+                              bucket: choice.key,
+                            })
+                          }
+                        >
+                          {choice.name}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              {catalog && !catalog.pending && !catalog.failed.length && !groups.size && (
+                <p className="bf-empty">
+                  {t(tab === "collections" ? "libraryCollectionsEmpty" : "libraryCategoriesEmpty")}
+                </p>
+              )}
+            </>
+          )}
+        </>
+      ) : view === "folders" ? (
+        <>
+          {group && !source ? (
+            <div className="bf-pivots">
+              {members.map((m) => (
+                <Button
+                  key={memberKey(m)}
+                  variant="ghost"
+                  onClick={() => update({ source: memberKey(m) })}
+                >
+                  {m.source === local ? t("circleDevelopment") : m.source} · {m.title}
+                </Button>
+              ))}
+            </div>
+          ) : (
+            <>
+              <nav className="bf-pivots">
+                {[t("libraryBrowseViewFolders"), ...params.getAll("folder")].map((name, i) => {
+                  const url = new URLSearchParams({
+                    view: "folders",
+                    ...(source ? { source } : {}),
+                  });
+                  for (const segment of params.getAll("folder").slice(0, i))
+                    url.append("folder", segment);
+                  return (
+                    <Link className="bf-pivot" key={url.toString()} to={"?" + url}>
+                      {name}
+                    </Link>
+                  );
+                })}
+              </nav>
+              <ul className="bf-tile-grid">
+                {folders.map((name) => {
+                  const url = new URLSearchParams(params);
+                  url.append("folder", name);
+                  return (
+                    <li key={name}>
+                      <Link className="bf-tile" to={"?" + url}>
+                        {name}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+              <ul className={libraryViewClass(mode)} aria-label={title}>
+                {rows.map((row) => card(row))}
+              </ul>
+              {footer}
+            </>
+          )}
+        </>
+      ) : showLibrary && !entitySection ? (
+        <>
+          {personal && (
+            <BrowseSelect
+              id="personal"
+              label={t("circlePersonal")}
+              value={filterPersonal || "all"}
+              onChange={(v) => choosePersonal(v === "all" ? "" : v)}
+              options={[
+                { value: "all", label: t("libraryBrowseAny") },
+                { value: "favorite", label: t("favoritesTitle") },
+                { value: "watchlist", label: t("circleWatchlist") },
+                { value: "hidden", label: t("hiddenItemsLabel") },
+                ...personal.lists.map((list) => ({ value: "list:" + list, label: list })),
+              ]}
+            />
+          )}
+          {queueActions(items)}
+          {indexed ? (
+            <>
+              <LibraryBrowseToolbar
+                allowedSorts={
+                  scoped.length > 1
+                    ? sorts
+                    : scoped.some((m) => m.source !== local)
+                      ? LIBRARY_SORTS.filter(
+                          (s) => !["rating", "plays", "last-watched", "timeline"].includes(s),
+                        )
+                      : undefined
+                }
+                state={indexed.state}
+                facets={indexed.facets}
+                audioOnly={square}
+                libraryName={title}
+                leading={switcher}
+                trailing={
+                  <>
+                    {sourceSelect}
+                    <PosterSizeControl />
+                    <LibraryDisplayToggle mode={mode} onChange={chooseMode} />
+                  </>
+                }
+                onUpdate={(patch) => {
+                  const next = browseStateParams({ ...indexed.state, ...patch });
+                  if (source) next.set("source", source);
+                  next.set("view", "media");
+                  setParams(next, { replace: true });
+                }}
+              />
+              {indexed.letters.length > 1 &&
+                indexed.state.sort === "title" &&
+                indexed.state.direction === "asc" && (
+                  <LibraryLetterRail
+                    letters={indexed.letters}
+                    current={null}
+                    onJump={indexed.jump}
+                  />
+                )}
+            </>
+          ) : (
+            <div className="bf-browse-toolbar">
+              <BrowseSearch
+                value={query}
+                label={t("libraryBrowseSearchLabel", { library: title })}
+                onCommit={(q) => update({ q })}
+              />
+              <div className="bf-browse-toolbar-end">
+                <BrowseFilters count={count} onClear={() => update({ source: "", watch: "" })}>
+                  {sourceSelect}
+                  <BrowseSelect
+                    id="merged-watch"
+                    label={t("gridProgressLabel")}
+                    value={watch || "any"}
+                    onChange={(v) => update({ watch: v === "any" ? "" : v })}
+                    options={[
+                      { value: "any", label: t("libraryBrowseAny") },
+                      ...LIBRARY_WATCH_STATES.map((v) => ({ value: v, label: t(WATCH_LABELS[v]) })),
+                    ]}
+                  />
+                </BrowseFilters>
+                <SortMenu
+                  sorts={sorts}
+                  sort={sort}
+                  direction={direction}
+                  onUpdate={(patch) =>
+                    update(patch.sort ? { sort: patch.sort } : { direction: patch.direction })
+                  }
+                />
+                <PosterSizeControl />
+                <LibraryDisplayToggle mode={mode} onChange={chooseMode} />
+              </div>
+            </div>
+          )}
+          <ul className={libraryViewClass(mode)} aria-label={title} aria-busy={busy}>
+            {items.map((row) => card(row))}
+          </ul>
+          {complete && !items.length && <p className="bf-empty">{t("circleNoMatchingTitles")}</p>}
+          {footer}
+        </>
+      ) : shelves ? (
+        <>
+          {shelf && (!showLibrary || params.has("parent")) && (
+            <Link
+              className="bf-category-back"
+              to={
+                showLibrary
+                  ? "?" +
+                    new URLSearchParams({
+                      ...(source ? { source } : {}),
+                      view: shelf,
+                      ...(params.has("find") ? { find: params.get("find") ?? "" } : {}),
+                    })
+                  : params.has("parent")
+                    ? "?" +
+                      new URLSearchParams({
+                        ...(source ? { source } : {}),
+                        shelf,
+                        ...(params.has("find") ? { find: params.get("find") ?? "" } : {}),
+                      })
+                    : link("")
+              }
+            >
+              {t("back")}
+            </Link>
+          )}
+          {shelves.map(({ section, rows: entries }) => {
+            if (shelf && section.id !== shelf) return null;
+            if (
+              section.source?.kind === "entity-items" &&
+              section.source.entityKind &&
+              !section.source.fieldFilters
+            ) {
+              return (
+                <EntityShelf
+                  singlePeer={!group}
+                  key={section.id}
+                  section={section}
+                  members={members.filter((m) => !source || memberKey(m) === source)}
+                  chosen={section.id === entitySection ? containers : undefined}
+                  tab={tab}
+                  shelf={shelf}
+                  square={square}
+                  mode={showLibrary ? mode : "poster"}
+                  rows={rows}
+                  card={card}
+                  tracks={listening && section.id === entitySection ? audioTracks() : null}
+                  footer={footer}
+                />
+              );
+            }
+            if (!entries.length) return null;
+            const name = displayString(section.title, locale);
+            if (shelf || section.kind === "grid")
+              return (
+                <section key={section.id} className="flex flex-col gap-3">
+                  <SectionHeading
+                    title={name}
+                    onSeeAll={
+                      shelf
+                        ? undefined
+                        : () => navigate(link("all") + (source ? "&" : "?") + "view=media")
+                    }
+                  />
+                  <ul className={libraryViewClass("poster")} aria-label={name}>
+                    {entries.map((row) => card(row, section.id))}
+                  </ul>
+                  {shelf && footer}
+                </section>
+              );
+            const target = new URLSearchParams(source ? { source } : {});
+            target.set("shelf", section.id);
+            return (
+              <Shelf key={section.id} title={name} seeAll={() => navigate("?" + target)}>
+                {entries.slice(0, 36).map((row) => card(row, section.id))}
+              </Shelf>
+            );
+          })}
+          {busy && <p role="status">{t("loading")}</p>}
+          {complete &&
+            !shelves.some(({ section }) => section.source.kind === "entity-items") &&
+            !rows.length && <p className="bf-empty">{t("circleNoMatchingTitles")}</p>}
+        </>
+      ) : (
+        <>
+          {!!continuing.length && (
+            <Shelf
+              title={t(
+                continuing[0][0].item.mediaClass === "audio"
+                  ? "lensOverlayContinueListening"
+                  : "lensOverlayContinueWatching",
+              )}
+            >
+              {continuing.map((row) => card(row))}
+            </Shelf>
+          )}
+          {!!rows.length && (
+            <Shelf title={heading} seeAll={() => navigate(link("all"))}>
+              {rows.slice(0, 48).map((row) => card(row))}
+            </Shelf>
+          )}
+          {busy && <p role="status">{t("loading")}</p>}
+          {complete && (!entitySection || shelf !== entitySection) && !rows.length && (
+            <p className="bf-empty">{t("circleNoMatchingTitles")}</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

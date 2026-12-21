@@ -23,7 +23,7 @@ import { PosterSizeControl } from "../components/PosterSizeControl";
 import type { SeeAllTarget } from "../components/SectionView";
 import { SmartStationsShelf } from "../components/SmartStationsShelf";
 import { ViewerActions } from "../components/ViewerActions";
-import { isKaraokeLibrary } from "../lib/karaoke";
+import { libraryPresentation } from "../lib/libraryPresentation";
 import { libraryOffersStations } from "../lib/radio";
 import { type HomeLibrarySeeAllState, seeAllTargetFor } from "../lib/seeall";
 import { LiveTvView } from "../live/LiveTvView";
@@ -74,10 +74,9 @@ export function BrowsePage() {
     return <Navigate to={nodePath(node.id, "", node.libraryID)} replace />;
   }
   const home = node?.id === HOME_NODE_ID;
-  const layout = (manifest?.layouts || []).find((l) => l.id === node?.layoutID) || null;
+  const pluginID = manifest?.libraries?.find((l) => l.id === node?.libraryID)?.pluginID;
+  const { layout, songbook: karaoke } = libraryPresentation(manifest, pluginID, node?.layoutID, t);
   const libraryID = node?.libraryID || "";
-  // A karaoke Library's own address is its Songbook (CORE-3362), not a hub.
-  const karaoke = isKaraokeLibrary(manifest, libraryID);
   // A live Library's own address is its lineup and guide (ADR-0244 D5, CORE-3778).
   const live = !karaoke && isLiveLibrary(manifest, plugins, libraryID);
 

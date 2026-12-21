@@ -1,0 +1,182 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useParams, useSearchParams } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { local, memberKey } from "@/lib/circleDirectory";
+import { I18nProvider } from "@/lib/i18n";
+import { useLibraryViewPlan } from "./LibraryViews";
+import { browseRows, MergedLibrary } from "./MergedLibrary";
+
+vi.mock("@/lib/session", () => ({
+  useViewerIdentity: () => null,
+  useSession: () => ({
+    manifest: {
+      navigation: [{ id: "books", libraryID: "a", view: "layout", layoutID: "books" }],
+      layouts: [
+        {
+          id: "books",
+          sections: [{ title: { en: "All Books" }, kind: "shelf", source: { kind: "all-items" } }],
+        },
+      ],
+    },
+  }),
+}));
+vi.mock("../components/PosterSizeControl", () => ({ PosterSizeControl: () => null }));
+afterEach(cleanup);
+const members = [
+  { source: local, id: "a", title: "Books", pluginID: "example" },
+  { source: "Production", id: "b", title: "Books", pluginID: "example" },
+];
+const first = {
+  source: local,
+  libraryTitle: "Books",
+  item: {
+    id: "a1",
+    title: "First",
+    mediaClass: "audio",
+    year: 2024,
+    durationSeconds: 200,
+    engagement: { positionSeconds: 20, durationSeconds: 200 },
+  },
+};
+const second = {
+  ...first,
+  item: {
+    id: "a2",
+    title: "Second",
+    mediaClass: "audio",
+    year: 2020,
+    durationSeconds: 300,
+    engagement: { completed: true },
+  },
+};
+function Page() {
+  const { pivot } = useParams();
+  return (
+    <MergedLibrary
+      group="test"
+      allLabel="All Books"
+      title="Books"
+      members={members}
+      rows={[[first], [second]]}
+      tab={pivot ?? ""}
+      mode="poster"
+      chooseMode={() => {}}
+      busy={false}
+      complete
+      canPlay={() => false}
+      play={() => {}}
+      itemKey={(h) => h.item.id}
+      footer={null}
+    />
+  );
+}
+function open(path: string) {
+  return render(
+    <I18nProvider initialLocale="en">
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/merged/test/:pivot?" element={<Page />} />
+        </Routes>
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+}
+it("uses native navigation and shelves, then opens the unified grid via See all", () => {
+  open("/merged/test");
+  expect(screen.getByRole("link", { name: "Recommended" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "Categories" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Collections" })).toBeInTheDocument();
+  expect(screen.queryByText("All servers")).toBeNull();
+  const shelf = screen.getByRole("list", { name: "All Books" });
+  expect(within(shelf).getAllByRole("link")).toHaveLength(2);
+  expect(shelf.querySelector(".bf-poster-square .bf-card-progress")).not.toBeNull();
+  expect(screen.getByRole("list", { name: "Continue Listening" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "See all" }));
+  expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("searchbox", { name: "Search Books" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Books" })).toHaveClass("bf-grid");
+});
+it("keeps a selected peer on links and excludes local indexes and disallowed play actions", () => {
+  const source = memberKey(members[1]);
+  open("/merged/test/all?" + new URLSearchParams({ source, q: "First" }));
+  expect(screen.getByRole("link", { name: "Categories" })).toHaveAttribute(
+    "href",
+    "/merged/test/categories?" + new URLSearchParams({ source }),
+  );
+  const href = screen.getByRole("link", { name: /^First/ }).getAttribute("href")!;
+  const params = new URL(href, "http://localhost").searchParams;
+  expect(params.get("source")).toBe(source);
+  expect(params.get("q")).toBe("First");
+  expect(params.get("item")).toBe(first.item.id);
+  expect(screen.queryByRole("button", { name: /Play First/ })).toBeNull();
+});
+it("sorts without mutating source groups or changing the preferred copy", () => {
+  const rows = [[first], [second]];
+  expect(browseRows(rows, new URLSearchParams("sort=year")).items).toEqual([[second], [first]]);
+  expect(browseRows(rows, new URLSearchParams("sort=duration&direction=desc")).items[0][0]).toBe(
+    second,
+  );
+  expect(browseRows(rows, new URLSearchParams("watch=in-progress")).items).toEqual([[first]]);
+  expect(browseRows(rows, new URLSearchParams("watch=watched")).items).toEqual([[second]]);
+  expect(rows[0][0]).toBe(first);
+});
+
+it("keeps the source restriction while switching between native browse views", () => {
+  const views = ["Artists", "Albums"].map((id) => ({
+    id,
+    title: { en: id },
+    kind: "shelf",
+    artworkSlot: "poster",
+    source: { kind: "entity-items", entityKind: id },
+  }));
+  function Harness() {
+    const [params, setParams] = useSearchParams();
+    const { view, switcher } = useLibraryViewPlan(
+      views.map((v) => ({ kind: v.id, label: v.title })),
+      undefined,
+      params.get("view"),
+      (view) => setParams({ source: params.get("source")!, view }),
+    );
+    return (
+      <>
+        <output data-testid="route">{params.toString()}</output>
+        <MergedLibrary
+          switcher={switcher}
+          view={view?.id}
+          group="test"
+          title="Music"
+          members={members}
+          rows={[]}
+          tab="all"
+          mode="poster"
+          chooseMode={() => {}}
+          busy={false}
+          complete
+          canPlay={() => false}
+          play={() => {}}
+          itemKey={(h) => h.item.id}
+          footer={null}
+        />
+      </>
+    );
+  }
+  const source = memberKey(members[1]);
+  render(
+    <I18nProvider>
+      <MemoryRouter
+        initialEntries={["/merged/test/all?" + new URLSearchParams({ source, part: "old" })]}
+      >
+        <Harness />
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+  for (const label of ["Albums", "Artists", "Folders"]) {
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    const params = new URLSearchParams(screen.getByTestId("route").textContent ?? "");
+    expect(params.get("view")).toBe(label === "Folders" ? "folders" : label);
+    expect(params.get("source")).toBe(source);
+    expect(params.has("part")).toBe(false);
+  }
+});

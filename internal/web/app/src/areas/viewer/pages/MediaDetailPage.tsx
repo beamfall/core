@@ -59,6 +59,7 @@ import { RefreshMetadataButton } from "../components/RefreshMetadataButton";
 import { SectionView } from "../components/SectionView";
 import { ContainerTracks } from "../components/TrackList";
 import { useListingRows } from "../components/useListingRows";
+import { useVideoCopies, VideoCopies } from "../components/VideoCopies";
 import { ViewerActions } from "../components/ViewerActions";
 import { WatchTogetherButton } from "../components/WatchTogetherButton";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
@@ -77,6 +78,7 @@ import {
   fetchMedia,
   fetchMediaDetailFields,
   type MediaDetail,
+  type MediaTrackVersion,
   mediaDetailCacheKey,
   mediaLinkState,
   readFeedEntryPreview,
@@ -143,9 +145,26 @@ const WRITER_JOBS = ["Writer", "Screenplay"];
 // viewer cache and revalidates behind it. "Unknown media" (missing or hidden,
 // no oracle) ends on the leak-safe NotAvailable surface; any other failure
 // with nothing to show offers a retry.
-export function MediaDetailPage() {
+export function MediaDetailPage({
+  shared,
+}: {
+  shared?: {
+    card: SourceItem;
+    /** No local media address is valid for a projection from another owner. */
+    external?: { artwork: ReactNode; byline: ReactNode; rows: ReactNode };
+    actions: (version: MediaTrackVersion | undefined, playLocal: () => void) => ReactNode;
+    back: () => void;
+  };
+} = {}) {
   // A readable address (CORE-2329) or a bare ID: the token names the item.
-  const { id: addressID, confirmed, pendingID } = useMediaAddress({ cachedDetail: true });
+  const address = useMediaAddress({ cachedDetail: true });
+  const {
+    id: addressID,
+    confirmed,
+    pendingID,
+  } = shared
+    ? { id: shared.external ? "" : shared.card.id, confirmed: false, pendingID: undefined }
+    : address;
   const mediaId = addressID ?? "";
   const location = useLocation();
   const navigate = useNavigate();
@@ -158,7 +177,13 @@ export function MediaDetailPage() {
     () => readViewerCache<MediaDetail>(identity, cacheKey) ?? null,
   );
   const [detailStatus, setStatus] = useState<Status>(detail ? "ready" : "loading");
-  const status = addressID === null ? "loading" : addressID === "" ? "missing" : detailStatus;
+  const status = shared?.external
+    ? "ready"
+    : addressID === null
+      ? "loading"
+      : addressID === ""
+        ? "missing"
+        : detailStatus;
   const [attempt, setAttempt] = useState(0);
   const recoveryEpoch = useServerRecoveryEpoch();
   const seenRecoveryEpochRef = useRef(recoveryEpoch);
@@ -172,7 +197,8 @@ export function MediaDetailPage() {
   const previewID = pendingID ?? mediaId;
   const preview = readMediaPreview(location.state, identity, previewID);
   const feedPreview = readFeedEntryPreview(location.state, identity, previewID);
-  const card: SourceItem | undefined = preview?.item ?? findCachedSectionItem(identity, previewID);
+  const card: SourceItem | undefined =
+    shared?.card ?? preview?.item ?? findCachedSectionItem(identity, previewID);
 
   // `attempt` is a dependency so that Try again re-runs the request.
   useEffect(() => {
@@ -219,8 +245,9 @@ export function MediaDetailPage() {
   }, [identity, mediaId, cacheKey, attempt]);
 
   // Between a route change and the effect, state still holds the previous item.
-  const current = detail?.media.id === mediaId ? detail : null;
+  const current = !shared?.external && detail?.media.id === mediaId ? detail : null;
   const media = current?.media;
+  const copies = useVideoCopies(shared ? undefined : (media ?? undefined));
   useCanonicalMediaAddress("media", media ?? null, confirmed);
 
   // Trigger 1: speculatively warm file metadata immediately on mount for
@@ -331,6 +358,7 @@ export function MediaDetailPage() {
   const canEditArtwork = isManager && session?.profile === "adult";
 
   function goBack() {
+    if (shared) return shared.back();
     withViewTransition(
       () => {
         // "default" is the entry the app was loaded on: nothing in-app to return to.
@@ -610,14 +638,18 @@ export function MediaDetailPage() {
   ].filter((item) => item.text !== "");
   const version = shownVersion(versions, trackPicks, profileID, mediaId);
   const showTrackPickers = !!media && hasTrackChoices(versions, trackPicks, profileID, mediaId);
-  const streamBadges = streamFacts(version, {
-    mono: t("trackChannelsMono"),
-    stereo: t("trackChannelsStereo"),
-    channels: (count) => t("trackChannelsCount", { count }),
-  });
+  const streamBadges =
+    shared || copies
+      ? []
+      : streamFacts(version, {
+          mono: t("trackChannelsMono"),
+          stereo: t("trackChannelsStereo"),
+          channels: (count) => t("trackChannelsCount", { count }),
+        });
   const categories = facts.categories.filter((group) => group.shown.length > 0);
   const creditRows = media ? detailCreditRows(media.credits) : [];
-  const fileFacts = media ? versionFileFacts(version, t, locale) : [];
+  // CORE-4726: the local file may not belong to any of the displayed sources.
+  const fileFacts = media && !shared && !copies ? versionFileFacts(version, t, locale) : [];
   const hasDetails = creditRows.length > 0 || fields.length > 0 || fileFacts.length > 0;
   // Until the item arrives, the stage keeps the space its backdrop, facts
   // and overview will take, so they do not push the page down (CORE-2509).
@@ -655,16 +687,16 @@ export function MediaDetailPage() {
 
   const meta = metaItems.length > 0 || streamBadges.length > 0;
 
-  return (
-    <AppShell actions={<ViewerActions />}>
-      <article className="bf-detail bf-media-detail" aria-labelledby={TITLE_ID}>
-        <DetailHeroLayout
-          as="section"
-          backdrop={backdrop ? <DetailBackdrop key={backdrop} url={backdrop} /> : undefined}
-          hasBackdrop={Boolean(backdrop || reserving)}
-          back={back}
-          wideArtwork={Boolean(still)}
-          artwork={
+  const article = (
+    <article className="bf-detail bf-media-detail" aria-labelledby={TITLE_ID}>
+      <DetailHeroLayout
+        as="section"
+        backdrop={backdrop ? <DetailBackdrop key={backdrop} url={backdrop} /> : undefined}
+        hasBackdrop={Boolean(backdrop || reserving)}
+        back={back}
+        wideArtwork={Boolean(still)}
+        artwork={
+          shared?.external?.artwork ?? (
             <DetailPoster
               url={poster}
               mediaClass={media?.mediaClass ?? card?.mediaClass}
@@ -676,349 +708,101 @@ export function MediaDetailPage() {
                   : undefined
               }
             />
-          }
-          eyebrow={
-            <>
-              {parents.length > 0 && (
-                <nav className="bf-detail-parents" aria-label={t("mediaDetailPartOf")}>
-                  <ol>
-                    {parents.map((parent) => (
-                      <li key={parent.id}>
-                        <Link to={`/entity/${encodeURIComponent(parent.id)}`}>{parent.title}</Link>
-                      </li>
-                    ))}
-                  </ol>
-                </nav>
-              )}
-              {feedShowLink && (
-                <nav className="bf-detail-parents" aria-label={t("mediaDetailPartOf")}>
-                  <ol>
-                    <li>
-                      <Link to={feedShowLink.to}>{feedShowLink.title}</Link>
+          )
+        }
+        eyebrow={
+          <>
+            {shared?.external?.byline}
+            {parents.length > 0 && (
+              <nav className="bf-detail-parents" aria-label={t("mediaDetailPartOf")}>
+                <ol>
+                  {parents.map((parent) => (
+                    <li key={parent.id}>
+                      <Link to={`/entity/${encodeURIComponent(parent.id)}`}>{parent.title}</Link>
                     </li>
-                  </ol>
-                </nav>
-              )}
-              {ordered && (
-                <p className="bf-detail-position">
-                  <Link to={`/entity/${encodeURIComponent(ordered.container.id)}`}>
-                    {ordered.containerText}
-                  </Link>
-                  {ordered.itemText && <span>{` · ${ordered.itemText}`}</span>}
-                </p>
-              )}
-              {series && (
-                <p className="bf-detail-position">
-                  <Link to={`/entity/${encodeURIComponent(series.id)}`} dir="auto">
-                    {series.title}
-                  </Link>
-                  <span>{` · ${t("mediaDetailSequenceNumber", {
-                    number: sequenceLabel(series.sequence, locale),
-                  })}`}</span>
-                </p>
-              )}
-            </>
-          }
-          title={heading}
-          titleId={TITLE_ID}
-          subtitle={
-            people.length > 0 ? (
-              <p className="bf-detail-people">
-                {people.map((person, index) => (
-                  <span key={person.id}>
-                    {index > 0 && ", "}
-                    <Link to={`/entity/${encodeURIComponent(person.id)}`} dir="auto">
-                      {person.title}
-                    </Link>
-                  </span>
-                ))}
+                  ))}
+                </ol>
+              </nav>
+            )}
+            {feedShowLink && (
+              <nav className="bf-detail-parents" aria-label={t("mediaDetailPartOf")}>
+                <ol>
+                  <li>
+                    <Link to={feedShowLink.to}>{feedShowLink.title}</Link>
+                  </li>
+                </ol>
+              </nav>
+            )}
+            {ordered && (
+              <p className="bf-detail-position">
+                <Link to={`/entity/${encodeURIComponent(ordered.container.id)}`}>
+                  {ordered.containerText}
+                </Link>
+                {ordered.itemText && <span>{` · ${ordered.itemText}`}</span>}
               </p>
-            ) : undefined
-          }
-          meta={
-            <>
-              {reserving && !meta && <FactsPlaceholder />}
-              {meta && (
-                <ul className="bf-detail-meta" aria-label={t("mediaDetailFacts")}>
-                  {metaItems.map((item) => (
-                    <li key={item.key} data-variant={item.variant}>
-                      {item.spoken ? (
-                        <>
-                          <span aria-hidden="true">{item.text}</span>
-                          <span className="sr-only">{item.spoken}</span>
-                        </>
-                      ) : (
-                        item.text
-                      )}
-                    </li>
-                  ))}
-                  {streamBadges.map((badge) => (
-                    <li key={badge.key} data-variant="stream">
-                      {badge.text}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {categories.length > 0 && (
-                <p className="bf-detail-categories">
-                  {categories.map((group, groupIndex) => (
-                    <span key={group.kind}>
-                      {groupIndex > 0 && (
-                        <span className="bf-detail-sep" aria-hidden="true">
-                          {" · "}
-                        </span>
-                      )}
-                      {group.shown.map((credit, index) => (
-                        <span key={credit.entityID || credit.title}>
-                          {index > 0 && ", "}
-                          {credit.entityID ? (
-                            <Link to={`/entity/${encodeURIComponent(credit.entityID)}`}>
-                              {credit.title}
-                            </Link>
-                          ) : (
-                            credit.title
-                          )}
-                        </span>
-                      ))}
-                    </span>
-                  ))}
-                </p>
-              )}
-            </>
-          }
-          body={
-            <>
-              {summary && <DetailOverview key={summary} text={summary} />}
-              {reserving && !summary && <OverviewPlaceholder />}
-              {crewLines.length > 0 && (
-                <dl className="bf-detail-crew">
-                  {crewLines.map((line) => (
-                    <div key={line.key}>
-                      <dt>{t(line.label, { count: line.people.length })}</dt>
-                      <dd>
-                        {line.people.map((person, index) => (
-                          <span key={person.entityID}>
-                            {index > 0 && ", "}
-                            <Link to={`/entity/${encodeURIComponent(person.entityID)}`}>
-                              {person.title}
-                            </Link>
-                          </span>
-                        ))}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-            </>
-          }
-          actions={
-            <div className="bf-detail-controls">
-              <div className="bf-detail-actions">
-                {askOnly ? (
-                  <AccessRequestControl
-                    mediaID={mediaId}
-                    request={media?.accessRequest}
-                    onSettled={() => setAttempt((n) => n + 1)}
-                  />
-                ) : (
-                  <>
-                    {/* The one accent-filled action on the page; Resume carries
-                    the progress along its bottom edge (CORE-2930). */}
-                    <span className="bf-detail-resume" data-progress={progress ? "" : undefined}>
-                      <button
-                        type="button"
-                        className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
-                        aria-label={t(
-                          progress ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel",
-                          {
-                            title,
-                          },
-                        )}
-                        onClick={() => watch(false)}
-                        onPointerEnter={preloadPlayer}
-                        onMouseEnter={schedulePlayPrewarm}
-                        onFocus={() => {
-                          preloadPlayer();
-                          schedulePlayPrewarm();
-                        }}
-                      >
-                        <Play aria-hidden />
-                        {progress
-                          ? isAudio
-                            ? t("mediaDetailResumeLeft", {
-                                left: timeLeftLabel(secondsLeft(progress), t),
-                              })
-                            : t("mediaDetailResume")
-                          : t("play")}
-                      </button>
-                      {progress && (
-                        <span
-                          className="bf-detail-progress-track"
-                          role="progressbar"
-                          aria-label={progressText}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={progress.percent}
-                          aria-valuetext={progressText}
-                        >
-                          <span
-                            className="bf-detail-progress-fill"
-                            style={{ width: `${progress.percent}%` }}
-                          />
-                        </span>
-                      )}
-                    </span>
-                  </>
-                )}
-                {progress && !askOnly && (
-                  <ActionTooltip label={t("mediaDetailStartOver")}>
-                    <button
-                      type="button"
-                      className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
-                      aria-label={t("mediaDetailStartOverLabel", { title })}
-                      title={t("mediaDetailStartOver")}
-                      onClick={() => watch(true)}
-                    >
-                      <RotateCcw aria-hidden />
-                    </button>
-                  </ActionTooltip>
-                )}
-                {next && !askOnly && (
-                  <Link
-                    to={mediaPath("media", next.id)}
-                    state={mediaLinkState(next, identity)}
-                    className={`${buttonVariants({ variant: "ghost", size: "lg" })} bf-detail-secondary`}
-                    aria-label={t(
-                      series ? "mediaDetailNextInSeriesLabel" : "mediaDetailNextLabel",
-                      { title: next.title },
-                    )}
-                  >
-                    {t(series ? "mediaDetailNextInSeries" : "mediaDetailNext")}
-                    <ChevronRight aria-hidden />
+            )}
+            {series && (
+              <p className="bf-detail-position">
+                <Link to={`/entity/${encodeURIComponent(series.id)}`} dir="auto">
+                  {series.title}
+                </Link>
+                <span>{` · ${t("mediaDetailSequenceNumber", {
+                  number: sequenceLabel(series.sequence, locale),
+                })}`}</span>
+              </p>
+            )}
+          </>
+        }
+        title={heading}
+        titleId={TITLE_ID}
+        subtitle={
+          people.length > 0 ? (
+            <p className="bf-detail-people">
+              {people.map((person, index) => (
+                <span key={person.id}>
+                  {index > 0 && ", "}
+                  <Link to={`/entity/${encodeURIComponent(person.id)}`} dir="auto">
+                    {person.title}
                   </Link>
-                )}
-                {mediaId && !askOnly && (
-                  <WatchTogetherButton
-                    mediaID={mediaId}
-                    title={title}
-                    positionSeconds={progress?.positionSeconds}
-                    iconOnly
-                  />
-                )}
-                {mediaId && !askOnly && (
-                  <PlayOnButton
-                    mediaID={mediaId}
-                    title={title}
-                    positionSeconds={progress?.positionSeconds}
-                    iconOnly
-                  />
-                )}
-                {mediaId && (
-                  <MediaDetailMoreMenu
-                    mediaID={mediaId}
-                    title={title}
-                    artwork={{
-                      poster: artworkSlotURL(art as SourceItem, "poster"),
-                      backdrop,
-                      thumb: artworkSlotURL(art as SourceItem, "thumb"),
-                    }}
-                    onSubtitleAdded={() => setTracksRefresh((n) => n + 1)}
-                    onEdited={() => setAttempt((n) => n + 1)}
-                  />
-                )}
-              </div>
-              {(mediaId || showTrackPickers || (canEditArtwork && media)) && (
-                <div className="bf-detail-secondary-row flex flex-wrap items-center gap-2">
-                  {/* The Profile's own state for this item (CORE-2436), keyed so a
-                      route change to another item starts from that item's state. */}
-                  {mediaId && (
-                    <ItemActions
-                      key={mediaId}
-                      target={{ mediaID: mediaId }}
-                      isAudio={(media?.mediaClass ?? card?.mediaClass) === "audio"}
-                      className="bf-detail-item-actions"
-                      favorite={!!media}
-                      favorited={media?.favorited}
-                      onWatched={onWatched}
-                    />
-                  )}
-                  {mediaId && showTrackPickers && (
-                    <span aria-hidden className="mx-1 h-4 w-px bg-border/50" />
-                  )}
-                  {media && (
-                    <MediaTrackPickers
-                      mediaID={mediaId}
-                      versions={versions}
-                      picks={trackPicks}
-                      onPick={setTrackPicks}
-                    />
-                  )}
-                  {(mediaId || showTrackPickers) && canEditArtwork && media && (
-                    <span aria-hidden className="mx-1 h-4 w-px bg-border/50" />
-                  )}
-                  {canEditArtwork && media && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <ActionTooltip label={t("assignEditMetadata")}>
-                        <Link
-                          className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
-                          to={`/manage/items/${encodeURIComponent(mediaId)}`}
-                          aria-label={t("assignEditMetadata")}
-                          title={t("assignEditMetadata")}
-                        >
-                          <Pencil aria-hidden />
-                        </Link>
-                      </ActionTooltip>
-                      <ActionTooltip label={t("markersEdit")}>
-                        <Link
-                          className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
-                          to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
-                          aria-label={t("markersEdit")}
-                          title={t("markersEdit")}
-                        >
-                          <SlidersHorizontal aria-hidden />
-                        </Link>
-                      </ActionTooltip>
-                      <AssignDialog
-                        key={mediaId}
-                        selection={[{ mediaID: mediaId, title, year: media.year }]}
-                        iconOnly
-                        onChanged={() => setAttempt((n) => n + 1)}
-                      />
-                      <RefreshMetadataButton
-                        key={`refresh-${mediaId}`}
-                        mediaID={mediaId}
-                        iconOnly
-                        onRefreshed={() => setAttempt((n) => n + 1)}
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          }
-          footer={status === "failed" && !media ? retry : undefined}
-        />
-
-        {media && castRow && (
-          <CastRow
-            credits={media.credits}
-            preview={{ max: CAST_PREVIEW_MAX, to: castCrewPath(mediaId) }}
-          />
-        )}
-
-        {/* Details renders with the item, before the rows that load on their
-            own, so their arrival does not move it (CORE-2509). */}
-        {hasDetails && (
-          <section className="bf-section flex flex-col gap-3" aria-labelledby="bf-media-fields">
-            <h2 id="bf-media-fields" className="bf-section-title">
-              <span>{t("mediaDetailDetails")}</span>
-            </h2>
-            <dl className="bf-metadata">
-              {creditRows.map((row) => (
-                <div key={row.key} className="contents">
-                  <dt>{displayString(row.label, locale)}</dt>
-                  <dd className="bf-detail-credits">
-                    {row.credits.map((credit, index) => (
+                </span>
+              ))}
+            </p>
+          ) : undefined
+        }
+        meta={
+          <>
+            {reserving && !meta && <FactsPlaceholder />}
+            {meta && (
+              <ul className="bf-detail-meta" aria-label={t("mediaDetailFacts")}>
+                {metaItems.map((item) => (
+                  <li key={item.key} data-variant={item.variant}>
+                    {item.spoken ? (
+                      <>
+                        <span aria-hidden="true">{item.text}</span>
+                        <span className="sr-only">{item.spoken}</span>
+                      </>
+                    ) : (
+                      item.text
+                    )}
+                  </li>
+                ))}
+                {streamBadges.map((badge) => (
+                  <li key={badge.key} data-variant="stream">
+                    {badge.text}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {categories.length > 0 && (
+              <p className="bf-detail-categories">
+                {categories.map((group, groupIndex) => (
+                  <span key={group.kind}>
+                    {groupIndex > 0 && (
+                      <span className="bf-detail-sep" aria-hidden="true">
+                        {" · "}
+                      </span>
+                    )}
+                    {group.shown.map((credit, index) => (
                       <span key={credit.entityID || credit.title}>
                         {index > 0 && ", "}
                         {credit.entityID ? (
@@ -1030,75 +814,337 @@ export function MediaDetailPage() {
                         )}
                       </span>
                     ))}
-                  </dd>
-                </div>
-              ))}
-              {fields.map((field, i) => (
-                <div key={`${field.name}-${i}`} className="contents">
-                  <dt>{displayString(field.label, locale)}</dt>
-                  <dd>{fieldDisplayValue(field, locale)}</dd>
-                </div>
-              ))}
-              {fileFacts.map((fact) => (
-                <div key={`file:${fact.key}`} className="contents">
-                  <dt>{fact.label}</dt>
-                  <dd>{fact.value}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        )}
+                  </span>
+                ))}
+              </p>
+            )}
+          </>
+        }
+        body={
+          <>
+            {summary && <DetailOverview key={summary} text={summary} />}
+            {reserving && !summary && <OverviewPlaceholder />}
+            {crewLines.length > 0 && (
+              <dl className="bf-detail-crew">
+                {crewLines.map((line) => (
+                  <div key={line.key}>
+                    <dt>{t(line.label, { count: line.people.length })}</dt>
+                    <dd>
+                      {line.people.map((person, index) => (
+                        <span key={person.entityID}>
+                          {index > 0 && ", "}
+                          <Link to={`/entity/${encodeURIComponent(person.entityID)}`}>
+                            {person.title}
+                          </Link>
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </>
+        }
+        actions={
+          <div className="bf-detail-controls">
+            <div className="bf-detail-actions">
+              {askOnly ? (
+                <AccessRequestControl
+                  mediaID={mediaId}
+                  request={media?.accessRequest}
+                  onSettled={() => setAttempt((n) => n + 1)}
+                />
+              ) : shared ? (
+                shared.actions(version, () => watch(false))
+              ) : copies ? (
+                <VideoCopies
+                  items={copies}
+                  current={mediaId}
+                  version={version}
+                  onPlay={(id) => {
+                    if (id === mediaId) watch(false);
+                    else
+                      navigate(mediaPath("watch", id), {
+                        state: { ...navTitleState(identity, title), startID: newStartID() },
+                      });
+                  }}
+                />
+              ) : (
+                <>
+                  {/* The one accent-filled action on the page; Resume carries
+                    the progress along its bottom edge (CORE-2930). */}
+                  <span className="bf-detail-resume" data-progress={progress ? "" : undefined}>
+                    <button
+                      type="button"
+                      className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
+                      aria-label={t(progress ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel", {
+                        title,
+                      })}
+                      onClick={() => watch(false)}
+                      onPointerEnter={preloadPlayer}
+                      onMouseEnter={schedulePlayPrewarm}
+                      onFocus={() => {
+                        preloadPlayer();
+                        schedulePlayPrewarm();
+                      }}
+                    >
+                      <Play aria-hidden />
+                      {progress
+                        ? isAudio
+                          ? t("mediaDetailResumeLeft", {
+                              left: timeLeftLabel(secondsLeft(progress), t),
+                            })
+                          : t("mediaDetailResume")
+                        : t("play")}
+                    </button>
+                    {progress && (
+                      <span
+                        className="bf-detail-progress-track"
+                        role="progressbar"
+                        aria-label={progressText}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={progress.percent}
+                        aria-valuetext={progressText}
+                      >
+                        <span
+                          className="bf-detail-progress-fill"
+                          style={{ width: `${progress.percent}%` }}
+                        />
+                      </span>
+                    )}
+                  </span>
+                </>
+              )}
+              {progress && !askOnly && !shared && (
+                <ActionTooltip label={t("mediaDetailStartOver")}>
+                  <button
+                    type="button"
+                    className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+                    aria-label={t("mediaDetailStartOverLabel", { title })}
+                    title={t("mediaDetailStartOver")}
+                    onClick={() => watch(true)}
+                  >
+                    <RotateCcw aria-hidden />
+                  </button>
+                </ActionTooltip>
+              )}
+              {next && !askOnly && (
+                <Link
+                  to={mediaPath("media", next.id)}
+                  state={mediaLinkState(next, identity)}
+                  className={`${buttonVariants({ variant: "ghost", size: "lg" })} bf-detail-secondary`}
+                  aria-label={t(series ? "mediaDetailNextInSeriesLabel" : "mediaDetailNextLabel", {
+                    title: next.title,
+                  })}
+                >
+                  {t(series ? "mediaDetailNextInSeries" : "mediaDetailNext")}
+                  <ChevronRight aria-hidden />
+                </Link>
+              )}
+              {mediaId && !askOnly && (
+                <WatchTogetherButton
+                  mediaID={mediaId}
+                  title={title}
+                  positionSeconds={progress?.positionSeconds}
+                  iconOnly
+                />
+              )}
+              {mediaId && !askOnly && (
+                <PlayOnButton
+                  mediaID={mediaId}
+                  title={title}
+                  positionSeconds={progress?.positionSeconds}
+                  iconOnly
+                />
+              )}
+              {mediaId && (
+                <MediaDetailMoreMenu
+                  mediaID={mediaId}
+                  title={title}
+                  artwork={{
+                    poster: artworkSlotURL(art as SourceItem, "poster"),
+                    backdrop,
+                    thumb: artworkSlotURL(art as SourceItem, "thumb"),
+                  }}
+                  onSubtitleAdded={() => setTracksRefresh((n) => n + 1)}
+                  onEdited={() => setAttempt((n) => n + 1)}
+                />
+              )}
+            </div>
+            {(mediaId || showTrackPickers || (canEditArtwork && media)) && (
+              <div className="bf-detail-secondary-row flex flex-wrap items-center gap-2">
+                {/* The Profile's own state for this item (CORE-2436), keyed so a
+                      route change to another item starts from that item's state. */}
+                {mediaId && (
+                  <ItemActions
+                    key={mediaId}
+                    target={{ mediaID: mediaId }}
+                    isAudio={(media?.mediaClass ?? card?.mediaClass) === "audio"}
+                    className="bf-detail-item-actions"
+                    favorite={!!media}
+                    favorited={media?.favorited}
+                    onWatched={onWatched}
+                  />
+                )}
+                {mediaId && showTrackPickers && (
+                  <span aria-hidden className="mx-1 h-4 w-px bg-border/50" />
+                )}
+                {media && (
+                  <MediaTrackPickers
+                    mediaID={mediaId}
+                    versions={versions}
+                    picks={trackPicks}
+                    onPick={setTrackPicks}
+                  />
+                )}
+                {(mediaId || showTrackPickers) && canEditArtwork && media && (
+                  <span aria-hidden className="mx-1 h-4 w-px bg-border/50" />
+                )}
+                {canEditArtwork && media && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <ActionTooltip label={t("assignEditMetadata")}>
+                      <Link
+                        className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
+                        to={`/manage/items/${encodeURIComponent(mediaId)}`}
+                        aria-label={t("assignEditMetadata")}
+                        title={t("assignEditMetadata")}
+                      >
+                        <Pencil aria-hidden />
+                      </Link>
+                    </ActionTooltip>
+                    <ActionTooltip label={t("markersEdit")}>
+                      <Link
+                        className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
+                        to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
+                        aria-label={t("markersEdit")}
+                        title={t("markersEdit")}
+                      >
+                        <SlidersHorizontal aria-hidden />
+                      </Link>
+                    </ActionTooltip>
+                    <AssignDialog
+                      key={mediaId}
+                      selection={[{ mediaID: mediaId, title, year: media.year }]}
+                      iconOnly
+                      onChanged={() => setAttempt((n) => n + 1)}
+                    />
+                    <RefreshMetadataButton
+                      key={`refresh-${mediaId}`}
+                      mediaID={mediaId}
+                      iconOnly
+                      onRefreshed={() => setAttempt((n) => n + 1)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        }
+        footer={status === "failed" && !media ? retry : undefined}
+      />
 
-        {media && isAudio && (
-          <MediaChapters
-            mediaID={mediaId}
-            positionSeconds={progress?.positionSeconds}
-            playable={!askOnly}
-          />
-        )}
+      {media && castRow && (
+        <CastRow
+          credits={media.credits}
+          preview={{ max: CAST_PREVIEW_MAX, to: castCrewPath(mediaId) }}
+        />
+      )}
 
-        {media && isAudio && <MediaBookmarks mediaID={mediaId} playable={!askOnly} />}
+      {/* Details renders with the item, before the rows that load on their
+            own, so their arrival does not move it (CORE-2509). */}
+      {hasDetails && (
+        <section className="bf-section flex flex-col gap-3" aria-labelledby="bf-media-fields">
+          <h2 id="bf-media-fields" className="bf-section-title">
+            <span>{t("mediaDetailDetails")}</span>
+          </h2>
+          <dl className="bf-metadata">
+            {creditRows.map((row) => (
+              <div key={row.key} className="contents">
+                <dt>{displayString(row.label, locale)}</dt>
+                <dd className="bf-detail-credits">
+                  {row.credits.map((credit, index) => (
+                    <span key={credit.entityID || credit.title}>
+                      {index > 0 && ", "}
+                      {credit.entityID ? (
+                        <Link to={`/entity/${encodeURIComponent(credit.entityID)}`}>
+                          {credit.title}
+                        </Link>
+                      ) : (
+                        credit.title
+                      )}
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            ))}
+            {fields.map((field, i) => (
+              <div key={`${field.name}-${i}`} className="contents">
+                <dt>{displayString(field.label, locale)}</dt>
+                <dd>{fieldDisplayValue(field, locale)}</dd>
+              </div>
+            ))}
+            {fileFacts.map((fact) => (
+              <div key={`file:${fact.key}`} className="contents">
+                <dt>{fact.label}</dt>
+                <dd>{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
 
-        {media && <MediaRelationRows mediaID={mediaId} />}
+      {media && isAudio && (
+        <MediaChapters
+          mediaID={mediaId}
+          positionSeconds={progress?.positionSeconds}
+          playable={!askOnly}
+        />
+      )}
 
-        {context.container && siblingTracks && siblingTracks.length > 0 && (
-          <ContainerTracks
-            tracks={siblingTracks}
-            currentID={mediaId}
-            sequenced={Boolean(series) || Boolean(media?.playsAlone)}
-            title={
-              <Link to={`/entity/${encodeURIComponent(context.container.id)}`}>
-                {context.container.title}
-              </Link>
-            }
-          />
-        )}
+      {media && isAudio && <MediaBookmarks mediaID={mediaId} playable={!askOnly} />}
 
-        {context.container && !siblingTracks && !siblingsPending && moreIn.length > 0 && (
-          <SectionView
-            section={{
-              id: "media-more-in",
-              kind: "shelf",
-              title: t("mediaDetailMoreIn", { title: context.container.title }),
-              artworkSlot: "poster",
-              source: { kind: "more-in" },
-            }}
-            items={moreIn}
-            navigationID={`media:${mediaId}`}
-          />
-        )}
+      {media && <MediaRelationRows mediaID={mediaId} />}
 
-        {media && (
-          <MediaMoreRows
-            mediaID={mediaId}
-            credits={media.credits}
-            mediaClass={media.mediaClass}
-            exclude={context.items}
-          />
-        )}
-      </article>
-    </AppShell>
+      {context.container && siblingTracks && siblingTracks.length > 0 && (
+        <ContainerTracks
+          tracks={siblingTracks}
+          currentID={mediaId}
+          sequenced={Boolean(series) || Boolean(media?.playsAlone)}
+          title={
+            <Link to={`/entity/${encodeURIComponent(context.container.id)}`}>
+              {context.container.title}
+            </Link>
+          }
+        />
+      )}
+
+      {context.container && !siblingTracks && !siblingsPending && moreIn.length > 0 && (
+        <SectionView
+          section={{
+            id: "media-more-in",
+            kind: "shelf",
+            title: t("mediaDetailMoreIn", { title: context.container.title }),
+            artworkSlot: "poster",
+            source: { kind: "more-in" },
+          }}
+          items={moreIn}
+          navigationID={`media:${mediaId}`}
+        />
+      )}
+
+      {media && (
+        <MediaMoreRows
+          mediaID={mediaId}
+          credits={media.credits}
+          mediaClass={media.mediaClass}
+          exclude={context.items}
+        />
+      )}
+      {shared?.external?.rows}
+    </article>
   );
+  return shared ? article : <AppShell actions={<ViewerActions />}>{article}</AppShell>;
 }
 
 /** The position line of an ordered item: "Part 2" (its container) and "Chapter 5" (itself). */

@@ -3,10 +3,16 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { local } from "@/lib/circleDirectory";
 import type { PartySession } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import type { LibraryItemsPage, LibraryItemsRequest } from "../lib/libraryBrowse";
+import {
+  DEFAULT_BROWSE_STATE,
+  type LibraryItemsPage,
+  type LibraryItemsRequest,
+} from "../lib/libraryBrowse";
+import { type SongCatalog, songCatalog } from "../lib/mergedSongbook";
 import { KaraokeSongbook } from "./KaraokeSongbook";
 
 // CORE-3362: the karaoke Library's Songbook.
@@ -62,7 +68,11 @@ function Where() {
   return <output data-testid="where">{useLocation().pathname}</output>;
 }
 
-function renderSongbook(session: PartySession | null, run = vi.fn(async () => true)) {
+function renderSongbook(
+  session: PartySession | null,
+  run = vi.fn(async () => true),
+  catalog?: SongCatalog,
+) {
   render(
     <I18nProvider>
       <MemoryRouter initialEntries={["/n/karaoke"]}>
@@ -70,7 +80,9 @@ function renderSongbook(session: PartySession | null, run = vi.fn(async () => tr
         <Routes>
           <Route
             path="*"
-            element={<KaraokeSongbook libraryID={LIBRARY} session={session} run={run} />}
+            element={
+              <KaraokeSongbook catalog={catalog} libraryID={LIBRARY} session={session} run={run} />
+            }
           />
         </Routes>
       </MemoryRouter>
@@ -245,3 +257,141 @@ describe("KaraokeSongbook", () => {
     expect(screen.getByRole("button", { name: "LRC · 2 songs" })).toBeInTheDocument();
   });
 });
+
+it("keeps remote-only songs out of the host queue and honors browse-only access", async () => {
+  const play = vi.fn();
+  const member = { id: LIBRARY, title: "Remote", source: "Production", pluginID: "karaoke" };
+  const catalog: SongCatalog = {
+    read: async () => page(SONGS),
+    copy: (item) => ({ item, member: { ...member, mode: item.id === "m2" ? "browse" : "direct" } }),
+    play,
+  };
+  renderSongbook(party(), undefined, catalog);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Play Dancing Queen" }));
+  expect(play).toHaveBeenCalledWith(SONGS[0]);
+  expect(screen.getByRole("button", { name: "Play Waterloo" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /for a singer/ })).toBeNull();
+  expect(partyAdd).not.toHaveBeenCalled();
+});
+it("groups matching copies and prefers host copies without losing letter seeks", async () => {
+  const member = { id: LIBRARY, title: "Songs", source: local, pluginID: "karaoke" };
+  const first = { ...SONGS[0], id: "media-sample1-0123456789abcdef0" };
+  fetchLibraryItems.mockImplementation(async ({ libraryID, offset }) => {
+    const items = libraryID === LIBRARY ? [first, SONGS[1]] : [first, SONGS[2]];
+    return {
+      ...page(items.slice(offset)),
+      total: 2,
+      letters:
+        libraryID === LIBRARY
+          ? [{ letter: "A", offset: 0, count: 2 }]
+          : [
+              { letter: "A", offset: 0, count: 1 },
+              { letter: "B", offset: 1, count: 1 },
+            ],
+    };
+  });
+  const catalog = songCatalog([member, { ...member, id: "second" }], "en", vi.fn(), vi.fn());
+  const request = {
+    libraryID: LIBRARY,
+    limit: 100,
+    offset: 0,
+    fieldSort: "artist",
+    state: DEFAULT_BROWSE_STATE,
+  };
+  const result = await catalog.read(request);
+  expect(result.items.map((i) => i.title)).toEqual(SONGS.map((s) => s.title));
+  expect(result.total).toBe(3);
+  expect(catalog.copy(result.items[0])?.member.source).toBe(local);
+  const jump = await catalog.read({ ...request, offset: result.letters[1].offset });
+  expect(jump.items).toEqual([SONGS[2]]);
+});
+
+function largeSongs(offset: number, count = 100) {
+  const total = 50100;
+  const items = Array.from({ length: Math.min(count, total - offset) }, (_, j) => {
+    const n = offset + j;
+    return song(
+      "media-sample1-" + n.toString(16).padStart(17, "0"),
+      "Song " + n,
+      (n < 50000 ? "A" : "Z") + " Singer",
+    );
+  });
+  return {
+    ...page(items),
+    total,
+    letters: [
+      { letter: "A", offset: 0, count: 50000 },
+      { letter: "Z", offset: 50000, count: 100 },
+    ],
+  };
+}
+it("opens two 50,100-song libraries with two reads, jumps to Z directly and pages backward", async () => {
+  const member = { id: LIBRARY, title: "Songs", source: local, pluginID: "karaoke" };
+  const remote = { ...member, id: "remote", source: "Production", mode: "direct" };
+  const requests: number[] = [];
+  const fake = vi.fn(async (input: string | URL | Request) => {
+    const offset = Number(
+      new URL(String(input), "https://test.invalid").searchParams.get("offset"),
+    );
+    requests.push(offset);
+    const data = largeSongs(offset);
+    return new Response(
+      JSON.stringify({
+        ...data,
+        index: "browse",
+        library: remote.id,
+        plugin: remote.pluginID,
+        next: offset + data.items.length,
+        items: data.items.map((item, i) => ({
+          ...item,
+          position: offset + i,
+          libraryID: remote.id,
+        })),
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fake);
+  try {
+    fetchLibraryItems.mockImplementation(async ({ offset, limit }) => largeSongs(offset, limit));
+    const catalog = songCatalog([remote, member], "en", vi.fn(), vi.fn());
+    const request = {
+      libraryID: LIBRARY,
+      limit: 100,
+      offset: 0,
+      fieldSort: "artist",
+      state: DEFAULT_BROWSE_STATE,
+    };
+    const first = await catalog.read(request);
+    expect(first.items).toHaveLength(100);
+    expect(first.items.every((i) => catalog.copy(i)?.member.source === local)).toBe(true);
+    expect(requests).toEqual([0]);
+    expect(fetchLibraryItems).toHaveBeenCalledTimes(1);
+    const last = await catalog.read({ ...request, offset: first.letters[1].offset });
+    expect(last.items[0].title).toBe("Song 50000");
+    expect(last.cursor?.more).toBe(false);
+    const prior = await catalog.read(request, undefined, { at: last.cursor!.before, back: true });
+    expect(prior.items[0].title).toBe("Song 49900");
+    expect(requests).toEqual([0, 50000, 49900]);
+    expect(fetchLibraryItems.mock.calls.map(([r]) => r.offset)).toEqual(requests);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("bounds the rendered window and restores earlier pages without re-reading the catalog", async () => {
+  fetchLibraryItems.mockImplementation(async ({ offset, limit }) => largeSongs(offset, limit));
+  renderSongbook(null);
+  await screen.findByText("Song 0");
+  const user = userEvent.setup();
+  for (let i = 1; i <= 4; i++) {
+    await user.click(screen.getByText("Load more songs"));
+    await screen.findByText("Song " + i * 100);
+    expect(document.querySelectorAll(".bf-song").length).toBeLessThanOrEqual(300);
+  }
+  expect(screen.queryByText("Song 0")).toBeNull();
+  await user.click(screen.getByText("Show earlier songs"));
+  await screen.findByText("Song 100");
+  expect(screen.queryByText("Song 400")).toBeNull();
+  expect(document.querySelectorAll(".bf-song")).toHaveLength(300);
+  expect(fetchLibraryItems.mock.calls.map(([r]) => r.offset)).toEqual([0, 100, 200, 300, 400, 100]);
+}, 15000);

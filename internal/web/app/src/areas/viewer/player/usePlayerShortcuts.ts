@@ -16,6 +16,7 @@ import {
 } from "./playerShortcuts";
 import { fadeBaseVolume } from "./trackFade";
 import type { MenuOption } from "./useLiveTracks";
+import { seekFromControls } from "./viewerSeek";
 
 // The player's window keydown listener (CORE-1682). Keys resolve through the
 // shared shortcut table; input aimed at a control, field, menu or dialog stays
@@ -197,7 +198,7 @@ function apply(
       return;
     }
     const duration = Number.isFinite(video.duration) ? video.duration : Infinity;
-    video.currentTime = Math.max(0, Math.min(duration, seconds));
+    seekFromControls(video, Math.max(0, Math.min(duration, seconds)));
   };
   switch (shortcut.action) {
     case "togglePlay":
@@ -268,7 +269,8 @@ function apply(
         h.multipart?.position() ?? currentStream * scale,
         shortcut.action === "nextChapter" ? 1 : -1,
       );
-      if (h.multipart && target !== null) return h.multipart.seek(target);
+      if (video && h.multipart && target !== null)
+        return seekFromControls(video, target, h.multipart);
       return seekTo(target === null ? null : target / scale);
     }
     case "previousItem":
@@ -280,8 +282,12 @@ function apply(
     case "nextVisual":
       return h.onNextVisual?.();
     case "seekPercent": {
-      if (h.multipart)
-        return h.multipart.seek((h.multipart.durationSeconds * (shortcut.percent ?? 0)) / 100);
+      if (video && h.multipart)
+        return seekFromControls(
+          video,
+          (h.multipart.durationSeconds * (shortcut.percent ?? 0)) / 100,
+          h.multipart,
+        );
       const dur = h.streamDuration ? h.streamDuration() : (video?.duration ?? 0);
       if (video && Number.isFinite(dur) && dur > 0) {
         seekTo((dur * (shortcut.percent ?? 0)) / 100);

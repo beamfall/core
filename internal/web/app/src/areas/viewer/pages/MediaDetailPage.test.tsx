@@ -1,3 +1,10 @@
+import { fetchLibraryItems } from "../lib/libraryBrowse";
+
+vi.mock("../lib/libraryBrowse", async (original) => ({
+  ...(await original<typeof import("../lib/libraryBrowse")>()),
+  fetchLibraryItems: vi.fn(),
+}));
+
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -781,6 +788,65 @@ describe("MediaDetailPage", () => {
     ).toHaveAttribute("href", "/entity/s3");
     fireEvent.click(links[2]);
     expect(screen.getByTestId("path")).toHaveTextContent("/entity/s1");
+  });
+
+  it("opens the chosen alternate file without carrying over the feature's track picks", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      ...media,
+      libraryID: "library",
+      mediaClass: "video",
+    });
+    const base = { ...card, year: 2001, mediaClass: "video", summary: "Same synopsis" };
+    vi.mocked(fetchLibraryItems).mockResolvedValueOnce({
+      total: 2,
+      letters: [],
+      dates: [],
+      facets: { groupings: [], decades: [], qualities: [], fields: [] },
+      items: [
+        { ...base, id: "clip", durationSeconds: 180 },
+        { ...base, durationSeconds: 8734 },
+      ],
+    });
+    renderAt(["/media/m1"]);
+    const clip = await screen.findByRole("button", { name: /Play 3:00/ });
+    expect(screen.getByRole("button", { name: /Play 2:25:34/ })).toBeTruthy();
+    fireEvent.click(clip);
+    expect((await screen.findByTestId("path")).textContent).toBe("/watch/clip");
+    expect(watchState().tracks).toBeUndefined();
+  });
+
+  it("keeps local file facts out of shared Details (CORE-4726)", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({ ...media, credits: [] });
+    vi.mocked(fetchMediaDetailFields).mockResolvedValue([
+      { name: "country", type: "text", value: "Canada", label: { en: "Country" } },
+    ]);
+    vi.mocked(fetchMediaTracks).mockResolvedValue([
+      {
+        id: "local",
+        label: "Local version",
+        videoCodec: "hevc",
+        audioTracks: [{ streamIndex: 1, codec: "aac", language: "eng", channels: 2 }],
+        captionTracks: [],
+      },
+    ]);
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <MediaDetailPage
+            shared={{
+              card: { id: "m1", kind: "media", title: "Shared" },
+              actions: (version) => <span>{version?.id === "local" && "Play Production"}</span>,
+              back: vi.fn(),
+            }}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await screen.findByText("Play Production");
+    const details = (await screen.findByText("Canada")).closest("section");
+    expect(Array.from(details!.querySelectorAll("dt"), (dt) => dt.textContent)).toEqual([
+      "Country",
+    ]);
   });
 
   it("lists credits by kind and job and the shown Version's file in Details (CORE-2508)", async () => {

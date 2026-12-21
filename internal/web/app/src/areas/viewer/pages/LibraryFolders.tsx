@@ -41,7 +41,7 @@ export function LibraryFolders({
   const t = useT();
   const [searchParams] = useSearchParams();
   const path = folderPath(searchParams);
-  const [page, setPage] = useState<LibraryFolderPage | null>(null);
+  const [page, setPage] = useState<(LibraryFolderPage & { start: number }) | null>(null);
   const [failed, setFailed] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
@@ -49,7 +49,7 @@ export function LibraryFolders({
   const engagementEpoch = useEngagementEpoch();
   const folderKey = `${libraryID}\n${path}\n${retryTick}`;
   const seenFolderKeyRef = useRef(folderKey);
-  const pageRef = useRef<LibraryFolderPage | null>(null);
+  const pageRef = useRef<(LibraryFolderPage & { start: number }) | null>(null);
   pageRef.current = page;
   const loadSeqRef = useRef(0);
 
@@ -57,6 +57,7 @@ export function LibraryFolders({
     loadSeqRef.current += 1;
     const sameFolder = seenFolderKeyRef.current === folderKey;
     seenFolderKeyRef.current = folderKey;
+    const start = sameFolder ? (pageRef.current?.start ?? 0) : 0;
     const loadedCount = sameFolder ? (pageRef.current?.items.length ?? 0) : 0;
     if (!sameFolder) {
       pageRef.current = null;
@@ -66,21 +67,21 @@ export function LibraryFolders({
     const controller = new AbortController();
     (async () => {
       const first = await fetchLibraryFolder(
-        { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: 0 },
+        { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: start },
         controller.signal,
       );
       const items = [...first.items];
-      const target = Math.min(loadedCount, first.total);
+      const target = Math.min(loadedCount, first.total - start);
       while (items.length > 0 && items.length < target && !controller.signal.aborted) {
         const next = await fetchLibraryFolder(
-          { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: items.length },
+          { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: start + items.length },
           controller.signal,
         );
         if (next.items.length === 0) break;
         items.push(...next.items);
       }
       if (!controller.signal.aborted) {
-        setPage({ ...first, items });
+        setPage({ ...first, items, start });
         setFailed(false);
       }
     })().catch(() => {
@@ -89,7 +90,7 @@ export function LibraryFolders({
     return () => controller.abort();
   }, [folderKey, libraryID, path, engagementEpoch]);
 
-  async function loadMore() {
+  async function loadMore(back = false) {
     if (!page) return;
     const loadSeq = loadSeqRef.current;
     setLoadingMore(true);
@@ -98,12 +99,18 @@ export function LibraryFolders({
         libraryID,
         path,
         limit: LIBRARY_FOLDER_PAGE,
-        offset: page.items.length,
+        offset: back
+          ? Math.max(0, page.start - LIBRARY_FOLDER_PAGE)
+          : page.start + page.items.length,
       });
       if (loadSeq !== loadSeqRef.current) return;
       setPage((current) =>
         current && current.path === next.path
-          ? { ...current, total: next.total, items: [...current.items, ...next.items] }
+          ? back
+            ? { ...next, start: Math.max(0, page.start - LIBRARY_FOLDER_PAGE) }
+            : current.items.length >= LIBRARY_FOLDER_PAGE
+              ? { ...next, start: page.start + page.items.length }
+              : { ...current, total: next.total, items: [...current.items, ...next.items] }
           : current,
       );
     } catch {
@@ -213,6 +220,11 @@ export function LibraryFolders({
                 <PosterSizeControl className="ml-auto" />
               )}
             </div>
+            {page.start > 0 && (
+              <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore(true)}>
+                {t("circleEarlier")}
+              </Button>
+            )}
             {/* The server orders the folder's Media by their ordinals, then file name. */}
             <ul aria-label={openName} className={libraryViewClass(viewMode)}>
               {items.map((item, index) => (
@@ -220,7 +232,7 @@ export function LibraryFolders({
                   key={item.id}
                   item={item}
                   queue={queue}
-                  posInSet={index + 1}
+                  posInSet={page.start + index + 1}
                   setSize={page.total}
                   showYear={showsYear(item, repeated)}
                   playOnActivate={viewMode === "list"}
@@ -230,7 +242,7 @@ export function LibraryFolders({
             </ul>
           </>
         )}
-        {page && items.length < page.total && (
+        {page && page.start + items.length < page.total && (
           <Button
             variant="outline"
             className="self-center"

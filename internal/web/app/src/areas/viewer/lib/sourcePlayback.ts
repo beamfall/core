@@ -1,0 +1,74 @@
+import { local, type Member } from "@/lib/circleDirectory";
+import { type CatalogPage, type Copy, copyAllowed, mergePage } from "./sourceCatalog";
+
+export type QueueFeed = (signal: AbortSignal) => Promise<{ items: Copy[]; more?: QueueFeed }>;
+type Options = {
+  members: Member[];
+  read: (owner: number, offset: number, signal: AbortSignal) => Promise<CatalogPage>;
+  compare?: (a: Copy, b: Copy) => number;
+  limit: number;
+  shuffle: boolean;
+  select: (copies: Copy[]) => Promise<Copy[]>;
+};
+
+export function compareParts(a: Copy, b: Copy) {
+  return (
+    (a.item.sequence ?? 0) - (b.item.sequence ?? 0) || (a.item.index ?? 0) - (b.item.index ?? 0)
+  );
+}
+
+// A continuation owns its cursors rather than depending on the mounted
+// library's scrolling window. Reissuing it after cancellation is safe.
+export function playbackPages(options: Options): QueueFeed {
+  const { members, read, compare, limit, shuffle, select } = options;
+  const next =
+    (starts: number[], seen: Set<string>): QueueFeed =>
+    async (signal) => {
+      let offsets = starts;
+      const emitted = new Set(seen);
+      while (offsets.some((n) => n >= 0)) {
+        signal.throwIfAborted();
+        const pages = await Promise.all(
+          offsets.map((n, i) => (n < 0 ? { items: [], more: false } : read(i, n, signal))),
+        );
+        signal.throwIfAborted();
+        const batch = compare ? mergePage(pages, offsets, limit, 0, compare) : undefined;
+        const rows = (batch?.pages ?? pages).flatMap((page) => page.items);
+        if (batch) rows.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+        offsets = pages.map((page, i) => {
+          if (offsets[i] < 0) return -1;
+          const end = batch?.next[i] ?? offsets[i] + limit;
+          return !page.more && end - offsets[i] >= page.items.length ? -1 : end;
+        });
+        const chosen = await select(
+          rows.filter(
+            (c) => copyAllowed(c, members) && c.item.mediaClass === "audio" && !c.item.playsAlone,
+          ),
+        );
+        signal.throwIfAborted();
+        const copies = new Map<string, Copy>();
+        for (const entry of chosen) {
+          const { id, libraryID } = entry.item;
+          const key = /^media-sha256-[a-f0-9]{16,64}$/.test(id)
+            ? id
+            : JSON.stringify([entry.source, libraryID, id]);
+          if (!emitted.has(key) && (!copies.has(key) || entry.source === local))
+            copies.set(key, entry);
+        }
+        if (!copies.size) continue;
+        for (const key of copies.keys()) emitted.add(key);
+        const items = [...copies.values()];
+        if (shuffle)
+          for (let i = items.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [items[i], items[j]] = [items[j], items[i]];
+          }
+        return { items, more: offsets.some((n) => n >= 0) ? next(offsets, emitted) : undefined };
+      }
+      return { items: [] };
+    };
+  return next(
+    members.map(() => 0),
+    new Set(),
+  );
+}

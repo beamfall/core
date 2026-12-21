@@ -181,3 +181,94 @@ func TestStopOnlyReleasesLastMatchingPlayback(t *testing.T) {
 		t.Fatal("stop replay")
 	}
 }
+func TestProgressRequiresCurrentMatchingHandleAndPlayPolicy(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writes := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/manifest" {
+			_, _ = w.Write([]byte(`{"libraries":[{"id":"a","pluginID":"demo"}]}`))
+			return
+		}
+		if r.Header.Get("X-Beamfall-Profile") != "viewer" {
+			t.Error("lost profile binding")
+		}
+		var q struct{ Variables map[string]any }
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			t.Error(err)
+			return
+		}
+		if q.Variables["mediaID"] != nil {
+			if q.Variables["mediaID"] != "sample" || q.Variables["durationSeconds"] != float64(300) || q.Variables["positionSeconds"] != float64(123) {
+				t.Error("incorrect progress")
+			}
+			writes++
+			_, _ = w.Write([]byte(`{"data":{"reportPlayback":{"mediaID":"sample"}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"media":{"id":"sample","libraryID":"a"}}}`))
+	}))
+	defer srv.Close()
+	o := owner{client: srv.Client(), endpoint: srv.URL, profile: "viewer", pin: "peer", session: "active", streams: map[string]stream{"handle": {ID: "sample", Session: "active", Until: time.Now().Add(time.Hour), Duration: 300}}}
+	ctx := context.Background()
+	event := checkpoint{Key: "handle", PositionSeconds: 123, Paused: true, EventTimeMS: time.Now().UnixMilli()}
+	for _, mode := range []string{"direct", "fallback", "browse", "private"} {
+		if err := os.WriteFile("libraries.json", []byte(`{"peer":"peer","libraries":{"a":{"plugin":"demo","mode":"`+mode+`"}}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if o.progress(ctx, "other", "sample", event) || o.progress(ctx, "active", "wrong", event) {
+			t.Fatal("wrong binding")
+		}
+		bad := event
+		bad.PositionSeconds = 301
+		if o.progress(ctx, "active", "sample", bad) {
+			t.Fatal("invalid position")
+		}
+		if o.progress(ctx, "active", "sample", event) != (mode == "direct" || mode == "fallback") {
+			t.Fatal(mode)
+		}
+	}
+	if writes != 2 {
+		t.Fatalf("got %d writes", writes)
+	}
+}
+func TestOwnerSpecsReadOnlyProjection(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("libraries.json", []byte(`{"peer":"peer","libraries":{"a":{"plugin":"demo","mode":"browse"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/manifest":
+			_, _ = w.Write([]byte(`{"libraries":[{"id":"a","pluginID":"demo"}]}`))
+		case "/api/graphql":
+			var q struct{ Variables map[string]string }
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+				t.Error(err)
+				return
+			}
+			if q.Variables["mediaID"] == "sample" {
+				_, _ = w.Write([]byte(`{"data":{"mediaTracks":{"versions":[{"id":"private","label":"private","resolution":"4K","hdr":"hdr10","videoCodec":"hevc","audioTracks":[{"codec":"eac3","channels":6,"default":true,"language":"private"}]}]}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"media":{"id":"sample","libraryID":"a"}}}`))
+		default:
+			t.Error("unexpected negotiation")
+		}
+	}))
+	defer srv.Close()
+	o := owner{client: srv.Client(), endpoint: srv.URL, profile: "viewer", pin: "peer"}
+	r := httptest.NewRequest("GET", "/circles/specs/sample", nil)
+	w := httptest.NewRecorder()
+	if !o.specs(w, r, "sample") || w.Body.String() != `{"id":"sample","versions":[{"resolution":"4K","videoCodec":"hevc","hdr":"hdr10","audioTracks":[{"codec":"eac3","channels":6,"default":true}]}]}`+"\n" {
+		t.Fatalf("wrong projection %s", w.Body.String())
+	}
+	if o.specs(httptest.NewRecorder(), r, "other") {
+		t.Error("wrong subject accepted")
+	}
+	if err := os.WriteFile("libraries.json", []byte(`{"peer":"peer","libraries":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if o.specs(httptest.NewRecorder(), r, "sample") {
+		t.Error("withdrawn library accepted")
+	}
+}

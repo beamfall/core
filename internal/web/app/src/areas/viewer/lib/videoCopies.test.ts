@@ -1,0 +1,57 @@
+import { expect, it } from "vitest";
+import type { SourceItem } from "@/lib/graphql/types";
+import { videoGrid, videoKey } from "./videoCopies";
+
+const clip: SourceItem = {
+  id: "clip",
+  kind: "media",
+  title: "Sample",
+  year: 2026,
+  mediaClass: "video",
+  durationSeconds: 180,
+  summary: "3 min",
+  certification: "PG",
+  audienceScore: 7.4,
+};
+const full = { ...clip, id: "feature", durationSeconds: 8734, summary: "146 min" };
+
+it("projects one full-length card across sparse out-of-order pages without losing adjacent titles", () => {
+  const other = { ...full, title: "Other", id: "other" };
+  const grid = videoGrid(
+    new Map([
+      [1, [full, { ...full, id: "copy" }]],
+      [0, [other, clip]],
+      [3, [{ ...other, title: "Last", id: "last" }]],
+    ]),
+    2,
+  );
+  expect(grid.removed).toBe(2);
+  expect(grid.at(0)).toBe(other);
+  expect(grid.at(1)).toBe(full);
+  expect(grid.raw(2)).toBe(4);
+  expect(grid.at(2)).toBeUndefined();
+  expect(grid.at(4)?.id).toBe("last");
+  expect(
+    grid.rail([
+      { offset: 0, count: 4 },
+      { offset: 4, count: 3 },
+    ]),
+  ).toEqual([
+    { offset: 0, count: 2 },
+    { offset: 2, count: 3 },
+  ]);
+});
+it("keeps remakes, sequences, different descriptions, locked records and ambiguous titles apart", () => {
+  expect(videoKey(full)).toBeTruthy();
+  for (const patch of [
+    { year: 1984 },
+    { sequence: 1 },
+    { container: { id: "x", title: "Series" } },
+    { locked: true },
+    { summary: "A different story" },
+    { audienceScore: undefined },
+    { mediaClass: "audio" },
+  ]) {
+    expect(videoKey({ ...clip, ...patch })).not.toEqual(videoKey(full));
+  }
+});

@@ -5,4 +5,4 @@
 - [x] 1.4 Check independent reorder, save and cancellation.
 - [x] 1.5 Verify section movement, persistence and cancellation.
 - [x] 1.6 Verify merged-only navigation, cancellation, persistence and restoration.
-- [ ] 1.7 Verify individual link visibility and nearest equivalent stream ordering.
+- [x] 1.7 Verify individual link visibility and nearest equivalent stream ordering.

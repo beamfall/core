@@ -258,7 +258,7 @@ export function SectionHeading({
 // edge, so each overflowing side fades out and offers a button that scrolls by
 // nearly one rail width. Pointer affordance only; keyboard users already move
 // through the cards, so the buttons stay out of the tab order.
-function ShelfFrame({
+export function ShelfFrame({
   enabled,
   railRef,
   children,

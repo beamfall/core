@@ -23,6 +23,7 @@ import { Menu } from "@/components/ui/astryx-primitives";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import * as api from "@/lib/api";
 import { getExpectedProfile, getIdentityEpochSignal } from "@/lib/api";
+import { local } from "@/lib/circleDirectory";
 import { fetchMedia } from "@/lib/graphql";
 import type { ItemTarget, MediaCredit } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -42,6 +43,7 @@ import {
   stagePlayNext,
   useActivePlayingMediaID,
 } from "../lib/watchQueue";
+import { useSourceQueue } from "../player/SourceQueue";
 import { AddToPlaylistDialog } from "./AddToPlaylistDialog";
 import { useStartRadio } from "./StartRadio";
 
@@ -108,6 +110,7 @@ export function MediaItemCardMenu({
 }) {
   const t = useT();
   const identity = useViewerIdentity();
+  const sourceQueue = useSourceQueue();
   const activePlayingID = useActivePlayingMediaID();
   const [copied, setCopied] = useState(false);
   const [opened, setOpened] = useState(false);
@@ -208,9 +211,20 @@ export function MediaItemCardMenu({
     };
     try {
       const handled =
-        placement === "next"
+        (sourceQueue?.current &&
+          isAudio &&
+          libraryID &&
+          sourceQueue.insert(
+            {
+              source: local,
+              libraryTitle: "",
+              item: { id: target.mediaID, title, libraryID, mediaClass: "audio" },
+            },
+            placement === "next",
+          )) ||
+        (placement === "next"
           ? await dispatchPlayNextToActivePlayer(nextItem, actionIdentity)
-          : await dispatchAddToQueueToActivePlayer(nextItem, actionIdentity);
+          : await dispatchAddToQueueToActivePlayer(nextItem, actionIdentity));
       if (!handled) {
         const boundIdentity = Object.hasOwn(api, "getExpectedIdentity")
           ? api.getExpectedIdentity()

@@ -4,7 +4,7 @@ import { ActionTooltip } from "@/components/ui/tooltip";
 import type { ItemTarget } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useItemHide } from "./hiddenItems";
-import { useItemActions } from "./useItemActions";
+import { type ItemActions as Actions, useItemActions } from "./useItemActions";
 import { useMediaFavorite } from "./useMediaFavorite";
 
 const STARS = [1, 2, 3, 4, 5];
@@ -58,7 +58,15 @@ export function ItemActions({ watchActions = true, ...props }: ItemActionsProps)
   );
 }
 
-function WatchActions({
+function WatchActions(props: Omit<ItemActionsProps, "watchActions">) {
+  const actions = useItemActions(props.target);
+  return <WatchControls {...props} actions={actions} />;
+}
+type Toggle = { pending: boolean; failed: boolean; toggle: () => unknown };
+export function WatchControls({
+  actions,
+  sessionFavorite,
+  sessionHide,
   target,
   isAudio = false,
   bulk = false,
@@ -68,10 +76,13 @@ function WatchActions({
   favorited,
   className = "",
   onWatched,
-}: Omit<ItemActionsProps, "watchActions">) {
+}: Omit<ItemActionsProps, "watchActions"> & {
+  actions: Actions;
+  sessionFavorite?: Toggle & { favorited: boolean };
+  sessionHide?: Toggle & { hidden: boolean };
+}) {
   const t = useT();
-  const { state, pending, failed, retry, setWatched, setWatchlisted, setRating } =
-    useItemActions(target);
+  const { state, pending, failed, retry, setWatched, setWatchlisted, setRating } = actions;
   const loadedWatched = state?.watched;
   useEffect(() => {
     if (loadedWatched !== undefined) onWatched?.(loadedWatched);
@@ -119,8 +130,11 @@ function WatchActions({
           </button>
         </ActionTooltip>
       )}
-      {favorite && "mediaID" in target && (
-        <FavoriteButton mediaID={target.mediaID} known={favorited} />
+      {sessionFavorite ? (
+        <FavoriteControl {...sessionFavorite} />
+      ) : (
+        favorite &&
+        "mediaID" in target && <FavoriteButton mediaID={target.mediaID} known={favorited} />
       )}
       <span aria-hidden="true" className="mx-1 h-4 w-px bg-border/50" />
       <fieldset className="bf-item-rating" disabled={disabled}>
@@ -141,7 +155,11 @@ function WatchActions({
           </button>
         ))}
       </fieldset>
-      {hideTitle !== undefined && <HideButton target={target} title={hideTitle} />}
+      {sessionHide ? (
+        <HideControl {...sessionHide} />
+      ) : (
+        hideTitle !== undefined && <HideButton target={target} title={hideTitle} />
+      )}
       {failed && (
         <span role="status" className="bf-item-actions-error">
           {t("itemActionFailed")}
@@ -157,8 +175,16 @@ function WatchActions({
 }
 
 function FavoriteButton({ mediaID, known }: { mediaID: string; known?: boolean }) {
+  const favorite = useMediaFavorite(mediaID, { known });
+  return <FavoriteControl {...favorite} />;
+}
+function FavoriteControl({
+  favorited,
+  pending,
+  failed,
+  toggle,
+}: Toggle & { favorited: boolean | null }) {
   const t = useT();
-  const { favorited, pending, failed, toggle } = useMediaFavorite(mediaID, { known });
   const label = t(favorited ? "imageViewerUnfavorite" : "imageViewerFavorite");
   return (
     <>
@@ -185,8 +211,11 @@ function FavoriteButton({ mediaID, known }: { mediaID: string; known?: boolean }
 }
 
 function HideButton({ target, title }: { target: ItemTarget; title: string }) {
+  const hide = useItemHide(target, title);
+  return <HideControl {...hide} />;
+}
+function HideControl({ hidden, pending, failed, toggle }: Toggle & { hidden: boolean | null }) {
   const t = useT();
-  const { hidden, pending, failed, toggle } = useItemHide(target, title);
   return (
     <>
       <button

@@ -1,3 +1,4 @@
+import { seekFromControls } from "./viewerSeek";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import Hls from "hls.js";
@@ -1067,6 +1068,43 @@ describe("usePlayer", () => {
       .mocked(graphql)
       .mock.calls.map((call) => (call[1] as { eventTimeMS: number }).eventTimeMS);
     expect(times.every((t) => t >= before)).toBe(true);
+  });
+
+  it.each(["unmount", "pagehide"])("keeps a viewer seek on immediate %s", async (mode) => {
+    vi.mocked(graphql).mockClear();
+    const { unmount } = render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+    const video = screen.getByTestId("player") as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { value: 300 });
+    video.currentTime = 40;
+    fireEvent.timeUpdate(video);
+    Object.defineProperty(video, "seeking", { value: true });
+    seekFromControls(video, 150);
+    seekFromControls(video, 17.9);
+    const expected = { positionSeconds: 17, paused: true, finished: false };
+    if (mode === "unmount") {
+      unmount();
+      await waitFor(() =>
+        expect(graphql).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining(expected),
+          expect.anything(),
+        ),
+      );
+    } else {
+      const post = vi.fn().mockResolvedValue({ ok: true });
+      vi.stubGlobal("fetch", post);
+      try {
+        fireEvent(window, new Event("pagehide"));
+        expect(
+          post.mock.calls.some(
+            ([, init]) => JSON.parse(init.body).variables?.positionSeconds === 17,
+          ),
+        ).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
   });
 
   it("reports the last presented position, not a pending seek target, while a seek stalls (CORE-0044)", async () => {

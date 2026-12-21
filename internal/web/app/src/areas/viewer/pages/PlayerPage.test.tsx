@@ -4614,7 +4614,7 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
     vi.mocked(fetchAddressMedia).mockReset();
   });
 
-  it("plays docked from TrackList, switches/restarts tracks while docked, and maximizes without interrupting audio", async () => {
+  it("plays docked from TrackList, resumes and switches tracks while docked, and maximizes without interrupting audio", async () => {
     const items = [
       { id: "media-alpha", kind: "media", title: "Track One", mediaClass: "audio" },
       { id: "media-beta", kind: "media", title: "Track Two", mediaClass: "audio" },
@@ -4645,13 +4645,14 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
     expect(typeof firstStartID).toBe("string");
     expect(firstStartID).not.toBe("");
 
-    // Clicking the same track again while docked mints a new startID to restart cleanly.
+    // The active row controls the docked element without restarting its session.
+    const resume = vi.spyOn(video, "play").mockResolvedValue(undefined);
     fireEvent.click(screen.getByRole("button", { name: "Play Track One" }));
-    await waitFor(() => {
-      const nextCall = vi.mocked(usePlayer).mock.calls.at(-1);
-      expect(nextCall?.[0]).toBe("media-alpha");
-      expect(nextCall?.[6]).not.toBe(firstStartID);
-    });
+    expect(resume).toHaveBeenCalledOnce();
+    const resumed = vi.mocked(usePlayer).mock.calls.at(-1);
+    expect(resumed?.[0]).toBe("media-alpha");
+    expect(resumed?.[6]).toBe(firstStartID);
+    resume.mockRestore();
     expect(stageVideo()).toBe(video);
 
     // Switching to another track while docked updates the docked player cleanly.

@@ -88,6 +88,7 @@ const answers: Record<string, unknown> = {
       },
     ],
   },
+  libraryItems: { items: [card("m1")], total: 1 },
   sourceItems: [card("a1"), card("a2")],
   relatedMedia: [card("r1"), card("r2")],
   itemState: { id: "m1", kind: "media", watched: false, watchlisted: false, rating: 0 },
@@ -149,11 +150,21 @@ describe("MediaDetailPage requests (CORE-2509)", () => {
     // Let every follow-on read settle.
     for (let i = 0; i < 10; i += 1) await act(async () => new Promise((r) => setTimeout(r, 5)));
 
+    const lookup = sent.find((read) => read.startsWith("libraryItems "));
+    expect(JSON.parse(lookup!.slice("libraryItems ".length))).toMatchObject({
+      libraryID: "lib-films",
+      query: "A Film",
+      yearFrom: 2001,
+      yearTo: 2001,
+      offset: 0,
+      limit: 100,
+    });
     expect(sent.length).toBeLessThan(15);
     expect(aborted).toEqual([]);
     expect(sent.filter((read, i) => sent.indexOf(read) !== i)).toEqual([]);
     expect(sent.map((read) => read.split(" ")[0]).sort()).toEqual([
       "itemState",
+      "libraryItems",
       "media",
       "mediaFields",
       "mediaRelations",

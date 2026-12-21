@@ -1,3 +1,4 @@
+import type Hls from "hls.js";
 import { CirclePlay, FlaskConical, Server, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Navigate } from "react-router";
@@ -6,15 +7,31 @@ import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
-import { local, peer, sources } from "@/lib/circleDirectory";
-import type { SourceItem } from "@/lib/graphql/types";
+import { getExpectedProfile, getIdentityEpochSignal } from "@/lib/api";
+import { local, peer, sources, useDirectory } from "@/lib/circleDirectory";
+import { fetchClientPrefs } from "@/lib/graphql";
+import type { ClientPref, SourceItem, SourceItemEngagement } from "@/lib/graphql/types";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { usePersonal } from "../actions/SourceActions";
 import { ViewerActions } from "../components/ViewerActions";
 import { probeCapabilityProfile } from "../lib/capabilityProfile";
+import { sampleKey } from "../lib/catalogMatch";
+import { drainHistory, followPlayback, matchingCard } from "../lib/circleHistory";
 import { mediaPath } from "../lib/mediaAddress";
+import { compiledPreset } from "../lib/playerSpec";
+import {
+  loadStoredSkipInterval,
+  PREF_KEYS,
+  resolvePreferences,
+  resolveSkipIntervals,
+} from "../lib/preferences";
+import { MiniPlayer } from "../player/MiniPlayer";
 import { usePlayerHost } from "../player/PlayerHost";
+import { applyPlayerVolume } from "../player/playerVolume";
+import { SharedVideoStage } from "../player/SharedVideoStage";
+import type { Neighbours } from "../player/SourceQueue";
 
 type Source = (typeof sources)[number];
 type Entry = Pick<SourceItem, "id" | "title" | "libraryID" | "mediaClass" | "byline" | "year">;
@@ -29,7 +46,9 @@ export function combine(data: Partial<Record<Source, Catalog>>) {
   const rows = new Map<string, Selection[]>();
   for (const source of sources)
     for (const item of data[source]?.items ?? []) {
-      const key = item.id.startsWith("media-sha256-") ? item.id : source + ":" + item.id;
+      const key = item.id.startsWith("media-sha256-")
+        ? item.id
+        : (sampleKey(item) ?? source + ":" + item.id);
       const row = rows.get(key) ?? [];
       row.push({ source, item });
       rows.set(key, row);
@@ -169,19 +188,71 @@ function trackStop(source: string, request: Promise<unknown>) {
   });
 }
 
-type PlayerProps = { choice: Selection; close: () => void; image?: string };
+type PlayerProps = {
+  transport?: Neighbours;
+  longForm?: boolean;
+  handoff?: SourceItemEngagement;
+  onProgress?: (e: SourceItemEngagement) => void;
+  choice: Selection;
+  close: () => void;
+  image?: string;
+};
 
 export function Player(props: PlayerProps) {
   // Only PlayerHost should own local playback, including an existing docked title.
   if (props.choice.source === local) {
-    return <Navigate to={mediaPath("watch", props.choice.item.id)} />;
+    return <LocalStart id={props.choice.item.id} />;
   }
   return <PeerPlayer {...props} />;
 }
 
-function PeerPlayer({ choice, close, image }: PlayerProps) {
+function LocalStart({ id }: { id: string }) {
+  const [ready, set] = useState("");
+  useEffect(() => {
+    let live = true;
+    void drainHistory(id).then(() => {
+      if (live) set(id);
+    });
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  return ready === id ? <Navigate to={mediaPath("watch", id)} /> : null;
+}
+function PeerPlayer({
+  transport,
+  longForm,
+  choice,
+  close,
+  image,
+  onProgress,
+  handoff,
+}: PlayerProps) {
+  const { members } = useDirectory();
+  const [saveError, setSaveError] = useState(false);
+  const [expanded, expand] = useState(false);
+  const [preferences, setPreferences] = useState<ClientPref[]>([]);
+  const docked = !!transport;
+  useEffect(() => {
+    if (!docked) return;
+    let live = true;
+    const epoch = getIdentityEpochSignal();
+    void fetchClientPrefs()
+      .then((prefs) => {
+        if (live && !epoch?.aborted) setPreferences(prefs);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [docked]);
+  const changed = useRef(onProgress);
+  changed.current = onProgress;
   const t = useT();
   const { source, item } = choice;
+  const owner = members.find((m) => m.id === item.libraryID && m.source === source);
+  const personal = usePersonal(owner?.pluginID);
+  const copy = { ...choice, libraryTitle: owner?.title ?? "" };
   const stopDocked = useRef(usePlayerHost()?.stop);
   useEffect(() => {
     stopDocked.current?.();
@@ -190,14 +261,21 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
     "circleConnecting",
   );
   const ref = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const [tracksVersion, updateTracks] = useState(0);
   const [error, setError] = useState(false);
   useEffect(() => {
     if (error) return;
     const el = ref.current;
     if (!el) return;
     const abort = new AbortController();
+    const epoch = getIdentityEpochSignal();
+    const profile = getExpectedProfile();
+    const current = () =>
+      !abort.signal.aborted && !epoch?.aborted && profile === getExpectedProfile();
 
     let release = () => {};
+    let finish = () => {};
     let destroy = () => {};
     // A direct stream bypasses the guest byte path. Keep checking both
     // profiles while the player is open and stop on loss of authorization.
@@ -221,6 +299,7 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
       if (abort.signal.aborted) return;
       abort.abort();
       window.removeEventListener("pagehide", stop);
+      finish();
       release();
       window.clearInterval(renewal);
       el.removeEventListener("error", fail);
@@ -234,6 +313,7 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
       stop();
       setError(true);
     };
+    epoch?.addEventListener("abort", fail, { once: true });
     el.addEventListener("error", fail);
     // A page-cache restore keeps React mounted after pagehide released the grant.
     const restore = (event: PageTransitionEvent) => {
@@ -242,12 +322,23 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
     window.addEventListener("pageshow", restore);
     window.addEventListener("pagehide", stop);
     async function start(video: HTMLVideoElement) {
+      applyPlayerVolume(video);
       const caps = await probeCapabilityProfile();
+      // A failed lookup must not redirect playback history to a guest record.
+      const card = await matchingCard(choice, members, abort.signal);
+      await drainHistory(item.id);
+      if (personal && !card) {
+        try {
+          await personal.load([copy]);
+        } catch {
+          if (current()) setSaveError(true);
+        }
+      }
       // Late grants can add stops while an earlier batch is draining.
       while (!abort.signal.aborted && stopping.has(source)) {
         await Promise.all(stopping.get(source) ?? []);
       }
-      if (abort.signal.aborted) return;
+      if (!current()) return;
       const stream = await fetch(peer(source).prefix + "/play/" + encodeURIComponent(item.id), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -263,24 +354,43 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
         release = () => {
           trackStop(
             source,
-            fetch(peer(source).prefix + "/stop/" + encodeURIComponent(item.id), {
-              method: "POST",
-              keepalive: true,
-              signal: AbortSignal.timeout(30000),
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ key: stream.stopKey }),
-            }).catch(() => {}),
+            drainHistory(item.id)
+              .then(() =>
+                fetch(peer(source).prefix + "/stop/" + encodeURIComponent(item.id), {
+                  method: "POST",
+                  keepalive: true,
+                  signal: AbortSignal.timeout(30000),
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ key: stream.stopKey }),
+                }),
+              )
+              .catch(() => {}),
           );
         };
       }
-      if (abort.signal.aborted) {
+      if (!current()) {
         release();
         return;
       }
       const fallback = stream.url?.replace(/^\/circles\//, peer(source).prefix + "/");
       const path = await chooseRoute(stream.directPath, fallback, source, abort.signal);
-      if (abort.signal.aborted) return;
+      if (!current()) {
+        stop();
+        return;
+      }
       setRoute(path.startsWith("/") ? "circleRelay" : "circleDirect");
+      finish = followPlayback(
+        video,
+        choice,
+        stream,
+        card,
+        (e) => changed.current?.(e),
+        () => setSaveError(true),
+        personal && !card ? personal.get(copy).engagement : handoff,
+        personal && !card
+          ? (engagement) => personal.update(copy, { engagement, watched: engagement.completed })
+          : undefined,
+      );
       video.crossOrigin = "anonymous";
       if (
         (stream.kind === "hls" || path.includes(".m3u8")) &&
@@ -290,7 +400,15 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
         if (abort.signal.aborted) return;
         if (!Hls.isSupported()) throw Error();
         const hls = new Hls();
-        destroy = () => hls.destroy();
+        hlsRef.current = hls;
+        const changedTracks = () => updateTracks((n) => n + 1);
+        hls.on(Hls.Events.MANIFEST_PARSED, changedTracks);
+        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, changedTracks);
+        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, changedTracks);
+        destroy = () => {
+          hlsRef.current = null;
+          hls.destroy();
+        };
         hls.on(Hls.Events.ERROR, (_, e) => {
           if (e.fatal) fail();
         });
@@ -303,10 +421,97 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
     }
     start(el).catch(fail);
     return () => {
+      epoch?.removeEventListener("abort", fail);
       window.removeEventListener("pageshow", restore);
       stop();
     };
   }, [source, item.id, error]);
+  const notice = saveError && <InlineAlert tone="danger">{t("circleSyncFailed")}</InlineAlert>;
+  const failure = error && (
+    <InlineAlert tone="danger">
+      {t("circlePlaybackError", { source })}{" "}
+      <Button
+        variant="outline"
+        onClick={() => {
+          setRoute("circleConnecting");
+          setError(false);
+        }}
+      >
+        {t("circleRetry")}
+      </Button>
+    </InlineAlert>
+  );
+  if (item.mediaClass !== "audio") {
+    return (
+      <SharedVideoStage
+        videoRef={ref}
+        hlsRef={hlsRef}
+        tracksVersion={tracksVersion}
+        title={item.title}
+        close={close}
+        error={failure}
+        notice={notice}
+      />
+    );
+  }
+  if (transport) {
+    const prefs = resolvePreferences(preferences);
+    const profile = getExpectedProfile() ?? "";
+    const interval = (key: "skipBack" | "skipForward", direction: "back" | "forward") =>
+      preferences.some((p) => p.key === PREF_KEYS[key] || p.key === PREF_KEYS.skipInterval)
+        ? prefs[key]
+        : loadStoredSkipInterval(profile, direction) || prefs[key];
+    const skip = resolveSkipIntervals(
+      { skipBack: interval("skipBack", "back"), skipForward: interval("skipForward", "forward") },
+      compiledPreset(longForm ? "audio-long-form" : "audio-track").skip,
+      "",
+    );
+    const previous = transport.onPrevious
+      ? () => {
+          if (!longForm && ref.current && ref.current.currentTime > 3) ref.current.currentTime = 0;
+          else transport.onPrevious?.();
+        }
+      : undefined;
+    const artwork = peer(source).prefix + "/art/" + encodeURIComponent(item.id);
+    const docked = !expanded && !failure;
+    return (
+      <>
+        <SharedVideoStage
+          videoRef={ref}
+          hlsRef={hlsRef}
+          tracksVersion={tracksVersion}
+          title={item.title}
+          close={failure ? close : () => expand(false)}
+          error={failure}
+          notice={notice}
+          audio={{ ...transport, onPrevious: previous, ...skip, artwork, docked, stop: close }}
+        />
+        {docked && (
+          <>
+            <div className="bf-mini-spacer" aria-hidden />
+            {notice && <div className="fixed bottom-[var(--bf-mini-height)] z-50">{notice}</div>}
+            <MiniPlayer
+              key={String(error)}
+              videoRef={ref}
+              mediaID={JSON.stringify([source, item.libraryID, item.id])}
+              title={item.title}
+              credits={[]}
+              artworkURL={artwork}
+              songScale={1}
+              skipBack={skip.skipBack}
+              skipForward={skip.skipForward}
+              onNext={transport.onNext}
+              onPrevious={previous}
+              nextTitle={transport.nextTitle}
+              previousTitle={transport.previousTitle}
+              onOpen={() => expand(!expanded)}
+              onStop={close}
+            />
+          </>
+        )}
+      </>
+    );
+  }
   return (
     <section className="sticky top-0 z-10 space-y-2 rounded-xl border bg-background p-3 shadow-lg">
       <div className="flex items-center gap-2">
@@ -319,27 +524,9 @@ function PeerPlayer({ choice, close, image }: PlayerProps) {
           <X />
         </Button>
       </div>
-      {error ? (
-        <InlineAlert tone="danger">
-          {t("circlePlaybackError", { source })}{" "}
-          <Button
-            variant="outline"
-            onClick={() => {
-              setRoute("circleConnecting");
-              setError(false);
-            }}
-          >
-            {t("circleRetry")}
-          </Button>
-        </InlineAlert>
-      ) : (
-        <video
-          ref={ref}
-          playsInline
-          controls
-          autoPlay
-          className={item.mediaClass === "audio" ? "h-14 w-full" : "max-h-[45vh] w-full bg-scrim"}
-        >
+      {notice}
+      {failure || (
+        <video ref={ref} playsInline controls autoPlay className="h-14 w-full">
           <track kind="captions" />
         </video>
       )}

@@ -1,0 +1,134 @@
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { local, type Member } from "@/lib/circleDirectory";
+import { personalKey } from "../actions/SourceActions";
+import type { Copy } from "../lib/sourceCatalog";
+import { SourceQueue, useSourceQueue } from "./SourceQueue";
+
+const env = vi.hoisted(() => ({
+  members: [] as Member[],
+  identity: "viewer",
+  epoch: new AbortController(),
+}));
+vi.mock("@/lib/session", async (orig) => ({
+  ...(await orig<typeof import("@/lib/session")>()),
+  useViewerIdentity: () => env.identity,
+}));
+vi.mock("@/lib/api", async (orig) => ({
+  ...(await orig<typeof import("@/lib/api")>()),
+  getIdentityEpochSignal: () => env.epoch.signal,
+}));
+vi.mock("@/lib/circleDirectory", async (orig) => ({
+  ...(await orig<typeof import("@/lib/circleDirectory")>()),
+  useDirectory: () => ({ members: env.members }),
+}));
+function copy(source: string, id: string): Copy {
+  return {
+    source,
+    libraryTitle: "Library",
+    mode: "direct",
+    item: { id, title: id, libraryID: "a", mediaClass: "audio" },
+  };
+}
+beforeEach(() => {
+  env.epoch = new AbortController();
+  env.identity = "viewer";
+  env.members = [local, "Production"].map((source) => ({
+    source,
+    id: "a",
+    title: "Library",
+    pluginID: "music",
+    mode: "direct",
+  }));
+});
+it("keeps exact copies through inserts, append, previous, revocation and epoch changes", () => {
+  const { result, rerender } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  act(() => result.current!.start([copy("Production", "same"), copy(local, "same")]));
+  act(() => result.current!.insert(copy(local, "middle"), true));
+  act(() => result.current!.insert(copy("Production", "last"), false));
+  expect(result.current!.nextTitle).toBe("middle");
+  act(() => result.current!.onNext!());
+  expect(result.current!.current?.source).toBe(local);
+  act(() => result.current!.onNext!());
+  expect(result.current!.nextTitle).toBe("last");
+  act(() => result.current!.onPrevious!());
+  expect(result.current!.current?.item.id).toBe("middle");
+  env.members[1].mode = "browse";
+  rerender();
+  expect(result.current!.onPrevious).toBeUndefined();
+  act(() => env.epoch.abort());
+  expect(result.current).toBeNull();
+  env.epoch = new AbortController();
+  rerender();
+  expect(result.current!.current).toBeUndefined();
+});
+it("drops the queue on profile changes and ignores a browse-only selection", () => {
+  const { result, rerender } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  act(() => result.current!.start([{ ...copy("Production", "b"), mode: "browse" }]));
+  expect(result.current!.current).toBeUndefined();
+  act(() => result.current!.start([copy("Production", "a")]));
+  env.identity = "another";
+  rerender();
+  expect(result.current!.current).toBeUndefined();
+});
+it("does not infer personal identity from a title, local row ID or plugin mismatch", () => {
+  const a = copy(local, "same"),
+    b = copy("Production", "same");
+  expect(personalKey("music", a)).not.toEqual(personalKey("music", b));
+  a.item.id = b.item.id = "media-sha256-1234567890abcdef";
+  expect(personalKey("music", a)).toEqual(personalKey("music", b));
+  expect(personalKey("music", a)).not.toEqual(personalKey("audiobook", b));
+});
+
+it("adopts a local queue without replacing a running stream on linked insert", () => {
+  const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  result.current!.native.current = {
+    id: "playing",
+    copies: [copy(local, "playing"), copy(local, "remaining")],
+  };
+  act(() => result.current!.insert(copy("Production", "linked"), true));
+  expect(result.current!.adopted).toBe(true);
+  expect(result.current!.current?.item.id).toBe("playing");
+  act(() => result.current!.onNext!());
+  expect(result.current!.adopted).toBe(false);
+  expect(result.current!.current?.item.id).toBe("linked");
+  expect(result.current!.nextTitle).toBe("remaining");
+  expect(
+    result.current!.insert(
+      {
+        ...copy(local, "standalone"),
+        item: { ...copy(local, "standalone").item, playsAlone: true },
+      },
+      true,
+    ),
+  ).toBe(false);
+});
+
+it("waits for a delayed page before the appended tail and rechecks its grant", async () => {
+  const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  let finish!: (data: { items: Copy[] }) => void;
+  const page = new Promise<{ items: Copy[] }>((resolve) => {
+    finish = resolve;
+  });
+  act(() => result.current!.start([copy(local, "first")], () => page));
+  act(() => result.current!.insert(copy(local, "last"), false));
+  act(() => result.current!.onNext!());
+  await act(async () => finish({ items: [copy("Production", "continued")] }));
+  expect(result.current!.current?.item.id).toBe("continued");
+  expect(result.current!.nextTitle).toBe("last");
+});
+
+it("cancels a pending advance when the listener goes back", async () => {
+  const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  let finish!: (data: { items: Copy[] }) => void;
+  const page = new Promise<{ items: Copy[] }>((resolve) => {
+    finish = resolve;
+  });
+  act(() => result.current!.start([copy(local, "one"), copy(local, "two")], () => page));
+  act(() => result.current!.onNext!());
+  act(() => result.current!.onNext!());
+  act(() => result.current!.onPrevious!());
+  await act(async () => finish({ items: [copy("Production", "more")] }));
+  expect(result.current!.current?.item.id).toBe("one");
+  expect(result.current!.nextTitle).toBe("two");
+});
