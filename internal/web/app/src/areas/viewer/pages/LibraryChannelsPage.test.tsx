@@ -328,35 +328,38 @@ describe("Programme selection", () => {
     );
     expect(pick(members, keys, channel, 1)).toEqual(pick(members, keys, channel, 1));
   });
-  it("includes a filtered Next Up match on a later page", async () => {
-    const request = vi
-      .spyOn(api, "graphql")
-      .mockResolvedValueOnce({
-        libraryItems: {
-          total: 201,
-          items: [
-            episode(1),
-            ...Array.from({ length: 199 }, (_, i) => ({ ...episode(i + 10), locked: true })),
-          ],
-        },
-      })
-      .mockResolvedValueOnce({ libraryItems: { total: 201, items: [episode(2)] } });
-    try {
-      const result = await lineup(
-        { ...channel, custom: true, filter: { kind: "genre", name: "Test" } },
-        new AbortController().signal,
-        new Set(),
-        { close: () => {}, load: async () => new Map([[group.id, members.slice(0, 2)]]) },
-      );
-      expect(result.map((item) => item.id)).toEqual(["2"]);
-      expect(request.mock.calls[1][1]).toMatchObject({
-        offset: 200,
-        groupFilters: { genre: "Test" },
-      });
-    } finally {
-      request.mockRestore();
-    }
-  });
+  it.each([true, false])(
+    "includes later filtered matches when the first page is locked %s",
+    async (locked) => {
+      const request = vi
+        .spyOn(api, "graphql")
+        .mockResolvedValueOnce({
+          libraryItems: {
+            total: 201,
+            items: [
+              { ...episode(1), locked },
+              ...Array.from({ length: 199 }, (_, i) => ({ ...episode(i + 10), locked: true })),
+            ],
+          },
+        })
+        .mockResolvedValueOnce({ libraryItems: { total: 201, items: [episode(2)] } });
+      try {
+        const result = await lineup(
+          { ...channel, custom: true, filter: { kind: "genre", name: "Test" } },
+          new AbortController().signal,
+          new Set(),
+          { close: () => {}, load: async () => new Map([[group.id, members.slice(0, 2)]]) },
+        );
+        expect(result.map((item) => item.id)).toEqual(["2"]);
+        expect(request.mock.calls[1][1]).toMatchObject({
+          offset: 200,
+          groupFilters: { genre: "Test" },
+        });
+      } finally {
+        request.mockRestore();
+      }
+    },
+  );
   it("orders across pages and excludes locked and unrelated children", async () => {
     const read = vi
       .fn()

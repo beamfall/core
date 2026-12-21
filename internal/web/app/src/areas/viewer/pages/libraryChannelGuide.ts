@@ -202,7 +202,7 @@ export async function lineup(
   const entries = await candidates(c, signal);
   signal.throwIfAborted();
   discover?.(entries);
-  if (!entries.some((entry) => entry.group)) return entries;
+  if (!entries.some((entry) => entry.group)) return c.folder ? entries : entries.slice(0, 200);
   const groups = await (progress?.load(c.libraryID) ?? orderedLibrary(c.libraryID, signal));
   signal.throwIfAborted();
   const selected = selectProgrammes(entries, c, any, groups, channelItems);
@@ -253,7 +253,7 @@ async function candidates(c: Channel, signal: AbortSignal) {
     );
     if (
       !c.filter ||
-      !entries.some((item) => item.group) ||
+      (entries.length >= 200 && !entries.some((item) => item.group)) ||
       offset + rows.length >= data.libraryItems.total ||
       !rows.length
     )

@@ -3,4 +3,4 @@
 - [x] Load and edit profile channel definitions with optional grouping filters.
 - [x] Verify synchronized programme rows, time navigation and tuning.
 - [x] Verify folder traversal, pagination and visibility boundaries.
-- [ ] Verify Next Up selection, per-container overrides and source boundaries.
+- [x] Verify Next Up selection, per-container overrides and source boundaries.
