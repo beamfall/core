@@ -1225,7 +1225,7 @@ class GateLatestTest(unittest.TestCase):
         linter = binary_dir / "golangci-lint"
         linter.write_text(
             '#!/bin/sh\n'
-            'printf "%s|%s|%s\\n" "$GOOS" "$GOLANGCI_LINT_CACHE" "$*" >> "$LINT_CAPTURE"\n'
+            'printf "%s|%s|%s|%s\\n" "$GOOS" "$GOLANGCI_LINT_CACHE" "$(go env GOFLAGS)" "$*" >> "$LINT_CAPTURE"\n'
             '[ "$GOOS" != "$FAIL_OS" ]\n',
             encoding="utf-8",
         )
@@ -1233,10 +1233,12 @@ class GateLatestTest(unittest.TestCase):
         cache = self.directory / "user cache"
         env = dict(
             os.environ,
+            GOENV="off",
             XDG_CACHE_HOME=str(cache),
             LINT_CAPTURE=str(capture),
             PATH=f"{binary_dir}{os.pathsep}{os.environ['PATH']}",
         )
+        env.pop("GOFLAGS", None)
         env.pop("GOLANGCI_LINT_CACHE", None)
 
         def run(name, host="darwin", fail="", **extra):
@@ -1256,8 +1258,8 @@ class GateLatestTest(unittest.TestCase):
             self.assertEqual(result.returncode != 0, bool(fail), result.stderr)
             return capture.read_text(encoding="utf-8").splitlines()
 
-        def expected(target, path):
-            return f"{target}|{path}|run --allow-serial-runners ./..."
+        def expected(target, path, flags="-trimpath"):
+            return f"{target}|{path}|{flags}|run --allow-serial-runners ./..."
 
         base = cache / "beamfall/golangci-lint"
         native = expected("darwin", base)
@@ -1272,6 +1274,13 @@ class GateLatestTest(unittest.TestCase):
             [expected("darwin", override), expected("linux", f"{override}-linux")],
         )
         self.assertEqual(run("linux only", host="linux"), [expected("linux", base)])
+
+        flags = "-tags=example -trimpath=false"
+        custom = [expected("darwin", base, flags), expected("linux", f"{base}-linux", flags)]
+        self.assertEqual(run("caller flags", GOFLAGS=flags), custom)
+        config = self.directory / "goenv"
+        config.write_text(f"GOFLAGS={flags}\n", encoding="utf-8")
+        self.assertEqual(run("configured flags", GOENV=str(config)), custom)
 
         home = self.directory / "home"
         default = home / ("Library/Caches" if os.uname().sysname == "Darwin" else ".cache")
