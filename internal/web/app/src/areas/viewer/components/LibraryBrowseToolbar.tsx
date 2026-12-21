@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Search, SlidersHorizontal, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Menu, Popover } from "@/components/ui/astryx-primitives";
 import { Button } from "@/components/ui/button";
 import {
@@ -412,21 +412,34 @@ export function BrowseSearch({
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(value);
   const [shown, setShown] = useState(value);
+  // This field's own commits that have not come back as `value` yet.
+  const [sent, setSent] = useState<readonly string[]>([]);
   if (shown !== value) {
     setShown(value);
-    // The draft's own commit comes back trimmed; keep what is being typed.
-    if (browseQuery(text) !== value) setText(value);
+    // The draft's own commit comes back trimmed, and on a busy page after more
+    // has been typed; keep what is being typed.
+    const own = sent.indexOf(value);
+    setSent(own < 0 ? [] : sent.slice(own + 1));
+    if (own < 0 && browseQuery(text) !== value) setText(value);
   }
   // The latest commit, so a pending timer never writes an older browse state.
   const commitRef = useRef(onCommit);
   useEffect(() => {
     commitRef.current = onCommit;
   });
+  const commit = useCallback(
+    (query: string) => {
+      // The current value again calls off any commit still on its way.
+      setSent((queries) => (query === value ? [] : [...queries, query]));
+      commitRef.current(query);
+    },
+    [value],
+  );
   useEffect(() => {
     if (browseQuery(text) === value) return;
-    const timer = setTimeout(() => commitRef.current(browseQuery(text)), BROWSE_SEARCH_DEBOUNCE_MS);
+    const timer = setTimeout(() => commit(browseQuery(text)), BROWSE_SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [text, value]);
+  }, [text, value, commit]);
 
   return (
     <div className="bf-browse-search">
@@ -465,10 +478,10 @@ export function BrowseSearch({
           setText(next);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Enter") commitRef.current(browseQuery(text));
+          if (event.key === "Enter") commit(browseQuery(text));
         }}
         onBlur={() => {
-          if (browseQuery(text) !== value) commitRef.current(browseQuery(text));
+          if (browseQuery(text) !== value) commit(browseQuery(text));
         }}
         className="h-8 pr-8 pl-8"
       />
@@ -479,7 +492,7 @@ export function BrowseSearch({
           aria-label={t("libraryBrowseSearchClear")}
           onClick={() => {
             setText("");
-            commitRef.current("");
+            commit("");
             inputRef.current?.focus();
           }}
         >
