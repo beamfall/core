@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { request } from "node:http";
 import { isIP } from "node:net";
+import { fileURLToPath } from "node:url";
 import type { Plugin, ProxyOptions } from "vite";
 
 // beamfall-dev-signin (CORE-4965): opens a local `vite` dev server signed in,
@@ -23,11 +24,11 @@ import type { Plugin, ProxyOptions } from "vite";
 // no forwarding headers and be a same-origin or direct navigation.
 //
 // The password comes from BEAMFALL_DEV_ADMIN_PASSWORD_FILE, then
-// BEAMFALL_DEV_ADMIN_PASSWORD, then `make dev-run`'s default.
-// BEAMFALL_DEV_SIGNIN=0 turns it off.
+// BEAMFALL_DEV_ADMIN_PASSWORD, then `make dev-run`'s default, read
+// from the Makefile so there is one copy. BEAMFALL_DEV_SIGNIN=0 turns it off.
 
-/** `make dev-run`'s default BEAMFALL_ADMIN_PASSWORD (Makefile). */
-export const DEV_RUN_ADMIN_PASSWORD = "beamfall-dev-admin";
+/** Core's Makefile, whose dev-run recipe sets the default admin password. */
+const MAKEFILE = fileURLToPath(new URL("../../../Makefile", import.meta.url));
 const DEVICE_COOKIE = "beamfall_device";
 const SESSION_COOKIE = "beamfall_session";
 const DEVICE_NAME = "Local dev server";
@@ -104,9 +105,7 @@ export function devSignIn(options: DevSignInOptions = {}): Plugin {
             attempt = adminSignIn(host, header(req, "accept-language"));
           } catch (error) {
             stopped = true;
-            log(
-              `[dev-signin] off: cannot read BEAMFALL_DEV_ADMIN_PASSWORD_FILE (${(error as Error).message}).`,
-            );
+            log(`[dev-signin] off: no admin password (${(error as Error).message}).`);
             return next();
           }
           attempt.then(
@@ -198,7 +197,14 @@ function isForwardingHeader(name: string): boolean {
 export function adminPassword(env: Env, readFile: (path: string) => string): string {
   const file = env.BEAMFALL_DEV_ADMIN_PASSWORD_FILE?.trim();
   if (file) return readFile(file).trim();
-  return env.BEAMFALL_DEV_ADMIN_PASSWORD || DEV_RUN_ADMIN_PASSWORD;
+  return env.BEAMFALL_DEV_ADMIN_PASSWORD || devRunDefault(readFile(MAKEFILE));
+}
+
+/** The BEAMFALL_ADMIN_PASSWORD default (`:=`) in the dev-run recipe. */
+function devRunDefault(makefile: string): string {
+  const value = /\{BEAMFALL_ADMIN_PASSWORD:=([^}\s]+)\}/.exec(makefile)?.[1];
+  if (!value) throw new Error("the Makefile's dev-run recipe sets no default");
+  return value;
 }
 
 export function proxyTarget(entry: string | ProxyOptions | undefined): URL | undefined {

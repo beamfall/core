@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +8,6 @@ import {
   coreAdminSignIn,
   coreCheckSession,
   coreRenewSession,
-  DEV_RUN_ADMIN_PASSWORD,
   type DevSignInOptions,
   devSignIn,
   isLocalPageLoad,
@@ -334,7 +334,23 @@ describe("devSignIn requests", () => {
       ),
     ).toBe("from-file");
     expect(adminPassword({ BEAMFALL_DEV_ADMIN_PASSWORD: "x" }, readFile)).toBe("x");
-    expect(adminPassword({}, readFile)).toBe(DEV_RUN_ADMIN_PASSWORD);
+    readFile.mockReturnValue("{BEAMFALL_ADMIN_PASSWORD:=dev-default}");
+    expect(adminPassword({}, readFile)).toBe("dev-default");
+  });
+
+  it("finds the default in Core's own Makefile, matching .env.example", () => {
+    const read = (path: string | URL) => readFileSync(path, "utf8");
+    const example = read(new URL("../../../.env.example", import.meta.url));
+    expect(example.split("\n")).toContain(`BEAMFALL_ADMIN_PASSWORD=${adminPassword({}, read)}`);
+  });
+
+  it("stops when the Makefile sets no default", async () => {
+    const signIn = vi.fn();
+    const { middleware, log } = install({ env: {}, readFile: () => "dev-run:", core: { signIn } });
+    await run(middleware, browserRequest());
+    await run(middleware, browserRequest());
+    expect(signIn).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledTimes(1);
   });
 });
 

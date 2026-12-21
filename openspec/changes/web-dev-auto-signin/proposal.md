@@ -29,7 +29,8 @@ machine should open the library directly.
   overwrites that other Core's cookies in this browser.
 - Concurrent page loads share one sign-in attempt.
 - Password source, first match wins: `BEAMFALL_DEV_ADMIN_PASSWORD_FILE`,
-  `BEAMFALL_DEV_ADMIN_PASSWORD`, then the `make dev-run` default `beamfall-dev-admin`.
+  `BEAMFALL_DEV_ADMIN_PASSWORD`, then the `make dev-run` default, read from the
+  Makefile so there is one copy.
   `BEAMFALL_DEV_SIGNIN=0` turns it off.
 
 ## Security boundary
