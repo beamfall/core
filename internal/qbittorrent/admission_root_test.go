@@ -190,28 +190,26 @@ func TestAdmitFileIgnoresApprovedRootSwappedToOutsideSymlink(t *testing.T) {
 	assertAdmittedIs(t, admitted, filepath.Join(tmp, "aside-root", "Pack", "movie.mkv"))
 }
 
-// TestAdmitFileIgnoresApprovedRootFlipFlop replays the flip-flop: the root is
-// swapped outside around the open, restored, then swapped outside again. In
-// every state the admitted file is the approved one, because admission never
-// resolves the root by path after the guard pinned it.
+// TestAdmitFileIgnoresApprovedRootFlipFlop flips the root outside, back and
+// outside again between the containment check and the open. The admitted file
+// is the approved one, because admission opens beneath the handle pinned when
+// the guard was built and never resolves the root by path again.
 func TestAdmitFileIgnoresApprovedRootFlipFlop(t *testing.T) {
 	tmp, payload, _, _ := parentSwapFixture(t)
 	guard := pinnedGuard(t, []string{filepath.Join(tmp, "downloads")}, nil)
 	out, back := swapRoot(t, tmp)
-	swapAfterConfined(t, out)
+	swapAfterConfined(t, func() { out(); back(); out() })
 
 	admitted := guard.admitFile(payload)
 	t.Cleanup(func() { _ = admitted.Close() })
 	assertAdmittedIs(t, admitted, filepath.Join(tmp, "aside-root", "Pack", "movie.mkv"))
-	back()
-	assertAdmittedIs(t, admitted, payload)
-	out()
-	assertAdmittedIs(t, admitted, filepath.Join(tmp, "aside-root", "Pack", "movie.mkv"))
 }
 
 // TestIngestRefusesApprovedRootFlipFlop drives the root flip-flop through a
-// whole ingest pass: the payload path names the outside file when relocation
-// runs, that is not the admitted file, and nothing lands.
+// whole ingest pass. The admitted file is the approved one, but the payload
+// path names the outside file afterwards, so fingerprinting and relocation,
+// which check the file by path against the admitted identity, refuse it and
+// nothing lands.
 func TestIngestRefusesApprovedRootFlipFlop(t *testing.T) {
 	tmp, payload, _, _ := parentSwapFixture(t)
 	libRoot := filepath.Join(tmp, "library")
