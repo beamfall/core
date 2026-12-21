@@ -11,6 +11,7 @@ import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Tree } from "@/components/ui/tree";
 import { useT } from "@/lib/i18n";
+import { useEngagementEpoch } from "../actions";
 import {
   fetchLibraryFolder,
   folderSearch,
@@ -52,12 +53,19 @@ export function LibraryFolderTree({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [rootsFailed, setRootsFailed] = useState(false);
   const [rootsTick, setRootsTick] = useState(0);
+  // Hiding or restoring Media changes which folders the server lists and their
+  // counts, so the tree re-reads what it shows when the epoch moves.
+  const engagementEpoch = useEngagementEpoch();
+  const readEpoch = useRef(engagementEpoch);
+  const rootsKnown = useRef(false);
+  // Folders read, or being read, since the epoch last moved.
   const requested = useRef(new Set<string>());
   // The open folder whose ancestors were last expanded: a re-read of the same
   // folder (Load more, an engagement refresh) leaves the tree as the viewer set it.
   const revealed = useRef<string | null>(null);
 
   const remember = useCallback((path: string, folders: LibraryFolderEntry[]) => {
+    requested.current.add(path);
     setChildren((current) => ({ ...current, [path]: folders }));
   }, []);
 
@@ -72,7 +80,8 @@ export function LibraryFolderTree({
   }, []);
 
   // The roots. A Library with one root answers with that root already open:
-  // show it as the single top node, expanded, with its subfolders under it.
+  // show it as the single top node, expanded, with its subfolders under it. A
+  // re-read leaves it as the viewer set it, and keeps the old roots if it fails.
   useEffect(() => {
     const controller = new AbortController();
     setRootsFailed(false);
@@ -82,22 +91,24 @@ export function LibraryFolderTree({
     )
       .then((page) => {
         if (controller.signal.aborted) return;
+        const first = !rootsKnown.current;
+        rootsKnown.current = true;
         if (page.path) {
           const name = page.crumbs.at(-1)?.name ?? page.path;
           const mediaCount =
             page.total + page.folders.reduce((sum, folder) => sum + folder.mediaCount, 0);
           remember(ROOTS, [{ path: page.path, name, mediaCount }]);
           remember(page.path, page.folders);
-          setExpanded((current) => new Set(current).add(page.path));
+          if (first) setExpanded((current) => new Set(current).add(page.path));
         } else {
           remember(ROOTS, page.folders);
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setRootsFailed(true);
+        if (!controller.signal.aborted && !rootsKnown.current) setRootsFailed(true);
       });
     return () => controller.abort();
-  }, [libraryID, remember, rootsTick]);
+  }, [libraryID, remember, rootsTick, engagementEpoch]);
 
   // The open folder's read already lists its subfolders, and its crumbs name
   // every ancestor: expand them all so the open folder is in view.
@@ -113,22 +124,37 @@ export function LibraryFolderTree({
     });
   }, [openPage, remember]);
 
-  // Read the subfolders of every expanded folder not yet known, once each. The
-  // reads are not aborted when another one lands (that re-runs this effect).
-  // A failed read collapses the folder rather than retrying in a loop;
-  // expanding it again asks again.
+  // Read the subfolders of every expanded folder, once each per epoch. The reads
+  // are not aborted when another one lands (that re-runs this effect), but one
+  // from an earlier epoch is ignored. When the epoch moves, expanded folders keep
+  // their old rows until the new read lands; collapsed ones are forgotten and
+  // read again when expanded. A failed first read collapses the folder rather
+  // than retrying in a loop; expanding it again asks again.
   useEffect(() => {
+    if (readEpoch.current !== engagementEpoch) {
+      readEpoch.current = engagementEpoch;
+      requested.current.clear();
+      setChildren((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([path]) => path === ROOTS || expanded.has(path)),
+        ),
+      );
+    }
     for (const path of expanded) {
-      if (children[path] || requested.current.has(path)) continue;
+      if (requested.current.has(path)) continue;
       requested.current.add(path);
+      const known = children[path] !== undefined;
       fetchLibraryFolder({ libraryID, path, limit: TREE_READ_LIMIT, offset: 0 })
-        .then((page) => remember(path, page.folders))
+        .then((page) => {
+          if (readEpoch.current === engagementEpoch) remember(path, page.folders);
+        })
         .catch(() => {
+          if (readEpoch.current !== engagementEpoch || known) return;
           requested.current.delete(path);
           setOpen(path, false);
         });
     }
-  }, [expanded, children, libraryID, remember, setOpen]);
+  }, [expanded, children, libraryID, remember, setOpen, engagementEpoch]);
 
   function choose(path: string) {
     setOpen(path, true);

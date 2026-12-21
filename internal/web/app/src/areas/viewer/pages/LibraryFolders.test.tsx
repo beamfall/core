@@ -460,6 +460,51 @@ describe("Library folder tree (CORE-3853)", () => {
     expect(a).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("re-reads every shown folder when engagement changes, as the viewer left the tree", async () => {
+    let hidden = false;
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+      const page = folderFor(request);
+      if (!hidden) return page;
+      if (request.path === "")
+        return { ...page, folders: [{ path: "/a", name: "a", mediaCount: 3 }, page.folders[1]] };
+      return request.path === "/a" ? { ...page, folders: [] } : page;
+    });
+    const user = userEvent.setup();
+    // /b is open, so /a is a branch beside it.
+    renderAt("/n/archive/all?view=folders&folder=%2Fb");
+
+    const tree = await screen.findByRole("tree", { name: "Folder tree" });
+    within(tree).getByRole("treeitem", { name: "a, 4 items" }).focus();
+    await user.keyboard("{ArrowRight}");
+    await within(tree).findByRole("treeitem", { name: "Trips, 1 item" });
+
+    hidden = true;
+    act(() => notifyEngagementChanged());
+    expect(await within(tree).findByRole("treeitem", { name: "a, 3 items" })).toHaveFocus();
+    await waitFor(() =>
+      expect(within(tree).queryByRole("treeitem", { name: "Trips, 1 item" })).toBeNull(),
+    );
+
+    // Undo brings Trips back under /a, which is still expanded.
+    hidden = false;
+    act(() => notifyEngagementChanged());
+    await within(tree).findByRole("treeitem", { name: "Trips, 1 item" });
+
+    // A folder collapsed before the change is read again when expanded.
+    within(tree).getByRole("treeitem", { name: "a, 4 items" }).focus();
+    await user.keyboard("{ArrowLeft}");
+    hidden = true;
+    act(() => notifyEngagementChanged());
+    await within(tree).findByRole("treeitem", { name: "a, 3 items" });
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() =>
+      expect(within(tree).getByRole("treeitem", { name: "a, 3 items" })).not.toHaveAttribute(
+        "aria-expanded",
+      ),
+    );
+    expect(within(tree).queryByRole("treeitem", { name: "Trips, 1 item" })).toBeNull();
+  });
+
   it("lets a folder whose read failed be expanded again", async () => {
     let failures = 1;
     vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
