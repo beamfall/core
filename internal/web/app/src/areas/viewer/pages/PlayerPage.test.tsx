@@ -1,3 +1,4 @@
+import * as sourceQueues from "../player/SourceQueue";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
@@ -2558,6 +2559,31 @@ describe("PlayerPage server Play Queue", () => {
     await screen.findByRole("heading", { name: "Current track B" });
     expect(gapless()?.next?.mediaID).toBe(c.id);
     expect(gapless()?.advanceID).toBe(c.id);
+  });
+
+  it("disarms the native gapless successor once a source queue owns playback", async () => {
+    const next = vi.fn();
+    const run = vi.spyOn(sourceQueues, "useLocalRun").mockReturnValue({
+      adopted: true,
+      native: {},
+      start: vi.fn(),
+      clear: vi.fn(),
+      insert: vi.fn(),
+      onNext: next,
+      nextTitle: "Linked",
+    });
+    try {
+      queueMedia = { id: b.id, title: "Current track B", favorited: false, credits: [] };
+      renderQueue();
+      await screen.findByRole("heading", { name: "Current track B" });
+      expect(gapless()?.enabled).toBe(false);
+      expect(gapless()?.next).toBeUndefined();
+      expect(gapless()?.advanceID).toBeUndefined();
+      fireEvent.ended(stageVideo());
+      await waitFor(() => expect(next).toHaveBeenCalledTimes(1));
+    } finally {
+      run.mockRestore();
+    }
   });
 
   it("withholds a stale gapless candidate and advances to the new server successor", async () => {

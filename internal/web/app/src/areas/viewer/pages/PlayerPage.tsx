@@ -1445,7 +1445,7 @@ function FeaturePlayer({
   // Plays-alone Media continues into nothing (CORE-3147), even when playback-info
   // issued a successor before the media read said so.
   const reportedNext =
-    (playsAloneRead || isStandaloneMovie) && !serverQueueRun
+    sourceRun || ((playsAloneRead || isStandaloneMovie) && !serverQueueRun)
       ? undefined
       : (state.info?.next ?? undefined);
   const issuedNext =
@@ -1501,8 +1501,11 @@ function FeaturePlayer({
     mediaID: mediaId || "",
     stream: state.stream,
     next: serverQueueRun ? issuedNext : reportedNext,
-    advanceID: nextInQueue?.id ?? issuedNext?.mediaID,
+    advanceID: sourceRun ? undefined : (nextInQueue?.id ?? issuedNext?.mediaID),
+    // Adopting a playing queue invalidates even a decoded native successor.
+    // Disabling the join hands the current track back to the media element.
     enabled:
+      !sourceRun &&
       resolvedPrefs.gaplessPlayback &&
       !trimSilenceActive &&
       playing &&
