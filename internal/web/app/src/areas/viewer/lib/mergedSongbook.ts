@@ -20,6 +20,8 @@ export type SongPage = LibraryItemsPage & {
 };
 export type SongCatalog = {
   supportsPlaySort: boolean;
+  supportsAddedSort?: boolean;
+  choices?: (item: SourceItem) => SongCopy[];
   read: (request: LibraryItemsRequest, signal?: AbortSignal, step?: SongStep) => Promise<SongPage>;
   copy: (item: SourceItem) => SongCopy | undefined;
   play: (item: SourceItem) => void;
@@ -146,6 +148,7 @@ export function songCatalog(
   onFailed: (names: string[]) => void,
 ): SongCatalog {
   const sources = new WeakMap<SourceItem, SongCopy>();
+  const options = new WeakMap<SourceItem, SongCopy[]>();
   const initials = new WeakMap<SourceItem, string>();
   let current:
     | {
@@ -158,7 +161,9 @@ export function songCatalog(
       }
     | undefined;
   return {
-    supportsPlaySort: members.every((member) => member.source === local),
+    supportsPlaySort: members.length === 1 && members[0].source === local,
+    supportsAddedSort: members.length === 1,
+    choices: (item) => options.get(item) ?? [],
     copy: (item) => sources.get(item),
     letter: (item) => initials.get(item),
     play: (item) => {
@@ -214,6 +219,8 @@ export function songCatalog(
       const cursor = [...at],
         used = batches.map(() => 0);
       const picks = new Map<string, SongCopy>();
+      // Keep the bounded page of distinct grants behind each displayed row.
+      const alternatives = new Map<string, SongCopy[]>();
       while (picks.size < size) {
         let best = -1;
         let exhausted = false;
@@ -239,8 +246,14 @@ export function songCatalog(
           const previousPosition = seen.get(id);
           const position = i + "/" + row.position;
           if (previousPosition && previousPosition !== position && !picks.has(id)) continue;
+          const copy = { member: members[i], item: row.item };
+          const choices = alternatives.get(id) ?? [];
+          if (!choices.some((c) => memberKey(c.member) === memberKey(copy.member)))
+            choices.push(copy);
+          alternatives.set(id, choices);
+          sources.set(row.item, copy);
           if (preferred(members[i], picks.get(id))) {
-            picks.set(id, { member: members[i], item: row.item });
+            picks.set(id, copy);
             seen.set(id, position);
             const letter = infos[i].letters.findLast((l) => l.offset <= row.position)?.letter;
             if (letter) initials.set(row.item, letter);
@@ -251,7 +264,15 @@ export function songCatalog(
         after = back ? at : cursor;
       const more = after.some((n, i) => n < infos[i].total);
       const items = Array.from(picks.values(), (copy) => {
-        sources.set(copy.item, copy);
+        const choices = alternatives.get(identity(copy.member, copy.item)) ?? [];
+        options.set(
+          copy.item,
+          choices.filter(
+            ({ member, item }) =>
+              !item.locked &&
+              (member.source === local || member.mode === "direct" || member.mode === "fallback"),
+          ),
+        );
         return copy.item;
       });
       if (back) items.reverse();

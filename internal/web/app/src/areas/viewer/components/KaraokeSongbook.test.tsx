@@ -301,7 +301,8 @@ it("groups matching copies and prefers host copies without losing letter seeks",
     fieldSort: "artist",
     state: DEFAULT_BROWSE_STATE,
   };
-  expect(catalog.supportsPlaySort).toBe(true);
+  expect(catalog.supportsPlaySort).toBe(false);
+  expect(catalog.supportsAddedSort).toBe(false);
   const result = await catalog.read(request);
   expect(result.items.map((i) => i.title)).toEqual(SONGS.map((s) => s.title));
   expect(result.total).toBe(3);
@@ -357,7 +358,8 @@ it("opens two 50,100-song libraries with two reads, jumps to Z directly and page
   vi.stubGlobal("fetch", fake);
   try {
     fetchLibraryItems.mockImplementation(async ({ offset, limit }) => largeSongs(offset, limit));
-    const catalog = songCatalog([remote, member], "en", vi.fn(), vi.fn());
+    const play = vi.fn();
+    const catalog = songCatalog([remote, member], "en", play, vi.fn());
     const request = {
       libraryID: LIBRARY,
       limit: 100,
@@ -369,6 +371,10 @@ it("opens two 50,100-song libraries with two reads, jumps to Z directly and page
     const first = await catalog.read(request);
     expect(first.items).toHaveLength(100);
     expect(first.items.every((i) => catalog.copy(i)?.member.source === local)).toBe(true);
+    const choices = catalog.choices!(first.items[0]);
+    expect(choices.map((c) => c.member.source)).toEqual(["Production", local]);
+    catalog.play(choices[0].item);
+    expect(play).toHaveBeenCalledWith(choices[0]);
     expect(requests).toEqual([0]);
     expect(fetchLibraryItems).toHaveBeenCalledTimes(1);
     const last = await catalog.read({ ...request, offset: first.letters[1].offset });

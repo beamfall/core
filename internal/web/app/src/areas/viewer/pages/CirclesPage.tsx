@@ -348,13 +348,9 @@ function PeerPlayer({
       // A failed lookup must not redirect playback history to a guest record.
       const card = await matchingCard(choice, members, abort.signal);
       await drainHistory(item.id);
-      if (personal && !card) {
-        try {
-          await personal.load([copy]);
-        } catch {
-          if (current()) setSaveError(true);
-        }
-      }
+      // Retry from the error surface before opening a writable session.
+      // Starting at zero after a failed read could overwrite the saved position.
+      if (personal && !card) await personal.load([copy]);
       // Late grants can add stops while an earlier batch is draining.
       while (!abort.signal.aborted && stopping.has(source)) {
         await Promise.all(stopping.get(source) ?? []);

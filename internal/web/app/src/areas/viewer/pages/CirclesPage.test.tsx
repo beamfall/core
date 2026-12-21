@@ -2,6 +2,7 @@ import { fireEvent, render, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
+import * as actions from "../actions/SourceActions";
 import { mediaPath } from "../lib/mediaAddress";
 import { CircleCover, chooseRoute, combine, Player } from "./CirclesPage";
 
@@ -260,3 +261,38 @@ it("plays the selected peer with Beamfall transport and releases it on Back", as
     vi.unstubAllGlobals();
   }
 }, 12000);
+
+it("does not open a grant or overwrite progress after a failed profile read", async () => {
+  const load = vi.fn().mockRejectedValue(Error("offline"));
+  const update = vi.fn();
+  vi.spyOn(actions, "usePersonal").mockReturnValue({
+    load,
+    update,
+    get: () => ({}),
+    lists: [],
+    failed: () => true,
+    retry: vi.fn(),
+    pending: () => false,
+  });
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const view = render(
+    <I18nProvider>
+      <Player
+        choice={{ source: "Production", item: { ...item, mediaClass: "video" } }}
+        close={() => {}}
+      />
+    </I18nProvider>,
+  );
+  try {
+    await waitFor(() => expect(load).toHaveBeenCalledOnce());
+    expect(request.mock.calls.some(([url]) => String(url).includes("/play/"))).toBe(false);
+    expect(update).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

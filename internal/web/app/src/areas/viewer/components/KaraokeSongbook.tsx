@@ -12,7 +12,7 @@ import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { local } from "@/lib/circleDirectory";
+import { local, memberKey } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import { type PartySession, partyAdd } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
@@ -129,7 +129,14 @@ export function KaraokeSongbook({
   const [query, setQuery] = useState("");
   const [selectedSort, setSort] = useState<SongSort>("artist");
   const supportsPlaySort = catalog?.supportsPlaySort ?? true;
-  const sort = !supportsPlaySort && selectedSort === "plays" ? "artist" : selectedSort;
+  const supported = (value: SongSort) =>
+    value === "plays"
+      ? supportsPlaySort
+      : value === "added"
+        ? catalog?.supportsAddedSort !== false
+        : true;
+  const sort = supported(selectedSort) ? selectedSort : "artist";
+  const [choosing, choose] = useState<string>();
   const [result, setResult] = useState<SongWindow | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -441,7 +448,7 @@ export function KaraokeSongbook({
         </p>
         <fieldset className="bf-songbook-sorts">
           <legend className="sr-only">{t("karaokeSortLabel")}</legend>
-          {SORTS.filter((option) => supportsPlaySort || option.value !== "plays").map((option) => (
+          {SORTS.filter((option) => supported(option.value)).map((option) => (
             <button
               key={option.value}
               type="button"
@@ -521,6 +528,7 @@ export function KaraokeSongbook({
                 const offset = result.start + index;
                 const previous = index > 0 ? result.items[index - 1] : undefined;
                 const copy = catalog?.copy(item);
+                const choices = catalog?.choices?.(item);
                 const hostID = copy
                   ? copy.member.source === local
                     ? copy.member.id
@@ -558,18 +566,47 @@ export function KaraokeSongbook({
                       artist={sort === "artist" ? "" : artistOf(item)}
                       canAdd={canAdd}
                       canPlay={
-                        !catalog ||
-                        (!!copy &&
-                          (copy.member.source === local ||
-                            copy.member.mode === "direct" ||
-                            copy.member.mode === "fallback"))
+                        choices
+                          ? choices.length > 0
+                          : !catalog ||
+                            (!!copy &&
+                              (copy.member.source === local ||
+                                copy.member.mode === "direct" ||
+                                copy.member.mode === "fallback"))
                       }
                       adding={adding === rowKey}
-                      onPlay={() =>
-                        catalog ? catalog.play(item) : navigate(mediaPath("watch", item.id))
-                      }
+                      onPlay={() => {
+                        if (!catalog) return navigate(mediaPath("watch", item.id));
+                        if (choices && choices.length > 1)
+                          return choose((old) => (old === rowKey ? undefined : rowKey));
+                        catalog.play(choices?.[0]?.item ?? item);
+                      }}
                       onToggleAdd={() => setAdding((id) => (id === rowKey ? null : rowKey))}
                     >
+                      {catalog && choosing === rowKey && choices && choices.length > 1 && (
+                        <div className="flex flex-wrap gap-2">
+                          {choices.map(({ member, item: choice }) => {
+                            const source =
+                              (member.source === local ? t("circleDevelopment") : member.source) +
+                              " · " +
+                              member.title;
+                            return (
+                              <Button
+                                key={memberKey(member)}
+                                variant="outline"
+                                size="sm"
+                                aria-label={t("circlePlayFrom", { title: item.title, source })}
+                                onClick={() => {
+                                  choose(undefined);
+                                  catalog.play(choice);
+                                }}
+                              >
+                                {source}
+                              </Button>
+                            );
+                          })}
+                        </div>
+                      )}
                       {canAdd && adding === rowKey && session && (
                         <SingerPicker
                           session={session}

@@ -336,15 +336,9 @@ export function followPlayback(
   video.addEventListener(
     "pause",
     () => {
-      // Only a viewer action can commit an unpresented seek. During buffering
-      // or stream recovery keep the most recent confirmed media position.
-      const target = video.seeking ? takeViewerSeek(video) : undefined;
-      report(
-        true,
-        video.ended,
-        target,
-        video.seeking && target === undefined ? presented : undefined,
-      );
+      // A pause can precede seek completion. Preserve the explicit target
+      // for close, but only report time already presented on ordinary pause.
+      report(true, video.ended, undefined, video.seeking ? presented : undefined);
     },
     options,
   );
