@@ -76,6 +76,8 @@ if mode == "release":
     release = Path(auxiliary)
     (release.parent / f"{release.name}.ready").touch()
     while not release.exists():
+        if not release.parent.exists():
+            raise SystemExit("fixture removed before release")
         time.sleep(0.02)
 elif mode == "stubborn":
     append(auxiliary, str(os.getpid()))
@@ -190,9 +192,31 @@ os.execvpe(
 '''
 
 
-class GateLatestTest(unittest.TestCase):
+def capacity_repository(test: unittest.TestCase, directory: Path) -> Path:
+    # Real gate-capacity checks both the worktree and its temporary volume.
+    # Only those fixtures need a build-sized volume when TMPDIR is a RAM disk.
+    parent = os.environ.get("GATE_TEST_CAPACITY_TMPDIR")
+    if parent:
+        temporary = tempfile.TemporaryDirectory(dir=parent)
+        test.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name).resolve()
+    return directory / "repository"
+
+
+class CoordinatorCase(unittest.TestCase):
+    def run(self, result=None):
+        try:
+            return super().run(result)
+        except KeyboardInterrupt:
+            # unittest propagates Ctrl-C before it runs registered cleanups.
+            self.doCleanups()
+            raise
+
+
+class GateLatestTest(CoordinatorCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
         self.fixture = self.directory / "fixture.py"
         self.fixture.write_text(FIXTURE, encoding="utf-8")
@@ -204,7 +228,14 @@ class GateLatestTest(unittest.TestCase):
         self.supervisor_timeout_probe.write_text(
             SUPERVISOR_TIMEOUT_PROBE, encoding="utf-8"
         )
-        self.repository = self.init_fixture_repository(self.directory / "repository")
+        repository = self.directory / "repository"
+        if self._testMethodName in {
+            "test_capacity_wrapper_reuses_coordinator_lock",
+            "test_coordinator_adopts_ancestor_capacity_instead_of_waiting",
+            "test_capacity_handoff_signals_do_not_exec_or_raise_timeouts",
+        }:
+            repository = capacity_repository(self, self.directory)
+        self.repository = self.init_fixture_repository(repository)
         self.runner = self.repository / "tools/gate/gate_latest.py"
         self.events = self.directory / "events"
         self.active = self.directory / "active.lock"
@@ -213,9 +244,6 @@ class GateLatestTest(unittest.TestCase):
         # every invocation() call in a test shares this path unless it sets
         # GOCACHE explicitly, mirroring the real default-GOCACHE reuse.
         self.gocache_dir = self.directory / "gocache"
-
-    def tearDown(self) -> None:
-        self.temporary.cleanup()
 
     def git(self, repository: Path, *args: str) -> str:
         return subprocess.run(
@@ -280,6 +308,8 @@ class GateLatestTest(unittest.TestCase):
     ) -> tuple[list[str], dict[str, str]]:
         environment = os.environ.copy()
         environment["GATE_LATEST_STATE_DIR"] = str(state)
+        if self.repository.parent != self.directory:
+            environment["TMPDIR"] = str(self.repository.parent)
         environment["GATE_CANCEL_GRACE_SECONDS"] = "0.15"
         environment["GATE_PROCESS_SUPERVISOR"] = str(PROCESS_SUPERVISOR)
         environment.pop("GOCACHE", None)
@@ -1332,6 +1362,7 @@ fi
 if [ -n "${FAKE_GATE_RELEASE:-}" ]; then
   : >"$FAKE_GATE_RELEASE.ready"
   while [ ! -e "$FAKE_GATE_RELEASE" ]; do
+    [ -e "$FAKE_GATE_RELEASE.ready" ] || exit 1
     sleep 0.02
   done
 fi
@@ -1357,7 +1388,7 @@ CANONICAL_ROUTING_ENV = (
 )
 
 
-class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
+class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
     """GATECAP-NESTED-REENTRY-1 (CORE-0392): the real evidence-wrapper ->
     make gate -> gate-entry -> fixture guard -> coordinator routing, with only
     the gate body faked."""
@@ -1365,7 +1396,11 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name)
-        self.repository = self.directory / "repository"
+        self.repository = (
+            self.directory / "repository"
+            if self._testMethodName == "test_preflight_announces_wait_for_another_worktrees_preflight"
+            else capacity_repository(self, self.directory)
+        )
         self.events = self.directory / "events"
         self.pids = self.directory / "pids"
         self.release = self.directory / "release"
@@ -1438,6 +1473,8 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         environment = os.environ.copy()
         for name in CANONICAL_ROUTING_ENV:
             environment.pop(name, None)
+        if self.repository.parent != self.directory:
+            environment["TMPDIR"] = str(self.repository.parent)
         environment["GATE_CANCEL_GRACE_SECONDS"] = "0.15"
         environment["GATE_LATEST_GOCACHE_DIR"] = str(self.directory / "gocache")
         environment["AGENT_EVIDENCE_DIR"] = str(self.directory / "evidence")
@@ -1571,7 +1608,10 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
                 "--",
                 "sh",
                 "-c",
-                'touch "$1"; while [ ! -e "$2" ]; do sleep 0.02; done',
+                # Cancellation can remove the fixture between spawn and
+                # addCleanup. Never wait for a release file after that.
+                'touch "$1" || exit 1; '
+                'while [ ! -e "$2" ]; do [ -e "$1" ] || exit 1; sleep 0.02; done',
                 "sh",
                 str(started),
                 str(release),
@@ -1581,7 +1621,9 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         )
         self.addCleanup(self.cleanup_process, holder)
         self.addCleanup(release.touch)
-        self.wait_for(started.exists, "external capacity holder did not start")
+        self.wait_for(
+            started.exists, "external capacity holder did not start", watch=holder
+        )
         return holder, release
 
     def test_evidence_wrapped_gate_starts_once_and_completes(self) -> None:
@@ -1785,5 +1827,62 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         self.assert_no_body_survives()
 
 
+def run_all() -> int:
+    # Each class owns its repositories, locks and child processes. Keep a
+    # class together and use at most two interpreters, so each can unwind
+    # the active unittest and its cleanups on Ctrl-C.
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    lanes: list[list[str]] = [[], []]
+    for index, group in enumerate(suite):
+        lanes[index % 2].extend(test.id().removeprefix("__main__.") for test in group)
+    if not suite.countTestCases() or sum(map(len, lanes)) != suite.countTestCases():
+        raise SystemExit("gate_latest_test: incomplete test discovery")
+
+    # Record cancellation even during Popen, before we can register its PID.
+    cancelled = 0
+
+    def interrupt(signum, _frame):
+        nonlocal cancelled
+        cancelled = signum
+
+    for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, interrupt)
+    workers = []
+    try:
+        for names in lanes:
+            if names and not cancelled:
+                workers.append(subprocess.Popen(
+                    [sys.executable, __file__, "--worker", *names]
+                ))
+        while not cancelled and any(p.poll() is None for p in workers):
+            time.sleep(0.05)
+    finally:
+        for worker in workers:
+            if worker.poll() is None:
+                worker.send_signal(signal.SIGINT)
+        for worker in workers:
+            worker.wait()
+    if cancelled:
+        return 128 + cancelled
+    return 0 if all(p.returncode == 0 for p in workers) else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:2] == ["--worker"]:
+        def cancel_worker(_signum, _frame):
+            # A terminal signal can also reach us through the parent.
+            for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+                signal.signal(sig, signal.SIG_IGN)
+            raise KeyboardInterrupt
+
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            signal.signal(sig, cancel_worker)
+        program = unittest.main(argv=[__file__, *sys.argv[2:]], exit=False)
+        if program.result.testsRun != len(sys.argv) - 2:
+            raise SystemExit("gate_latest_test: incomplete test run")
+        sys.exit(0 if program.result.wasSuccessful() else 1)
+    # Focused invocations, including a nested supervisor test, stay serial.
+    elif len(sys.argv) > 1:
+        unittest.main()
+    else:
+        sys.exit(run_all())
