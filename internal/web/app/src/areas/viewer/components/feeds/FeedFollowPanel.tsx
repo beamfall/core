@@ -1,5 +1,5 @@
 import { Play } from "lucide-react";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -59,7 +59,9 @@ function localeSubtags(locale: string): { language?: string; region?: string } {
 export function FeedFollowPanel({
   libraryID,
   onFollowed,
+  beforeDiscovery,
 }: {
+  beforeDiscovery?: ReactNode;
   libraryID: string;
   onFollowed: (subscription: FeedSubscription) => void;
 }) {
@@ -172,7 +174,7 @@ export function FeedFollowPanel({
     if (previewOpen !== feedURL) return null;
     const preview = previews[feedURL];
     return (
-      <div className="ml-12 flex flex-col gap-1" data-preview={feedURL}>
+      <div className="flex flex-col gap-1" data-preview={feedURL}>
         {!preview && !previewError && (
           <span role="status" className="text-sm text-[var(--text-muted)]">
             {t("feedsPreviewLoading")}
@@ -276,11 +278,14 @@ export function FeedFollowPanel({
     const sourceKey = row.source ? trendingSourceKey(row.source) : null;
     const previewURL = row.previewURL;
     return (
-      <li key={row.key} className="flex flex-col gap-2">
-        <div className="flex items-center gap-3">
+      <li
+        key={row.key}
+        className="flex min-w-0 flex-col gap-2 border-b border-[var(--border-hairline)] py-4"
+      >
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2">
           <FeedArtwork title={title} src={row.artworkURL} />
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex flex-wrap items-baseline gap-2">
+            <div className="flex flex-col gap-1 break-words">
               <span className="font-medium">{title}</span>
               {sourceKey && (
                 <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
@@ -292,18 +297,21 @@ export function FeedFollowPanel({
               </span>
             )}
           </div>
-          {previewURL && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-expanded={previewOpen === previewURL}
-              onClick={() => void togglePreview(previewURL)}
-            >
-              {previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
-            </Button>
-          )}
-          {followButton(row.key, title, row.onFollow)}
+          <div className="col-start-2 flex flex-wrap items-center gap-2">
+            {previewURL && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-auto max-w-full whitespace-normal py-2"
+                aria-expanded={previewOpen === previewURL}
+                onClick={() => void togglePreview(previewURL)}
+              >
+                {previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
+              </Button>
+            )}
+            {followButton(row.key, title, row.onFollow)}
+          </div>
         </div>
         {previewURL && previewPanel(previewURL, title)}
       </li>
@@ -312,7 +320,7 @@ export function FeedFollowPanel({
 
   function resultList(results: ReadonlyArray<FeedSearchResult | FeedTrendingResult>) {
     return (
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-x-8 p-0">
         {results.map((result) =>
           resultRow({
             key: result.feedURL,
@@ -330,7 +338,7 @@ export function FeedFollowPanel({
 
   function suggestionList(items: ReadonlyArray<FeedSuggestion>) {
     return (
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-x-8 p-0">
         {items.map((item) =>
           resultRow({
             key: `sub:${item.subscriptionID}`,
@@ -357,8 +365,8 @@ export function FeedFollowPanel({
           id={`${id}-query`}
           type="search"
           data-unsaved-until-submit
-          className="max-w-xl flex-1"
-          placeholder={t("feedsSearchLabel")}
+          className="min-w-36 flex-1"
+          placeholder={t("feedsSearchShort")}
           value={input}
           onChange={(event) => {
             const next = event.target.value;
@@ -377,9 +385,12 @@ export function FeedFollowPanel({
 
       <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
         <legend className="mb-1 text-sm font-medium">{t("feedsPolicyLabel")}</legend>
-        <div className="flex flex-wrap gap-x-5 gap-y-1">
+        <div className="flex flex-wrap gap-2">
           {FOLLOW_POLICIES.map((value) => (
-            <label key={value} className="flex items-center gap-2 text-sm">
+            <label
+              key={value}
+              className="flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-hairline)] px-3 py-2 text-sm has-checked:border-[var(--accent)] has-checked:bg-[var(--bg-raised)]"
+            >
               <input
                 type="radio"
                 name={`${id}-policy`}
@@ -427,6 +438,7 @@ export function FeedFollowPanel({
         </ul>
       )}
       {state.kind === "results" && state.results.length > 0 && resultList(state.results)}
+      {beforeDiscovery}
       {/* Kept mounted while a search shows, so clearing the field returns to
           Discover without fetching it again. */}
       <div
@@ -448,12 +460,18 @@ export function FeedFollowPanel({
 // remote artwork shows as a lettered tile until the server proxies it.
 function FeedArtwork({ title, src }: { title: string; src?: string | null }) {
   if (src?.startsWith("/")) {
-    return <img src={src} alt="" className="size-12 shrink-0 rounded-md object-cover" />;
+    return (
+      <img
+        src={src}
+        alt=""
+        className="row-span-2 size-20 self-start rounded-lg sm:size-24 object-cover"
+      />
+    );
   }
   return (
     <span
       aria-hidden
-      className="flex size-12 shrink-0 items-center justify-center rounded-md bg-[var(--bg-raised)] text-lg font-semibold text-[var(--text-secondary)]"
+      className="row-span-2 flex size-20 self-start sm:size-24 items-center justify-center rounded-md bg-[var(--bg-raised)] text-lg font-semibold text-[var(--text-secondary)]"
     >
       {title.trim().charAt(0).toUpperCase()}
     </span>

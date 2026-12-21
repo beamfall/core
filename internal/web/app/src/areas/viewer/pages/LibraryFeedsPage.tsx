@@ -147,6 +147,45 @@ export function LibraryFeedsPage() {
 
   // A device that cannot read the list still sees the feeds it followed here.
   const items = list.kind === "ready" ? list.items : followedHere;
+  const followedList = (
+    <section aria-labelledby={listID} className="flex flex-col gap-3">
+      <h2 id={listID} className="bf-section-title m-0 text-lg font-semibold">
+        {t("feedsListHeading")}
+      </h2>
+      {list.kind === "loading" && items.length === 0 && (
+        <p className="m-0 text-sm text-[var(--text-muted)]">{t("loading")}</p>
+      )}
+      {list.kind === "failed" && (
+        <div role="alert" className="flex flex-col gap-2">
+          <p className="m-0 text-sm text-[var(--text-secondary)]">{t("feedsLoadFailed")}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="self-start"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            {t("jobRetryAction")}
+          </Button>
+        </div>
+      )}
+      {list.kind === "managerOnly" && (
+        <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsListManagerOnly")}</p>
+      )}
+      {list.kind === "ready" && items.length === 0 && (
+        <p className="bf-empty m-0 text-sm text-[var(--text-muted)]">
+          {canFollow ? t("feedsEmpty") : t("feedsEmptyViewer")}
+        </p>
+      )}
+      {items.length > 0 && (
+        <FeedList
+          libraryPath={nodePath(node.id, "", node.libraryID)}
+          subscriptions={items}
+          canChangePolicy={manager}
+          onChange={update}
+        />
+      )}
+    </section>
+  );
   return (
     <AppShell actions={<ViewerActions />}>
       <div className="flex flex-col gap-6">
@@ -155,47 +194,17 @@ export function LibraryFeedsPage() {
           libraryID={libraryID}
           heading={displayString(node.title, displayLocale)}
         />
-        {canFollow && <FeedFollowPanel libraryID={libraryID} onFollowed={onFollowed} />}
+        {canFollow && (
+          <FeedFollowPanel
+            libraryID={libraryID}
+            onFollowed={onFollowed}
+            beforeDiscovery={items.length ? followedList : null}
+          />
+        )}
         {adult && !canFollow && (
           <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsFollowTurnedOff")}</p>
         )}
-        <section aria-labelledby={listID} className="flex flex-col gap-3">
-          <h2 id={listID} className="bf-section-title m-0 text-lg font-semibold">
-            {t("feedsListHeading")}
-          </h2>
-          {list.kind === "loading" && items.length === 0 && (
-            <p className="m-0 text-sm text-[var(--text-muted)]">{t("loading")}</p>
-          )}
-          {list.kind === "failed" && (
-            <div role="alert" className="flex flex-col gap-2">
-              <p className="m-0 text-sm text-[var(--text-secondary)]">{t("feedsLoadFailed")}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                className="self-start"
-                onClick={() => setAttempt((n) => n + 1)}
-              >
-                {t("jobRetryAction")}
-              </Button>
-            </div>
-          )}
-          {list.kind === "managerOnly" && (
-            <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsListManagerOnly")}</p>
-          )}
-          {list.kind === "ready" && items.length === 0 && (
-            <p className="bf-empty m-0 text-sm text-[var(--text-muted)]">
-              {canFollow ? t("feedsEmpty") : t("feedsEmptyViewer")}
-            </p>
-          )}
-          {items.length > 0 && (
-            <FeedList
-              libraryPath={nodePath(node.id, "", node.libraryID)}
-              subscriptions={items}
-              canChangePolicy={manager}
-              onChange={update}
-            />
-          )}
-        </section>
+        {(!canFollow || !items.length) && followedList}
       </div>
     </AppShell>
   );

@@ -380,3 +380,55 @@
     min-height: 36px;
   }
 }
+
+/* The play affordance stays visible when a listener scans a show. */
+[data-register="viewer"] .bf-episodes .bf-track-row {
+  min-height: 64px;
+  grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+}
+
+[data-register="viewer"] .bf-episodes .bf-track:has(.bf-track-play-slot) .bf-track-number {
+  visibility: hidden;
+}
+
+[data-register="viewer"] .bf-episodes .bf-track .bf-child-actions .bf-track-play-slot {
+  opacity: 1;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--accent) 13%, transparent);
+  color: var(--accent-text);
+}
+
+[data-register="viewer"] .bf-episodes .bf-track .bf-child-actions .bf-card-more {
+  opacity: 1;
+}
+
+[data-register="viewer"] .bf-entity-detail[data-show] .bf-album-background {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  [data-register="viewer"] .bf-entity-detail[data-show] .bf-entity-lockup.bf-entity-has-photo {
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  [data-register="viewer"] .bf-entity-detail[data-show] .bf-entity-poster {
+    width: 88px;
+  }
+
+  [data-register="viewer"] .bf-entity-detail[data-show] .bf-entity-has-photo .bf-detail-copy {
+    display: contents;
+  }
+
+  [data-register="viewer"] .bf-entity-detail[data-show] .bf-detail-copy > .bf-detail-heading {
+    align-self: center;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [data-register="viewer"] .bf-entity-detail[data-show] .bf-detail-copy > :not(.bf-detail-heading) {
+    grid-column: 1 / -1;
+  }
+}

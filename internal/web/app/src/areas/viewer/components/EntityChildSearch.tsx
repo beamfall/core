@@ -29,11 +29,39 @@ export function EntityChildSearch({
   const [none, setNone] = useState("");
   const query = term.trim();
 
+  useEntitySearch(entityId, query, onResults, onPendingChange, setNone);
+
+  return (
+    <div className="bf-entity-child-search">
+      <Input
+        type="search"
+        aria-label={t("entityChildSearch", { title })}
+        placeholder={t("entityChildSearch", { title })}
+        value={term}
+        onChange={(event) => setTerm(event.target.value)}
+      />
+      {none && (
+        <p role="status" className="m-0 py-1 text-sm text-[var(--text-muted)]">
+          {t("entityChildSearchNone", { query: none })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function useEntitySearch(
+  entityId: string,
+  query: string,
+  onResults: (items: SourceItem[] | null) => void,
+  onPendingChange?: (pending: boolean) => void,
+  onEmpty?: (query: string) => void,
+) {
   useEffect(() => {
     if (!query) {
       onResults(null);
+      onEmpty?.("");
       onPendingChange?.(false);
-      setNone("");
+
       return;
     }
     onPendingChange?.(true);
@@ -52,9 +80,10 @@ export function EntityChildSearch({
         controller.signal,
       )
         .then((items) => {
+          if (controller.signal.aborted) return;
           onResults(items);
           onPendingChange?.(false);
-          setNone(items.length === 0 ? query : "");
+          onEmpty?.(items.length === 0 ? query : "");
         })
         .catch(() => {
           if (!controller.signal.aborted) {
@@ -68,22 +97,5 @@ export function EntityChildSearch({
       controller.abort();
       onPendingChange?.(false);
     };
-  }, [entityId, query, onResults, onPendingChange]);
-
-  return (
-    <div className="bf-entity-child-search">
-      <Input
-        type="search"
-        aria-label={t("entityChildSearch", { title })}
-        placeholder={t("entityChildSearch", { title })}
-        value={term}
-        onChange={(event) => setTerm(event.target.value)}
-      />
-      {none && (
-        <p role="status" className="m-0 py-1 text-sm text-[var(--text-muted)]">
-          {t("entityChildSearchNone", { query: none })}
-        </p>
-      )}
-    </div>
-  );
+  }, [entityId, query, onResults, onPendingChange, onEmpty]);
 }

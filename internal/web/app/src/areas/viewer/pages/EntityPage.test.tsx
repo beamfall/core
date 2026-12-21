@@ -56,7 +56,10 @@ vi.mock("@/lib/graphql/browse", () => ({
   fetchMediaRows: vi.fn(),
 }));
 vi.mock("@/lib/session", () => ({
-  useSession: () => ({ manifest: { layouts: mocks.layouts }, revealed: mocks.revealed }),
+  useSession: () => ({
+    manifest: { layouts: mocks.layouts, libraries: [{ id: "spoken", pluginID: "podcasts" }] },
+    revealed: mocks.revealed,
+  }),
   useViewerIdentity: () => mocks.identity,
 }));
 vi.mock("../player/PlayerHost", () => ({ usePlayerHost: vi.fn(() => null) }));
@@ -899,6 +902,42 @@ describe("EntityPage audio container order", () => {
       d1t1: row("d1t1", "First Disc Opener", 1, 1),
       d1t2: row("d1t2", "First Disc Closer", 1, 2),
     });
+  });
+
+  it("browses local shows by listening state and title without album controls", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchMediaForEntity).mockResolvedValue(
+      tracks.map((item) => ({
+        ...item,
+        libraryID: "spoken",
+        engagement:
+          item.id === "d1t1"
+            ? { completed: true }
+            : item.id === "d2t1"
+              ? { positionSeconds: 10, durationSeconds: 90 }
+              : undefined,
+      })),
+    );
+    renderEntity();
+    const search = await screen.findByRole("searchbox", { name: "Search episodes" });
+    expect(screen.queryByRole("button", { name: /Shuffle|Start radio/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Unplayed" }));
+    await user.type(search, "OPENER");
+    expect(
+      within(screen.getByRole("list", { name: "Episodes" })).getAllByRole("listitem"),
+    ).toHaveLength(1);
+    expect(screen.getByRole("list", { name: "Episodes" })).toHaveTextContent("Second Disc Opener");
+    await user.clear(search);
+    await user.click(screen.getByRole("button", { name: "In progress" }));
+    expect(screen.getByText("1:20 left")).toBeInTheDocument();
+    await user.type(search, "missing");
+    expect(await screen.findByText("No matching episodes")).toBeInTheDocument();
+    vi.mocked(fetchSourceItems).mockResolvedValue([tracks[0]]);
+    await user.clear(search);
+    await user.type(search, "transcript phrase");
+    expect(await screen.findByRole("list", { name: "Episodes" })).toHaveTextContent(
+      "Second Disc Opener",
+    );
   });
 
   // CORE-1879: verify the existing sequence/index pipeline at the album page boundary.

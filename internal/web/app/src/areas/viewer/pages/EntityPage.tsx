@@ -49,6 +49,7 @@ import {
 } from "../components/EntityMasterDetailBrowse";
 import { EntityMediaBrowse } from "../components/EntityMediaBrowse";
 import { FeedNotificationToggle } from "../components/FeedNotificationToggle";
+import { EpisodeBrowser } from "../components/feeds/EpisodeBrowser";
 import { FeedRouteSelect } from "../components/feeds/FeedRouteSelect";
 import { findCachedSectionItem } from "../components/HydratedSection";
 import { LayoutView } from "../components/LayoutView";
@@ -92,7 +93,7 @@ import {
   withItemCount,
 } from "../lib/entityHero";
 import { entityLinkState, readEntityPreview } from "../lib/entityPreview";
-import { catalogueView } from "../lib/feeds";
+import { catalogueView, useIsFeedLibrary } from "../lib/feeds";
 import {
   entityPeople,
   layoutListsOnlyMedia,
@@ -324,6 +325,14 @@ export function EntityPage() {
   const isAlbumHero = Boolean(
     entity?.archetype === "container" && isAudio && !entity?.subscriptionID && !relationOrdered,
   );
+  const firstTrack = albumTracks?.[0]?.item;
+  const feedLibrary = useIsFeedLibrary(
+    firstTrack?.libraryID ??
+      (firstTrack && listing.rows?.[firstTrack.id]?.libraryID) ??
+      cachedSectionItem?.libraryID,
+  );
+  const localShow = isAlbumHero && feedLibrary;
+  const showEpisodes = (localShow || entity?.audioForm === "feed") && albumTracks && !probe.pending;
   const albumDateField = isAlbumHero ? facts.date?.name : undefined;
   const visibleFields = albumDateField
     ? fields.filter((field) => field.name !== albumDateField)
@@ -361,7 +370,7 @@ export function EntityPage() {
     ? [
         ...(kindLabel ? [{ key: "kind", text: kindLabel, className: "bf-entity-kind" }] : []),
         ...(albumYear ? [{ key: "year", text: String(albumYear) }] : []),
-        ...(albumTrackCount > 0
+        ...(!localShow && albumTrackCount > 0
           ? [{ key: "tracks", text: t("playlistTrackCount", { count: albumTrackCount }) }]
           : []),
         ...(albumDurationText ? [{ key: "duration", text: albumDurationText }] : []),
@@ -920,7 +929,7 @@ export function EntityPage() {
                     ? t("mediaDetailResume")
                     : t("play")}
               </button>
-              {listeningTracks && listeningTracks.length > 1 && (
+              {!localShow && listeningTracks && listeningTracks.length > 1 && (
                 <button
                   type="button"
                   className={`${buttonVariants({ variant: "ghost", size: actionSize })} bf-detail-secondary`}
@@ -933,7 +942,7 @@ export function EntityPage() {
                 </button>
               )}
               {/* Radio plays on from this Entity with related music (CORE-2772). */}
-              {isAudio && entity && <StartRadioButton entityID={entity.id} />}
+              {!localShow && isAudio && entity && <StartRadioButton entityID={entity.id} />}
               {!(isAlbumHero && !nextUp.resume && nextUp.item.id === ordered?.[0]?.id) && (
                 <p className="bf-entity-next">
                   {!compactHeader && !isPersonHeader && (
@@ -1011,6 +1020,7 @@ export function EntityPage() {
       )}
       {!notFound && (entity || previewTitle) && (
         <div
+          data-show={localShow || feedSubscriptionID ? "true" : undefined}
           className={`bf-detail bf-entity-detail flex flex-col ${isAlbumHero ? "gap-6" : "gap-8"}`}
         >
           <DetailHeroLayout
@@ -1329,14 +1339,17 @@ export function EntityPage() {
                     {itemCount(childCount)}
                   </h2>
                 )}
-                {!isAlbumHero && entity?.archetype === "container" && fallback.length > 1 && (
-                  <EntityChildSearch
-                    entityId={entityId}
-                    title={entity.title}
-                    onResults={handleSearchResults}
-                    onPendingChange={setSearchPending}
-                  />
-                )}
+                {!isAlbumHero &&
+                  !showEpisodes &&
+                  entity?.archetype === "container" &&
+                  fallback.length > 1 && (
+                    <EntityChildSearch
+                      entityId={entityId}
+                      title={entity.title}
+                      onResults={handleSearchResults}
+                      onPendingChange={setSearchPending}
+                    />
+                  )}
                 <div
                   aria-busy={childrenPending || undefined}
                   className={
@@ -1361,6 +1374,8 @@ export function EntityPage() {
                         title: entity?.title ?? previewTitle,
                       })}
                     />
+                  ) : showEpisodes && albumTracks ? (
+                    <EpisodeBrowser key={entityId} entityId={entityId} tracks={albumTracks} />
                   ) : (
                     <EntityMediaBrowse
                       entity={entity}

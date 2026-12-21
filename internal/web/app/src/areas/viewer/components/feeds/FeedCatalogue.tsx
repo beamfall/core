@@ -1,5 +1,5 @@
 import { Check, ListPlus, Play, RotateCcw } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { NativeSelect } from "@/components/ui/select";
@@ -27,6 +27,7 @@ import {
   stagePlayNext,
 } from "../../lib/watchQueue";
 import { preloadPlayer } from "../../player/preload";
+import { EpisodeSearch } from "./EpisodeBrowser";
 
 const FILTER_KEYS: Record<CatalogueFilter, StringKey> = {
   all: "feedsFilterAll",
@@ -69,7 +70,15 @@ export function FeedCatalogue({
   const [notice, setNotice] = useState<Notice>(null);
   useEffect(() => setItems(entries), [entries]);
 
-  const shown = useMemo(() => catalogueView(items, filter, sort), [items, filter, sort]);
+  const [query, setQuery] = useState("");
+  const search = useDeferredValue(query.trim().toLowerCase());
+  const shown = useMemo(
+    () =>
+      catalogueView(items, filter, sort).filter((entry) =>
+        (entry.title || t("feedsUntitled")).toLowerCase().includes(search),
+      ),
+    [items, filter, sort, search, t],
+  );
   const queue = useMemo<PlayQueueItem[]>(
     () => shown.map((entry) => ({ id: entry.mediaID, title: entry.title || t("feedsUntitled") })),
     [shown, t],
@@ -131,6 +140,7 @@ export function FeedCatalogue({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
+        <EpisodeSearch value={query} onChange={setQuery} />
         <label htmlFor={filterID} className="flex items-center gap-2 text-sm">
           {t("feedsFilterLabel")}
           <NativeSelect
@@ -172,9 +182,11 @@ export function FeedCatalogue({
         </p>
       )}
       {shown.length === 0 ? (
-        <p className="bf-empty m-0 text-sm text-[var(--text-muted)]">{t("feedsFilterEmpty")}</p>
+        <p className="bf-empty m-0 text-sm text-[var(--text-muted)]">
+          {t(search ? "episodeEmpty" : "feedsFilterEmpty")}
+        </p>
       ) : (
-        <ol className="m-0 flex list-none flex-col p-0" aria-label={t("feedsListHeading")}>
+        <ol className="m-0 flex list-none flex-col p-0" aria-label={t("episodeHeading")}>
           {shown.map((entry, index) => {
             const item = queue[index];
             const published = parseWireTime(entry.publishedAt);

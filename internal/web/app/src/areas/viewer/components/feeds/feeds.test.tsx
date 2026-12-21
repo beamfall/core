@@ -836,6 +836,11 @@ describe("FeedCatalogue", () => {
     await user.selectOptions(screen.getByLabelText("Show"), "unplayed");
     expect(order()).toEqual(["m-1", "m-3"]);
 
+    const search = screen.getByRole("searchbox", { name: "Search episodes" });
+    await user.type(search, "FIRST");
+    expect(order()).toEqual(["m-1"]);
+    await user.clear(search);
+    expect(order()).toEqual(["m-1", "m-3"]);
     await user.click(screen.getByRole("button", { name: "Mark First played" }));
     expect(setWatched).toHaveBeenCalledWith({ mediaID: "m-1" }, true);
     expect(order()).toEqual(["m-3"]);
