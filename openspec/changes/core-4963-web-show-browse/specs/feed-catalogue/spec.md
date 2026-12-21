@@ -88,3 +88,10 @@ Public feed preview and ingestion SHALL accept valid feed documents up to 10 MiB
 #### Scenario: Fit more shows
 - **WHEN** a listener changes the artwork size slider
 - **THEN** the grid responds immediately and remembers the choice on this device independently of pane width
+
+### Requirement: Show context in Discover
+Discover SHALL present available publisher and description text alongside dated episode previews without requiring a follow. Older servers SHALL retain episode playback. Opening or resizing the pane SHALL preserve the selected artwork size.
+
+#### Scenario: Inspect a show from a chart
+- **WHEN** a chart supplies no description but the feed includes one
+- **THEN** the listener can read the feed summary and preview recent episodes without losing the grid size

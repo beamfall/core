@@ -18,3 +18,6 @@
 - [x] 4.3 Verify pane resizing and preview recovery.
 - [x] 4.4 Test feed bounds and a long-running public show.
 - [x] 4.5 Check adjustable artwork size.
+
+## 5. Show details
+- [ ] 5.1 Check fixed artwork dimensions, metadata, older servers and dated episodes.
