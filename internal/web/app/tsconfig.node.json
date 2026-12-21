@@ -21,6 +21,8 @@
     "sw-plugin.ts",
     "sw-plugin.test.ts",
     "brand-splash-plugin.ts",
+    "dev-signin-plugin.ts",
+    "dev-signin-plugin.test.ts",
     ".storybook/main.ts"
   ]
 }
