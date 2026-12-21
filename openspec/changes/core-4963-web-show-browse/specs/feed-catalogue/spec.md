@@ -102,3 +102,21 @@ Discover SHALL allow queueing a playable preview without subscribing or interrup
 #### Scenario: Queue without following
 - **WHEN** a listener adds a preview episode from an unfollowed show
 - **THEN** Up Next includes that episode for the current profile and the show remains unfollowed
+
+### Requirement: Retain queued previews privately
+Core SHALL keep a queued preview playable while its source is available, without a follow. Only the server SHALL retain the source privately. Unqueued previews SHALL retain existing expiration behavior.
+
+#### Scenario: Restart while queued
+- **WHEN** a profile queues a preview and the server restarts or preview cleanup runs
+- **THEN** that profile can still play it through the existing guarded proxy without subscribing
+
+#### Scenario: Last queue reference removed
+- **WHEN** no profile queue retains the preview
+- **THEN** its durable playback source is released and normal preview expiry applies
+
+### Requirement: Development preview connection availability
+The regular web preview SHALL leave HTTP capacity for profile and playback requests as additional listening tabs open.
+
+#### Scenario: Concurrent viewers
+- **WHEN** several tabs subscribe to live events
+- **THEN** event readers share connection capacity without sharing profile payloads and resume from their own cursors
