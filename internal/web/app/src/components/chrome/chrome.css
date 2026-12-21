@@ -3196,9 +3196,66 @@
  * scrolls on its own, so a deep tree never pushes the Media down. */
 [data-register="viewer"] .bf-folder-split {
   display: grid;
-  grid-template-columns: clamp(14rem, 24vw, 22rem) minmax(0, 1fr);
+  /* The viewer's chosen pane width, never more than half the view. */
+  grid-template-columns:
+    min(var(--bf-folder-pane-width, 18rem), 50%)
+    10px minmax(0, 1fr);
   align-items: start;
-  gap: 20px;
+  column-gap: 10px;
+}
+
+/* The handle between the panes (CORE-3853): a wide, invisible hit area
+ * whose centre line brightens on hover, focus and drag. */
+[data-register="viewer"] .bf-folder-resizer {
+  position: sticky;
+  inset-block-start: 72px;
+  align-self: start;
+  block-size: calc(100dvh - 96px);
+  cursor: col-resize;
+  touch-action: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+}
+
+[data-register="viewer"] .bf-folder-resizer::after {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 4px;
+  inline-size: 2px;
+  content: "";
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-folder-resizer:hover::after,
+[data-register="viewer"] .bf-folder-resizer:active::after {
+  background: var(--border-hairline-hover);
+}
+
+[data-register="viewer"] .bf-folder-resizer:focus-visible::after {
+  background: var(--focus-ring);
+}
+
+[data-register="viewer"] .bf-folder-pane-mode {
+  display: flex;
+  padding: 2px 2px 8px;
+}
+
+[data-register="viewer"] .bf-folder-tree ul.bf-folder-tree {
+  margin: 0;
+  list-style: none;
+}
+
+[data-register="viewer"] .bf-folder-here {
+  margin: 0;
+  color: var(--text-primary);
+  cursor: default;
+  background: var(--control-bg-hover);
+  box-shadow: inset 2px 0 0 var(--library-accent, var(--accent-fg));
+}
+
+[data-register="viewer"] .bf-folder-here .bf-folder-icon {
+  color: var(--library-accent, var(--accent-fg));
 }
 
 [data-register="viewer"] .bf-folder-tree-pane {
@@ -3316,6 +3373,10 @@
   [data-register="viewer"] .bf-folder-split {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
+  }
+
+  [data-register="viewer"] .bf-folder-resizer {
+    display: none;
   }
 
   [data-register="viewer"] .bf-folder-tree-pane {

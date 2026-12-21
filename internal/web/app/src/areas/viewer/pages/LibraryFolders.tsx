@@ -1,17 +1,35 @@
 import { ChevronRight, Folder } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { useT } from "@/lib/i18n";
 import { useEngagementEpoch } from "../actions";
+import { FolderPaneResizer } from "../components/FolderPaneResizer";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
+import { LibraryFolderList } from "../components/LibraryFolderList";
 import { LibraryFolderTree } from "../components/LibraryFolderTree";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { PosterSizeControl } from "../components/PosterSizeControl";
 import { ViewerActions } from "../components/ViewerActions";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
+import {
+  type FolderPaneMode,
+  readFolderPaneMode,
+  readFolderPaneWidth,
+  writeFolderPaneMode,
+  writeFolderPaneWidth,
+} from "../lib/folderPane";
 import { libraryViewClass } from "../lib/libraryBrowse";
 import {
   fetchLibraryFolder,
@@ -50,6 +68,9 @@ export function LibraryFolders({
   const [retryTick, setRetryTick] = useState(0);
   const [viewMode, chooseViewMode] = useLibraryViewMode(libraryID);
   const engagementEpoch = useEngagementEpoch();
+  const paneId = useId();
+  const [paneWidth, setPaneWidth] = useState(readFolderPaneWidth);
+  const [paneMode, setPaneMode] = useState<FolderPaneMode>(readFolderPaneMode);
   const folderKey = `${libraryID}\n${path}\n${retryTick}`;
   const seenFolderKeyRef = useRef(folderKey);
   const pageRef = useRef<LibraryFolderPage | null>(null);
@@ -175,15 +196,44 @@ export function LibraryFolders({
           </nav>
         </div>
 
-        <div className="bf-folder-split">
-          <aside className="bf-folder-tree-pane">
-            <LibraryFolderTree
-              key={libraryID}
-              libraryID={libraryID}
-              selectedPath={path || page?.path || ""}
-              openPage={page}
-            />
+        <div
+          className="bf-folder-split"
+          style={{ "--bf-folder-pane-width": `${paneWidth}px` } as CSSProperties}
+        >
+          <aside id={paneId} className="bf-folder-tree-pane">
+            <div className="bf-folder-pane-mode">
+              <Segmented
+                label={t("libraryFoldersPaneMode")}
+                value={paneMode}
+                options={[
+                  { value: "tree", label: t("libraryFoldersPaneTree") },
+                  { value: "list", label: t("libraryFoldersPaneList") },
+                ]}
+                onChange={(mode) => {
+                  setPaneMode(mode);
+                  writeFolderPaneMode(mode);
+                }}
+              />
+            </div>
+            {paneMode === "tree" ? (
+              <LibraryFolderTree
+                key={libraryID}
+                libraryID={libraryID}
+                // The server's cleaned path once the folder is read, so a
+                // hand-typed trailing slash still marks the node.
+                selectedPath={page?.path ?? path}
+                openPage={page}
+              />
+            ) : (
+              <LibraryFolderList page={page} />
+            )}
           </aside>
+          <FolderPaneResizer
+            paneId={paneId}
+            width={paneWidth}
+            onChange={setPaneWidth}
+            onCommit={writeFolderPaneWidth}
+          />
           <div className="bf-folder-content">
             {failed && (
               <div role="alert" className="bf-empty flex flex-col gap-3">
@@ -201,7 +251,7 @@ export function LibraryFolders({
               </div>
             )}
 
-            {page && page.folders.length > 0 && (
+            {page && paneMode === "tree" && page.folders.length > 0 && (
               <ul aria-label={t("libraryFoldersListLabel")} className="bf-folder-list">
                 {page.folders.map((folder) => (
                   <li key={folder.path}>

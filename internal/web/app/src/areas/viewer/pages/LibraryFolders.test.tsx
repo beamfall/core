@@ -483,6 +483,48 @@ describe("Library folder tree (CORE-3853)", () => {
     await waitFor(() => expect(b).not.toHaveAttribute("aria-expanded"));
   });
 
+  it("steps one level at a time in the folder pane while the Media beside it follow", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders&folder=%2Fa");
+
+    await user.click(await screen.findByRole("button", { name: "One level" }));
+    expect(window.localStorage.getItem("beamfall.folderPaneMode")).toBe("list");
+    const pane = screen.getByRole("navigation", { name: "Folders" });
+    expect(within(pane).getByText("a").closest("p")).toHaveAttribute("aria-current", "page");
+    // The pane lists the subfolders, so the content side holds only the Media.
+    expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
+
+    await user.click(within(pane).getByRole("link", { name: "Trips, 1 item" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("folder=%2Fa%2FTrips");
+    expect(await screen.findByRole("link", { name: /Clip m4/ })).toBeInTheDocument();
+
+    const up = await within(screen.getByRole("navigation", { name: "Folders" })).findByRole(
+      "link",
+      { name: "Up to a" },
+    );
+    await user.click(up);
+    expect(screen.getByTestId("where")).toHaveTextContent("folder=%2Fa");
+  });
+
+  it("resizes the folder pane by keyboard and remembers the width", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders");
+
+    const handle = await screen.findByRole("separator", { name: "Resize folder pane" });
+    expect(handle).toHaveAttribute("aria-valuenow", "288");
+    handle.focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(handle).toHaveAttribute("aria-valuenow", "320");
+    expect(window.localStorage.getItem("beamfall.folderPaneWidth")).toBe("320");
+    await user.keyboard("{Home}");
+    expect(handle).toHaveAttribute("aria-valuenow", "192");
+    await user.keyboard("{Enter}");
+    expect(handle).toHaveAttribute("aria-valuenow", "288");
+    expect(window.localStorage.getItem("beamfall.folderPaneWidth")).toBeNull();
+  });
+
   it("shows a single-root Library's root expanded", async () => {
     vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => ({
       rootCount: 1,
