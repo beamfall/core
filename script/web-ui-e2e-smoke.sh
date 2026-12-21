@@ -397,8 +397,12 @@ watchdog_pid=$!
 
 run_tracked() {
   local status=0 identity_ticks control_fifo
-  identity_ticks="${BEAMFALL_WEB_E2E_SUPERVISOR_IDENTITY_WAIT_TICKS:-100}"
-  case "${identity_ticks}" in ''|*[!0-9]*|0) identity_ticks=100 ;; esac
+  # CORE-4778: the supervisor is a fresh python3 process, and on a gate host at
+  # load ~50 it can take well over a second to publish its identity. Allow at
+  # least 30s (3000 x 10ms); the loop still ends as soon as the identity appears
+  # or the supervisor exits, so an unloaded run waits no longer than before.
+  identity_ticks="${BEAMFALL_WEB_E2E_SUPERVISOR_IDENTITY_WAIT_TICKS:-3000}"
+  case "${identity_ticks}" in ''|*[!0-9]*|0) identity_ticks=3000 ;; esac
   rm -f -- "${supervisor_identity_file}"
   control_fifo="${watchdog_dir}/supervisor-control"
   rm -f -- "${control_fifo}"
@@ -435,6 +439,8 @@ run_tracked() {
   fi
   active_supervisor_owner_pid=$!
   active_supervisor_control_open=1
+  # A deferred signal or watchdog keeps waiting on purpose: cleanup needs the
+  # bound identity to record and signal the exact supervisor.
   while [[ ! -s "${supervisor_identity_file}" && "${identity_ticks}" -gt 0 ]] \
     && kill -0 "${active_supervisor_owner_pid}" 2>/dev/null; do
     sleep 0.01
@@ -448,6 +454,10 @@ run_tracked() {
   if ! [[ "${active_supervisor_identity}" =~ ^[0-9]+:[0-9]+$ ]]; then
     launching_supervisor=0
     stop_active_supervisor
+    # A signal or watchdog deferred during launch keeps its own status.
+    if [[ ${pending_exit} -ne 0 ]]; then
+      exit "${pending_exit}"
+    fi
     echo "FAIL web-ui-e2e-smoke supervisor did not publish a bound identity" >&2
     return 1
   fi
