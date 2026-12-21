@@ -152,6 +152,10 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
   const grid = useRef<HTMLDivElement>(null);
   const start = view ?? Math.floor(now / (hour / 2)) * (hour / 2);
   const list = useMemo(() => [...custom, ...presets], [custom, presets]);
+  const currentList = useRef(list);
+  useLayoutEffect(() => {
+    currentList.current = list;
+  }, [list]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 5000);
     return () => {
@@ -227,6 +231,11 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
     try {
       const [items, fn] = await Promise.all([lineup(channel, c.signal), provider()]);
       if (c.signal.aborted) return;
+      // Refresh can replace the definition while an auto-advance is loading.
+      if (!currentList.current.includes(channel)) {
+        setWarning("The channel changed. Join again from the guide.");
+        return;
+      }
       setRows((old) => ({ ...old, [channel.id]: { channel, items } }));
       const plan = items.length ? fn(items, Date.now(), channel.id) : null;
       if (!plan) {
