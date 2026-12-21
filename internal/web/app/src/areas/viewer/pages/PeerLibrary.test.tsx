@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -9,6 +9,7 @@ import * as manage from "@/lib/graphql/manage";
 import * as viewer from "@/lib/graphql/viewer";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
+import { notifyEngagementChanged } from "../actions/engagementSync";
 import * as actions from "../actions/SourceActions";
 import * as browse from "../lib/libraryBrowse";
 import { SharedLibraryPage } from "./SharedLibraryPage";
@@ -367,7 +368,7 @@ it("opens the media grid for a films-only library without overriding an explicit
   expect(screen.getByRole("button", { name: "Shows" })).toHaveAttribute("aria-pressed", "true");
 });
 
-it("opens and plays an authorized hidden local film missing from ordinary merged pages", async () => {
+it.each(["hidden", "unwatched"])("refreshes %s local films in merged pages", async (mode) => {
   const user = userEvent.setup();
   const members = [directory.local, "Production"].map((source) => ({
     source,
@@ -426,6 +427,21 @@ it("opens and plays an authorized hidden local film missing from ordinary merged
     vi.stubGlobal("fetch", async () =>
       Response.json({ ...empty, library: "films", index: "library", plugin: "filmtv" }),
     );
+    if (mode === "unwatched") {
+      vi.mocked(browse.fetchLibraryItems).mockResolvedValueOnce({
+        ...empty,
+        total: 1,
+        items: [{ ...film, kind: "media", title: "New film" }],
+      });
+      renderLibrary("/merged/movies/all?view=media&watch=unwatched");
+      await user.click(await screen.findByRole("link", { name: /New film/ }));
+      act(() => notifyEngagementChanged());
+      expect(screen.getByRole("heading", { name: "New film" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Back" }));
+      await waitFor(() => expect(browse.fetchLibraryItems).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.queryByRole("link", { name: /New film/ })).toBeNull());
+      return;
+    }
     renderLibrary("/merged/movies/all?view=media");
     await user.click(await screen.findByRole("combobox", { name: "My library" }));
     await user.click(await screen.findByRole("option", { name: "Hidden items" }));

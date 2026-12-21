@@ -66,6 +66,7 @@ export function MediaItemCardMenu({
   primaryLabel,
   isMedia,
   isAudio = false,
+  playsAlone,
   mediaClass,
   lockState = "unlocked",
   locked = false,
@@ -85,6 +86,7 @@ export function MediaItemCardMenu({
   isMedia: boolean;
   /** The Media's class is "audio": the watched entry uses listening wording. */
   isAudio?: boolean;
+  playsAlone?: boolean;
   /** Reported media class when known (e.g. "audio", "video", "image"). */
   mediaClass?: string;
   /** Lock state when explicitly tracked; unknown or locked hides queue actions (CORE-2845). */
@@ -141,7 +143,11 @@ export function MediaItemCardMenu({
   const audioID = isAudio && isMedia && "mediaID" in target ? target.mediaID : undefined;
   const effectiveLockState: CardLockState = locked ? "locked" : lockState;
   const canQueue =
-    isMedia && "mediaID" in target && mediaClass !== "image" && effectiveLockState === "unlocked";
+    !playsAlone &&
+    isMedia &&
+    "mediaID" in target &&
+    mediaClass !== "image" &&
+    effectiveLockState === "unlocked";
   const isCurrentPlaying = isMedia && "mediaID" in target && activePlayingID === target.mediaID;
   // Radio starts from an audio Media item, or from an Entity whose card lists audio,
   // only when its Library's plugin declares audio-station (CORE-2772, CORE-3115).
@@ -218,7 +224,7 @@ export function MediaItemCardMenu({
             {
               source: local,
               libraryTitle: "",
-              item: { id: target.mediaID, title, libraryID, mediaClass: "audio" },
+              item: { id: target.mediaID, title, libraryID, mediaClass: "audio", playsAlone },
             },
             placement === "next",
           )) ||

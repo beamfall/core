@@ -21,6 +21,7 @@ import { type Section, type SourceItemEngagement } from "@/lib/graphql/types";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { useEngagementEpoch } from "../actions/engagementSync";
 import { PersonalControls, usePersonal } from "../actions/SourceActions";
 import { useLibraryViewMode } from "../components/LibraryDisplayToggle";
 import { CopyButton } from "../components/VideoCopies";
@@ -216,8 +217,17 @@ function usePages(
   term: string,
   selectedID?: string | null,
   browse?: CatalogQuery,
+  playing?: string,
 ) {
-  const scope = JSON.stringify([targets, term, browse]);
+  // Refresh native filters and progress on return to the grid. A save
+  // must not remove an open detail or stop the stream reporting it.
+  const epoch = useEngagementEpoch();
+  const [revision, refresh] = useState(epoch);
+  const localPages = targets.some((m) => m.source === local);
+  useEffect(() => {
+    if (localPages && !selectedID && !playing) refresh(epoch);
+  }, [localPages, epoch, selectedID, playing]);
+  const scope = JSON.stringify([targets, term, browse, localPages ? revision : 0]);
   const [request, dispatch] = useState<{ scope: string; action: "load" | "retry" | "previous" }>();
   const [result, setResult] = useState<{
     scope: string;
@@ -773,6 +783,7 @@ function Collection({
   const indexed = view === "media" && supportsIndexedBrowse(scoped);
   const indexKey = JSON.stringify([state, scoped.map(memberKey)]);
   const browse = indexed ? { state, starts: jump?.key === indexKey ? jump.starts : {} } : undefined;
+  const [playing, setPlaying] = useState<string>();
   const results = usePages(
     songbook && !tab
       ? []
@@ -788,8 +799,8 @@ function Collection({
     catalog.index ? "" : query,
     id,
     browse,
+    playing,
   );
-  const [playing, setPlaying] = useState<string>();
 
   const selection = useLibrarySelection(
     members,
