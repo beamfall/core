@@ -405,7 +405,8 @@ func (s *TransactionStore) StartWithReturnPath(redirectURL, returnPath string) (
 }
 
 // Consume atomically removes and returns the transaction for state. A state may
-// only be consumed once; expired transactions return ErrExpiredTransaction.
+// only be consumed once. On expiry, return only the local retry destination
+// alongside ErrExpiredTransaction. Never return expired login material.
 func (s *TransactionStore) Consume(state string) (AuthTransaction, error) {
 	if state == "" {
 		return AuthTransaction{}, ErrInvalidTransaction
@@ -423,7 +424,7 @@ func (s *TransactionStore) Consume(state string) (AuthTransaction, error) {
 		return AuthTransaction{}, ErrInvalidTransaction
 	}
 	if !now.Before(tx.ExpiresAt) {
-		return AuthTransaction{}, ErrExpiredTransaction
+		return AuthTransaction{ReturnPath: tx.ReturnPath}, ErrExpiredTransaction
 	}
 	return tx, nil
 }

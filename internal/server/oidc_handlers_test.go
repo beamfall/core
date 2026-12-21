@@ -423,6 +423,29 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	if !hasSessionCookie {
 		t.Fatalf("browser success callback missing session cookie")
 	}
+	// A late callback may retain only the validated path, once, for a fresh login.
+	expired, err := ctrl.txs.StartWithReturnPath("http://127.0.0.1/api/web/oidc/callback", oidcReturnPath("/watch/a?t=42"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = expired.ExpiresAt
+	for _, want := range []struct{ kind, next string }{{"expired", "/watch/a?t=42"}, {"failed", ""}} {
+		req := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?code=user-alice&next=/watch/untrusted&state="+url.QueryEscape(expired.State), nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("Accept", "text/html")
+		req.AddCookie(&http.Cookie{Name: oidcStateCookieName, Value: expired.State})
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		location, err := rec.Result().Location()
+		if err != nil || rec.Code != http.StatusSeeOther || location.Path != "/web/enroll" || location.Query().Get("oidc_error") != want.kind || location.Query().Get("next") != want.next {
+			t.Fatalf("late callback = %d %q, want %v", rec.Code, rec.Header().Get("Location"), want)
+		}
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == auth.SessionCookie && c.Value != "" {
+				t.Fatal("late callback issued a session")
+			}
+		}
+	}
 }
 
 func TestOIDCStateCookiePathHonorsBaseURL(t *testing.T) {

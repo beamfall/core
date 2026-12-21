@@ -290,6 +290,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	tx, err := s.oidc.txs.Consume(state)
 	if err != nil {
 		if errors.Is(err, oidc.ErrExpiredTransaction) {
+			returnPath = tx.ReturnPath
 			fail(http.StatusUnauthorized, "OIDC login transaction expired", "expired", nil)
 			return
 		}
