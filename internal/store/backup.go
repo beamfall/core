@@ -709,6 +709,11 @@ func RollbackMigrationSnapshot(ctx context.Context, manifestPath, dataDir string
 	if err := restoreInto(ctx, staged, manifest); err != nil {
 		return "", err
 	}
+	// Persist the reset catalog and pending relocation markers, including
+	// their directory entries, before moving the live database aside.
+	if err := syncTree(staged); err != nil {
+		return "", fmt.Errorf("sync staged rollback: %w", err)
+	}
 	liveDB := filepath.Join(dataDir, "db")
 	previous := liveDB + ".pre-rollback-" + time.Now().UTC().Format("20060102T150405.000000000Z")
 	if _, err := os.Stat(liveDB); err == nil {
