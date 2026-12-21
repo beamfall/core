@@ -77,16 +77,6 @@ allowed_match() {
   return 1
 }
 
-# scan_matches <file> <pattern> <grep flags> prints the numbered lines of file,
-# comments stripped, that match pattern. Any failure to read or strip the file,
-# or a grep error, returns 2: only grep's own no-match is a clean scan.
-scan_matches() {
-  local file="$1" pattern="$2" flags="$3" stripped rc=0
-  stripped="$(strip_line_comments <"$file")" || return 2
-  printf '%s\n' "$stripped" | grep "$flags" -- "$pattern" || rc=$?
-  [[ "$rc" -le 1 ]] || return 2
-}
-
 # tracked_files [pathspec] lists tracked files in a stable order, or exits the
 # gate when git cannot list them.
 tracked_files() {
@@ -116,24 +106,73 @@ inspect() {
 
 pattern='(entitlement|stripe|premium|payment[-_ ]source|purchase[-_ ]state|beamfall[-_ ]account|account[-_ ](service|portal|deletion|identity|ledger|token|id)|Account(Service|Portal|Ledger|Token|ID|Id)|billing|billing[-_ ](portal|system|service|ledger|provider|integration|webhook)|checkout[-_ ](entry|flow|session|portal)|web[-_ ]checkout|license[-_ ]key|licensed[-_ ]feature|licensing[-_ ](code|logic)|license[-_ ]check)'
 
-files="$(tracked_files)"
-while IFS= read -r file; do
-  is_scanned_file "$file" || continue
-  state=0; inspect "$file" || state=$?
-  case "$state" in
-    1) continue ;;
-    2) cannot_scan "$file"; continue ;;
-  esac
+# Prefix each line with numeric file and line indexes only. A path can
+# itself contain a forbidden word or comment delimiter. Terminate each file
+# separately so a missing final newline never hides the next file.
+number_sources() {
+  python3 -c '
+import os
+import re
+import sys
 
-  matches="$(scan_matches "$file" "$pattern" -inE)" || { cannot_scan "$file"; continue; }
-  while IFS=: read -r line_no text; do
-    [[ -n "${line_no:-}" ]] || continue
-    if allowed_match "$file" "$text"; then
-      continue
+# The symbol ERE uses only literals, alternation, groups and [-_ ].
+# On ASCII lines a match in a comment-stripped prefix also occurs in
+# the raw line. Fall back to grep for other syntax or non-ASCII bytes.
+mode, pattern = sys.argv[1:]
+simple = re.fullmatch(r"(?:[a-zA-Z()|]|\[-_ \])+", pattern)
+symbols = re.compile(pattern.lower().encode()) if simple and mode == "symbols" else None
+out = sys.stdout.buffer
+for index, raw in enumerate(sys.stdin.buffer):
+    path = os.fsdecode(raw.rstrip(b"\n"))
+    try:
+        with open(path, "rb") as source:
+            for number, line in enumerate(source, 1):
+                if line.isascii() and b"\0" not in line:
+                    if symbols is not None and not symbols.search(line.lower()):
+                        continue
+                    if mode == "modules" and b"github.com/beamfall/" not in line:
+                        continue
+                out.write(b"%d:%d:" % (index, number) + line.rstrip(b"\n") + b"\n")
+    except OSError as error:
+        sys.exit(f"AGPL forbidden-symbol gate: cannot scan {path}: {error}")
+' "$1" "$2"
+}
+
+scan_sources() {
+  local mode="$1" pattern="$2" flags="$3" file state matches index line_no text
+  local -a sources=()
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    if [[ "$mode" == symbols ]]; then
+      is_scanned_file "$file" || continue
     fi
-    emit "$file" "$line_no" "$text"
+    state=0; inspect "$file" || state=$?
+    case "$state" in
+      0) sources+=("$file") ;;
+      2) cannot_scan "$file" ;;
+    esac
+  done
+  [[ ${#sources[@]} -gt 0 ]] || return 0
+
+  # Normalize grep's no-match only. pipefail must propagate a failed reader
+  # or sed even if grep finds nothing. As in Bash command substitution, strip
+  # NULs from the comment-free text before matching.
+  matches="$(printf '%s\n' "${sources[@]}" | number_sources "$mode" "$pattern" | strip_line_comments |
+    tr -d '\000' | { grep "$flags" -- "$pattern" || [[ $? == 1 ]]; })" || return 1
+  while IFS=: read -r index line_no text; do
+    [[ -n "$index" ]] || continue
+    [[ "$index" =~ ^[0-9]+$ && "$line_no" =~ ^[0-9]+$ ]] || return 1
+    file="${sources[$index]}"
+    if [[ "$mode" == modules ]]; then
+      emit_module "$file" "$line_no" "$text"
+    elif ! allowed_match "$file" "$text"; then
+      emit "$file" "$line_no" "$text"
+    fi
   done <<<"$matches"
-done <<<"$files"
+}
+
+files="$(tracked_files)"
+scan_sources symbols "$pattern" -iE <<<"$files"
 
 # XCONTRACT-9 / ADR-0122 Amendment A §4: the AGPL<->proprietary firewall, machine
 # enforced on the core side. The symbol scan above catches proprietary *concepts*
@@ -155,31 +194,10 @@ emit_module() {
   fail=1
 }
 
-scan_for_proprietary_modules() {
-  # scan_for_proprietary_modules <file>
-  local file="$1" line_no text matches state=0
-  inspect "$file" || state=$?
-  case "$state" in
-    1) return 0 ;;
-    2) cannot_scan "$file"; return 0 ;;
-  esac
-
-  matches="$(scan_matches "$file" "$proprietary_module_pattern" -nE)" || { cannot_scan "$file"; return 0; }
-  while IFS=: read -r line_no text; do
-    [[ -n "${line_no:-}" ]] || continue
-    emit_module "$file" "$line_no" "$text"
-  done <<<"$matches"
-}
-
-for manifest in go.mod go.sum; do
-  scan_for_proprietary_modules "$manifest"
-done
-
 go_files="$(tracked_files '*.go')"
-while IFS= read -r file; do
-  [[ -n "$file" ]] || continue
-  scan_for_proprietary_modules "$file"
-done <<<"$go_files"
+scan_sources modules "$proprietary_module_pattern" -E <<<"go.mod
+go.sum
+$go_files"
 
 if [[ "$fail" -ne 0 ]]; then
   echo "==> AGPL forbidden-symbol gate FAILED (ADR-0024 / invariant #7)" >&2
