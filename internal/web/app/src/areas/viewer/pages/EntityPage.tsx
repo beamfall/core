@@ -1523,7 +1523,7 @@ function RelatedGroup({
   return (
     <section className="bf-section flex flex-col gap-3">
       <h2 className="bf-section-title">
-        <span>{title}</span>{" "}
+        <span>{title}</span>
         {count !== undefined && <span className="bf-section-count">{count}</span>}
       </h2>
       <ul className="bf-grid">
