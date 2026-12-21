@@ -17,7 +17,18 @@ nobody. Smart Collections and Entities that are not containers SHALL NOT accept 
 
 - **WHEN** Profile B is in a Media's audience and does not have its Library
 - **THEN** B can find and play that Media
-- **AND** no other Media, name or count from that Library is disclosed to B
+- **AND** B sees the names of its containers, people and genres, with only the members B can see
+- **AND** the Library's name, its other Media and its counts are not disclosed to B
+
+#### Scenario: Finding shared Media
+
+- **WHEN** B is admitted to Media in a Library B does not have
+- **THEN** B's "Shared with you" list includes it
+
+#### Scenario: Guest outside the Circle's limits
+
+- **WHEN** an admin names a Circle guest for Media that their Circle may not carry
+- **THEN** the server refuses and the guest is not admitted
 
 #### Scenario: Last named person is deleted
 
@@ -74,6 +85,12 @@ visibility predicate and SHALL withhold the Media if the rule or the viewer cann
 - **THEN** the show is absent from browse and search
 - **AND** no Library, genre or person count includes it
 
+#### Scenario: Export after losing access
+
+- **WHEN** a viewer who played a Media loses access to it and exports their data
+- **THEN** the export has no row for that Media
+- **AND** the history returns if access does
+
 ### Requirement: A rule stays with Media that moves
 
 When a Media leaves a restricted container or Collection through a re-match, merge or deletion, the
@@ -91,6 +108,25 @@ joins. Merged Media SHALL keep only the viewers allowed by every source.
 - **WHEN** a Media from a show for A and B is re-matched to a show for A
 - **THEN** only A can see it
 
+#### Scenario: Removed by hand
+
+- **WHEN** an admin removes a Media from a restricted Collection
+- **THEN** the preview asks whether to keep the audience on that Media
+
+### Requirement: Joining a container admits nobody without an admin
+
+When Media already in the catalog joins a container that has an audience, and no Admin Session makes
+the change, the audience SHALL hide the Media from people it leaves out and SHALL NOT admit anyone
+who could not see the Media before. An admin SHALL be able to confirm the wider access from the
+preview. Media first seen by a scan SHALL take its container's audience in full.
+
+#### Scenario: Manager re-matches into a restricted show
+
+- **WHEN** a manager without an Admin Session re-matches a Media to a show whose audience is B
+- **AND** B does not have the Library
+- **THEN** B cannot see the Media until an admin confirms it
+- **AND** nobody outside the show's audience can see it
+
 ### Requirement: New Media is held until it is grouped
 
 In a Library with a container audience, new Media SHALL be visible only to an Admin Session until it
@@ -100,6 +136,7 @@ has been grouped into its containers.
 
 - **WHEN** a scan adds an episode to a show whose audience is A
 - **THEN** no other viewer can see the episode at any point during the scan
+- **AND** A can see it once it is grouped
 
 ### Requirement: Older servers refuse a catalog with audiences
 
@@ -110,16 +147,31 @@ A server that does not support audiences SHALL refuse to open a catalog that has
 - **WHEN** an older server starts on a catalog that has audiences
 - **THEN** it stops with an error and serves no Media
 
+### Requirement: Audiences cannot be switched off while in use
+
+The server SHALL refuse to switch audiences off while any audience exists.
+
+#### Scenario: Switching off
+
+- **WHEN** an admin tries to switch the feature off while one Media has an audience
+- **THEN** the server refuses and every audience still applies
+
 ### Requirement: Only an admin changes audiences
 
-Setting an audience, changing an Access Group, and changing the members of a Collection that carries
-an audience SHALL require an Admin Session. The server SHALL offer a preview naming who gains and who
+Setting an audience and changing an Access Group SHALL require an Admin Session. So SHALL changing
+the members or parent of a Collection, deleting it or restoring it, when it or any Collection above
+it carries an audience before or after the change. The server SHALL offer a preview naming who gains and who
 loses access, and SHALL record the actor, time, target and previous and new audience. Admin status
 SHALL NOT make restricted Media appear in the admin's own browse or search.
 
 #### Scenario: Managed Profile
 
 - **WHEN** a managed Profile tries to set an audience
+- **THEN** the server refuses and changes nothing
+
+#### Scenario: Collection inside a restricted Collection
+
+- **WHEN** a manager without an Admin Session adds Media to a Collection whose parent has an audience
 - **THEN** the server refuses and changes nothing
 
 #### Scenario: Admin outside the audience

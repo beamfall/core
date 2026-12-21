@@ -57,6 +57,6 @@ for photos; the same rule is needed for every kind of Media.
 ## Rollback
 
 Every audience can be cleared, which returns the item to Library access. Rolling the binary back
-past the migrations requires a catalog backup from before them, because an older server would
-ignore the rules. Hiding, admission and the web screens land separately, so each can be reverted
+past the migrations requires a catalog backup from before them, because an older server
+refuses the newer catalog. Hiding, admission and the web screens land separately, so each can be reverted
 without the one before it.
