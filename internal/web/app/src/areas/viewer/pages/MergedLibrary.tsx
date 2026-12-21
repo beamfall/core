@@ -724,9 +724,10 @@ export function MergedLibrary({
     }
     return selected;
   }
-  const rows = rawRows
-    .map((row) => selectRows(row, resolved.matches))
-    .filter((row) => row.length > 0);
+  function visibleRows(groups: Hit[][]) {
+    return groups.map((row) => selectRows(row, resolved.matches)).filter((row) => row.length > 0);
+  }
+  const rows = visibleRows(rawRows);
   const visible = rows;
   const fallback = browseRows(visible, params);
   const { sort, direction } = fallback;
@@ -1197,7 +1198,7 @@ export function MergedLibrary({
               {t("back")}
             </Link>
           )}
-          {shelves.map(({ section, rows: entries }) => {
+          {shelves.map(({ section, rows: shelfRows }) => {
             if (shelf && section.id !== shelf) return null;
             if (
               section.source?.kind === "entity-items" &&
@@ -1222,6 +1223,7 @@ export function MergedLibrary({
                 />
               );
             }
+            const entries = visibleRows(shelfRows);
             if (!entries.length) return null;
             const name = displayString(section.title, locale);
             if (shelf || section.kind === "grid")

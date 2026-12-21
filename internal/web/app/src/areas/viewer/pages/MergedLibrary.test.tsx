@@ -304,11 +304,12 @@ it.each(["Favorites", "Watchlist", "Road trip", "Hidden items"])(
   },
 );
 
-it.each(["", "&q=First"])(
+it.each(["", "&q=First", "recommended", "&shelf=recent"])(
   "applies native mutes and membership to linked results %s",
   async (search) => {
     const user = userEvent.setup();
     const id = "media-sha256-0123456789abcdef";
+    const shelf = search === "recommended" || search.includes("shelf");
     const linked = {
       ...first,
       source: "Production",
@@ -346,12 +347,34 @@ it.each(["", "&q=First"])(
     try {
       render(
         <I18nProvider initialLocale="en">
-          <MemoryRouter initialEntries={["/shared/Production/b/all?watch=in-progress" + search]}>
+          <MemoryRouter
+            initialEntries={[
+              shelf
+                ? "/shared/Production/b?" + search
+                : "/shared/Production/b/all?watch=in-progress" + search,
+            ]}
+          >
             <MergedLibrary
               title="Books"
               members={[owners[1]]}
               rows={[[linked], [other]]}
-              tab="all"
+              shelves={
+                shelf
+                  ? [
+                      {
+                        section: {
+                          id: "recent",
+                          kind: "shelf",
+                          title: { en: "Recent" },
+                          source: { kind: "recent" },
+                          artworkSlot: "poster",
+                        },
+                        rows: [[linked], [other]],
+                      },
+                    ]
+                  : undefined
+              }
+              tab={shelf ? "" : "all"}
               mode="poster"
               chooseMode={() => {}}
               busy={false}
@@ -365,6 +388,11 @@ it.each(["", "&q=First"])(
         </I18nProvider>,
       );
       await waitFor(() => expect(mutes).toHaveBeenCalled());
+      if (shelf) {
+        expect(await screen.findByRole("link", { name: /^Second/ })).toBeInTheDocument();
+        expect(screen.queryByRole("link", { name: /^First/ })).toBeNull();
+        return;
+      }
       if (search) expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
       else expect(screen.queryByRole("link", { name: /^First/ })).toBeNull();
       expect(screen.queryByRole("link", { name: /^Second/ })).toBeNull();
