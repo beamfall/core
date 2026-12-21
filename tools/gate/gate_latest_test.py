@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -1246,6 +1247,448 @@ class GateLatestTest(unittest.TestCase):
             capture.read_text(encoding="utf-8").splitlines(),
             [environment["GOCACHE"], "run --allow-serial-runners ./..."],
         )
+
+    def preflight_lock_path(self, repository: Path) -> Path:
+        common_dir = Path(
+            self.git(
+                repository, "rev-parse", "--path-format=absolute", "--git-common-dir"
+            )
+        ).resolve()
+        return common_dir / "beamfall-gate.preflight.lock"
+
+    def preflight_queue_dir(self, repository: Path) -> Path:
+        common_dir = Path(
+            self.git(
+                repository, "rev-parse", "--path-format=absolute", "--git-common-dir"
+            )
+        ).resolve()
+        return common_dir / "beamfall-gate.preflight.queue"
+
+    def preflight_waiter_files(self, repository: Path) -> list[Path]:
+        queue_dir = self.preflight_queue_dir(repository)
+        if not queue_dir.is_dir():
+            return []
+        return sorted(queue_dir.glob("*.waiter"))
+
+    def assert_preflight_available(self, repository: Path) -> None:
+        with self.preflight_lock_path(repository).open("a+b") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_preflight_fifo_forward_progress_under_repeated_arrivals(self) -> None:
+        """CORE-4959: an older eligible preflight waiter makes forward progress
+        in FIFO arrival order across linked worktrees under repeated arrivals."""
+        worktrees = {
+            name: self.linked_worktree(f"preflight-fifo-{name}")
+            for name in ("a", "b", "c", "d")
+        }
+        release = self.directory / "preflight-fifo.release"
+        holder_cmd, holder_env = self.invocation(
+            self.directory / "state-fifo-holder",
+            "release",
+            "holder",
+            0,
+            0,
+            auxiliary=release,
+            runner=self.runner,
+        )
+        holder_env["GATE_PREFLIGHT"] = "1"
+        holder = subprocess.Popen(holder_cmd, env=holder_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, holder)
+        self.wait_for(
+            lambda: (self.directory / "preflight-fifo.release.ready").exists(),
+            "preflight holder did not start",
+        )
+
+        # Queue wt-a first, then wt-b, wt-c, wt-d in order, confirming each
+        # arrival has entered the FIFO queue before the next arrives.
+        waiters: dict[str, subprocess.Popen] = {}
+        for index, name in enumerate(("a", "b", "c", "d"), start=1):
+            cmd, env = self.invocation(
+                self.directory / f"state-fifo-{name}",
+                "exit",
+                f"wt-{name}",
+                0.05,
+                0,
+                runner=worktrees[name] / "tools/gate/gate_latest.py",
+            )
+            env["GATE_PREFLIGHT"] = "1"
+            proc = subprocess.Popen(cmd, env=env, stderr=subprocess.DEVNULL)
+            self.addCleanup(self.cleanup_invocation, proc)
+            waiters[name] = proc
+            self.wait_for(
+                lambda count=index: len(self.preflight_waiter_files(self.repository)) >= count,
+                f"wt-{name} did not enter preflight queue",
+            )
+
+        # Repeatedly arrive in wt-d while wt-a is still waiting; each newer
+        # generation in wt-d supersedes the previous one and goes to the back.
+        superseded_d: list[subprocess.Popen] = []
+        for wave in range(2):
+            superseded_d.append(waiters["d"])
+            cmd, env = self.invocation(
+                self.directory / "state-fifo-d",
+                "exit",
+                f"wt-d-wave-{wave + 1}",
+                0.02,
+                0,
+                runner=worktrees["d"] / "tools/gate/gate_latest.py",
+            )
+            env["GATE_PREFLIGHT"] = "1"
+            proc = subprocess.Popen(cmd, env=env, stderr=subprocess.DEVNULL)
+            self.addCleanup(self.cleanup_invocation, proc)
+            waiters["d"] = proc
+            self.assertEqual(superseded_d[-1].wait(timeout=15), 75)
+
+        release.touch()
+        self.assertEqual(holder.wait(timeout=15), 0)
+        for name in ("a", "b", "c", "d"):
+            self.assertEqual(waiters[name].wait(timeout=30), 0)
+
+        starts = [
+            line.removeprefix("start ")
+            for line in self.events.read_text(encoding="utf-8").splitlines()
+            if line.startswith("start ")
+        ]
+        self.assertEqual(starts, ["holder", "wt-a", "wt-b", "wt-c", "wt-d-wave-2"])
+        self.assertNotIn("overlap ", self.events.read_text(encoding="utf-8"))
+        self.assertEqual(self.preflight_waiter_files(self.repository), [])
+        self.assert_preflight_available(self.repository)
+
+    def test_preflight_measures_queue_time_separately_from_execution(self) -> None:
+        """CORE-4959: queue wait time is measured and recorded separately from
+        worker execution time."""
+        linked = self.linked_worktree("preflight-timing")
+        release = self.directory / "preflight-timing.release"
+        holder_state = self.directory / "state-timing-holder"
+        waiter_state = self.directory / "state-timing-waiter"
+
+        holder_cmd, holder_env = self.invocation(
+            holder_state,
+            "release",
+            "timing-holder",
+            0,
+            0,
+            auxiliary=release,
+            runner=self.runner,
+        )
+        holder_env["GATE_PREFLIGHT"] = "1"
+        holder = subprocess.Popen(holder_cmd, env=holder_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, holder)
+        self.wait_for(
+            lambda: (self.directory / "preflight-timing.release.ready").exists(),
+            "timing holder did not start",
+        )
+
+        waiter_stderr = self.directory / "timing-waiter.stderr"
+        waiter_cmd, waiter_env = self.invocation(
+            waiter_state,
+            "exit",
+            "timing-waiter",
+            0.05,
+            0,
+            runner=linked / "tools/gate/gate_latest.py",
+        )
+        waiter_env["GATE_PREFLIGHT"] = "1"
+        with waiter_stderr.open("wb") as stream:
+            waiter = subprocess.Popen(waiter_cmd, env=waiter_env, stderr=stream)
+        self.addCleanup(self.cleanup_invocation, waiter)
+        self.wait_for(
+            lambda: "waiting for the gate-preflight lock"
+            in waiter_stderr.read_text(encoding="utf-8", errors="replace"),
+            "waiter did not announce preflight wait",
+        )
+        time.sleep(0.30)
+        release.touch()
+        self.assertEqual(holder.wait(timeout=15), 0)
+        self.assertEqual(waiter.wait(timeout=15), 0)
+
+        holder_timing = json.loads(
+            (holder_state / "preflight" / "timing.json").read_text(encoding="utf-8")
+        )
+        waiter_timing = json.loads(
+            (waiter_state / "preflight" / "timing.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(holder_timing["lane"], "preflight")
+        self.assertEqual(holder_timing["outcome"], "completed")
+        self.assertEqual(holder_timing["exit_code"], 0)
+        self.assertGreaterEqual(holder_timing["execution_seconds"], 0.25)
+        self.assertLess(holder_timing["queue_seconds"], holder_timing["execution_seconds"])
+
+        self.assertEqual(waiter_timing["lane"], "preflight")
+        self.assertEqual(waiter_timing["outcome"], "completed")
+        self.assertEqual(waiter_timing["exit_code"], 0)
+        self.assertGreaterEqual(waiter_timing["queue_seconds"], 0.25)
+        self.assertGreaterEqual(waiter_timing["capacity_queue_seconds"], 0.25)
+        self.assertLess(waiter_timing["execution_seconds"], waiter_timing["queue_seconds"])
+        self.assertAlmostEqual(
+            waiter_timing["total_seconds"],
+            waiter_timing["queue_seconds"] + waiter_timing["execution_seconds"],
+            places=3,
+        )
+        self.assertEqual(waiter_timing["initial_queue_position"], 1)
+        self.assertGreaterEqual(waiter_timing["max_queue_depth"], 1)
+        self.assertTrue(
+            any(f"pid {holder.pid}" in h for h in waiter_timing["holders_seen"]),
+            waiter_timing["holders_seen"],
+        )
+        stderr_text = waiter_stderr.read_text(encoding="utf-8")
+        self.assertIn("queue position 1 of 1", stderr_text)
+        self.assertIn("acquired the gate-preflight lock", stderr_text)
+        self.assertIn("preflight timing: queue=", stderr_text)
+
+    def test_preflight_queue_latest_generation_supersedes_without_cutting_in_line(
+        self,
+    ) -> None:
+        """CORE-4959: superseding a queued preflight in worktree A cancels A's
+        older generation and puts A's newer generation behind worktree B."""
+        wt_a = self.linked_worktree("preflight-sup-a")
+        wt_b = self.linked_worktree("preflight-sup-b")
+        release = self.directory / "preflight-sup.release"
+
+        holder_cmd, holder_env = self.invocation(
+            self.directory / "state-sup-holder",
+            "release",
+            "sup-holder",
+            0,
+            0,
+            auxiliary=release,
+            runner=self.runner,
+        )
+        holder_env["GATE_PREFLIGHT"] = "1"
+        holder = subprocess.Popen(holder_cmd, env=holder_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, holder)
+        self.wait_for(
+            lambda: (self.directory / "preflight-sup.release.ready").exists(),
+            "sup holder did not start",
+        )
+
+        a1_cmd, a1_env = self.invocation(
+            self.directory / "state-sup-a",
+            "exit",
+            "a1",
+            0,
+            0,
+            runner=wt_a / "tools/gate/gate_latest.py",
+        )
+        a1_env["GATE_PREFLIGHT"] = "1"
+        a1 = subprocess.Popen(a1_cmd, env=a1_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, a1)
+        self.wait_for(
+            lambda: len(self.preflight_waiter_files(self.repository)) >= 1,
+            "a1 did not enqueue",
+        )
+
+        b1_cmd, b1_env = self.invocation(
+            self.directory / "state-sup-b",
+            "exit",
+            "b1",
+            0,
+            0,
+            runner=wt_b / "tools/gate/gate_latest.py",
+        )
+        b1_env["GATE_PREFLIGHT"] = "1"
+        b1 = subprocess.Popen(b1_cmd, env=b1_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, b1)
+        self.wait_for(
+            lambda: len(self.preflight_waiter_files(self.repository)) >= 2,
+            "b1 did not enqueue",
+        )
+
+        a2_cmd, a2_env = self.invocation(
+            self.directory / "state-sup-a",
+            "exit",
+            "a2",
+            0,
+            0,
+            runner=wt_a / "tools/gate/gate_latest.py",
+        )
+        a2_env["GATE_PREFLIGHT"] = "1"
+        a2 = subprocess.Popen(a2_cmd, env=a2_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, a2)
+        self.assertEqual(a1.wait(timeout=15), 75)
+
+        release.touch()
+        self.assertEqual(holder.wait(timeout=15), 0)
+        self.assertEqual(b1.wait(timeout=15), 0)
+        self.assertEqual(a2.wait(timeout=15), 0)
+        starts = [
+            line.removeprefix("start ")
+            for line in self.events.read_text(encoding="utf-8").splitlines()
+            if line.startswith("start ")
+        ]
+        self.assertEqual(starts, ["sup-holder", "b1", "a2"])
+        self.assertEqual(self.preflight_waiter_files(self.repository), [])
+        self.assert_preflight_available(self.repository)
+
+    def test_preflight_queue_cancellation_and_sigkill_crash_recovery(self) -> None:
+        """CORE-4959: a cancelled or SIGKILLed waiter in the preflight queue
+        never blocks subsequent waiters from acquiring the preflight lock."""
+        wt_cancel = self.linked_worktree("preflight-cancel")
+        wt_crash = self.linked_worktree("preflight-crash")
+        wt_tail = self.linked_worktree("preflight-tail")
+        release = self.directory / "preflight-crash.release"
+
+        holder_cmd, holder_env = self.invocation(
+            self.directory / "state-crash-holder",
+            "release",
+            "crash-holder",
+            0,
+            0,
+            auxiliary=release,
+            runner=self.runner,
+        )
+        holder_env["GATE_PREFLIGHT"] = "1"
+        holder = subprocess.Popen(holder_cmd, env=holder_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, holder)
+        self.wait_for(
+            lambda: (self.directory / "preflight-crash.release.ready").exists(),
+            "crash holder did not start",
+        )
+
+        cancel_cmd, cancel_env = self.invocation(
+            self.directory / "state-crash-cancel",
+            "exit",
+            "cancelled",
+            0,
+            0,
+            runner=wt_cancel / "tools/gate/gate_latest.py",
+        )
+        cancel_env["GATE_PREFLIGHT"] = "1"
+        cancelled = subprocess.Popen(cancel_cmd, env=cancel_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, cancelled)
+        self.wait_for(
+            lambda: len(self.preflight_waiter_files(self.repository)) >= 1,
+            "cancelled waiter did not enqueue",
+        )
+
+        crash_cmd, crash_env = self.invocation(
+            self.directory / "state-crash-kill",
+            "exit",
+            "crashed",
+            0,
+            0,
+            runner=wt_crash / "tools/gate/gate_latest.py",
+        )
+        crash_env["GATE_PREFLIGHT"] = "1"
+        crashed = subprocess.Popen(crash_cmd, env=crash_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, crashed)
+        self.wait_for(
+            lambda: len(self.preflight_waiter_files(self.repository)) >= 2,
+            "crashed waiter did not enqueue",
+        )
+
+        tail_cmd, tail_env = self.invocation(
+            self.directory / "state-crash-tail",
+            "exit",
+            "tail",
+            0,
+            0,
+            runner=wt_tail / "tools/gate/gate_latest.py",
+        )
+        tail_env["GATE_PREFLIGHT"] = "1"
+        tail = subprocess.Popen(tail_cmd, env=tail_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, tail)
+        self.wait_for(
+            lambda: len(self.preflight_waiter_files(self.repository)) >= 3,
+            "tail waiter did not enqueue",
+        )
+
+        cancelled.send_signal(signal.SIGTERM)
+        self.assertEqual(cancelled.wait(timeout=15), 128 + signal.SIGTERM)
+
+        os.kill(crashed.pid, signal.SIGKILL)
+        self.assertEqual(crashed.wait(timeout=15), -signal.SIGKILL)
+
+        release.touch()
+        self.assertEqual(holder.wait(timeout=15), 0)
+        self.assertEqual(tail.wait(timeout=15), 0)
+        starts = [
+            line.removeprefix("start ")
+            for line in self.events.read_text(encoding="utf-8").splitlines()
+            if line.startswith("start ")
+        ]
+        self.assertEqual(starts, ["crash-holder", "tail"])
+        self.assertEqual(self.preflight_waiter_files(self.repository), [])
+        self.assert_preflight_available(self.repository)
+
+    def test_preflight_queue_does_not_acquire_machine_slot(self) -> None:
+        """CORE-4959: queued preflights across worktrees serialize on the single
+        preflight lock and never acquire or wait for the full machine slot."""
+        slot_script = self.repository / "script/gate-slot.py"
+        slot_script.parent.mkdir(exist_ok=True)
+        shutil.copy2(
+            Path(__file__).resolve().parents[2] / "script/gate-slot.py", slot_script
+        )
+        slot_dir = self.directory / "preflight-machine-slot"
+        slot_env = os.environ.copy()
+        for name in ("BEAMFALL_GATE_SLOT_HELD", "BEAMFALL_GATE_SLOT_NOWAIT"):
+            slot_env.pop(name, None)
+        slot_env["BEAMFALL_GATE_SLOT_DIR"] = str(slot_dir)
+        held = self.directory / "preflight-slot-held"
+        slot_holder = subprocess.Popen(
+            [
+                sys.executable,
+                str(slot_script),
+                "enqueue",
+                "--",
+                sys.executable,
+                "-c",
+                f"import pathlib, time; pathlib.Path({str(held)!r}).touch(); time.sleep(60)",
+            ],
+            env=slot_env,
+        )
+        self.addCleanup(lambda: (slot_holder.terminate(), slot_holder.wait(timeout=10)))
+        self.wait_for(held.exists, "machine slot holder did not start")
+
+        linked = self.linked_worktree("preflight-no-slot")
+        release = self.directory / "preflight-no-slot.release"
+        first_cmd, first_env = self.invocation(
+            self.directory / "state-noslot-1",
+            "release",
+            "noslot-1",
+            0,
+            0,
+            auxiliary=release,
+            runner=self.runner,
+        )
+        second_cmd, second_env = self.invocation(
+            self.directory / "state-noslot-2",
+            "exit",
+            "noslot-2",
+            0,
+            0,
+            runner=linked / "tools/gate/gate_latest.py",
+        )
+        for env in (first_env, second_env):
+            env["GATE_PREFLIGHT"] = "1"
+            env["BEAMFALL_GATE_SLOT_DIR"] = str(slot_dir)
+            for name in ("BEAMFALL_GATE_SLOT_HELD", "BEAMFALL_GATE_SLOT_NOWAIT"):
+                env.pop(name, None)
+
+        first = subprocess.Popen(first_cmd, env=first_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, first)
+        self.wait_for(
+            lambda: (self.directory / "preflight-no-slot.release.ready").exists(),
+            "first preflight waited on the machine slot",
+        )
+        second = subprocess.Popen(second_cmd, env=second_env, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.cleanup_invocation, second)
+        self.wait_for(
+            lambda: len(self.preflight_waiter_files(self.repository)) >= 1,
+            "second preflight did not enqueue",
+        )
+        release.touch()
+        self.assertEqual(first.wait(timeout=15), 0)
+        self.assertEqual(second.wait(timeout=15), 0)
+        self.assertIsNone(slot_holder.poll(), "machine slot holder was disturbed")
+        starts = [
+            line.removeprefix("start ")
+            for line in self.events.read_text(encoding="utf-8").splitlines()
+            if line.startswith("start ")
+        ]
+        self.assertEqual(starts, ["noslot-1", "noslot-2"])
+        self.assertEqual(self.preflight_waiter_files(self.repository), [])
+        self.assert_preflight_available(self.repository)
 
 
 FAKE_GATE_BODY = r'''#!/usr/bin/env bash
