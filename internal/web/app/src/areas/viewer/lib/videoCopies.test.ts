@@ -55,3 +55,16 @@ it("keeps remakes, sequences, different descriptions, locked records and ambiguo
     expect(videoKey({ ...clip, ...patch })).not.toEqual(videoKey(full));
   }
 });
+
+it("preserves compact offsets after the duplicate page leaves the window", () => {
+  const later = { ...clip, id: "later", title: "Later" };
+  const pages = new Map([
+    [0, [clip, full]],
+    [1, [later]],
+  ]);
+  const before = videoGrid(pages, 2);
+  pages.delete(0);
+  const after = videoGrid(pages, 2, before.removedOffsets);
+  expect(after.raw(1)).toBe(before.raw(1));
+  expect(after.at(1)).toBe(later);
+});

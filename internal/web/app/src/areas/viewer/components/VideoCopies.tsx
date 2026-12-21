@@ -18,26 +18,45 @@ export function useVideoCopies(media?: GenericMediaInfo) {
     if (!media?.libraryID || media.locked || media.mediaClass !== "video" || !media.year) return;
     const controller = new AbortController();
     const { libraryID, title, year, id } = media;
-    void fetchLibraryItems(
-      {
-        libraryID,
-        state: { ...DEFAULT_BROWSE_STATE, query: title, yearFrom: year ?? 0, yearTo: year ?? 0 },
-        limit: LIBRARY_BROWSE_PAGE,
-        offset: 0,
-      },
-      controller.signal,
-    )
-      .then(({ items }) => {
+    const resolve = async () => {
+      const items: SourceItem[] = [];
+      let offset = 0;
+      while (!controller.signal.aborted) {
+        const page = await fetchLibraryItems(
+          {
+            libraryID,
+            state: {
+              ...DEFAULT_BROWSE_STATE,
+              query: title,
+              yearFrom: year ?? 0,
+              yearTo: year ?? 0,
+            },
+            limit: LIBRARY_BROWSE_PAGE,
+            offset,
+          },
+          controller.signal,
+        );
         if (controller.signal.aborted) return;
-        const current = items.find((i) => i.id === id);
-        const key = current && videoKey(current);
-        if (!key) return;
-        const copies = items.filter((i) => videoKey(i) === key).sort(longestFirst);
-        if (copies.length > 1) set({ media, items: copies });
-      })
-      .catch(() => {
-        /* A failed optional lookup keeps the ordinary Play action. */
-      });
+        items.push(
+          ...page.items.filter(
+            (item) =>
+              (!item.libraryID || item.libraryID === libraryID) &&
+              item.title.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase() ===
+                title.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase(),
+          ),
+        );
+        offset += page.items.length;
+        if (!page.items.length || offset >= page.total) break;
+      }
+      const current = items.find((i) => i.id === id);
+      const key = current && videoKey(current);
+      if (!key) return;
+      const copies = items.filter((i) => videoKey(i) === key).sort(longestFirst);
+      if (copies.length > 1) set({ media, items: copies });
+    };
+    void resolve().catch(() => {
+      /* A failed optional lookup keeps the ordinary Play action. */
+    });
     return () => controller.abort();
   }, [media]);
   return media && matches?.media === media ? matches.items : undefined;

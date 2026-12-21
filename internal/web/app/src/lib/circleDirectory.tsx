@@ -74,6 +74,7 @@ export function peer(source: string) {
 }
 export type Entry = Pick<
   SourceItem,
+  | "browseTitleKey"
   | "id"
   | "title"
   | "libraryID"

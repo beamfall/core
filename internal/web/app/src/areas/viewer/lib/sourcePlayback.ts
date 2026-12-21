@@ -8,7 +8,7 @@ type Options = {
   compare?: (a: Copy, b: Copy) => number;
   limit: number;
   shuffle: boolean;
-  select: (copies: Copy[]) => Promise<Copy[]>;
+  select: (copies: Copy[], signal: AbortSignal) => Promise<Copy[]>;
 };
 
 export function compareParts(a: Copy, b: Copy) {
@@ -44,6 +44,7 @@ export function playbackPages(options: Options): QueueFeed {
           rows.filter(
             (c) => copyAllowed(c, members) && c.item.mediaClass === "audio" && !c.item.playsAlone,
           ),
+          signal,
         );
         signal.throwIfAborted();
         const copies = new Map<string, Copy>();

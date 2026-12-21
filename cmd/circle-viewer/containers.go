@@ -85,7 +85,7 @@ func (o *owner) containerIndex(w http.ResponseWriter, r *http.Request, lib libra
 			}
 		}
 	}
-	if o.query(ctx, "query Entity($id:String!){entity(id:$id){id relatedEntities{direction archetype items{id title locked}}}}", map[string]string{"id": id}, &detail) != nil || detail.Entity.ID != id {
+	if o.query(ctx, "query Entity($id:String!){entity(id:$id){id relatedEntities{direction archetype items{id title locked libraryID}}}}", map[string]string{"id": id}, &detail) != nil || detail.Entity.ID != id {
 		return false, false
 	}
 	children := []card{}
@@ -94,7 +94,7 @@ func (o *owner) containerIndex(w http.ResponseWriter, r *http.Request, lib libra
 			continue
 		}
 		for _, child := range group.Items {
-			if !child.Locked && safeID.MatchString(child.ID) {
+			if child.Library == lib.ID && !child.Locked && safeID.MatchString(child.ID) {
 				children = append(children, card{child.ID, child.Title, 0})
 			}
 		}

@@ -20,12 +20,15 @@ const copy = (index: number, value: string): Copy => ({
 const select = async (items: Copy[]) => items;
 it("walks ordered owner pages past the retained browse window", async () => {
   const lists = [Array.from({ length: 143 }, (_, i) => "A" + i), ["Z1", "Z2"]];
-  const ctrl = new AbortController();
+  let ctrl = new AbortController();
   let feed: ReturnType<typeof playbackPages> | undefined = playbackPages({
     members: owners,
     limit: 36,
     shuffle: false,
-    select,
+    select: async (items, signal) => {
+      signal.throwIfAborted();
+      return items;
+    },
     compare: compareCopies(DEFAULT_BROWSE_STATE)!,
     read: async (i, n) => ({
       items: lists[i].slice(n, n + 36).map((s) => copy(i, s)),
@@ -35,6 +38,8 @@ it("walks ordered owner pages past the retained browse window", async () => {
   const heard: string[] = [];
   while (feed) {
     const page: Awaited<ReturnType<typeof feed>> = await feed(ctrl.signal);
+    ctrl.abort();
+    ctrl = new AbortController();
     heard.push(...page.items.map((x) => x.item.id));
     feed = page.more;
   }

@@ -44,7 +44,7 @@ func TestScopedCatalogIndexes(t *testing.T) {
 			if q.Variables["id"] != "one" {
 				t.Error("unchecked parent")
 			}
-			_, _ = w.Write([]byte(`{"data":{"entity":{"id":"one","relatedEntities":[{"direction":"child","archetype":"container","items":[{"id":"part","title":"Child"}]},{"direction":"parent","archetype":"container","items":[{"id":"secret"}]}]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"entity":{"id":"one","relatedEntities":[{"direction":"child","archetype":"container","items":[{"id":"part","title":"Child","libraryID":"a"},{"id":"secret","title":"secret","libraryID":"b"},{"id":"secret-missing","title":"secret"}]},{"direction":"parent","archetype":"container","items":[{"id":"secret"}]}]}}}`))
 		case strings.HasPrefix(q.Query, "query SourceItems("):
 			if q.Variables["creditRole"] == "writer" && q.Variables["entityKind"] == "person" {
 				_, _ = w.Write([]byte(`{"data":{"sourceItems":[{"libraryID":"a","id":"one","title":"Visible"},{"libraryID":"b","id":"secret"}]}}`))

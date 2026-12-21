@@ -843,9 +843,9 @@ function Collection({
               signal,
             )
           : pageFor(results.targets[index], catalog.index ? "" : query, offset, signal),
-      select: async (copies) => {
+      select: async (copies, queueSignal) => {
         await personal?.load(copies.filter((c) => c.source !== local));
-        return select(copies, signal);
+        return select(copies, queueSignal);
       },
     });
     listStatus("pending");

@@ -174,6 +174,7 @@ function LibraryBrowse({
   // Pages arrive out of order as the window moves; the map is keyed by page
   // index and `loadedTick` re-renders when one lands.
   const pagesRef = useRef(new Map<number, SourceItem[]>());
+  const duplicateOffsets = useRef(new Set<number>());
   const pendingRef = useRef(new Set<number>());
   const pendingResetRef = useRef(false);
   const generationRef = useRef(0);
@@ -223,6 +224,7 @@ function LibraryBrowse({
           pendingRef.current.delete(pageIndex);
           if (pendingResetRef.current && pageIndex === 0) {
             pagesRef.current = new Map();
+            duplicateOffsets.current = new Set();
             pendingResetRef.current = false;
             setRefetching(false);
           }
@@ -319,6 +321,7 @@ function LibraryBrowse({
     }
     generationRef.current += 1;
     pagesRef.current = new Map();
+    duplicateOffsets.current = new Set();
     pendingRef.current = new Set();
     // The first page carries the count, so an empty result can gain an item.
     loadPage(0);
@@ -332,6 +335,7 @@ function LibraryBrowse({
     if (!failed) return;
     generationRef.current += 1;
     pagesRef.current = new Map();
+    duplicateOffsets.current = new Set();
     pendingRef.current = new Set();
     setFailed(false);
     loadPage(0);
@@ -339,7 +343,13 @@ function LibraryBrowse({
     setRefreshTick((tick) => tick + 1);
   }, [recoveryEpoch, failed, loadPage]);
 
-  const grid = useMemo(() => videoGrid(pagesRef.current, LIBRARY_BROWSE_PAGE), [loadedTick]);
+  const grid = useMemo(
+    () => videoGrid(pagesRef.current, LIBRARY_BROWSE_PAGE, duplicateOffsets.current),
+    [loadedTick],
+  );
+  useEffect(() => {
+    duplicateOffsets.current = grid.removedOffsets;
+  }, [grid]);
   const letters = useMemo(() => grid.rail(rawLetters), [grid, rawLetters]);
   const dates = useMemo(() => grid.rail(rawDates), [grid, rawDates]);
   const itemCount = Math.max(0, (total ?? 0) - grid.removed);

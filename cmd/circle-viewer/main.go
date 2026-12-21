@@ -62,8 +62,9 @@ type library struct {
 	Plugin   string          `json:"pluginID"`
 }
 type item struct {
-	PlaysAlone bool `json:"playsAlone,omitempty"`
-	Container  *struct {
+	BrowseTitleKey string `json:"browseTitleKey,omitempty"`
+	PlaysAlone     bool   `json:"playsAlone,omitempty"`
+	Container      *struct {
 		ID    string `json:"id"`
 		Title string `json:"title"`
 	} `json:"container,omitempty"`

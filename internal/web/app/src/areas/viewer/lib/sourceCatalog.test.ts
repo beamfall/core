@@ -91,6 +91,9 @@ it("advances only consumed rows on skewed servers", async () => {
     })),
   });
   const compare = compareCopies(DEFAULT_BROWSE_STATE)!;
+  const [ten, two] = page(["Track 10", "Track 2"]).items;
+  expect(compare(ten, two)).toBeLessThan(0);
+  expect(compare({ ...ten, item: { ...ten.item, browseTitleKey: "zzz" } }, two)).toBeGreaterThan(0);
   const z = page(["Z", "ZZ"]);
   const first = mergePage([page(["A", "B"], true), z], [0, 0], 2, 0, compare);
   expect(first.next).toEqual([2, 0]);

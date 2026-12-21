@@ -1002,7 +1002,9 @@ type EntityFilter struct {
 // false. The graph layer additionally suppresses the field on the wire unless
 // the scope is Revealed — the absence is the privacy enforcement.
 type SourceItem struct {
-	ID MediaID
+	// BrowseTitleKey overrides the lowercased display title when merging sorted library pages.
+	BrowseTitleKey string
+	ID             MediaID
 	// rollUpMembers are the matched Media a rolled-up container item stands
 	// for (ContainerRollUp), so passive-rail mute filtering judges the
 	// container by its members exactly as the unrolled rail would.

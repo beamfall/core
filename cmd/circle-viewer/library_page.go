@@ -59,7 +59,7 @@ func (o *owner) libraryPage(r *http.Request, lib library, offset int, value stri
 			}
 		}
 	}
-	const query = "query LibraryItems($libraryID:String!,$sort:String,$direction:String,$offset:Int,$limit:Int,$query:String,$seed:String,$quality:String,$yearFrom:Int,$yearTo:Int,$groupFilters:Map){libraryItems(libraryID:$libraryID,sort:$sort,direction:$direction,offset:$offset,limit:$limit,query:$query,seed:$seed,quality:$quality,yearFrom:$yearFrom,yearTo:$yearTo,groupFilters:$groupFilters){total letters{letter offset count} items{" + catalogFields + "} facets{groupings{kind title values} decades qualities}}}"
+	const query = "query LibraryItems($libraryID:String!,$sort:String,$direction:String,$offset:Int,$limit:Int,$query:String,$seed:String,$quality:String,$yearFrom:Int,$yearTo:Int,$groupFilters:Map){libraryItems(libraryID:$libraryID,sort:$sort,direction:$direction,offset:$offset,limit:$limit,query:$query,seed:$seed,quality:$quality,yearFrom:$yearFrom,yearTo:$yearTo,groupFilters:$groupFilters){total letters{letter offset count} items{browseTitleKey " + catalogFields + "} facets{groupings{kind title values} decades qualities}}}"
 	if o.query(r.Context(), query, vars, &data) != nil || data.LibraryItems == nil {
 		return false
 	}

@@ -178,15 +178,22 @@ export function compareCopies(state: LibraryBrowseState) {
           ? "audienceScore"
           : null;
   if (!field && state.sort !== "title") return null;
-  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  // Server order is lexical by title key and ID. Numeric ties always use
+  // ascending titles, including when the primary field is descending.
+  const lexical = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
   return (a: Copy, b: Copy) => {
     if (field) {
       const x = a.item[field],
         y = b.item[field];
-      if (x == null || y == null) return Number(x == null) - Number(y == null);
-      if (x !== y) return sign * (x - y);
+      if (!x || !y) {
+        if (!!x !== !!y) return x ? -1 : 1;
+      } else if (x !== y) return sign * (x - y);
     }
-    return sign * collator.compare(a.item.title, b.item.title);
+    const title = lexical(
+      a.item.browseTitleKey ?? a.item.title.toLowerCase(),
+      b.item.browseTitleKey ?? b.item.title.toLowerCase(),
+    );
+    return (field ? 1 : sign) * (title || lexical(a.item.id, b.item.id));
   };
 }
 
