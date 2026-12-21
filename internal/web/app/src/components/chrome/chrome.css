@@ -3203,8 +3203,9 @@
 
 [data-register="viewer"] .bf-folder-tree-pane {
   position: sticky;
-  inset-block-start: 12px;
-  max-block-size: calc(100dvh - 140px);
+  /* Below the 60px sticky header, as the letter rail sits. */
+  inset-block-start: 72px;
+  max-block-size: calc(100dvh - 96px);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 6px;
