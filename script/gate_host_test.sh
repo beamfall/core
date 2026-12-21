@@ -10,8 +10,10 @@
 set -uo pipefail
 
 real=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/gate-host-test.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+
+setup() {
+tmp=$root/$1
+mkdir "$tmp" || exit 1
 # gate-host.sh's own temporary files land here too, so nothing outlives the test.
 export TMPDIR=$tmp
 failures=0
@@ -22,6 +24,10 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=$tmp/gitconfig
 git config --file "$GIT_CONFIG_GLOBAL" user.name "Gate Host Test"
 git config --file "$GIT_CONFIG_GLOBAL" user.email gate-host-test@example.invalid
 git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch main
+# These tiny repositories are deleted on exit. Avoid launching automatic maintenance
+# after every fetch, commit and receive while keeping all real Git transfers.
+git config --file "$GIT_CONFIG_GLOBAL" maintenance.auto false
+git config --file "$GIT_CONFIG_GLOBAL" receive.autoGC false
 export BEAMFALL_GATE_SLOT_DIR=$tmp/slots BEAMFALL_GATE_HOSTS=$tmp/hosts.json
 unset BEAMFALL_GATE_SLOT_HELD BEAMFALL_GATE_SLOT_LABEL BEAMFALL_GATE_SLOT_NOWAIT GATE_MODE \
   GITHUB_WORKFLOW BEAMFALL_WORKSPACE_ROOT BEAMFALL_SIBLINGS_ROOT BEAMFALL_SIBLINGS_MATCH GATE_BASE_SHA GATE_HEAD_SHA \
@@ -174,6 +180,7 @@ cat "$lh/Dockerfile" "$lh/pins.env" | shasum -a 256 | cut -c1-12 | sed 's/^/beam
 echo '{}' >"$hostroot/seccomp.json"
 echo "docker-v0.0.0 0 $(shasum -a 256 "$lh/seccomp-gate.py" | cut -d' ' -f1)" >"$hostroot/seccomp.pin"
 export FAKE_HOSTBIN=$hostbin FAKE_CONTAINERS=$tmp/containers
+}
 
 # check NAME WANT_RC SCENARIO [VAR=VALUE...]: run a routed gate and compare its status; output in $tmp/out
 check() {
@@ -195,6 +202,7 @@ check() {
 has() { grep -q -- "$2" "$tmp/out" || fail "$1: output lacks '$2'"; }
 lacks() { ! grep -q -- "$2" "$tmp/out" || fail "$1: output has '$2'"; }
 
+shipping_cases() {
 check green 0 green && { has green E2E-TAIL-RAN; lacks green COMPOSE-TAIL-RAN; }
 check green-compose 0 green-compose && { has green-compose E2E-TAIL-RAN; has green-compose COMPOSE-TAIL-RAN; }
 # What the host shipped: HEAD and main for core, GitHub main as refs/heads/main for a sibling.
@@ -211,7 +219,9 @@ grep -qE '^refs/gate-run/[A-Za-z0-9-]+-[0-9]+-[0-9]+/branches/main$' <<<"$refs" 
 ! grep -qv '^refs/gate-run/' <<<"$refs" || fail "green: refs outside the run namespace: $refs"
 [ "$(git -C "$tmp/hostroot/repos/beamfall-web.git" rev-parse refs/heads/main)" = \
   "$(git -C "$ws/beamfall-web" rev-parse HEAD)" ] || fail "green: beamfall-web main was not shipped"
+}
 
+verdict_cases() {
 # The host run must end with its own verdict line for this sha, matching ssh's status.
 check no-verdict 4 no-verdict && { has no-verdict 'no verdict line'; lacks no-verdict E2E-TAIL-RAN; }
 check dropped 255 dropped && lacks dropped E2E-TAIL-RAN
@@ -244,6 +254,12 @@ echo edit >>"$core/change"
 check dirty-modified 2 green && { [ ! -s "$FAKE_CALLS" ] || fail "dirty-modified: the host was asked to gate"; }
 git -C "$core" checkout -q -- change
 
+# A caller's own workspace (manifest, contract registry) is not what the host gates against.
+check workspace-root 2 green BEAMFALL_WORKSPACE_ROOT="$ws" &&
+  { has workspace-root 'BEAMFALL_WORKSPACE_ROOT is set'; [ ! -s "$FAKE_CALLS" ] || fail "workspace-root: the host was asked to gate"; }
+}
+
+host_cases() {
 # The real remote script: a green run gates in a container that is removed afterwards...
 check host-green 0 host && { has host-green E2E-TAIL-RAN; grep -q '^rm beamfall-gate-' "$FAKE_CALLS" || fail "host-green: the container was not removed"; }
 # ...that fetched from its own namespace, which the host drops from every repo afterwards.
@@ -335,10 +351,32 @@ kill "$guard" 2>/dev/null; wait "$guard" 2>/dev/null
 for f in "$FAKE_CONTAINERS"/beamfall-gate-*; do
   [ -e "$f" ] || continue; fail "host-watchdog-start: container ${f##*/} left"; kill "$(cat "$f")" 2>/dev/null; command rm -f "$f"
 done
+}
 
-# A caller's own workspace (manifest, contract registry) is not what the host gates against.
-check workspace-root 2 green BEAMFALL_WORKSPACE_ROOT="$ws" &&
-  { has workspace-root 'BEAMFALL_WORKSPACE_ROOT is set'; [ ! -s "$FAKE_CALLS" ] || fail "workspace-root: the host was asked to gate"; }
+run_cases() {
+  setup "$1"
+  if [ "$1" = host ]; then
+    shipping_cases
+    host_cases
+  else
+    verdict_cases
+  fi
+  if [ "$failures" -ne 0 ]; then echo "gate_host_test: $failures failure(s)" >&2; exit 1; fi
+  return 0
+}
 
-if [ "$failures" -ne 0 ]; then echo "gate_host_test: $failures failure(s)" >&2; exit 1; fi
+# Two independent workspaces, including separate origins, host roots and slot queues.
+# Keep the shipping assertions and the real host cleanup in the same workspace.
+root=$(mktemp -d "${TMPDIR:-/tmp}/gate-host-test.XXXXXX") || exit 1
+trap 'rm -rf "$root"' EXIT
+# On interruption let both workers finish their cleanup before the parent exits.
+trap 'trap "" HUP INT TERM; wait; exit 1' HUP INT TERM
+# Bash 3.2 can exec the first external "command" in a bare background function.
+# Keep an explicit continuation and require proof that each group reached the end.
+( run_cases host && : >"$root/host/passed" ) & host_pid=$!
+( run_cases verdicts && : >"$root/verdicts/passed" ) & verdict_pid=$!
+rc=0
+wait "$host_pid" || rc=1
+wait "$verdict_pid" || rc=1
+[ "$rc" = 0 ] && [ -f "$root/host/passed" ] && [ -f "$root/verdicts/passed" ] || exit 1
 echo "gate_host_test: ok"
