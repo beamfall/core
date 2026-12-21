@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -73,7 +74,7 @@ func (s *Store) EncryptedLibraryDBRegistered(libraryID LibraryID) bool {
 func (s *Store) EncryptedLibraryDBLifecycleAvailable() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return !s.closed && s.encryptedDBLifecycleEnable
+	return !s.closed && !s.encryptedDBStopping && s.encryptedDBLifecycleEnable
 }
 
 func (s *Store) EncryptedLibraryDBQuarantine(libraryID LibraryID) (string, bool) {
@@ -255,9 +256,28 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	return nil
 }
 
+// BeginEncryptedLibraryShutdown freezes registration and snapshots open planes.
+// Release the store lock before the caller acquires any library key leases.
+func (s *Store) BeginEncryptedLibraryShutdown() []LibraryID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.encryptedDBStopping = true
+	var ids []LibraryID
+	for id, db := range s.encryptedDBs {
+		if db != nil && db.state == "unsealed-registered" {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func (s *Store) encryptedLibraryUnsealNeededLocked(libraryID LibraryID) (bool, error) {
 	if err := s.guardLocked(); err != nil {
 		return false, err
+	}
+	if s.encryptedDBStopping {
+		return false, ErrClosed
 	}
 	if !s.encryptedDBLifecycleEnable {
 		return false, ErrEncryptedLibraryDBDisabled

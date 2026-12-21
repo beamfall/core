@@ -1,0 +1,132 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/beamfall/core/internal/libencrypt"
+	"github.com/beamfall/core/internal/store"
+)
+
+func TestEncryptedShutdown(t *testing.T) {
+	for _, path := range []string{"close", "service", "failed-write"} {
+		t.Run(path, func(t *testing.T) {
+			ctx := context.Background()
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := testConfig(t)
+			cfg.SeedDevelopmentData = true
+			cfg.Addr = "127.0.0.1:0"
+			cfg.Discovery.Enabled = false
+			a, err := New(ctx, cfg, discardLogger(), nil)
+			must(err)
+			t.Cleanup(func() {
+				if a != nil {
+					_ = a.Close()
+				}
+			})
+			const pass = "fixture-unlock-only"
+			create := func(mode libencrypt.UnsealMode) store.LibraryID {
+				t.Helper()
+				library, err := a.store.CreateLibrary(ctx, string(mode), false, "", "profile-default")
+				must(err)
+				id := library.ID
+				must(a.store.SetLibraryBacking(ctx, id, true, true))
+				_, err = a.libEncrypt.Provision(string(id), mode, pass)
+				must(err)
+				must(a.store.UnsealEncryptedLibraryDB(ctx, id, appLibEncryptDBCipher{manager: a.libEncrypt}))
+				_, err = a.store.CreateCollection(ctx, store.Collection{LibraryID: id, Name: "latest-" + string(id)}, time.Now())
+				must(err)
+				return id
+			}
+			locked := create(libencrypt.UnsealModePassphrase)
+			auto := create(libencrypt.UnsealModeAuto)
+			check := func(id store.LibraryID) {
+				t.Helper()
+				rows, err := a.store.Collections(ctx, id, false)
+				must(err)
+				if len(rows) != 1 || rows[0].Name != "latest-"+string(id) {
+					t.Fatal("missing latest commit")
+				}
+			}
+			check(locked)
+			check(auto)
+			switch path {
+			case "failed-write":
+				// Block atomic publication with a directory in the disposable fixture.
+				dest := filepath.Join(cfg.DataDir, "db", "encrypted-library", string(locked), "encrypted_library.db.libencrypt")
+				if _, err := os.Stat(dest); err == nil {
+					must(os.Rename(dest, dest+".prior"))
+				} else if !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				must(os.Mkdir(dest, 0700))
+				if err := a.Close(); err == nil || err.Error() != "encrypted library shutdown checkpoint failed" {
+					t.Fatalf("unexpected checkpoint result: %v", err)
+				}
+				if _, ok := a.store.EncryptedLibraryDBQuarantine(locked); !ok {
+					t.Fatal("failed seal escaped quarantine")
+				}
+				must(os.Remove(dest))
+				if err := os.Rename(dest+".prior", dest); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			case "service":
+				cancel, done := startShutdownTestApp(t, a)
+				cancel()
+				waitForShutdownRun(t, done)
+				must(a.Close())
+			case "close":
+				if len(a.store.BeginEncryptedLibraryShutdown()) != 2 {
+					t.Fatal("missing open planes")
+				}
+				if err := a.store.UnsealEncryptedLibraryDB(ctx, locked, appLibEncryptDBCipher{manager: a.libEncrypt}); !errors.Is(err, store.ErrClosed) {
+					t.Fatalf("unlock during checkpoint: %v", err)
+				}
+				done := make(chan error, 2)
+				for range 2 {
+					go func(box *App) { done <- box.Close() }(a)
+				}
+				must(<-done)
+				must(<-done)
+			}
+			if err := a.store.UnsealEncryptedLibraryDB(ctx, locked, appLibEncryptDBCipher{manager: a.libEncrypt}); !errors.Is(err, store.ErrClosed) {
+				t.Fatalf("late unlock: %v", err)
+			}
+			cfg.SeedDevelopmentData = false
+			a, err = New(ctx, cfg, discardLogger(), nil)
+			must(err)
+			check(auto)
+			if !a.libEncrypt.Sealed(string(locked)) || a.store.EncryptedLibraryDBRegistered(locked) {
+				t.Fatal("passphrase bypassed")
+			}
+			unlock := func(repair bool) error {
+				return a.libEncrypt.PassphraseUnsealPrepared(string(locked), pass, func(c libencrypt.OperationCipher) error {
+					cipher := appOperationDBCipher{cipher: c}
+					if repair {
+						if err := a.store.RepairEncryptedLibraryDBQuarantine(ctx, locked, cipher); err != nil {
+							return err
+						}
+					}
+					return a.store.UnsealEncryptedLibraryDB(ctx, locked, cipher)
+				})
+			}
+			if path == "failed-write" {
+				if err := unlock(false); !errors.Is(err, store.ErrEncryptedLibraryDBQuarantined) {
+					t.Fatalf("missing restart quarantine: %v", err)
+				}
+			}
+			must(unlock(path == "failed-write"))
+			check(locked)
+			must(a.Close())
+		})
+	}
+}

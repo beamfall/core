@@ -102,9 +102,11 @@ type App struct {
 	store   *store.Store
 	// degraded is set when the store booted with a corrupt database latched
 	// (CORE-0483); the app then serves only this handler. See degraded.go.
-	degraded   http.Handler
-	libEncrypt *libencrypt.Manager
-	plugins    *plugin.Registry
+	degraded       http.Handler
+	libEncrypt     *libencrypt.Manager
+	checkpointOnce sync.Once
+	checkpointErr  error
+	plugins        *plugin.Registry
 	// shippedPlugins is every plugin this server ships, including bundles a
 	// Console override keeps out of plugins.
 	shippedPlugins  *plugin.Registry
@@ -2572,10 +2574,14 @@ func (a *App) Close() error {
 
 // checkpointRuntimeState stops stateful runtime resources while the store is
 // still open. Shutdown calls this only after job claimers and other in-flight
-// workers have drained, so their final durable bookkeeping lands first. Every
-// close it drives is itself idempotent, so Close after Run — the in-process
-// harness pattern — replays it harmlessly.
+// workers have drained, so their final durable bookkeeping lands first. Concurrent Close
+// calls and Close after Run share the same result, including seal errors.
 func (a *App) checkpointRuntimeState() error {
+	a.checkpointOnce.Do(func() { a.checkpointErr = a.stopRuntime() })
+	return a.checkpointErr
+}
+
+func (a *App) stopRuntime() error {
 	var err error
 	// Best effort: a lost save costs only yield history and waiting order.
 	if saveErr := a.saveGovernorState(); saveErr != nil {
@@ -2609,7 +2615,7 @@ func (a *App) checkpointRuntimeState() error {
 			err = errors.Join(err, closeErr)
 		}
 	}
-	return err
+	return errors.Join(err, a.sealEncryptedLibraries())
 }
 
 // RunPendingJobs drains the queued jobs of the given classes (default: both
