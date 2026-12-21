@@ -120,7 +120,8 @@ print("late output", flush=True)
     def test_termination_during_launch_reports_worker_and_stops_dispatch(self):
         # Hold Popen's return until the child has actually written to its log.
         probe = """
-import os, runpy, signal, subprocess, sys, time
+import os, runpy, subprocess, sys, time
+signum = int(sys.argv.pop(1))
 start = subprocess.Popen
 def launch(*args, **kwargs):
     child = start(*args, **kwargs)
@@ -129,21 +130,23 @@ def launch(*args, **kwargs):
         if time.monotonic() >= deadline:
             raise RuntimeError("worker failed to write")
         time.sleep(0.01)
-    os.kill(os.getpid(), signal.SIGTERM)
+    os.kill(os.getpid(), signum)
     return child
 subprocess.Popen = launch
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-        result = subprocess.run(
-            python(probe, support.__file__, "--coordinator",
-                   shlex.join(python("print('started')", "first")), "--independent",
-                   shlex.join(python("print('unexpected')", "second"))),
-            capture_output=True, env=dict(os.environ, GATE_SUPPORT_JOBS="2"), timeout=20,
-        )
-        self.assertEqual(result.returncode, 143, result.stderr)
-        self.assertIn(b"started\n", result.stdout)
-        self.assertNotIn(b"unexpected", result.stdout)
+        for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            with self.subTest(sig=sig):
+                result = subprocess.run(
+                    python(probe, int(sig), support.__file__, "--coordinator",
+                           shlex.join(python("print('started')", "first")), "--independent",
+                           shlex.join(python("print('unexpected')", "second"))),
+                    capture_output=True, env=dict(os.environ, GATE_SUPPORT_JOBS="2"), timeout=20,
+                )
+                self.assertEqual(result.returncode, 128 + sig, result.stderr)
+                self.assertIn(b"started\n", result.stdout)
+                self.assertNotIn(b"unexpected", result.stdout)
 
     def test_limits(self):
         for jobs in (0, 4):

@@ -127,7 +127,8 @@ if __name__ == "__main__":
         global termination
         termination = 128 + signum
 
-    signal.signal(signal.SIGTERM, interrupted)
+    for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, interrupted)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--coordinator", nargs="+", required=True, type=shlex.split)
     parser.add_argument("--independent", nargs="+", required=True, type=shlex.split)
