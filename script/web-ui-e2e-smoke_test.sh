@@ -8,6 +8,17 @@ if [[ "${BEAMFALL_WEB_E2E_SMOKE_TEST_PROCESS_SUPERVISED:-0}" != 1 ]]; then
 fi
 fixture="$(mktemp -d "${TMPDIR:-/tmp}/beamfall-web-ui-e2e-smoke-test.XXXXXX")"
 cleanup() {
+  local status=$?
+  # CORE-4778: a failing check's runner output lives in the fixture; print it
+  # before the fixture goes so a gate failure keeps its cause.
+  if [[ ${status} -ne 0 ]]; then
+    local log
+    for log in "${fixture}"/stderr "${fixture}"/*.stderr; do
+      [[ -s "${log}" ]] || continue
+      echo "--- ${log##*/} (last 40 lines) ---" >&2
+      tail -n 40 "${log}" >&2
+    done
+  fi
   rm -rf "${fixture}"
 }
 trap cleanup EXIT
