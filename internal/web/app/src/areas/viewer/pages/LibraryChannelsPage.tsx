@@ -1,232 +1,527 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, Pencil, Play, Plus, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
+import { useExperienceLens } from "@/components/chrome/experienceLens";
 import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
-import type { SourceItem } from "@/lib/graphql/types";
-import { fetchSourceItems } from "@/lib/graphql/viewer";
+import type { LibrarySummary } from "@/lib/graphql/types";
+import { fetchViewerPlugins } from "@/lib/graphql/viewer";
 import { useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { ViewerActions } from "../components/ViewerActions";
 import { usePlayer } from "../player/usePlayer";
+import { ChannelEditor } from "./ChannelEditor";
+import { folderStations } from "./channelFolders";
+import {
+  type Channel,
+  channels,
+  type Entry,
+  guideSlots,
+  hour,
+  lineup,
+  pooled,
+  provider,
+  type Slot,
+  sourceMode,
+} from "./libraryChannelGuide";
 
-type Entry = { id: string; title: string; duration: number };
-type Slot = { id: string; title: string; start: number; end: number };
-type Tune = (
-  items: Entry[],
-  at: number,
-  library: string,
-) => { slots: Slot[]; offset: number } | null;
-type Runtime = {
-  importObject: WebAssembly.Imports;
-  run: (module: WebAssembly.Instance) => Promise<void>;
-};
-let engine: Promise<Tune> | undefined;
-
-async function loadProvider(): Promise<Tune> {
-  const base = "/web/.vite/virtual/";
-  await import(/* @vite-ignore */ base + "runtime.js");
-  const host = globalThis as typeof globalThis & {
-    Go: new () => Runtime;
-    beamfallVirtualTune: Tune;
-  };
-  const go = new host.Go();
-  const response = await fetch(base + "channels.wasm");
-  if (!response.ok) throw new Error("Missing preview provider");
-  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
-  void go.run(instance);
-  return host.beamfallVirtualTune;
-}
-
-export function channelItems(rows: SourceItem[], library: string): Entry[] {
-  return rows.flatMap((row) => {
-    const duration = row.durationSeconds ?? 0;
-    if (
-      row.kind !== "media" ||
-      row.locked ||
-      !row.id ||
-      row.libraryID !== library ||
-      !["video", "audio"].includes(row.mediaClass ?? "") ||
-      !Number.isSafeInteger(duration) ||
-      duration <= 0
-    )
-      return [];
-    return [{ id: row.id, title: row.title, duration }];
-  });
-}
+type Play = { id: string; title: string; offset: number; serial: number; channel: Channel };
+type Row = { channel: Channel; items: Entry[]; error?: boolean };
+const clock = (ms: number) =>
+  new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const span = 2 * hour;
 
 export default function LibraryChannelsPage() {
-  const { manifest } = useSession();
+  const { manifest, session, isManager } = useSession();
   const identity = useViewerIdentity();
-  const [selected, setSelected] = useState("");
-  const libraries = manifest?.libraries ?? [];
-  const chosen = libraries.find((l) => l.id === selected);
+  const libraries = manifest?.libraries;
   return (
     <AppShell actions={<ViewerActions />}>
-      <PageContainer width="wide">
-        <PageHeader
-          title="Library Channels"
-          subtitle="Choose a library to see what’s on. Join live without changing your watch history."
-        />
-        <div className="flex flex-wrap gap-2 py-4">
-          {libraries.map((l) => (
-            <Button
-              key={l.id}
-              aria-pressed={l.id === selected}
-              variant={l.id === selected ? "default" : "outline"}
-              onClick={() => setSelected(l.id)}
-            >
-              {l.title}
-            </Button>
-          ))}
-        </div>
-        {identity && chosen ? (
-          <Station key={JSON.stringify([identity, chosen.id])} library={chosen.id} />
+      <PageContainer width="full">
+        {identity && libraries?.length && session?.profileID ? (
+          <Sources
+            key={JSON.stringify([identity, libraries.map((l) => l.id)])}
+            libraries={libraries}
+            profile={session.profileID}
+            manager={isManager}
+          />
         ) : (
-          <InlineAlert>
-            {libraries.length
-              ? "Select a library to load its schedule."
-              : "No libraries available."}
-          </InlineAlert>
+          <InlineAlert>No libraries available.</InlineAlert>
         )}
       </PageContainer>
     </AppShell>
   );
 }
 
-type Play = { id: string; title: string; offset: number; serial: number };
-function Station({ library }: { library: string }) {
-  const [request, setRequest] = useState({ serial: 0, after: "" });
-  const [play, setPlay] = useState<Play | null>(null);
-  const [guide, setGuide] = useState<Slot[]>([]);
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(true);
-  const [now, setNow] = useState(Date.now);
-  const tune = useCallback((after = "") => {
-    setPlay(null);
-    setPending(true);
-    setRequest((r) => ({ serial: r.serial + 1, after }));
-  }, []);
+type Props = { libraries: LibrarySummary[]; profile: string; manager: boolean };
+function Sources({ libraries, profile, manager }: Props) {
+  const { plugins: declared } = useExperienceLens();
+  const [modes, setModes] = useState<Map<string, string> | null>(null);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    let timer: number | undefined;
-    setError("");
-    setGuide([]);
-    async function read() {
-      const [provider, rows] = await Promise.all([
-        (engine ??= loadProvider().catch((error) => {
-          engine = undefined;
-          throw error;
-        })),
-        fetchSourceItems(
-          {
-            kind: "all-items",
-            libraryID: library,
-            entityID: "",
-            fieldFilters: null,
-            limit: 200,
-            offset: 0,
-          },
-          signal,
-        ),
-      ]);
-      if (signal.aborted) return;
-      const items = channelItems(rows, library);
-      const at = Date.now();
-      const plan = items.length ? provider(items, at, library) : null;
-      if (!plan) {
-        setError("No playable audio or video with a known duration in the first 200 items.");
-        return;
-      }
-      setGuide(plan.slots);
-      setNow(at);
-      if (request.serial) {
-        const previous = items.findIndex((i) => i.id === request.after);
-        const next = previous < 0 ? plan.slots[0] : items[(previous + 1) % items.length];
-        setPlay({
-          id: next.id,
-          title: next.title,
-          offset: previous < 0 ? plan.offset : 0,
-          serial: request.serial,
-        });
-      }
-      let end = plan.slots[0].end;
-      timer = window.setInterval(() => {
-        const clock = Date.now();
-        setNow(clock);
-        if (clock >= end || clock < at) {
-          const fresh = provider(items, clock, library);
-          if (fresh) {
-            setGuide(fresh.slots);
-            end = fresh.slots[0].end;
-          }
-        }
-      }, 1000);
-    }
-    read()
-      .catch(() => {
-        if (!signal.aborted) {
-          setError("Could not load the channel. Check the preview connection and try again.");
-        }
+    const c = new AbortController();
+    Promise.all([
+      declared.length ? Promise.resolve(declared) : fetchViewerPlugins(c.signal),
+      provider(),
+    ])
+      .then(([plugins]) => {
+        if (!c.signal.aborted)
+          setModes(
+            new Map(
+              plugins.map((p) => [p.id, sourceMode(p.mediaClasses ?? [], p.capabilities ?? [])]),
+            ),
+          );
       })
-      .finally(() => {
-        if (!signal.aborted) setPending(false);
+      .catch(() => {
+        if (!c.signal.aborted) setModes(new Map());
       });
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-    };
-  }, [library, request]);
-  const current = guide[0];
-  if (error)
+    return () => c.abort();
+  }, [retry, declared]);
+  if (!modes) return <InlineAlert>Loading channel sources…</InlineAlert>;
+  const eligible = libraries
+    .filter((l) => modes.get(l.pluginID ?? ""))
+    .sort(
+      (a, b) =>
+        Number(modes.get(b.pluginID ?? "") === "preset") -
+        Number(modes.get(a.pluginID ?? "") === "preset"),
+    );
+  if (!eligible.length)
     return (
-      <InlineAlert tone="warning">
-        {error}{" "}
-        <Button variant="outline" onClick={() => setRequest({ serial: 0, after: "" })}>
-          Reload guide
+      <InlineAlert>
+        No available channel sources.{" "}
+        <Button
+          onClick={() => {
+            setModes(null);
+            setRetry((r) => r + 1);
+          }}
+        >
+          Retry
         </Button>
       </InlineAlert>
     );
-  if (!current || pending) return <InlineAlert>Loading schedule…</InlineAlert>;
+  return <Guide libraries={eligible} modes={modes} profile={profile} manager={manager} />;
+}
+
+function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<string, string> }) {
+  const [sources] = useState(libraries);
+  const [presets] = useState<Channel[]>(() =>
+    sources
+      .filter((l) => modes.get(l.pluginID ?? "") === "preset")
+      .map((l) => ({
+        id: "library:" + l.id,
+        name: l.title,
+        libraryID: l.id,
+        shuffle: false,
+        custom: false,
+      })),
+  );
+  const [rules, setRules] = useState<Channel[]>([]);
+  const [custom, setCustom] = useState<Channel[]>([]);
+  const [rows, setRows] = useState<Record<string, Row>>({});
+  const [refresh, setRefresh] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [editor, setEditor] = useState<Channel | null>(null);
+  const { state } = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (typeof state?.folder !== "string" || !state.folder.startsWith("/")) return;
+    if (manager && sources.some((s) => s.id === state.libraryID)) {
+      setEditor({
+        id: "",
+        name: state.folder.split("/").filter(Boolean).at(-1) ?? "",
+        libraryID: state.libraryID,
+        folder: state.folder,
+        custom: true,
+        shuffle: true,
+        seed: crypto.randomUUID(),
+      });
+    } else setWarning("A manager and an eligible library are required to create a channel.");
+    navigate("/channels", { replace: true, state: null });
+  }, [state, sources, manager, navigate]);
+  const [now, setNow] = useState(Date.now);
+  const [view, setView] = useState<number | null>(null);
+  const [detail, setDetail] = useState<{ channel: Channel; slot: Slot } | null>(null);
+  const [play, setPlay] = useState<Play | null>(null);
+  const [tuning, setTuning] = useState("");
+  const [warning, setWarning] = useState("");
+  const [engine, setEngine] = useState<Awaited<ReturnType<typeof provider>> | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const serial = useRef(0);
+  const grid = useRef<HTMLDivElement>(null);
+  const start = view ?? Math.floor(now / (hour / 2)) * (hour / 2);
+  const list = useMemo(() => [...custom, ...presets], [custom, presets]);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 10000);
+    return () => {
+      clearInterval(timer);
+      pending.current?.abort();
+    };
+  }, []);
+  useEffect(() => {
+    const c = new AbortController();
+    setFailed(false);
+    provider()
+      .then((fn) => {
+        if (!c.signal.aborted) setEngine(() => fn);
+      })
+      .catch(() => {
+        if (!c.signal.aborted) setFailed(true);
+      });
+    const found: Channel[][] = [];
+    void pooled(sources, c.signal, async (preset) => {
+      try {
+        found[sources.indexOf(preset)] = await channels(preset.id, profile, c.signal);
+      } catch {
+        if (!c.signal.aborted) setFailed(true);
+      }
+    }).then(() => {
+      if (!c.signal.aborted) setRules(found.flat());
+    });
+    return () => c.abort();
+  }, [sources, profile, refresh]);
+  useEffect(() => {
+    const c = new AbortController();
+    const expanded: Channel[][] = [];
+    void pooled(rules, c.signal, async (rule) => {
+      try {
+        expanded[rules.indexOf(rule)] = await folderStations(rule, c.signal);
+      } catch {
+        if (!c.signal.aborted) setFailed(true);
+      }
+    }).then(() => {
+      if (!c.signal.aborted) setCustom(expanded.flat());
+    });
+    return () => c.abort();
+  }, [rules]);
+  const readRows = useCallback((items: Channel[]) => {
+    const c = new AbortController();
+    void pooled(items, c.signal, async (channel) => {
+      try {
+        const entries = await lineup(channel, c.signal);
+        if (!c.signal.aborted)
+          setRows((old) => ({ ...old, [channel.id]: { channel, items: entries } }));
+      } catch {
+        if (!c.signal.aborted)
+          setRows((old) => ({ ...old, [channel.id]: { channel, items: [], error: true } }));
+      }
+    });
+    return () => c.abort();
+  }, []);
+  useEffect(() => readRows(presets), [presets, readRows, refresh]);
+  useEffect(() => readRows(custom), [custom, readRows]);
+
+  const tune = useCallback(async (channel: Channel, after = "") => {
+    pending.current?.abort();
+    const c = new AbortController();
+    pending.current = c;
+    setPlay(null);
+    setTuning(channel.id);
+    setWarning("");
+    setDetail(null);
+    try {
+      const [items, fn] = await Promise.all([lineup(channel, c.signal), provider()]);
+      if (c.signal.aborted) return;
+      setRows((old) => ({ ...old, [channel.id]: { channel, items } }));
+      const plan = items.length ? fn(items, Date.now(), channel.id) : null;
+      if (!plan) {
+        setWarning("This channel is off air.");
+        return;
+      }
+      const previous = items.findIndex((i) => i.id === after);
+      const next = previous < 0 ? plan.slots[0] : items[(previous + 1) % items.length];
+      setPlay({
+        id: next.id,
+        title: next.title,
+        offset: previous < 0 ? plan.offset : 0,
+        serial: ++serial.current,
+        channel,
+      });
+    } catch {
+      if (!c.signal.aborted) setWarning("Unable to tune in. Refresh the guide and try again.");
+    } finally {
+      if (!c.signal.aborted) setTuning("");
+    }
+  }, []);
+  const playing = play?.channel;
+  const advance = useCallback(
+    (id: string) => {
+      if (playing) void tune(playing, id);
+    },
+    [playing, tune],
+  );
+  function move(next: number | null) {
+    setView(next);
+    setDetail(null);
+    if (grid.current) grid.current.scrollLeft = 0;
+  }
+  const schedules = useMemo(
+    () =>
+      list
+        .map((channel) => {
+          const row = rows[channel.id];
+          if (!row || row.channel !== channel || !engine)
+            return { channel, slots: [], status: "Loading…" };
+          const plan = row.items.length ? engine(row.items, start, channel.id) : null;
+          return {
+            channel,
+            slots: plan ? guideSlots(plan.slots, start + span) : [],
+            status: row.error ? "Could not load schedule" : "Off air · no timed media",
+          };
+        })
+        .filter(
+          ({ channel, slots }) =>
+            !channel.parent || slots.length || rows[channel.id]?.error || !rows[channel.id],
+        ),
+    [list, rows, engine, start],
+  );
+  function saved(c: Channel) {
+    setEditor(null);
+    setDetail(null);
+    move(null);
+    if (playing?.id === c.id || playing?.parent?.id === c.id) setPlay(null);
+    setRules((old) => [c, ...old.filter((item) => item.id !== c.id)]);
+  }
+  const live = now >= start && now < start + span;
   return (
-    <div className="grid gap-5">
-      {play && <ChannelPlayer key={play.serial} play={play} advance={tune} />}
-      <section className="rounded-xl border p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium">On air</p>
-            <h2 className="text-xl font-semibold">{current.title}</h2>
-          </div>
-          <div className="flex gap-2">
-            {play && (
-              <Button variant="outline" onClick={() => setPlay(null)}>
-                Stop
-              </Button>
-            )}
-            <Button onClick={() => tune()}>Join live</Button>
-          </div>
-        </div>
-        <progress
-          aria-label="Programme progress"
-          className="my-4 w-full"
-          max={current.end - current.start}
-          value={Math.max(0, now - current.start)}
+    <div className="grid min-w-0 gap-4">
+      <PageHeader
+        title="Library Channels"
+        subtitle="Live schedules from your library. Channel playback leaves your watch history unchanged."
+        actions={
+          manager ? (
+            <Button
+              disabled={!libraries.length}
+              onClick={() =>
+                setEditor({
+                  id: "",
+                  libraryID: libraries[0].id,
+                  name: "",
+                  shuffle: true,
+                  custom: true,
+                  seed: crypto.randomUUID(),
+                })
+              }
+            >
+              <Plus />
+              New channel
+            </Button>
+          ) : undefined
+        }
+      />
+      {editor && (
+        <ChannelEditor
+          initial={editor}
+          libraries={libraries}
+          profile={profile}
+          close={() => setEditor(null)}
+          saved={saved}
         />
-        <h3 className="pb-2 font-semibold">Up next</h3>
-        {guide.slice(1, 7).map((slot) => (
-          <div className="flex gap-4 border-t py-3" key={slot.start}>
-            <time className="shrink-0 tabular-nums">
-              {new Date(slot.start).toLocaleTimeString()}
-            </time>
-            <span>{slot.title}</span>
+      )}
+      {manager && rules.some((r) => r.split) && (
+        <div className="flex flex-wrap gap-2">
+          {rules
+            .filter((r) => r.split)
+            .map((rule) => (
+              <Button key={rule.id} variant="outline" onClick={() => setEditor(rule)}>
+                <Pencil />
+                Edit folder group · {rule.name}
+              </Button>
+            ))}
+        </div>
+      )}
+      {failed && (
+        <InlineAlert tone="warning">
+          Some saved channels or the schedule engine could not load. Refresh to retry.
+        </InlineAlert>
+      )}
+      {warning && <InlineAlert tone="warning">{warning}</InlineAlert>}
+      {play && (
+        <ChannelPlayer key={play.serial} play={play} advance={advance} stop={() => setPlay(null)} />
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">
+            {new Date(start).toLocaleDateString([], {
+              weekday: "long",
+              month: "short",
+              day: "numeric",
+            })}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {schedules.length} channels · {clock(start)} – {clock(start + span)}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label="Refresh guide"
+            onClick={() => {
+              setDetail(null);
+              setRefresh((v) => v + 1);
+            }}
+          >
+            <RefreshCw />
+          </Button>
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label="Previous two hours"
+            onClick={() => move(start - span)}
+          >
+            <ChevronLeft />
+          </Button>
+          <Button variant={view === null ? "secondary" : "outline"} onClick={() => move(null)}>
+            Now
+          </Button>
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label="Next two hours"
+            onClick={() => move(start + span)}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      </div>
+      {detail && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3">
+          <div>
+            <p className="text-sm">
+              {detail.channel.name} · {clock(detail.slot.start)} – {clock(detail.slot.end)}
+            </p>
+            <strong>{detail.slot.title}</strong>
           </div>
-        ))}
-      </section>
+          <Button onClick={() => tune(detail.channel)}>Join live</Button>
+        </div>
+      )}
+      <div
+        ref={grid}
+        className="max-h-[65vh] overflow-auto rounded-xl border"
+        aria-label="Programme guide"
+        role="region"
+      >
+        <div className="min-w-[840px]">
+          <div className="sticky top-0 z-20 flex border-b bg-background text-sm font-semibold">
+            <div className="sticky left-0 z-10 w-40 shrink-0 bg-background p-3 sm:w-52">
+              Channel
+            </div>
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex-1 border-l p-3 tabular-nums">
+                {clock(start + (i * hour) / 2)}
+              </div>
+            ))}
+          </div>
+          {schedules.map(({ channel, slots, status }) => (
+            <div key={channel.id} className="flex border-b last:border-0">
+              <div className="sticky left-0 z-10 flex w-40 shrink-0 items-center gap-1 border-r bg-background px-2 sm:w-52">
+                <Button
+                  variant="ghost"
+                  className="min-w-0 flex-1 justify-start px-1 text-left"
+                  disabled={!slots.length || !!tuning}
+                  aria-label={"Join live · " + channel.name}
+                  title={"Join live · " + channel.name}
+                  onClick={() => tune(channel)}
+                >
+                  <Play className="shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold">{channel.name}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {tuning === channel.id
+                        ? "Tuning…"
+                        : channel.custom
+                          ? [
+                              libraries.find((l) => l.id === channel.libraryID)?.title,
+                              channel.folder ? "Folder + subfolders" : channel.filter?.name,
+                              channel.shuffle ? "Shuffle" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : "Library"}
+                    </span>
+                  </span>
+                </Button>
+                {channel.custom && manager && (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={"Edit " + channel.name}
+                    onClick={() => setEditor(channel.parent ?? channel)}
+                  >
+                    <Pencil />
+                  </Button>
+                )}
+              </div>
+              <div className="relative h-20 min-w-0 flex-1 overflow-hidden">
+                {!slots.length && (
+                  <div className="sticky left-44 inline-flex h-full items-center px-4 text-sm text-muted-foreground">
+                    {status}
+                  </div>
+                )}
+                {slots.map((slot) => {
+                  const a = Math.max(start, slot.start),
+                    b = Math.min(start + span, slot.end),
+                    on = slot.start <= now && slot.end > now;
+                  const label = slot.title + " · " + clock(slot.start) + " – " + clock(slot.end);
+                  return (
+                    <div
+                      className="absolute inset-y-0 py-1"
+                      key={slot.start}
+                      style={{
+                        left: (100 * (a - start)) / span + "%",
+                        width: (100 * (b - a)) / span + "%",
+                      }}
+                    >
+                      <Button
+                        title={label}
+                        aria-label={on ? "Join live · " + label : label}
+                        variant={on ? "secondary" : "outline"}
+                        className={
+                          "h-full w-full min-w-0 justify-start overflow-hidden rounded-md border-r px-0 text-left " +
+                          (on ? "bg-primary-action/15 ring-1 ring-inset ring-primary-action" : "")
+                        }
+                        onClick={() => (on ? tune(channel) : setDetail({ channel, slot }))}
+                      >
+                        <span className="block min-w-0 truncate px-2">
+                          <span className="block truncate font-semibold">{slot.title}</span>
+                          <span className="block truncate text-xs opacity-75">
+                            {on ? "On air · " : ""}
+                            {clock(slot.start)} – {clock(slot.end)}
+                          </span>
+                        </span>
+                      </Button>
+                    </div>
+                  );
+                })}
+                {live && (
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-y-0 w-0.5 bg-primary-action"
+                    style={{ left: (100 * (now - start)) / span + "%" }}
+                  />
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Select a channel to join live. Choose any other programme for its times. Each channel
+        repeats up to 200 playable titles, or all matching videos for folder channels.
+      </p>
     </div>
   );
 }
-
-function ChannelPlayer({ play, advance }: { play: Play; advance: (after: string) => void }) {
+function ChannelPlayer({
+  play,
+  advance,
+  stop,
+}: {
+  play: Play;
+  advance: (after: string) => void;
+  stop: () => void;
+}) {
   const t = useT();
   const { videoRef, state, partVideo } = usePlayer(
     play.id,
@@ -288,7 +583,14 @@ function ChannelPlayer({ play, advance }: { play: Play; advance: (after: string)
         playsInline
         className="bf-media aspect-video max-h-[55vh] w-full rounded-xl"
       />
-      <p>Playing · {play.title}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p>
+          {play.channel.name} · {play.title}
+        </p>
+        <Button variant="outline" onClick={stop}>
+          Stop
+        </Button>
+      </div>
       {state.phase === "message" || state.phase === "terminal" ? (
         <InlineAlert tone="danger">{state.message || t("playbackFailed")}</InlineAlert>
       ) : null}

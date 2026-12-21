@@ -7,7 +7,18 @@ import (
 	"time"
 )
 
+func values(v js.Value) []string {
+	var out []string
+	for i := 0; i < v.Length(); i++ {
+		out = append(out, v.Index(i).String())
+	}
+	return out
+}
+
 func main() {
+	js.Global().Set("beamfallVirtualSourceMode", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		return tv.VirtualSourceMode(values(args[0]), values(args[1]))
+	}))
 	js.Global().Set("beamfallVirtualTune", js.FuncOf(func(_ js.Value, args []js.Value) any {
 		w := tv.VirtualWindow{Epoch: time.Unix(0, 0), Repeat: true}
 		for i := 0; i < args[0].Length(); i++ {

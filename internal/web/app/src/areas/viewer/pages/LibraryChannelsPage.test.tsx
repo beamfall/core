@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SourceItem } from "@/lib/graphql/types";
-import { channelItems } from "./LibraryChannelsPage";
+import { channelItems } from "./libraryChannelGuide";
 
 describe("Library Channels", () => {
   it("keeps only authorized timed audio and video from the chosen library in feed order", () => {
@@ -30,5 +30,139 @@ describe("Library Channels", () => {
       { id: "one", title: "One", duration: 30 },
       { id: "two", title: "Two", duration: 30 },
     ]);
+  });
+});
+
+import { fromStored, guideSlots } from "./libraryChannelGuide";
+
+describe("Channel definitions and guide", () => {
+  const definition = {
+    id: "c",
+    name: "Test",
+    profileID: "p",
+    libraryID: "l",
+    repeat: "all",
+    ordering: "shuffle",
+    sourceExpr: JSON.stringify({
+      kind: "all-items",
+      entityFilter: { kind: "group", name: "One" },
+      seed: "stable",
+    }),
+  };
+  it("restores an exact private grouping and shuffle seed", () => {
+    expect(fromStored(definition, "p", "l")).toMatchObject({
+      shuffle: true,
+      filter: { kind: "group", name: "One" },
+      seed: "stable",
+    });
+    expect(fromStored(definition, "other", "l")).toBeNull();
+    expect(fromStored(definition, "p", "other")).toBeNull();
+    for (const sourceExpr of [
+      "{",
+      "null",
+      '{"kind":"all-items","fieldFilters":{"x":"y"}}',
+      '{"kind":"all-items","entityFilter":{"kind":"group"}}',
+    ]) {
+      expect(fromStored({ ...definition, sourceExpr }, "p", "l")).toBeNull();
+    }
+  });
+  it("wraps an uneven cycle without duplicating a programme at the right edge", () => {
+    const cycle = [
+      { id: "a", title: "A", start: 10, end: 40 },
+      { id: "b", title: "B", start: 40, end: 50 },
+    ];
+    expect(guideSlots(cycle, 90).map((s) => [s.id, s.start, s.end])).toEqual([
+      ["a", 10, 40],
+      ["b", 40, 50],
+      ["a", 50, 80],
+      ["b", 80, 90],
+    ]);
+    expect(guideSlots(cycle, 52).at(-1)?.end).toBe(80);
+    expect(guideSlots([], 42)).toEqual([]);
+  });
+});
+
+import type { LibraryFolderPage, LibraryFolderRequest } from "../lib/libraryFolders";
+import { folderStations, folderVideos } from "./channelFolders";
+import { type Channel, tuneWindow } from "./libraryChannelGuide";
+
+describe("recursive stations", () => {
+  const rule: Channel = {
+    id: "a",
+    custom: true,
+    name: "Collection",
+    folder: "/a",
+    shuffle: false,
+    libraryID: "l",
+  };
+  const video = (id: string): SourceItem => ({
+    id,
+    kind: "media",
+    title: id,
+    mediaClass: "video",
+    durationSeconds: 100,
+  });
+  const paths: Record<string, string[]> = {
+    "/a": ["/a/one", "/a/two", "/ab/other", "/a/.."],
+    "/a/one": ["/a/one/deeper"],
+  };
+  const data: Record<string, SourceItem[]> = {
+    "/a": [video("root"), video("second")],
+    "/a/one": [video("child"), { ...video("hidden"), locked: true }],
+    "/a/one/deeper": [video("deep"), video("child")],
+    "/a/two": [video("sibling"), { ...video("photo"), mediaClass: "image" }],
+  };
+  async function read({ path, offset }: LibraryFolderRequest): Promise<LibraryFolderPage> {
+    const items = data[path];
+    return {
+      path,
+      rootCount: 1,
+      crumbs: [],
+      folders: (paths[path] ?? []).map((p) => ({
+        path: p,
+        name: p.split("/").at(-1) ?? "",
+        mediaCount: 1,
+      })),
+      total: items.length,
+      items: items.slice(offset, offset + 1),
+    };
+  }
+  const signal = new AbortController().signal;
+  it("includes root pages and authorized descendants only once", async () => {
+    expect((await folderVideos(rule, signal, read)).map((v) => v.id)).toEqual([
+      "root",
+      "second",
+      "child",
+      "sibling",
+      "deep",
+    ]);
+    const unavailable = async (r: LibraryFolderRequest) => ({ ...(await read(r)), path: "/" });
+    expect(await folderVideos(rule, signal, unavailable)).toEqual([]);
+  });
+  it("splits direct children and keeps their descendants separate", async () => {
+    const group = { ...rule, split: true };
+    const rows = await folderStations(group, signal, read);
+    expect(rows.map((r) => r.name)).toEqual(["Collection · one", "Collection · two"]);
+    expect((await folderVideos(rows[0], signal, read)).map((v) => v.id)).toEqual(["child", "deep"]);
+    expect((await folderVideos(rows[1], signal, read)).map((v) => v.id)).toEqual(["sibling"]);
+  });
+  it("joins beyond the first 200 entries and rotates across the end", () => {
+    const items = Array.from({ length: 201 }, (_, i) => ({
+      id: String(i),
+      duration: 2,
+      title: String(i),
+    }));
+    const plan = tuneWindow(
+      (chunk, ms) => ({
+        offset: ms / 1000,
+        slots: [{ id: chunk[0].id, title: chunk[0].title, start: 0, end: 2000 }],
+      }),
+      items,
+      401500,
+      "a",
+    );
+    expect(plan?.slots.slice(0, 2).map((s) => s.id)).toEqual(["200", "0"]);
+    expect(plan?.offset).toBe(1.5);
+    expect(plan?.slots[1].start).toBe(402000);
   });
 });

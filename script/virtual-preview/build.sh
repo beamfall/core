@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git -C "${PLUGIN_REPO:-../beamfall-plugin-livetv}" archive 104120a6c44b928d2b59e93e2317deeb1d53f10c | tar -x -C "$work"
+git -C "${PLUGIN_REPO:-../beamfall-plugin-livetv}" archive 1640576e58fb948aef65ab046b53778fc3e4b537 | tar -x -C "$work"
 mkdir "$work/preview"
 cp script/virtual-preview/main_js.go "$work/preview/main.go"
 (cd "$work" && GOWORK=off GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o channels.wasm ./preview)

@@ -1,5 +1,5 @@
 - [x] Load the provider and authorized library items.
 - [x] Tune through Beamfall and verify preview isolation.
-- [ ] Load and edit profile channel definitions with optional grouping filters.
-- [ ] Verify synchronized programme rows, time navigation and tuning.
-- [ ] Verify folder traversal, pagination and visibility boundaries.
+- [x] Load and edit profile channel definitions with optional grouping filters.
+- [x] Verify synchronized programme rows, time navigation and tuning.
+- [x] Verify folder traversal, pagination and visibility boundaries.

@@ -1,6 +1,6 @@
 import { ChevronRight, Folder } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
@@ -39,6 +39,7 @@ export function LibraryFolders({
   switcher?: ReactNode;
 }) {
   const t = useT();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const path = folderPath(searchParams);
   const [page, setPage] = useState<LibraryFolderPage | null>(null);
@@ -149,6 +150,15 @@ export function LibraryFolders({
 
         <div className="bf-folder-toolbar">
           {switcher}
+          {import.meta.env.DEV && page?.path && (!path || page.path === path) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate("/channels", { state: { libraryID, folder: page.path } })}
+            >
+              Create channel from folder
+            </Button>
+          )}
           {switcher && <span aria-hidden="true" className="bf-folder-toolbar-sep" />}
           <nav aria-label={t("libraryFoldersPathLabel")}>
             <ol className="bf-crumbs">
