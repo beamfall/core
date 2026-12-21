@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import importlib.util
 import os
@@ -190,9 +191,21 @@ os.execvpe(
 '''
 
 
+def capacity_repository(test: unittest.TestCase, directory: Path) -> Path:
+    # Real gate-capacity checks both the worktree and its temporary volume.
+    # Only those fixtures need a build-sized volume when TMPDIR is a RAM disk.
+    parent = os.environ.get("GATE_TEST_CAPACITY_TMPDIR")
+    if parent:
+        temporary = tempfile.TemporaryDirectory(dir=parent)
+        test.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name).resolve()
+    return directory / "repository"
+
+
 class GateLatestTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
         self.fixture = self.directory / "fixture.py"
         self.fixture.write_text(FIXTURE, encoding="utf-8")
@@ -204,7 +217,14 @@ class GateLatestTest(unittest.TestCase):
         self.supervisor_timeout_probe.write_text(
             SUPERVISOR_TIMEOUT_PROBE, encoding="utf-8"
         )
-        self.repository = self.init_fixture_repository(self.directory / "repository")
+        repository = self.directory / "repository"
+        if self._testMethodName in {
+            "test_capacity_wrapper_reuses_coordinator_lock",
+            "test_coordinator_adopts_ancestor_capacity_instead_of_waiting",
+            "test_capacity_handoff_signals_do_not_exec_or_raise_timeouts",
+        }:
+            repository = capacity_repository(self, self.directory)
+        self.repository = self.init_fixture_repository(repository)
         self.runner = self.repository / "tools/gate/gate_latest.py"
         self.events = self.directory / "events"
         self.active = self.directory / "active.lock"
@@ -213,9 +233,6 @@ class GateLatestTest(unittest.TestCase):
         # every invocation() call in a test shares this path unless it sets
         # GOCACHE explicitly, mirroring the real default-GOCACHE reuse.
         self.gocache_dir = self.directory / "gocache"
-
-    def tearDown(self) -> None:
-        self.temporary.cleanup()
 
     def git(self, repository: Path, *args: str) -> str:
         return subprocess.run(
@@ -280,6 +297,8 @@ class GateLatestTest(unittest.TestCase):
     ) -> tuple[list[str], dict[str, str]]:
         environment = os.environ.copy()
         environment["GATE_LATEST_STATE_DIR"] = str(state)
+        if self.repository.parent != self.directory:
+            environment["TMPDIR"] = str(self.repository.parent)
         environment["GATE_CANCEL_GRACE_SECONDS"] = "0.15"
         environment["GATE_PROCESS_SUPERVISOR"] = str(PROCESS_SUPERVISOR)
         environment.pop("GOCACHE", None)
@@ -1294,7 +1313,11 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name)
-        self.repository = self.directory / "repository"
+        self.repository = (
+            self.directory / "repository"
+            if self._testMethodName == "test_preflight_announces_wait_for_another_worktrees_preflight"
+            else capacity_repository(self, self.directory)
+        )
         self.events = self.directory / "events"
         self.pids = self.directory / "pids"
         self.release = self.directory / "release"
@@ -1367,6 +1390,8 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         environment = os.environ.copy()
         for name in CANONICAL_ROUTING_ENV:
             environment.pop(name, None)
+        if self.repository.parent != self.directory:
+            environment["TMPDIR"] = str(self.repository.parent)
         environment["GATE_CANCEL_GRACE_SECONDS"] = "0.15"
         environment["GATE_LATEST_GOCACHE_DIR"] = str(self.directory / "gocache")
         environment["AGENT_EVIDENCE_DIR"] = str(self.directory / "evidence")
@@ -1510,7 +1535,9 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         )
         self.addCleanup(self.cleanup_process, holder)
         self.addCleanup(release.touch)
-        self.wait_for(started.exists, "external capacity holder did not start")
+        self.wait_for(
+            started.exists, "external capacity holder did not start", watch=holder
+        )
         return holder, release
 
     def test_evidence_wrapped_gate_starts_once_and_completes(self) -> None:
@@ -1531,7 +1558,10 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         self.assertIsNone(process.poll(), "evidence-wrapped gate did not queue")
         self.assertEqual(self.event_lines(), [], "gate overlapped the capacity holder")
         holder_release.touch()
-        self.assertEqual(self.wait_exit(process, "queued gate never ran"), 0)
+        self.assertEqual(
+            self.wait_exit(process, "queued gate never ran"), 0,
+            process.stderr.read().decode(errors="replace"),
+        )
         self.assertEqual(self.event_lines(), ["start", "capacity held", "end"])
         self.assert_no_body_survives()
 
@@ -1714,5 +1744,23 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         self.assert_no_body_survives()
 
 
+def run_all() -> int:
+    # Each class owns its repositories, locks, event files and child processes.
+    # Keep the timing-sensitive cases within a class serial. Let unittest discover
+    # the groups so a new test or class cannot fall off a hand-written list.
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    expected = suite.countTestCases()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs = [pool.submit(unittest.TextTestRunner().run, group) for group in suite]
+        results = [run.result() for run in runs]
+    if not expected or sum(result.testsRun for result in results) != expected:
+        raise SystemExit("gate_latest_test: incomplete test run")
+    return 0 if all(result.wasSuccessful() for result in results) else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    # A nested supervisor test invokes a single case in this file.
+    if len(sys.argv) > 1:
+        unittest.main()
+    else:
+        sys.exit(run_all())
