@@ -286,3 +286,16 @@ it("clears a saved position when a paused seek to zero settles just before close
     completed: false,
   });
 });
+
+it("finds the exact authorized card beyond a page of duplicate titles", async () => {
+  const signal = new AbortController().signal;
+  vi.mocked(graphql).mockResolvedValueOnce({ media: card });
+  vi.mocked(fetchSourceItems).mockImplementation(async ({ offset, limit }) =>
+    offset === 0 ? Array.from({ length: limit }, (_, i) => ({ ...card, id: "other" + i })) : [card],
+  );
+  expect(await matchingCard(choice, members, signal)).toEqual(card);
+  expect(fetchSourceItems).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(fetchSourceItems).mock.calls[1][0].offset).toBe(
+    vi.mocked(fetchSourceItems).mock.calls[0][0].limit,
+  );
+});

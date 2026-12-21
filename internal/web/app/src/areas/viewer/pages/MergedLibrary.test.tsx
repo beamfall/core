@@ -1,9 +1,13 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useParams, useSearchParams } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { local, memberKey } from "@/lib/circleDirectory";
+import * as manage from "@/lib/graphql/manage";
+import * as viewer from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
+import * as actions from "../actions/SourceActions";
 import { useLibraryViewPlan } from "./LibraryViews";
 import { browseRows, MergedLibrary } from "./MergedLibrary";
 
@@ -180,3 +184,83 @@ it("keeps the source restriction while switching between native browse views", (
     expect(params.has("part")).toBe(false);
   }
 });
+
+it.each(["Favorites", "Watchlist", "Road trip"])(
+  "includes Core membership in %s for the grid and Play All",
+  async (label) => {
+    const user = userEvent.setup();
+    const playList = vi.fn();
+    const remote = {
+      ...second,
+      source: "Production",
+      item: { ...second.item, id: "remote", title: "Linked" },
+    };
+    const copies = [first, second, remote];
+    const get = (copy: { source: string }) =>
+      copy.source === local ? {} : { favorite: true, watchlisted: true, lists: ["Road trip"] };
+    const store = vi.spyOn(actions, "usePersonal").mockReturnValue({
+      get,
+      lists: [],
+      load: vi.fn(),
+      retry: vi.fn(),
+      update: vi.fn(),
+      pending: () => false,
+      failed: () => false,
+    });
+    const items = vi
+      .spyOn(viewer, "fetchSourceItems")
+      .mockImplementation(async ({ kind, libraryID }) =>
+        libraryID === "a" && kind === (label === "Favorites" ? "favorites" : "watchlist")
+          ? [{ ...first.item, kind: "media", libraryID }]
+          : [],
+      );
+    const lists = vi.spyOn(manage, "fetchCollections").mockResolvedValue([
+      {
+        id: "l",
+        libraryID: "a",
+        name: "Road trip",
+        memberCount: 1,
+        sortOrder: 0,
+        members: [{ mediaID: "a1", sortOrder: 0 }],
+      },
+    ]);
+    try {
+      render(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/merged/test/all"]}>
+            <MergedLibrary
+              group="test"
+              title="Books"
+              members={members.map((m) => ({ ...m, pluginID: "audiobook" }))}
+              rows={copies.map((c) => [c])}
+              tab="all"
+              mode="poster"
+              chooseMode={() => {}}
+              busy={false}
+              complete
+              canPlay={() => true}
+              play={() => {}}
+              playList={playList}
+              itemKey={(h) => h.item.id}
+              footer={null}
+            />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+      await user.click(screen.getByRole("combobox", { name: "My library" }));
+      await user.click(await screen.findByRole("option", { name: label }));
+      await waitFor(() => expect(screen.queryByRole("link", { name: /^Second/ })).toBeNull());
+      expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /^Linked/ })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /^play all$/i }));
+      expect(playList.mock.calls[0][1](copies).map((c: typeof first) => c.item.id)).toEqual([
+        "a1",
+        "remote",
+      ]);
+    } finally {
+      store.mockRestore();
+      items.mockRestore();
+      lists.mockRestore();
+    }
+  },
+);

@@ -49,25 +49,32 @@ export async function matchingCard(choice: Choice, members: Member[], signal: Ab
     !allowed.some((m) => m.id === media.libraryID)
   )
     return;
-  const cards = await fetchSourceItems(
-    {
-      kind: "all-items",
-      libraryID: media.libraryID!,
-      query: media.title,
-      entityID: "",
-      fieldFilters: null,
-      offset: 0,
-      limit: 100,
-    },
-    signal,
-  );
-  return cards.find(
-    (c) =>
-      c.id === item.id &&
-      !c.locked &&
-      c.libraryID === media.libraryID &&
-      c.mediaClass === media.mediaClass,
-  );
+  // Media confirms access by ID, but the source card carries viewer progress.
+  // Duplicate titles can span many pages, even within a single library.
+  const limit = 100;
+  for (let offset = 0; ; offset += limit) {
+    signal.throwIfAborted();
+    const cards = await fetchSourceItems(
+      {
+        kind: "all-items",
+        libraryID: media.libraryID!,
+        query: media.title,
+        entityID: "",
+        fieldFilters: null,
+        offset,
+        limit,
+      },
+      signal,
+    );
+    const match = cards.find(
+      (c) =>
+        c.id === item.id &&
+        !c.locked &&
+        c.libraryID === media.libraryID &&
+        c.mediaClass === media.mediaClass,
+    );
+    if (match || cards.length < limit) return match;
+  }
 }
 
 export function useMatchingCard(choice: Choice | undefined) {

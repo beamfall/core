@@ -1,11 +1,14 @@
 import { Play } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { type Entry, local, type Member, memberKey } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
+import { fetchSourceItems } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { useViewerIdentity } from "@/lib/session";
+import { useEngagementEpoch } from "../actions/engagementSync";
 import { usePersonal } from "../actions/SourceActions";
 import {
   BrowseFilters,
@@ -34,6 +37,7 @@ import {
 } from "../lib/libraryBrowse";
 import { type Containers, useContainers, useRelatedAlbums } from "../lib/mergedContainers";
 import { viewerCopy } from "../lib/personalState";
+import { loadPlaylists } from "../lib/playlists";
 import { type combineIndexes, sharedSorts as sorts } from "../lib/sourceCatalog";
 import { compareParts } from "../lib/sourcePlayback";
 import { albumTrackRows, isAudioListing, listedRow } from "../lib/trackList";
@@ -362,6 +366,81 @@ function EntityShelf({
     </div>
   );
 }
+// Native actions write to Core. Keep their membership separate from guest
+// records and read the complete selection so later Play All pages agree.
+function useLocalMembership(members: Member[], filter: string) {
+  const identity = useViewerIdentity();
+  const epoch = useEngagementEpoch();
+  const libraries = members.map((m) => m.id);
+  const scope = JSON.stringify([identity, epoch, libraries]);
+  const [playlists, setPlaylists] = useState<{ scope: string; lists: Map<string, Set<string>> }>();
+  const [feed, setFeed] = useState<{ scope: string; kind: string; ids: Set<string> }>();
+  const [failed, setFailed] = useState(false);
+  const [retry, reload] = useState(0);
+  useEffect(() => {
+    if (!libraries.length) return;
+    let active = true;
+    void loadPlaylists(libraries).then((rows) => {
+      if (!active) return;
+      const lists = new Map<string, Set<string>>();
+      for (const row of rows) {
+        const ids = lists.get(row.name) ?? new Set<string>();
+        for (const entry of row.members) ids.add(entry.mediaID);
+        lists.set(row.name, ids);
+      }
+      setPlaylists({ scope, lists });
+    });
+    return () => {
+      active = false;
+    };
+  }, [scope]);
+  useEffect(() => {
+    setFailed(false);
+    setFeed(undefined);
+    if (!libraries.length || (filter !== "favorite" && filter !== "watchlist")) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const kind = filter === "favorite" ? "favorites" : "watchlist";
+    async function load() {
+      const ids = new Set<string>();
+      const limit = 200;
+      for (const libraryID of libraries) {
+        for (let offset = 0; ; offset += limit) {
+          signal.throwIfAborted();
+          const page = await fetchSourceItems(
+            { kind, libraryID, entityID: "", fieldFilters: null, offset, limit },
+            signal,
+          );
+          for (const item of page)
+            if (!item.locked && item.libraryID === libraryID) ids.add(item.id);
+          if (page.length < limit) break;
+        }
+      }
+      if (!signal.aborted) setFeed({ scope, kind: filter, ids });
+    }
+    void load().catch(() => {
+      if (!signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [scope, filter, retry]);
+  const lists = playlists?.scope === scope ? playlists.lists : undefined;
+  const ids = filter.startsWith("list:")
+    ? lists?.get(filter.slice(5))
+    : feed?.scope === scope && feed.kind === filter
+      ? feed.ids
+      : undefined;
+  return {
+    lists: [...(lists?.keys() ?? [])],
+    ids,
+    pending:
+      libraries.length > 0 &&
+      (filter.startsWith("list:")
+        ? !lists
+        : (filter === "favorite" || filter === "watchlist") && !ids),
+    retry: failed ? () => reload((n) => n + 1) : undefined,
+  };
+}
+
 export function MergedLibrary({
   songbook = false,
   indexed,
@@ -433,10 +512,19 @@ export function MergedLibrary({
   const query = params.get("q") ?? "";
   const watch = params.get("watch") ?? "";
   const personal = usePersonal(members[0]?.pluginID);
-  const [filterPersonal, choosePersonal] = useState("");
+  const [selection, choosePersonal] = useState("");
+  const filterPersonal = personal && tab === "all" && !entitySection ? selection : "";
+  const localMembers = members.filter(
+    (m) => m.source === local && (!source || memberKey(m) === source),
+  );
+  const native = useLocalMembership(
+    personal && tab === "all" && !entitySection ? localMembers : [],
+    filterPersonal,
+  );
   const include = (copy: Hit) => {
+    if (copy.source === local) return !filterPersonal || !!native.ids?.has(copy.item.id);
     const value = personal?.get(copy);
-    if (copy.source !== local && indexed) {
+    if (indexed) {
       const state = viewerCopy(copy, value ?? {}).item.engagement;
       if (indexed.state.watch === "watched" && !state?.completed) return false;
       if (indexed.state.watch === "unwatched" && state?.completed) return false;
@@ -460,9 +548,6 @@ export function MergedLibrary({
   const fallback = browseRows(visible, params);
   const { sort, direction } = fallback;
   const items = indexed ? visible : fallback.items;
-  const localMembers = members.filter(
-    (m) => m.source === local && (!source || memberKey(m) === source),
-  );
   const heading = displayString(allLabel, locale) || t("libraryViewAll");
   const link = (pivot: string) =>
     base + (pivot ? "/" + pivot : "") + (source ? "?" + new URLSearchParams({ source }) : "");
@@ -533,7 +618,7 @@ export function MergedLibrary({
     }
     return (
       <div className="flex flex-wrap gap-2">
-        <Button disabled={busy} onClick={() => playList(false, select)}>
+        <Button disabled={busy || native.pending} onClick={() => playList(false, select)}>
           {t("libraryBrowsePlayAll")}
         </Button>
         <Button disabled={busy} variant="outline" onClick={() => playList(true, select)}>
@@ -796,10 +881,14 @@ export function MergedLibrary({
                 { value: "favorite", label: t("favoritesTitle") },
                 { value: "watchlist", label: t("circleWatchlist") },
                 { value: "hidden", label: t("hiddenItemsLabel") },
-                ...personal.lists.map((list) => ({ value: "list:" + list, label: list })),
+                ...Array.from(new Set([...native.lists, ...personal.lists])).map((list) => ({
+                  value: "list:" + list,
+                  label: list,
+                })),
               ]}
             />
           )}
+          {native.retry && <Button onClick={native.retry}>{t("tryAgain")}</Button>}
           {queueActions(items)}
           {indexed ? (
             <>
