@@ -56,4 +56,32 @@ describe("BrowseSearch with a page slower than the typing (CORE-2568)", () => {
     arrive("moon");
     expect(box).toHaveValue("moon");
   });
+
+  it("takes a clear that lands on top of its own search", () => {
+    const { box, onCommit, arrive, type, pause } = setup();
+    arrive("moon");
+    // The box's own clear is still on its way when more is typed.
+    type("");
+    pause();
+    type("sun");
+    fireEvent.blur(box);
+    expect(onCommit).toHaveBeenLastCalledWith("sun");
+    // Clear all, clicked next, reaches the page together with "sun".
+    onCommit.mockClear();
+    arrive("");
+    expect(box).toHaveValue("");
+    pause();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("drops a draft that a clear overtook without changing the value", () => {
+    const { box, onCommit, type, pause } = setup();
+    type("moon");
+    fireEvent.blur(box);
+    expect(onCommit).toHaveBeenLastCalledWith("moon");
+    onCommit.mockClear();
+    pause();
+    expect(box).toHaveValue("");
+    expect(onCommit).not.toHaveBeenCalled();
+  });
 });

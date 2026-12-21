@@ -412,13 +412,16 @@ export function BrowseSearch({
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(value);
   const [shown, setShown] = useState(value);
+  // While the field has focus its draft leads. Leaving commits the draft, and
+  // from then on the value does, so a clear clicked next always wins.
+  const [typing, setTyping] = useState(false);
   // This field's own commits that have not come back as `value` yet.
   const [sent, setSent] = useState<readonly string[]>([]);
   if (shown !== value) {
     setShown(value);
     // The draft's own commit comes back trimmed, and on a busy page after more
     // has been typed; keep what is being typed.
-    const own = sent.indexOf(value);
+    const own = sent.lastIndexOf(value);
     setSent(own < 0 ? [] : sent.slice(own + 1));
     if (own < 0 && browseQuery(text) !== value) setText(value);
   }
@@ -437,9 +440,12 @@ export function BrowseSearch({
   );
   useEffect(() => {
     if (browseQuery(text) === value) return;
-    const timer = setTimeout(() => commit(browseQuery(text)), BROWSE_SEARCH_DEBOUNCE_MS);
+    const timer = setTimeout(() => {
+      if (typing) commit(browseQuery(text));
+      else setText(value);
+    }, BROWSE_SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [text, value, commit]);
+  }, [text, value, typing, commit]);
 
   return (
     <div className="bf-browse-search">
@@ -456,7 +462,9 @@ export function BrowseSearch({
         spellCheck={false}
         placeholder={label}
         value={text}
+        onFocus={() => setTyping(true)}
         onChange={(event) => {
+          setTyping(true);
           const input = event.currentTarget;
           const points = Array.from(input.value);
           const excess = points.length - LIBRARY_MAX_QUERY;
@@ -482,6 +490,8 @@ export function BrowseSearch({
         }}
         onBlur={() => {
           if (browseQuery(text) !== value) commit(browseQuery(text));
+          setTyping(false);
+          setSent([]);
         }}
         className="h-8 pr-8 pl-8"
       />
