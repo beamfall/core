@@ -605,7 +605,7 @@ func scanReleaseMarkerTests() (map[string]releaseMarker, error) {
 			if d.IsDir() || !strings.HasSuffix(path, root.ext) {
 				return nil
 			}
-			data, readErr := os.ReadFile(path)
+			data, readErr := os.ReadFile(path) //nolint:gosec // source file walked under a repository directory
 			if readErr != nil {
 				return fmt.Errorf("reading %s: %w", path, readErr)
 			}
@@ -1030,7 +1030,7 @@ func scanMarkers() (covered, ignored map[string]bool) {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, root.ext) {
 				return nil
 			}
-			data, readErr := os.ReadFile(path)
+			data, readErr := os.ReadFile(path) //nolint:gosec // source file walked under a repository directory
 			if readErr != nil {
 				return nil
 			}
@@ -1057,7 +1057,7 @@ func scanMarkers() (covered, ignored map[string]bool) {
 // Strict: an entry missing id/kind, or a kind that is not egress|fs, is an error
 // (ffmpeg ops must not appear here).
 func parseLedger(path string) ([]op, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // ledger path from the developer tool's command line
 	if err != nil {
 		return nil, fmt.Errorf("reading ledger: %w", err)
 	}
@@ -1150,7 +1150,7 @@ func (c junitCase) passed() bool {
 // parseJUnit reads a JUnit XML file. gotestsum emits either a root <testsuites>
 // or a single <testsuite>; handle both. Returns the flat list of testcases.
 func parseJUnit(path string) ([]junitCase, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // JUnit report path from the developer tool's command line
 	if err != nil {
 		return nil, fmt.Errorf("reading junit: %w", err)
 	}

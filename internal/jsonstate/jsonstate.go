@@ -48,7 +48,7 @@ func WithSyncDirForTest(fn func(string) error) func() {
 
 // Load reads a JSON state file into out. Missing files are fresh state.
 func Load[T any](path string, out *T) (bool, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // callers pass server-owned state or config paths, never request input
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}

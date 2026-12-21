@@ -42,7 +42,7 @@ func PHash(ctx context.Context, grabber FrameGrabber, path string, durationSecon
 	if err := grabber.FrameGrab(ctx, path, float64(durationSeconds)/2, phashFrameWidth, frame); err != nil {
 		return "", err
 	}
-	f, err := os.Open(frame)
+	f, err := os.Open(frame) //nolint:gosec // frame file in the temp directory this function created
 	if err != nil {
 		return "", err
 	}

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchLiveSources, type LiveSource } from "@/lib/graphql/live";
@@ -85,6 +85,55 @@ describe("LivePlayerPage", () => {
     expect(screen.getAllByRole("slider").map((el) => el.getAttribute("aria-label"))).toEqual([
       "Volume",
     ]);
+  });
+
+  it("hides the header and controls together when idle and shows them on pointer movement", async () => {
+    const { container } = renderPlayer();
+    const stage = container.querySelector(".bf-live-player") as HTMLElement;
+    await vi.waitFor(() =>
+      expect(container.querySelector("video")?.getAttribute("src")).toBe("/live/ch1.m3u8"),
+    );
+    const video = container.querySelector("video") as HTMLVideoElement;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    fireEvent.pointerMove(stage);
+    fireEvent.play(video);
+    expect(stage).not.toHaveAttribute("data-idle");
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(stage).toHaveAttribute("data-idle");
+    // The header and controls both live under the stage that carries the idle flag.
+    expect(stage.querySelector(".bf-live-player-top")).not.toBeNull();
+    expect(stage.querySelector(".bf-live-player-controls")).not.toBeNull();
+    fireEvent.pointerMove(screen.getByRole("heading", { name: "One" }));
+    expect(stage).not.toHaveAttribute("data-idle");
+    // A touch tap on hidden chrome reveals it and leaves playback alone.
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(stage).toHaveAttribute("data-idle");
+    const play = vi.spyOn(video, "play").mockResolvedValue();
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => {});
+    // The setup already mocks play, so drop calls from tuning.
+    play.mockClear();
+    pause.mockClear();
+    fireEvent.pointerDown(video, { pointerType: "touch" });
+    fireEvent.click(video);
+    expect(stage).not.toHaveAttribute("data-idle");
+    expect(play).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
+    // With the chrome up, a tap toggles playback.
+    fireEvent.pointerDown(video, { pointerType: "touch" });
+    fireEvent.click(video);
+    expect(play.mock.calls.length + pause.mock.calls.length).toBe(1);
+    // A mouse click toggles playback even while the chrome is hidden.
+    play.mockClear();
+    pause.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(stage).toHaveAttribute("data-idle");
+    fireEvent.pointerDown(video, { pointerType: "mouse" });
+    fireEvent.click(video);
+    expect(play.mock.calls.length + pause.mock.calls.length).toBe(1);
+    // Paused, the chrome stays up.
+    fireEvent.pause(video);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(stage).not.toHaveAttribute("data-idle");
   });
 
   it("names a busy refusal and tunes again on Try again", async () => {

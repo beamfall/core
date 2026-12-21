@@ -325,7 +325,7 @@ func Measure(cfg Config) (Timings, error) {
 		if err != nil || entry.IsDir() || !isImage(path) {
 			return err
 		}
-		file, openErr := os.Open(path)
+		file, openErr := os.Open(path) //nolint:gosec // walked image under the operator-supplied fixture library
 		if openErr != nil {
 			return openErr
 		}
@@ -352,7 +352,7 @@ func Measure(cfg Config) (Timings, error) {
 }
 
 func readManifest(root string) (Manifest, error) {
-	data, err := os.ReadFile(filepath.Join(root, "manifest.json"))
+	data, err := os.ReadFile(filepath.Join(root, "manifest.json")) //nolint:gosec // manifest in the fixture root the operator passed on the command line
 	if err != nil {
 		return Manifest{}, err
 	}

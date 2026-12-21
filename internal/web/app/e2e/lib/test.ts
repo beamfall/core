@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { type BrowserContext, test as base, type PlaywrightTestOptions } from "@playwright/test";
 import {
   enrollRole,
@@ -61,6 +61,23 @@ export function workerDeviceRecordDir(): string {
   return join(harnessAuthDir(), "worker-devices");
 }
 
+// The record file for one worker's device. Both parts are checked at run time
+// (the device against HARNESS_DEVICES, the index as a non-negative integer) and
+// the path must stay directly inside workerDeviceRecordDir(), so a bad value
+// cannot write elsewhere.
+export function workerDeviceRecordPath(device: HarnessDevice, workerIndex: number): string {
+  if (!(HARNESS_DEVICES as readonly string[]).includes(device)) {
+    throw new Error(`unknown harness device ${JSON.stringify(device)}`);
+  }
+  if (!Number.isSafeInteger(workerIndex) || workerIndex < 0) {
+    throw new Error(`worker index ${workerIndex} is not a non-negative integer`);
+  }
+  const dir = resolve(workerDeviceRecordDir());
+  const path = resolve(dir, `${device}-${workerIndex}`);
+  if (dirname(path) !== dir) throw new Error(`device record ${path} is outside ${dir}`);
+  return path;
+}
+
 export function deviceIDOf(state: { cookies: { name: string; value: string }[] }) {
   return state.cookies.find((cookie) => cookie.name === "beamfall_device")?.value;
 }
@@ -90,7 +107,7 @@ async function enrollDevice(device: HarnessDevice, workerIndex: number): Promise
   }
   const state = storageStateFor(baseURL, cookies);
   mkdirSync(workerDeviceRecordDir(), { recursive: true });
-  writeFileSync(join(workerDeviceRecordDir(), `${device}-${workerIndex}`), deviceIDOf(state) ?? "");
+  writeFileSync(workerDeviceRecordPath(device, workerIndex), deviceIDOf(state) ?? "");
   return state;
 }
 

@@ -68,7 +68,7 @@ func (f *Fixtures) load() {
 		root := repoRoot(f.t)
 		f.dir = filepath.Join(root, fixturesSubdir)
 		manifestPath := filepath.Join(f.dir, "manifest.json")
-		raw, err := os.ReadFile(manifestPath)
+		raw, err := os.ReadFile(manifestPath) //nolint:gosec // fixed manifest name in the repository test fixtures directory
 		if err != nil {
 			f.t.Fatalf("apptest: read fixtures manifest %s (run `make fixtures`): %v", manifestPath, err)
 		}
