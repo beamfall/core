@@ -15,6 +15,7 @@ import {
   isLoopbackHost,
   type SignInResult,
 } from "./dev-signin-plugin";
+import viteConfig from "./vite.config";
 
 type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void;
 
@@ -351,6 +352,14 @@ describe("devSignIn requests", () => {
     await run(middleware, browserRequest());
     expect(signIn).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("dev proxy", () => {
+  // Core allows a request with an Origin only when it matches Host. Vite's string
+  // shorthand rewrites Host, so every API write from the signed-in app would fail.
+  it.each(["/api", "/health"])("keeps the browser's Host on %s", (path) => {
+    expect(viteConfig.server?.proxy?.[path]).toMatchObject({ changeOrigin: false });
   });
 });
 

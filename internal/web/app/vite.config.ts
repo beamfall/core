@@ -9,7 +9,9 @@ import { packLocaleCatalogs } from "./locale-catalog-plugin";
 import { beamfallShellSW } from "./sw-plugin";
 
 // Keep the development proxy on the loopback address used by `make dev-run`.
-const coreDevURL = "http://127.0.0.1:8090";
+// Vite's string shorthand rewrites Host to the target, and Core then refuses
+// every request that carries an Origin, so the browser's Host is kept.
+const coreDevProxy = { target: "http://127.0.0.1:8090", changeOrigin: false };
 
 const analyzePlugins: PluginOption[] =
   process.env.ANALYZE === "1"
@@ -85,8 +87,8 @@ export default defineConfig({
   server: {
     // `npm run dev` proxies to the local Core server for API calls and build identity.
     proxy: {
-      "/api": coreDevURL,
-      "/health": coreDevURL,
+      "/api": coreDevProxy,
+      "/health": coreDevProxy,
     },
   },
 });
