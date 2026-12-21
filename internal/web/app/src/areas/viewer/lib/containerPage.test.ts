@@ -303,6 +303,16 @@ describe("similarContainers (CORE-2512)", () => {
     expect(similarContainers({ ...self, kind: "whole" }, [shared], 3)).toEqual([other, remake]);
   });
 
+  it("recognizes an uncredited shell without dropping a different credit", () => {
+    const full = entityItem("full", "One", { byline: ["A"], engagement: { totalCount: 12 } });
+    const distinct = entityItem("other", "One", { byline: ["B"] });
+    const items = [entityItem("shell", "One"), full, distinct];
+    const group = { kind: "whole", archetype: "container", items };
+    expect(groupSections(group, "en")[0].items).toEqual([full, distinct]);
+    const shared = { ...through("g", []), relatedEntities: [group] };
+    expect(similarContainers({ id: "full", kind: "whole" }, [shared], 2)).toEqual([distinct]);
+  });
+
   it("drops an empty copy on a person page and in Related, keeping the populated card", () => {
     const full = entityItem("full", "One", { year: 2022, engagement: { totalCount: 12 } });
     const items = [entityItem("shell", "One"), full, entityItem("other", "Two")];

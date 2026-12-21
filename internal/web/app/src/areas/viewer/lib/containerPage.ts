@@ -90,15 +90,22 @@ function containerKey(item: { title: string; byline?: string[] }): string {
 // A legacy split can leave an empty container attached to the same credit.
 // Only suppress the shell when a populated counterpart is present.
 function withoutEmptyCopies(items: SourceItem[]): SourceItem[] {
-  const populated = new Set(
-    items.filter((item) => (item.engagement?.totalCount ?? 0) > 0).map(containerKey),
-  );
+  const hasMedia = (item: SourceItem) =>
+    (item.engagement?.totalCount ?? 0) > 0 || (item.engagement?.remainingCount ?? 0) > 0;
+  const populated = new Set<string>();
+  for (const item of items) {
+    if (!hasMedia(item)) continue;
+    populated.add(containerKey(item));
+    // An empty card has no linked media class to supply its audio byline.
+    // Match that shell too, while preserving any explicitly different credit.
+    if (item.byline?.length) populated.add(containerKey({ title: item.title }));
+  }
   return items.filter(
     (item) =>
       !item.title.trim() ||
       item.year ||
       item.locked ||
-      (item.engagement?.totalCount ?? 0) > 0 ||
+      hasMedia(item) ||
       !populated.has(containerKey(item)),
   );
 }
