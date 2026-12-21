@@ -488,7 +488,7 @@ gate_metric() {
   fi
   case "$peak_rss_kb" in ''|*[!0-9]*) peak_rss_kb=0 ;; esac
   local dir="${AGENT_EVIDENCE_DIR:-$PWD/.agent-evidence}"
-  if ! mkdir -p "$dir" 2>/dev/null; then
+  if [ ! -d "$dir" ] && ! mkdir -p "$dir" 2>/dev/null; then
     if [[ "$refused_skip" -eq 1 ]]; then
       echo "ERROR: mandatory release step skipped without writable evidence: $step" >&2
       return 1
@@ -859,6 +859,7 @@ gate_step_reuse_index() {  # content address of every entry staged in the index
 }
 
 gate_step_reuse_dirhash() {  # <dir> -> content hash of an ignored directory, or "absent"
+  [ -d "$1" ] || { printf 'absent\n'; return 0; }
   python3 - "$1" <<'PY'
 import hashlib, os, sys
 root = sys.argv[1]
@@ -973,6 +974,7 @@ gate_step_reuse_key() {  # stdin: material -> sha256
 
 gate_step_reuse_lookup() {  # <record> <key> -> "run=<id> kind=<lane> age_s=<n> saved_s=<n>"; non-zero = run the step
   local max_age
+  [ -f "$1" ] || return 1
   max_age="$(gate_step_reuse_max_age)" || return 1
   python3 - "$1" "$2" "$max_age" <<'PY'
 import sys
@@ -1003,8 +1005,8 @@ print(f"run={run_id} kind={kind} age_s={age} saved_s={saved}")
 PY
 }
 
-gate_step_reuse_record() {  # <step> <command> <policy> <material before the step> <elapsed_ns>
-  local name="$1" rerun="$2" policy="$3" before="$4" elapsed_ns="$5" dir material key tmp max_age
+gate_step_reuse_record() {  # <step> <command> <policy> <material before the step> <elapsed_ns> <key before the step>
+  local name="$1" rerun="$2" policy="$3" before="$4" elapsed_ns="$5" key="$6" dir material tmp max_age
   dir="$(gate_step_reuse_dir)" || return 0
   if ! max_age="$(gate_step_reuse_max_age)"; then
     echo "NOREUSE $name (GATE_STEP_REUSE_MAX_AGE_S is not a whole number of seconds; pass not recorded for reuse)"
@@ -1016,14 +1018,18 @@ gate_step_reuse_record() {  # <step> <command> <policy> <material before the ste
   # against the bundle the step left behind, so a later run reuses it only
   # while that same bundle is still in place.
   material="$(gate_step_reuse_material "$name" "$rerun" "$policy")" || return 0
-  if [ "$(printf '%s\n' "$material" | grep -v '^built=')" != "$(printf '%s\n' "$before" | grep -v '^built=')" ]; then
-    echo "NOREUSE $name (inputs changed while the step ran; pass not recorded for reuse): $(
-      diff <(printf '%s\n' "$before") <(printf '%s\n' "$material") | sed -n 's/^> \([^=]*\)=.*/\1/p' |
-        grep -v '^built$' | LC_ALL=C sort -u | tr '\n' ' ')"
-    return 0
+  # Only byte-identical snapshots already have the final key. A bundle
+  # change still needs both the non-output comparison and a fresh digest.
+  if [ "$material" != "$before" ]; then
+    if [ "$(printf '%s\n' "$material" | grep -v '^built=')" != "$(printf '%s\n' "$before" | grep -v '^built=')" ]; then
+      echo "NOREUSE $name (inputs changed while the step ran; pass not recorded for reuse): $(
+        diff <(printf '%s\n' "$before") <(printf '%s\n' "$material") | sed -n 's/^> \([^=]*\)=.*/\1/p' |
+          grep -v '^built$' | LC_ALL=C sort -u | tr '\n' ' ')"
+      return 0
+    fi
+    key="$(printf '%s\n' "$material" | gate_step_reuse_key)" || return 0
   fi
-  key="$(printf '%s\n' "$material" | gate_step_reuse_key)" || return 0
-  mkdir -p "$dir" 2>/dev/null || return 0
+  [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null || return 0
   find "$dir" -type f -mtime +"$(( (max_age + 86399) / 86400 ))" -delete 2>/dev/null || true
   tmp="$(mktemp "$dir/.tmp.XXXXXX" 2>/dev/null)" || return 0
   {
@@ -1146,7 +1152,7 @@ run_step() {
   if [[ "$status" -eq 0 ]]; then
     echo "PASS $name elapsed_s=$elapsed_s"
     rm -f "$log"
-    [ -z "$reuse_key" ] || gate_step_reuse_record "$name" "$rerun" "$reuse_policy" "$reuse_material" "$elapsed_ns"
+    [ -z "$reuse_key" ] || gate_step_reuse_record "$name" "$rerun" "$reuse_policy" "$reuse_material" "$elapsed_ns" "$reuse_key"
     return 0
   fi
   echo "FAIL $name elapsed_s=$elapsed_s" >&2

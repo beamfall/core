@@ -40,6 +40,8 @@ export type SignInResult = { status: number; cookies: string[] };
 
 /** Calls to the proxied Core; replaced in tests. */
 export type CoreCalls = {
+  /** Reads GET /api/setup: true while the Core has no owner to sign in as. */
+  setupRequired: (target: URL) => Promise<boolean>;
   /** POST /api/web/admin-signin with the admin password. */
   signIn: (target: URL, host: string, password: string, language?: string) => Promise<SignInResult>;
   /** POST /api/web/session/renew with the browser's own cookies. */
@@ -58,6 +60,7 @@ export type DevSignInOptions = {
 export function devSignIn(options: DevSignInOptions = {}): Plugin {
   const env = options.env ?? process.env;
   const readFile = options.readFile ?? ((path: string) => readFileSync(path, "utf8"));
+  const setupRequired = options.core?.setupRequired ?? coreSetupRequired;
   const signIn = options.core?.signIn ?? coreAdminSignIn;
   const renew = options.core?.renew ?? coreRenewSession;
   const checkSession = options.core?.checkSession ?? coreCheckSession;
@@ -82,14 +85,30 @@ export function devSignIn(options: DevSignInOptions = {}): Plugin {
       let stopped = false;
       // Page loads that arrive together (restored tabs) share one sign-in, so
       // a refusal costs Core's throttle one attempt and success one Device.
-      let pending: Promise<SignInResult> | undefined;
+      let pending: Promise<SignInResult | undefined> | undefined;
 
-      const adminSignIn = (host: string, language?: string): Promise<SignInResult> => {
+      // Resolves with undefined when there is no sign-in to make. While Core
+      // still needs first-run setup it would answer 401, which is not a refusal
+      // of this password, so the password is not even read and the plugin stays on.
+      const adminSignIn = (host: string, language?: string): Promise<SignInResult | undefined> => {
         if (pending) return pending;
-        const password = adminPassword(env, readFile);
-        pending = signIn(target, host, password, language).finally(() => {
-          pending = undefined;
-        });
+        pending = setupRequired(target)
+          .catch(() => false)
+          .then((required) => {
+            if (required) return undefined;
+            let password: string;
+            try {
+              password = adminPassword(env, readFile);
+            } catch (error) {
+              stopped = true;
+              log(`[dev-signin] off: no admin password (${(error as Error).message}).`);
+              return undefined;
+            }
+            return signIn(target, host, password, language);
+          })
+          .finally(() => {
+            pending = undefined;
+          });
         return pending;
       };
 
@@ -100,16 +119,9 @@ export function devSignIn(options: DevSignInOptions = {}): Plugin {
         const signInFresh = () => {
           // A refusal may have landed while this load was renewing.
           if (stopped) return next();
-          let attempt: Promise<SignInResult>;
-          try {
-            attempt = adminSignIn(host, header(req, "accept-language"));
-          } catch (error) {
-            stopped = true;
-            log(`[dev-signin] off: no admin password (${(error as Error).message}).`);
-            return next();
-          }
-          attempt.then(
+          adminSignIn(host, header(req, "accept-language")).then(
             (result) => {
+              if (!result) return next();
               if (result.status === 201 && result.cookies.length > 0) {
                 appendCookies(res, result.cookies);
               } else if (result.status >= 400 && result.status < 500) {
@@ -271,6 +283,17 @@ function appendCookies(res: ServerResponse, cookies: string[]) {
   const prior =
     existing === undefined ? [] : Array.isArray(existing) ? existing : [String(existing)];
   res.setHeader("set-cookie", [...prior, ...cookies]);
+}
+
+/** Reads Core's public first-run setup state. */
+export async function coreSetupRequired(target: URL): Promise<boolean> {
+  const url = `${target.origin}${target.pathname.replace(/\/$/, "")}/api/setup`;
+  const response = await fetch(url, {
+    redirect: "error",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return ((await response.json()) as { required?: unknown }).required === true;
 }
 
 /**
