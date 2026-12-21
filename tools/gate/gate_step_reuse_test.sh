@@ -94,15 +94,22 @@ VERSIONS="$TMP/versions"
 mkdir "$VERSIONS"
 version_probe() {
   local tool="$1" flag="$2" real probe="$VERSIONS/$1"
-  real="$(type -P "$tool")" || return 0
-  case "$real" in /*) ;; *) return 0 ;; esac
-  (cd "$REPO" && "$real" "$flag") >"$probe.out" 2>/dev/null || return 0
+  real="$(type -P "$tool" || true)"
+  # A tool that is missing, resolves to a relative path or fails its version
+  # query is replaced by a stub with fixed output, so every tool's version is
+  # still exercised on machines that do not have it installed.
+  if [[ "$real" == /* ]] && (cd "$REPO" && "$real" "$flag") >"$probe.out" 2>/dev/null; then
+    :
+  else
+    printf '%s fixed stub 1.0\n' "$tool" >"$probe.out"
+    real=
+  fi
   printf '%s\n' "$real" >"$probe.real"
   printf '%s\n' "$flag" >"$probe.flag"
   cat >"$probe" <<'SH'
 #!/usr/bin/env bash
 set -eu
-if [[ -f "${0%/*}/replay" && $# == 1 && $1 == "$(<"$0.flag")" ]]; then
+if [[ ( -f "${0%/*}/replay" || -z "$(<"$0.real")" ) && $# == 1 && $1 == "$(<"$0.flag")" ]]; then
   printf '%s\n' "$(<"$0.out")"
 else
   exec "$(<"$0.real")" "$@"
@@ -347,7 +354,6 @@ step "go vet"; step "go vet"
 expect_ran "$((before + 1))" "fresh version baseline followed by a hit"
 grep -q '^REUSE go vet ' "$TMP/out"
 for tool in npm node golangci-lint ffmpeg ffprobe; do
-  [ -x "$VERSIONS/$tool" ] || continue
   before="$(runs)"
   mv "$VERSIONS/$tool.out" "$TMP/saved-version"
   printf '%s changed\n' "$tool" >"$VERSIONS/$tool.out"
