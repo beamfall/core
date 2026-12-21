@@ -2,6 +2,7 @@ package qbittorrent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -233,40 +234,114 @@ func TestIngestRefusesApprovedRootFlipFlop(t *testing.T) {
 	assertNothingLanded(t, libRoot, scan)
 }
 
+// pinners are both ways to pin an approved root: pinRoot uses the platform's
+// symlink-free open where there is one, and walkRoot is its fallback.
+var pinners = map[string]func(string) (*os.Root, error){"pinRoot": pinRoot, "walkRoot": walkRoot}
+
 // TestPinRootRefusesComponentSwappedDuringPin swaps the approved root, between
-// its Lstat and its open, for a relative symlink to the outside directory.
-// os.Root follows that link, because it stays beneath the parent handle, so
-// only the identity check between the Lstat and the opened handle refuses it.
+// taking its identity and opening it, for a relative symlink to the outside
+// directory. os.Root follows that link, because it stays beneath the parent,
+// so only the identity comparison with the opened handle refuses it.
 func TestPinRootRefusesComponentSwappedDuringPin(t *testing.T) {
-	tmp, _, _, _ := parentSwapFixture(t)
-	downloads := filepath.Join(tmp, "downloads")
-	beforePinOpen = func(name string) {
-		if name != "downloads" {
-			return
-		}
-		beforePinOpen = nil
-		if err := os.Rename(downloads, filepath.Join(tmp, "aside-root")); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink("outside", downloads); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() { beforePinOpen = nil })
-	if dir, err := pinRoot(downloads); err == nil {
-		_ = dir.Close()
-		t.Fatal("pinned an approved root swapped for an outside symlink during the pin")
+	for name, pin := range pinners {
+		t.Run(name, func(t *testing.T) {
+			tmp, _, _, _ := parentSwapFixture(t)
+			downloads := filepath.Join(tmp, "downloads")
+			beforePinOpen = func(name string) {
+				if name != "downloads" {
+					return
+				}
+				beforePinOpen = nil
+				if err := os.Rename(downloads, filepath.Join(tmp, "aside-root")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("outside", downloads); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { beforePinOpen = nil })
+			if dir, err := pin(downloads); err == nil {
+				_ = dir.Close()
+				t.Fatal("pinned an approved root swapped for an outside symlink during the pin")
+			}
+		})
 	}
 }
 
+// TestPinRootRefusesSymlinkComponent pins a root that is a symlink, and one
+// reached through a symlinked ancestor: both are refused.
 func TestPinRootRefusesSymlinkComponent(t *testing.T) {
-	tmp, _, _, _ := parentSwapFixture(t)
-	out, _ := swapRoot(t, tmp)
-	out()
-	if dir, err := pinRoot(filepath.Join(tmp, "downloads")); err == nil {
-		_ = dir.Close()
-		t.Fatal("pinned an approved root that is a symlink")
+	for name, pin := range pinners {
+		t.Run(name, func(t *testing.T) {
+			tmp, _, _, _ := parentSwapFixture(t)
+			if err := os.Symlink(tmp, filepath.Join(tmp, "via")); err != nil {
+				t.Fatal(err)
+			}
+			if dir, err := pin(filepath.Join(tmp, "via", "downloads")); err == nil {
+				_ = dir.Close()
+				t.Fatal("pinned an approved root reached through a symlinked ancestor")
+			}
+			out, _ := swapRoot(t, tmp)
+			out()
+			if dir, err := pin(filepath.Join(tmp, "downloads")); err == nil {
+				_ = dir.Close()
+				t.Fatal("pinned an approved root that is a symlink")
+			}
+		})
 	}
+}
+
+// TestPinRootNeedsOnlySearchAccessToAncestors pins a readable root beneath a
+// search-only ancestor (mode 0100 here, as /home/alice at 0711 would be for
+// another user).
+func TestPinRootNeedsOnlySearchAccessToAncestors(t *testing.T) {
+	if _, err := symlinkFreeIdentity("/"); errors.Is(err, errNoSymlinkFreeOpen) {
+		t.Skip("no symlink-free open here; pinRoot walks and needs read access to ancestors")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(tmp, "home")
+	root := filepath.Join(private, "downloads")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(private, 0o100); err != nil { //nolint:gosec // a search-only directory is the point of the test
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(private, 0o700) }) //nolint:gosec // restores the owner's access so TempDir cleanup can remove it
+	if _, err := os.ReadDir(private); err == nil {
+		t.Skip("the search-only directory is still readable here")
+	}
+	dir, err := pinRoot(root)
+	if err != nil {
+		t.Fatalf("pinRoot beneath a search-only ancestor: %v", err)
+	}
+	_ = dir.Close()
+}
+
+// TestBuildGuardPinsRelativeApprovedRoot keeps a relative approved root
+// working: it is resolved against the working directory, not pinned from the
+// volume root.
+func TestBuildGuardPinsRelativeApprovedRoot(t *testing.T) {
+	tmp, payload, _, _ := parentSwapFixture(t)
+	t.Chdir(tmp)
+	ing, _ := newTestIngestor(t, &fakeSource{}, &fakeCatalog{fingerprints: map[string]store.MediaID{}}, &fakeScan{}, nil, "downloads")
+	guard, err := ing.buildGuard(context.Background(), []string{"downloads"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(guard.close)
+	if len(guard.pinned) != 1 || guard.approved[0] != filepath.Join(tmp, "downloads") {
+		t.Fatalf("relative root not pinned as %s: %+v", filepath.Join(tmp, "downloads"), guard.approved)
+	}
+	admitted := guard.admitFile(payload)
+	t.Cleanup(func() { _ = admitted.Close() })
+	assertAdmittedIs(t, admitted, payload)
 }
 
 // TestOpenAdmissionRefusesParentSwappedToOutsideSymlink isolates the root

@@ -40,7 +40,7 @@ type rootGuard struct {
 func (i *Ingestor) buildGuard(ctx context.Context, approved []string) (rootGuard, error) {
 	var resolvedApproved []string
 	for _, root := range approved {
-		resolved, err := filepath.EvalSymlinks(root)
+		resolved, err := resolveAbs(root)
 		if err != nil {
 			continue
 		}
@@ -52,12 +52,12 @@ func (i *Ingestor) buildGuard(ctx context.Context, approved []string) (rootGuard
 	}
 	var library []string
 	for _, root := range roots {
-		resolved, resolveErr := filepath.EvalSymlinks(root)
+		resolved, resolveErr := resolveAbs(root)
 		if resolveErr != nil {
 			// A Library root that does not resolve cannot contain a
 			// resolved payload path; keep its cleaned form anyway so the
 			// exclusion still covers a literal-prefix match.
-			resolved = filepath.Clean(root)
+			resolved = absOrClean(root)
 		}
 		library = append(library, resolved)
 	}
@@ -97,15 +97,60 @@ func (g rootGuard) close() {
 	}
 }
 
-// pinRoot opens a handle on the symlink-free absolute path root without
-// trusting that path as a whole. It walks down from the volume root one
-// component at a time, each step relative to the handle before it: a
-// component must Lstat as a directory, and the handle opened for it must be
-// that same directory. A component swapped for a symlink, before or during
-// the walk, fails one of the two, so the handle is the directory the path
-// named when the guard was built (CORE-4948). Every directory on the way
-// must be readable by the Beamfall user, because os.Root opens each one.
+// pinRoot opens a handle on the symlink-free absolute path root and confirms
+// it is the directory that path names with no symlink anywhere in it, so a
+// root or an ancestor swapped for a symlink cannot redirect the handle
+// (CORE-4948). Where the platform resolves a whole path refusing every
+// symlink in one call (Linux openat2, macOS O_NOFOLLOW_ANY), that directory's
+// identity is taken first and compared with the handle opened by path: the
+// Beamfall user needs only search access to the ancestors. Elsewhere pinRoot
+// falls back to walkRoot, which needs read access to every ancestor.
 func pinRoot(root string) (*os.Root, error) {
+	want, err := symlinkFreeIdentity(root)
+	if errors.Is(err, errNoSymlinkFreeOpen) {
+		return walkRoot(root)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if beforePinOpen != nil {
+		beforePinOpen(filepath.Base(root))
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := sameDir(dir, want); err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
+// errNoSymlinkFreeOpen reports that the platform cannot open a path refusing
+// every symlink in it in one call.
+var errNoSymlinkFreeOpen = errors.New("qbittorrent: no symlink-free open on this platform")
+
+// sameDir confirms the handle dir is the directory want describes.
+func sameDir(dir *os.Root, want os.FileInfo) error {
+	got, err := dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(want, got) {
+		return errRootMoved
+	}
+	return nil
+}
+
+// walkRoot opens a handle on root without trusting that path as a whole. It
+// walks down from the volume root one component at a time, each step relative
+// to the handle before it: a component must Lstat as a directory, and the
+// handle opened for it must be that same directory. A component swapped for a
+// symlink, before or during the walk, fails one of the two. os.Root opens
+// each directory on the way, so every ancestor must be readable by the
+// Beamfall user.
+func walkRoot(root string) (*os.Root, error) {
 	volume := filepath.VolumeName(root)
 	top := volume + string(filepath.Separator)
 	dir, err := os.OpenRoot(top)
@@ -148,12 +193,8 @@ func pinStep(dir *os.Root, name string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	opened, err := next.Stat(".")
-	if err != nil || !os.SameFile(before, opened) {
+	if err := sameDir(next, before); err != nil {
 		_ = next.Close()
-		if err == nil {
-			err = errRootMoved
-		}
 		return nil, err
 	}
 	return next, nil
@@ -163,7 +204,7 @@ func pinStep(dir *os.Root, name string) (*os.Root, error) {
 // beneath (or at) an approved download root and outside every Library root.
 // Any resolution failure is a refusal.
 func (g rootGuard) confinesPath(path string) bool {
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := resolveAbs(path)
 	if err != nil {
 		return false
 	}
@@ -177,7 +218,7 @@ func (g rootGuard) confinesPath(path string) bool {
 // the root see a symlink leaf and refuse it. Any resolution failure is a
 // refusal.
 func (g rootGuard) confineLeaf(path string) (root int, rel string, ok bool) {
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	parent, err := resolveAbs(filepath.Dir(path))
 	if err != nil {
 		return 0, "", false
 	}
@@ -243,6 +284,26 @@ func (g rootGuard) admitFile(path string) *admittedFile {
 // check and the open, where a directory swap would race admission.
 var afterAdmissionConfined func()
 
-// beforePinOpen, when set by a test, runs in pinStep between the Lstat of a
-// component and its open, where a directory swap would race the pin.
+// beforePinOpen, when set by a test, runs between taking a component's
+// identity and opening it, in pinRoot and in walkRoot's steps, where a
+// directory swap would race the pin.
 var beforePinOpen func(name string)
+
+// resolveAbs makes path absolute against the working directory and resolves
+// every symlink in it, so approved roots, Library roots and payload paths are
+// all compared, and pinned, in the same absolute form.
+func resolveAbs(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// absOrClean returns path made absolute, or cleaned when that fails.
+func absOrClean(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
