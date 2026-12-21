@@ -117,3 +117,31 @@ it("explains missing endpoints without sharing a LAN URL", async () => {
   expect(await screen.findByText(/No public address/)).toBeInTheDocument();
   expect(share).not.toHaveBeenCalled();
 });
+
+it("keeps the share dialog inside the fullscreen player", async () => {
+  const stage = document.createElement("div");
+  document.body.append(stage);
+  const original = Object.getOwnPropertyDescriptor(document, "fullscreenElement");
+  Object.defineProperty(document, "fullscreenElement", { configurable: true, value: stage });
+  try {
+    vi.mocked(graphql).mockResolvedValue({
+      connectionEndpoints: {
+        endpoints: [{ kind: "self-hosted-relay", url: "https://relay.example" }],
+      },
+    });
+    render(
+      <I18nProvider>
+        <RemoteHarness path="/watch/media-alpha?t=0" />
+      </I18nProvider>,
+      { container: stage },
+    );
+    fireEvent.click(screen.getByText("Get link"));
+    expect(stage).toContainElement(
+      await screen.findByDisplayValue("https://relay.example/web/watch/media-alpha?t=0"),
+    );
+  } finally {
+    if (original) Object.defineProperty(document, "fullscreenElement", original);
+    else Reflect.deleteProperty(document, "fullscreenElement");
+    stage.remove();
+  }
+});

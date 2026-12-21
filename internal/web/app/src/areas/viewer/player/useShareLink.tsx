@@ -44,6 +44,12 @@ async function copyText(text: string): Promise<boolean> {
   return execCopy(text);
 }
 
+function sharePortalContainer() {
+  if (typeof document === "undefined") return undefined;
+  const stage = document.fullscreenElement;
+  return stage instanceof HTMLElement ? stage : undefined;
+}
+
 /**
  * Shares a link without ever failing silently: native share sheet, then the
  * clipboard, then a manual-copy dialog. `node` must be rendered by the caller.
@@ -86,7 +92,7 @@ export function useShareLink(title: string): { share: (href: string) => void; no
         </div>
       )}
       <Dialog open={manual !== null} onOpenChange={(open) => !open && setManual(null)}>
-        <DialogContent>
+        <DialogContent portalContainer={sharePortalContainer()}>
           <DialogHeader>
             <DialogTitle>{t("shareLinkTitle")}</DialogTitle>
             <DialogDescription>{t("shareLinkManual")}</DialogDescription>
@@ -142,7 +148,7 @@ export function useRemoteShare(title: string) {
             if (!visible) setPath("");
           }}
         >
-          <DialogContent>
+          <DialogContent portalContainer={sharePortalContainer()}>
             <DialogHeader>
               <DialogTitle>{t("share")}</DialogTitle>
               <DialogDescription>
