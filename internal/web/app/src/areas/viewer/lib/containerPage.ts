@@ -136,7 +136,10 @@ export async function confirmedEmptyCopies(
       if (
         detail?.relatedEntities &&
         !detail.relatedEntities.some(
-          (group) => group.archetype === "container" && group.items.length > 0,
+          (group) =>
+            group.archetype === "container" &&
+            group.direction !== "parent" &&
+            group.items.length > 0,
         )
       ) {
         empty.add(id);

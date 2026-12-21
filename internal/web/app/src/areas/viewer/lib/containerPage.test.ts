@@ -358,7 +358,10 @@ describe("similarContainers (CORE-2512)", () => {
         if (id === "offline") throw new Error("offline");
         return id === "mixed" ? [media("m", "Playable")] : [];
       },
-      async (id) => ({ ...through(id, []), relatedEntities: id === "parent" ? [group] : [] }),
+      async (id) => ({
+        ...through(id, []),
+        relatedEntities: id === "parent" ? [group] : [{ ...group, direction: "parent" }],
+      }),
     );
     expect([...empty]).toEqual(["empty"]);
     expect(groupSections(group, "en", empty)[0].items).toEqual(items.slice(1));
