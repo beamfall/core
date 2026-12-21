@@ -1,0 +1,8 @@
+- [x] Web: folder tree pane (Tier 1 `Tree`) beside the open folder; lazy child loads; ancestors of the open folder expanded
+- [x] Web: split layout styles in Tier 3 chrome; stacked below 768px
+- [x] Web strings in en, fr, de, es and pt
+- [x] Vitest: tree roots, select updates URL, URL opens ancestors, keyboard expand and collapse, single root
+- [x] Web: resizable pane (window splitter, remembered width) and one-level pane mode (CORE-3853 owner feedback)
+- [x] Preview on the Training Archive at desktop and 375px widths
+- [ ] `make gate` (landing owner)
+- [ ] `openspec archive core-3853-web-folder-split` after landing
