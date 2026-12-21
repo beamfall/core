@@ -27,8 +27,8 @@ Media on the right.
   more and empty and error states.
 - A window-splitter handle resizes the pane by pointer or keyboard, up to half the view. The browser
   remembers the width.
-- A one-level mode for the pane lists only the open folder's subfolders with a step up to its
-  parent. The browser remembers the mode.
+- A one-level mode for the pane lists one folder's subfolders with a step up to its parent. A folder
+  without subfolders stays marked in its parent's list. The browser remembers the mode.
 - New web strings in every shipped locale.
 
 ## Non-goals

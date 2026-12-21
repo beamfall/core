@@ -1,4 +1,4 @@
-import { ChevronRight, Folder } from "lucide-react";
+import { ChevronRight, Folder, ListTree, Rows3 } from "lucide-react";
 import {
   type CSSProperties,
   type ReactNode,
@@ -11,8 +11,9 @@ import {
 import { Link, useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
-import { Segmented } from "@/components/ui/segmented";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/lib/i18n";
+import type { StringKey } from "@/strings";
 import { useEngagementEpoch } from "../actions";
 import { FolderPaneResizer } from "../components/FolderPaneResizer";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
@@ -39,6 +40,11 @@ import {
   type LibraryFolderPage,
 } from "../lib/libraryFolders";
 import { playQueueOf } from "../lib/watchQueue";
+
+const PANE_MODES = [
+  { mode: "tree", label: "libraryFoldersPaneTree", Icon: ListTree },
+  { mode: "list", label: "libraryFoldersPaneList", Icon: Rows3 },
+] as const satisfies readonly { mode: FolderPaneMode; label: StringKey; Icon: typeof ListTree }[];
 
 // Library folder view (/n/:nodeId/all?view=folders, CORE-2359): the Library's
 // roots, then the subfolders and Media of the open folder, one level at a time.
@@ -154,46 +160,16 @@ export function LibraryFolders({
   return (
     <AppShell actions={<ViewerActions />}>
       <div className="flex flex-col gap-4">
-        <LibraryHeader
-          nodeID={nodeID}
-          libraryID={libraryID}
-          heading={heading}
-          aside={
-            <p role="status" className="text-sm text-[var(--text-muted)]">
-              {page === null
-                ? failed
-                  ? ""
-                  : t("loading")
-                : page.path
-                  ? t("libraryBrowseCount", { count: folderCount })
-                  : ""}
-            </p>
-          }
-        />
+        <LibraryHeader nodeID={nodeID} libraryID={libraryID} heading={heading} />
 
         <div className="bf-folder-toolbar">
           {switcher}
-          {switcher && <span aria-hidden="true" className="bf-folder-toolbar-sep" />}
-          <nav aria-label={t("libraryFoldersPathLabel")}>
-            <ol className="bf-crumbs">
-              {/* The root list is a step back only when it lists more than one root. */}
-              {(page ? page.rootCount > 1 || !page.path : !path) && (
-                <Crumb
-                  label={t("libraryFoldersAll")}
-                  search={folderSearch()}
-                  current={page ? !page.path : !path}
-                />
-              )}
-              {crumbs.map((crumb, index) => (
-                <Crumb
-                  key={crumb.path}
-                  label={crumb.name}
-                  search={folderSearch(crumb.path)}
-                  current={index === crumbs.length - 1}
-                />
-              ))}
-            </ol>
-          </nav>
+          {items.length > 0 && (
+            <div className="bf-folder-display">
+              {(viewMode === "poster" || viewMode === "thumbnail") && <PosterSizeControl />}
+              <LibraryDisplayToggle mode={viewMode} onChange={chooseViewMode} />
+            </div>
+          )}
         </div>
 
         <div
@@ -201,19 +177,30 @@ export function LibraryFolders({
           style={{ "--bf-folder-pane-width": `${paneWidth}px` } as CSSProperties}
         >
           <aside id={paneId} className="bf-folder-tree-pane">
-            <div className="bf-folder-pane-mode">
-              <Segmented
-                label={t("libraryFoldersPaneMode")}
-                value={paneMode}
-                options={[
-                  { value: "tree", label: t("libraryFoldersPaneTree") },
-                  { value: "list", label: t("libraryFoldersPaneList") },
-                ]}
-                onChange={(mode) => {
-                  setPaneMode(mode);
-                  writeFolderPaneMode(mode);
-                }}
-              />
+            <div className="bf-folder-pane-head">
+              <span aria-hidden className="bf-folder-pane-title">
+                {t("libraryFoldersListLabel")}
+              </span>
+              <div role="group" aria-label={t("libraryFoldersPaneMode")} className="bf-view-switch">
+                {PANE_MODES.map(({ mode, label, Icon }) => (
+                  <ActionTooltip key={mode} label={t(label)}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="bf-chip bf-chip-square"
+                      aria-label={t(label)}
+                      aria-pressed={paneMode === mode}
+                      onClick={() => {
+                        setPaneMode(mode);
+                        writeFolderPaneMode(mode);
+                      }}
+                    >
+                      <Icon aria-hidden className="size-4" />
+                    </Button>
+                  </ActionTooltip>
+                ))}
+              </div>
             </div>
             {paneMode === "tree" ? (
               <LibraryFolderTree
@@ -225,7 +212,13 @@ export function LibraryFolders({
                 openPage={page}
               />
             ) : (
-              <LibraryFolderList page={page} failed={failed} />
+              <LibraryFolderList
+                key={libraryID}
+                libraryID={libraryID}
+                page={page}
+                selectedPath={page?.path ?? path}
+                failed={failed}
+              />
             )}
           </aside>
           <FolderPaneResizer
@@ -235,6 +228,37 @@ export function LibraryFolders({
             onCommit={writeFolderPaneWidth}
           />
           <div className="bf-folder-content">
+            <div className="bf-folder-head">
+              <nav aria-label={t("libraryFoldersPathLabel")}>
+                <ol className="bf-crumbs">
+                  {/* The root list is a step back only when it lists more than one root. */}
+                  {(page ? page.rootCount > 1 || !page.path : !path) && (
+                    <Crumb
+                      label={t("libraryFoldersAll")}
+                      search={folderSearch()}
+                      current={page ? !page.path : !path}
+                    />
+                  )}
+                  {crumbs.map((crumb, index) => (
+                    <Crumb
+                      key={crumb.path}
+                      label={crumb.name}
+                      search={folderSearch(crumb.path)}
+                      current={index === crumbs.length - 1}
+                    />
+                  ))}
+                </ol>
+              </nav>
+              <p role="status" className="bf-folder-total">
+                {page === null
+                  ? failed
+                    ? ""
+                    : t("loading")
+                  : page.path
+                    ? t("libraryBrowseCount", { count: folderCount })
+                    : ""}
+              </p>
+            </div>
             {failed && (
               <div role="alert" className="bf-empty flex flex-col gap-3">
                 <p className="text-sm text-[var(--text-secondary)]">
@@ -249,6 +273,11 @@ export function LibraryFolders({
               <div role="status" className="bf-empty">
                 <p className="text-sm text-[var(--text-secondary)]">{t("libraryFoldersEmpty")}</p>
               </div>
+            )}
+
+            {/* The one-level pane lists the subfolders, so point at it. */}
+            {page && paneMode === "list" && page.folders.length > 0 && page.total === 0 && (
+              <p className="bf-folder-hint">{t("libraryFoldersChoose")}</p>
             )}
 
             {page && paneMode === "tree" && page.folders.length > 0 && (
@@ -272,12 +301,6 @@ export function LibraryFolders({
 
             {items.length > 0 && page && (
               <>
-                <div className="flex flex-wrap items-center gap-3">
-                  <LibraryDisplayToggle mode={viewMode} onChange={chooseViewMode} />
-                  {(viewMode === "poster" || viewMode === "thumbnail") && (
-                    <PosterSizeControl className="ml-auto" />
-                  )}
-                </div>
                 {/* The server orders the folder's Media by their ordinals, then file name. */}
                 <ul aria-label={openName} className={libraryViewClass(viewMode)}>
                   {items.map((item, index) => (

@@ -536,7 +536,7 @@ describe("Library folder tree (CORE-3853)", () => {
     await user.click(await screen.findByRole("button", { name: "One level" }));
     expect(window.localStorage.getItem("beamfall.folderPaneMode")).toBe("list");
     const pane = screen.getByRole("navigation", { name: "Folders" });
-    expect(within(pane).getByText("a").closest("p")).toHaveAttribute("aria-current", "page");
+    expect(within(pane).getByRole("link", { name: "a" })).toHaveAttribute("aria-current", "page");
     // The pane lists the subfolders, so the content side holds only the Media.
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
 
@@ -544,12 +544,31 @@ describe("Library folder tree (CORE-3853)", () => {
     expect(screen.getByTestId("where")).toHaveTextContent("folder=%2Fa%2FTrips");
     expect(await screen.findByRole("link", { name: /Clip m4/ })).toBeInTheDocument();
 
-    const up = await within(screen.getByRole("navigation", { name: "Folders" })).findByRole(
-      "link",
-      { name: "Up to a" },
+    // Trips holds no folders, so its siblings stay listed with it marked open.
+    expect(within(pane).getByRole("link", { name: "Trips, 1 item" })).toHaveAttribute(
+      "aria-current",
+      "page",
     );
-    await user.click(up);
+    expect(within(pane).getByRole("link", { name: "a" })).not.toHaveAttribute("aria-current");
+    expect(within(pane).queryByText("No subfolders")).not.toBeInTheDocument();
+
+    await user.click(within(pane).getByRole("link", { name: "a" }));
     expect(screen.getByTestId("where")).toHaveTextContent("folder=%2Fa");
+    await user.click(within(pane).getByRole("link", { name: "Up to All folders" }));
+    expect(screen.getByTestId("where")).not.toHaveTextContent("folder=");
+  });
+
+  it("lists a shared leaf folder's siblings in the one-level pane", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    window.localStorage.setItem("beamfall.folderPaneMode", "list");
+    renderAt("/n/archive/all?view=folders&folder=%2Fa%2FTrips");
+
+    const pane = await screen.findByRole("navigation", { name: "Folders" });
+    expect(within(pane).getByRole("link", { name: "a" })).toBeInTheDocument();
+    expect(within(pane).getByRole("link", { name: "Trips, 1 item" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   it("resizes the folder pane by keyboard and remembers the width", async () => {

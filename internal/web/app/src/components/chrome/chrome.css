@@ -3008,11 +3008,12 @@
   gap: 10px 14px;
 }
 
-[data-register="viewer"] .bf-folder-toolbar-sep {
-  flex: none;
-  inline-size: 1px;
-  block-size: 18px;
-  background: var(--border-hairline);
+[data-register="viewer"] .bf-folder-display {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-inline-start: auto;
 }
 
 [data-register="viewer"] .bf-crumbs {
@@ -3034,8 +3035,8 @@
   min-width: 0;
 }
 
-[data-register="viewer"] .bf-crumbs li + li::before {
-  content: "/";
+[data-register="viewer"] .bf-crumbs li:not(:last-child)::after {
+  content: "›";
   color: var(--text-muted);
 }
 
@@ -3059,7 +3060,9 @@
 
 [data-register="viewer"] .bf-crumb[aria-current="page"] {
   color: var(--text-primary);
-  font-weight: 500;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
 }
 
 [data-register="viewer"] .bf-folder-list {
@@ -3199,18 +3202,17 @@
   /* The viewer's chosen pane width, never more than half the view. */
   grid-template-columns:
     min(var(--bf-folder-pane-width, 18rem), 50%)
-    10px minmax(0, 1fr);
+    17px minmax(0, 1fr);
   align-items: start;
-  column-gap: 10px;
+  column-gap: 8px;
 }
 
-/* The handle between the panes (CORE-3853): a wide, invisible hit area
- * whose centre line brightens on hover, focus and drag. */
+/* The handle between the panes (CORE-3853): a wide hit area around the
+ * hairline that divides them, which brightens on hover, focus and drag. */
 [data-register="viewer"] .bf-folder-resizer {
-  position: sticky;
-  inset-block-start: 72px;
-  align-self: start;
-  block-size: calc(100dvh - 96px);
+  position: relative;
+  align-self: stretch;
+  min-block-size: calc(100dvh - 300px);
   cursor: col-resize;
   touch-action: none;
   outline: 2px solid transparent;
@@ -3220,42 +3222,70 @@
 [data-register="viewer"] .bf-folder-resizer::after {
   position: absolute;
   inset-block: 0;
-  inset-inline-start: 4px;
-  inline-size: 2px;
+  inset-inline-start: 8px;
+  inline-size: 1px;
   content: "";
-  background: transparent;
+  background: var(--border-hairline);
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 [data-register="viewer"] .bf-folder-resizer:hover::after,
 [data-register="viewer"] .bf-folder-resizer:active::after {
-  background: var(--border-hairline-hover);
+  background: var(--library-accent, var(--accent-fg));
 }
 
 [data-register="viewer"] .bf-folder-resizer:focus-visible::after {
   background: var(--focus-ring);
 }
 
-[data-register="viewer"] .bf-folder-pane-mode {
+[data-register="viewer"] .bf-folder-pane-head {
   display: flex;
-  padding: 2px 2px 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 34px;
+  margin-block-end: 8px;
+  padding-inline-start: 8px;
+}
+
+[data-register="viewer"] .bf-folder-pane-title {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* One-level mode: the folder being listed heads its own subfolders. */
+[data-register="viewer"] .bf-folder-level {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+[data-register="viewer"] .bf-folder-level-name {
+  flex: 1;
+  min-inline-size: 0;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+[data-register="viewer"] .bf-folder-up {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+}
+
+[data-register="viewer"] .bf-folder-up:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 [data-register="viewer"] .bf-folder-tree ul.bf-folder-tree {
   margin: 0;
   list-style: none;
-}
-
-[data-register="viewer"] .bf-folder-node.bf-folder-here {
-  margin: 0;
-  color: var(--text-primary);
-  cursor: default;
-  background: var(--control-bg-hover);
-  box-shadow: inset 2px 0 0 var(--library-accent, var(--accent-fg));
-}
-
-[data-register="viewer"] .bf-folder-here .bf-folder-icon {
-  color: var(--library-accent, var(--accent-fg));
 }
 
 [data-register="viewer"] .bf-folder-tree-pane {
@@ -3265,10 +3295,6 @@
   max-block-size: calc(100dvh - 96px);
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 6px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-card);
-  background: var(--bg-raised);
 }
 
 [data-register="viewer"] .bf-folder-content {
@@ -3276,6 +3302,41 @@
   min-inline-size: 0;
   flex-direction: column;
   gap: 16px;
+}
+
+/* The way down reads as a small trail, then the open folder as a title on its
+ * own line, so a long name never wraps in the middle of the trail. */
+[data-register="viewer"] .bf-folder-head .bf-crumbs {
+  gap: 0 2px;
+  /* The text lines up with the Media below, not the crumbs' hover padding. */
+  margin-inline-start: -5px;
+}
+
+[data-register="viewer"] .bf-folder-head .bf-crumbs li {
+  gap: 2px;
+}
+
+[data-register="viewer"] .bf-folder-head .bf-crumbs li:last-child {
+  flex-basis: 100%;
+}
+
+[data-register="viewer"] .bf-folder-total {
+  padding-inline-start: 2px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+[data-register="viewer"] .bf-folder-hint {
+  padding-block: 64px;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* File names are mostly one line here, so the second is not reserved. */
+[data-register="viewer"] .bf-folder-content .bf-grid .bf-card-title {
+  min-height: 0;
 }
 
 [data-register="viewer"] .bf-folder-tree {
@@ -3287,10 +3348,10 @@
 [data-register="viewer"] .bf-folder-node {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-block-size: 32px;
   padding-block: 4px;
-  padding-inline: calc(4px + var(--bf-folder-depth, 0) * 16px) 8px;
+  padding-inline: calc(8px + var(--bf-folder-depth, 0) * 16px) 8px;
   border-radius: var(--radius-control);
   color: var(--text-secondary);
   font-size: 14px;
@@ -3298,13 +3359,16 @@
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
-[data-register="viewer"] .bf-folder-node[aria-selected="true"] {
+[data-register="viewer"]
+  :is(.bf-folder-node[aria-selected="true"], .bf-folder-node[aria-current="page"]) {
   color: var(--text-primary);
-  background: var(--control-bg-hover);
-  box-shadow: inset 2px 0 0 var(--library-accent, var(--accent-fg));
+  font-weight: 600;
+  background: color-mix(in srgb, var(--library-accent, var(--accent-fg)) 14%, transparent);
 }
 
-[data-register="viewer"] .bf-folder-node[aria-selected="true"] .bf-folder-icon {
+[data-register="viewer"]
+  :is(.bf-folder-node[aria-selected="true"], .bf-folder-node[aria-current="page"])
+  .bf-folder-icon {
   color: var(--library-accent, var(--accent-fg));
 }
 
@@ -3314,7 +3378,9 @@
 }
 
 @media (hover: hover) {
-  [data-register="viewer"] .bf-folder-node:hover {
+  [data-register="viewer"] .bf-folder-up:hover,
+  [data-register="viewer"]
+    .bf-folder-node:not([aria-selected="true"], [aria-current="page"]):hover {
     color: var(--text-primary);
     background: var(--control-bg-hover);
   }
@@ -3345,11 +3411,15 @@
 }
 
 [data-register="viewer"] .bf-folder-node-name {
+  /* Course folders have long names: two lines, then an ellipsis. */
+  display: -webkit-box;
   flex: 1 1 auto;
   min-inline-size: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 18px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 [data-register="viewer"] .bf-folder-node-count {
@@ -3388,6 +3458,11 @@
 @media (pointer: coarse) {
   [data-register="viewer"] .bf-folder-node {
     min-block-size: 44px;
+  }
+
+  [data-register="viewer"] .bf-folder-up {
+    inline-size: 44px;
+    block-size: 44px;
   }
 }
 

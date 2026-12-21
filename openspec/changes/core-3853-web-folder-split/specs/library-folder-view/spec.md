@@ -53,12 +53,18 @@ default), up to half the view. The browser SHALL remember the chosen width.
 
 ### Requirement: The folder pane can show one level at a time
 
-The folder pane SHALL offer a one-level mode that lists only the open folder's subfolders with a
-step up to its parent. Choosing one SHALL open it, so the Media beside the pane and the breadcrumb
-follow. The browser SHALL remember the mode.
+The folder pane SHALL offer a one-level mode that lists the subfolders of one folder, headed by that
+folder with a step up to its parent. It SHALL list the open folder's subfolders or, when the open
+folder has none, its parent's, with the open folder marked. Choosing one SHALL open it, so the Media
+beside the pane and the breadcrumb follow. The browser SHALL remember the mode.
 
 #### Scenario: Stepping one level at a time
 
-- **WHEN** a viewer in one-level mode chooses a subfolder in the pane
+- **WHEN** a viewer in one-level mode chooses a subfolder that holds folders
 - **THEN** the URL keeps that folder, the pane lists its subfolders with a step up to the parent,
   and the Media beside the pane are that folder's
+
+#### Scenario: Opening a folder without subfolders
+
+- **WHEN** a viewer in one-level mode opens a folder that holds no folders
+- **THEN** the pane keeps listing that folder and its siblings, with the open folder marked
