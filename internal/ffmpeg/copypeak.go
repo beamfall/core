@@ -109,11 +109,28 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 			}
 			started, segStart, firstStart = true, dts, dts
 			if !hasDTS {
-				prefix.count = 1
+				prefix.add(dur)
 			}
 		} else {
-			if !prefix.accept(firstStart, lastDT, dts, key, hasDTS) {
-				return CopyPeak{}, ErrCopyPeakTimestamps
+			if prefix.count > 0 && hasDTS {
+				if prefix.reordered || dts < lastDT {
+					// Only recover previously rejected streams. The first
+					// actual DTS must anchor the opening keyframe's PTS.
+					if dts != firstStart || prefix.span <= 0 || prefix.span >= target {
+						return CopyPeak{}, ErrCopyPeakTimestamps
+					}
+					firstStart = dts - prefix.span
+					segStart = firstStart
+				}
+				prefix = copyPeakPrefix{}
+			} else if prefix.count > 0 && prefix.count < 16 && !key && dts >= firstStart {
+				prefix.add(dur)
+				prefix.reordered = prefix.reordered || dts < lastDT
+			} else {
+				if prefix.reordered || dts < lastDT {
+					return CopyPeak{}, ErrCopyPeakTimestamps
+				}
+				prefix = copyPeakPrefix{}
 			}
 			if key && dts-segStart >= target {
 				if err := closeSegment(dts); err != nil {
@@ -145,35 +162,23 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 	return out, nil
 }
 
-// A Matroska stream can start with a keyframe and a short run of packets
-// without decode timestamps. Their PTS can reorder and do not mark cuts.
-// Keep counting every byte. Accept a regression only when an actual DTS
-// anchors that prefix at or after the opening keyframe, before another cut.
-// Monotone PTS-only streams retain their existing fallback.
+// Matroska may omit DTS while the decoder reorder buffer fills. The
+// presentation times of those packets cannot measure the first segment.
+// Sum the measured packet durations so we can work back from the first
+// real DTS. A missing duration or overflow disables recovery.
 type copyPeakPrefix struct {
 	count     int
+	span      time.Duration
 	reordered bool
 }
 
-func (p *copyPeakPrefix) accept(start, previous, current time.Duration, key, hasDTS bool) bool {
-	if p.count == 0 {
-		return current >= previous
-	}
-	if current < start {
-		return false
-	}
-	if hasDTS {
-		*p = copyPeakPrefix{}
-		return true
-	}
-	// Bound the exception to the initial reorder window (at most 16 frames).
-	if key || p.count >= 16 {
-		p.count = 0
-		return !p.reordered && current >= previous
-	}
+func (p *copyPeakPrefix) add(dur time.Duration) {
 	p.count++
-	p.reordered = p.reordered || current < previous
-	return true
+	if p.span < 0 || dur <= 0 || dur > math.MaxInt64-p.span {
+		p.span = -1
+		return
+	}
+	p.span += dur
 }
 
 // parseCopyPeakLine reads "pts_time,dts_time,duration_time,size,flags". A
