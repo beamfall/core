@@ -13,34 +13,42 @@ const managedRestoreSuffix = ".restore-pending"
 
 var errManagedReference = errors.New("invalid managed ingest reference")
 
-// A sealed snapshot cannot be edited at restore time. Resolve only the
-// reserved ingest namespace in custodial encrypted catalogs before opening
-// readers. Never probe the old host, even if its mount is still reachable.
+// A library can change custody after ingest. Inspect every restored encrypted
+// plane and recognize the reserved content-addressed layout, never the old mount.
 func (s *Store) rebindManagedIngest(ctx context.Context, id LibraryID, db *sql.DB) error {
-	var managed bool
-	if err := s.catalogR.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM library WHERE id=? AND custodial=1 AND encrypted=1)", id).Scan(&managed); err != nil || !managed {
-		return err
-	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = s.resolveManagedRows(ctx, id, tx); err != nil {
+	// Copy sidecars reference the old path without ON UPDATE CASCADE.
+	if _, err = tx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {
 		return err
+	}
+	for _, copyPath := range []bool{false, true} {
+		if err = s.resolveManagedRows(ctx, id, tx, copyPath); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
-func (s *Store) resolveManagedRows(ctx context.Context, id LibraryID, tx *sql.Tx) error {
+func (s *Store) resolveManagedRows(ctx context.Context, id LibraryID, tx *sql.Tx, copyPath bool) error {
 	// Include trashed items and every companion. A bounded keyset scan avoids
-	// updating a table under an active SQLite cursor.
-	var last string
-	type change struct{ key, path string }
+	// updating a table under an active SQLite cursor. Path changes preserve rowid.
+	const primary = `SELECT rowid,path,content_fingerprint FROM media_file WHERE rowid>? ORDER BY rowid LIMIT 512`
+	const copies = `SELECT rowid,path,content_fingerprint FROM media_file_copy WHERE rowid>? ORDER BY rowid LIMIT 512`
+	query := primary
+	if copyPath {
+		query = copies
+	}
+	var last int64
+	type change struct {
+		row       int64
+		old, dest string
+	}
 	for {
-		rows, err := tx.QueryContext(ctx, `SELECT id,path,content_fingerprint FROM media_file
-            WHERE id > ? AND (instr(path,'/backups/ingest/') OR instr(path,'\backups\ingest\'))
-            ORDER BY id LIMIT 512`, last)
+		rows, err := tx.QueryContext(ctx, query, last)
 		if err != nil {
 			return err
 		}
@@ -49,28 +57,35 @@ func (s *Store) resolveManagedRows(ctx context.Context, id LibraryID, tx *sql.Tx
 		for rows.Next() {
 			var path, fp string
 			if err = rows.Scan(&last, &path, &fp); err != nil {
-				rows.Close()
-				return err
+				return errors.Join(err, rows.Close())
 			}
 			count++
+			if !isManagedObjectPath(path) {
+				continue
+			}
 			dest, e := s.managedDestination(id, path, fp)
 			if e != nil {
-				rows.Close()
-				return e
+				return errors.Join(e, rows.Close())
 			}
 			if path != dest {
-				updates = append(updates, change{last, dest})
+				updates = append(updates, change{last, path, dest})
 			}
 		}
 		if err = rows.Err(); err != nil {
-			rows.Close()
-			return err
+			return errors.Join(err, rows.Close())
 		}
 		if err = rows.Close(); err != nil {
 			return err
 		}
 		for _, u := range updates {
-			if _, err = tx.ExecContext(ctx, "UPDATE media_file SET path=? WHERE id=?", u.path, u.key); err != nil {
+			if copyPath {
+				if _, err = tx.ExecContext(ctx, "UPDATE media_file_copy SET path=? WHERE rowid=?", u.dest, u.row); err != nil {
+					return err
+				}
+				if _, err = tx.ExecContext(ctx, "UPDATE media_file_copy_sidecar SET path=? WHERE path=?", u.dest, u.old); err != nil {
+					return err
+				}
+			} else if _, err = tx.ExecContext(ctx, "UPDATE media_file SET path=? WHERE rowid=?", u.dest, u.row); err != nil {
 				return err
 			}
 		}
@@ -80,6 +95,20 @@ func (s *Store) resolveManagedRows(ctx context.Context, id LibraryID, tx *sql.Tx
 	}
 }
 
+// External directories can contain the same words. Only a reserved object
+// filename at the exact library/shard depth identifies an ingest candidate.
+func isManagedObjectPath(path string) bool {
+	if !strings.HasSuffix(path, ".libencrypt") {
+		return false
+	}
+	parts := strings.Split(strings.ReplaceAll(path, `\`, "/"), "/")
+	n := len(parts)
+	if n < 6 || parts[n-5] != "backups" || parts[n-4] != "ingest" {
+		return false
+	}
+	_, valid := normalizeBackupUploadSHA256(strings.TrimSuffix(parts[n-1], ".libencrypt"))
+	return valid
+}
 func (s *Store) managedDestination(id LibraryID, prior, fp string) (string, error) {
 	digest, ok := normalizeBackupUploadSHA256(strings.TrimPrefix(fp, "sha256:"))
 	if !ok || fp != "sha256:"+digest {

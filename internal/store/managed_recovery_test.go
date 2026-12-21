@@ -48,12 +48,12 @@ func TestManagedRecoveryAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	s.catalogR = db
+
 	ctx := t.Context()
-	if _, err = db.Exec(`CREATE TABLE library(id TEXT, custodial INTEGER, encrypted INTEGER);
- INSERT INTO library VALUES ('one',1,1);
+	if _, err = db.Exec(`CREATE TABLE media_file_copy(path TEXT PRIMARY KEY,content_fingerprint TEXT);
+ CREATE TABLE media_file_copy_sidecar(path TEXT REFERENCES media_file_copy(path) ON DELETE CASCADE,rel_path TEXT);
  CREATE TABLE media_file(id TEXT PRIMARY KEY, path TEXT, content_fingerprint TEXT);
- INSERT INTO media_file VALUES ('z','/external/file','abc')`); err != nil {
+ INSERT INTO media_file VALUES ('z','/mnt/backups/ingest/archive.jpg','abc')`); err != nil {
 		t.Fatal(err)
 	}
 	digest := strings.Repeat("cb", 32)
@@ -62,9 +62,20 @@ func TestManagedRecoveryAtomic(t *testing.T) {
  INSERT INTO media_file SELECT printf('%04d',n),?,CASE WHEN n=513 THEN 'broken' ELSE ? END FROM numbers`, old, "sha256:"+digest); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec("INSERT INTO media_file_copy VALUES (?,?)", old, "sha256:"+digest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO media_file_copy_sidecar VALUES (?, 'sidecar.srt')", old); err != nil {
+		t.Fatal(err)
+	}
 	check := func(path string) {
+		var copies int
+		if err := db.QueryRow("SELECT count(*) FROM media_file_copy JOIN media_file_copy_sidecar USING(path) WHERE path=? AND rel_path='sidecar.srt'", path).Scan(&copies); err != nil || copies != 1 {
+			t.Fatalf("copy and sidecar %d: %v", copies, err)
+		}
+
 		var n int
-		if err := db.QueryRow("SELECT COUNT(*) FROM media_file WHERE path=? OR (id='z' AND path='/external/file')", path).Scan(&n); err != nil || n != 514 {
+		if err := db.QueryRow("SELECT COUNT(*) FROM media_file WHERE path=? OR (id='z' AND path='/mnt/backups/ingest/archive.jpg')", path).Scan(&n); err != nil || n != 514 {
 			t.Fatalf("unexpected paths %d %v", n, err)
 		}
 	}
@@ -88,11 +99,11 @@ func BenchmarkManagedRecoveryFirstUnlock(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer db.Close()
-	s.catalogR = db
+
 	digest := strings.Repeat("a1", 32)
 	path := s.backupIngestCiphertextPath("one", digest)
-	if _, err = db.Exec(`CREATE TABLE library(id TEXT, custodial INTEGER, encrypted INTEGER);
- INSERT INTO library VALUES ('one',1,1);
+	if _, err = db.Exec(`CREATE TABLE media_file_copy(path TEXT PRIMARY KEY,content_fingerprint TEXT);
+ CREATE TABLE media_file_copy_sidecar(path TEXT REFERENCES media_file_copy(path) ON DELETE CASCADE,rel_path TEXT);
  CREATE TABLE media_file(id TEXT PRIMARY KEY,path TEXT,content_fingerprint TEXT)`); err != nil {
 		b.Fatal(err)
 	}

@@ -1821,20 +1821,14 @@ func clearRestoredTemporaryAccess(ctx context.Context, path string) (err error) 
     `).Scan(&reveal, &admin, &binding); err != nil {
 		return err
 	}
-	var reset []string
-	if reveal {
-		reset = append(reset, "revealed = 0")
+	switch {
+	case binding:
+		_, err = db.ExecContext(ctx, "UPDATE auth_session SET revealed=0, admin_until_ms=NULL, reveal_generation=randomblob(32)")
+	case admin:
+		_, err = db.ExecContext(ctx, "UPDATE auth_session SET revealed=0, admin_until_ms=NULL")
+	case reveal:
+		_, err = db.ExecContext(ctx, "UPDATE auth_session SET revealed=0")
 	}
-	if admin {
-		reset = append(reset, "admin_until_ms = NULL")
-	}
-	if binding {
-		reset = append(reset, "reveal_generation = randomblob(32)")
-	}
-	if len(reset) == 0 {
-		return nil
-	}
-	_, err = db.ExecContext(ctx, "UPDATE auth_session SET "+strings.Join(reset, ", "))
 	return err
 }
 

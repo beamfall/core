@@ -43,7 +43,12 @@ func TestDirectorySealerRequiresHybridForEncryptedLibraries(t *testing.T) {
 	if _, err := sealer.SealDirectory(ctx, source, dest); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(dest)
+	dirRoot, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dirRoot.Close()
+	data, err := dirRoot.ReadFile("new.bbk")
 	if err != nil {
 		t.Fatal(err)
 	}
