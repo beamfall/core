@@ -51,6 +51,7 @@ type EncryptedArtworkSealer interface {
 }
 
 type encryptedLibraryDB struct {
+	restorePending bool
 	libraryID      LibraryID
 	generation     uint64
 	state          string
@@ -158,12 +159,26 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	if err := migrateEncryptedLibrary(ctx, s.logger, writer, paths.working, paths.ciphertext, s.encryptedLibraryBackupDir(libraryID)); err != nil {
 		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, err)
 	}
+	// Only restored catalogs need this inventory pass. Keep the marker
+	// until a successful seal has persisted any new paths.
+	marker, statErr := os.Lstat(paths.ciphertext + managedRestoreSuffix)
+	if statErr == nil {
+		if !marker.Mode().IsRegular() {
+			return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, errManagedReference)
+		}
+		if err := s.rebindManagedIngest(ctx, libraryID, writer); err != nil {
+			return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, err)
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, statErr)
+	}
 	reader, err := openEncryptedLibrarySQLiteReader(paths.working, encryptedLibraryHealthName(libraryID), s.health)
 	if err != nil {
 		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, err)
 	}
 	s.encryptedDBs[libraryID] = &encryptedLibraryDB{
 		libraryID:      libraryID,
+		restorePending: statErr == nil,
 		generation:     s.nextEncryptedLibraryGenerationLocked(),
 		state:          "unsealed-registered",
 		writer:         writer,
@@ -334,6 +349,12 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 	if err := cipher.SealDBFile(ctx, libraryID, db.workingPath, db.ciphertextPath); err != nil {
 		s.quarantineEncryptedLibraryDBLocked(libraryID, err.Error())
 		return err
+	}
+	// Failure to retire the marker only repeats validation on next unlock.
+	if db.restorePending {
+		if err := os.Remove(db.ciphertextPath + managedRestoreSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.logger.Warn("could not retire managed restore check")
+		}
 	}
 	delete(s.encryptedDBs, libraryID)
 	if err := cleanupEncryptedLibraryWorkingDir(filepath.Dir(db.workingPath), db.workingPath); err != nil {

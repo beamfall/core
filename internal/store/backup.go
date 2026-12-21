@@ -1750,8 +1750,8 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 	// A snapshot can predate redemption or revocation. Clear these short-lived
 	// credentials in the verified staging copy before a restore or rollback
 	// can publish it.
-	if err := clearRestoredOfflinePackDownloadGrants(ctx, filepath.Join(dbDir, "catalog.db")); err != nil {
-		return fmt.Errorf("clear restored offline pack download grants: %w", err)
+	if err := clearRestoredTemporaryAccess(ctx, filepath.Join(dbDir, "catalog.db")); err != nil {
+		return fmt.Errorf("clear restored temporary access: %w", err)
 	}
 	// A snapshot can predate a history deletion. An offline report observed
 	// before that deletion names the snapshot's history token, so every owner
@@ -1779,6 +1779,11 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 		if err := copyVerified0600(snapshot, dest); err != nil {
 			return err
 		}
+		// The encrypted catalog can only be inspected after the owner
+		// unseals it. Publish the pending check atomically with the db tree.
+		if err := writeFileSync0600(dest+managedRestoreSuffix, nil); err != nil {
+			return err
+		}
 	}
 	select {
 	case <-ctx.Done():
@@ -1788,7 +1793,7 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 	}
 }
 
-func clearRestoredOfflinePackDownloadGrants(ctx context.Context, path string) (err error) {
+func clearRestoredTemporaryAccess(ctx context.Context, path string) (err error) {
 	db, err := openSQLiteWriter(path)
 	if err != nil {
 		return err
@@ -1797,10 +1802,39 @@ func clearRestoredOfflinePackDownloadGrants(ctx context.Context, path string) (e
 	var exists bool
 	if err := db.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'offline_pack_download_grant')
-	`).Scan(&exists); err != nil || !exists {
+	`).Scan(&exists); err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, `DELETE FROM offline_pack_download_grant`)
+	if exists {
+		if _, err := db.ExecContext(ctx, `DELETE FROM offline_pack_download_grant`); err != nil {
+			return err
+		}
+	}
+	// Restore runs before migrations. Only apply assignments supported by
+	// this snapshot. Rotate the binding even for sessions already locked so
+	// pre-restore restricted stream tokens cannot be reused.
+	var reveal, admin, binding bool
+	if err := db.QueryRowContext(ctx, `
+        SELECT EXISTS(SELECT 1 FROM pragma_table_info('auth_session') WHERE name='revealed'),
+               EXISTS(SELECT 1 FROM pragma_table_info('auth_session') WHERE name='admin_until_ms'),
+               EXISTS(SELECT 1 FROM pragma_table_info('auth_session') WHERE name='reveal_generation')
+    `).Scan(&reveal, &admin, &binding); err != nil {
+		return err
+	}
+	var reset []string
+	if reveal {
+		reset = append(reset, "revealed = 0")
+	}
+	if admin {
+		reset = append(reset, "admin_until_ms = NULL")
+	}
+	if binding {
+		reset = append(reset, "reveal_generation = randomblob(32)")
+	}
+	if len(reset) == 0 {
+		return nil
+	}
+	_, err = db.ExecContext(ctx, "UPDATE auth_session SET "+strings.Join(reset, ", "))
 	return err
 }
 
