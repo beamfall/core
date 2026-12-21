@@ -860,12 +860,15 @@ raise SystemExit(99)
     def test_busy_exit_needs_retirement_and_a_fresh_inventory(self) -> None:
         supervisor = PROCESS_SUPERVISOR
         busy = supervisor.PROCARGS_TRANSIENT
-        for retired, next_pids, expected in (
-            (True, [], ([], False)),
-            (True, [300], ([(300, 2)], False)),
-            (False, [], ([], True)),
+        hidden = supervisor.ENVIRONMENT_HIDDEN
+        for outcome, retired, next_pids, expected in (
+            (False, True, [], ([], False)),
+            (False, True, [300], ([(300, 2)], False)),
+            (False, False, [], ([], True)),
+            (hidden, True, [300], ([(300, 2)], False)),
+            (hidden, False, [], ([], True)),
         ):
-            with self.subTest(retired=retired, next_pids=next_pids), mock.patch.object(
+            with self.subTest(outcome=outcome, retired=retired, next_pids=next_pids), mock.patch.object(
                 supervisor, "all_process_ids", side_effect=[[200], next_pids]
             ) as scans, mock.patch.object(
                 supervisor, "process_matches_effective_uid", return_value=True
@@ -879,7 +882,7 @@ raise SystemExit(99)
                 supervisor, "pid_retired", return_value=retired
             ), mock.patch.object(supervisor.time, "sleep"):
                 generations = iter([(200, 1)] + [None] * 6)
-                reads = iter([busy] + [False] * 6)
+                reads = iter([busy] + [outcome] * 6)
                 self.assertEqual(supervisor.owned_process_ids(None, "a" * 48), expected)
                 self.assertEqual(scans.call_count, 2 if retired else 1)
 

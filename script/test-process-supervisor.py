@@ -589,9 +589,9 @@ def owned_process_ids(
             if match is PROCARGS_TRANSIENT:
                 continue
             current = process_identity(pid)
-            if match is False and current is None:
-                # Darwin can return EIO during exec, then ESRCH while the
-                # process exits. Missing metadata alone never proves exit.
+            if current is None and (match is False or match is ENVIRONMENT_HIDDEN):
+                # After EIO the process may exit during a negative or
+                # redacted read. Missing metadata alone never proves exit.
                 if not pid_retired(pid):
                     continue
                 retired = True
