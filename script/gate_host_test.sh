@@ -369,12 +369,21 @@ run_cases() {
 # Keep the shipping assertions and the real host cleanup in the same workspace.
 root=$(mktemp -d "${TMPDIR:-/tmp}/gate-host-test.XXXXXX") || exit 1
 trap 'rm -rf "$root"' EXIT
-# On interruption let both workers finish their cleanup before the parent exits.
-trap 'trap "" HUP INT TERM; wait; exit 1' HUP INT TERM
+# Give each of the two jobs its own process group. Disable job control inside
+# each worker so even the simulated hung containers stay in that group.
+cancel_cases() {
+  trap '' HUP INT TERM
+  kill -KILL %1 2>/dev/null
+  kill -KILL %2 2>/dev/null
+  wait
+  exit 1
+}
+trap cancel_cases HUP INT TERM
+set -m
 # Bash 3.2 can exec the first external "command" in a bare background function.
 # Keep an explicit continuation and require proof that each group reached the end.
-( run_cases host && : >"$root/host/passed" ) & host_pid=$!
-( run_cases verdicts && : >"$root/verdicts/passed" ) & verdict_pid=$!
+( set +m; run_cases host && : >"$root/host/passed" ) & host_pid=$!
+( set +m; run_cases verdicts && : >"$root/verdicts/passed" ) & verdict_pid=$!
 rc=0
 wait "$host_pid" || rc=1
 wait "$verdict_pid" || rc=1
