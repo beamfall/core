@@ -59,8 +59,9 @@ func TestAdmitFileRefusesParentSwappedToOutsideSymlink(t *testing.T) {
 		_ = admitted.Close()
 		t.Fatal("admitted a file reached through a parent swapped for an outside symlink")
 	}
-	// The payload path now names the outside file, so a check by path after
-	// the open cannot tell; only the open beneath the approved root refuses.
+	// The payload path now names the outside file, so stillAt alone cannot
+	// tell. TestOpenAdmissionRefusesParentSwappedToOutsideSymlink proves the
+	// root-handle open refuses it without the post-open re-confinement.
 	got, err := os.Stat(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -154,5 +155,23 @@ func TestAdmitFileRefusesApprovedRootSwappedToOutsideSymlink(t *testing.T) {
 	if admitted := guard.admitFile(payload); admitted != nil {
 		_ = admitted.Close()
 		t.Fatal("admitted a file reached through an approved root swapped for an outside symlink")
+	}
+}
+
+// TestOpenAdmissionRefusesParentSwappedToOutsideSymlink isolates the root
+// handle: with the parent already swapped for an outside symlink, the open
+// beneath the approved root refuses, so a parent flipped back to a real
+// directory for the later path checks cannot let the outside file through.
+func TestOpenAdmissionRefusesParentSwappedToOutsideSymlink(t *testing.T) {
+	tmp, payload, _, swap := parentSwapFixture(t)
+	downloads := filepath.Join(tmp, "downloads")
+	rel, err := filepath.Rel(downloads, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swap()
+	if admitted := openAdmission(downloads, rel); admitted != nil {
+		_ = admitted.Close()
+		t.Fatal("opened a file through a parent swapped for an outside symlink")
 	}
 }
