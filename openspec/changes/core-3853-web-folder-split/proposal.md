@@ -25,9 +25,12 @@ Media on the right.
   - Enter and Space open the focused folder.
 - The right pane keeps the existing breadcrumbs, subfolder list, Media grid or list, sizes, Load
   more and empty and error states.
+- A window-splitter handle resizes the pane by pointer or keyboard, up to half the view. The browser
+  remembers the width.
+- A one-level mode for the pane lists only the open folder's subfolders with a step up to its
+  parent. The browser remembers the mode.
 - New web strings in every shipped locale.
 
 ## Non-goals
 
 - No Graph schema or store change: `libraryFolder` already returns each folder's subfolders.
-- No drag-to-resize handle. The pane takes a bounded width (`clamp`) and scrolls on its own.

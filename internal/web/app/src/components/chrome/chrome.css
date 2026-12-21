@@ -3246,7 +3246,7 @@
   list-style: none;
 }
 
-[data-register="viewer"] .bf-folder-here {
+[data-register="viewer"] .bf-folder-node.bf-folder-here {
   margin: 0;
   color: var(--text-primary);
   cursor: default;

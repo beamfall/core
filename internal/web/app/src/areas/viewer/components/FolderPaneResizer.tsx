@@ -1,10 +1,11 @@
-import { type KeyboardEvent, type PointerEvent, useRef } from "react";
+import { type KeyboardEvent, type PointerEvent, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import {
   clampFolderPaneWidth,
   FOLDER_PANE_WIDTH_DEFAULT,
   FOLDER_PANE_WIDTH_MAX,
   FOLDER_PANE_WIDTH_MIN,
+  folderPaneMaxWidth,
   folderPaneWidthForKey,
 } from "../lib/folderPane";
 
@@ -12,7 +13,9 @@ import {
 // (CORE-3853): a focusable window splitter, as the sidebar's (CORE-2734).
 // Pointer drag follows the cursor, arrow keys step, Home and End jump to the
 // limits, Enter or a double-click restores the default. The page owns the
-// width; `onChange` reports each move and `onCommit` the settled width.
+// width; `onChange` reports each move and `onCommit` the settled width. A saved
+// width can exceed what this window draws (half the split), so every move starts
+// from the drawn width, and the saved one stays until the viewer resizes.
 export function FolderPaneResizer({
   paneId,
   width,
@@ -28,6 +31,20 @@ export function FolderPaneResizer({
   const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const latest = useRef(width);
   latest.current = width;
+  const handleRef = useRef<HTMLDivElement>(null);
+  const [max, setMax] = useState(FOLDER_PANE_WIDTH_MAX);
+  const drawn = Math.min(width, max);
+
+  useLayoutEffect(() => {
+    const split = handleRef.current?.parentElement;
+    if (!split) return;
+    const measure = () => setMax(folderPaneMaxWidth(split.clientWidth));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(split);
+    return () => observer.disconnect();
+  }, []);
 
   function set(next: number, commit: boolean) {
     const clamped = clampFolderPaneWidth(next);
@@ -40,7 +57,7 @@ export function FolderPaneResizer({
     if (event.button !== 0 || drag.current) return;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
-    drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width };
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: drawn };
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -54,7 +71,8 @@ export function FolderPaneResizer({
     // The pane sits at the inline start, so a right-to-left page widens it leftwards.
     const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
     const dx = (event.clientX - current.startX) * (rtl ? -1 : 1);
-    set(current.startWidth + dx, false);
+    const next = clampFolderPaneWidth(current.startWidth + dx, max);
+    if (next !== drawn) set(next, false);
   }
 
   function endDrag(event: PointerEvent<HTMLDivElement>) {
@@ -66,22 +84,24 @@ export function FolderPaneResizer({
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const next = folderPaneWidthForKey(event.key, width);
+    const next = folderPaneWidthForKey(event.key, drawn, max);
     if (next == null) return;
     event.preventDefault();
-    set(next, true);
+    // A step past the limit moves nothing, so it keeps the saved width too.
+    if (next !== drawn || event.key === "Enter") set(next, true);
   }
 
   return (
     <div
+      ref={handleRef}
       role="separator"
       tabIndex={0}
       aria-orientation="vertical"
       aria-controls={paneId}
       aria-label={t("libraryFoldersResize")}
-      aria-valuenow={width}
+      aria-valuenow={drawn}
       aria-valuemin={FOLDER_PANE_WIDTH_MIN}
-      aria-valuemax={FOLDER_PANE_WIDTH_MAX}
+      aria-valuemax={max}
       className="bf-folder-resizer"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

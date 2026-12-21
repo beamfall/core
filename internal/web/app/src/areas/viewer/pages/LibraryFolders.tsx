@@ -225,7 +225,7 @@ export function LibraryFolders({
                 openPage={page}
               />
             ) : (
-              <LibraryFolderList page={page} />
+              <LibraryFolderList page={page} failed={failed} />
             )}
           </aside>
           <FolderPaneResizer

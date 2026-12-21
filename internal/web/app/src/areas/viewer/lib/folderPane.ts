@@ -13,9 +13,18 @@ export const FOLDER_PANE_WIDTH_STEP = 16;
 export type FolderPaneMode = "tree" | "list";
 
 /** Round to whole pixels and hold within the limits; anything non-finite is the default. */
-export function clampFolderPaneWidth(width: number): number {
-  if (!Number.isFinite(width)) return FOLDER_PANE_WIDTH_DEFAULT;
-  return Math.min(FOLDER_PANE_WIDTH_MAX, Math.max(FOLDER_PANE_WIDTH_MIN, Math.round(width)));
+export function clampFolderPaneWidth(width: number, max = FOLDER_PANE_WIDTH_MAX): number {
+  const wanted = Number.isFinite(width) ? Math.round(width) : FOLDER_PANE_WIDTH_DEFAULT;
+  return Math.min(max, Math.max(FOLDER_PANE_WIDTH_MIN, wanted));
+}
+
+/**
+ * The widest the pane can be drawn in a split this wide: chrome.css caps it at
+ * half. An unmeasured split (0) leaves the plain limit.
+ */
+export function folderPaneMaxWidth(splitWidth: number): number {
+  if (splitWidth <= 0) return FOLDER_PANE_WIDTH_MAX;
+  return clampFolderPaneWidth(Math.floor(splitWidth / 2));
 }
 
 /**
@@ -23,16 +32,20 @@ export function clampFolderPaneWidth(width: number): number {
  * Home and End jump to the limits, Enter restores the default. Other keys
  * return null.
  */
-export function folderPaneWidthForKey(key: string, width: number): number | null {
+export function folderPaneWidthForKey(
+  key: string,
+  width: number,
+  max = FOLDER_PANE_WIDTH_MAX,
+): number | null {
   switch (key) {
     case "ArrowLeft":
-      return clampFolderPaneWidth(width - FOLDER_PANE_WIDTH_STEP);
+      return clampFolderPaneWidth(width - FOLDER_PANE_WIDTH_STEP, max);
     case "ArrowRight":
-      return clampFolderPaneWidth(width + FOLDER_PANE_WIDTH_STEP);
+      return clampFolderPaneWidth(width + FOLDER_PANE_WIDTH_STEP, max);
     case "Home":
       return FOLDER_PANE_WIDTH_MIN;
     case "End":
-      return FOLDER_PANE_WIDTH_MAX;
+      return max;
     case "Enter":
       return FOLDER_PANE_WIDTH_DEFAULT;
     default:

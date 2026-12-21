@@ -1,4 +1,5 @@
 import { CornerLeftUp, Folder } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Link } from "react-router";
 import { useT } from "@/lib/i18n";
 import { folderSearch, type LibraryFolderPage } from "../lib/libraryFolders";
@@ -7,8 +8,32 @@ import { folderSearch, type LibraryFolderPage } from "../lib/libraryFolders";
 // as Finder's column. It lists the open folder's subfolders with a step up to
 // its parent; choosing one opens it, so the Media beside it follow and the
 // list moves down into it. Everything comes from the open folder's own read.
-export function LibraryFolderList({ page }: { page: LibraryFolderPage | null }) {
+export function LibraryFolderList({
+  page,
+  failed,
+}: {
+  page: LibraryFolderPage | null;
+  /** The open folder's read failed; the content beside the pane says so and offers Retry. */
+  failed: boolean;
+}) {
   const t = useT();
+  const navRef = useRef<HTMLElement>(null);
+  const steppedRef = useRef(false);
+
+  // A step replaces the link that held focus, so focus returns to the list for
+  // the next one, unless the viewer has moved it elsewhere meanwhile.
+  useEffect(() => {
+    if (!page || !steppedRef.current) return;
+    steppedRef.current = false;
+    if (!document.activeElement || document.activeElement === document.body)
+      navRef.current?.focus({ preventScroll: true });
+  }, [page]);
+
+  function onStep() {
+    steppedRef.current = true;
+  }
+
+  if (!page && failed) return null;
   if (!page) return <p className="bf-folder-tree-note">{t("loading")}</p>;
 
   const crumbs = page.crumbs;
@@ -25,10 +50,16 @@ export function LibraryFolderList({ page }: { page: LibraryFolderPage | null }) 
         : null;
 
   return (
-    <nav aria-label={t("libraryFoldersListLabel")} className="bf-folder-tree">
+    <nav
+      ref={navRef}
+      tabIndex={-1}
+      aria-label={t("libraryFoldersListLabel")}
+      className="bf-folder-tree"
+    >
       {parent && (
         <Link
           to={{ search: parent.search }}
+          onClick={onStep}
           className="bf-folder-node bf-folder-up"
           aria-label={t("libraryFoldersUpTo", { name: parent.name })}
         >
@@ -50,6 +81,7 @@ export function LibraryFolderList({ page }: { page: LibraryFolderPage | null }) 
             <li key={folder.path}>
               <Link
                 to={{ search: folderSearch(folder.path) }}
+                onClick={onStep}
                 className="bf-folder-node"
                 aria-label={`${folder.name}, ${t("libraryBrowseCount", { count: folder.mediaCount })}`}
               >

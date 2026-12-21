@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -523,6 +523,48 @@ describe("Library folder tree (CORE-3853)", () => {
     await user.keyboard("{Enter}");
     expect(handle).toHaveAttribute("aria-valuenow", "288");
     expect(window.localStorage.getItem("beamfall.folderPaneWidth")).toBeNull();
+  });
+
+  it("resizes from the drawn width when half the split is narrower than the saved one", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => folderFor(request));
+    window.localStorage.setItem("beamfall.folderPaneWidth", "640");
+    const splitWidth = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(888);
+    try {
+      renderAt("/n/archive/all?view=folders");
+      const handle = await screen.findByRole("separator", { name: "Resize folder pane" });
+      expect(handle).toHaveAttribute("aria-valuenow", "444");
+      expect(handle).toHaveAttribute("aria-valuemax", "444");
+
+      // Nothing moves past the cap, so the saved width survives.
+      fireEvent.keyDown(handle, { key: "ArrowRight" });
+      expect(window.localStorage.getItem("beamfall.folderPaneWidth")).toBe("640");
+
+      fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 500 });
+      fireEvent.pointerMove(handle, { pointerId: 1, clientX: 400 });
+      expect(handle).toHaveAttribute("aria-valuenow", "344");
+      fireEvent.pointerUp(handle, { pointerId: 1, clientX: 400 });
+      expect(window.localStorage.getItem("beamfall.folderPaneWidth")).toBe("344");
+    } finally {
+      splitWidth.mockRestore();
+    }
+  });
+
+  it("keeps focus in the one-level pane after a step and drops Loading when a read fails", async () => {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+      if (request.path === "/a/Trips") throw new Error("offline");
+      return folderFor(request);
+    });
+    window.localStorage.setItem("beamfall.folderPaneMode", "list");
+    const user = userEvent.setup();
+    renderAt("/n/archive/all?view=folders");
+
+    await user.click(await screen.findByRole("link", { name: "a, 4 items" }));
+    const trips = await screen.findByRole("link", { name: "Trips, 1 item" });
+    await waitFor(() => expect(screen.getByRole("navigation", { name: "Folders" })).toHaveFocus());
+
+    await user.click(trips);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
   });
 
   it("shows a single-root Library's root expanded", async () => {

@@ -35,18 +35,27 @@ a folder, Left collapses it or moves to its parent, and Enter or Space opens the
 - **WHEN** a viewer focuses a folder in the tree and presses Right, then Left
 - **THEN** Right shows the folder's subfolders without opening it, and Left hides them again
 
-### Requirement: The folder pane can be resized and shown one level at a time
+### Requirement: The folder pane can be resized
 
 On wide screens the folder pane SHALL have a window-splitter handle that resizes it by pointer
 drag and by keyboard (Left and Right step, Home and End jump to the limits, Enter restores the
-default), and the browser SHALL remember the chosen width. The pane SHALL offer a one-level mode
-that lists only the open folder's subfolders with a step up to its parent; choosing one SHALL open
-it, so the Media beside the pane and the breadcrumb follow. The browser SHALL remember the mode.
+default), up to half the view. The browser SHALL remember the chosen width.
 
 #### Scenario: Resizing the pane
 
 - **WHEN** a viewer drags the handle between the folder pane and the open folder
 - **THEN** the pane takes the new width and keeps it on the next visit
+
+#### Scenario: A saved width wider than half the view
+
+- **WHEN** the saved width exceeds half the view and the viewer moves the handle
+- **THEN** the pane resizes from the width it is drawn at
+
+### Requirement: The folder pane can show one level at a time
+
+The folder pane SHALL offer a one-level mode that lists only the open folder's subfolders with a
+step up to its parent. Choosing one SHALL open it, so the Media beside the pane and the breadcrumb
+follow. The browser SHALL remember the mode.
 
 #### Scenario: Stepping one level at a time
 
