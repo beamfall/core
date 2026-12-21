@@ -15,6 +15,7 @@ import {
   type LibraryFolderPage,
   type LibraryFolderRequest,
 } from "../lib/libraryFolders";
+import { MAX_QUEUE } from "../lib/watchQueue";
 import type { HostedPlayerProps } from "../player/PlayerHost";
 import { LibraryBrowsePage } from "./LibraryBrowsePage";
 
@@ -943,6 +944,23 @@ describe("video click and watch layout (CORE-4977)", () => {
     await screen.findByRole("link", { name: /Clip v3/ });
     expect(screen.getByTestId("playing")).toHaveTextContent("v2");
   });
+
+  it("queues every loaded video, past the cap for queues kept in history", async () => {
+    window.localStorage.setItem("beamfall.libraryWatch.lib", "true");
+    const items = Array.from({ length: MAX_QUEUE + 1 }, (_, index) => ({
+      ...media(`v${index}`),
+      mediaClass: "video",
+    }));
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => ({
+      ...folderFor(request),
+      total: items.length,
+      items: request.offset ? [] : items,
+    }));
+    renderAt("/n/archive/all?view=folders&folder=%2Fa");
+    fireEvent.click(await screen.findByText("Clip v0"));
+    expect(screen.getByTestId("queue").textContent).toBe(items.map((item) => item.id).join(","));
+    // Drawing this many rows takes seconds on a busy machine.
+  }, 30_000);
 
   it("stops when another display is chosen, and remembers the layout", async () => {
     const user = userEvent.setup();

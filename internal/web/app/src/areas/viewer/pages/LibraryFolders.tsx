@@ -52,7 +52,7 @@ import {
   writeWatchLayout,
 } from "../lib/libraryWatch";
 import { useLibraryChoice } from "../lib/useLibraryChoice";
-import { navTitleState, newStartID, playQueueOf, queueWindow } from "../lib/watchQueue";
+import { navTitleState, newStartID, playQueueOf } from "../lib/watchQueue";
 import { usePlayerHost, type WatchEntry } from "../player/PlayerHost";
 
 const PANE_MODES = [
@@ -198,7 +198,9 @@ export function LibraryFolders({
       search: "",
       state: {
         ...navTitleState(identity, item.title),
-        queue: queueWindow(videos, item.id),
+        // Whole, not a queueWindow: that cap keeps history entries small, and
+        // this queue never enters one.
+        queue: videos,
         queueIdentity: identity,
         explicitQueue: true,
         startID: newStartID(),
