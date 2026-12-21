@@ -686,6 +686,21 @@ raise SystemExit(99)
         signal_group.assert_not_called()
         kill.assert_not_called()
 
+    def test_parent_allows_last_darwin_disarm_retry(self) -> None:
+        guardian = mock.Mock(returncode=0)
+        read_fd, write_fd = os.pipe()
+        try:
+            with mock.patch.object(sys, "platform", "darwin"):
+                self.assertTrue(PROCESS_SUPERVISOR.stop_guardian(
+                    guardian, write_fd, 77, "a" * 48, frozenset()
+                ))
+            self.assertGreaterEqual(
+                guardian.wait.call_args.kwargs["timeout"],
+                1.0 + sum(PROCESS_SUPERVISOR.DISARM_RETRY_DELAYS),
+            )
+        finally:
+            os.close(read_fd)
+
     def test_slow_green_guardian_remains_a_successful_disarm(self) -> None:
         read_fd, write_fd = os.pipe()
         guardian = mock.Mock()
@@ -841,6 +856,55 @@ raise SystemExit(99)
             ) as read, mock.patch.object(PROCESS_SUPERVISOR.time, "sleep"):
                 self.assertEqual(PROCESS_SUPERVISOR.owned_process_ids(None, "a" * 48), expected)
                 self.assertEqual(read.call_count, 6 if outcome is busy else 2)
+
+    def test_busy_exit_needs_retirement_and_a_fresh_inventory(self) -> None:
+        supervisor = PROCESS_SUPERVISOR
+        busy = supervisor.PROCARGS_TRANSIENT
+        for retired, next_pids, expected in (
+            (True, [], ([], False)),
+            (True, [300], ([(300, 2)], False)),
+            (False, [], ([], True)),
+        ):
+            with self.subTest(retired=retired, next_pids=next_pids), mock.patch.object(
+                supervisor, "all_process_ids", side_effect=[[200], next_pids]
+            ) as scans, mock.patch.object(
+                supervisor, "process_matches_effective_uid", return_value=True
+            ), mock.patch.object(
+                supervisor, "process_identity",
+                side_effect=lambda pid: (300, 2) if pid == 300 else next(generations),
+            ), mock.patch.object(
+                supervisor, "process_has_token",
+                side_effect=lambda pid, *_: True if pid == 300 else next(reads),
+            ), mock.patch.object(
+                supervisor, "pid_retired", return_value=retired
+            ), mock.patch.object(supervisor.time, "sleep"):
+                generations = iter([(200, 1)] + [None] * 6)
+                reads = iter([busy] + [False] * 6)
+                self.assertEqual(supervisor.owned_process_ids(None, "a" * 48), expected)
+                self.assertEqual(scans.call_count, 2 if retired else 1)
+
+    def test_confirmation_rechecks_busy_process_after_regular_backoff(self) -> None:
+        supervisor = PROCESS_SUPERVISOR
+        busy = supervisor.PROCARGS_TRANSIENT
+        for outcome, expected in (
+            (False, []),
+            (True, ["owned"]),
+            (busy, ["? ? ? ? <process inventory indeterminate>"]),
+        ):
+            with self.subTest(outcome=outcome), mock.patch.object(
+                supervisor, "all_process_ids", return_value=[200]
+            ), mock.patch.object(
+                supervisor, "process_matches_effective_uid", return_value=True
+            ), mock.patch.object(
+                supervisor, "process_identity", return_value=(200, 1)
+            ), mock.patch.object(
+                supervisor, "process_has_token", side_effect=[busy] * 9 + [outcome]
+            ) as reads, mock.patch.object(
+                supervisor, "process_inventory_row", return_value="owned"
+            ), mock.patch.object(supervisor.time, "sleep"):
+                rows = supervisor.owned_process_inventory(None, "a" * 48, confirmation=True)
+                self.assertEqual(rows, expected)
+                self.assertEqual(reads.call_count, 10)
 
     def test_procargs_image_without_environment_is_hidden(self) -> None:
         def image(argv: list[bytes], env: list[bytes]) -> bytes:

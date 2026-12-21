@@ -45,6 +45,7 @@ ProcessIdentity = tuple[int, int]
 # instead (CORE-3962).
 ENVIRONMENT_HIDDEN = "environment-hidden"
 PROCARGS_TRANSIENT = "procargs-transient"
+DISARM_RETRY_DELAYS = (0.1, 0.2, 0.4, 0.8)
 
 
 class InspectionIndeterminate(RuntimeError):
@@ -470,6 +471,9 @@ def owned_process_ids(
     session_id: Optional[int],
     token: str,
     preexisting_indeterminate: frozenset[ProcessIdentity] = frozenset(),
+    *,
+    extra_delays: tuple[float, ...] = (),
+    rescans: int = 2,
 ) -> tuple[list[ProcessIdentity], bool]:
     token_entry = f"{token_env_name(token)}={token}".encode()
     darwin_buffer = (
@@ -566,27 +570,53 @@ def owned_process_ids(
     # KERN_PROCARGS2 can fail with EIO during exec. Retry only unresolved
     # reads, sharing one bounded backoff across the sweep. Never transfer a
     # result across PID generations or discard evidence already collected.
-    for delay in (0, 0.002, 0.008, 0.025, 0.055):
+    # Only the final disarm inventory waits longer for a live busy
+    # process. Keep signal and quiescence sweeps responsive.
+    delays = (0, 0.002, 0.008, 0.025, 0.055)
+    retired = False
+    for index, delay in enumerate(delays + extra_delays):
         if not retry:
             break
+        if index >= len(delays):
+            if found or indeterminate:
+                break
+            # Share one disarm budget across any fresh sweeps.
+            extra_delays = extra_delays[1:]
         if delay:
             time.sleep(delay)
         for pid, identity in list(retry.items()):
             match = process_has_token(pid, token_entry, darwin_buffer)
             if match is PROCARGS_TRANSIENT:
                 continue
-            del retry[pid]
-            if match is None or process_identity(pid) != identity:
+            current = process_identity(pid)
+            if match is False and current is None:
+                # Darwin can return EIO during exec, then ESRCH while the
+                # process exits. Missing metadata alone never proves exit.
+                if not pid_retired(pid):
+                    continue
+                retired = True
+            elif match is None or current != identity:
                 indeterminate = True
             elif match is True:
                 found.append(identity)
             elif match is ENVIRONMENT_HIDDEN:
                 hidden[pid] = identity
+            del retry[pid]
     if retry:
         indeterminate = True
     for identity in hidden_descendants_of_owned(hidden, found):
         if identity not in found:
             found.append(identity)
+    if retired:
+        # An exiting process could have forked after enumeration. Require
+        # another complete sweep, never clearing other evidence or looping
+        # indefinitely on a host with continuous process churn.
+        if found or indeterminate or not rescans:
+            return found, True
+        return owned_process_ids(
+            session_id, token, preexisting_indeterminate,
+            extra_delays=extra_delays, rescans=rescans - 1,
+        )
     return found, indeterminate
 
 
@@ -863,9 +893,12 @@ def owned_process_inventory(
     session_id: Optional[int],
     token: str,
     preexisting_indeterminate: frozenset[ProcessIdentity] = frozenset(),
+    *,
+    confirmation: bool = False,
 ) -> list[str]:
     pids, indeterminate = owned_process_ids(
-        session_id, token, preexisting_indeterminate
+        session_id, token, preexisting_indeterminate,
+        extra_delays=DISARM_RETRY_DELAYS if confirmation else (),
     )
     rows: list[str] = []
     for pid, _started in sorted(pids):
@@ -916,7 +949,9 @@ def guardian_main(
         return 0
     reported = False
     disarm_inventory = (
-        owned_process_inventory(session_id, token, preexisting_indeterminate)
+        owned_process_inventory(
+            session_id, token, preexisting_indeterminate, confirmation=True
+        )
         if disarmed
         else []
     )
@@ -1095,7 +1130,9 @@ def stop_guardian(
     finally:
         os.close(control_fd)
     try:
-        guardian.wait(timeout=1.0)
+        # Don't race the guardian's final Darwin process-table confirmation.
+        extra = sum(DISARM_RETRY_DELAYS) if sys.platform == "darwin" else 0
+        guardian.wait(timeout=1.0 + extra)
     except subprocess.TimeoutExpired:
         reap_owned(
             session_id,
