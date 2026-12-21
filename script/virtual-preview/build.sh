@@ -4,7 +4,7 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git -C "${PLUGIN_REPO:-../beamfall-plugin-livetv}" archive 1640576e58fb948aef65ab046b53778fc3e4b537 | tar -x -C "$work"
-git -C "${FILM_REPO:-../beamfall-plugin-filmtv}" archive cd32104df6f4f64c695d910aeada2a4bcc82443f viewingorder | tar -x -C "$work"
+git -C "${FILM_REPO:-../beamfall-plugin-filmtv}" archive b488ce55a01333109a9d4bf46591d9a368be5186 viewingorder | tar -x -C "$work"
 mkdir "$work/preview"
 cp script/virtual-preview/main_js.go "$work/preview/main.go"
 (cd "$work" && GOWORK=off GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o channels.wasm ./preview)

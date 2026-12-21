@@ -23,9 +23,7 @@ export function recommendations(
   for (const { group } of entries) {
     if (!group || suggestions.has(group.id)) continue;
     const children = groups.get(group.id) ?? [];
-    const samples = children
-      .slice(0, 40)
-      .map((item) => item.title + " " + (item.summary ?? "").slice(0, 500));
+    const samples = children.map((item) => item.title + " " + (item.summary ?? ""));
     const result = plugin && recommend?.(plugin, group.title, samples);
     const suggestion = {
       name: group.title,

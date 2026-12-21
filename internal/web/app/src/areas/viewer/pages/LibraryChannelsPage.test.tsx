@@ -429,3 +429,25 @@ it("pins Next Up over an automatic choice and clears only that override", async 
     save.mockRestore();
   }
 });
+
+it("checks later episodes for continuity evidence", () => {
+  const group = { id: "s", title: "Series" };
+  const children = Array.from({ length: 42 }, (_, i) => ({
+    id: String(i),
+    kind: "media",
+    title: i === 41 ? "Part 2" : "Title",
+  }));
+  const recommend = vi.fn((_plugin: string, _title: string, items: string[]) => ({
+    independent: !items.some((title) => title.includes("Part 2")),
+    reason: "continuity",
+  }));
+  const result = recommendations(
+    [{ group, id: "a", title: "Pilot", duration: 100 }],
+    new Map([[group.id, children]]),
+    "plugin",
+    new Map(),
+    recommend,
+  );
+  expect(result.independent.size).toBe(0);
+  expect(recommend.mock.calls[0][2]).toHaveLength(42);
+});

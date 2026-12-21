@@ -60,7 +60,7 @@ async function loadProvider(): Promise<Tune> {
     beamfallVirtualTune: Tune;
   };
   const go = new host.Go();
-  const response = await fetch(base + "channels.wasm?v=cd32104");
+  const response = await fetch(base + "channels.wasm?v=b488ce5");
   if (!response.ok) throw new Error("Missing preview provider");
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
   void go.run(instance);
