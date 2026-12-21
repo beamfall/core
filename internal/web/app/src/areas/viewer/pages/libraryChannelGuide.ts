@@ -2,6 +2,7 @@ import { graphql } from "@/lib/api";
 import type { EntityFilter, SourceItem } from "@/lib/graphql/types";
 import { fetchSourceItems } from "@/lib/graphql/viewer";
 import type { LibraryItemsGrouping } from "../lib/libraryBrowse";
+import { channelArtwork } from "./channelArtwork";
 
 import { folderVideos } from "./channelFolders";
 export type Channel = {
@@ -27,7 +28,7 @@ type Stored = {
 };
 const fields = "id libraryID profileID name ordering repeat sourceExpr";
 export const hour = 3600000;
-export type Entry = { id: string; title: string; duration: number };
+export type Entry = { id: string; title: string; duration: number; image?: string; tint?: string };
 export type Slot = { id: string; title: string; start: number; end: number };
 type Tune = (
   items: Entry[],
@@ -68,7 +69,7 @@ export function channelItems(rows: SourceItem[], library: string): Entry[] {
       duration <= 0
     )
       return [];
-    return [{ id: row.id, title: row.title, duration }];
+    return [{ id: row.id, title: row.title, duration, ...channelArtwork(row) }];
   });
 }
 
@@ -195,7 +196,7 @@ export async function lineup(c: Channel, signal: AbortSignal) {
   const data = await graphql<{ libraryItems: { items: SourceItem[] | null } }>(
     `query ChannelLineup($libraryID: String!, $sort: String, $seed: String, $groupFilters: Map) {
       libraryItems(libraryID: $libraryID, sort: $sort, direction: "asc", seed: $seed, groupFilters: $groupFilters, limit: 200) {
-        items { id kind title locked mediaClass durationSeconds }
+        items { id kind title locked mediaClass durationSeconds artwork { poster dominantColor } artworkSlots container { id artwork { poster dominantColor } } engagement { completed } }
       }
     }`,
     {

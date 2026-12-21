@@ -12,6 +12,7 @@ import { useSession, useViewerIdentity } from "@/lib/session";
 import { ViewerActions } from "../components/ViewerActions";
 import { usePlayer } from "../player/usePlayer";
 import { ChannelEditor } from "./ChannelEditor";
+import { programmeColour } from "./channelArtwork";
 import { folderStations } from "./channelFolders";
 import {
   type Channel,
@@ -277,9 +278,11 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
           const row = rows[channel.id];
           if (!row || row.channel !== channel || !engine)
             return { channel, slots: [], status: "Loading…" };
+          const entries = new Map(row.items.map((item) => [item.id, item]));
           const plan = row.items.length ? engine(row.items, start, channel.id) : null;
           return {
             channel,
+            entries,
             slots: plan ? guideSlots(plan.slots, start + span) : [],
             status: row.error ? "Could not load schedule" : "Off air · no timed media",
           };
@@ -434,7 +437,7 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
               </div>
             ))}
           </div>
-          {schedules.map(({ channel, slots, status }) => (
+          {schedules.map(({ channel, slots, status, entries }) => (
             <div key={channel.id} className="flex border-b last:border-0">
               <div className="sticky left-0 z-10 flex w-40 shrink-0 items-center gap-1 border-r bg-background px-2 sm:w-52">
                 <Button
@@ -484,6 +487,13 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
                   const a = Math.max(start, slot.start),
                     b = Math.min(start + span, slot.end),
                     on = slot.start <= now && slot.end > now;
+                  const entry = entries?.get(slot.id);
+                  const accent = programmeColour(slot.id);
+                  const tint = entry?.tint
+                    ? "color-mix(in srgb, " + entry.tint + " 38%, " + accent + ")"
+                    : accent;
+                  const fill =
+                    "color-mix(in srgb, " + tint + (on ? " 46%" : " 34%") + ", var(--night-950))";
                   const label = slot.title + " · " + clock(slot.start) + " – " + clock(slot.end);
                   return (
                     <div
@@ -498,15 +508,54 @@ function Guide({ libraries, profile, manager, modes }: Props & { modes: Map<stri
                         title={label}
                         aria-label={on ? "Join live · " + label : label}
                         variant={on ? "secondary" : "outline"}
-                        className={
-                          "h-full w-full min-w-0 justify-start overflow-hidden rounded-md border-r px-0 text-left " +
-                          (on ? "bg-primary-action/15 ring-1 ring-inset ring-primary-action" : "")
-                        }
+                        className="@container relative isolate h-full w-full min-w-0 justify-start overflow-hidden rounded-md border px-0 text-left hover:brightness-125"
+                        style={{
+                          color: "var(--paper-50)",
+                          backgroundColor: fill,
+                          borderColor: on
+                            ? "var(--paper-100)"
+                            : "color-mix(in srgb, " + tint + " 52%, var(--night-950))",
+                        }}
                         onClick={() => (on ? tune(channel) : setDetail({ channel, slot }))}
                       >
-                        <span className="block min-w-0 truncate px-2">
+                        {entry?.image && b - a >= hour / 8 && (
+                          <img
+                            key={entry.image}
+                            src={entry.image}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              e.currentTarget.hidden = true;
+                            }}
+                            className="pointer-events-none absolute inset-y-0 right-0 h-full w-1/2 max-w-72 object-cover object-[center_32%] opacity-85"
+                            style={{
+                              maskImage: "linear-gradient(to right, transparent, currentColor 72%)",
+                            }}
+                          />
+                        )}
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-0"
+                          style={{
+                            background:
+                              "linear-gradient(105deg, var(--night-950), transparent 95%)",
+                            opacity: 0.42,
+                          }}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-y-0 left-0 w-1"
+                          style={{ backgroundColor: accent }}
+                        />
+                        <span
+                          className="relative hidden min-w-0 truncate pl-3 pr-2 @min-[60px]:block"
+                          style={{
+                            textShadow: "0 1px 3px var(--night-950), 0 0 6px var(--night-950)",
+                          }}
+                        >
                           <span className="block truncate font-semibold">{slot.title}</span>
-                          <span className="block truncate text-xs opacity-75">
+                          <span className="block truncate text-xs opacity-90">
                             {on ? "On air · " : ""}
                             {clock(slot.start)} – {clock(slot.end)}
                           </span>

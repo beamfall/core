@@ -232,3 +232,23 @@ it("handles a filtered library with no matching titles", async () => {
     request.mockRestore();
   }
 });
+
+import { channelArtwork, programmeColour } from "./channelArtwork";
+
+it("uses wide artwork, protects unplayed stills and colours missing art consistently", () => {
+  const item: SourceItem = {
+    id: "a",
+    title: "A",
+    kind: "media",
+    mediaClass: "video",
+    artworkSlots: { banner: "/wide", thumb: "/still" },
+    artwork: { poster: "/poster", dominantColor: "invalid" },
+  };
+  expect(channelArtwork(item)).toEqual({ image: "/wide?bucket=w320", tint: undefined });
+  expect(channelArtwork(item, true).image).toBe("/poster?bucket=w320");
+  expect(
+    channelArtwork({ ...item, container: { id: "s", title: "S", artwork: { poster: "/parent" } } })
+      .image,
+  ).toBe("/parent?bucket=w320");
+  expect(programmeColour("a")).not.toBe(programmeColour("b"));
+});

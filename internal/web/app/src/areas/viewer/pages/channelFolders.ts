@@ -1,4 +1,5 @@
 import { fetchLibraryFolder } from "../lib/libraryFolders";
+import { channelArtwork } from "./channelArtwork";
 import type { Channel, Entry } from "./libraryChannelGuide";
 
 // Visit catalog children only. A moved or inaccessible folder must never
@@ -43,7 +44,12 @@ export async function folderVideos(
           continue;
         const duration = row.durationSeconds ?? 0;
         if (duration > 0 && Number.isSafeInteger(duration))
-          videos.set(row.id, { id: row.id, title: row.title, duration });
+          videos.set(row.id, {
+            id: row.id,
+            title: row.title,
+            duration,
+            ...channelArtwork(row, true),
+          });
       }
       offset += page.items.length;
       if (!page.items.length || offset >= page.total) break;
