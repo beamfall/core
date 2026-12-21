@@ -20,7 +20,7 @@ func TestLibraryPageChecksOwnerAndPlaybackPolicy(t *testing.T) {
 		if v["libraryID"] != "a" || v["query"] != "match" || v["offset"] != float64(12) || v["quality"] != "HD" || r.Header.Get("X-Beamfall-Profile") != "viewer" {
 			t.Errorf("wrong scope %v", v)
 		}
-		w.Write([]byte(`{"data":{"libraryItems":{"total":24,"items":[{"id":"ok","libraryID":"a","mediaClass":"audio","playsAlone":true},{"id":"secret","libraryID":"b"},{"id":"secret","libraryID":"a","locked":true}],"letters":[{"letter":"M","offset":12,"count":3}],"facets":{"decades":[2000]}}}}`))
+		w.Write([]byte(`{"data":{"libraryItems":{"total":24,"items":[{"id":"ok","libraryID":"a","mediaClass":"audio","playsAlone":true,"engagement":{"positionSeconds":31}},{"id":"secret","libraryID":"b"},{"id":"secret","libraryID":"a","locked":true}],"letters":[{"letter":"M","offset":12,"count":3}],"facets":{"decades":[2000]}}}}`))
 	}))
 	defer srv.Close()
 	o := owner{client: srv.Client(), endpoint: srv.URL, pin: "p", profile: "viewer"}
@@ -31,7 +31,7 @@ func TestLibraryPageChecksOwnerAndPlaybackPolicy(t *testing.T) {
 		return ok, w.Body.String()
 	}
 	ok, body := read(`{"libraryID":"b","limit":4,"sort":"title","direction":"asc","quality":"HD"}`)
-	if !ok || strings.Contains(body, "secret") || !strings.Contains(body, `"playsAlone":true`) || !strings.Contains(body, `"more":true`) || !strings.Contains(body, `"letter":"M"`) {
+	if !ok || strings.Contains(body, "engagement") || strings.Contains(body, "secret") || !strings.Contains(body, `"playsAlone":true`) || !strings.Contains(body, `"more":true`) || !strings.Contains(body, `"letter":"M"`) {
 		t.Fatal(body)
 	}
 	for _, opts := range []string{`{"limit":101,"sort":"title","direction":"asc"}`, `{"limit":1,"sort":"random","direction":"asc"}`, `{"limit":1,"sort":"unknown","direction":"asc"}`} {
@@ -93,6 +93,44 @@ func TestDiscoveryChecksSeedAndLibrary(t *testing.T) {
 			if ok != (id == "seed") || strings.Contains(w.Body.String(), "secret") || ok && !strings.Contains(w.Body.String(), `"id":"ok"`) {
 				t.Fatalf("%s %s %s", index, id, w.Body.String())
 			}
+		}
+	}
+}
+
+func TestOwnerKeepsProfileActivityPrivate(t *testing.T) {
+	if strings.Contains(catalogFields, "engagement") {
+		t.Fatal("activity requested by catalog")
+	}
+	o := owner{}
+	for _, opts := range []string{
+		`{"limit":1,"sort":"plays","direction":"asc"}`,
+		`{"limit":1,"sort":"last-watched","direction":"asc"}`,
+		`{"limit":1,"sort":"rating","direction":"desc"}`,
+		`{"limit":1,"sort":"title","direction":"asc","watch":"watched"}`,
+		`{"limit":1,"sort":"title","direction":"asc","minRating":4}`,
+	} {
+		req := httptest.NewRequest("GET", "/catalog?library=a&index=library&value="+url.QueryEscape(opts), nil)
+		if o.catalogIndex(httptest.NewRecorder(), req, library{ID: "a", Mode: "browse"}, 0) {
+			t.Error(opts)
+		}
+	}
+	for _, kind := range []string{"recently-played", "next-up", "most-played", "continue-watching"} {
+		req := httptest.NewRequest("GET", "/catalog?library=a&index=shelf&kind="+kind, nil)
+		if o.catalogIndex(httptest.NewRecorder(), req, library{ID: "a", Mode: "browse"}, 0) {
+			t.Error(kind)
+		}
+	}
+}
+
+func TestCoreOriginRequiredBeforeEnrollment(t *testing.T) {
+	for _, raw := range []string{"http://127.0.0.1:8080", "http://[::1]", "https://core.example"} {
+		if !validCoreOrigin(raw) {
+			t.Error(raw)
+		}
+	}
+	for _, raw := range []string{"", "http://core.example", "http://127.0.0.1.example", "https://user@core.example", "https://core.example/path", "https://core.example?token=secret", "file:///test"} {
+		if validCoreOrigin(raw) {
+			t.Error(raw)
 		}
 	}
 }

@@ -17,8 +17,12 @@ func (o *owner) libraryPage(r *http.Request, lib library, offset int, value stri
 	if json.Unmarshal([]byte(value), &opts) != nil || opts.Limit < 1 || opts.Limit > 100 || len(opts.GroupFilters) > 12 || len(opts.Seed) > 120 || (opts.Direction != "asc" && opts.Direction != "desc") {
 		return false
 	}
+	// Never use an owner profile as an oracle for a guest filter.
+	if opts.Watch != "" || opts.MinRating != 0 {
+		return false
+	}
 	switch opts.Sort {
-	case "title", "year", "added", "duration", "last-watched", "rating", "release-date", "audience-score", "plays", "random":
+	case "title", "year", "added", "duration", "release-date", "audience-score", "random":
 	default:
 		return false
 	}
@@ -26,12 +30,12 @@ func (o *owner) libraryPage(r *http.Request, lib library, offset int, value stri
 		return false
 	}
 	vars := map[string]any{"libraryID": lib.ID, "offset": offset, "limit": opts.Limit, "query": r.URL.Query().Get("q"), "sort": opts.Sort, "direction": opts.Direction}
-	for key, v := range map[string]string{"quality": opts.Quality, "watch": opts.Watch, "seed": opts.Seed} {
+	for key, v := range map[string]string{"quality": opts.Quality, "seed": opts.Seed} {
 		if v != "" {
 			vars[key] = v
 		}
 	}
-	for key, v := range map[string]int{"minRating": opts.MinRating, "yearFrom": opts.YearFrom, "yearTo": opts.YearTo} {
+	for key, v := range map[string]int{"yearFrom": opts.YearFrom, "yearTo": opts.YearTo} {
 		if v != 0 {
 			vars[key] = v
 		}
@@ -55,7 +59,7 @@ func (o *owner) libraryPage(r *http.Request, lib library, offset int, value stri
 			}
 		}
 	}
-	const query = "query LibraryItems($libraryID:String!,$sort:String,$direction:String,$offset:Int,$limit:Int,$query:String,$seed:String,$watch:String,$quality:String,$minRating:Int,$yearFrom:Int,$yearTo:Int,$groupFilters:Map){libraryItems(libraryID:$libraryID,sort:$sort,direction:$direction,offset:$offset,limit:$limit,query:$query,seed:$seed,watch:$watch,quality:$quality,minRating:$minRating,yearFrom:$yearFrom,yearTo:$yearTo,groupFilters:$groupFilters){total letters{letter offset count} items{" + catalogFields + "} facets{groupings{kind title values} decades qualities}}}"
+	const query = "query LibraryItems($libraryID:String!,$sort:String,$direction:String,$offset:Int,$limit:Int,$query:String,$seed:String,$quality:String,$yearFrom:Int,$yearTo:Int,$groupFilters:Map){libraryItems(libraryID:$libraryID,sort:$sort,direction:$direction,offset:$offset,limit:$limit,query:$query,seed:$seed,quality:$quality,yearFrom:$yearFrom,yearTo:$yearTo,groupFilters:$groupFilters){total letters{letter offset count} items{" + catalogFields + "} facets{groupings{kind title values} decades qualities}}}"
 	if o.query(r.Context(), query, vars, &data) != nil || data.LibraryItems == nil {
 		return false
 	}

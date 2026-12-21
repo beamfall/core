@@ -42,7 +42,7 @@ func (o *owner) household(ctx context.Context, libraryID string) ([]sharedCollec
 	return visible, nil
 }
 
-const catalogFields = "id title libraryID locked mediaClass playsAlone byline year container {id title} sequence index summary durationSeconds certification audienceScore engagement {positionSeconds durationSeconds completed}"
+const catalogFields = "id title libraryID locked mediaClass playsAlone byline year container {id title} sequence index summary durationSeconds certification audienceScore"
 
 // The catalog lease and current library policy have already been checked.
 // A value selects a page within one group, never an arbitrary GraphQL query.
@@ -83,7 +83,7 @@ func (o *owner) catalogIndex(w http.ResponseWriter, r *http.Request, lib library
 			return false
 		}
 		switch opts.Sort {
-		case "title", "plays", "added":
+		case "title", "added":
 		default:
 			if !strings.HasPrefix(opts.Sort, "field:") || !safeID.MatchString(strings.TrimPrefix(opts.Sort, "field:")) {
 				return false
@@ -206,7 +206,7 @@ func (o *owner) catalogIndex(w http.ResponseWriter, r *http.Request, lib library
 		value = ""
 	case "shelf":
 		switch kind {
-		case "recently-played", "recently-added", "continue-watching", "next-up", "most-played":
+		case "recently-added":
 			if value != "" {
 				return false
 			}

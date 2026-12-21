@@ -15,6 +15,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -81,11 +82,6 @@ type item struct {
 	Duration      int      `json:"durationSeconds,omitempty"`
 	Certification string   `json:"certification,omitempty"`
 	Score         *float64 `json:"audienceScore,omitempty"`
-	Engagement    *struct {
-		Position  int  `json:"positionSeconds"`
-		Duration  int  `json:"durationSeconds"`
-		Completed bool `json:"completed"`
-	} `json:"engagement,omitempty"`
 }
 
 func check(e error) {
@@ -100,7 +96,24 @@ func random() string {
 	return hex.EncodeToString(b)
 }
 
+// Enrollment cookies may travel over plaintext only to a literal loopback address.
+func validCoreOrigin(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || raw != u.Scheme+"://"+u.Host {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	return u.Scheme == "http" && err == nil && ip.IsLoopback()
+}
+
 func main() {
+	endpoint := os.Getenv("CORE_URL")
+	if !validCoreOrigin(endpoint) {
+		log.Fatal("CORE_URL must be an HTTPS origin or loopback HTTP origin")
+	}
 	cert, e := tls.LoadX509KeyPair("owner.crt", "owner.key")
 	check(e)
 	peers := x509.NewCertPool()
@@ -111,7 +124,7 @@ func main() {
 	if !peers.AppendCertsFromPEM(guestCert) {
 		log.Fatal("missing peer")
 	}
-	o := &owner{endpoint: os.Getenv("CORE_URL"), guest: os.Getenv("GUEST_PROFILE"), pin: strings.TrimSpace(string(guestPin)), client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, cookies: map[string]string{}, streams: map[string]stream{}}
+	o := &owner{endpoint: endpoint, guest: os.Getenv("GUEST_PROFILE"), pin: strings.TrimSpace(string(guestPin)), client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, cookies: map[string]string{}, streams: map[string]stream{}}
 	if o.guest == "" || len(o.pin) != 64 {
 		log.Fatal("missing binding")
 	}
@@ -466,7 +479,7 @@ func (o *owner) catalog(w http.ResponseWriter, r *http.Request) bool {
 	more := false
 	if len(ids) > 0 {
 		var data struct{ SourceItems []item }
-		if o.query(ctx, "query SourceItems($ids:[String!],$q:String,$offset:Int){sourceItems(kind:\"all-items\",libraryIDs:$ids,query:$q,offset:$offset,limit:37){id title libraryID locked mediaClass playsAlone byline year container {id title} sequence index summary durationSeconds certification audienceScore engagement {positionSeconds durationSeconds completed}}}", map[string]any{"ids": ids, "q": q.Get("q"), "offset": offset}, &data) != nil {
+		if o.query(ctx, "query SourceItems($ids:[String!],$q:String,$offset:Int){sourceItems(kind:\"all-items\",libraryIDs:$ids,query:$q,offset:$offset,limit:37){"+catalogFields+"}}", map[string]any{"ids": ids, "q": q.Get("q"), "offset": offset}, &data) != nil {
 			return false
 		}
 		more = len(data.SourceItems) > 36
@@ -497,8 +510,8 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 	var data struct {
 		Streams  []struct{ Kind, URL string }
 		Timeline struct {
-			PositionSeconds, DurationSeconds int
-			ResumableAudio                   bool
+			DurationSeconds int
+			ResumableAudio  bool
 		}
 		MediaClass string
 	}
@@ -527,7 +540,6 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 			result["resumableAudio"] = data.Timeline.ResumableAudio
 		}
 		if duration > 0 {
-			result["positionSeconds"] = data.Timeline.PositionSeconds
 			result["durationSeconds"] = duration
 		}
 		if mode == "fallback" {

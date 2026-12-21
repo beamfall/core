@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   compatible,
+  local,
   memberKey,
   mergedLibraries,
   mergeSuggestions,
@@ -330,11 +331,10 @@ it("merges ranked and ordinary grid feeds without mixing role indexes into the t
         source: { kind: "entity-items", entityKind: "person", creditRole: "writer" },
       },
     ],
-    members,
+    [{ ...members[0], source: local }, ...members.slice(1)],
   );
+  expect(targets[0].source).toBe(local);
   expect(targets.map((m) => m.selection.kind)).toEqual([
-    "recently-played",
-    "recently-played",
     "recently-played",
     "all-items",
     "all-items",

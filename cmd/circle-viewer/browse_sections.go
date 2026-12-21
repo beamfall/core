@@ -45,7 +45,7 @@ func projectSections(raw []json.RawMessage) []browseSection {
 			if !safeID.MatchString(s.Source.EntityKind) || s.Source.CreditRole != "" && !safeID.MatchString(s.Source.CreditRole) {
 				continue
 			}
-		case "all-items", "recently-played", "recently-added", "continue-watching", "next-up", "most-played":
+		case "all-items", "recently-added":
 			if s.Source.CreditRole != "" || s.Source.EntityKind != "" {
 				continue
 			}

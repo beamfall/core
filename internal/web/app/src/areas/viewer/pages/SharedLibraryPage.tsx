@@ -81,7 +81,12 @@ export function shelfTargets(sections: Section[], members: Member[]): IndexedMem
       ].includes(kind)
     )
       return [];
-    return members.map(
+    // Personal shelves may only be read from the current viewer's local profile.
+    const owners =
+      kind === "all-items" || kind === "recently-added"
+        ? members
+        : members.filter((member) => member.source === local);
+    return owners.map(
       (member): IndexedMember => ({
         ...member,
         selection: {
