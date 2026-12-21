@@ -86,15 +86,16 @@ export function librarySlug(libraryID: string | undefined, libraries: readonly L
 
 /**
  * mediaPath is the canonical address of an item on a route. Without readable
- * words it uses the bare ID or the unambiguous sampled token.
+ * words it uses the bare ID or the unambiguous sampled token. Native clients
+ * use the exact ID for playback, so shared links keep that ID intact.
  */
 export function mediaPath(
   route: MediaRoute | "credits",
   id: string,
-  readable?: { library?: string; words?: string },
+  readable?: { library?: string; words?: string } | "exact",
 ): string {
   const content = CONTENT_ID.exec(id);
-  if (!content) return `/${route}/${encodeURIComponent(id)}`;
+  if (!content || readable === "exact") return `/${route}/${encodeURIComponent(id)}`;
   const slug = slugify(readable?.words ?? "");
   const token = content[1] === "sample1" ? `sample1.${content[2]}` : content[2];
   const library = readable?.library ? `${readable.library}/` : "";

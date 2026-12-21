@@ -11,7 +11,7 @@ unset GATE_DIFF_BASE GATE_DIFF_HEAD GATE_MODE GATE_PREFLIGHT RELAY_VECTORS_PATH 
   GATE_STEP_REUSE GATE_STEP_REUSE_DIR GATE_STEP_REUSE_MAX_AGE_S PLAYWRIGHT_BROWSERS_PATH \
   npm_config_playwright_browsers_path npm_package_config_playwright_browsers_path XDG_CACHE_HOME
 
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/gate-step-reuse.XXXXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 # Browser steps key Playwright's directory under HOME; the host's shared cache
 # changes while other jobs install browsers, so the fixture uses its own HOME.
@@ -85,6 +85,36 @@ git -C "$REPO" add -A
 git -C "$REPO" commit -q -m base
 BASE="$(git -C "$REPO" rev-parse HEAD)"
 
+# CORE-4953: keep the paths fixed while comparing live and recorded versions.
+# Only these five version queries are invariant in this fixture. In particular,
+# Go workspace discovery, Python, Git and every other invocation stay live.
+VERSIONS="$TMP/versions"
+mkdir "$VERSIONS"
+version_probe() {
+  local tool="$1" flag="$2" real probe="$VERSIONS/$1"
+  real="$(type -P "$tool")" || return 0
+  case "$real" in /*) ;; *) return 0 ;; esac
+  (cd "$REPO" && "$real" "$flag") >"$probe.out" 2>/dev/null || return 0
+  printf '%s\n' "$real" >"$probe.real"
+  printf '%s\n' "$flag" >"$probe.flag"
+  cat >"$probe" <<'SH'
+#!/usr/bin/env bash
+set -eu
+if [[ -f "${0%/*}/replay" && $# == 1 && $1 == "$(<"$0.flag")" ]]; then
+  printf '%s\n' "$(<"$0.out")"
+else
+  exec "$(<"$0.real")" "$@"
+fi
+SH
+  chmod +x "$probe"
+}
+version_probe npm --version
+version_probe node --version
+version_probe golangci-lint version
+version_probe ffmpeg -version
+version_probe ffprobe -version
+export PATH="$VERSIONS:$PATH"
+
 COUNT="$TMP/count"
 : >"$COUNT"
 runs() { wc -l <"$COUNT" | tr -d ' '; }
@@ -133,6 +163,11 @@ git -C "$REPO" worktree add -q "$TMP/other" HEAD
   bash -c 'echo ran >>"$1"' _ "$COUNT") >"$TMP/out" 2>"$TMP/err"
 expect_ran 1 "same tree in another worktree is reused"
 git -C "$REPO" worktree remove --force "$TMP/other"
+
+# The exact gate code must reuse the live pass with recorded versions.
+: >"$VERSIONS/replay"
+step "go vet"; expect_ran 1 "recorded versions match the real toolchain"
+grep -q '^REUSE go vet (run=run-1 ' "$TMP/out"
 
 # Any input change runs the step.
 printf 'two\n' >>"$REPO/tracked.txt"
@@ -466,6 +501,19 @@ before="$(runs)"
 GATE_STEP_REUSE_DIR="$TMP/count/not-a-dir" step "go vet"
 GATE_STEP_REUSE_DIR="$TMP/count/not-a-dir" step "go vet"
 expect_ran "$((before + 2))" "unwritable store"
+
+# Change just one version at a time, keeping the executable path constant.
+step "go vet"; step "go vet"
+grep -q '^REUSE go vet ' "$TMP/out"
+for tool in npm node golangci-lint ffmpeg ffprobe; do
+  [ -x "$VERSIONS/$tool" ] || continue
+  before="$(runs)"
+  mv "$VERSIONS/$tool.out" "$TMP/saved-version"
+  printf '%s changed\n' "$tool" >"$VERSIONS/$tool.out"
+  step "go vet"; expect_ran "$((before + 1))" "$tool version changed"
+  mv "$TMP/saved-version" "$VERSIONS/$tool.out"
+  step "go vet"; expect_ran "$((before + 1))" "$tool version restored"
+done
 
 # The real index is never touched by the content-address computation.
 git -C "$REPO" diff --cached --quiet || { echo "step reuse staged files in the real index" >&2; exit 1; }
