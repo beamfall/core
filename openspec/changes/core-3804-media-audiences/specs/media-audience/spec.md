@@ -93,10 +93,20 @@ visibility predicate and SHALL withhold the Media if the rule or the viewer cann
 
 ### Requirement: A rule stays with Media that moves
 
-When a Media leaves a restricted container or Collection through a re-match, merge or deletion, the
-server SHALL carry its effective audience with the Media in the same transaction, until an admin
-clears it. The carried rule SHALL apply together with those of any container or Collection the Media
-joins. Merged Media SHALL keep only the viewers allowed by every source.
+When a Media leaves a restricted container or Collection in any way, the server SHALL carry its
+effective audience with the Media in the same transaction, until an admin clears it. The carried rule SHALL apply together with those of any container or Collection the Media
+joins. Merged Media, and merged containers, SHALL keep only the viewers allowed by every source.
+
+#### Scenario: Unlinked by a manager
+
+- **WHEN** a manager without an Admin Session unlinks an episode from a show whose audience is A
+- **THEN** only A can see the episode
+
+#### Scenario: Merged shows
+
+- **WHEN** a show whose audience is A is merged into a show without an audience
+- **THEN** the remaining show's audience is A
+- **AND** an episode added later is visible only to A
 
 #### Scenario: Re-match
 
@@ -112,6 +122,27 @@ joins. Merged Media SHALL keep only the viewers allowed by every source.
 
 - **WHEN** an admin removes a Media from a restricted Collection
 - **THEN** the preview asks whether to keep the audience on that Media
+
+### Requirement: Only an admin can widen access
+
+For Media already in the catalog, a change made without an Admin Session, by a person or by the
+server, SHALL NOT let anyone past an audience or a Library access list that kept them out. This SHALL
+hold for every operation, including those added later.
+
+#### Scenario: Split
+
+- **WHEN** a manager without an Admin Session splits a Media whose audience is A
+- **THEN** only A can see each resulting Media
+
+### Requirement: An audience survives a purge
+
+When a Media is purged and its file remains, the server SHALL keep the effective audience. When a
+scan imports that file again, the server SHALL apply it in the same transaction.
+
+#### Scenario: Purged and scanned again
+
+- **WHEN** a Media whose audience is A is purged from the trash and its file is scanned again
+- **THEN** only A can see it, at any point during the scan
 
 ### Requirement: Joining a container admits nobody without an admin
 
@@ -217,8 +248,8 @@ viewer who loses access.
 
 ### Requirement: A Profile can hide Media from itself
 
-A Profile that is not managed SHALL be able to mark Media Hidden. Hidden Media SHALL be absent from
-that Profile's views, search and counts until the Profile uses Reveal. The mark SHALL NOT change any
+A Profile that is not managed SHALL be able to mark Media Hidden. Until that
+Profile uses Reveal, Hidden Media SHALL be absent for it from every read path and byte route. The mark SHALL NOT change any
 other viewer's access and SHALL NOT admit anyone.
 
 #### Scenario: Hidden photo

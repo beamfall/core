@@ -34,14 +34,15 @@ for photos; the same rule is needed for every kind of Media.
   must fail.
 - A read path knows only Libraries and never shows an admitted item. The leak test's admitted
   viewer must fail.
-- A scan, re-match, merge or deletion widens access. The rule is carried with the Media.
+- A scan or a manager's edit (re-match, unlink, split, merge, purge) widens access. The rule stays
+  with the Media, and only an admin can widen it.
 - A rule cannot be read. The Media is withheld.
 - An older server opens a catalog that has audiences. It must refuse to start.
 
 ## Acceptance evidence
 
 - The leak test passes for every read path and byte route on both catalog planes, with an excluded
-  viewer, an admitted viewer who lacks the Library, and a control viewer.
+  viewer, an admitted viewer who lacks the Library, a Hidden item and a control viewer.
 - Precedence, revocation and race tests pass.
 - Browse and search stay within the time budget recorded in task 1.3 on a large Library.
 - Web tests and a rendered check of "Who can see this" in English and French.

@@ -12,7 +12,7 @@
 - [ ] 2.3 Apply it in the shared visibility predicate, failing closed
 - [ ] 2.4 Extend the CORE-3802 leak test with an excluded viewer on every path, both planes
 - [ ] 2.5 Conformance check: no store query reads Media outside the shared predicate
-- [ ] 2.6 Carry the rule on re-match, merge and deletion; joining never admits without an admin; hold new Media until grouped; race tests
+- [ ] 2.6 Carry the rule on every departure, split, merge (Media and containers) and purge with rescan; joining never admits without an admin; hold new Media until grouped; race tests
 
 ## 3. Admit
 
@@ -26,7 +26,7 @@
 - [ ] 4.1 Admin queries and mutations with preview and audit; regenerate wire goldens
 - [ ] 4.2 "Who can see this", Access Groups and "Shared with you" on the web, English and French
 - [ ] 4.3 Notify people who gain access, and nobody who loses it
-- [ ] 4.4 Personal Hidden mark with Reveal
+- [ ] 4.4 Personal Hidden mark with Reveal; leak test with a Hidden item on every path, both planes
 
 ## 5. Finish
 
