@@ -103,13 +103,22 @@ func (g rootGuard) close() {
 // (CORE-4948). Where the platform resolves a whole path refusing every
 // symlink in one call (Linux openat2, macOS O_NOFOLLOW_ANY), that directory's
 // identity is taken first and compared with the handle opened by path: the
-// Beamfall user needs only search access to the ancestors. Elsewhere pinRoot
-// falls back to walkRoot, which needs read access to every ancestor.
+// Beamfall user needs only search access to the ancestors. Linux without
+// openat2 opens the path one component at a time instead, with the same
+// result. Elsewhere pinRoot falls back to walkRoot, which needs read access to
+// every ancestor.
 func pinRoot(root string) (*os.Root, error) {
-	want, err := symlinkFreeIdentity(root)
+	held, err := symlinkFreeOpen(root)
 	if errors.Is(err, errNoSymlinkFreeOpen) {
 		return walkRoot(root)
 	}
+	if err != nil {
+		return nil, err
+	}
+	// Hold the symlink-free handle until the comparison: while it is open
+	// its inode cannot be freed and reused by a directory swapped in.
+	defer func() { _ = held.Close() }()
+	want, err := held.Stat()
 	if err != nil {
 		return nil, err
 	}

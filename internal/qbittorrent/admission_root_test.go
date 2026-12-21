@@ -234,8 +234,9 @@ func TestIngestRefusesApprovedRootFlipFlop(t *testing.T) {
 	assertNothingLanded(t, libRoot, scan)
 }
 
-// pinners are both ways to pin an approved root: pinRoot uses the platform's
-// symlink-free open where there is one, and walkRoot is its fallback.
+// pinners are the ways to pin an approved root: pinRoot uses the platform's
+// symlink-free open where there is one, and walkRoot is its fallback. Linux
+// adds pinRoot through openComponents (pin_linux_test.go).
 var pinners = map[string]func(string) (*os.Root, error){"pinRoot": pinRoot, "walkRoot": walkRoot}
 
 // TestPinRootRefusesComponentSwappedDuringPin swaps the approved root, between
@@ -295,8 +296,12 @@ func TestPinRootRefusesSymlinkComponent(t *testing.T) {
 // search-only ancestor (mode 0100 here, as /home/alice at 0711 would be for
 // another user).
 func TestPinRootNeedsOnlySearchAccessToAncestors(t *testing.T) {
-	if _, err := symlinkFreeIdentity("/"); errors.Is(err, errNoSymlinkFreeOpen) {
+	probe, err := symlinkFreeOpen("/")
+	if errors.Is(err, errNoSymlinkFreeOpen) {
 		t.Skip("no symlink-free open here; pinRoot walks and needs read access to ancestors")
+	}
+	if err == nil {
+		_ = probe.Close()
 	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
@@ -317,11 +322,16 @@ func TestPinRootNeedsOnlySearchAccessToAncestors(t *testing.T) {
 	if _, err := os.ReadDir(private); err == nil {
 		t.Skip("the search-only directory is still readable here")
 	}
-	dir, err := pinRoot(root)
-	if err != nil {
-		t.Fatalf("pinRoot beneath a search-only ancestor: %v", err)
+	for name, pin := range pinners {
+		if name == "walkRoot" {
+			continue // walks with os.Root, which needs read access
+		}
+		dir, err := pin(root)
+		if err != nil {
+			t.Fatalf("%s beneath a search-only ancestor: %v", name, err)
+		}
+		_ = dir.Close()
 	}
-	_ = dir.Close()
 }
 
 // TestBuildGuardPinsRelativeApprovedRoot keeps a relative approved root

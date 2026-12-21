@@ -4,8 +4,8 @@ package qbittorrent
 
 import "os"
 
-// symlinkFreeIdentity has no single-call symlink-free open here, so pinRoot
+// symlinkFreeOpen has no single-call symlink-free open here, so pinRoot
 // falls back to the component walk.
-func symlinkFreeIdentity(string) (os.FileInfo, error) {
+func symlinkFreeOpen(string) (*os.File, error) {
 	return nil, errNoSymlinkFreeOpen
 }
