@@ -77,3 +77,10 @@ Web SHALL support pointer and keyboard resizing of the wide preview and preserve
 #### Scenario: Retry a failed read
 - **WHEN** previewing fails
 - **THEN** the listener may retry and see the available failure classification without exposing feed addresses
+
+### Requirement: Bounded large feeds
+Public feed preview and ingestion SHALL accept valid feed documents up to 10 MiB by default while preserving explicit response limits, general resource limits and network safeguards.
+
+#### Scenario: Preview a long-running show
+- **WHEN** the server reads a valid 8 MiB feed using default limits
+- **THEN** its entries are available for preview and documents over 10 MiB remain rejected

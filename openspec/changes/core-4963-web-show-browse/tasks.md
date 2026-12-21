@@ -16,3 +16,4 @@
 - [ ] 4.1 Sync and import hidden shows, verify profile isolation and retry.
 - [ ] 4.2 Prioritize related shows and respect history preferences.
 - [ ] 4.3 Verify pane resizing and preview recovery.
+- [ ] 4.4 Test feed bounds and a long-running public show.

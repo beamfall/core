@@ -22,3 +22,6 @@ Use an adjacent details pane where space permits and offer compact list browsing
 
 ## Profile discovery and preview recovery
 CORE-4963 uses existing per-profile preferences for hidden results and imports browser dismissals. A resizable pane and recoverable previews support comparison. Rank relevant suggestions locally using visible follows, opted-in listening history and dismissals. Do not send private signals to directories.
+
+## Large feeds
+CORE-4963 also covers valid feeds rejected by the existing 5 MiB document limit. Bound feed reads at 10 MiB by default and retain explicit limits.
