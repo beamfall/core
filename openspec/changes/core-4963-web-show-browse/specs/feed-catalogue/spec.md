@@ -51,3 +51,7 @@ Discover SHALL surface matches from loaded shows and categories while typing wit
 #### Scenario: Inspect a show
 - **WHEN** a listener opens a preview in Discover and then dismisses it
 - **THEN** the artwork grid retains its layout and the listener can continue browsing
+
+#### Scenario: Compare shows
+- **WHEN** a listener opens a Discover preview with sufficient room
+- **THEN** results remain accessible beside episode details and switching between grid and list retains the selection

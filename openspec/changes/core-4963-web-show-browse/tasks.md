@@ -10,3 +10,4 @@
 ## 3. Discovery preferences
 - [ ] 3.1 Simplify the chart and test hiding and restoring results.
 - [ ] 3.2 Verify local matches and preview dismissal.
+- [ ] 3.3 Check split browsing and narrow layouts.

@@ -17,3 +17,5 @@ CORE-4963 also lets a viewer dismiss unwanted Discover results on this browser a
 
 ## Discover search
 CORE-4963 adds local typeahead and focused previews to preserve the listener’s place.
+
+Use an adjacent details pane where space permits and offer compact list browsing alongside the grid.
