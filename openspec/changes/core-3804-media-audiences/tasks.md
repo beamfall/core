@@ -25,7 +25,8 @@
 
 - [ ] 4.1 Admin queries and mutations with preview and audit; regenerate wire goldens
 - [ ] 4.2 "Who can see this", Access Groups and "Shared with you" on the web, English and French
-- [ ] 4.3 Personal Hidden mark with Reveal
+- [ ] 4.3 Notify people who gain access, and nobody who loses it
+- [ ] 4.4 Personal Hidden mark with Reveal
 
 ## 5. Finish
 

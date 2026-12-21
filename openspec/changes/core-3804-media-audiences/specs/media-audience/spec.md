@@ -152,6 +152,17 @@ SHALL be allowed in its own right.
 - **WHEN** a Media's audience is Profile A and Ambient display is off
 - **THEN** a shared screen running as A does not show it
 
+### Requirement: Only people who gain access are notified
+
+The server SHALL notify a Profile that gains access through an audience. It SHALL NOT notify a
+viewer who loses access.
+
+#### Scenario: Audience changed from A to B
+
+- **WHEN** an admin replaces Profile A with Profile B in an audience
+- **THEN** B is notified
+- **AND** A receives nothing
+
 ### Requirement: A Profile can hide Media from itself
 
 A Profile that is not managed SHALL be able to mark Media Hidden. Hidden Media SHALL be absent from

@@ -23,7 +23,8 @@ for photos; the same rule is needed for every kind of Media.
 
 - Deny lists, time-limited audiences and per-action permissions such as view but not download.
 - Audiences on people, genres, tags or Smart Collections.
-- Audiences set by anyone without an Admin Session.
+- Audiences set by anyone without an Admin Session. Private albums made by other adults, which
+  CORE-3804 also asks for, are a later change.
 - Changing AccessGrant, Collection shares, Mute, Reveal or Encrypted Library unlocking.
 - Keeping an item secret from the server's own admin.
 - Sending audiences to Origin Nodes or to other servers.
