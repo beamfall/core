@@ -26,6 +26,9 @@ type Track = Copy & {
 };
 type Run = {
   modes: PlayModes;
+  // Native snapshots are already in playback order. Keep that order
+  // across advances until the listener changes the shuffle mode.
+  nativeOrder?: boolean;
   adopted?: boolean;
   more?: QueueFeed;
   tail?: Track[];
@@ -63,7 +66,7 @@ function ordered(run: Run) {
     index,
     artistKey: track.item.byline?.[0],
   }));
-  return playOrder(slots, run.modes, slots[run.index].id);
+  return run.nativeOrder ? slots : playOrder(slots, run.modes, slots[run.index].id);
 }
 export type Neighbours = {
   shuffle?: { on: boolean; onToggle: () => void };
@@ -196,7 +199,16 @@ export function SourceQueue({ children }: { children: ReactNode }) {
   function changeModes(modes: PlayModes) {
     if (!active) return;
     writePlayModes(modes);
-    set((old) => (old === active ? { ...old, modes } : old));
+    set((old) =>
+      old === active
+        ? {
+            ...old,
+            modes,
+            nativeOrder:
+              old.nativeOrder && effectiveShuffleMode(old.modes) === effectiveShuffleMode(modes),
+          }
+        : old,
+    );
   }
   const value: Queue = {
     shuffle:
@@ -271,9 +283,8 @@ export function SourceQueue({ children }: { children: ReactNode }) {
         (snapshot?.copies ?? running?.copies)?.flatMap((c) => resolveTrack(c, members) ?? []) ?? [];
       const index = queue.findIndex((t) => t.item.id === running?.id);
       if (!active && running && (index < 0 || queue[index].item.playsAlone)) return false;
-      const anchor = active ? active.tracks[active.index] : queue[index];
-      if (next && anchor && (active?.modes ?? readPlayModes()).shuffle)
-        pinNextInShuffleOrder(anchor.slot, track.slot);
+      if (next && active && !active.nativeOrder && active.modes.shuffle)
+        pinNextInShuffleOrder(active.tracks[active.index].slot, track.slot);
       set((old) => {
         const base = old?.identity === identity && old.epoch === epoch ? old : undefined;
         if (!base && !running)
@@ -292,6 +303,7 @@ export function SourceQueue({ children }: { children: ReactNode }) {
           epoch,
           index: at,
           adopted: base ? base.adopted : true,
+          nativeOrder: base ? base.nativeOrder : true,
           tracks,
         };
       });

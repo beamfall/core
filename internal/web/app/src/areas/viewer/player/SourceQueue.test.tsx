@@ -309,6 +309,29 @@ it("preserves Always skip on both sides of a native queue after adding a peer", 
   }
 });
 
+it.each([true, false])(
+  "preserves played and remaining native shuffle order on linked insert (next %s)",
+  (next) => {
+    const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+    try {
+      writePlayModes({ shuffle: true, seed: 33, anchor: "done", repeat: "off" });
+      result.current!.native.current = {
+        id: "current",
+        copies: ["done", "current", "b", "a"].map((id) => copy(local, id)),
+      };
+      act(() => result.current!.insert(copy("Production", "peer"), next));
+      expect(result.current!.previousTitle).toBe("done");
+      for (const title of next ? ["peer", "b", "a"] : ["b", "a", "peer"]) {
+        expect(result.current!.nextTitle).toBe(title);
+        act(() => result.current!.onNext!());
+      }
+      expect(result.current!.onNext).toBeUndefined();
+    } finally {
+      localStorage.clear();
+    }
+  },
+);
+
 it("pins Play Next when adopting a shuffled native queue at its last slot", () => {
   const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
   try {
