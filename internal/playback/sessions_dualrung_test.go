@@ -346,6 +346,7 @@ func TestLiveHEVCDepthRecoveryPreservesSessionIdentity(t *testing.T) {
 	stream := ffmpeg.ProbeStream{Type: "video", Codec: "hevc", Profile: "Main 10", BitDepth: 10}
 	session := &hlsSession{sourceVideo: signal, burnSubtitleIndex: -1}
 	session.verifiedVideoDepth = probeMissingVideoDepth(t.Context(), depthProber{stream}, "sample.mkv", signal)
+	session = promoteReservation(&hlsSession{}, session)
 	if session.rendition(Rung{Codec: "h264"}).SourceVideoBitDepth != 10 || session.sourceVideo != signal {
 		t.Fatal("expected verified depth on the encoder only")
 	}

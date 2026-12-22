@@ -405,6 +405,7 @@ func promoteReservation(reservation, prepared *hlsSession) *hlsSession {
 	reservation.audioProfile = prepared.audioProfile
 	reservation.audioStreamIndex = prepared.audioStreamIndex
 	reservation.sourceVideo = prepared.sourceVideo
+	reservation.verifiedVideoDepth = prepared.verifiedVideoDepth
 	reservation.burnSubtitleIndex = prepared.burnSubtitleIndex
 	reservation.burnSubtitleFile = prepared.burnSubtitleFile
 	reservation.burnFontsDir = prepared.burnFontsDir
