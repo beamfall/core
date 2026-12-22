@@ -237,11 +237,15 @@ check unknown-skip 1 unknown-skip && { has unknown-skip 'cannot run here'; lacks
 check no-e2e-skip 1 no-e2e-skip && has no-e2e-skip 'did not report skipping the web UI E2E smoke'
 # A smoke the change cannot reach is skipped there for scope, so the Mac does not run it either.
 check e2e-out-of-scope 0 e2e-out-of-scope && lacks e2e-out-of-scope E2E-TAIL-RAN
+}
 
+tail_cases() {
 # A red local tail fails the gate (make exits 2 for a failed recipe).
 check e2e-tail-red 2 green FAKE_E2E_RC=1 && has e2e-tail-red E2E-TAIL-RAN
 check compose-tail-red 1 green-compose FAKE_COMPOSE_RC=1 && lacks compose-tail-red E2E-TAIL-RAN
+}
 
+checkout_cases() {
 # A head that moves during the run is not the head the verdict binds.
 check head-moves 2 head-moves && has head-moves 'HEAD moved'
 git -C "$core" reset -q --hard HEAD~1
@@ -289,7 +293,10 @@ if check host-chown 3 host FAKE_CHOWN_RC=1; then
   grep -q 'ssh in as root or uid 1000' "$tmp/out" || fail "host-chown: no account message"
   ! grep -q '^run beamfall-gate-' "$FAKE_CALLS" || fail "host-chown: a container started"
 fi
-# ...and a caller that goes away mid-run takes its container with it.
+}
+
+disconnect_cases() {
+# A caller that goes away mid-run takes its container with it.
 ( cd "$core" && FAKE_SCENARIO=host FAKE_DOCKER=hang script/gate-host.sh gate fake ) >"$tmp/out" 2>&1 &
 caller=$!
 container=
@@ -344,7 +351,8 @@ sleep 300 & sshd=$!
 caller=$!
 for _ in $(seq 300); do [ -s "$hostroot/locks/gate.holder" ] && grep -q "pid=" "$hostroot/locks/gate.holder" && break; sleep 0.1; done
 sleep 0.5; kill "$sshd"; wait "$sshd" 2>/dev/null
-( sleep 20; kill "$caller" 2>/dev/null ) & guard=$!
+# A shell sleeping in a child would orphan that child when we stop the guard.
+python3 -c 'import os, signal, sys, time; time.sleep(20); os.kill(int(sys.argv[1]), signal.SIGTERM)' "$caller" & guard=$!
 wait "$caller" && fail "host-watchdog-start: the gate passed"
 kill "$guard" 2>/dev/null; wait "$guard" 2>/dev/null
 ! grep -q '^run beamfall-gate-' "$FAKE_CALLS" || fail "host-watchdog-start: a container started after ssh went"
@@ -355,26 +363,27 @@ done
 
 run_cases() {
   setup "$1"
-  if [ "$1" = host ]; then
-    shipping_cases
-    host_cases
-  else
-    verdict_cases
-  fi
+  case $1 in
+    host) shipping_cases; host_cases; checkout_cases ;;
+    verdicts) verdict_cases ;;
+    disconnect) tail_cases; disconnect_cases ;;
+    *) exit 1 ;;
+  esac
   if [ "$failures" -ne 0 ]; then echo "gate_host_test: $failures failure(s)" >&2; exit 1; fi
   return 0
 }
 
-# Two independent workspaces, including separate origins, host roots and slot queues.
+# Three independent workspaces, including separate origins, host roots and slot queues.
 # Keep the shipping assertions and the real host cleanup in the same workspace.
 root=$(mktemp -d "${TMPDIR:-/tmp}/gate-host-test.XXXXXX") || exit 1
 trap 'rm -rf "$root"' EXIT
-# Give each of the two jobs its own process group. Disable job control inside
+# Give each job its own process group. Disable job control inside
 # each worker so even the simulated hung containers stay in that group.
 cancel_cases() {
   trap '' HUP INT TERM
   kill -KILL %1 2>/dev/null
   kill -KILL %2 2>/dev/null
+  kill -KILL %3 2>/dev/null
   wait
   exit 1
 }
@@ -384,8 +393,10 @@ set -m
 # Keep an explicit continuation and require proof that each group reached the end.
 ( set +m; run_cases host && : >"$root/host/passed" ) & host_pid=$!
 ( set +m; run_cases verdicts && : >"$root/verdicts/passed" ) & verdict_pid=$!
+( set +m; run_cases disconnect && : >"$root/disconnect/passed" ) & disconnect_pid=$!
 rc=0
 wait "$host_pid" || rc=1
 wait "$verdict_pid" || rc=1
-[ "$rc" = 0 ] && [ -f "$root/host/passed" ] && [ -f "$root/verdicts/passed" ] || exit 1
+wait "$disconnect_pid" || rc=1
+[ "$rc" = 0 ] && [ -f "$root/disconnect/passed" ] && [ -f "$root/host/passed" ] && [ -f "$root/verdicts/passed" ] || exit 1
 echo "gate_host_test: ok"
