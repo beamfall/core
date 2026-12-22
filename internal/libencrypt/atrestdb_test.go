@@ -105,3 +105,33 @@ func TestCancelledCatalogWipeRetiresPlaintext(t *testing.T) {
 		t.Fatalf("plaintext still accessible: %v", err)
 	}
 }
+
+// The wipe must never run under the working name. A kill halfway through would
+// leave a damaged file that startup treats as unsealed changes.
+func TestSealRenamesWorkingCopyBeforeWipe(t *testing.T) {
+	dir := t.TempDir()
+	working := filepath.Join(dir, "working.db")
+	if err := os.WriteFile(working, bytes.Repeat([]byte("private"), 12000), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Block the renamed path, so that retirement stops before the overwrite.
+	if err := os.MkdirAll(filepath.Join(working+sealedWorkingSuffix, "block"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := retireSealedWorkingFile(t.Context(), working, filepath.Join(dir, "sealed")); err == nil {
+		t.Fatal("retired without the rename")
+	}
+	got, err := os.ReadFile(working) // #nosec G304 -- test-owned temporary path
+	if err != nil || !bytes.Equal(got, bytes.Repeat([]byte("private"), 12000)) {
+		t.Fatalf("working copy changed before it was renamed: %v", err)
+	}
+	if err := os.RemoveAll(working + sealedWorkingSuffix); err != nil {
+		t.Fatal(err)
+	}
+	if err := retireSealedWorkingFile(t.Context(), working, filepath.Join(dir, "sealed")); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("plaintext residue: %v %v", entries, err)
+	}
+}

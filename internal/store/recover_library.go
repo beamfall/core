@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -122,13 +123,92 @@ func checkpointRecoveryLog(ctx context.Context, path string) (err error) {
 		if err = db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(FULL)").Scan(&busy, &frames, &applied); err != nil {
 			return err
 		}
-		// SQLite WAL format has a 32-byte header and a 24-byte frame header.
-		// An uncommitted or recycled tail is ambiguous too. Keep the original.
-		if busy != 0 || frames < 1 || frames != applied || logBytes != 32+frames*(24+pageSize) {
+		if busy != 0 || frames < 1 || frames != applied {
 			return errUnsafeRecovery
+		}
+		if err = checkRecoveryLogTail(path+"-wal", logBytes, pageSize, frames); err != nil {
+			return err
 		}
 	}
 	return checkpointEncryptedLibraryWAL(ctx, db)
+}
+
+// SQLite WAL format: a 32-byte header, then frames of a 24-byte header and a page.
+const (
+	walHeaderBytes      = 32
+	walFrameHeaderBytes = 24
+)
+
+// checkRecoveryLogTail accounts for every byte after the last committed frame.
+// SQLite restarts a checkpointed log in place without shrinking it, so frames
+// from an earlier generation, which carry other salts, are normal there. A
+// tail that could belong to the current generation is damaged or uncommitted.
+func checkRecoveryLogTail(path string, logBytes, pageSize, frames int64) (err error) {
+	frameBytes := walFrameHeaderBytes + pageSize
+	tail := walHeaderBytes + frames*frameBytes
+	if logBytes == tail {
+		return nil
+	}
+	// The first tail frame must be whole to prove where it came from.
+	if logBytes < tail+frameBytes {
+		return errUnsafeRecovery
+	}
+	log, err := os.Open(path) //nolint:gosec // WAL sibling of a server-owned database in the private staging copy
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, log.Close()) }()
+	header := make([]byte, walHeaderBytes)
+	last := make([]byte, walFrameHeaderBytes)
+	first := make([]byte, frameBytes)
+	for _, read := range []struct {
+		buf []byte
+		at  int64
+	}{{header, 0}, {last, tail - frameBytes}, {first, tail}} {
+		if _, err = log.ReadAt(read.buf, read.at); err != nil {
+			return err
+		}
+	}
+	// Frame checksums chain within a generation but do not cover the salts.
+	// A frame that continues the chain is current even if its salts are damaged.
+	if walFrameContinues(header, last, first) {
+		return errUnsafeRecovery
+	}
+	// SQLite adds one to the first salt at each restart and overwrites from the
+	// front, so a genuine tail is older than the header and only gets older. A
+	// current, zeroed or out-of-order frame means a write was lost or damaged.
+	current := binary.BigEndian.Uint32(header[16:])
+	age := int32(1)
+	frame := make([]byte, walFrameHeaderBytes)
+	for at := tail; at+walFrameHeaderBytes <= logBytes; at += frameBytes {
+		if _, err = log.ReadAt(frame, at); err != nil {
+			return err
+		}
+		// Subtract as unsigned: the salt starts at a random value and can wrap.
+		older := int32(current - binary.BigEndian.Uint32(frame[8:])) //nolint:gosec // serial-number comparison
+		if older < age || [8]byte(frame[8:16]) == [8]byte{} {
+			return errUnsafeRecovery
+		}
+		age = older
+	}
+	return nil
+}
+
+// walFrameContinues reports whether frame carries the checksum SQLite would
+// have written for it directly after the frame that starts with last.
+func walFrameContinues(header, last, frame []byte) bool {
+	var order binary.ByteOrder = binary.LittleEndian
+	if header[3]&1 != 0 {
+		order = binary.BigEndian
+	}
+	s0, s1 := binary.BigEndian.Uint32(last[16:]), binary.BigEndian.Uint32(last[20:])
+	for _, part := range [][]byte{frame[:8], frame[walFrameHeaderBytes:]} {
+		for i := 0; i+8 <= len(part); i += 8 {
+			s0 += order.Uint32(part[i:]) + s1
+			s1 += order.Uint32(part[i+4:]) + s0
+		}
+	}
+	return s0 == binary.BigEndian.Uint32(frame[16:]) && s1 == binary.BigEndian.Uint32(frame[20:])
 }
 
 func (s *Store) validateWorkingCatalog(ctx context.Context, path string, id LibraryID) (err error) {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -153,4 +154,176 @@ func TestRecoverLibraryPreManagedSidecarSchema(t *testing.T) {
 	must(err)
 	must(db.Close())
 	must(s.validateWorkingCatalog(ctx, path, id))
+}
+
+// SQLite reuses a checkpointed log from the front without shrinking it. Older
+// frames then follow the committed ones in a healthy catalog.
+func TestRecoveryLogAcceptsOnlyAnOlderTail(t *testing.T) {
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "working.db")
+	db, err := openEncryptedLibrarySQLiteWriter(path, "", nil)
+	must(err)
+	defer db.Close()
+	_, err = db.ExecContext(ctx, "CREATE TABLE fixture(id INTEGER PRIMARY KEY, body BLOB)")
+	must(err)
+	var pageSize int64
+	must(db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize))
+	frameBytes := walFrameHeaderBytes + pageSize
+	// Pass the automatic checkpoint twice, so the tail spans generations.
+	last := 0
+	insert := func(pages int) {
+		last++
+		_, err := db.ExecContext(ctx, "INSERT INTO fixture VALUES(?, randomblob(?))", last, int64(pages)*pageSize)
+		must(err)
+	}
+	insert(1200)
+	insert(1100)
+	insert(3)
+	wal, err := os.ReadFile(path + "-wal") // #nosec G304 -- test-owned temporary path
+	must(err)
+	current := binary.BigEndian.Uint32(wal[16:])
+	saltAt := func(frame int64) uint32 { return binary.BigEndian.Uint32(wal[walHeaderBytes+frame*frameBytes+8:]) }
+	var frames int64
+	for saltAt(frames) == current {
+		frames++
+	}
+	if frames < 2 || int64(len(wal)) < walHeaderBytes+(frames+3)*frameBytes {
+		t.Fatalf("log did not wrap: %d current frames in %d bytes", frames, len(wal))
+	}
+	tail := walHeaderBytes + frames*frameBytes
+
+	for name, test := range map[string]struct {
+		edit func([]byte) []byte
+		safe bool
+	}{
+		"healthy":        {func(b []byte) []byte { return b }, true},
+		"size limit cut": {func(b []byte) []byte { return b[:tail+frameBytes+100] }, true},
+		"damaged last frame": {func(b []byte) []byte {
+			b[tail-1] ^= 1
+			return b
+		}, false},
+		"damaged last frame and salts": {func(b []byte) []byte {
+			b[tail-frameBytes+8] ^= 1
+			return b
+		}, false},
+		"damaged earlier frame": {func(b []byte) []byte {
+			b[walHeaderBytes+walFrameHeaderBytes] ^= 1
+			return b
+		}, false},
+		"uncommitted": {func(b []byte) []byte {
+			clear(b[tail-frameBytes+4 : tail-frameBytes+8])
+			return b
+		}, false},
+		"current frame in tail": {func(b []byte) []byte {
+			copy(b[tail+frameBytes+8:], b[16:24])
+			return b
+		}, false},
+		"zeroed tail": {func(b []byte) []byte {
+			clear(b[tail:])
+			return b
+		}, false},
+		"short tail": {func(b []byte) []byte { return b[:tail+frameBytes-1] }, false},
+		"newer tail": {func(b []byte) []byte {
+			binary.BigEndian.PutUint32(b[tail+8:], current+1)
+			return b
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			copied := filepath.Join(t.TempDir(), "working.db")
+			if err := copyFile0600(path, copied); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(copied+"-wal", test.edit(append([]byte(nil), wal...)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := checkpointRecoveryLog(ctx, copied)
+			if !test.safe {
+				if !errors.Is(err, errUnsafeRecovery) {
+					t.Fatalf("unsafe log accepted: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("healthy log refused: %v", err)
+			}
+			check, err := openEncryptedLibrarySQLiteWriter(copied, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer check.Close()
+			var got int
+			if err := check.QueryRowContext(ctx, "SELECT max(id) FROM fixture").Scan(&got); err != nil || got != last {
+				t.Fatalf("latest row = %d, want %d: %v", got, last, err)
+			}
+		})
+	}
+}
+
+// A kill during the wipe leaves a renamed, partly zeroed copy beside a complete
+// seal. That is a finished seal, so startup must not quarantine it.
+func TestStartupFinishesInterruptedPlaintextWipe(t *testing.T) {
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dataDir := migratedDataDir(t)
+	open := func() *Store {
+		t.Helper()
+		s, err := Open(ctx, dataDir, Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+		must(err)
+		return s
+	}
+	const id LibraryID = "library-local"
+	s := open()
+	must(s.SetLibraryBacking(ctx, id, false, true))
+	must(s.UnsealEncryptedLibraryDB(ctx, id, copyEncryptedLibraryDBCipher{}))
+	album, err := s.CreateCollection(ctx, Collection{LibraryID: id, Name: "kept"}, time.Now())
+	must(err)
+	must(s.SealEncryptedLibraryDB(ctx, id, copyEncryptedLibraryDBCipher{}))
+	paths := s.encryptedLibraryDBPaths(id)
+	must(s.Close())
+
+	sealed := paths.working + sealedWorkingSuffix
+	leave := func() {
+		must(os.MkdirAll(filepath.Dir(sealed), 0700))
+		must(os.WriteFile(sealed, make([]byte, 8192), 0600))
+	}
+	leave()
+	s = open()
+	if reason, ok := s.EncryptedLibraryDBQuarantine(id); ok {
+		t.Fatalf("finished seal quarantined: %v", reason)
+	}
+	if _, err := os.Stat(filepath.Dir(sealed)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("working directory remains: %v", err)
+	}
+	must(s.UnsealEncryptedLibraryDB(ctx, id, copyEncryptedLibraryDBCipher{}))
+	var name string
+	must(s.encryptedDBs[id].reader.QueryRowContext(ctx, "SELECT name FROM collection WHERE id=?", album.ID).Scan(&name))
+	if name != "kept" {
+		t.Fatalf("sealed change lost: %q", name)
+	}
+	must(s.SealEncryptedLibraryDB(ctx, id, copyEncryptedLibraryDBCipher{}))
+	must(s.Close())
+
+	// Without a seal the renamed copy may be the only one. Keep it.
+	must(os.Remove(paths.ciphertext))
+	leave()
+	s = open()
+	defer s.Close()
+	if _, ok := s.EncryptedLibraryDBQuarantine(id); !ok {
+		t.Fatal("copy without a seal was not quarantined")
+	}
+	if _, err := os.Stat(sealed); err != nil {
+		t.Fatalf("copy without a seal was removed: %v", err)
+	}
 }

@@ -536,6 +536,13 @@ func (s *Store) reconcileEncryptedLibraryDBs(ctx context.Context) error {
 		libraryID := LibraryID(entry.Name())
 		dir := filepath.Join(s.encryptedDBWorkingRoot, entry.Name())
 		working := filepath.Join(dir, "working.db")
+		// A failed wipe keeps the file, which the scan below then quarantines.
+		if err := finishSealedWorkingWipe(encryptedLibraryDBPaths{
+			ciphertext: filepath.Join(s.encryptedDBRoot, entry.Name(), "encrypted_library"+encryptedLibraryDBCipherExt),
+			working:    working,
+		}); err != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "encrypted-library sealed working copy not wiped", "libraryID", libraryID, "error", err)
+		}
 		leftovers, err := encryptedLibraryPlaintextLeftovers(dir, working)
 		if err != nil {
 			return err
@@ -679,6 +686,37 @@ func encryptedLibrarySQLiteTempPragmas(dir string) []string {
 
 func sqliteQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// sealedWorkingSuffix marks a working copy that the cipher renamed after its
+// ciphertext became durable. Keep it in step with internal/libencrypt.
+const sealedWorkingSuffix = ".sealed"
+
+// finishSealedWorkingWipe completes a wipe that a kill interrupted. The
+// published ciphertext already holds every change, so the renamed plaintext is
+// not evidence of unsealed work. Without a ciphertext, leave it for quarantine.
+func finishSealedWorkingWipe(paths encryptedLibraryDBPaths) error {
+	sealed := paths.working + sealedWorkingSuffix
+	if info, err := os.Lstat(sealed); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return nil
+	}
+	if info, err := os.Stat(paths.ciphertext); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	} else if !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil
+	}
+	if err := wipeOrRemoveFile(sealed); err != nil {
+		return err
+	}
+	// A finished seal leaves no directory. Any other file here keeps it.
+	_ = os.Remove(filepath.Dir(sealed))
+	return nil
 }
 
 func encryptedLibraryPlaintextLeftovers(dir, workingPath string) ([]string, error) {

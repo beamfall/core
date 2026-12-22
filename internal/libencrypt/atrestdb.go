@@ -159,7 +159,29 @@ func (m *Manager) sealDBFileLocked(libraryID, workingPath, ciphertextPath string
 	if err := m.encryptFileLocked(libraryID, workingPath, ciphertextPath, obj); err != nil {
 		return err
 	}
-	return wipeFile(workingPath)
+	return retireSealedWorkingFile(context.Background(), workingPath, ciphertextPath)
+}
+
+// sealedWorkingSuffix marks a working copy whose ciphertext is already durable.
+// The store finishes an interrupted wipe of this name at startup, so keep it in
+// step with sealedWorkingSuffix in internal/store.
+const sealedWorkingSuffix = ".sealed"
+
+// retireSealedWorkingFile wipes a working copy after its ciphertext commits.
+// Overwriting in place under the working name would let a kill mid-wipe leave
+// a damaged file that looks like unsealed changes. Rename it durably first.
+func retireSealedWorkingFile(ctx context.Context, workingPath, ciphertextPath string) error {
+	if err := syncPublishedFile(ciphertextPath); err != nil {
+		return err
+	}
+	sealed := workingPath + sealedWorkingSuffix
+	if err := publishStagedFile(workingPath, sealed); err != nil {
+		return err
+	}
+	if err := syncPublishedFile(sealed); err != nil {
+		return err
+	}
+	return wipeFileContext(ctx, sealed)
 }
 
 func encryptFileWithDEK(plaintextPath, ciphertextPath string, dek []byte, format int, obj ObjectContext) error {
@@ -393,7 +415,7 @@ func syncDirs(dirs []string) error {
 		if synced[dir] {
 			continue
 		}
-		d, err := os.Open(dir) // #nosec G304 -- path is derived from the library layout by the manager, never request input
+		d, err := os.Open(dir) // #nosec G304 G703 -- path is derived from the library layout by the manager, never request input
 		if err != nil {
 			return err
 		}
@@ -416,14 +438,9 @@ func rollbackStagedRewrapFiles(swapped []stagedRewrapFile) {
 	}
 }
 
-// wipeFile overwrites a file's bytes with zeroes then removes it. Best-effort
-// hygiene (see SealDBFile). A missing file is not an error — the working copy may
-// already be gone.
-func wipeFile(path string) error {
-	return wipeFileContext(context.Background(), path)
-}
-
-// The ciphertext is already committed. On deadline stop the best-effort
+// wipeFileContext overwrites a file's bytes with zeroes then removes it.
+// Best-effort hygiene (see SealDBFile). A missing file is not an error — the
+// working copy may already be gone. The ciphertext is already committed. On deadline stop the best-effort
 // overwrite, truncate and unlink the plaintext, and report incomplete wiping.
 func wipeFileContext(ctx context.Context, path string) error {
 	info, err := os.Stat(path) // #nosec G703 -- path is derived from the library layout by the manager, never request input

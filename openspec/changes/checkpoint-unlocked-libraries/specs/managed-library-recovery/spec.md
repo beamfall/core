@@ -17,3 +17,7 @@ without key material and SHALL NOT discard recoverable working state.
 - **THEN** the server reports shutdown failure and preserves recovery state
 - **AND** unrelated libraries still get a checkpoint attempt
 - **AND** leftover plaintext remains quarantined at startup
+
+#### Scenario: Interrupted plaintext removal
+- **WHEN** the process dies after the new seal is durable but before the working copy is removed
+- **THEN** startup finishes the removal and the library unlocks from the new seal

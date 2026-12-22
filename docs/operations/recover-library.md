@@ -35,8 +35,9 @@ refuses a staged Console restore, even an incomplete one. On startup a
 pending restore could replace the repaired catalog. Preserve the staged
 set and resolve the restore separately before retrying recovery. Resolve a
 pending rotation on the original installation before taking a new copy. Recovery also refuses a nonempty WAL
-when SQLite cannot account for the entire file. A partial, recycled or
-uncommitted tail can cause this refusal even when some data is readable.
+when it cannot account for the entire file. SQLite reuses the log, so older
+frames after the committed data are normal and accepted. A damaged, partial
+or uncommitted tail causes this refusal even when some data is readable.
 Preserve the log for inspection. Do not truncate it. Ordinary unlock never
 runs repair.
 

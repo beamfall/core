@@ -604,10 +604,7 @@ func (c OperationCipher) SealDBFileContext(ctx context.Context, libraryID, worki
 	if err := encryptFileWithDEKContext(ctx, workingPath, ciphertextPath, c.dek, c.format, obj); err != nil {
 		return err
 	}
-	if err := syncPublishedFile(ciphertextPath); err != nil {
-		return err
-	}
-	return wipeFileContext(ctx, workingPath)
+	return retireSealedWorkingFile(ctx, workingPath, ciphertextPath)
 }
 
 // EncryptFile seals one plaintext file under the operation's candidate key. It
