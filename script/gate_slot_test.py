@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -68,6 +69,7 @@ append(f"{label} end {entry}")
 
 
 class SlotCase(unittest.TestCase):
+    fixtures = threading.local()
     cancelled = 0
     active: set[subprocess.Popen] = set()
 
@@ -85,7 +87,7 @@ class SlotCase(unittest.TestCase):
         # Copy the entire Git directory too. No case shares locks, refs,
         # objects or edits to the coordinator scripts with any other case.
         self.repository = self.directory / "repository"
-        shutil.copytree(self.template, self.repository, symlinks=True)
+        shutil.copytree(self.fixtures.template, self.repository, symlinks=True)
         self.head = self.git(self.repository, "rev-parse", "--short", "HEAD")
         self.processes: list[subprocess.Popen] = []
         self.environment = {
@@ -124,21 +126,19 @@ class SlotCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        # Build the same committed fixture once per class. Only copies run.
-        # The Mac's Python 3.9 shares addClassCleanup callbacks across
-        # classes. Keep ownership explicit so a faster class cannot remove
-        # the other class's template while its tests are still running.
-        cls.template_dir = tempfile.TemporaryDirectory()
-        cls.template = Path(cls.template_dir.name).resolve()
+        # Both workers can now run cases of the same class. Each needs its
+        # own template so one teardown cannot remove the other's source.
+        cls.fixtures.template_dir = tempfile.TemporaryDirectory()
+        cls.fixtures.template = Path(cls.fixtures.template_dir.name).resolve()
         try:
-            cls.prepare_repository(cls.template)
+            cls.prepare_repository(cls.fixtures.template)
         except BaseException:
-            cls.template_dir.cleanup()
+            cls.fixtures.template_dir.cleanup()
             raise
 
     @classmethod
     def tearDownClass(cls) -> None:
-        cls.template_dir.cleanup()
+        cls.fixtures.template_dir.cleanup()
 
     @classmethod
     def prepare_repository(cls, repository: Path) -> None:
@@ -764,10 +764,18 @@ class CoordinatorSlotTest(SlotCase):
 
 
 def run_all() -> int:
-    # Each class has a private template. Keep its cases serial, including
-    # class setup and cleanup, and never run more than two at a time.
-    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
-    expected = suite.countTestCases()
+    discovered = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    expected = discovered.countTestCases()
+    # Pair the shorter coordinator suite with two multi-waiter cases.
+    # Keep the six-caller enqueue burst on the other worker.
+    suite = [unittest.TestSuite(), unittest.TestSuite()]
+    for group in discovered:
+        for test in group:
+            with_coordinator = isinstance(test, CoordinatorSlotTest) or test.id().endswith((
+                ".test_gates_run_one_at_a_time_in_arrival_order",
+                ".test_interrupted_waiter_leaves_the_queue",
+            ))
+            suite[0 if with_coordinator else 1].addTest(test)
     runner = unittest.TextTestRunner()
     results = [runner.resultclass(runner.stream, True, runner.verbosity) for _ in suite]
 
