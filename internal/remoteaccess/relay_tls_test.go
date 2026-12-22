@@ -81,6 +81,33 @@ func TestRelayTLSBundle(t *testing.T) {
 		publish(issue(template, identity.leaf.PublicKey))
 		verifyRelayBundleHandshake(t, cfg, roots, host, serial)
 	}
+	// A fullchain file sends the leaf and its intermediate, never the root or
+	// an unrelated certificate.
+	interKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interTemplate := x509.Certificate{SerialNumber: big.NewInt(10), Subject: pkix.Name{CommonName: "Test Intermediate"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true}
+	interPEM := issue(interTemplate, &interKey.PublicKey)
+	interBlock, _ := pem.Decode(interPEM)
+	inter, err := x509.ParseCertificate(interBlock.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chained := template
+	chained.SerialNumber = big.NewInt(4)
+	leafDER, err := x509.CreateCertificate(rand.Reader, &chained, inter, identity.leaf.PublicKey, interKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := func(raw []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: raw}) }
+	publish(bytes.Join([][]byte{encode(leafDER), encode(identity.leaf.Raw), interPEM, encode(ca.Raw)}, nil))
+	sent := verifyRelayBundleHandshake(t, cfg, roots, host, 4)
+	if len(sent) != 2 || !bytes.Equal(sent[0].Raw, leafDER) || !bytes.Equal(sent[1].Raw, inter.Raw) {
+		t.Fatalf("sent %d certificates, want only the leaf and its intermediate", len(sent))
+	}
+	publish(encode(leafDER))
+	reject(host, cfg)
 	if !bytes.Equal(identity.TLSConfig().Certificates[0].Certificate[0], identity.leaf.Raw) {
 		t.Fatal("relay certificate leaked into LAN config")
 	}
@@ -99,7 +126,7 @@ func TestRelayTLSBundle(t *testing.T) {
 	}
 }
 
-func verifyRelayBundleHandshake(t *testing.T, cfg *tls.Config, roots *x509.CertPool, host string, serial int64) {
+func verifyRelayBundleHandshake(t *testing.T, cfg *tls.Config, roots *x509.CertPool, host string, serial int64) []*x509.Certificate {
 	t.Helper()
 	a, b := net.Pipe()
 	defer a.Close()
@@ -116,7 +143,9 @@ func verifyRelayBundleHandshake(t *testing.T, cfg *tls.Config, roots *x509.CertP
 	if err := <-serverDone; err != nil {
 		t.Fatal(err)
 	}
-	if client.ConnectionState().PeerCertificates[0].SerialNumber.Int64() != serial {
+	sent := client.ConnectionState().PeerCertificates
+	if sent[0].SerialNumber.Int64() != serial {
 		t.Fatal("stale chain")
 	}
+	return sent
 }
