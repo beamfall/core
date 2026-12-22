@@ -868,3 +868,49 @@ describe("useWatchParty lead party (CORE-2245)", () => {
     });
   });
 });
+
+describe("a player that stays out of parties (CORE-4977)", () => {
+  it("neither follows, drives nor joins the active party", () => {
+    homeNetwork = true;
+    vi.mocked(resumeFollowedParty).mockClear();
+    vi.mocked(watchForLeadParty).mockClear();
+    vi.mocked(followLeadParty).mockClear();
+    vi.mocked(sendPartyTransport).mockClear();
+    party = {
+      ...activeParty({ item: "m2", positionMS: 0, presentAtMS: 0, paused: true }),
+      isHost: true,
+      leadOffer: {
+        partyID: "party-2",
+        item: "m1",
+        declined: false,
+      } as WatchPartyState["leadOffer"],
+    };
+    const video = new FakeVideo();
+    video.paused = false;
+    const videoRef = { current: video as unknown as HTMLVideoElement };
+    const onFollow = vi.fn();
+    const view = renderHook(() =>
+      useWatchParty({
+        videoRef,
+        attached: true,
+        mediaId: "m1",
+        titleSelectionEpoch: 1,
+        onFollow,
+        solo: true,
+      }),
+    );
+    act(() => {
+      video.dispatchEvent(new Event("pause"));
+    });
+    expect(onFollow).not.toHaveBeenCalled();
+    expect(sendPartyTransport).not.toHaveBeenCalled();
+    expect(resumeFollowedParty).not.toHaveBeenCalled();
+    expect(watchForLeadParty).not.toHaveBeenCalled();
+    expect(followLeadParty).not.toHaveBeenCalled();
+    expect(video.paused).toBe(false);
+    expect(view.result.current.playback).toBe("off");
+    expect(view.result.current.party.status).toBe("idle");
+    view.unmount();
+    homeNetwork = false;
+  });
+});

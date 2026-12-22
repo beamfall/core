@@ -84,6 +84,8 @@ export function MediaItemCard({
   quickPlay = true,
   continueWatching = false,
   priority = false,
+  onPlay,
+  current = false,
 }: {
   item: SourceItem;
   stage?: Stage;
@@ -124,6 +126,13 @@ export function MediaItemCard({
   continueWatching?: boolean;
   /** Prioritize above-the-fold poster loading with `fetchPriority="high"` and `loading="eager"`. */
   priority?: boolean;
+  /**
+   * Plays the item on the page the card is on (CORE-4977). A plain click calls
+   * this; a modifier click still opens the card's own link.
+   */
+  onPlay?: (item: SourceItem) => void;
+  /** The item is the one playing on this page. */
+  current?: boolean;
 }) {
   const navigate = useNavigate();
   const cardImageSizes = useCardImageSizes();
@@ -344,6 +353,10 @@ export function MediaItemCard({
   const opensDetail = !isMedia || (!playOnActivate && !opensViewer);
 
   function play() {
+    if (onPlay) {
+      onPlay(item);
+      return;
+    }
     withViewTransition(
       () =>
         navigate(opensViewer ? mediaPath("view", item.id) : mediaPath("watch", item.id), {
@@ -542,8 +555,13 @@ export function MediaItemCard({
         to={path}
         state={showPlayButton ? undefined : linkState()}
         onClick={
-          showPlayButton || viewTransition ? (event) => activateLink(event, open) : undefined
+          onPlay
+            ? (event) => activateLink(event, () => onPlay(item))
+            : showPlayButton || viewTransition
+              ? (event) => activateLink(event, open)
+              : undefined
         }
+        aria-current={current ? "true" : undefined}
         aria-label={cardAccessibleName({ ...item, title: labelTitle }, state, rating)}
         onBlur={stopPreview}
         onPointerCancel={stopPreview}

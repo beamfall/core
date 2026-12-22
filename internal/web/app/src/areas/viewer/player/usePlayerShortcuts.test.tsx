@@ -444,3 +444,42 @@ describe("usePlayerShortcuts (CORE-1682)", () => {
     expect(togglePlay).not.toHaveBeenCalled();
   });
 });
+
+describe("a player that shares its page (CORE-4977)", () => {
+  function Shared({ togglePlay }: { togglePlay: () => void }) {
+    const within = useRef<HTMLDivElement | null>(null);
+    return (
+      <>
+        <button type="button">Outside</button>
+        <div ref={within}>
+          <Probe togglePlay={togglePlay} within={within} />
+        </div>
+      </>
+    );
+  }
+
+  it("answers keys pressed inside it only", () => {
+    const togglePlay = vi.fn();
+    render(<Shared togglePlay={togglePlay} />);
+    fireEvent.keyDown(document.body, { key: "k" });
+    fireEvent.keyDown(screen.getByText("Outside"), { key: "k" });
+    expect(togglePlay).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByTestId("stage"), { key: "k" });
+    expect(togglePlay).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers every key while it fills the screen", () => {
+    const togglePlay = vi.fn();
+    render(<Shared togglePlay={togglePlay} />);
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      value: screen.getByTestId("stage"),
+    });
+    try {
+      fireEvent.keyDown(document.body, { key: "k" });
+      expect(togglePlay).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(document, "fullscreenElement");
+    }
+  });
+});

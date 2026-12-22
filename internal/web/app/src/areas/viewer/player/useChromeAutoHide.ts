@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isAnyGaplessPlaying } from "./useGaplessAudio";
+import { ownsKey } from "./usePlayerShortcuts";
 
 // The transport chrome auto-hide, ported from showChrome / hideChrome (app.js):
 // the controls fade out after a short idle while playback runs, and reveal on
@@ -16,6 +17,7 @@ export function useChromeAutoHide({
   menuOpen,
   alwaysVisible = false,
   mounted = true,
+  sharesPage = false,
 }: {
   stageRef: React.RefObject<HTMLElement | null>;
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -28,6 +30,8 @@ export function useChromeAutoHide({
    * for a message and a retry mounts new nodes: the listeners rebind on change.
    */
   mounted?: boolean;
+  /** The player shares its page: a key pressed elsewhere leaves its controls alone. */
+  sharesPage?: boolean;
 }): { chromeHidden: boolean; reveal: () => void } {
   const [chromeHidden, setChromeHidden] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -98,19 +102,22 @@ export function useChromeAutoHide({
     // (CORE-2322); capture runs it before the control's own handler.
     target.addEventListener("pointerdown", onActivity, true);
     target.addEventListener("focusin", onActivity);
-    window.addEventListener("keydown", onActivity);
+    const onKey = (event: KeyboardEvent) => {
+      if (!sharesPage || ownsKey(stage, event.target)) reveal();
+    };
+    window.addEventListener("keydown", onKey);
     video.addEventListener("play", onActivity);
     video.addEventListener("pause", onPause);
     return () => {
       target.removeEventListener("pointermove", onActivity);
       target.removeEventListener("pointerdown", onActivity, true);
       target.removeEventListener("focusin", onActivity);
-      window.removeEventListener("keydown", onActivity);
+      window.removeEventListener("keydown", onKey);
       video.removeEventListener("play", onActivity);
       video.removeEventListener("pause", onPause);
       clearTimer();
     };
-  }, [mounted, stageRef, videoRef, reveal, clearTimer]);
+  }, [mounted, sharesPage, stageRef, videoRef, reveal, clearTimer]);
 
   return { chromeHidden, reveal };
 }
