@@ -186,6 +186,9 @@ func TestRecoveryLogAcceptsOnlyAnOlderTail(t *testing.T) {
 	insert(1200)
 	insert(1100)
 	insert(3)
+	// End on a one-frame transaction. Damage to it leaves a valid commit before
+	// it, so only the tail check can refuse the log.
+	insert(0)
 	wal, err := os.ReadFile(path + "-wal") // #nosec G304 -- test-owned temporary path
 	must(err)
 	current := binary.BigEndian.Uint32(wal[16:])
@@ -212,6 +215,10 @@ func TestRecoveryLogAcceptsOnlyAnOlderTail(t *testing.T) {
 		"damaged last frame and salts": {func(b []byte) []byte {
 			b[tail-frameBytes+8] ^= 1
 			return b
+		}, false},
+		"damaged last frame with an older salt": {func(b []byte) []byte {
+			binary.BigEndian.PutUint32(b[tail-frameBytes+8:], current-1)
+			return b[:tail]
 		}, false},
 		"damaged earlier frame": {func(b []byte) []byte {
 			b[walHeaderBytes+walFrameHeaderBytes] ^= 1
@@ -293,7 +300,10 @@ func TestStartupFinishesInterruptedPlaintextWipe(t *testing.T) {
 	paths := s.encryptedLibraryDBPaths(id)
 	must(s.Close())
 
-	sealed := paths.working + sealedWorkingSuffix
+	// internal/libencrypt creates this name. Its own test pins the same literal.
+	sealed := paths.working + ".sealed"
+	empty := filepath.Join(filepath.Dir(filepath.Dir(paths.working)), "library-other")
+	must(os.MkdirAll(empty, 0700))
 	leave := func() {
 		must(os.MkdirAll(filepath.Dir(sealed), 0700))
 		must(os.WriteFile(sealed, make([]byte, 8192), 0600))
@@ -305,6 +315,9 @@ func TestStartupFinishesInterruptedPlaintextWipe(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(sealed)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("working directory remains: %v", err)
+	}
+	if _, err := os.Stat(empty); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty working directory remains: %v", err)
 	}
 	must(s.UnsealEncryptedLibraryDB(ctx, id, copyEncryptedLibraryDBCipher{}))
 	var name string

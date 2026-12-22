@@ -132,6 +132,13 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	if err := os.MkdirAll(filepath.Dir(paths.ciphertext), 0o700); err != nil {
 		return err
 	}
+	// A seal wipes the plaintext once its ciphertext is durable. The directories
+	// that name that ciphertext must be durable too.
+	for _, parent := range []string{s.encryptedDBRoot, filepath.Dir(s.encryptedDBRoot)} {
+		if err := syncPublishedDirectory(parent); err != nil {
+			return err
+		}
+	}
 	if err := ensureEncryptedLibraryWorkingRoot(s.encryptedDBWorkingRoot); err != nil {
 		return err
 	}
@@ -548,6 +555,9 @@ func (s *Store) reconcileEncryptedLibraryDBs(ctx context.Context) error {
 			return err
 		}
 		if len(leftovers) == 0 {
+			// A kill before the last step of a seal leaves an empty directory.
+			// Recovery of another library would refuse it as unknown work.
+			_ = os.Remove(dir)
 			continue
 		}
 		s.encryptedDBs[libraryID] = &encryptedLibraryDB{

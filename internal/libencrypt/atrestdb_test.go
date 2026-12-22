@@ -135,3 +135,42 @@ func TestSealRenamesWorkingCopyBeforeWipe(t *testing.T) {
 		t.Fatalf("plaintext residue: %v %v", entries, err)
 	}
 }
+
+// Both seal paths must retire the working copy by renaming it first. Startup in
+// internal/store looks for this exact name, so the literal is deliberate.
+func TestSealPathsRenameBeforeWipe(t *testing.T) {
+	box, _ := newTestManager()
+	if _, err := box.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	object := LibraryDBObjectContext(testLib)
+	for name, seal := range map[string]func(working, sealed string) error{
+		"manager": func(working, sealed string) error {
+			return box.SealDBFile(testLib, working, sealed, object)
+		},
+		"operation": func(working, sealed string) error {
+			return box.SealPrepared(testLib, func(c OperationCipher) error {
+				return c.SealDBFileContext(t.Context(), testLib, working, sealed, object)
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			working := filepath.Join(dir, "working.db")
+			want := bytes.Repeat([]byte("private"), 12000)
+			if err := os.WriteFile(working, want, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(working+".sealed", "block"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := seal(working, filepath.Join(dir, "ciphertext")); err == nil {
+				t.Fatal("sealed without the rename")
+			}
+			got, err := os.ReadFile(working) // #nosec G304 -- test-owned temporary path
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("working copy changed before it was renamed: %v", err)
+			}
+		})
+	}
+}

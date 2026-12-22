@@ -38,6 +38,7 @@ pending rotation on the original installation before taking a new copy. Recovery
 when it cannot account for the entire file. SQLite reuses the log, so older
 frames after the committed data are normal and accepted. A damaged, partial
 or uncommitted tail causes this refusal even when some data is readable.
+A stop during the first write after SQLite restarts the log also causes it.
 Preserve the log for inspection. Do not truncate it. Ordinary unlock never
 runs repair.
 
