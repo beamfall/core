@@ -388,6 +388,8 @@ type RelayConfig struct {
 	// misconfigured (validated at use time, not boot — a LAN server must boot
 	// without remote access configured).
 	PublicHost string
+	// TLSBundle is the certificate-only PEM chain for the relay backend.
+	TLSBundle string
 	// CAFile optionally pins the relay carrier CA. Empty uses system roots.
 	CAFile string
 	// Transport selects the carrier wire transport. "tcp" is the compatible
@@ -788,6 +790,9 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	if value, ok := lookupEnv("BEAMFALL_RELAY_PUBLIC_HOST"); ok {
 		cfg.RemoteAccess.Relay.PublicHost = strings.TrimSpace(value)
 	}
+	if value, ok := lookupEnv("BEAMFALL_RELAY_TLS_BUNDLE"); ok {
+		cfg.RemoteAccess.Relay.TLSBundle = strings.TrimSpace(value)
+	}
 	if value, ok := lookupEnv("BEAMFALL_RELAY_CA"); ok {
 		cfg.RemoteAccess.Relay.CAFile = strings.TrimSpace(value)
 	}
@@ -863,6 +868,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.StringVar(&cfg.RemoteAccess.DirectHTTPS.ACMECacheDir, "acme-cache-dir", cfg.RemoteAccess.DirectHTTPS.ACMECacheDir, "directory for autocert's cert/account cache (empty = <data-dir>/acme)")
 	fs.StringVar(&cfg.RemoteAccess.Relay.Endpoint, "relay-endpoint", cfg.RemoteAccess.Relay.Endpoint, "self-hosted relay carrier address to dial out to (empty disables the relay path)")
 	fs.StringVar(&cfg.RemoteAccess.Relay.PublicHost, "relay-public-host", cfg.RemoteAccess.Relay.PublicHost, "SNI host the relay routes inbound connections by (empty = public-domain)")
+	fs.StringVar(&cfg.RemoteAccess.Relay.TLSBundle, "relay-tls-bundle", cfg.RemoteAccess.Relay.TLSBundle, "relay-only fullchain PEM for this server's pinned public key (certificates only, reloads on handshake)")
 	fs.StringVar(&cfg.RemoteAccess.Relay.CAFile, "relay-ca", cfg.RemoteAccess.Relay.CAFile, "relay carrier CA PEM file (empty = system roots)")
 	fs.StringVar(&cfg.RemoteAccess.Relay.Transport, "relay-transport", cfg.RemoteAccess.Relay.Transport, "relay carrier transport: auto (QUIC, falling back to TLS/TCP when UDP does not reach the relay), tcp or quic (default auto)")
 	fs.IntVar(&cfg.RemoteAccess.Relay.YamuxStreamWindowBytes, "relay-yamux-stream-window-bytes", cfg.RemoteAccess.Relay.YamuxStreamWindowBytes, "tcp relay carrier per-stream window in bytes; 0 uses the 4 MiB default; match the relay's --yamux-stream-window-bytes")
@@ -913,6 +919,9 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		return Config{}, err
 	}
 	cfg.RemoteAccess = cfg.RemoteAccess.normalize(cfg.DataDir)
+	if cfg.RemoteAccess.Relay.TLSBundle != "" && (cfg.RemoteAccess.Relay.PublicHost == "" || cfg.RemoteAccess.Relay.Endpoint == "") {
+		return Config{}, errors.New("relay TLS bundle requires a relay endpoint and relay public host")
+	}
 	return cfg, nil
 }
 
@@ -1151,6 +1160,7 @@ func validate(cfg Config) (Config, error) {
 	cfg.RemoteAccess.DirectHTTPS.ACMECacheDir = strings.TrimSpace(cfg.RemoteAccess.DirectHTTPS.ACMECacheDir)
 	cfg.RemoteAccess.Relay.Endpoint = strings.TrimSpace(cfg.RemoteAccess.Relay.Endpoint)
 	cfg.RemoteAccess.Relay.PublicHost = strings.TrimSpace(cfg.RemoteAccess.Relay.PublicHost)
+	cfg.RemoteAccess.Relay.TLSBundle = strings.TrimSpace(cfg.RemoteAccess.Relay.TLSBundle)
 	cfg.RemoteAccess.Relay.CAFile = strings.TrimSpace(cfg.RemoteAccess.Relay.CAFile)
 	cfg.RemoteAccess.Relay.Transport = strings.TrimSpace(cfg.RemoteAccess.Relay.Transport)
 	switch cfg.RemoteAccess.Relay.Transport {
