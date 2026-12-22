@@ -9,8 +9,11 @@ export GATE_MODE=normal GITHUB_WORKFLOW=
 unset RACE_SHORT_ORDINARY_TIMEOUT RACE_SHORT_ORDINARY_P
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/gate-scope.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
+TMP="$(cd "$TMP" && pwd)"
+# Keep child scratch under the parent cleanup even on worker cancellation.
+export TMPDIR="$TMP" GOTMPDIR="$TMP"
 fail() { echo "gate_scope_test FAIL: $*" >&2; exit 1; }
 
 # Extract the functions under test from gate.sh verbatim.
@@ -351,9 +354,13 @@ if [ "\${1:-}" = test ]; then
   if [ "\${RACE_TEST_EXECUTE:-0}" != 1 ]; then
     exit 0
   fi
-  if [ "\${2:-}\${4:-}" = "-race-list" ] && [ -n "\${RACE_TEST_PHANTOM:-}" ]; then
-    "$REAL_GO" "\$@" || exit \$?
-    printf '%s\n' "\$RACE_TEST_PHANTOM"
+  # Reuse the gate's compiled dependencies, never a cached test result.
+  # Record the exact discovery command above before forcing a fresh listing.
+  if [ "\${2:-}\${4:-}" = "-race-list" ]; then
+    "$REAL_GO" test -count=1 "\${@:2}" || exit \$?
+    if [ -n "\${RACE_TEST_PHANTOM:-}" ]; then
+      printf '%s\n' "\$RACE_TEST_PHANTOM"
+    fi
     exit 0
   fi
   # A promoted shard can be killed before go test reports its package, and
@@ -389,8 +396,7 @@ chmod +x "$RACE_SHIM/go"
 
 RACE_TEST_LOG="$TMP/race-test.log"
 RACE_EVIDENCE="$TMP/race-evidence"
-GOCACHE="$TMP/go-cache"
-export GOCACHE RACE_TEST_LOG
+export RACE_TEST_LOG
 : >"$RACE_TEST_LOG"
 ( cd "$RACE_REPO" && PATH="$RACE_SHIM:$PATH" AGENT_EVIDENCE_DIR="$RACE_EVIDENCE" \
     GATE_DIFF_BASE="$RACE_BASE" GATE_DIFF_HEAD=HEAD script/race-test.sh short ) \
@@ -434,6 +440,13 @@ RACE_GRAPH_BASE="$(git -C "$RACE_REPO" rev-parse HEAD)"
 printf '\n// changed graph\n' >>"$RACE_REPO/internal/graph/graph.go"
 git -C "$RACE_REPO" add internal/graph/graph.go
 git -C "$RACE_REPO" -c user.name=t -c user.email=t@e.com commit -qm change-graph
+
+promoted_cases() {
+set +m
+trap 'exit 143' TERM
+RACE_REPO="$TMP/promoted-repo"
+RACE_TEST_LOG="$TMP/promoted.log"
+RACE_EVIDENCE="$TMP/promoted-evidence"
 : >"$RACE_TEST_LOG"
 ( cd "$RACE_REPO" && PATH="$RACE_SHIM:$PATH" AGENT_EVIDENCE_DIR="$RACE_EVIDENCE" \
     GATE_DIFF_BASE="$RACE_GRAPH_BASE" GATE_DIFF_HEAD=HEAD RACE_TEST_EXECUTE=1 \
@@ -545,6 +558,12 @@ if [ "$(wc -l <"$RACE_TEST_LOG" | tr -d ' ')" -ne 1 ] \
   fail "race-short did not execute graph with the exact unsharded promoted arguments"
 fi
 
+: >"$TMP/promoted.ok"
+}
+
+remaining_cases() {
+set +m
+trap 'exit 143' TERM
 # A changed non-Go file consumed through go:embed also invalidates diff scope.
 printf 'changed\n' >"$RACE_REPO/internal/embedder/asset.txt"
 git -C "$RACE_REPO" add internal/embedder/asset.txt
@@ -1233,12 +1252,6 @@ fi
 # (Colima mounts /private/tmp files as empty directories) and leave no scratch
 # directory in the worktree.
 (
-  wt_base="$TMP"
-  if [ -d /private/tmp ] && [ -w /private/tmp ]; then
-    wt_base=/private/tmp
-  fi
-  wt="$(mktemp -d "$wt_base/beamfall-tonemap-wt.XXXXXX")"
-  trap 'rm -rf "$wt"' EXIT
   mkdir -p "$wt/tools/gate"
   cp "$ROOT/tools/gate/ffmpeg-tonemap-conforming.sh" "$wt/tools/gate/ffmpeg-tonemap-conforming.sh"
   : >"$wt/Dockerfile"
@@ -1474,4 +1487,44 @@ git -C "$REPO" update-ref refs/heads/moving-head "$head"
   GATE_BASE_SHA="$base" GATE_HEAD_SHA="$head" scope_matches web
 ) || fail "revision diff failure must fail open"
 
+: >"$TMP/remaining.ok"
+}
+
+# Freeze the graph commit before the other worker changes the embed input,
+# module and refs. Copy .git too so neither worker can move the other's HEAD.
+cp -R "$RACE_REPO" "$TMP/promoted-repo"
+# The tone-map probe needs a real /private/tmp worktree on macOS. Its
+# worker cannot run an EXIT trap when the process group is killed.
+wt_base="$TMP"
+if [ -d /private/tmp ] && [ -w /private/tmp ]; then
+  wt_base=/private/tmp
+fi
+wt="$(mktemp -d "$wt_base/beamfall-tonemap-wt.XXXXXX")"
+trap 'rm -rf "$TMP" "$wt"' EXIT
+
+cancel_cases() {
+  trap '' HUP INT TERM
+  # race-test.sh owns additional process groups. Let its TERM/EXIT traps
+  # retire them before the parent removes the repositories and scratch.
+  kill -TERM %1 2>/dev/null || true
+  kill -TERM %2 2>/dev/null || true
+  wait
+  for pid in "$promoted_pid" "$remaining_pid"; do
+    [ -n "$pid" ] || continue
+    while kill -0 -- "-$pid" 2>/dev/null; do sleep 0.05; done
+  done
+  exit 1
+}
+promoted_pid=
+remaining_pid=
+trap cancel_cases HUP INT TERM
+# Give each worker a process group. Run outside conditionals to keep errexit
+# active and require end markers even if Bash 3.2 exits zero on a shell abort.
+set -m
+promoted_cases & promoted_pid=$!
+remaining_cases & remaining_pid=$!
+rc=0
+wait "$promoted_pid" || rc=1
+wait "$remaining_pid" || rc=1
+[ "$rc" = 0 ] && [ -f "$TMP/promoted.ok" ] && [ -f "$TMP/remaining.ok" ] || exit 1
 echo "gate_scope_test: OK"
