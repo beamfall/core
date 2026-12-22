@@ -4,8 +4,8 @@ import { local, type Member, useDirectory } from "@/lib/circleDirectory";
 import { useViewerIdentity } from "@/lib/session";
 import { type Copy, copyAllowed, covered } from "../lib/sourceCatalog";
 import type { QueueFeed } from "../lib/sourcePlayback";
-
 import { newStartID, type StartTracks } from "../lib/watchQueue";
+import { useAlwaysSkipTracks } from "./alwaysSkip";
 
 import {
   effectiveShuffleMode,
@@ -101,6 +101,7 @@ function neighbourIndex(
   order: ReturnType<typeof ordered>,
   step: number,
   members: Member[],
+  skipped: ReadonlySet<string>,
 ) {
   const cursor = order.findIndex((slot) => slot.index === run.index);
   const wrap = !run.more && run.modes.repeat === "all";
@@ -109,6 +110,12 @@ function neighbourIndex(
     if (!wrap && (position < 0 || position >= order.length)) return;
     const index = order[(position + order.length) % order.length].index;
     const track = run.tracks[index];
+    // A provisional ID only has meaning at the issuing server.
+    if (
+      (track.source === local || /^media-sha256-[a-f0-9]{16,64}$/.test(track.item.id)) &&
+      skipped.has(track.item.id)
+    )
+      continue;
     if (allowedPlugin(track, members) === track.plugin) return index;
   }
 }
@@ -134,6 +141,7 @@ export function SourceQueue({ children }: { children: ReactNode }) {
     epoch?.addEventListener("abort", expire);
     return () => epoch?.removeEventListener("abort", expire);
   }, [run, active, epoch]);
+  const { skippedIDs } = useAlwaysSkipTracks(active ? identity : null);
   const order = active ? ordered(active) : [];
   const cursor = order.findIndex((slot) => slot.index === active?.index);
   const feed =
@@ -153,7 +161,7 @@ export function SourceQueue({ children }: { children: ReactNode }) {
           const items = old.tracks.concat(tracks, page.more ? [] : (old.tail ?? []));
           const updated = { ...old, tracks: items, more: page.more };
           const index = old.waiting
-            ? (neighbourIndex(updated, ordered(updated), 1, members) ?? old.index)
+            ? (neighbourIndex(updated, ordered(updated), 1, members, skippedIDs) ?? old.index)
             : old.index;
           return {
             ...old,
@@ -170,12 +178,12 @@ export function SourceQueue({ children }: { children: ReactNode }) {
         if (!signal.aborted) set((old) => (old?.more === feed ? { ...old, failed: true } : old));
       });
     return () => controller.abort();
-  }, [feed, epoch, members]);
+  }, [feed, epoch, members, skippedIDs]);
   if (!identity || epoch?.aborted)
     return <Context.Provider value={null}>{children}</Context.Provider>;
   function neighbour(step: number) {
     if (!active) return;
-    const index = neighbourIndex(active, order, step, members);
+    const index = neighbourIndex(active, order, step, members, skippedIDs);
     if (index === undefined) return;
     return {
       title: active.tracks[index].item.title,

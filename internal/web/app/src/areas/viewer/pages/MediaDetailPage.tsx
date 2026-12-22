@@ -16,6 +16,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { isAuthRejection } from "@/lib/api";
+import { local, useDirectory } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import { fetchSourceItems, fetchSubscriptionEntries, fetchSubscriptionFollow } from "@/lib/graphql";
 import type {
@@ -37,6 +38,7 @@ import {
 import { withViewTransition } from "@/lib/viewTransitions";
 import { ItemActions } from "../actions";
 import { useEngagementEpoch } from "../actions/engagementSync";
+import { PersonalControls, usePersonal } from "../actions/SourceActions";
 import { AccessRequestControl } from "../components/AccessRequestControl";
 import { CastRow } from "../components/CastRow";
 import { findCachedSectionItem } from "../components/HydratedSection";
@@ -65,6 +67,7 @@ import { WatchTogetherButton } from "../components/WatchTogetherButton";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
 import { artFrameClass, hasSquareArt } from "../lib/cardArt";
 import { timeLeftLabel } from "../lib/cardState";
+import { useMatchingCard } from "../lib/circleHistory";
 import {
   audioPeople,
   type ContainerLink,
@@ -150,6 +153,7 @@ export function MediaDetailPage({
 }: {
   shared?: {
     card: SourceItem;
+    nativeCard?: SourceItem;
     audioSiblings?: ReactNode;
     /** No local media address is valid for a projection from another owner. */
     external?: { artwork: ReactNode; byline: ReactNode; rows: ReactNode };
@@ -254,6 +258,34 @@ export function MediaDetailPage({
   // Between a route change and the effect, state still holds the previous item.
   const current = !shared?.external && detail?.media.id === mediaId ? detail : null;
   const media = current?.media;
+  // Only a confirmed, unlocked local content ID can read the viewer's
+  // earlier guest record. Provisional IDs stay scoped to their source.
+  const { members } = useDirectory();
+  const home =
+    media && !media.locked && /^media-sha256-[a-f0-9]{16,64}$/.test(media.id)
+      ? members.find((m) => m.source === local && m.id === media.libraryID)
+      : undefined;
+  const copy =
+    home && media && (media.mediaClass === "audio" || media.mediaClass === "video")
+      ? {
+          source: local,
+          libraryTitle: home.title,
+          item: {
+            id: media.id,
+            title: media.title,
+            libraryID: home.id,
+            mediaClass: media.mediaClass,
+          },
+        }
+      : undefined;
+  const personal = usePersonal(home?.pluginID, copy ? [copy] : undefined);
+  const guest = copy && personal?.get(copy);
+  const lookup = useMatchingCard(!shared && guest?.engagement ? copy : undefined);
+  const nativeCard = shared?.nativeCard ?? lookup.card;
+  const guestProgress =
+    nativeCard && !nativeCard.engagement && guest?.engagement && !guest.watched
+      ? resumeProgress({ ...nativeCard, engagement: guest.engagement })
+      : null;
   const copies = useVideoCopies(shared ? undefined : (media ?? undefined));
   useCanonicalMediaAddress("media", media ?? null, confirmed);
 
@@ -500,7 +532,11 @@ export function MediaDetailPage({
       state.tracks = trackPicks;
     }
     // ?t=0 is the player's "from the beginning" (it also skips pre-play).
-    const suffix = fromStart ? "?t=0" : "";
+    const suffix = fromStart
+      ? "?t=0"
+      : guestProgress && !finished && progress?.positionSeconds === guestProgress.positionSeconds
+        ? "?t=" + guestProgress.positionSeconds
+        : "";
     const mediaClass = media?.mediaClass ?? card?.mediaClass;
     if (mediaClass === "image") {
       // A still has nothing to play: Play opens it in the image viewer.
@@ -594,9 +630,12 @@ export function MediaDetailPage({
       ? watched.watched
       : (context.current?.engagement?.completed ?? card?.engagement?.completed) === true;
   const progress =
-    resumeProgress(card) ??
-    (card?.engagement?.completed ? null : resumeProgress(context.current)) ??
-    (finished ? null : resumeProgress(standaloneItem));
+    resumeProgress(nativeCard) ??
+    (nativeCard?.engagement
+      ? null
+      : (resumeProgress(card) ??
+        (card?.engagement?.completed ? null : resumeProgress(context.current)) ??
+        (finished ? null : (resumeProgress(standaloneItem) ?? guestProgress))));
   // The fresh media(id) read decides lock state; a browse card's flag only
   // stands in until it arrives (CORE-3790). A managed Profile never plays a
   // locked item, nor starts any other action that would play it.
@@ -981,6 +1020,16 @@ export function MediaDetailPage({
                 />
               )}
             </div>
+            {copy &&
+              personal &&
+              guest &&
+              Object.keys(guest).some((key) => key !== "engagement") &&
+              !askOnly && (
+                <details>
+                  <summary>{t("circleSharedLibraries")}</summary>
+                  <PersonalControls key={copy.item.id} store={personal} copy={copy} />
+                </details>
+              )}
             {(mediaId || showTrackPickers || (canEditArtwork && media)) && (
               <div className="bf-detail-secondary-row flex flex-wrap items-center gap-2">
                 {/* The Profile's own state for this item (CORE-2436), keyed so a

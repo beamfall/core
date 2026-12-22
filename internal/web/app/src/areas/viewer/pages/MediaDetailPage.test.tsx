@@ -6,10 +6,20 @@ vi.mock("../lib/libraryBrowse", async (original) => ({
 }));
 
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as directory from "@/lib/circleDirectory";
 import {
   calibrateWatchPartyClock,
   fetchClientPrefs,
@@ -28,8 +38,10 @@ import type { GenericMediaInfo, Section, SourceItem } from "@/lib/graphql/types"
 import { I18nProvider } from "@/lib/i18n";
 import { clearViewerCache, readViewerCache, writeViewerCache } from "@/lib/viewerCache";
 import { expectNoAxeViolations } from "@/test/axe";
+import * as personal from "../actions/SourceActions";
 import { sectionCacheKey } from "../components/HydratedSection";
 import { bookmarksKey } from "../lib/bookmarks";
+import * as history from "../lib/circleHistory";
 import { mediaPath } from "../lib/mediaAddress";
 import {
   fetchMedia,
@@ -816,6 +828,51 @@ describe("MediaDetailPage", () => {
     fireEvent.click(clip);
     expect((await screen.findByTestId("path")).textContent).toBe("/watch/clip");
     expect(watchState().tracks).toBeUndefined();
+  });
+
+  it("keeps guest choices and resumes a newly available matching local video", async () => {
+    const id = "media-sha256-123456789abcdef0";
+    const home = { source: directory.local, id: "films", title: "Films", pluginID: "filmtv" };
+    const mocks = [
+      vi
+        .spyOn(directory, "useDirectory")
+        .mockReturnValue({ ...renderHook(directory.useDirectory).result.current, members: [home] }),
+      vi.spyOn(personal, "usePersonal").mockReturnValue({
+        get: () => ({
+          favorite: true,
+          rating: 8,
+          lists: ["Friday"],
+          engagement: { positionSeconds: 42, durationSeconds: 200, completed: false },
+        }),
+        lists: ["Friday"],
+        pending: () => false,
+        failed: () => false,
+        load: vi.fn(),
+        update: vi.fn(),
+        retry: vi.fn(),
+      }),
+      vi.spyOn(history, "useMatchingCard").mockImplementation((choice) => ({
+        card: choice ? { ...card, id, mediaClass: "video", libraryID: "films" } : undefined,
+        resolving: false,
+        retry: undefined,
+      })),
+    ];
+    try {
+      vi.mocked(fetchMedia).mockResolvedValue({
+        ...media,
+        id,
+        libraryID: "films",
+        mediaClass: "video",
+      });
+      renderAt(["/media/" + id]);
+      const resume = await screen.findByRole("button", { name: "Resume Server title" });
+      fireEvent.click(screen.getByText("Shared libraries"));
+      expect(screen.getByText("Friday")).toBeInTheDocument();
+      fireEvent.click(resume);
+      expect(await screen.findByTestId("search")).toHaveTextContent("?t=42");
+    } finally {
+      for (const mock of mocks) mock.mockRestore();
+    }
   });
 
   it("seeks shared video through the real chapter and bookmark controls", async () => {

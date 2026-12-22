@@ -5,6 +5,7 @@ import { local, type Member } from "@/lib/circleDirectory";
 import { I18nProvider } from "@/lib/i18n";
 import { personalKey } from "../actions/SourceActions";
 import type { Copy } from "../lib/sourceCatalog";
+import * as skip from "./alwaysSkip";
 import { writePlayModes } from "./nowPlaying";
 import { PlayerHost, usePlayerHost } from "./PlayerHost";
 import { SourcePlayback } from "./SourcePlayback";
@@ -282,6 +283,29 @@ it("wraps and shuffles mixed tracks without replacing the current copy", () => {
     expect(result.current!.current).toBe(first);
   } finally {
     localStorage.clear();
+  }
+});
+
+it("preserves Always skip on both sides of a native queue after adding a peer", () => {
+  const skippedIDs = new Set(["skip"]);
+  const mock = vi.spyOn(skip, "useAlwaysSkipTracks").mockReturnValue({
+    skippedIDs,
+    isSkipped: (id) => skippedIDs.has(id),
+    toggleAlwaysSkip: vi.fn(),
+  });
+  try {
+    const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+    result.current!.native.current = {
+      id: "playing",
+      copies: ["playing", "skip", "last"].map((id) => copy(local, id)),
+    };
+    act(() => result.current!.insert(copy("Production", "skip"), false));
+    expect(result.current!.nextTitle).toBe("last");
+    act(() => result.current!.onNext!());
+    expect(result.current!.previousTitle).toBe("playing");
+    expect(result.current!.nextTitle).toBe("skip");
+  } finally {
+    mock.mockRestore();
   }
 });
 
