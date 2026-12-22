@@ -160,3 +160,15 @@ func TestSharedEncoderDetachSessionPromotesAndCleansUp(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 }
+
+func TestSharedEncoderSeparatesSegmentDurations(t *testing.T) {
+	s := &Sessions{}
+	h := &hlsSession{key: SessionKey{MediaID: "movie"}, profile: "profile"}
+	rung := Rung{ID: "720p", Height: 720}
+	standard, ok := s.sharedKeyFor(h, rung)
+	rung.shortSegments = true
+	short, ok2 := s.sharedKeyFor(h, rung)
+	if !ok || !ok2 || standard == short {
+		t.Fatal("segment indices with distinct time offsets must not share an encoder")
+	}
+}

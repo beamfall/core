@@ -17,6 +17,7 @@ type sharedEncoderKey struct {
 	mediaID           store.MediaID
 	fingerprint       string
 	rungID            string
+	segmentSeconds    int
 	height            int
 	videoCodec        string
 	videoKbps         int
@@ -101,6 +102,7 @@ func (s *Sessions) sharedKeyFor(h *hlsSession, rung Rung) (sharedEncoderKey, boo
 		mediaID:           h.key.MediaID,
 		fingerprint:       fp,
 		rungID:            rung.ID,
+		segmentSeconds:    rungSegmentSeconds(rung),
 		height:            rung.Height,
 		videoCodec:        rung.Codec,
 		videoKbps:         rung.VideoKbps,

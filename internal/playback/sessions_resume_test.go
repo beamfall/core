@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
 )
@@ -189,5 +190,33 @@ func TestPlaybackInfoNotesTheResumePositionForTheHLSSession(t *testing.T) {
 	sessions.mu.Unlock()
 	if !ok || hint.seconds != 41 {
 		t.Fatalf("resume hint for %+v = %+v (present %v), want 41s", key, hint, ok)
+	}
+}
+
+func TestUHDSessionUsesAlignedShortSegments(t *testing.T) {
+	caps := ladderCaps{HEVC: true, HEVCMaxHeight: 2160}
+	ladder := func(height int, degraded bool) []Rung {
+		return rungsForSession(3840, height, false, degraded, caps, ffmpeg.AudioProfile{}, ffmpeg.AudioAdjust{})
+	}
+	rungs := ladder(1606, false)
+	event := ladder(1606, false)
+	alignUHDGrid(event, 0)
+	alignUHDGrid(rungs, 101)
+	session := hlsSession{durationSeconds: 101, resumeSeconds: 41}
+	if len(rungs) < 2 {
+		t.Fatalf("missing UHD ladder: %v", rungs)
+	}
+	for _, r := range rungs {
+		if session.segmentCount(r) != 51 || session.resumeSegmentLocked(r) != 20 || session.segmentStart(r, 20) != 40*time.Second {
+			t.Errorf("unaligned UHD variant %s", r.ID)
+		}
+	}
+	hd, degraded := ladder(1080, false), ladder(1606, true)
+	alignUHDGrid(hd, 101)
+	alignUHDGrid(degraded, 101)
+	for _, r := range append(append(hd, degraded...), event...) {
+		if rungSegmentSeconds(r) != 4 {
+			t.Errorf("unexpected short segment for %s", r.ID)
+		}
 	}
 }

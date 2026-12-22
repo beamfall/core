@@ -2164,6 +2164,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	sourceDuration := durationSeconds
 	durationSeconds = adjust.OutputSeconds(sourceDuration)
+	alignUHDGrid(requestedRungs, durationSeconds)
 	audioSource := videoWidth <= 0 && videoHeight <= 0 && picture == nil
 	var primed primedGrid
 	if audioOnly && audioSource && adjust.IsZero() && durationSeconds > 0 {
@@ -2406,6 +2407,24 @@ func rungsForSession(videoWidth, videoHeight int, audioCopy, degraded bool, caps
 		rungs = []Rung{lowestRung(rungs)}
 	}
 	return rungs
+}
+
+func alignUHDGrid(rungs []Rung, duration int) {
+	// Event encoders use a fixed four-second cadence.
+	if duration <= 0 {
+		return
+	}
+	// A client can begin at the lowest resolution before stepping up to
+	// UHD. Keep every rendition on the same grid, including after a seek.
+	for _, rung := range rungs {
+		if !rung.CopyVideo && rung.Height > 1080 {
+			for i := range rungs {
+				rungs[i].shortSegments = true
+			}
+			break
+		}
+	}
+
 }
 
 func rungsEqual(left, right []Rung) bool {
@@ -3252,6 +3271,9 @@ func (h *hlsSession) runFrontier(run *encoderRun, rung string, base int, prior *
 const composedSegmentSeconds = 2
 
 func rungSegmentSeconds(rung Rung) int {
+	if rung.shortSegments {
+		return 2
+	}
 	if rung.CopyVideo {
 		return audioCopySegmentSeconds
 	}

@@ -26,15 +26,16 @@ var errNoLegalVideoRung = errors.New("playback: codec bitrate cap leaves no lega
 // dimensions and bitrate by construction — so the rung is advertised at the
 // source size.
 type Rung struct {
-	ID        string
-	Codec     string // empty = h264
-	Height    int    // 0 = encode at source size (dimensions unknown)
-	MaxWidth  int    // bounding-box width for landscape/scope aspect ratios; 0 = height-only
-	Width     int    // 0 = unknown; derived from the source aspect when known
-	VideoKbps int
-	Bandwidth int  // peak bits/s for #EXT-X-STREAM-INF BANDWIDTH
-	CopyVideo bool // true = -c:v copy + audio transcode (no video re-encode)
-	AudioOnly bool // true = audio-only encode (no video stream at all)
+	shortSegments bool // live UHD ladder, including its lower variants
+	ID            string
+	Codec         string // empty = h264
+	Height        int    // 0 = encode at source size (dimensions unknown)
+	MaxWidth      int    // bounding-box width for landscape/scope aspect ratios; 0 = height-only
+	Width         int    // 0 = unknown; derived from the source aspect when known
+	VideoKbps     int
+	Bandwidth     int  // peak bits/s for #EXT-X-STREAM-INF BANDWIDTH
+	CopyVideo     bool // true = -c:v copy + audio transcode (no video re-encode)
+	AudioOnly     bool // true = audio-only encode (no video stream at all)
 }
 
 // h264LadderRungs is the software-safe rung vocabulary, best first.
