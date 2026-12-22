@@ -9,3 +9,5 @@ Filter connection discovery by the relay listener's trusted process marker. Pres
 ## Impact
 
 The v1 envelope, authentication and separate administrator status gate stay unchanged. Clients refreshing via the relay may receive a smaller endpoint set.
+
+For optional automatic public certificates, let a home-side issuer replace the public relay chain separately from the LAN identity. The existing signer remains inside Core's TLS identity. No account, issuer or DNS service runs in Core.
