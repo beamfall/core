@@ -153,15 +153,22 @@ func (s *uploadSink) awaitUploads(t *testing.T, names ...string) {
 	t.Fatalf("FFmpeg did not upload %v within the deadline", names)
 }
 
-// uploadedSource synthesizes a short H.264/AAC source for the uploaded
+// uploadedSource synthesizes a short H.264/AAC source with embedded text for the uploaded
 // starters.
 func uploadedSource(t *testing.T) string {
 	t.Helper()
 	requireSegmentFFmpeg(t)
 	src := filepath.Join(t.TempDir(), "source.mkv")
+	// The upload sink has no WebVTT sockets. Automatic subtitle selection
+	// must not make an otherwise valid video upload fail (CORE-4986).
+	sub := filepath.Join(t.TempDir(), "track.srt")
+	if err := os.WriteFile(sub, []byte("1\n00:00:01,000 --> 00:00:05,000\nExample\n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	synthesizeSegmentSource(t, src,
 		"-f", "lavfi", "-i", "testsrc=size=64x64:rate=25:duration=6",
 		"-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+		"-i", sub, "-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:s", "srt",
 		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "25",
 		"-c:a", "aac")
 	return src

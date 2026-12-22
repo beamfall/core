@@ -184,11 +184,14 @@ func parseUploadOutput(output string) (uploadOutput, error) {
 // protocolArgs restricts the HLS muxer's output to the output's protocol.
 // The output gets its own allowlist (ADR-0236 D5); temp_file applies only to
 // the file protocol.
+// Upload sinks accept only audio/video media and playlists. Without -sn,
+// FFmpeg can auto-select embedded text and try to open unbound WebVTT
+// sockets. Output-only -sn leaves subtitle burn-in filters intact.
 func (o uploadOutput) protocolArgs() []string {
 	if o.unixDir != "" {
-		return []string{"-protocol_whitelist", "unix"}
+		return []string{"-sn", "-protocol_whitelist", "unix"}
 	}
-	return []string{"-method", "PUT", "-protocol_whitelist", pipeProtocolAllowlist}
+	return []string{"-sn", "-method", "PUT", "-protocol_whitelist", pipeProtocolAllowlist}
 }
 
 // segmentOutputArgs are the output arguments of a segment run.
