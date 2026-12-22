@@ -12,9 +12,11 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   calibrateWatchPartyClock,
+  fetchClientPrefs,
   fetchEntity,
   fetchMediaForEntity,
   fetchMediaMetadata,
+  fetchPlaybackMarkers,
   fetchPrePlayQueue,
   fetchRelatedMedia,
   fetchSimilarMedia,
@@ -27,6 +29,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { clearViewerCache, readViewerCache, writeViewerCache } from "@/lib/viewerCache";
 import { expectNoAxeViolations } from "@/test/axe";
 import { sectionCacheKey } from "../components/HydratedSection";
+import { bookmarksKey } from "../lib/bookmarks";
 import { mediaPath } from "../lib/mediaAddress";
 import {
   fetchMedia,
@@ -813,6 +816,35 @@ describe("MediaDetailPage", () => {
     fireEvent.click(clip);
     expect((await screen.findByTestId("path")).textContent).toBe("/watch/clip");
     expect(watchState().tracks).toBeUndefined();
+  });
+
+  it("seeks shared video through the real chapter and bookmark controls", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({ ...media, mediaClass: "video", credits: [] });
+    vi.mocked(fetchPlaybackMarkers).mockResolvedValueOnce([
+      { startSeconds: 0, segmentKind: "", title: "Intro" },
+      { startSeconds: 42, segmentKind: "", title: "Second act" },
+    ]);
+    vi.mocked(fetchClientPrefs).mockResolvedValueOnce([
+      { key: bookmarksKey("m1"), value: JSON.stringify([[88, "Saved scene", 1]]) },
+    ]);
+    const playAt = vi.fn();
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <MediaDetailPage
+            shared={{
+              card: { ...card, mediaClass: "video" },
+              actions: () => null,
+              back: vi.fn(),
+              playAt,
+            }}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Second act/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Saved scene/ }));
+    expect(playAt.mock.calls).toEqual([[42], [88]]);
   });
 
   it("keeps local file facts out of shared Details (CORE-4726)", async () => {

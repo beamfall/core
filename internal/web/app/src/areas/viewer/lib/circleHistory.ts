@@ -209,22 +209,15 @@ export function followPlayback(
   const localHistory = card?.id === id && !!profile;
   if (!viewerHistory && !localHistory && !handoff && (!stream.durationSeconds || !stream.stopKey))
     return () => {};
+  // Native history wins, including explicit completion or a reset to zero.
+  // The fallback is the viewing profile's saved position, never the owner's.
+  const history = localHistory ? (card?.engagement ?? handoff) : handoff;
   const resumable =
-    choice.item.mediaClass !== "audio" ||
-    (stream.resumableAudio ?? !!card?.engagement?.positionSeconds);
-  const resume = !resumable
-    ? 0
-    : localHistory
-      ? card?.engagement?.completed
-        ? 0
-        : card?.engagement?.positionSeconds
-      : handoff
-        ? handoff.completed
-          ? 0
-          : handoff.positionSeconds
-        : viewerHistory
-          ? 0
-          : stream.positionSeconds;
+    choice.item.mediaClass !== "audio" || (stream.resumableAudio ?? !!history?.positionSeconds);
+  const resume =
+    !resumable || history?.completed
+      ? 0
+      : (history?.positionSeconds ?? (localHistory || viewerHistory ? 0 : stream.positionSeconds));
   const saved = startAt ?? resume;
   let explicitStart = startAt === 0;
   let presented: number | undefined;

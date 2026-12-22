@@ -586,7 +586,9 @@ export function MediaDetailPage({
   const backdrop = artworkSlotURL(art as SourceItem, "backdrop");
   // The opening card's progress, else the container listing's, else the
   // standalone audio resume lookup (CORE-3148), unless finished.
-  const isAudio = (media?.mediaClass ?? card?.mediaClass) === "audio";
+  const mediaClass = media?.mediaClass ?? card?.mediaClass;
+  const isAudio = mediaClass === "audio";
+  const showMarkers = media && (isAudio || mediaClass === "video");
   const finished =
     watched?.id === mediaId
       ? watched.watched
@@ -1101,7 +1103,7 @@ export function MediaDetailPage({
         </section>
       )}
 
-      {media && isAudio && (
+      {showMarkers && (
         <MediaChapters
           mediaID={mediaId}
           positionSeconds={progress?.positionSeconds}
@@ -1110,7 +1112,7 @@ export function MediaDetailPage({
         />
       )}
 
-      {media && isAudio && (
+      {showMarkers && (
         <MediaBookmarks
           mediaID={mediaId}
           playable={!askOnly && shared?.playAt !== null}

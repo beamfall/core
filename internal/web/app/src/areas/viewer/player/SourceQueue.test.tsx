@@ -123,6 +123,21 @@ it("waits for a delayed page before the appended tail and rechecks its grant", a
   expect(result.current!.nextTitle).toBe("last");
 });
 
+it("skips revoked tracks when a delayed page supplies the next playable copy", async () => {
+  const { result, rerender } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  let finish!: (data: { items: Copy[] }) => void;
+  const page = new Promise<{ items: Copy[] }>((resolve) => {
+    finish = resolve;
+  });
+  act(() => result.current!.start([copy(local, "one"), copy("Production", "revoked")], () => page));
+  env.members[1].mode = "browse";
+  rerender();
+  act(() => result.current!.onNext!());
+  await act(async () => finish({ items: [copy(local, "three")] }));
+  expect(result.current!.current?.item.id).toBe("three");
+  expect(result.current!.previousTitle).toBe("one");
+});
+
 it("cancels a pending advance when the listener goes back", async () => {
   const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
   let finish!: (data: { items: Copy[] }) => void;

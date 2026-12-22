@@ -96,6 +96,23 @@ export function useLocalRun(id: string) {
   const queue = useSourceQueue();
   return queue?.current?.source === local && queue.current.item.id === id ? queue : null;
 }
+function neighbourIndex(
+  run: Run,
+  order: ReturnType<typeof ordered>,
+  step: number,
+  members: Member[],
+) {
+  const cursor = order.findIndex((slot) => slot.index === run.index);
+  const wrap = !run.more && run.modes.repeat === "all";
+  for (let n = 1; n < order.length; n++) {
+    const position = cursor + n * step;
+    if (!wrap && (position < 0 || position >= order.length)) return;
+    const index = order[(position + order.length) % order.length].index;
+    const track = run.tracks[index];
+    if (allowedPlugin(track, members) === track.plugin) return index;
+  }
+}
+
 export function SourceQueue({ children }: { children: ReactNode }) {
   const identity = useViewerIdentity();
   const { members } = useDirectory();
@@ -119,7 +136,10 @@ export function SourceQueue({ children }: { children: ReactNode }) {
   }, [run, active, epoch]);
   const order = active ? ordered(active) : [];
   const cursor = order.findIndex((slot) => slot.index === active?.index);
-  const feed = active && !active.failed && order.length - cursor <= 6 ? active.more : undefined;
+  const feed =
+    active && !active.failed && (active.waiting || order.length - cursor <= 6)
+      ? active.more
+      : undefined;
   useEffect(() => {
     if (!feed) return;
     const controller = new AbortController();
@@ -131,11 +151,9 @@ export function SourceQueue({ children }: { children: ReactNode }) {
         set((old) => {
           if (!old || old.more !== feed) return old;
           const items = old.tracks.concat(tracks, page.more ? [] : (old.tail ?? []));
-          const updated = ordered({ ...old, tracks: items });
-          const at = updated.findIndex((slot) => slot.index === old.index);
+          const updated = { ...old, tracks: items, more: page.more };
           const index = old.waiting
-            ? (updated[at + 1]?.index ??
-              (!page.more && old.modes.repeat === "all" ? updated[0].index : old.index))
+            ? (neighbourIndex(updated, ordered(updated), 1, members) ?? old.index)
             : old.index;
           return {
             ...old,
@@ -157,21 +175,13 @@ export function SourceQueue({ children }: { children: ReactNode }) {
     return <Context.Provider value={null}>{children}</Context.Provider>;
   function neighbour(step: number) {
     if (!active) return;
-    const wrap = !active.more && active.modes.repeat === "all" && order.length > 1;
-    for (let n = 1; n < order.length; n++) {
-      const position = cursor + n * step;
-      if (!wrap && (position < 0 || position >= order.length)) return;
-      const i = order[(position + order.length) % order.length].index;
-      const track = active.tracks[i];
-      if (valid(track))
-        return {
-          title: track.item.title,
-          go: () =>
-            set((old) =>
-              old === active ? { ...active, waiting: false, adopted: false, index: i } : old,
-            ),
-        };
-    }
+    const index = neighbourIndex(active, order, step, members);
+    if (index === undefined) return;
+    return {
+      title: active.tracks[index].item.title,
+      go: () =>
+        set((old) => (old === active ? { ...active, waiting: false, adopted: false, index } : old)),
+    };
   }
   const next = neighbour(1),
     previous = neighbour(-1);

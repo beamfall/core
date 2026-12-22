@@ -11,6 +11,20 @@ export type Personal = {
   lists?: string[];
   engagement?: SourceItemEngagement;
 };
+// A newly indexed native copy has no history of its own. Keep the
+// viewer's earlier guest choices available without writing on discovery.
+export function matchedPersonal(
+  guest: Personal = {},
+  native: { engagement?: SourceItemEngagement; rating?: number },
+): Personal {
+  return {
+    ...guest,
+    engagement: native.engagement ?? guest.engagement,
+    watched: native.engagement ? native.engagement.completed : guest.watched,
+    rating: native.rating || guest.rating,
+  };
+}
+
 export function viewerCopy<T extends Copy>(copy: T, value: Personal): T {
   if (copy.source === local) return copy;
   if (!value.engagement && value.watched === undefined)

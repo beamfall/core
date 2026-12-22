@@ -351,7 +351,7 @@ function PeerPlayer({
       await drainHistory(item.id);
       // Retry from the error surface before opening a writable session.
       // Starting at zero after a failed read could overwrite the saved position.
-      if (personal && !card) await personal.load([copy]);
+      if (personal && !card?.engagement) await personal.load([copy]);
       // Late grants can add stops while an earlier batch is draining.
       while (!abort.signal.aborted && stopping.has(source)) {
         await Promise.all(stopping.get(source) ?? []);
@@ -417,7 +417,7 @@ function PeerPlayer({
         card,
         (e) => changed.current?.(e),
         () => setSaveError(true),
-        personal && !card ? personal.get(copy).engagement : handoff,
+        personal ? personal.get(copy).engagement : card ? undefined : handoff,
         personal && !card
           ? (engagement) => personal.update(copy, { engagement, watched: engagement.completed })
           : undefined,

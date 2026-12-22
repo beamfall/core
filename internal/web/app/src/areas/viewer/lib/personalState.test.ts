@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { personalState } from "./personalState";
+import { matchedPersonal, personalState } from "./personalState";
 
 afterEach(() => vi.unstubAllGlobals());
 it("orders updates after reads and keeps profile data on the guest", async () => {
@@ -97,4 +97,23 @@ it("discovers off-page playlists, refreshes after edits and clears on profile ch
   expect(db.lists).toEqual(["Deep", "New"]);
   ctrl.abort();
   expect(db.lists).toEqual([]);
+});
+
+it("retains guest choices after an authorized local match without overwriting native history", () => {
+  const guest = {
+    favorite: true,
+    watchlisted: true,
+    rating: 8,
+    lists: ["Friday"],
+    watched: true,
+    engagement: { completed: true, positionSeconds: 100, durationSeconds: 100 },
+  };
+  expect(matchedPersonal(guest, { rating: 0 })).toEqual(guest);
+  const engagement = { completed: false, positionSeconds: 20, durationSeconds: 100 };
+  expect(matchedPersonal(guest, { rating: 4, engagement })).toEqual({
+    ...guest,
+    rating: 4,
+    engagement,
+    watched: false,
+  });
 });

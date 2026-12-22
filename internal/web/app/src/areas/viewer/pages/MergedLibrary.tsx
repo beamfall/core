@@ -39,7 +39,7 @@ import {
 } from "../lib/libraryBrowse";
 import { isUnknownMedia } from "../lib/mediaDetail";
 import { type Containers, useContainers, useRelatedAlbums } from "../lib/mergedContainers";
-import { type Personal, viewerCopy } from "../lib/personalState";
+import { matchedPersonal, type Personal, viewerCopy } from "../lib/personalState";
 import { loadPlaylists } from "../lib/playlists";
 import { type combineIndexes, sharedSorts as sorts } from "../lib/sourceCatalog";
 import { compareParts, entryKey } from "../lib/sourcePlayback";
@@ -698,7 +698,10 @@ export function MergedLibrary({
       const match = matches?.get(matchKey(copy));
       if (match?.muted && !query.trim() && !filterPersonal) continue;
       const value: Personal | undefined = match
-        ? { engagement: match.card.engagement, rating: match.rating }
+        ? matchedPersonal(personal?.get(copy), {
+            engagement: match.card.engagement,
+            rating: match.rating,
+          })
         : personal?.get(copy);
       const hit = viewerCopy(copy, value ?? {});
       if (copy.source !== local && indexed) {
@@ -711,7 +714,7 @@ export function MergedLibrary({
       }
       if (
         copy.source === local ||
-        match ||
+        (match && filterPersonal && native.ids?.has(copy.item.id)) ||
         (copy.item.mediaClass && hiddenMatches.get(copy.item.id) === copy.item.mediaClass)
       ) {
         if (!filterPersonal || native.ids?.has(copy.item.id)) selected.push(hit);

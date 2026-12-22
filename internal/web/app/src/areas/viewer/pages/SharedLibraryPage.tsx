@@ -1079,6 +1079,14 @@ function Collection({
     playable.every((h) => eligibleQuality(h) === eligibleQuality(playable[0]))
       ? playable[0]
       : undefined;
+  const guestCopy =
+    match &&
+    selectedRow?.find(
+      (h) => h.source !== local && h.item.id === match.id && h.item.mediaClass === match.mediaClass,
+    );
+  const savedChoices = guestCopy && personal?.get(guestCopy);
+  const showGuestChoices =
+    savedChoices && Object.keys(savedChoices).some((key) => key !== "engagement");
   const actions = (
     version?: MediaTrackVersion,
     playLocal?: () => void,
@@ -1269,7 +1277,23 @@ function Collection({
                         : null,
                 back: () => setParams(search, { replace: true }),
                 actions: match
-                  ? actions
+                  ? (version, playLocal, picks) => (
+                      <>
+                        {actions(version, playLocal, picks)}
+                        {guestCopy && personal && showGuestChoices && (
+                          <details>
+                            <summary>
+                              {serverName(guestCopy.source)} · {guestCopy.libraryTitle}
+                            </summary>
+                            <PersonalControls
+                              key={entryKey(guestCopy)}
+                              store={personal}
+                              copy={guestCopy}
+                            />
+                          </details>
+                        )}
+                      </>
+                    )
                   : () => (
                       <>
                         {actions()}

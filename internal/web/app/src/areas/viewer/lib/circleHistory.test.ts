@@ -60,6 +60,33 @@ it("requires an unlocked exact content match in a compatible library", async () 
     await matchingCard({ ...choice, item: { ...item, id: "provisional" } }, members, signal),
   ).toBeUndefined();
 });
+it.each([
+  [undefined, 65],
+  [0, 0],
+  [92, 92],
+])(
+  "resumes from guest history only when native history is absent (%s)",
+  (positionSeconds, expected) => {
+    const v = video();
+    const stop = followPlayback(
+      v,
+      choice,
+      { positionSeconds: 11 },
+      {
+        ...card,
+        engagement:
+          positionSeconds === undefined ? undefined : { positionSeconds, durationSeconds: 300 },
+      },
+      vi.fn(),
+      vi.fn(),
+      { positionSeconds: 65, durationSeconds: 300 },
+    );
+    v.dispatchEvent(new Event("loadedmetadata"));
+    expect(v.currentTime).toBe(expected);
+    stop();
+  },
+);
+
 it("seeks to local progress, drains the peer pause, and resumes another copy at that point", async () => {
   const v = video(),
     changed = vi.fn(),
