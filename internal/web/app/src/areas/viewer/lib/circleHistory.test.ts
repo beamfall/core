@@ -364,61 +364,64 @@ it.each([0, 75])("honors an explicit peer chapter at %i over matched progress", 
   stop();
 });
 
-it("advances a peer book without marking the first file complete and seeks in media time", async () => {
-  const v = video();
-  v.play = vi.fn().mockResolvedValue(undefined);
-  const changed = vi.fn();
-  const next = vi.fn();
-  const parts = peerParts(
-    v,
-    {
-      durationSeconds: 300,
-      parts: [
-        { url: "/first", startSeconds: 0, durationSeconds: 100 },
-        { url: "/last", startSeconds: 100, durationSeconds: 200 },
-      ],
-    },
-    new AbortController().signal,
-    vi.fn(),
-    next,
-  );
-  const stop = followPlayback(
-    v,
-    { ...choice, item: { ...item, mediaClass: "audio" } },
-    { resumableAudio: true, durationSeconds: 300 },
-    card,
-    changed,
-    vi.fn(),
-    undefined,
-    undefined,
-    undefined,
-    parts,
-  );
-  v.dispatchEvent(new Event("loadedmetadata"));
-  expect(v.currentTime).toBe(95);
-  v.dispatchEvent(new Event("playing"));
-  v.dispatchEvent(new Event("ended"));
-  expect(v.src).toMatch(/last$/);
-  expect(next).not.toHaveBeenCalled();
-  expect(changed).not.toHaveBeenCalled();
-  v.dispatchEvent(new Event("loadedmetadata"));
-  v.dispatchEvent(new Event("playing"));
-  v.currentTime = 13;
-  v.dispatchEvent(new Event("pause"));
-  expect(changed).toHaveBeenLastCalledWith(
-    expect.objectContaining({ positionSeconds: 113, completed: false }),
-  );
-  seekFromControls(v, 52, parts);
-  expect(v.src).toMatch(/first$/);
-  stop();
-  await drainHistory(id);
-  expect(changed).toHaveBeenLastCalledWith(
-    expect.objectContaining({ positionSeconds: 52, completed: false }),
-  );
-  parts.advance();
-  parts.advance();
-  expect(next).toHaveBeenCalledOnce();
-});
+it.each([52, -10])(
+  "advances a peer book and commits a clamped seek to %i on close",
+  async (target) => {
+    const v = video();
+    v.play = vi.fn().mockResolvedValue(undefined);
+    const changed = vi.fn();
+    const next = vi.fn();
+    const parts = peerParts(
+      v,
+      {
+        durationSeconds: 300,
+        parts: [
+          { url: "/first", startSeconds: 0, durationSeconds: 100 },
+          { url: "/last", startSeconds: 100, durationSeconds: 200 },
+        ],
+      },
+      new AbortController().signal,
+      vi.fn(),
+      next,
+    );
+    const stop = followPlayback(
+      v,
+      { ...choice, item: { ...item, mediaClass: "audio" } },
+      { resumableAudio: true, durationSeconds: 300 },
+      card,
+      changed,
+      vi.fn(),
+      undefined,
+      undefined,
+      undefined,
+      parts,
+    );
+    v.dispatchEvent(new Event("loadedmetadata"));
+    expect(v.currentTime).toBe(95);
+    v.dispatchEvent(new Event("playing"));
+    v.dispatchEvent(new Event("ended"));
+    expect(v.src).toMatch(/last$/);
+    expect(next).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    v.dispatchEvent(new Event("loadedmetadata"));
+    v.dispatchEvent(new Event("playing"));
+    v.currentTime = 13;
+    v.dispatchEvent(new Event("pause"));
+    expect(changed).toHaveBeenLastCalledWith(
+      expect.objectContaining({ positionSeconds: 113, completed: false }),
+    );
+    seekFromControls(v, target, parts);
+    expect(v.src).toMatch(/first$/);
+    stop();
+    await drainHistory(id);
+    expect(changed).toHaveBeenLastCalledWith(
+      expect.objectContaining({ positionSeconds: Math.max(0, target), completed: false }),
+    );
+    parts.advance();
+    parts.advance();
+    expect(next).toHaveBeenCalledOnce();
+  },
+);
 
 it("saves the last presented time on pause during an automatic seek", async () => {
   const v = video(),

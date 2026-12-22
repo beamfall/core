@@ -7,6 +7,7 @@ const targets = new WeakMap<HTMLVideoElement, number>();
 export function seekFromControls(video: HTMLVideoElement, seconds: number, parts?: PartPlayback) {
   targets.delete(video);
   if (parts) {
+    seconds = Math.min(parts.durationSeconds, Math.max(0, seconds));
     parts.seek(seconds);
     // Transitions to another Part already report their absolute position.
     if (parts.videoRef.current !== video) return;

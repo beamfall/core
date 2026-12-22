@@ -29,7 +29,12 @@ import {
   limitBrowseQuery,
 } from "../lib/libraryBrowse";
 import { mediaPath } from "../lib/mediaAddress";
-import type { SongCatalog, SongPage, SongStep } from "../lib/mergedSongbook";
+import {
+  type SongCatalog,
+  type SongPage,
+  type SongStep,
+  SONG_WINDOW_PAGES as WINDOW_PAGES,
+} from "../lib/mergedSongbook";
 import { formatClockTime } from "../lib/transport";
 import type { RunPartyOp } from "../party/usePartyHost";
 import { LibraryLetterRail } from "./LibraryLetterRail";
@@ -80,7 +85,6 @@ function browseState(sort: SongSort, query: string): LibraryBrowseState {
   return { ...DEFAULT_BROWSE_STATE, query, sort: "title", direction: "asc" };
 }
 
-const WINDOW_PAGES = 3;
 type LoadedPage = { start: number; page: SongPage };
 interface SongWindow {
   pages: LoadedPage[];

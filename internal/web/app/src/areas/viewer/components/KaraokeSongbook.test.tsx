@@ -433,3 +433,36 @@ it("merges numbered songs using owner ordering and custom title keys", async () 
   });
   expect(result.items.map((i) => i.id)).toEqual(["10", "2", "3"]);
 });
+
+it("adds differently sorted copies to a retained row and offers evicted songs again", async () => {
+  const member = { id: LIBRARY, title: "Songs", source: local, pluginID: "karaoke" };
+  const id = "media-sample1-0123456789abcdef0";
+  const first = { ...SONGS[0], id, title: "A" };
+  const others = Array.from({ length: 400 }, (_, i) => ({
+    ...SONGS[0],
+    title: "B" + i,
+    id: "other" + i,
+  }));
+  const later = { ...first, title: "C" };
+  let position = 100;
+  fetchLibraryItems.mockImplementation(async ({ libraryID, offset }) => {
+    const rows =
+      libraryID === LIBRARY
+        ? [first]
+        : [...others.slice(0, position), later, ...others.slice(position)];
+    return { ...page(rows.slice(offset, offset + 100)), total: rows.length };
+  });
+  const catalog = songCatalog([member, { ...member, id: "second" }], "en", vi.fn(), vi.fn());
+  const req = { libraryID: LIBRARY, limit: 100, offset: 0, state: DEFAULT_BROWSE_STATE };
+  const initial = await catalog.read(req);
+  let next = initial;
+  for (let i = 0; i < 2; i++)
+    next = await catalog.read(req, undefined, { at: next.cursor!.after, back: false });
+  expect(catalog.choices!(initial.items[0]).map((c) => c.member.id)).toEqual([LIBRARY, "second"]);
+  expect(next.items.some((item) => item.id === id)).toBe(false);
+  position = 350;
+  next = await catalog.read(req);
+  for (let i = 0; i < 3; i++)
+    next = await catalog.read(req, undefined, { at: next.cursor!.after, back: false });
+  expect(next.items.some((item) => item.id === id)).toBe(true);
+});

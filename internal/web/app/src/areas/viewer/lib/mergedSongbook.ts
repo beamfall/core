@@ -14,6 +14,8 @@ import {
 import { compareTitles } from "./sourceCatalog";
 
 export type SongCopy = { member: Member; item: SourceItem };
+export const SONG_WINDOW_PAGES = 3;
+type RetainedPage = { before: number[]; after: number[]; rows: Map<string, SourceItem> };
 export type SongStep = { at: number[]; back: boolean };
 export type SongPage = LibraryItemsPage & {
   cursor?: { before: number[]; after: number[]; more: boolean; estimated: boolean };
@@ -156,14 +158,18 @@ export function songCatalog(
         infos: Info[];
         index: ReturnType<typeof indexes>;
         failed: string[];
-        seen: Map<string, string>;
-        fromStart: boolean;
+        pages: RetainedPage[];
       }
     | undefined;
   return {
     supportsPlaySort: members.length === 1 && members[0].source === local,
     supportsAddedSort: members.length === 1,
-    choices: (item) => options.get(item) ?? [],
+    choices: (item) =>
+      (options.get(item) ?? []).filter(
+        ({ member, item }) =>
+          !item.locked &&
+          (member.source === local || member.mode === "direct" || member.mode === "fallback"),
+      ),
     copy: (item) => sources.get(item),
     letter: (item) => initials.get(item),
     play: (item) => {
@@ -199,9 +205,21 @@ export function songCatalog(
         batches.map(({ total, letters, fields }) => ({ total, letters, fields }));
       const index = previous?.index ?? indexes(infos);
       if (!previous) onFailed(failed);
-      const seen = step && previous ? previous.seen : new Map<string, string>();
-      const fromStart = step && previous ? previous.fromStart : request.offset === 0;
-      current = { key, infos, index, failed: previous?.failed ?? failed, seen, fromStart };
+      // Match only against rows that remain in the mounted window.
+      // A copy outside it must be reachable when its own page is loaded.
+      const pages =
+        step && previous
+          ? previous.pages.filter((page) =>
+              (back ? page.before : page.after).every((offset, i) =>
+                back ? offset >= at[i] : offset <= at[i],
+              ),
+            )
+          : [];
+      if (pages.length >= SONG_WINDOW_PAGES) {
+        if (back) pages.pop();
+        else pages.shift();
+      }
+      const retained = new Map(pages.flatMap((p) => [...p.rows]));
       const ordered = !!request.fieldSort || request.state.sort === "title";
       const artist = (item: SourceItem) =>
         item.subtitle ? displayString(item.subtitle, locale).trim().toLowerCase() : "";
@@ -243,18 +261,20 @@ export function songCatalog(
           if (!row || identity(members[i], row.item) !== id) continue;
           used[i]++;
           cursor[i] = row.position + (back ? 0 : 1);
-          const previousPosition = seen.get(id);
-          const position = i + "/" + row.position;
+          const earlier = retained.get(id);
           const copy = { member: members[i], item: row.item };
-          const choices = alternatives.get(id) ?? [];
+          const choices = (earlier ? options.get(earlier) : alternatives.get(id)) ?? [];
           if (!choices.some((c) => memberKey(c.member) === memberKey(copy.member)))
             choices.push(copy);
           alternatives.set(id, choices);
           sources.set(row.item, copy);
-          if (previousPosition && previousPosition !== position && !picks.has(id)) continue;
+          if (earlier) {
+            if (preferred(copy.member, sources.get(earlier))) sources.set(earlier, copy);
+            continue;
+          }
           if (preferred(members[i], picks.get(id))) {
             picks.set(id, copy);
-            seen.set(id, position);
+
             const letter = infos[i].letters.findLast((l) => l.offset <= row.position)?.letter;
             if (letter) initials.set(row.item, letter);
           }
@@ -265,20 +285,24 @@ export function songCatalog(
       const more = after.some((n, i) => n < infos[i].total);
       const items = Array.from(picks.values(), (copy) => {
         const choices = alternatives.get(identity(copy.member, copy.item)) ?? [];
-        options.set(
-          copy.item,
-          choices.filter(
-            ({ member, item }) =>
-              !item.locked &&
-              (member.source === local || member.mode === "direct" || member.mode === "fallback"),
-          ),
-        );
+        options.set(copy.item, choices);
         return copy.item;
       });
       if (back) items.reverse();
-      const estimated = infos.filter((i) => i.total).length > 1 && (!fromStart || more);
-      const total =
-        fromStart && !more ? seen.size : Math.max(seen.size, ...infos.map((i) => i.total));
+      const loaded = {
+        before,
+        after,
+        rows: new Map(Array.from(picks, ([id, copy]) => [id, copy.item])),
+      };
+      if (back) pages.unshift(loaded);
+      else pages.push(loaded);
+      current = { key, infos, index, failed: previous?.failed ?? failed, pages };
+      const complete =
+        pages[0].before.every((n) => n === 0) &&
+        pages[pages.length - 1].after.every((n, i) => n >= infos[i].total);
+      const estimated = infos.filter((i) => i.total).length > 1 && !complete;
+      const count = retained.size + items.length;
+      const total = complete ? count : Math.max(count, ...infos.map((i) => i.total));
       return {
         items,
         total,
