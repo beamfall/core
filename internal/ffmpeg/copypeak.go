@@ -67,6 +67,7 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 	sc.Buffer(make([]byte, 0, copyPeakMaxLineBytes), copyPeakMaxLineBytes)
 	var (
 		packets          int
+		prefix           copyPeakPrefix
 		started          bool
 		segStart, lastDT time.Duration
 		firstStart       time.Duration
@@ -97,7 +98,7 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 		if packets > copyPeakMaxPackets {
 			return CopyPeak{}, ErrCopyPeakTooManyPkts
 		}
-		dts, dur, size, key, err := parseCopyPeakLine(line)
+		dts, dur, size, key, hasDTS, err := parseCopyPeakLine(line)
 		if err != nil {
 			return CopyPeak{}, err
 		}
@@ -107,9 +108,29 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 				continue
 			}
 			started, segStart, firstStart = true, dts, dts
+			if !hasDTS {
+				prefix.add(dur)
+			}
 		} else {
-			if dts < lastDT {
-				return CopyPeak{}, ErrCopyPeakTimestamps
+			if prefix.count > 0 && hasDTS {
+				if prefix.reordered || dts < lastDT {
+					// Only recover previously rejected streams. The first
+					// actual DTS must anchor the opening keyframe's PTS.
+					if dts != firstStart || prefix.span <= 0 || prefix.span >= target {
+						return CopyPeak{}, ErrCopyPeakTimestamps
+					}
+					firstStart = dts - prefix.span
+					segStart = firstStart
+				}
+				prefix = copyPeakPrefix{}
+			} else if prefix.count > 0 && prefix.count < 16 && !key && dts >= firstStart {
+				prefix.add(dur)
+				prefix.reordered = prefix.reordered || dts < lastDT
+			} else {
+				if prefix.reordered || dts < lastDT {
+					return CopyPeak{}, ErrCopyPeakTimestamps
+				}
+				prefix = copyPeakPrefix{}
 			}
 			if key && dts-segStart >= target {
 				if err := closeSegment(dts); err != nil {
@@ -130,6 +151,9 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 	if !started {
 		return CopyPeak{}, ErrCopyPeakNoVideo
 	}
+	if prefix.reordered {
+		return CopyPeak{}, ErrCopyPeakTimestamps
+	}
 	if err := closeSegment(lastDT + lastDur); err != nil {
 		return CopyPeak{}, err
 	}
@@ -138,33 +162,52 @@ func AnalyzeCopyPeak(r io.Reader, target time.Duration) (CopyPeak, error) {
 	return out, nil
 }
 
+// Matroska may omit DTS while the decoder reorder buffer fills. The
+// presentation times of those packets cannot measure the first segment.
+// Sum the measured packet durations so we can work back from the first
+// real DTS. A missing duration or overflow disables recovery.
+type copyPeakPrefix struct {
+	count     int
+	span      time.Duration
+	reordered bool
+}
+
+func (p *copyPeakPrefix) add(dur time.Duration) {
+	p.count++
+	if p.span < 0 || dur <= 0 || dur > math.MaxInt64-p.span {
+		p.span = -1
+		return
+	}
+	p.span += dur
+}
+
 // parseCopyPeakLine reads "pts_time,dts_time,duration_time,size,flags". A
 // missing dts falls back to pts; a missing duration is zero.
-func parseCopyPeakLine(line string) (dts, dur time.Duration, size int64, key bool, err error) {
+func parseCopyPeakLine(line string) (dts, dur time.Duration, size int64, key, hasDTS bool, err error) {
 	f := strings.Split(line, ",")
 	if len(f) == 6 && f[0] == "packet" { // csv=p=1 keeps the section name
 		f = f[1:]
 	}
 	if len(f) != 5 {
-		return 0, 0, 0, false, ErrCopyPeakMalformed
+		return 0, 0, 0, false, false, ErrCopyPeakMalformed
 	}
 	pts, okPTS := parseSeconds(f[0])
 	d, okDTS := parseSeconds(f[1])
 	if !okDTS {
 		if strings.TrimSpace(f[1]) != "N/A" || !okPTS {
-			return 0, 0, 0, false, ErrCopyPeakTimestamps
+			return 0, 0, 0, false, false, ErrCopyPeakTimestamps
 		}
 		d = pts
 	}
 	du, _ := parseSeconds(f[2])
 	if du < 0 {
-		return 0, 0, 0, false, ErrCopyPeakMalformed
+		return 0, 0, 0, false, false, ErrCopyPeakMalformed
 	}
 	size, perr := strconv.ParseInt(strings.TrimSpace(f[3]), 10, 64)
 	if perr != nil || size < 0 || size > copyPeakMaxPacket {
-		return 0, 0, 0, false, ErrCopyPeakMalformed
+		return 0, 0, 0, false, false, ErrCopyPeakMalformed
 	}
-	return d, du, size, strings.Contains(f[4], "K"), nil
+	return d, du, size, strings.Contains(f[4], "K"), okDTS, nil
 }
 
 // parseSeconds converts ffprobe's decimal seconds into a Duration, rejecting
