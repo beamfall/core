@@ -1871,18 +1871,25 @@ class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
 
 
 def run_all() -> int:
-    # Each case owns its repositories, locks and child processes. Run the two
-    # nested-session cases with the shorter evidence suite so both workers
-    # stay busy. Each interpreter still unwinds one active case on Ctrl-C.
+    # Each interpreter owns its repositories, locks and child processes.
+    # The capacity handoff matrix alone takes about as long as half of the
+    # evidence suite. Pair it with the nested and stalled coordinator cases.
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
-    lanes: list[list[str]] = [[], []]
+    evidence, transitions, remaining = [], [], []
     for group in suite:
         for test in group:
             name = test.id().removeprefix("__main__.")
-            with_evidence = isinstance(test, EvidenceWrappedCanonicalGateTest) or name.startswith(
-                "GateLatestTest.test_canonical_wrapper_reaps_nested_session_"
-            )
-            lanes[0 if with_evidence else 1].append(name)
+            if name.startswith((
+                "GateLatestTest.test_capacity_handoff_signals_",
+                "GateLatestTest.test_canonical_wrapper_reaps_nested_session_",
+                "EvidenceWrappedCanonicalGateTest.test_interruption_with_stalled_coordinator_",
+            )):
+                transitions.append(name)
+            elif isinstance(test, EvidenceWrappedCanonicalGateTest):
+                evidence.append(name)
+            else:
+                remaining.append(name)
+    lanes = (evidence, transitions, remaining)
     if not suite.countTestCases() or sum(map(len, lanes)) != suite.countTestCases():
         raise SystemExit("gate_latest_test: incomplete test discovery")
 
