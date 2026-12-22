@@ -15,6 +15,7 @@ Covers:
 Fixture registries live in tempdirs; the real contracts/registry.json is only
 ever read, never written.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import pathlib
@@ -422,27 +423,39 @@ def test_explicit_repo_root_must_be_existing_directory():
 
 
 if __name__ == "__main__":
-    test_checker_passes_current_repo_registry()
-    test_missing_producer_artifact_consumers_red()
-    test_consumer_pin_objects_red()
-    test_consumer_artifacts_red()
-    test_known_drift_must_be_empty()
-    test_deadline_key_anywhere_reds()
-    test_private_only_producer_boundary_reds()
-    test_wire_artifact_with_known_drift_reds()
-    test_real_wire_artifacts_carry_no_drift()
-    test_major_bump_note_is_documented()
-    test_newer_published_artifact_than_registry_reds()
-    test_newest_published_artifact_uses_semver_order()
-    test_registry_ahead_of_published_artifacts_reds()
-    test_missing_published_artifacts_reds()
-    test_missing_published_artifacts_error_names_searched_directory()
-    test_publish_sync_rule_is_scoped_to_client_core_wire()
-    test_explicit_repo_root_validates_a_registry_read_from_elsewhere()
-    test_default_repo_root_is_the_registry_grandparent()
-    test_make_gate_runs_the_checker_unconditionally()
-    test_release_readiness_reports_registry_state()
-    test_wrapper_forwards_its_own_repo_root_for_a_foreign_registry_path()
-    test_wrapper_default_behavior_is_unchanged()
-    test_explicit_repo_root_must_be_existing_directory()
+    # Each case owns its temporary registry. Keep mutations within a case
+    # sequential and overlap only independent checker subprocesses.
+    cases = (
+        test_checker_passes_current_repo_registry,
+        test_missing_producer_artifact_consumers_red,
+        test_consumer_pin_objects_red,
+        test_consumer_artifacts_red,
+        test_known_drift_must_be_empty,
+        test_deadline_key_anywhere_reds,
+        test_private_only_producer_boundary_reds,
+        test_wire_artifact_with_known_drift_reds,
+        test_real_wire_artifacts_carry_no_drift,
+        test_major_bump_note_is_documented,
+        test_newer_published_artifact_than_registry_reds,
+        test_newest_published_artifact_uses_semver_order,
+        test_registry_ahead_of_published_artifacts_reds,
+        test_missing_published_artifacts_reds,
+        test_missing_published_artifacts_error_names_searched_directory,
+        test_publish_sync_rule_is_scoped_to_client_core_wire,
+        test_explicit_repo_root_validates_a_registry_read_from_elsewhere,
+        test_default_repo_root_is_the_registry_grandparent,
+        test_make_gate_runs_the_checker_unconditionally,
+        test_release_readiness_reports_registry_state,
+        test_wrapper_forwards_its_own_repo_root_for_a_foreign_registry_path,
+        test_wrapper_default_behavior_is_unchanged,
+        test_explicit_repo_root_must_be_existing_directory,
+    )
+    workers = ThreadPoolExecutor(max_workers=2)
+    try:
+        futures = [workers.submit(case) for case in cases]
+        for future in futures:
+            future.result()
+    finally:
+        # On Ctrl-C, drain running checkers without starting queued cases.
+        workers.shutdown(wait=True, cancel_futures=True)
     print("ok")
