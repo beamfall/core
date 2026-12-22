@@ -1810,6 +1810,9 @@ run_step "linux crossbuild" tools/gate/linux-crossbuild.sh
 
 run_step "gofmt" bash -c 'unformatted=$(gofmt -l cmd internal tools 2>/dev/null || true); if [[ -n "$unformatted" ]]; then echo "gofmt needed:" >&2; echo "$unformatted" >&2; exit 1; fi'
 run_step "web app build" run_web_app verify:build
+# Run the web unit tests before the long Go steps, so a failure shows up in
+# minutes instead of at the end of the gate (CORE-5002).
+run_scoped_step "web app typecheck + tests" web run_web_app test
 
 # GATE-COMPILE-BUDGET-1: lint has a hard five-minute deadline, so let its cold
 # type-analysis graph finish first. Besides preventing the other compiler jobs
@@ -1988,11 +1991,6 @@ run_compose_step "internet-exposure gate" tools/gate/internet-exposure.sh
 run_step "openspec validate gate" tools/gate/openspec-validate.sh
 
 run_scoped_step "design token drift gate" web node tools/gate/design-token-drift.mjs
-
-# The canonical React app (internal/web/app, ADR-0007) is the post-cutover web
-# surface served at /web/. Static verification and the production build ran
-# above before Go embedded app-dist; web-scoped changes still run unit tests.
-run_scoped_step "web app typecheck + tests" web run_web_app test
 
 GATE_EXIT_OK=1
 echo "gate: green"
