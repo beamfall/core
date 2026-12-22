@@ -78,24 +78,47 @@ func onlyRelayName(leaf *x509.Certificate, host string) bool {
 }
 
 func readRelayChain(path string) ([]*x509.Certificate, error) {
-	const limit = 128 << 10
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, errRelayChain
-	}
-	f, err := os.Open(path) // #nosec G304 -- explicit operator-configured local chain path.
+	raw, err := readRelayFile(path, os.Open)
 	if err != nil {
 		return nil, errRelayChain
 	}
-	defer f.Close()
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(info, current) || !current.Mode().IsRegular() {
-		return nil, errRelayChain
+	return parseRelayChain(raw)
+}
+
+func readRelayFile(path string, open func(string) (*os.File, error)) ([]byte, error) {
+	// Renewal atomically replaces the file. Retry a changed inode once,
+	// repeating all path checks before trusting the new descriptor.
+	for range 2 {
+		const limit = 128 << 10
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+			return nil, errRelayChain
+		}
+		f, err := open(path)
+		if err != nil {
+			return nil, errRelayChain
+		}
+
+		current, err := f.Stat()
+		if err != nil || !current.Mode().IsRegular() {
+			f.Close()
+			return nil, errRelayChain
+		}
+		if !os.SameFile(info, current) {
+			f.Close()
+			continue
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+		f.Close()
+		if err != nil || len(raw) > limit {
+			return nil, errRelayChain
+		}
+		return raw, nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || len(raw) > limit {
-		return nil, errRelayChain
-	}
+	return nil, errRelayChain
+}
+
+func parseRelayChain(raw []byte) ([]*x509.Certificate, error) {
 	var certs []*x509.Certificate
 	for raw = bytes.TrimSpace(raw); len(raw) > 0; raw = bytes.TrimSpace(raw) {
 		if len(certs) >= 10 || !bytes.HasPrefix(raw, []byte("-----BEGIN CERTIFICATE-----")) {
