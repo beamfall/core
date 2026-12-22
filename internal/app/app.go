@@ -1107,6 +1107,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	mediaHTTP.ActiveTranscodes = resourceGovernor.ActiveTranscodes
 	origins := &nodehostd.Hub{}
 	mediaHTTP.OpenOrigin = func(ctx context.Context, library store.LibraryID, file store.MediaFile, valid func() bool) (io.ReadSeekCloser, error) {
 		id, _, err := st.OriginBinding(ctx, library)

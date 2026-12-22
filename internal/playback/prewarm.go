@@ -14,6 +14,8 @@ import (
 // PrewarmSpec describes an unencrypted HLS transcode/direct-stream session to
 // speculatively warm up to init.mp4 + the first two segments at resume position.
 type PrewarmSpec struct {
+	CheckIdle         func(context.Context) bool
+	IdleUHD           bool
 	Key               SessionKey
 	Library           store.LibraryID
 	Profile           store.ProfileID
@@ -121,9 +123,15 @@ func (s *Sessions) PrewarmSession(ctx context.Context, spec PrewarmSpec) error {
 	if !s.HasSpeculativeHeadroom() {
 		return ErrTranscodeCapacity
 	}
-	s.CancelSpeculativeForProfile(spec.Profile)
+	if spec.IdleUHD {
+		if spec.CheckIdle == nil || !s.IdleForPreparation() {
+			return ErrTranscodeCapacity
+		}
+	} else {
+		s.CancelSpeculativeForProfile(spec.Profile)
+	}
 
-	binding, err := s.BindLive(spec.Key)
+	binding, err := s.bindLive(spec.Key, PrioritySpeculative)
 	if err != nil {
 		return err
 	}
@@ -131,16 +139,14 @@ func (s *Sessions) PrewarmSession(ctx context.Context, spec PrewarmSpec) error {
 	binding.SetDevice(spec.Device)
 
 	s.mu.Lock()
-	if binding.session != nil {
-		if binding.session.state == sessionRunning && binding.session.priority >= PriorityNormal {
-			s.mu.Unlock()
-			return nil
-		}
-		if binding.session.state == sessionStarting && binding.session.priority == PriorityNormal {
-			binding.session.priority = PrioritySpeculative
-		}
-	}
+	claimed := binding.session.priority >= PriorityNormal
 	s.mu.Unlock()
+	if claimed {
+		if spec.IdleUHD {
+			return ErrTranscodeCapacity
+		}
+		return nil
+	}
 
 	if err := binding.Attach(spec.Library, spec.Profile, spec.LoadProfile); err != nil {
 		return err
@@ -179,9 +185,16 @@ func (s *Sessions) PrewarmSession(ctx context.Context, spec PrewarmSpec) error {
 	}
 	if session.priority > PrioritySpeculative || len(session.rungs) == 0 {
 		s.mu.Unlock()
+		if spec.IdleUHD {
+			return ErrTranscodeCapacity
+		}
 		return nil
 	}
 	rung := session.rungs[0]
+	if spec.IdleUHD && (rung.CopyVideo || rung.Height <= 1080 || session.durationSeconds <= 0) {
+		s.mu.Unlock()
+		return ErrUnknownStreamFile
+	}
 	startSeg := 0
 	if spec.ResumeSeconds > 0 && session.durationSeconds > 0 {
 		seg := session.adjust.OutputPosition(spec.ResumeSeconds) / rungSegmentSeconds(rung)
@@ -209,19 +222,22 @@ func (s *Sessions) PrewarmSession(ctx context.Context, spec PrewarmSpec) error {
 	// Ensure the encoder stops once we're done (or on timeout/cancel) unless a
 	// real viewer promoted the session in the meantime.
 	defer s.stopSpeculativeEncoder(session)
+	if spec.IdleUHD {
+		ctx = context.WithValue(ctx, idleAdmissionKey{}, spec.CheckIdle)
+	}
 
 	var run *encoderRun
 	if !s.rungArtifactReady(session, seg0Path) {
 		run, err = s.ensureRung(ctx, spec.Key, session, rung, startSeg, seg0Path, false)
 		if err != nil {
-			if errors.Is(err, ErrSourceEnded) {
+			if !spec.IdleUHD && errors.Is(err, ErrSourceEnded) {
 				return nil
 			}
 			return err
 		}
 		budget := s.transcodeLatencyBudget(session, seg0Path)
 		if _, err := s.waitWhileEncoderProgresses(ctx, spec.Key, session, rung, startSeg, true, seg0Path, run, budget, nil); err != nil {
-			if errors.Is(err, ErrSourceEnded) {
+			if !spec.IdleUHD && errors.Is(err, ErrSourceEnded) {
 				return nil
 			}
 			return err
@@ -232,7 +248,7 @@ func (s *Sessions) PrewarmSession(ctx context.Context, spec PrewarmSpec) error {
 		if run == nil {
 			run, err = s.ensureRung(ctx, spec.Key, session, rung, startSeg, initPath, false)
 			if err != nil {
-				if errors.Is(err, ErrSourceEnded) {
+				if !spec.IdleUHD && errors.Is(err, ErrSourceEnded) {
 					return nil
 				}
 				return err
@@ -240,7 +256,7 @@ func (s *Sessions) PrewarmSession(ctx context.Context, spec PrewarmSpec) error {
 		}
 		budget := s.transcodeLatencyBudget(session, initPath)
 		if _, err := s.waitWhileEncoderProgresses(ctx, spec.Key, session, rung, initRequest, false, initPath, run, budget, nil); err != nil {
-			if errors.Is(err, ErrSourceEnded) {
+			if !spec.IdleUHD && errors.Is(err, ErrSourceEnded) {
 				return nil
 			}
 			return err
@@ -250,14 +266,14 @@ func (s *Sessions) PrewarmSession(ctx context.Context, spec PrewarmSpec) error {
 	if wantSecond && !s.rungArtifactReady(session, seg1Path) {
 		run, err = s.ensureRung(ctx, spec.Key, session, rung, startSeg+1, seg1Path, false)
 		if err != nil {
-			if errors.Is(err, ErrSourceEnded) {
+			if !spec.IdleUHD && errors.Is(err, ErrSourceEnded) {
 				return nil
 			}
 			return err
 		}
 		budget := s.transcodeLatencyBudget(session, seg1Path)
 		if _, err := s.waitWhileEncoderProgresses(ctx, spec.Key, session, rung, startSeg+1, true, seg1Path, run, budget, nil); err != nil {
-			if errors.Is(err, ErrSourceEnded) {
+			if !spec.IdleUHD && errors.Is(err, ErrSourceEnded) {
 				return nil
 			}
 			return err
@@ -289,3 +305,14 @@ func (s *Sessions) stopSpeculativeEncoder(session *hlsSession) {
 	}
 	<-stopRun.exited
 }
+
+// IdleForPreparation includes external encoder slots and in-flight starts.
+func (s *Sessions) IdleForPreparation() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.starting == 0 && s.admittedCount() == 0
+}
+
+// idleAdmissionKey carries the external activity check only on the
+// speculative request, never on a viewer that adopts the same session.
+type idleAdmissionKey struct{}

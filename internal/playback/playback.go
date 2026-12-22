@@ -987,6 +987,19 @@ func (s *Service) mintSelectors(parts []PartInfo, mediaID store.MediaID, profile
 
 // Info validates the request and returns the current playback decision.
 func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (InfoResponse, error) {
+	return s.info(ctx, scope, req, false)
+}
+
+// PreparationInfo resolves a local speculative decision without publishing a
+// viewer grant. Its tokens are for internal file resolution only.
+func (s *Service) PreparationInfo(ctx context.Context, scope auth.Scope, req InfoRequest) (InfoResponse, error) {
+	if scope.IsPlayerBound() || req.RemoteClient {
+		return InfoResponse{}, ErrInvalidRequest
+	}
+	return s.info(ctx, scope, req, true)
+}
+
+func (s *Service) info(ctx context.Context, scope auth.Scope, req InfoRequest, preparing bool) (InfoResponse, error) {
 	stamp := s.sessions.admissionStamp()
 	mediaID := strings.TrimSpace(req.MediaID)
 	if mediaID == "" {
@@ -1009,7 +1022,9 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 	// A foreground/interactive playhead ranks PriorityForeground for admission
 	// control; an unset flag is PriorityNormal, unchanged.
 	priority := PriorityNormal
-	if req.Foreground {
+	if preparing {
+		priority = PrioritySpeculative
+	} else if req.Foreground {
 		priority = PriorityForeground
 	}
 	// The device-quirk overlay is resolved ONCE per request, so the
@@ -1036,6 +1051,9 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 	main, err := s.decide(ctx, stamp, scope, mediaID, mainSuffix, capability, policy, priority, req.SelectedSubtitleIndex, req.SelectedAudioIndex, strings.TrimSpace(req.SelectedVersion), ov, adjust)
 	if err != nil {
 		return InfoResponse{}, err
+	}
+	if preparing {
+		return InfoResponse{MediaID: mediaID, Decision: main.verdict, Streams: main.streams, Timeline: main.timeline}, nil
 	}
 	s.observed.markRemote(observationKey{session: scope.SessionID, media: main.media.ID}, req.RemoteClient)
 	resp := InfoResponse{
@@ -1315,7 +1333,9 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 	if err != nil {
 		return decision{}, err
 	}
-	if suffix != mainSuffix && dec.verdict == "unavailable" {
+	// Only activation publishes tokens to the activity ledger. Speculative
+	// decisions still pass the same visibility, policy and drain checks.
+	if priority == PrioritySpeculative || (suffix != mainSuffix && dec.verdict == "unavailable") {
 		return dec, nil
 	}
 	if playerGrant != nil && dec.verdict != "unavailable" {

@@ -27,9 +27,10 @@ const (
 
 // PlaybackPrewarmRequest is the JSON body accepted by POST /api/playback-prewarm.
 type PlaybackPrewarmRequest struct {
-	MediaID    string                      `json:"mediaID"`
-	Capability *playback.CapabilityProfile `json:"capability,omitempty"`
-	Mode       string                      `json:"mode,omitempty"`
+	MediaID       string                      `json:"mediaID"`
+	Capability    *playback.CapabilityProfile `json:"capability,omitempty"`
+	FromBeginning bool                        `json:"fromBeginning,omitempty"`
+	Mode          string                      `json:"mode,omitempty"`
 }
 
 // PlaybackPrewarmResponse is the 202 Accepted payload returned by POST /api/playback-prewarm.
@@ -81,6 +82,10 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 	mode := strings.TrimSpace(req.Mode)
 	if mode == "" {
 		mode = prewarmModeMetadata
+	}
+	idle := mode == "idle-uhd"
+	if idle {
+		mode = prewarmModeTranscode
 	}
 	if mode != prewarmModeMetadata && mode != prewarmModeTranscode {
 		writePrewarmJSONError(w, http.StatusBadRequest, "invalid prewarm mode")
@@ -140,6 +145,21 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 		})
 		return
 	}
+	if idle {
+		if remoteClient || effectiveMode != store.PrewarmModeTranscode || library.Encrypted || media.VideoHeight <= 1080 {
+			writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{Status: "skipped"})
+			return
+		}
+		if !h.idlePreparation.TryLock() {
+			writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{Status: "skipped-busy"})
+			return
+		}
+		defer h.idlePreparation.Unlock()
+		if !h.idleForPreparation(r.Context()) {
+			writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{Status: "skipped-busy"})
+			return
+		}
+	}
 	policyCappedToMetadata := false
 	if effectiveMode == store.PrewarmModeMetadata && mode == prewarmModeTranscode {
 		mode = prewarmModeMetadata
@@ -154,7 +174,11 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 	if req.Capability != nil {
 		capability = *req.Capability
 	}
-	infoResp, err := h.playback.Info(r.Context(), scope, playback.InfoRequest{
+	resolve := h.playback.Info
+	if idle {
+		resolve = h.playback.PreparationInfo
+	}
+	infoResp, err := resolve(r.Context(), scope, playback.InfoRequest{
 		MediaID:           mediaID,
 		CapabilityProfile: capability,
 		RemoteClient:      remoteClient,
@@ -177,7 +201,7 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 
 	// Tier 1: disk wake + OS page cache warm (non-encrypted local files) and
 	// non-blocking background subtitle VTT extraction for selected embedded text tracks.
-	if !library.Encrypted && hasFile {
+	if !idle && !library.Encrypted && hasFile {
 		if file.Path != "" {
 			h.wakeLocalMediaFile(file.Path)
 		}
@@ -208,6 +232,10 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
+	if idle && (infoResp.Decision != playback.DecisionTranscode || hlsGrant == nil || hlsGrant.Degraded || hlsGrant.AudioCopy) {
+		writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{Status: "skipped"})
+		return
+	}
 	if h.hls == nil || !h.hls.HasSpeculativeHeadroom() {
 		writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{
 			Status:   "skipped-busy",
@@ -224,7 +252,9 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	h.hls.CancelSpeculativeForProfile(scope.ProfileID)
+	if !idle {
+		h.hls.CancelSpeculativeForProfile(scope.ProfileID)
+	}
 
 	if !hasFile {
 		writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{
@@ -236,14 +266,14 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 
 	grant := *hlsGrant
 	resumeSeconds := infoResp.Timeline.PositionSeconds
-	detachedCtx := context.WithoutCancel(r.Context())
-	h.prewarmWG.Add(1)
-	go func() {
-		defer h.prewarmWG.Done()
+	if idle && req.FromBeginning {
+		resumeSeconds = 0
+	}
+	warm := func(parent context.Context) (ready bool) {
 		if h.sealed != nil && h.sealed(media.LibraryID) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(detachedCtx, prewarmTranscodeTimeout)
+		ctx, cancel := context.WithTimeout(parent, prewarmTranscodeTimeout)
 		defer cancel()
 
 		streams, err := h.store.MediaFileStreams(ctx, file.ContentFingerprint)
@@ -276,7 +306,12 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 		shape.BurnSubtitleText = playback.BurnSubtitleIsText(streams, burnSubtitleIndex)
 		shape.LibraryID = media.LibraryID
 
-		_ = h.hls.PrewarmSession(ctx, playback.PrewarmSpec{
+		if idle && !h.idleForPreparation(ctx) {
+			return false
+		}
+		return h.hls.PrewarmSession(ctx, playback.PrewarmSpec{
+			CheckIdle: h.noPlayback,
+			IdleUHD:   idle,
 			Key: playback.SessionKey{
 				SessionID:         grant.SessionID,
 				MediaID:           grant.MediaID,
@@ -300,8 +335,19 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 			AudioStreamIndex:  audioStreamIndex,
 			Shape:             shape,
 			ResumeSeconds:     resumeSeconds,
-		})
-	}()
+		}) == nil
+	}
+	if idle {
+		status := "skipped"
+		if warm(r.Context()) {
+			status = "prepared"
+		}
+		writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{Status: status, Decision: infoResp.Decision})
+		return
+	}
+	detachedCtx := context.WithoutCancel(r.Context())
+	h.prewarmWG.Add(1)
+	go func() { defer h.prewarmWG.Done(); warm(detachedCtx) }()
 
 	writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{
 		Status:   "warming",
@@ -423,4 +469,17 @@ func writePrewarmJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(data)
+}
+
+// Unknown activity must never authorize work on focus.
+func (h *Handler) idleForPreparation(ctx context.Context) bool {
+	return h.hls != nil && h.hls.IdleForPreparation() && h.noPlayback(ctx)
+}
+
+func (h *Handler) noPlayback(ctx context.Context) bool {
+	if h.store == nil || h.ActiveTranscodes == nil {
+		return false
+	}
+	count, err := h.store.ActiveSessionCount(ctx, time.Now().UTC())
+	return err == nil && count == 0 && h.ActiveTranscodes() == 0
 }

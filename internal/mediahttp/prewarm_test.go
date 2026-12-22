@@ -75,6 +75,10 @@ func (c *prewarmSubtitleConverter) ExtractSubtitleToWebVTT(_ context.Context, _ 
 
 func importPrewarmMedia(t *testing.T, st *store.Store, codec string, streams []store.MediaFileStream) (store.Media, store.MediaFile) {
 	t.Helper()
+	return importSizedPrewarmMedia(t, st, codec, streams, 1280, 720)
+}
+func importSizedPrewarmMedia(t *testing.T, st *store.Store, codec string, streams []store.MediaFileStream, width, height int) (store.Media, store.MediaFile) {
+	t.Helper()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "movie.mkv")
 	if err := os.WriteFile(src, make([]byte, 128*1024), 0o600); err != nil {
@@ -92,8 +96,8 @@ func importPrewarmMedia(t *testing.T, st *store.Store, codec string, streams []s
 		Class:               store.MediaClassVideo,
 		ContentFingerprint:  "sha256:prewarm-" + codec,
 		DurationSecondsHint: 120,
-		VideoWidthHint:      1280,
-		VideoHeightHint:     720,
+		VideoWidthHint:      width,
+		VideoHeightHint:     height,
 		Streams:             streams,
 	})
 	if err != nil {
@@ -572,5 +576,104 @@ func TestPlaybackPrewarmPolicyPerPluginAndEnvOverride(t *testing.T) {
 	}
 	if got := postMode(moviesMedia.ID); got.Status != "warming" {
 		t.Fatalf("movies status under env off + override transcode = %q, want warming", got.Status)
+	}
+}
+
+func TestIdlePreparationAdmission(t *testing.T) {
+	handler, _, sessions, _, _ := newPrewarmTestFixture(t, &prewarmTestTranscoder{}, nil)
+	ctx := context.Background()
+	if handler.idleForPreparation(ctx) {
+		t.Fatal("missing governor allowed focus preparation")
+	}
+	handler.ActiveTranscodes = func() int { return 1 }
+	if handler.idleForPreparation(ctx) {
+		t.Fatal("active encoder allowed focus preparation")
+	}
+	handler.ActiveTranscodes = func() int { return 0 }
+	if !handler.idleForPreparation(ctx) {
+		t.Fatal("idle server declined preparation")
+	}
+	sessions.SetExternalTranscodes(func() int { return 1 })
+	if handler.idleForPreparation(ctx) {
+		t.Fatal("external encoder allowed focus preparation")
+	}
+}
+
+type idleUHDTranscoder struct{ prewarmTestTranscoder }
+
+func (*idleUHDTranscoder) SupportsTranscodeCodec(codec string) bool { return codec == "hevc" }
+
+func TestPlaybackPrewarmIdleUHD(t *testing.T) {
+	for _, beginning := range []bool{false, true} {
+		t.Run(fmt.Sprintf("beginning=%t", beginning), func(t *testing.T) {
+			tr := &idleUHDTranscoder{}
+			tr.holdChild = true
+			h, st, sessions, _, tokens := newPrewarmTestFixture(t, tr, time.Now)
+			tokens.SetRecorder(st)
+			h.ActiveTranscodes = func() int { return 0 }
+			ctx := context.Background()
+			media, _ := importSizedPrewarmMedia(t, st, "h264", []store.MediaFileStream{
+				{Index: 0, Type: "video", Codec: "h264"}, {Index: 1, Type: "audio", Codec: "aac", Channels: 2, Default: true},
+			}, 3840, 2160)
+			if err := st.UpsertPlaybackProgress(ctx, store.PlaybackProgress{ProfileID: "profile-default", MediaID: media.ID, PositionSeconds: 16, DurationSeconds: 120}, false, store.ResumePolicy{Class: store.MediaClassVideo}); err != nil {
+				t.Fatal(err)
+			}
+			body := fmt.Sprintf(`{"mode":"idle-uhd","mediaID":%q,"fromBeginning":%t,"capability":{"client":"hevc-4k-tv","containers":["mp4"],"videoCodecs":[{"codec":"hevc","maxHeight":2160},{"codec":"h264","maxHeight":1080}],"audioCodecs":[{"codec":"aac","maxChannels":6}]}}`, media.ID, beginning)
+			check := func(want string) {
+				t.Helper()
+				rec := postPrewarmRequest(h, string(prewarmTestSession), body)
+				var response PlaybackPrewarmResponse
+				if rec.Code != 202 || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.Status != want {
+					t.Fatalf("want %s, got %d %s", want, rec.Code, rec.Body.String())
+				}
+			}
+			h.idlePreparation.Lock()
+			check("skipped-busy")
+			h.idlePreparation.Unlock()
+			if err := st.RecordStreamToken(ctx, "session-default", "profile-default", "device-tv", "media-direct", "media-alpha", false, time.Now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			check("skipped-busy")
+			if err := st.EndPlayback(ctx, "session-default", "media-alpha"); err != nil {
+				t.Fatal(err)
+			}
+			check("prepared")
+			if n, err := st.ActiveSessionCount(ctx, time.Now()); err != nil || n != 0 {
+				t.Fatalf("focus recorded playback: %d %v", n, err)
+			}
+			if used, _ := sessions.TranscodeLoad(); used != 0 {
+				t.Fatalf("encoder still active: %d", used)
+			}
+			expected := 8
+			if beginning {
+				expected = 0
+			}
+			// A fresh viewer decision must reuse both prepared UHD segments.
+			var req PlaybackPrewarmRequest
+			if err := json.Unmarshal([]byte(body), &req); err != nil {
+				t.Fatal(err)
+			}
+			scope, err := h.auth.Scope(ctx, prewarmTestSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := h.playback.Info(ctx, scope, playback.InfoRequest{MediaID: string(media.ID), CapabilityProfile: *req.Capability})
+			if err != nil || len(info.Streams) == 0 || info.Streams[0].Token == "" {
+				t.Fatalf("missing activation grant: %v", err)
+			}
+			for _, segment := range []int{expected, expected + 1} {
+				path := fmt.Sprintf("/api/media/hls/%s/2160p-hevc/seg%05d.m4s", info.Streams[0].Token, segment)
+				rec := httptest.NewRecorder()
+				h.HLS(rec, httptest.NewRequest(http.MethodGet, path, nil))
+				if rec.Code != 200 || rec.Body.String() != "m4s" {
+					t.Fatalf("prepared segment %d: %d", segment, rec.Code)
+				}
+			}
+			tr.mu.Lock()
+			defer tr.mu.Unlock()
+			if tr.starts != 1 || tr.segmentStarts[0] != expected {
+				t.Fatalf("wanted segment %d, got %v", expected, tr.segmentStarts)
+			}
+		})
 	}
 }

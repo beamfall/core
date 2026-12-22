@@ -61,6 +61,10 @@ func newSessionReservation(key SessionKey) *hlsSession {
 
 // BindLive selects a head before scope verification or source I/O.
 func (s *Sessions) BindLive(key SessionKey) (*LiveBinding, error) {
+	return s.bindLive(key, PriorityNormal)
+}
+
+func (s *Sessions) bindLive(key SessionKey, initial Priority) (*LiveBinding, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -69,6 +73,7 @@ func (s *Sessions) BindLive(key SessionKey) (*LiveBinding, error) {
 	session := s.sessions[key]
 	if session == nil || session.state >= sessionFailed {
 		session = newSessionReservation(key)
+		session.priority = initial
 		s.sessions[key] = session
 	}
 	session.binders++

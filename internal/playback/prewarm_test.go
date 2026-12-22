@@ -269,3 +269,62 @@ func TestSpeculativeSessionReapedAfterShortTTL(t *testing.T) {
 		t.Fatal("speculative session was not reaped after speculativeSessionIdleTimeout (60s)")
 	}
 }
+
+func TestIdlePreparationCannotDemoteViewerReservation(t *testing.T) {
+	s := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
+	defer s.Close()
+	key := SessionKey{MediaID: "video", SessionID: "viewer"}
+	b, err := s.BindLive(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Release()
+	err = s.PrewarmSession(context.Background(), PrewarmSpec{Key: key, IdleUHD: true, CheckIdle: func(context.Context) bool { return true }})
+	if !errors.Is(err, ErrTranscodeCapacity) {
+		t.Fatalf("expected refusal, got %v", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b.session.priority != PriorityNormal {
+		t.Fatal("viewer reservation demoted")
+	}
+}
+
+func TestIdlePreparationWithdrawsOnPromotion(t *testing.T) {
+	s := newTestSessions(t, &fakeTranscoder{holdChild: true, segmentsToLay: 2}, t.TempDir(), nil)
+	defer s.Close()
+	key := SessionKey{SessionID: "viewer", MediaID: "video"}
+	b, err := s.bindLive(key, PrioritySpeculative)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Release()
+	if err := b.Attach("lib", "profile", nil); err != nil {
+		t.Fatal(err)
+	}
+	var pending *encoderStart
+	check := func(context.Context) bool {
+		master, e := attachAndArtifact720(t, s, key, "lib", "profile", PriorityNormal, "master.m3u8")
+		if e != nil {
+			t.Fatal(e)
+		}
+		master.Release()
+		s.mu.Lock()
+		pending = b.session.start
+		s.mu.Unlock()
+		return true
+	}
+	ctx := context.WithValue(context.Background(), idleAdmissionKey{}, check)
+	art, err := b.ArtifactShaped(ctx, fakeSourcePath, 120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{LibraryID: "lib"}, PrioritySpeculative, "720p/seg00000.m4s")
+	if art != nil {
+		art.Release()
+	}
+	if pending == nil || !errors.Is(pending.err, context.Canceled) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("pending start did not withdraw: %v", err)
+	}
+	viewer, err := attachAndArtifact720(t, s, key, "lib", "profile", PriorityNormal, "720p/seg00000.m4s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer.Release()
+}

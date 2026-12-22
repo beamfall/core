@@ -62,6 +62,8 @@ type Handler struct {
 	renditionUseMu     sync.Mutex
 	renditionUseAt     map[store.PlaybackRenditionID]time.Time
 	prewarmWG          sync.WaitGroup
+	idlePreparation    sync.Mutex
+	ActiveTranscodes   func() int
 	prewarmEnvMode     string
 }
 

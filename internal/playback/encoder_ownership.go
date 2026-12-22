@@ -342,9 +342,21 @@ reserve:
 			}
 		}
 
+		// Withdraw as cancellation so a viewer waiting for this start
+		// retries with its own admission policy instead of inheriting a refusal.
+		// Sample the ledger after profile and scratch I/O without holding mu.
+		// Admission and the competing encoder count share the lock below.
+		checkIdle, idleOnly := ctx.Value(idleAdmissionKey{}).(func(context.Context) bool)
+		if idleOnly && !checkIdle(ctx) {
+			return nil, context.Canceled
+		}
 		now = s.now()
 		s.mu.Lock()
 		h = start.session
+		if idleOnly && (s.admittedCount() != 0 || s.starting > 1 || h.priority != PrioritySpeculative) {
+			s.mu.Unlock()
+			return nil, context.Canceled
+		}
 		if err := s.startErrorLocked(ctx, start); err != nil {
 			s.mu.Unlock()
 			return nil, err
