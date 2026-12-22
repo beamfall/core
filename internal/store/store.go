@@ -1303,6 +1303,7 @@ type Store struct {
 	encryptedDBRoot            string
 	encryptedDBWorkingRoot     string
 	encryptedDBLifecycleEnable bool
+	encryptedDBStopping        bool
 	encryptedDBs               map[LibraryID]*encryptedLibraryDB
 	pendingSourceEnds          map[pendingSourceEnd]float64
 	// encDerivativeReconciler is the app-injected seam (nil by default) invoked
