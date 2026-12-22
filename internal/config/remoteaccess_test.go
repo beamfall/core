@@ -208,3 +208,18 @@ func TestRemoteAccessRelayYamuxStreamWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteAccessRelayTLSBundle(t *testing.T) {
+	env := map[string]string{"BEAMFALL_RELAY_TLS_BUNDLE": " /relay.pem ", "BEAMFALL_RELAY_ENDPOINT": "edge.example.org:9443", "BEAMFALL_RELAY_PUBLIC_HOST": "viewer.example.org"}
+	cfg := loadForTest(t, env)
+	if cfg.RemoteAccess.Relay.TLSBundle != "/relay.pem" || cfg.RemoteAccess.DirectHTTPSEnabled() {
+		t.Fatal("relay-only environment did not resolve independently")
+	}
+	cfg, err := Load([]string{"--data-dir", t.TempDir(), "--relay-tls-bundle", " new.pem "}, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	if err != nil || cfg.RemoteAccess.Relay.TLSBundle != "new.pem" {
+		t.Fatalf("flag override: %v", err)
+	}
+	if _, err := Load([]string{"--data-dir", t.TempDir(), "--relay-tls-bundle", "new.pem"}, func(string) (string, bool) { return "", false }); err == nil {
+		t.Fatal("orphaned relay certificate accepted")
+	}
+}
