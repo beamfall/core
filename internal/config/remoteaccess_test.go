@@ -223,3 +223,14 @@ func TestRemoteAccessRelayTLSBundle(t *testing.T) {
 		t.Fatal("orphaned relay certificate accepted")
 	}
 }
+
+func TestRemoteAccessRelayTLSBundleUsesDefaultPublicHost(t *testing.T) {
+	cfg := loadForTest(t, map[string]string{
+		"BEAMFALL_PUBLIC_DOMAIN":    "media.example.org",
+		"BEAMFALL_RELAY_ENDPOINT":   "edge.example.org:9443",
+		"BEAMFALL_RELAY_TLS_BUNDLE": "chain.pem",
+	})
+	if cfg.RemoteAccess.Relay.PublicHost != "media.example.org" {
+		t.Fatal("managed certificate ignored default relay host")
+	}
+}

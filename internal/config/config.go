@@ -919,6 +919,9 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		return Config{}, err
 	}
 	cfg.RemoteAccess = cfg.RemoteAccess.normalize(cfg.DataDir)
+	if cfg.RemoteAccess.Relay.TLSBundle != "" && (cfg.RemoteAccess.Relay.PublicHost == "" || cfg.RemoteAccess.Relay.Endpoint == "") {
+		return Config{}, errors.New("relay TLS bundle requires a relay endpoint and relay public host")
+	}
 	return cfg, nil
 }
 
@@ -1158,9 +1161,6 @@ func validate(cfg Config) (Config, error) {
 	cfg.RemoteAccess.Relay.Endpoint = strings.TrimSpace(cfg.RemoteAccess.Relay.Endpoint)
 	cfg.RemoteAccess.Relay.PublicHost = strings.TrimSpace(cfg.RemoteAccess.Relay.PublicHost)
 	cfg.RemoteAccess.Relay.TLSBundle = strings.TrimSpace(cfg.RemoteAccess.Relay.TLSBundle)
-	if cfg.RemoteAccess.Relay.TLSBundle != "" && (cfg.RemoteAccess.Relay.PublicHost == "" || cfg.RemoteAccess.Relay.Endpoint == "") {
-		return Config{}, errors.New("relay TLS bundle requires a relay endpoint and relay public host")
-	}
 	cfg.RemoteAccess.Relay.CAFile = strings.TrimSpace(cfg.RemoteAccess.Relay.CAFile)
 	cfg.RemoteAccess.Relay.Transport = strings.TrimSpace(cfg.RemoteAccess.Relay.Transport)
 	switch cfg.RemoteAccess.Relay.Transport {
