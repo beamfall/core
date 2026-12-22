@@ -2936,7 +2936,14 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	// ADR-0118's "no cert ⇒ carrier off" premise, which assumed a LAN-only server
 	// had no identity to terminate with.
 	if a.relay != nil {
-		if backendLn, lerr := relayBackendListener(a.hostMetrics, carrierTLS); lerr != nil {
+		backendTLS := carrierTLS
+		if path := a.cfg.RemoteAccess.Relay.TLSBundle; path != "" {
+			backendTLS = a.selfSigned.RelayTLSConfig(a.relay.PublicHost(), path)
+			if a.portMapping != nil {
+				backendTLS = a.portMapping.responder.WrapTLSConfig(backendTLS)
+			}
+		}
+		if backendLn, lerr := relayBackendListener(a.hostMetrics, backendTLS); lerr != nil {
 			a.logger.Warn("relay carrier backend listener failed", "error", lerr)
 		} else {
 			bsrv := &http.Server{

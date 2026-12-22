@@ -15,7 +15,8 @@ for photos; the same rule is needed for every kind of Media.
 - People in the audience can use the item without having its Library. Everyone else finds no trace.
 - Access Groups: named lists of Profiles and Circle guests that an audience can name.
 - "Who can see this" on the item, with a preview of who gains and who loses access.
-- A personal Hidden mark that takes Media out of one's own views until Reveal.
+- A personal Hidden mark that takes Media out of one's own views until Reveal. Managed Profiles and
+  Player Profiles cannot use it.
 - The shared visibility predicate enforces all of this, and the private-photo leak test covers it.
 
 ## Non-goals

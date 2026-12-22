@@ -150,7 +150,15 @@ func (h *Handler) connectionEndpoints(ctx context.Context) ConnectionEndpoints {
 		Endpoints: make([]RemoteEndpoint, 0),
 	}
 	if h.remoteAccess != nil {
-		result.Endpoints = append(result.Endpoints, h.remoteAccess.Endpoints(ctx)...)
+		// A relay refresh must not expose the home network or offer a direct
+		// fallback. New endpoint kinds stay private until explicitly allowed.
+		relayed := auth.RelayOrigin(ctx)
+		for _, endpoint := range h.remoteAccess.Endpoints(ctx) {
+			if relayed && endpoint.Kind != "self-hosted-relay" && endpoint.Kind != "hosted" {
+				continue
+			}
+			result.Endpoints = append(result.Endpoints, endpoint)
+		}
 	}
 	return result
 }
