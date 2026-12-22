@@ -324,7 +324,6 @@ export function similarContainers(
   empty?: ReadonlySet<string>,
 ): SourceItem[] {
   const scores = new Map<string, { item: SourceItem; shared: number; first: number }>();
-  let self: SourceItem | undefined;
   let order = 0;
   for (const shared of through) {
     const reached = new Set<string>();
@@ -332,11 +331,7 @@ export function similarContainers(
     for (const group of shared?.relatedEntities ?? []) {
       if (group.kind !== entity.kind) continue;
       for (const item of group.items) {
-        if (item.id === entity.id) {
-          self = item;
-          continue;
-        }
-        if (reached.has(item.id)) continue;
+        if (item.id === entity.id || empty?.has(item.id) || reached.has(item.id)) continue;
         reached.add(item.id);
         const entry = scores.get(item.id);
         if (entry) entry.shared += 1;
@@ -344,28 +339,10 @@ export function similarContainers(
       }
     }
   }
-  // Copies can have different IDs and playback counts. Keep the best match
-  // intact and fill the rail from the remaining distinct titles.
-  const ranked = [...scores.values()].sort((a, b) => b.shared - a.shared || a.first - b.first);
-  const seen = new Set<string>();
-  const result: SourceItem[] = [];
-  const candidates = ranked.map((entry) => entry.item);
-  // Reserve the current card before ranking. Distinct IDs can serve identical poster bytes.
-  if (self) candidates.unshift(self);
-  for (const item of candidates) {
-    if (empty?.has(item.id)) continue;
-    if (result.length >= limit) break;
-    const identity = containerKey(item);
-    // Undated releases can share artwork and credits without being copies.
-    if (identity && item.year && hasOrderedMedia(item)) {
-      const key = JSON.stringify([identity, item.year]);
-      if (seen.has(key)) continue;
-      seen.add(key);
-    }
-    if (item.id === entity.id) continue;
-    result.push(item);
-  }
-  return result;
+  return [...scores.values()]
+    .sort((a, b) => b.shared - a.shared || a.first - b.first)
+    .slice(0, limit)
+    .map((entry) => entry.item);
 }
 
 /** The Source kinds whose shelves list the catalog and are ranked on the client. */

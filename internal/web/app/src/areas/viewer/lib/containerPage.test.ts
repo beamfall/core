@@ -265,18 +265,20 @@ describe("similarContainers (CORE-2512)", () => {
 
   const poster = (id: string) => ({ poster: `/api/entity/artwork/${id}/poster?v=av1` });
 
-  it("keeps the highest-ranked copy and its count before limiting the rail", () => {
-    const copy = entityItem("copy", " The Rehearsal ", {
+  it("keeps separate populated releases with matching title, year, credits and poster", () => {
+    const copy = entityItem("copy", " Same Record ", {
       year: 2022,
+      byline: ["Artist"],
       artworkSlots: { poster: "/api/entity/artwork/copy/poster?v=av1" },
       engagement: { remainingCount: 3 },
     });
-    const best = entityItem("best", "The Rehearsal", {
+    const best = entityItem("best", "Same Record", {
       year: 2022,
+      byline: ["Artist"],
       artworkSlots: { poster: "/api/entity/artwork/best/poster?v=av1" },
       engagement: { remainingCount: 9 },
     });
-    const remake = entityItem("other", "The Rehearsal", { year: 1990 });
+    const remake = entityItem("other", "Same Record", { year: 1990 });
     const shared = (id: string, items: SourceItem[]) => ({
       ...through(id, []),
       relatedEntities: [{ kind: "whole", items }],
@@ -287,10 +289,10 @@ describe("similarContainers (CORE-2512)", () => {
         [shared("g1", [copy, best, remake]), shared("p1", [best])],
         2,
       ),
-    ).toEqual([best, remake]);
+    ).toEqual([best, copy]);
   });
 
-  it("omits a second ID for the current container and keeps a different year", () => {
+  it("omits the current ID and confirmed shell but keeps populated namesakes", () => {
     const self = entityItem("self", "One", {
       year: 2022,
       artwork: { poster: "/api/entity/artwork/self/poster?v=av1" },
@@ -303,16 +305,18 @@ describe("similarContainers (CORE-2512)", () => {
       id: "different",
       artwork: { poster: "/api/entity/artwork/different/poster?v=av2" },
     };
+    const populated = { ...self, id: "copy", artwork: poster("copy") };
     const items = [
       entityItem("shell", "ONE", { artwork: poster("shell") }),
-      { ...self, id: "copy", artwork: { poster: "/api/entity/artwork/copy/poster?v=av1" } },
+      populated,
       other,
       self,
       namesake,
       sameYear,
     ];
     const shared = { ...through("g", []), relatedEntities: [{ kind: "whole", items }] };
-    expect(similarContainers({ ...self, kind: "whole" }, [shared], 3, new Set(["shell"]))).toEqual([
+    expect(similarContainers({ ...self, kind: "whole" }, [shared], 4, new Set(["shell"]))).toEqual([
+      populated,
       other,
       namesake,
       sameYear,
