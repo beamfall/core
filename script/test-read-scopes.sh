@@ -20,19 +20,23 @@ export GOWORK=off
 # Landlock grants whole directories, so tests cannot use a temporary directory that
 # contains the checkout: every confined test would fail there.
 tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
-case "$(pwd -P)/" in
-  "${tmp%/}"/*)
-    echo "test-read-scopes: TMPDIR $tmp contains this checkout; set another TMPDIR" >&2
-    exit 2
-    ;;
-esac
+if [ "$(uname -s)" = Linux ]; then
+  case "$(pwd -P)/" in
+    "${tmp%/}"/*)
+      echo "test-read-scopes: TMPDIR $tmp contains this checkout; set another TMPDIR" >&2
+      exit 2
+      ;;
+  esac
+fi
 work="$(mktemp -d "$tmp/test-read-scopes.XXXXXX")"
 pids=()
+# Each suite leads its own process group, so this also stops its test binaries.
 cleanup() {
-  if [ "${#pids[@]}" -gt 0 ]; then
-    kill "${pids[@]}" 2>/dev/null || true
-    wait "${pids[@]}" 2>/dev/null || true
-  fi
+  local pid
+  for pid in ${pids[@]+"${pids[@]}"}; do
+    kill -KILL -- "-$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -64,9 +68,9 @@ fi
 "$work/confine" -probe
 
 mapfile -t packages < "$work/packages"
-go test -count=1 -json "${packages[@]/#/./}" > "$work/normal" &
+setsid go test -count=1 -json "${packages[@]/#/./}" > "$work/normal" &
 pids+=("$!")
-CORVINT_CONFINE_ROOT="$ROOT" go test -count=1 -json -exec "$work/confine" "${packages[@]/#/./}" > "$work/confined" &
+CORVINT_CONFINE_ROOT="$ROOT" setsid go test -count=1 -json -exec "$work/confine" "${packages[@]/#/./}" > "$work/confined" &
 pids+=("$!")
 # A failing test exits non-zero; the comparison below reports it by name.
 wait "${pids[0]}" || true
@@ -93,7 +97,7 @@ bad = sorted(k for k in normal.keys() | confined.keys()
 for key in bad:
     print("DIFFERS" if normal.get(key) != confined.get(key) else "FAILS", *key,
           f"normal={normal.get(key)} confined={confined.get(key)}")
-for key in sorted(k for k, v in normal.items() if v == "skip" and k[1]):
+for key in sorted(k for k, v in normal.items() if v == "skip"):
     print("SKIPS", *key)
 seen = len({package for package, test in normal if not test})
 if seen != int(sys.argv[3]):
