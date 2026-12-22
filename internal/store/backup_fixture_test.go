@@ -171,6 +171,7 @@ func TestBackupFixtureSeedCoversEveryDurableTable(t *testing.T) {
 	if report.MediaReconciliation.Severity != "clean" {
 		t.Fatalf("generated fixture media reconciliation = %#v", report.MediaReconciliation)
 	}
+	verifyFixtureSessionReset(t, ctx, opener, restoreDir, result.Envelope, expectations)
 	restored, err := Open(ctx, restoreDir, Options{EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {
 		t.Fatalf("boot restored fixture: %v", err)
@@ -242,6 +243,7 @@ func TestBackupRestoreDrillDetectsRowChecksumCorruption(t *testing.T) {
 	if report.MediaReconciliation.Severity != "clean" {
 		t.Fatalf("restored fixture media reconciliation = %#v", report.MediaReconciliation)
 	}
+	verifyFixtureSessionReset(t, ctx, opener, restoreDir, result.Envelope, expected)
 	restored, err := Open(ctx, restoreDir, Options{EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {
 		t.Fatalf("boot restored fixture: %v", err)
@@ -328,6 +330,7 @@ func TestBackupFixtureCorpusDrill(t *testing.T) {
 	if report.MediaReconciliation.Severity != "clean" {
 		t.Fatalf("fixture media reconciliation = %#v", report.MediaReconciliation)
 	}
+	verifyFixtureSessionReset(t, ctx, opener, restoreDir, envelope, expected)
 	currentSchema := expected.SchemaFingerprint == fixtureSchemaFingerprint(
 		schemaFreezeCatalogMigrations, schemaFreezeEventsMigrations, schemaFreezeEncryptedLibraryMigrations)
 	var historicalQueue []fixtureQueueRow
@@ -1574,4 +1577,52 @@ func TestNarrowAdditiveFixtureMigrationChecksDerivedRows(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Preserve the historical full-row expectation. Verify it against the original
+// snapshot first, then prove the only changes before boot are the session reset.
+// Continue to compare all columns across any subsequent migrations.
+func verifyFixtureSessionReset(t *testing.T, ctx context.Context, opener SnapshotOpener, restoreDir, envelope string, expected fixtureExpectations) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := filepath.Join(t.TempDir(), "original")
+	must(opener.OpenDirectory(ctx, envelope, raw))
+	old, err := openSQLiteReader(filepath.Join(raw, "catalog.db"))
+	must(err)
+	defer old.Close()
+	fresh, err := openSQLiteReader(filepath.Join(restoreDir, "db", "catalog.db"))
+	must(err)
+	defer fresh.Close()
+	const key = "catalog.auth_session"
+	columns, err := tableColumnNames(ctx, old, "auth_session")
+	must(err)
+	original, err := fixtureTableChecksum(ctx, old, "auth_session", "*", columns)
+	must(err)
+	if original != expected.Tables[key] {
+		t.Fatal("original session checksum differs from fixture")
+	}
+	before, err := checksumTable(ctx, old, "auth_session")
+	must(err)
+	after, err := checksumTable(ctx, fresh, "auth_session")
+	must(err)
+	if before != after {
+		t.Fatal("durable session fields changed during restore")
+	}
+	if slices.Contains(columns, "reveal_generation") {
+		must(checkRestoredSessions(ctx, old, fresh))
+	} else {
+		var active int
+		must(fresh.QueryRowContext(ctx, "SELECT count(*) FROM auth_session WHERE revealed<>0 OR admin_until_ms IS NOT NULL").Scan(&active))
+		if active != 0 {
+			t.Fatal("legacy session retained temporary authority")
+		}
+	}
+	updated, err := fixtureTableChecksum(ctx, fresh, "auth_session", "*", columns)
+	must(err)
+	expected.Tables[key] = updated
 }

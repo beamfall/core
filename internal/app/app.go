@@ -102,9 +102,11 @@ type App struct {
 	store   *store.Store
 	// degraded is set when the store booted with a corrupt database latched
 	// (CORE-0483); the app then serves only this handler. See degraded.go.
-	degraded   http.Handler
-	libEncrypt *libencrypt.Manager
-	plugins    *plugin.Registry
+	degraded       http.Handler
+	libEncrypt     *libencrypt.Manager
+	checkpointOnce sync.Once
+	checkpointErr  error
+	plugins        *plugin.Registry
 	// shippedPlugins is every plugin this server ships, including bundles a
 	// Console override keeps out of plugins.
 	shippedPlugins  *plugin.Registry
@@ -2567,15 +2569,26 @@ func (a *App) Close() error {
 	if a.degraded != nil {
 		return a.store.Close()
 	}
-	return closeBounded(a.checkpointRuntimeState, a.store.Close, closeCheckpointBound)
+	return closeBounded(a.checkpointRuntimeState(closeCheckpointBound), a.store.Close, closeCheckpointBound)
 }
 
 // checkpointRuntimeState stops stateful runtime resources while the store is
 // still open. Shutdown calls this only after job claimers and other in-flight
-// workers have drained, so their final durable bookkeeping lands first. Every
-// close it drives is itself idempotent, so Close after Run — the in-process
-// harness pattern — replays it harmlessly.
-func (a *App) checkpointRuntimeState() error {
+// workers have drained, so their final durable bookkeeping lands first. Concurrent Close
+// calls and Close after Run share the same result, including seal errors.
+func (a *App) checkpointRuntimeState(bound time.Duration) func() error {
+	return func() error {
+		a.checkpointOnce.Do(func() {
+			// Leave time for cancellation to unwind before Close needs the store lock.
+			ctx, cancel := context.WithTimeout(context.Background(), bound-bound/10)
+			defer cancel()
+			a.checkpointErr = a.stopRuntime(ctx)
+		})
+		return a.checkpointErr
+	}
+}
+
+func (a *App) stopRuntime(ctx context.Context) error {
 	var err error
 	// Best effort: a lost save costs only yield history and waiting order.
 	if saveErr := a.saveGovernorState(); saveErr != nil {
@@ -2609,7 +2622,7 @@ func (a *App) checkpointRuntimeState() error {
 			err = errors.Join(err, closeErr)
 		}
 	}
-	return err
+	return errors.Join(err, a.sealEncryptedLibraries(ctx))
 }
 
 // RunPendingJobs drains the queued jobs of the given classes (default: both
@@ -2777,7 +2790,7 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 			joinWorkers:     jobsDone.Wait,
 			joinBound:       workerJoinBound,
 			joinAfter:       time.After,
-			checkpoint:      a.checkpointRuntimeState,
+			checkpoint:      a.checkpointRuntimeState(checkpointBound),
 			checkpointBound: checkpointBound,
 			checkpointAfter: time.After,
 			closeStore:      a.store.Close,
@@ -5350,8 +5363,8 @@ func (c appOperationDBCipher) UnsealDBFile(_ context.Context, libraryID store.Li
 	return c.cipher.UnsealDBFile(string(libraryID), ciphertextPath, workingPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
 
-func (c appOperationDBCipher) SealDBFile(_ context.Context, libraryID store.LibraryID, workingPath, ciphertextPath string) error {
-	return c.cipher.SealDBFile(string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
+func (c appOperationDBCipher) SealDBFile(ctx context.Context, libraryID store.LibraryID, workingPath, ciphertextPath string) error {
+	return c.cipher.SealDBFileContext(ctx, string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
 
 // SealObjectFile seals one Library object (CORE-3761 artwork) under the
