@@ -73,6 +73,7 @@ import {
   playQueueMediaClass,
   previousInPlayQueue,
   readAllPlayQueueItems,
+  snapshotAudioQueue,
 } from "../lib/playQueue";
 import {
   type ContainerSkipEdge,
@@ -1260,6 +1261,10 @@ function FeaturePlayer({
       : [{ id: mediaId, title: media?.title ?? "" }];
     native.current = {
       id: mediaId,
+      snapshot:
+        !serverQueueRun && !orderedCatalog && isAudio && !playsAlone && playQueueHolds(mediaId)
+          ? () => snapshotAudioQueue(mediaId)
+          : undefined,
       copies: listed.map((item) => ({
         source: local,
         libraryTitle: "",

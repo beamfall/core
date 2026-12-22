@@ -54,6 +54,7 @@ import {
 import { useLibraryChoice } from "../lib/useLibraryChoice";
 import { navTitleState, newStartID, playQueueOf } from "../lib/watchQueue";
 import { usePlayerHost, type WatchEntry } from "../player/PlayerHost";
+import { useSourceQueue } from "../player/SourceQueue";
 
 const PANE_MODES = [
   { mode: "tree", label: "libraryFoldersPaneTree", Icon: ListTree },
@@ -99,6 +100,7 @@ export function LibraryFolders({
   const playing = watching && started?.libraryID === libraryID ? started.entry : null;
   const identity = useViewerIdentity();
   const host = usePlayerHost();
+  const sources = useSourceQueue();
   const engagementEpoch = useEngagementEpoch();
   const paneId = useId();
   const [paneWidth, setPaneWidth] = useState(readFolderPaneWidth);
@@ -211,6 +213,7 @@ export function LibraryFolders({
 
   function watchHere(item: SourceItem) {
     // Music docked by the player host would play over the video.
+    sources?.clear();
     host?.stop();
     setEntry({
       mediaId: item.id,

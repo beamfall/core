@@ -17,6 +17,7 @@ import {
 } from "../lib/libraryFolders";
 import { MAX_QUEUE } from "../lib/watchQueue";
 import type { HostedPlayerProps } from "../player/PlayerHost";
+import * as sourceQueue from "../player/SourceQueue";
 import { LibraryBrowsePage } from "./LibraryBrowsePage";
 
 vi.mock("../lib/libraryBrowse", async (importOriginal) => {
@@ -945,6 +946,19 @@ describe("video click and watch layout (CORE-4977)", () => {
     expect((await openMixed()).getAttribute("href")).toBe("/media/v1");
   });
 
+  it("retires linked playback before starting an inline video", async () => {
+    const clear = vi.fn();
+    const spy = vi
+      .spyOn(sourceQueue, "useSourceQueue")
+      .mockReturnValue({ native: {}, start: vi.fn(), insert: vi.fn(), clear });
+    try {
+      window.localStorage.setItem("beamfall.libraryWatch.lib", "true");
+      fireEvent.click(await openMixed());
+      expect(clear).toHaveBeenCalledOnce();
+    } finally {
+      spy.mockRestore();
+    }
+  });
   it("plays beside the folders and keeps playing in another folder", async () => {
     const user = userEvent.setup();
     await openMixed();

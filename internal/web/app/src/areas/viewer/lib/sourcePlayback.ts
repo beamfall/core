@@ -31,9 +31,15 @@ export function playbackPages(options: Options): QueueFeed {
       ? item.id
       : JSON.stringify([source, item.libraryID, item.id]));
   const next =
-    (starts: number[], seen: Set<string>, from?: Copy): QueueFeed =>
+    (
+      starts: number[],
+      seen: Set<string>,
+      from?: Copy,
+      previousTotals: (number | undefined)[] = [],
+    ): QueueFeed =>
     async (signal) => {
-      let offsets = starts;
+      let offsets = starts.slice();
+      const totals = previousTotals.slice();
       const emitted = new Set(seen);
       const copies = new Map<string, Copy>();
       const aliases = new Map<string, string>();
@@ -41,7 +47,27 @@ export function playbackPages(options: Options): QueueFeed {
       while (offsets.some((n) => n >= 0)) {
         signal.throwIfAborted();
         const pages: CatalogPage[] = await Promise.all(
-          offsets.map((n, i) => (n < 0 ? { items: [], more: false } : read(i, n, signal))),
+          offsets.map(async (n, i) => {
+            if (n < 0) return { items: [], more: false };
+            // Completion removes tracks from live watch filters. Rewind
+            // only the owner whose count fell, retaining emitted identities.
+            for (let retries = 8; ; retries--) {
+              const page = await read(i, n, signal);
+              signal.throwIfAborted();
+              const before = totals[i];
+              totals[i] = page.total;
+              if (
+                !retries ||
+                !n ||
+                before === undefined ||
+                page.total === undefined ||
+                before <= page.total
+              )
+                return page;
+              n = Math.max(0, n - (before - page.total));
+              offsets[i] = n;
+            }
+          }),
         );
         signal.throwIfAborted();
         const batch = compare ? mergePage(pages, offsets, limit, 0, compare) : undefined;
@@ -97,7 +123,10 @@ export function playbackPages(options: Options): QueueFeed {
             const j = Math.floor(Math.random() * (i + 1));
             [items[i], items[j]] = [items[j], items[i]];
           }
-        return { items, more: offsets.some((n) => n >= 0) ? next(offsets, emitted) : undefined };
+        return {
+          items,
+          more: offsets.some((n) => n >= 0) ? next(offsets, emitted, undefined, totals) : undefined,
+        };
       }
       return { items: [] };
     };

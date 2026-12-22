@@ -162,3 +162,23 @@ it("respects file identity across pages even when only one owner has credits", a
   expect(page.items).toHaveLength(1);
   expect((await page.more!(signal)).items).toEqual([]);
 });
+
+it("rewinds a shrinking owner without skipping unheard tracks", async () => {
+  let rows = ["a", "b", "c", "d", "e"].map((id) => copy(0, id));
+  const feed = playbackPages({
+    members: [owners[0]],
+    limit: 2,
+    shuffle: false,
+    select,
+    read: async (_, n) => ({
+      items: rows.slice(n, n + 2),
+      more: n + 2 < rows.length,
+      total: rows.length,
+    }),
+  });
+  const signal = new AbortController().signal;
+  const first = await feed(signal);
+  rows = rows.slice(2);
+  const second = await first.more!(signal);
+  expect(second.items.map((c) => c.item.id)).toEqual(["c", "d"]);
+});

@@ -73,11 +73,16 @@ export type Neighbours = {
   nextTitle?: string;
   previousTitle?: string;
 };
+type NativeRun = {
+  copies: Copy[];
+  id: string;
+  snapshot?: () => { copies: Copy[]; more?: QueueFeed } | undefined;
+};
 type Queue = Neighbours & {
   current?: Track;
   selection?: number;
   adopted?: boolean;
-  native: { current?: { copies: Copy[]; id: string } };
+  native: { current?: NativeRun };
   start: (copies: Copy[], more?: QueueFeed, startAt?: number, picks?: StartTracks) => void;
   retry?: () => void;
   insert: (copy: Copy, next: boolean) => boolean;
@@ -94,7 +99,7 @@ export function useLocalRun(id: string) {
 export function SourceQueue({ children }: { children: ReactNode }) {
   const identity = useViewerIdentity();
   const { members } = useDirectory();
-  const native = useRef<{ current?: { copies: Copy[]; id: string } }>({});
+  const native = useRef<{ current?: NativeRun }>({});
   const [run, set] = useState<Run>();
   const epoch = getIdentityEpochSignal();
   const valid = (track: Track) => allowedPlugin(track, members) === track.plugin;
@@ -243,7 +248,9 @@ export function SourceQueue({ children }: { children: ReactNode }) {
       // Adopt the running transport in place. Inserting an item must never
       // reload the current stream or reset its position.
       const running = native.current.current;
-      const queue = running?.copies.flatMap((c) => resolveTrack(c, members) ?? []) ?? [];
+      const snapshot = !active ? running?.snapshot?.() : undefined;
+      const queue =
+        (snapshot?.copies ?? running?.copies)?.flatMap((c) => resolveTrack(c, members) ?? []) ?? [];
       const index = queue.findIndex((t) => t.item.id === running?.id);
       if (!active && running && (index < 0 || queue[index].item.playsAlone)) return false;
       const anchor = active ? active.tracks[active.index] : queue[index];
@@ -256,9 +263,12 @@ export function SourceQueue({ children }: { children: ReactNode }) {
         if (base?.more && !next) return { ...base, tail: [...(base.tail ?? []), track] };
         const tracks = base?.tracks.slice() ?? queue.slice();
         const at = base?.index ?? index;
-        tracks.splice(next ? at + 1 : tracks.length, 0, track);
+        const deferTail = !base && snapshot?.more && !next;
+        if (!deferTail) tracks.splice(next ? at + 1 : tracks.length, 0, track);
         return {
           ...base,
+          more: base ? base.more : snapshot?.more,
+          tail: deferTail ? [track] : base?.tail,
           modes: base?.modes ?? initialModes(tracks[at]),
           identity,
           epoch,

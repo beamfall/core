@@ -284,3 +284,25 @@ it("pins Play Next when adopting a shuffled native queue at its last slot", () =
     localStorage.clear();
   }
 });
+
+it.each([true, false])("keeps unread native pages on linked insert (next %s)", async (next) => {
+  const { result } = renderHook(useSourceQueue, { wrapper: SourceQueue });
+  const more = vi.fn().mockResolvedValue({ items: [copy(local, "later")] });
+  result.current!.native.current = {
+    id: "playing",
+    copies: [copy(local, "playing")],
+    snapshot: () => ({ copies: [copy(local, "playing"), copy(local, "remaining")], more }),
+  };
+  await act(async () => {
+    result.current!.insert(copy("Production", "linked"), next);
+  });
+  expect(more).toHaveBeenCalled();
+  const titles = [];
+  for (let i = 0; i < 3; i++) {
+    act(() => result.current!.onNext!());
+    titles.push(result.current!.current?.item.id);
+  }
+  expect(titles).toEqual(
+    next ? ["linked", "remaining", "later"] : ["remaining", "later", "linked"],
+  );
+});
