@@ -150,6 +150,7 @@ export function MediaDetailPage({
 }: {
   shared?: {
     card: SourceItem;
+    audioSiblings?: ReactNode;
     /** No local media address is valid for a projection from another owner. */
     external?: { artwork: ReactNode; byline: ReactNode; rows: ReactNode };
     actions: (
@@ -1119,32 +1120,40 @@ export function MediaDetailPage({
 
       {media && <MediaRelationRows mediaID={mediaId} />}
 
-      {context.container && siblingTracks && siblingTracks.length > 0 && (
-        <ContainerTracks
-          tracks={siblingTracks}
-          currentID={mediaId}
-          sequenced={Boolean(series) || Boolean(media?.playsAlone)}
-          title={
-            <Link to={`/entity/${encodeURIComponent(context.container.id)}`}>
-              {context.container.title}
-            </Link>
-          }
-        />
-      )}
+      {shared?.audioSiblings}
+      {shared?.audioSiblings === undefined &&
+        context.container &&
+        siblingTracks &&
+        siblingTracks.length > 0 && (
+          <ContainerTracks
+            tracks={siblingTracks}
+            currentID={mediaId}
+            sequenced={Boolean(series) || Boolean(media?.playsAlone)}
+            title={
+              <Link to={`/entity/${encodeURIComponent(context.container.id)}`}>
+                {context.container.title}
+              </Link>
+            }
+          />
+        )}
 
-      {context.container && !siblingTracks && !siblingsPending && moreIn.length > 0 && (
-        <SectionView
-          section={{
-            id: "media-more-in",
-            kind: "shelf",
-            title: t("mediaDetailMoreIn", { title: context.container.title }),
-            artworkSlot: "poster",
-            source: { kind: "more-in" },
-          }}
-          items={moreIn}
-          navigationID={`media:${mediaId}`}
-        />
-      )}
+      {shared?.audioSiblings === undefined &&
+        context.container &&
+        !siblingTracks &&
+        !siblingsPending &&
+        moreIn.length > 0 && (
+          <SectionView
+            section={{
+              id: "media-more-in",
+              kind: "shelf",
+              title: t("mediaDetailMoreIn", { title: context.container.title }),
+              artworkSlot: "poster",
+              source: { kind: "more-in" },
+            }}
+            items={moreIn}
+            navigationID={`media:${mediaId}`}
+          />
+        )}
 
       {media && (
         <MediaMoreRows

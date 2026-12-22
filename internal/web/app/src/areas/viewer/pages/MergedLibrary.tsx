@@ -827,50 +827,6 @@ export function MergedLibrary({
       </div>
     );
   }
-  function audioTracks() {
-    const copies = new Map(audioItems.map((item, i) => [item, rows[i]]));
-    const metadata = Object.fromEntries(
-      audioItems.flatMap((item) => {
-        const info = listedRow(item);
-        return info ? [[item.id, info]] : [];
-      }),
-    );
-    const tracks = albumTrackRows(audioItems, metadata, new Set());
-    return (
-      <>
-        {queueActions(tracks.map((track) => copies.get(track.item)!))}
-        <ContainerTracks
-          tracks={tracks}
-          renderRow={(track) => {
-            const row = copies.get(track.item)!;
-            const hit = row[0];
-            const key = itemKey(hit);
-            const detail = new URLSearchParams(params);
-            detail.set("item", key);
-            return (
-              <li key={key} className="bf-card-shell bf-track">
-                <Link className="bf-track-row" aria-label={track.item.title} to={"?" + detail}>
-                  <TrackCopy row={track} />
-                </Link>
-                {row.length === 1 && canPlay(hit) && (
-                  <div className="bf-child-actions">
-                    <Button
-                      variant="ghost"
-                      className="bf-row-play bf-track-play-slot"
-                      aria-label={t("trackPlay", { title: track.item.title })}
-                      onClick={() => play(hit)}
-                    >
-                      <Play aria-hidden fill="currentColor" />
-                    </Button>
-                  </div>
-                )}
-              </li>
-            );
-          }}
-        />
-      </>
-    );
-  }
   const shelf = entitySection ?? params.get("shelf");
   const continuing = rows.filter(
     ([h]) => !h.item.engagement?.completed && (h.item.engagement?.positionSeconds ?? 0) > 0,
@@ -1218,7 +1174,17 @@ export function MergedLibrary({
                   mode={showLibrary ? mode : "poster"}
                   rows={rows}
                   card={card}
-                  tracks={listening && section.id === entitySection ? audioTracks() : null}
+                  tracks={
+                    listening && section.id === entitySection ? (
+                      <SharedTracks
+                        rows={rows}
+                        canPlay={canPlay}
+                        itemKey={itemKey}
+                        play={play}
+                        queueActions={queueActions}
+                      />
+                    ) : null
+                  }
                   footer={footer}
                 />
               );
@@ -1281,5 +1247,69 @@ export function MergedLibrary({
         </>
       )}
     </div>
+  );
+}
+
+export function SharedTracks({
+  rows,
+  play,
+  canPlay,
+  itemKey,
+  queueActions,
+  title,
+}: {
+  rows: Hit[][];
+  play: (hit: Hit) => void;
+  canPlay: (hit: Hit) => boolean;
+  itemKey: (hit: Hit) => string;
+  queueActions?: (groups: Hit[][]) => ReactNode;
+  title?: string;
+}) {
+  const [params] = useSearchParams();
+  const t = useT();
+  if (!rows.length) return null;
+  const audioItems: SourceItem[] = rows.map(([hit]) => ({ ...hit.item, kind: "media" }));
+  const copies = new Map(audioItems.map((item, i) => [item, rows[i]]));
+  const metadata = Object.fromEntries(
+    audioItems.flatMap((item) => {
+      const info = listedRow(item);
+      return info ? [[item.id, info]] : [];
+    }),
+  );
+  const tracks = albumTrackRows(audioItems, metadata, new Set());
+  return (
+    <>
+      {queueActions?.(tracks.map((track) => copies.get(track.item)!))}
+      <ContainerTracks
+        title={title}
+        tracks={tracks}
+        renderRow={(track) => {
+          const row = copies.get(track.item)!;
+          const hit = row[0];
+          const key = itemKey(hit);
+          const detail = new URLSearchParams(params);
+          detail.set("item", key);
+          return (
+            <li key={key} className="bf-card-shell bf-track">
+              <Link className="bf-track-row" aria-label={track.item.title} to={"?" + detail}>
+                <TrackCopy row={track} />
+              </Link>
+              {row.length === 1 && canPlay(hit) && (
+                <div className="bf-child-actions">
+                  <Button
+                    variant="ghost"
+                    className="bf-row-play bf-track-play-slot"
+                    aria-label={t("trackPlay", { title: track.item.title })}
+                    onClick={() => play(hit)}
+                  >
+                    <Play aria-hidden fill="currentColor" />
+                  </Button>
+                </div>
+              )}
+            </li>
+          );
+        }}
+      />
+    </>
   );
 }

@@ -86,7 +86,7 @@ export function LibraryFolders({
     loadSeqRef.current += 1;
     const sameFolder = seenFolderKeyRef.current === folderKey;
     seenFolderKeyRef.current = folderKey;
-    const start = sameFolder ? (pageRef.current?.start ?? 0) : 0;
+    let start = sameFolder ? (pageRef.current?.start ?? 0) : 0;
     const loadedCount = sameFolder ? (pageRef.current?.items.length ?? 0) : 0;
     if (!sameFolder) {
       pageRef.current = null;
@@ -95,10 +95,18 @@ export function LibraryFolders({
     }
     const controller = new AbortController();
     (async () => {
-      const first = await fetchLibraryFolder(
+      let first = await fetchLibraryFolder(
         { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: start },
         controller.signal,
       );
+      // A rescan may remove the last page while it is open.
+      if (start > 0 && start >= first.total && !controller.signal.aborted) {
+        start = 0;
+        first = await fetchLibraryFolder(
+          { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: start },
+          controller.signal,
+        );
+      }
       const items = [...first.items];
       const target = Math.min(loadedCount, first.total - start);
       while (items.length > 0 && items.length < target && !controller.signal.aborted) {

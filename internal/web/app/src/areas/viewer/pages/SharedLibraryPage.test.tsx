@@ -13,6 +13,7 @@ import {
   grouped,
   nextPage,
   playbackOptions,
+  scopedTracks,
   shelfTargets,
   usePeerSearch,
 } from "./SharedLibraryPage";
@@ -368,4 +369,23 @@ it("prefers the nearer equal-quality stream while keeping the long grid represen
   expect(playbackOptions(row, () => "1080p")).toEqual([near, far]);
   expect(playbackOptions(row, (hit) => hit.source)).toEqual([far, near]);
   expect(row[0]).toBe(far);
+});
+
+it("keeps shared audio siblings inside the selected server and library", () => {
+  const track = (id: string, source: string, libraryID = "a") => ({
+    source,
+    libraryTitle: "Album",
+    item: {
+      id,
+      title: id,
+      mediaClass: "audio",
+      libraryID,
+      container: { id: "same", title: "Album" },
+    },
+  });
+  const selected = track("first", "peer"),
+    next = track("next", "peer");
+  expect(
+    scopedTracks([selected, track("next", local), track("next", "peer", "b"), next], [selected]),
+  ).toEqual([[selected], [next]]);
 });

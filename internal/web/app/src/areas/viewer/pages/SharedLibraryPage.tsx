@@ -60,7 +60,13 @@ import { useSourceQueue } from "../player/SourceQueue";
 import { Avatar, avatarKey, CircleCover, Player } from "./CirclesPage";
 import { useLibraryViewPlan } from "./LibraryViews";
 import { MediaDetailPage } from "./MediaDetailPage";
-import { CatalogCard, MergedLibrary, Shelf, useLibrarySelection } from "./MergedLibrary";
+import {
+  CatalogCard,
+  MergedLibrary,
+  SharedTracks,
+  Shelf,
+  useLibrarySelection,
+} from "./MergedLibrary";
 
 type Hit = { item: Entry; source: string; mode?: string; libraryTitle: string };
 type Page = CatalogPage & { number?: number; folders?: string[]; failed?: boolean };
@@ -152,6 +158,25 @@ async function pageFor(m: Target, q: string, offset: number, signal: AbortSignal
 }
 function entryKey(hit: Hit) {
   return JSON.stringify([hit.source, hit.item.libraryID, hit.item.id]);
+}
+
+// A local match supplies viewer state, never a grant to its siblings.
+// Container identifiers are meaningful only within the selected owner.
+export function scopedTracks(hits: Hit[], selected: Hit[]) {
+  return grouped(
+    hits.filter(
+      (h) =>
+        h.item.mediaClass === "audio" &&
+        selected.some(
+          (copy) =>
+            copy.source === h.source &&
+            copy.item.libraryID === h.item.libraryID &&
+            !!copy.item.container?.id &&
+            copy.item.container.id === h.item.container?.id,
+        ),
+    ),
+    false,
+  ).sort(([a], [b]) => compareParts(a, b));
 }
 
 function contextLabel(item: Entry) {
@@ -1213,6 +1238,19 @@ function Collection({
               key={JSON.stringify([entryKey(selected), match?.id])}
               shared={{
                 card: { ...(match ?? { ...selected.item, kind: "media" }), engagement },
+                audioSiblings:
+                  queue && selected.item.mediaClass === "audio" ? (
+                    <SharedTracks
+                      rows={scopedTracks(
+                        hits.filter((h) => h.source === local || !personal?.get(h).hidden),
+                        selectedRow ?? [],
+                      )}
+                      canPlay={canPlay}
+                      itemKey={titleKey}
+                      play={start}
+                      title={selected.item.container?.title}
+                    />
+                  ) : undefined,
                 playAt:
                   selected.source === local
                     ? undefined

@@ -346,6 +346,27 @@ describe("Library folder view (CORE-2359)", () => {
     expect(screen.queryByRole("button", { name: "Posters" })).toBeNull();
   });
 
+  it("returns to the first page if a rescan removes the open page", async () => {
+    let total = 201;
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+      const page = folderFor(request);
+      if (request.path !== "/a") return page;
+      return {
+        ...page,
+        total,
+        items: Array.from({ length: Math.min(200, total - request.offset) }, (_, i) =>
+          media(String(request.offset + i)),
+        ),
+      };
+    });
+    renderAt("/n/archive/all?view=folders&folder=%2Fa");
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await screen.findByText("Clip 200");
+    total = 200;
+    act(() => notifyEngagementChanged());
+    await screen.findByText("Clip 0");
+  }, 20000);
+
   it("refreshes an open folder's cards when engagement changes", async () => {
     let engagement: SourceItem["engagement"];
     vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
