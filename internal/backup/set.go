@@ -41,6 +41,16 @@ func (s DirectorySealer) SealDirectory(ctx context.Context, sourceDir, dest stri
 	if err != nil {
 		return "", fmt.Errorf("backup public wrap key is not provisioned: %w", err)
 	}
+	// The Store stages every protected catalog under encrypted-library.
+	// Never silently publish such a set under a legacy-only recipient.
+	// The server cannot derive the hybrid recipient from a public key alone.
+	if !key.HasHybrid() {
+		if _, statErr := os.Lstat(filepath.Join(sourceDir, "encrypted-library")); statErr == nil {
+			return "", errors.New("encrypted library backup requires a hybrid recipient: run beamfall backup upgrade-key with the matching Backup Key")
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", fmt.Errorf("inspect protected backup staging: %w", statErr)
+		}
+	}
 	if err := SealDirectory(ctx, key, sourceDir, dest); err != nil {
 		return "", err
 	}

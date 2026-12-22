@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -51,6 +52,7 @@ type EncryptedArtworkSealer interface {
 }
 
 type encryptedLibraryDB struct {
+	restorePending bool
 	libraryID      LibraryID
 	generation     uint64
 	state          string
@@ -72,7 +74,7 @@ func (s *Store) EncryptedLibraryDBRegistered(libraryID LibraryID) bool {
 func (s *Store) EncryptedLibraryDBLifecycleAvailable() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return !s.closed && s.encryptedDBLifecycleEnable
+	return !s.closed && !s.encryptedDBStopping && s.encryptedDBLifecycleEnable
 }
 
 func (s *Store) EncryptedLibraryDBQuarantine(libraryID LibraryID) (string, bool) {
@@ -130,6 +132,13 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	if err := os.MkdirAll(filepath.Dir(paths.ciphertext), 0o700); err != nil {
 		return err
 	}
+	// A seal wipes the plaintext once its ciphertext is durable. The directories
+	// that name that ciphertext must be durable too.
+	for _, parent := range []string{s.encryptedDBRoot, filepath.Dir(s.encryptedDBRoot)} {
+		if err := syncPublishedDirectory(parent); err != nil {
+			return err
+		}
+	}
 	if err := ensureEncryptedLibraryWorkingRoot(s.encryptedDBWorkingRoot); err != nil {
 		return err
 	}
@@ -158,12 +167,26 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	if err := migrateEncryptedLibrary(ctx, s.logger, writer, paths.working, paths.ciphertext, s.encryptedLibraryBackupDir(libraryID)); err != nil {
 		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, err)
 	}
+	// Only restored catalogs need this inventory pass. Keep the marker
+	// until a successful seal has persisted any new paths.
+	marker, statErr := os.Lstat(paths.ciphertext + managedRestoreSuffix)
+	if statErr == nil {
+		if !marker.Mode().IsRegular() {
+			return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, errManagedReference)
+		}
+		if err := s.rebindManagedIngest(ctx, libraryID, writer); err != nil {
+			return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, err)
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, statErr)
+	}
 	reader, err := openEncryptedLibrarySQLiteReader(paths.working, encryptedLibraryHealthName(libraryID), s.health)
 	if err != nil {
 		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, err)
 	}
 	s.encryptedDBs[libraryID] = &encryptedLibraryDB{
 		libraryID:      libraryID,
+		restorePending: statErr == nil,
 		generation:     s.nextEncryptedLibraryGenerationLocked(),
 		state:          "unsealed-registered",
 		writer:         writer,
@@ -240,6 +263,23 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	return nil
 }
 
+// BeginEncryptedLibraryShutdown freezes registration and snapshots open and
+// quarantined planes. A failed interactive seal may still own a live key.
+// Release the store lock before the caller acquires any library key leases.
+func (s *Store) BeginEncryptedLibraryShutdown() []LibraryID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.encryptedDBStopping = true
+	var ids []LibraryID
+	for id, db := range s.encryptedDBs {
+		if db != nil && (db.state == "unsealed-registered" || db.state == "failed-quarantined") {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func (s *Store) encryptedLibraryUnsealNeededLocked(libraryID LibraryID) (bool, error) {
 	if err := s.guardLocked(); err != nil {
 		return false, err
@@ -254,6 +294,12 @@ func (s *Store) encryptedLibraryUnsealNeededLocked(libraryID LibraryID) (bool, e
 		case "unsealed-registered":
 			return false, nil
 		}
+	}
+	// Reject only new registration. A duplicate prepared unlock that already
+	// holds the lease must keep its registered key for the pending checkpoint.
+	// Returning an error for that no-op would make the manager drop the key.
+	if s.encryptedDBStopping {
+		return false, ErrClosed
 	}
 	return true, nil
 }
@@ -301,6 +347,9 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 		paths := s.encryptedLibraryDBPaths(libraryID)
 		return cleanupEncryptedLibraryWorkingDir(filepath.Dir(paths.working), paths.working)
 	}
+	if db.state == "sealing" {
+		return ErrClosed
+	}
 	if db.state == "failed-quarantined" {
 		return fmt.Errorf("%w: %s", ErrEncryptedLibraryDBQuarantined, db.quarantine)
 	}
@@ -316,30 +365,50 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 		return err
 	}
 	db.state = "sealing"
-	var err error
-	if db.reader != nil {
-		err = errors.Join(err, db.reader.Close())
-		db.reader = nil
-	}
-	if db.writer != nil {
-		checkpointErr := checkpointEncryptedLibraryWAL(ctx, db.writer)
-		err = errors.Join(err, checkpointErr)
-		err = errors.Join(err, db.writer.Close())
-		db.writer = nil
-	}
+	// Transfer exclusive handle ownership before dropping the lock so
+	// Store.Close cannot wait on or close a checkpointing plane twice.
+	reader, writer := db.reader, db.writer
+	db.reader, db.writer = nil, nil
+	var cleanupErr error
+	err := func() error {
+		// Terminal registration and backups are frozen. The sealing plane
+		// cannot obtain grants. Interactive seals retain serialization.
+		if s.encryptedDBStopping {
+			s.mu.Unlock()
+			defer s.mu.Lock()
+		}
+		var closeErr error
+		if reader != nil {
+			closeErr = reader.Close()
+		}
+		if writer != nil {
+			checkpointErr := checkpointEncryptedLibraryWAL(ctx, writer)
+			closeErr = errors.Join(closeErr, checkpointErr, writer.Close())
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if err := cipher.SealDBFile(ctx, libraryID, db.workingPath, db.ciphertextPath); err != nil {
+			return err
+		}
+		// Failure to retire the marker only repeats validation on next unlock.
+		if db.restorePending {
+			if err := os.Remove(db.ciphertextPath + managedRestoreSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+				s.logger.Warn("could not retire managed restore check")
+			}
+		}
+		cleanupErr = cleanupEncryptedLibraryWorkingDir(filepath.Dir(db.workingPath), db.workingPath)
+		return nil
+	}()
 	if err != nil {
 		s.quarantineEncryptedLibraryDBLocked(libraryID, err.Error())
 		return err
 	}
-	if err := cipher.SealDBFile(ctx, libraryID, db.workingPath, db.ciphertextPath); err != nil {
-		s.quarantineEncryptedLibraryDBLocked(libraryID, err.Error())
-		return err
+	if cleanupErr != nil {
+		s.quarantineEncryptedLibraryDBWithKindLocked(libraryID, encryptedLibraryLeftoverQuarantine, cleanupErr.Error())
+		return cleanupErr
 	}
 	delete(s.encryptedDBs, libraryID)
-	if err := cleanupEncryptedLibraryWorkingDir(filepath.Dir(db.workingPath), db.workingPath); err != nil {
-		s.quarantineEncryptedLibraryDBWithKindLocked(libraryID, encryptedLibraryLeftoverQuarantine, err.Error())
-		return err
-	}
 	return nil
 }
 
@@ -453,6 +522,9 @@ func backupEncryptedLibraryCiphertext(ctx context.Context, logger *slog.Logger, 
 	return nil
 }
 
+// reconcileEncryptedLibraryDBs finishes interrupted seals and quarantines
+// plaintext leftovers. It changes the working directory, so never open a data
+// directory that another process may be sealing.
 func (s *Store) reconcileEncryptedLibraryDBs(ctx context.Context) error {
 	if err := os.MkdirAll(s.encryptedDBRoot, 0o700); err != nil {
 		return err
@@ -474,11 +546,21 @@ func (s *Store) reconcileEncryptedLibraryDBs(ctx context.Context) error {
 		libraryID := LibraryID(entry.Name())
 		dir := filepath.Join(s.encryptedDBWorkingRoot, entry.Name())
 		working := filepath.Join(dir, "working.db")
+		// If a failed wipe leaves the file, the scan below quarantines it.
+		if err := finishSealedWorkingWipe(encryptedLibraryDBPaths{
+			ciphertext: filepath.Join(s.encryptedDBRoot, entry.Name(), "encrypted_library"+encryptedLibraryDBCipherExt),
+			working:    working,
+		}); err != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "encrypted-library sealed working copy not wiped", "libraryID", libraryID, "error", err)
+		}
 		leftovers, err := encryptedLibraryPlaintextLeftovers(dir, working)
 		if err != nil {
 			return err
 		}
 		if len(leftovers) == 0 {
+			// A kill before the last step of a seal leaves an empty directory.
+			// Recovery of another library would refuse it as unknown work.
+			_ = os.Remove(dir)
 			continue
 		}
 		s.encryptedDBs[libraryID] = &encryptedLibraryDB{
@@ -617,6 +699,37 @@ func encryptedLibrarySQLiteTempPragmas(dir string) []string {
 
 func sqliteQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// sealedWorkingSuffix marks a working copy that the cipher renamed after its
+// ciphertext became durable. Keep it in step with internal/libencrypt.
+const sealedWorkingSuffix = ".sealed"
+
+// finishSealedWorkingWipe completes a wipe that a kill interrupted. The
+// published ciphertext already holds every change, so the renamed plaintext is
+// not evidence of unsealed work. Without a ciphertext, leave it for quarantine.
+func finishSealedWorkingWipe(paths encryptedLibraryDBPaths) error {
+	sealed := paths.working + sealedWorkingSuffix
+	if info, err := os.Lstat(sealed); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return nil
+	}
+	if info, err := os.Stat(paths.ciphertext); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	} else if !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil
+	}
+	if err := wipeOrRemoveFile(sealed); err != nil {
+		return err
+	}
+	// A finished seal leaves no directory. Any other file here keeps it.
+	_ = os.Remove(filepath.Dir(sealed))
+	return nil
 }
 
 func encryptedLibraryPlaintextLeftovers(dir, workingPath string) ([]string, error) {

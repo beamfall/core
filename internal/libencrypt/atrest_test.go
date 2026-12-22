@@ -507,7 +507,7 @@ func crashResidueChild(t *testing.T, mode string) {
 		if err := m.EncryptFile(testLib, plainPath, ctPath, testObj); err != nil {
 			t.Fatal(err)
 		}
-		if err := wipeFile(plainPath); err != nil {
+		if err := wipeFileContext(t.Context(), plainPath); err != nil {
 			t.Fatal(err)
 		}
 		_, _ = m.Rewrap(testLib, UnsealModeAuto, "", func(c RewrapCipher) error {
