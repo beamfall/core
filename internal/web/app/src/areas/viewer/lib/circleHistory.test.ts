@@ -423,23 +423,29 @@ it.each([52, -10])(
   },
 );
 
-it("saves the last presented time on pause during an automatic seek", async () => {
-  const v = video(),
-    changed = vi.fn();
-  const close = followPlayback(v, choice, {}, card, changed, vi.fn());
-  Object.defineProperty(v, "paused", { value: false });
-  v.dispatchEvent(new Event("playing"));
-  for (const time of [30, 40]) {
-    v.currentTime = time;
-    v.dispatchEvent(new Event("timeupdate"));
-  }
-  Object.defineProperty(v, "seeking", { value: true });
-  v.currentTime = 200;
-  v.dispatchEvent(new Event("pause"));
-  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ positionSeconds: 40 }));
-  close();
-  await drainHistory(id);
-});
+it.each([true, false])(
+  "saves presented time on close during automatic seek (paused %s)",
+  async (paused) => {
+    const v = video(),
+      changed = vi.fn();
+    const close = followPlayback(v, choice, {}, card, changed, vi.fn());
+    Object.defineProperty(v, "paused", { value: false });
+    v.dispatchEvent(new Event("playing"));
+    for (const time of [30, 40]) {
+      v.currentTime = time;
+      v.dispatchEvent(new Event("timeupdate"));
+    }
+    Object.defineProperty(v, "seeking", { value: true });
+    v.currentTime = 200;
+    if (paused) {
+      v.dispatchEvent(new Event("pause"));
+      expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ positionSeconds: 40 }));
+    }
+    close();
+    expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ positionSeconds: 40 }));
+    await drainHistory(id);
+  },
+);
 
 it("keeps presented time on pause and commits an explicit pending target on close", async () => {
   const v = video(),

@@ -452,7 +452,8 @@ it("adds differently sorted copies to a retained row and offers evicted songs ag
         : [...others.slice(0, position), later, ...others.slice(position)];
     return { ...page(rows.slice(offset, offset + 100)), total: rows.length };
   });
-  const catalog = songCatalog([member, { ...member, id: "second" }], "en", vi.fn(), vi.fn());
+  const play = vi.fn();
+  const catalog = songCatalog([member, { ...member, id: "second" }], "en", play, vi.fn());
   const req = { libraryID: LIBRARY, limit: 100, offset: 0, state: DEFAULT_BROWSE_STATE };
   const initial = await catalog.read(req);
   let next = initial;
@@ -460,6 +461,10 @@ it("adds differently sorted copies to a retained row and offers evicted songs ag
     next = await catalog.read(req, undefined, { at: next.cursor!.after, back: false });
   expect(catalog.choices!(initial.items[0]).map((c) => c.member.id)).toEqual([LIBRARY, "second"]);
   expect(next.items.some((item) => item.id === id)).toBe(false);
+  const choices = catalog.choices!(initial.items[0]);
+  expect(catalog.copy(initial.items[0])?.member.id).toBe("second");
+  catalog.play(choices[0].item);
+  expect(play).toHaveBeenCalledWith(choices[0]);
   position = 350;
   next = await catalog.read(req);
   for (let i = 0; i < 3; i++)

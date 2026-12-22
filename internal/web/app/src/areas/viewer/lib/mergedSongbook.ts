@@ -150,6 +150,9 @@ export function songCatalog(
   onFailed: (names: string[]) => void,
 ): SongCatalog {
   const sources = new WeakMap<SourceItem, SongCopy>();
+  // A later host copy can enable Add for singer, but must never redirect
+  // an explicit choice of an already displayed server.
+  const preferredRows = new WeakMap<SourceItem, SongCopy>();
   const options = new WeakMap<SourceItem, SongCopy[]>();
   const initials = new WeakMap<SourceItem, string>();
   let current:
@@ -170,7 +173,7 @@ export function songCatalog(
           !item.locked &&
           (member.source === local || member.mode === "direct" || member.mode === "fallback"),
       ),
-    copy: (item) => sources.get(item),
+    copy: (item) => preferredRows.get(item) ?? sources.get(item),
     letter: (item) => initials.get(item),
     play: (item) => {
       const copy = sources.get(item);
@@ -269,7 +272,8 @@ export function songCatalog(
           alternatives.set(id, choices);
           sources.set(row.item, copy);
           if (earlier) {
-            if (preferred(copy.member, sources.get(earlier))) sources.set(earlier, copy);
+            if (preferred(copy.member, preferredRows.get(earlier) ?? sources.get(earlier)))
+              preferredRows.set(earlier, copy);
             continue;
           }
           if (preferred(members[i], picks.get(id))) {

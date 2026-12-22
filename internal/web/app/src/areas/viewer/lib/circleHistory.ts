@@ -354,6 +354,12 @@ export function followPlayback(
   );
   return () => {
     controller.abort();
-    report(true, video.ended, takeViewerSeek(video));
+    const target = takeViewerSeek(video);
+    report(
+      true,
+      video.ended,
+      target,
+      video.seeking && target === undefined ? presented : undefined,
+    );
   };
 }
