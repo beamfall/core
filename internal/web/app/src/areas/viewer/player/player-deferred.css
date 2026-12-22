@@ -18,7 +18,7 @@
 
 .bf-settings {
   position: absolute;
-  right: -6px;
+  inset-inline: auto -6px;
   bottom: calc(100% + 12px);
   z-index: 6;
   display: flex;

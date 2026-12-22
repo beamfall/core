@@ -23,6 +23,8 @@ import { seekFromControls } from "./viewerSeek";
 // native. The latest handlers ride a ref so the listener subscribes once.
 export interface PlayerShortcutHandlers {
   videoRef: React.RefObject<HTMLVideoElement | null>;
+  /** Set where the player shares its page (CORE-4977): only keys pressed inside it count. */
+  within?: React.RefObject<HTMLElement | null>;
   skipBack: number;
   skipForward: number;
   /** The Player Spec's ← / → actions with the chrome hidden (ADR-0246); unset, they skip. */
@@ -105,6 +107,13 @@ function interactive(target: EventTarget | null, event: KeyboardEvent) {
   return Boolean(element.closest(INTERACTIVE));
 }
 
+/** The key was pressed inside the player, or while the player fills the screen. */
+export function ownsKey(player: HTMLElement | null, target: EventTarget | null): boolean {
+  if (!player) return false;
+  if (document.fullscreenElement && player.contains(document.fullscreenElement)) return true;
+  return target instanceof Node && player.contains(target);
+}
+
 export function usePlayerShortcuts(handlers: PlayerShortcutHandlers) {
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
@@ -117,6 +126,8 @@ export function usePlayerShortcuts(handlers: PlayerShortcutHandlers) {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || interactive(event.target, event)) return;
+      const within = handlersRef.current.within;
+      if (within && !ownsKey(within.current, event.target)) return;
       const shortcut = resolvePlayerShortcut(event);
       if (!shortcut) return;
       event.preventDefault();

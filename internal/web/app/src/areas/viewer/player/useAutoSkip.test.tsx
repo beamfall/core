@@ -176,6 +176,31 @@ describe("useAutoSkip", () => {
     }
   });
 
+  it("skips on its own beside a party it stays out of (CORE-4977)", async () => {
+    vi.mocked(api.subscribeEvents).mockReturnValueOnce(() => {});
+    vi.mocked(graphql.calibrateWatchPartyClock).mockResolvedValueOnce({
+      offsetMS: 0,
+      roundTripMS: 1,
+    });
+    vi.mocked(graphql.createWatchParty).mockResolvedValueOnce({
+      partyID: "p1",
+      content: "m1",
+      relaxed: true,
+      members: [],
+    });
+    const skip = vi.mocked(graphql.watchPartyAutoSkip).mockClear();
+    try {
+      expect(await host.startWatchParty("m1")).toBe(true);
+      const { video } = setup({ solo: true });
+      tick(video, 10);
+      expect(video.currentTime).toBe(30);
+      expect(skip).not.toHaveBeenCalled();
+    } finally {
+      host.resetWatchPartyForTest();
+      vi.mocked(api.subscribeEvents).mockReset();
+    }
+  });
+
   it("lets two auto-skip-enabled party members watch the segment after Undo", async () => {
     const streams = new Set<Parameters<typeof api.subscribeEvents>[0]>();
     const stream = vi.spyOn(api, "subscribeEvents").mockImplementation((listener) => {

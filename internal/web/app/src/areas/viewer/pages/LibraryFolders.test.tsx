@@ -15,6 +15,8 @@ import {
   type LibraryFolderPage,
   type LibraryFolderRequest,
 } from "../lib/libraryFolders";
+import { MAX_QUEUE } from "../lib/watchQueue";
+import type { HostedPlayerProps } from "../player/PlayerHost";
 import { LibraryBrowsePage } from "./LibraryBrowsePage";
 
 vi.mock("../lib/libraryBrowse", async (importOriginal) => {
@@ -52,6 +54,28 @@ vi.mock("@/lib/session", () => ({
 }));
 vi.mock("@/components/chrome/AppShell", () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+// The player engine has its own tests; here it only reports what it was given.
+vi.mock("../player/LazyPlayerPage", () => ({
+  LazyPlayerPage: Object.assign(() => null, { preload: async () => {} }),
+  LazyHostedPlayer: (props: HostedPlayerProps) => {
+    const { queue } = props.entry.state as { queue: { id: string }[] };
+    return (
+      <section aria-label="Player" data-inline={props.inline}>
+        <output data-testid="playing">{props.entry.mediaId}</output>
+        <output data-testid="queue">{queue.map((item) => item.id).join(",")}</output>
+        <button
+          type="button"
+          onClick={() => props.onAdvanceDocked({ ...props.entry, mediaId: "v2" })}
+        >
+          Test next
+        </button>
+        <button type="button" onClick={props.onStop}>
+          Test stop
+        </button>
+      </section>
+    );
+  },
 }));
 vi.mock("../components/ViewerActions", () => ({ ViewerActions: () => null }));
 vi.mock("../components/RevealControls", () => ({ RevealControls: () => null }));
@@ -877,5 +901,112 @@ describe("Library folder tree (CORE-3853)", () => {
       "aria-level",
       "2",
     );
+  });
+});
+
+describe("video click and watch layout (CORE-4977)", () => {
+  // /a holds two videos and an image; /b one more video.
+  function mixedFolder(request: LibraryFolderRequest): LibraryFolderPage {
+    const page = folderFor(request);
+    if (request.path === "/a") {
+      const items: SourceItem[] = [
+        { ...media("v1"), mediaClass: "video" },
+        { ...media("p1"), mediaClass: "image" },
+        { ...media("v2"), mediaClass: "video" },
+      ];
+      return { ...page, total: 3, items: request.offset ? [] : items };
+    }
+    if (request.path === "/b") {
+      const items = [{ ...media("v3"), mediaClass: "video" }];
+      return { ...page, crumbs: [{ path: "/b", name: "b" }], total: 1, items };
+    }
+    return page;
+  }
+
+  async function openMixed() {
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => mixedFolder(request));
+    renderAt("/n/archive/all?view=folders&folder=%2Fa");
+    return await screen.findByRole("link", { name: /Clip v1/ });
+  }
+
+  it("opens videos where the Library's choice says, and leaves images alone", async () => {
+    const user = userEvent.setup();
+    expect((await openMixed()).getAttribute("href")).toBe("/view/v1");
+    await user.click(screen.getByRole("combobox", { name: "When you click a video" }));
+    await user.click(await screen.findByRole("option", { name: "Click plays" }));
+    expect(screen.getByRole("link", { name: /Clip v1/ })).toHaveAttribute("href", "/watch/v1");
+    expect(screen.getByRole("link", { name: /Clip p1/ })).toHaveAttribute("href", "/view/p1");
+    expect(window.localStorage.getItem("beamfall.libraryClick.lib")).toBe("play");
+  });
+
+  it("opens details from the list display when chosen", async () => {
+    window.localStorage.setItem("beamfall.libraryClick.lib", "details");
+    window.localStorage.setItem("beamfall.libraryView.lib", "list");
+    expect((await openMixed()).getAttribute("href")).toBe("/media/v1");
+  });
+
+  it("plays beside the folders and keeps playing in another folder", async () => {
+    const user = userEvent.setup();
+    await openMixed();
+    await user.click(screen.getByRole("button", { name: "Folders, videos and player" }));
+    expect(screen.getByText("Choose a video to play it here.")).toBeInTheDocument();
+    const where = screen.getByTestId("where").textContent;
+    await user.click(screen.getByRole("link", { name: /Clip v1/ }));
+    expect(screen.getByTestId("playing")).toHaveTextContent("v1");
+    expect(screen.getByTestId("queue")).toHaveTextContent("v1,v2");
+    expect(screen.getByTestId("where").textContent).toBe(where);
+    expect(screen.getByRole("link", { name: /Clip v1/ })).toHaveAttribute("aria-current", "true");
+
+    await user.click(screen.getByText("Test next"));
+    expect(screen.getByRole("link", { name: /Clip v2/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("link", { name: /Clip v1/ })).not.toHaveAttribute("aria-current");
+
+    await user.click(screen.getByRole("treeitem", { name: /^b/ }));
+    await screen.findByRole("link", { name: /Clip v3/ });
+    expect(screen.getByTestId("playing")).toHaveTextContent("v2");
+  });
+
+  it("queues every loaded video, past the cap for queues kept in history", async () => {
+    window.localStorage.setItem("beamfall.libraryWatch.lib", "true");
+    const items = Array.from({ length: MAX_QUEUE + 1 }, (_, index) => ({
+      ...media(`v${index}`),
+      mediaClass: "video",
+    }));
+    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => ({
+      ...folderFor(request),
+      total: items.length,
+      items: request.offset ? [] : items,
+    }));
+    renderAt("/n/archive/all?view=folders&folder=%2Fa");
+    fireEvent.click(await screen.findByText("Clip v0"));
+    expect(screen.getByTestId("queue").textContent).toBe(items.map((item) => item.id).join(","));
+    // Drawing this many rows takes seconds on a busy machine.
+  }, 30_000);
+
+  it("stops when another display is chosen, and remembers the layout", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem("beamfall.libraryWatch.lib", "true");
+    await user.click(await openMixed());
+    expect(screen.getByTestId("playing")).toBeInTheDocument();
+    await user.click(screen.getByText("Test stop"));
+    expect(screen.queryByTestId("playing")).toBeNull();
+    await user.click(screen.getByRole("link", { name: /Clip v1/ }));
+    await user.click(screen.getByRole("button", { name: "List" }));
+    expect(screen.queryByTestId("playing")).toBeNull();
+    expect(window.localStorage.getItem("beamfall.libraryWatch.lib")).toBeNull();
+    expect(screen.getByRole("link", { name: /Clip v1/ })).toBeInTheDocument();
+  });
+
+  it("leaves a click with a modifier key to the browser", async () => {
+    window.localStorage.setItem("beamfall.libraryWatch.lib", "true");
+    const row = await openMixed();
+    expect(row).toHaveAttribute("href", "/watch/v1");
+    // jsdom cannot open tabs; stop its navigation after React has seen the click.
+    const stop = (event: Event) => event.preventDefault();
+    window.addEventListener("click", stop);
+    fireEvent.click(row, { metaKey: true });
+    fireEvent.click(row, { ctrlKey: true });
+    window.removeEventListener("click", stop);
+    expect(screen.queryByTestId("playing")).toBeNull();
   });
 });

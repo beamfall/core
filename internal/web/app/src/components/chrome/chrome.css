@@ -3333,6 +3333,182 @@
   overscroll-behavior: contain;
 }
 
+[data-register="viewer"] .bf-folder-main {
+  container: folder-main / inline-size;
+  min-inline-size: 0;
+}
+
+/* The watch layout (CORE-4977): the player sits above the folder's rows and
+ * stays in view as they scroll, or beside them where both fit. */
+[data-register="viewer"] .bf-folder-watch {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+[data-register="viewer"] .bf-folder-player {
+  position: sticky;
+  z-index: 2;
+  /* Below the 60px sticky header, as the folder pane sits. */
+  inset-block-start: 72px;
+  order: -1;
+  min-inline-size: 0;
+}
+
+.bf-inline-player {
+  overflow: hidden;
+  container: inline-player / size;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+
+.bf-inline-player .bf-player-stage:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* The transport is laid out for the window; here it has a pane. Full screen
+ * gives it the window back, so none of this applies there. */
+.bf-inline-player .bf-player-stage:not(:fullscreen) {
+  /* Keeps the fixed gesture feedback and settings sheet over this player. */
+  contain: layout;
+
+  .bf-transport-bottom {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 14px 8px;
+  }
+
+  .bf-player-meta h2 {
+    font-size: 16px;
+  }
+
+  .bf-settings {
+    max-height: calc(100cqh - 76px);
+  }
+
+  @container inline-player (max-width: 759px) {
+    .bf-control.is-chapter,
+    .bf-player-control-status {
+      display: none;
+    }
+  }
+
+  @container inline-player (max-width: 899px) {
+    /* The volume slider sliding out can make the row run long: it scrolls
+     * sideways then, and only then, because a scrolling row also clips the
+     * Settings panel and the title tips that open above it. */
+    .bf-controls:has(.bf-volume:is(:hover, :focus-within)):not(:has(.bf-settings)) {
+      margin: -4px -14px;
+      padding: 4px 14px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+  }
+
+  @container inline-player (max-width: 599px) {
+    .bf-control:is(.is-share, .is-pip) {
+      display: none;
+    }
+  }
+
+  /* Closer targets, then no Previous and Next: the video list is beside the
+   * player, and the seek bar reaches chapters. This leaves room for a Chapters
+   * and a Cast button together. Touch keeps full-size targets for as long as they fit. */
+  @media (min-width: 641px) {
+    @container inline-player (max-width: 439px) {
+      .bf-neighbour,
+      .bf-control.is-shuttle {
+        display: none;
+      }
+    }
+
+    @container inline-player (max-width: 419px) {
+      .bf-control.is-icon:not(.is-primary) {
+        width: 36px;
+        min-width: 36px;
+      }
+
+      /* Reaches past the full-screen button to the player's edge, so all of it shows. */
+      .bf-settings {
+        inset-inline: auto -44px;
+        width: min(320px, calc(100cqw - 16px));
+      }
+    }
+
+    @container inline-player (max-width: 359px) {
+      .bf-control.is-chapter-list {
+        display: none;
+      }
+    }
+  }
+
+  @media (pointer: fine) and (min-width: 641px) {
+    @container inline-player (max-width: 509px) {
+      .bf-control.is-icon:not(.is-primary) {
+        width: 36px;
+        min-width: 36px;
+      }
+    }
+  }
+
+  @media (pointer: coarse) and (min-width: 641px) {
+    @container inline-player (max-width: 509px) {
+      .bf-neighbour,
+      .bf-control.is-shuttle {
+        display: none;
+      }
+    }
+  }
+
+  /* A phone's centred controls need the room the title takes; the highlighted
+   * row already names the video. */
+  @media (max-width: 640px) {
+    .bf-player-meta {
+      display: none;
+    }
+
+    .bf-primary-controls {
+      top: 38%;
+      gap: 8px;
+    }
+  }
+}
+
+[data-register="viewer"] .bf-folder-player-empty {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  padding: 16px;
+  text-align: center;
+}
+
+[data-register="viewer"] .bf-stack .bf-card[aria-current="true"] {
+  background: color-mix(in srgb, var(--library-accent, var(--accent-fg)) 14%, transparent);
+}
+
+/* Course files carry their subject at the end of one long unbroken name. */
+[data-register="viewer"] .bf-folder-watch .bf-stack .bf-card-title {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  -webkit-line-clamp: 3;
+}
+
+@container folder-main (min-width: 640px) {
+  [data-register="viewer"] .bf-folder-watch {
+    display: grid;
+    grid-template-columns: minmax(15rem, 2fr) minmax(0, 3fr);
+    align-items: start;
+  }
+
+  [data-register="viewer"] .bf-folder-player {
+    order: 0;
+  }
+}
+
 [data-register="viewer"] .bf-folder-content {
   display: flex;
   min-inline-size: 0;

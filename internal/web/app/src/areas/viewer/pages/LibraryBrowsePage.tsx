@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { PageContainer } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,7 @@ import { PhotoCullSession } from "../components/PhotoCullSession";
 import { PosterSizeControl } from "../components/PosterSizeControl";
 import { LETTER_RAIL_MIN_ITEMS, useLetterJump } from "../components/useLetterJump";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
+import { VideoClickSelect } from "../components/VideoClickSelect";
 import { ViewerActions } from "../components/ViewerActions";
 import { trimPages } from "../lib/browseWindow";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
@@ -60,11 +61,23 @@ import {
   TIMELINE_BROWSE_STATE,
 } from "../lib/libraryBrowse";
 import { LIBRARY_VIEW_PARAM } from "../lib/libraryViews";
+import {
+  clickQueue,
+  isVideoItem,
+  playsOnClick,
+  readVideoClick,
+  writeVideoClick,
+} from "../lib/libraryWatch";
 import { mediaPath } from "../lib/mediaAddress";
 import { offersCulling } from "../lib/photoCull";
 import { startPlayQueue } from "../lib/playQueue";
 import { readLibraryPage } from "../lib/sourceCatalog";
 import { useTimelineField } from "../lib/timeline";
+import { useLibraryChoice } from "../lib/useLibraryChoice";
+import {
+  RequestedSearchParamsProvider,
+  useRequestedSearchParams,
+} from "../lib/useRequestedSearchParams";
 import { type VideoOffsets, videoGrid } from "../lib/videoCopies";
 import { navTitleState, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
 import { LibraryViews } from "./LibraryViews";
@@ -116,20 +129,21 @@ export function LibraryBrowsePage() {
   }
   const { libraryID } = node;
   return (
-    <LibraryViews
-      key={libraryID}
-      libraryID={libraryID}
-      nodeID={node.id}
-      title={node.title}
-      media={(switcher) => (
-        <LibraryBrowse
-          libraryID={libraryID}
-          nodeID={node.id}
-          title={node.title}
-          switcher={switcher}
-        />
-      )}
-    />
+    <RequestedSearchParamsProvider key={libraryID}>
+      <LibraryViews
+        libraryID={libraryID}
+        nodeID={node.id}
+        title={node.title}
+        media={(switcher) => (
+          <LibraryBrowse
+            libraryID={libraryID}
+            nodeID={node.id}
+            title={node.title}
+            switcher={switcher}
+          />
+        )}
+      />
+    </RequestedSearchParamsProvider>
   );
 }
 
@@ -150,7 +164,7 @@ function LibraryBrowse({
   const navigate = useNavigate();
   const identity = useViewerIdentity();
   const { session } = useSession();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { searchParams, requestedParams, requestParams } = useRequestedSearchParams();
   // A Library with a date to lay out (photos) opens on its Timeline, newest
   // first (CORE-2985); that default stays out of the URL like any other.
   const timelineField = useTimelineField(libraryID);
@@ -159,10 +173,21 @@ function LibraryBrowse({
   const gallery = plugin === "photos";
   const defaults = timelineField ? TIMELINE_BROWSE_STATE : DEFAULT_BROWSE_STATE;
   const state = useMemo(() => parseBrowseState(searchParams, defaults), [searchParams, defaults]);
+  const requested = useMemo(
+    () => parseBrowseState(requestedParams, defaults),
+    [requestedParams, defaults],
+  );
   const stateKey = browseStateParams(state, defaults).toString();
   const heading = displayString(title, displayLocale);
 
   const [viewMode, chooseViewMode] = useLibraryViewMode(libraryID);
+  const [chosenClick, chooseVideoClick] = useLibraryChoice(
+    libraryID,
+    readVideoClick,
+    writeVideoClick,
+  );
+  // A photo gallery's videos are clips of its viewer, so it has no choice to make.
+  const videoClick = gallery ? null : chosenClick;
 
   const [total, setTotal] = useState<number | null>(null);
   const [facets, setFacets] = useState<LibraryItemsFacets>(EMPTY_FACETS);
@@ -414,10 +439,10 @@ function LibraryBrowse({
   );
 
   function update(patch: Partial<LibraryBrowseState>) {
-    const params = browseStateParams({ ...state, ...patch }, defaults);
-    const view = searchParams.get(LIBRARY_VIEW_PARAM);
+    const params = browseStateParams({ ...requested, ...patch }, defaults);
+    const view = requestedParams.get(LIBRARY_VIEW_PARAM);
     if (view) params.set(LIBRARY_VIEW_PARAM, view);
-    startTransition(() => setSearchParams(params, { replace: true }));
+    requestParams(params);
   }
 
   // Leaving the page, or changing library, drops a Play all still loading:
@@ -452,8 +477,12 @@ function LibraryBrowse({
   // A card hands the player the loaded items around it as its queue
   // (CORE-1143): the run of contiguous loaded pages, so Previous and Next
   // never skip over a page that has not arrived yet.
-  const runQueues = new Map<number, PlayQueueItem[]>();
-  const queueForPage = (pageIndex: number): PlayQueueItem[] => {
+  interface RunQueue {
+    all: PlayQueueItem[];
+    videos: PlayQueueItem[];
+  }
+  const runQueues = new Map<number, RunQueue>();
+  const queueForPage = (pageIndex: number): RunQueue => {
     const known = runQueues.get(pageIndex);
     if (known) return known;
     const pages = pagesRef.current;
@@ -468,7 +497,7 @@ function LibraryBrowse({
         if (card) items.push(card);
       });
     }
-    const queue = playQueueOf(items);
+    const queue = { all: playQueueOf(items), videos: playQueueOf(items.filter(isVideoItem)) };
     for (let p = first; p <= last; p += 1) runQueues.set(p, queue);
     return queue;
   };
@@ -481,6 +510,13 @@ function LibraryBrowse({
     [deferredLoadedTick],
   );
   const repeated = useMemo(() => repeatedTitles(loadedItems), [loadedItems]);
+  // Sticky per Library, so the control does not come and go as filters reload pages.
+  const [videoLibraryID, setVideoLibraryID] = useState("");
+  const listsVideo = loadedItems.some(isVideoItem);
+  useEffect(() => {
+    if (listsVideo) setVideoLibraryID(libraryID);
+  }, [listsVideo, libraryID]);
+  const clickOffered = !gallery && videoLibraryID === libraryID;
 
   // Photo culling (CORE-4759) is a mode of a photo gallery's grid, off by default. It needs a
   // Profile-bound session, since flags are kept per Profile.
@@ -501,15 +537,16 @@ function LibraryBrowse({
   for (let index = start; index < end; index += 1) {
     const pageIndex = Math.floor(grid.raw(index) / LIBRARY_BROWSE_PAGE);
     const item = grid.at(index);
+    const queues = item && queueForPage(pageIndex);
     cells.push(
-      item ? (
+      item && queues ? (
         <MediaItemCard
           key={item.id}
           item={item}
-          queue={queueForPage(pageIndex)}
+          queue={clickQueue(item, videoClick, queues.all, queues.videos)}
           posInSet={index + 1}
           setSize={itemCount}
-          playOnActivate={viewMode === "list"}
+          playOnActivate={playsOnClick(item, videoClick, viewMode === "list")}
           showYear={showsYear(item, repeated)}
           display={viewMode}
           priority={index < 6}
@@ -566,7 +603,7 @@ function LibraryBrowse({
           }
         />
         <LibraryBrowseToolbar
-          state={state}
+          state={requested}
           facets={facets}
           audioOnly={audioOnly}
           onUpdate={update}
@@ -577,6 +614,12 @@ function LibraryBrowse({
             <>
               {/* App-wide (CORE-2893), so offered in every view mode; List sizes its thumbnails by it too. */}
               <PosterSizeControl />
+              {clickOffered && (
+                <VideoClickSelect
+                  value={videoClick ?? (viewMode === "list" ? "play" : "details")}
+                  onChange={chooseVideoClick}
+                />
+              )}
               <LibraryDisplayToggle
                 mode={viewMode}
                 onChange={(next) => startTransition(() => chooseViewMode(next))}

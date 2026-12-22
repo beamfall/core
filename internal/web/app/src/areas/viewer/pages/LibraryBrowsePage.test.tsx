@@ -1,7 +1,8 @@
 import * as virtualGrid from "../components/useVirtualGrid";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Suspense, use } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchMutes } from "@/lib/graphql";
@@ -265,6 +266,105 @@ describe("Library browse", { timeout: 20_000 }, () => {
     // No draft is left pending to land after the debounce.
     await new Promise((resolve) => setTimeout(resolve, BROWSE_SEARCH_DEBOUNCE_MS + 100));
     expect(screen.getByTestId("where")).toHaveTextContent(/^\/n\/films\/all$/);
+  });
+
+  // Each search or filter on a slow page: a sibling that suspends holds the
+  // router's transition open until `finish`, as a long render does.
+  async function renderSlowBrowse(url: string) {
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => pageFor(request));
+    const start = url.slice(url.indexOf("?"));
+    const holds = new Map<string, { promise: Promise<void>; finish: () => void }>();
+    let slow = true;
+    const holdFor = (search: string) => {
+      let hold = holds.get(search);
+      if (!hold) {
+        let finish = () => {};
+        const promise = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        hold = { promise, finish };
+        holds.set(search, hold);
+      }
+      return hold;
+    };
+    function Slow() {
+      const { search } = useLocation();
+      if (slow && search !== start) use(holdFor(search).promise);
+      return null;
+    }
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={[url]}>
+          <Suspense>
+            <Routes>
+              <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+            </Routes>
+            <Where />
+            <Slow />
+          </Suspense>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await screen.findByRole("link", { name: "Item 0" });
+    return {
+      search: screen.getByRole("searchbox", { name: "Search Films" }),
+      where: () => screen.getByTestId("where").textContent,
+      pause: () =>
+        act(() => new Promise((resolve) => setTimeout(resolve, BROWSE_SEARCH_DEBOUNCE_MS + 50))),
+      finish: () =>
+        act(async () => {
+          slow = false;
+          for (const hold of holds.values()) hold.finish();
+        }),
+    };
+  }
+
+  it("keeps what is typed while an earlier search is still applying (CORE-2568)", async () => {
+    const page = await renderSlowBrowse("/n/films/all?watch=unwatched");
+    fireEvent.change(page.search, { target: { value: "n" } });
+    await page.pause();
+    expect(page.where()).toBe("/n/films/all?watch=unwatched");
+    fireEvent.blur(page.search);
+    fireEvent.change(page.search, { target: { value: "no" } });
+    await page.finish();
+    expect(page.search).toHaveValue("no");
+    await page.pause();
+    expect(page.where()).toBe("/n/films/all?q=no&watch=unwatched");
+  });
+
+  it("keeps a search when a filter changes before it has applied (CORE-2568)", async () => {
+    const page = await renderSlowBrowse("/n/films/all?watch=unwatched");
+    fireEvent.change(page.search, { target: { value: "sun" } });
+    fireEvent.blur(page.search);
+    fireEvent.click(screen.getByRole("button", { name: /^Remove filter/ }));
+    await waitFor(() => expect(page.search).toHaveValue("sun"));
+    await page.finish();
+    await page.pause();
+    expect(page.search).toHaveValue("sun");
+    expect(page.where()).toBe("/n/films/all?q=sun");
+  });
+
+  it("keeps a search and a view chosen together (CORE-2568)", async () => {
+    const page = await renderSlowBrowse("/n/films/all?watch=unwatched");
+    fireEvent.change(page.search, { target: { value: "sun" } });
+    fireEvent.blur(page.search);
+    fireEvent.click(await screen.findByRole("button", { name: "Folders" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Remove filter/ }));
+    await page.finish();
+    expect(page.where()).toBe("/n/films/all?q=sun&view=folders");
+  });
+
+  it("lets Clear all win over searches that have not applied (CORE-2568)", async () => {
+    const page = await renderSlowBrowse("/n/films/all?watch=unwatched&decade=1990");
+    fireEvent.change(page.search, { target: { value: "moon" } });
+    fireEvent.blur(page.search);
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    await waitFor(() => expect(page.search).toHaveValue(""));
+    await page.pause();
+    await page.finish();
+    await page.pause();
+    expect(page.search).toHaveValue("");
+    expect(page.where()).toBe("/n/films/all");
   });
 
   it("accepts up to 200 Unicode code points in the browse search (CORE-2582)", async () => {

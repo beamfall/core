@@ -17,6 +17,7 @@ import {
   it,
   type Mock,
   type MockInstance,
+  onTestFinished,
   vi,
 } from "vitest";
 import * as api from "@/lib/api";
@@ -86,6 +87,7 @@ import {
   resetWatchPartyForTest,
   sendPartyTransport,
   startWatchParty,
+  useWatchPartyState,
   watchPartyDefersUpNext,
 } from "../player/watchPartyStore";
 import { deliverPlayerCommand } from "../remote/remoteControl";
@@ -186,10 +188,14 @@ vi.mock("../player/useGaplessAudio", async (importOriginal) => {
     useGaplessAudio: vi.fn(actual.useGaplessAudio),
   };
 });
-vi.mock("../player/watchPartyStore", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../player/watchPartyStore")>()),
-  watchPartyDefersUpNext: vi.fn(() => false),
-}));
+vi.mock("../player/watchPartyStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../player/watchPartyStore")>();
+  return {
+    ...actual,
+    useWatchPartyState: vi.fn(actual.useWatchPartyState),
+    watchPartyDefersUpNext: vi.fn(() => false),
+  };
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -8189,5 +8195,78 @@ describe("PlayerPage always-skip tracks", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("a player inside another page (CORE-4977)", () => {
+  it("is a region that leaves the page's heading, title and address alone", async () => {
+    vi.mocked(usePlayer).mockReturnValue({
+      videoRef: { current: null },
+      hlsRef: { current: null },
+      state: playerState({ phase: "playing" }),
+      retry: vi.fn(),
+      restart: vi.fn(),
+      switchToHls: vi.fn(() => false as const),
+      adjustment: DEFAULT_ADJUSTMENT,
+      adjust: vi.fn(),
+    });
+    document.title = "Training";
+    const readParty = vi.mocked(useWatchPartyState).getMockImplementation();
+    onTestFinished(() => {
+      vi.mocked(useWatchPartyState).mockImplementation(readParty ?? getWatchParty);
+    });
+    vi.mocked(useWatchPartyState).mockImplementation(() => ({
+      ...getWatchParty(),
+      notice: "ended",
+      noticeName: "Den",
+    }));
+    const onStop = vi.fn();
+    const onAdvanceDocked = vi.fn();
+    let pathname = "";
+    function Where() {
+      pathname = useLocation().pathname;
+      return null;
+    }
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/n/training/all"]}>
+          <HostedPlayer
+            entry={{
+              mediaId: "media-alpha",
+              search: "",
+              state: {
+                skipPrePlay: true,
+                queue: [
+                  { id: "media-alpha", title: "Alpha", mediaClass: "video" },
+                  { id: "media-next", title: "After", mediaClass: "video" },
+                ],
+                queueIdentity: "viewer-1",
+              },
+            }}
+            docked={false}
+            inline
+            onAudioChange={vi.fn()}
+            onAdvanceDocked={onAdvanceDocked}
+            onStop={onStop}
+          />
+          <Where />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("region")).toHaveClass("bf-inline-player");
+    // The player's keys work from the stage, which its buttons cannot stand in for.
+    expect(screen.getByRole("group", { name: "Player" })).toHaveAttribute("tabindex", "0");
+    // A party's notices belong to the player that is in it.
+    expect(document.querySelector("[data-party-notice]")).toBeNull();
+    expect(screen.queryByRole("main")).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(document.title).toBe("Training");
+    expect(pathname).toBe("/n/training/all");
+
+    act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0].onNextInQueue?.());
+    expect(onAdvanceDocked).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaId: "media-next" }),
+    );
+    expect(pathname).toBe("/n/training/all");
   });
 });
