@@ -51,11 +51,11 @@ import {
   ownerPage,
   supportsIndexedBrowse,
 } from "../lib/sourceCatalog";
-import { compareParts, playbackPages } from "../lib/sourcePlayback";
+import { compareParts, entryKey, playbackPages } from "../lib/sourcePlayback";
 import { formatDuration } from "../lib/trackList";
 import { longestFirst, videoKey } from "../lib/videoCopies";
 import { distance, preferNearby } from "../lib/videoPreference";
-import type { StartTracks } from "../lib/watchQueue";
+import { newStartID, type StartTracks } from "../lib/watchQueue";
 import { useSourceQueue } from "../player/SourceQueue";
 import { Avatar, avatarKey, CircleCover, Player } from "./CirclesPage";
 import { useLibraryViewPlan } from "./LibraryViews";
@@ -155,9 +155,6 @@ async function pageFor(m: Target, q: string, offset: number, signal: AbortSignal
     }),
     more: data.more,
   };
-}
-function entryKey(hit: Hit) {
-  return JSON.stringify([hit.source, hit.item.libraryID, hit.item.id]);
 }
 
 // A local match supplies viewer state, never a grant to its siblings.
@@ -809,7 +806,8 @@ function Collection({
   const indexed = view === "media" && supportsIndexedBrowse(scoped);
   const indexKey = JSON.stringify([state, scoped.map(memberKey)]);
   const browse = indexed ? { state, starts: jump?.key === indexKey ? jump.starts : {} } : undefined;
-  const [playing, setPlaying] = useState<string>();
+  const [inline, setPlaying] = useState<{ key: string; startAt?: number; token?: string }>();
+  const playing = inline?.key;
   const results = usePages(
     songbook && !tab
       ? []
@@ -933,7 +931,7 @@ function Collection({
         )));
   const albumTrack = (hit: Hit) =>
     queue && browsingEntities && !origin && hit.item.mediaClass === "audio" && !hit.item.playsAlone;
-  function start(hit: Hit, picks?: StartTracks) {
+  function start(hit: Hit, picks?: StartTracks, startAt?: number) {
     listing.current?.abort();
     listStatus(undefined);
     if (!canPlay(hit)) return;
@@ -950,7 +948,11 @@ function Collection({
       } else queue.start([hit]);
     } else {
       sourceQueue?.clear();
-      setPlaying(entryKey(hit));
+      setPlaying({
+        key: entryKey(hit),
+        startAt,
+        token: startAt === undefined ? undefined : newStartID(),
+      });
     }
   }
   const current = (origin ? suggestions : hits).find(
@@ -1039,7 +1041,8 @@ function Collection({
   );
   const player = current && (
     <Player
-      key={entryKey(current)}
+      key={inline?.token ?? entryKey(current)}
+      startAt={inline?.startAt}
       choice={current}
       handoff={
         recent?.key === titleKey(current)
@@ -1254,14 +1257,16 @@ function Collection({
                 playAt:
                   selected.source === local
                     ? undefined
-                    : queue && canPlay(selected) && selected.item.mediaClass === "audio"
-                      ? (seconds) => {
-                          listing.current?.abort();
-                          listStatus(undefined);
-                          setPlaying(undefined);
-                          queue.start([selected], undefined, seconds);
-                        }
-                      : null,
+                    : selected.item.mediaClass === "video" && canPlay(selected)
+                      ? (seconds) => start(selected, undefined, seconds)
+                      : queue && canPlay(selected) && selected.item.mediaClass === "audio"
+                        ? (seconds) => {
+                            listing.current?.abort();
+                            listStatus(undefined);
+                            setPlaying(undefined);
+                            queue.start([selected], undefined, seconds);
+                          }
+                        : null,
                 back: () => setParams(search, { replace: true }),
                 actions: match
                   ? actions

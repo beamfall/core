@@ -2,6 +2,10 @@ import { local, type Member } from "@/lib/circleDirectory";
 import { alternateKey, sampleKey } from "./catalogMatch";
 import { type CatalogPage, type Copy, copyAllowed, mergePage } from "./sourceCatalog";
 
+export function entryKey({ source, item }: Pick<Copy, "source" | "item">) {
+  return JSON.stringify([source, item.libraryID, item.id]);
+}
+
 export type QueueFeed = (signal: AbortSignal) => Promise<{ items: Copy[]; more?: QueueFeed }>;
 type Options = {
   members: Member[];

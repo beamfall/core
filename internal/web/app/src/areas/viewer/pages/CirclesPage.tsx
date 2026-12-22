@@ -27,6 +27,7 @@ import {
   resolvePreferences,
   resolveSkipIntervals,
 } from "../lib/preferences";
+import { entryKey } from "../lib/sourcePlayback";
 import { MiniPlayer } from "../player/MiniPlayer";
 import { usePlayerHost } from "../player/PlayerHost";
 import { type PartPlayback, partTimeline, peerParts } from "../player/partTimeline";
@@ -533,7 +534,7 @@ function PeerPlayer({
             <MiniPlayer
               key={String(error)}
               videoRef={ref}
-              mediaID={JSON.stringify([source, item.libraryID, item.id])}
+              mediaID={entryKey(choice)}
               title={item.title}
               credits={[]}
               artworkURL={artwork}

@@ -11,7 +11,12 @@ import { fetchSourceItems } from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
 import { notifyEngagementChanged } from "../actions/engagementSync";
 import * as actions from "../actions/SourceActions";
+import { registerDockedTransport } from "../lib/dockedTransport";
 import * as browse from "../lib/libraryBrowse";
+import { entryKey } from "../lib/sourcePlayback";
+import * as sourceQueue from "../player/SourceQueue";
+import * as detail from "./MediaDetailPage";
+import { SharedTracks } from "./MergedLibrary";
 import { SharedLibraryPage } from "./SharedLibraryPage";
 
 vi.mock("@/lib/session", () => ({
@@ -42,8 +47,14 @@ vi.mock("./CirclesPage", () => ({
   Avatar: () => null,
   avatarKey: (source: string) => "circles.avatar." + source,
   CircleCover: () => null,
-  Player: ({ choice }: { choice: { source: string; item: { id: string } } }) => (
-    <output>
+  Player: ({
+    choice,
+    startAt,
+  }: {
+    choice: { source: string; item: { id: string } };
+    startAt?: number;
+  }) => (
+    <output data-start={startAt}>
       {choice.source}/{choice.item.id}
     </output>
   ),
@@ -452,5 +463,80 @@ it.each(["hidden", "unwatched"])("refreshes %s local films in merged pages", asy
     expect(await screen.findByRole("heading", { name: "Hidden film" })).toBeVisible();
   } finally {
     for (const m of mocks) m.mockRestore();
+  }
+});
+
+it.each(["direct", "browse"])(
+  "routes video marker seeks using the selected %s source",
+  async (mode) => {
+    const view = vi.spyOn(detail, "MediaDetailPage").mockImplementation(({ shared } = {}) => (
+      <button disabled={!shared?.playAt} onClick={() => shared?.playAt?.(42)}>
+        Chapter
+      </button>
+    ));
+    try {
+      openLibrary(mode);
+      fireEvent.click(await screen.findByRole("link", { name: "First" }));
+      const chapter = await screen.findByRole("button", { name: "Chapter" });
+      fireEvent.click(chapter);
+      if (mode === "browse") {
+        expect(chapter).toBeDisabled();
+        expect(screen.queryByText("Production/one")).toBeNull();
+      } else {
+        const first = await screen.findByText("Production/one");
+        expect(first).toHaveAttribute("data-start", "42");
+        fireEvent.click(chapter);
+        expect(screen.getByText("Production/one")).not.toBe(first);
+      }
+    } finally {
+      view.mockRestore();
+    }
+  },
+);
+
+it("toggles the docked peer track without restarting or controlling a different copy", () => {
+  const copy = {
+    source: "Production",
+    libraryTitle: "Music",
+    item: { libraryID: "songs", id: "one", title: "One", mediaClass: "audio", index: 1 },
+  };
+  const other = { ...copy, source: "Other", item: { ...copy.item, title: "Other copy", index: 2 } };
+  const play = vi.fn(),
+    toggle = vi.fn();
+  const queue = vi.spyOn(sourceQueue, "useSourceQueue").mockReturnValue({
+    current: { ...copy, slot: "first", plugin: "music" },
+    native: {},
+    start: vi.fn(),
+    insert: vi.fn(),
+    clear: vi.fn(),
+  });
+  const mediaID = entryKey(copy);
+  let unregister = registerDockedTransport({ mediaID, paused: false, toggle });
+  try {
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <SharedTracks
+            rows={[[copy], [other]]}
+            itemKey={entryKey}
+            play={play}
+            canPlay={() => true}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Pause.*One/ }));
+    act(() => {
+      unregister = registerDockedTransport({ mediaID, paused: true, toggle });
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Play.*One/ }));
+    expect(toggle).toHaveBeenCalledTimes(2);
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Play.*Other copy/ }));
+    expect(play).toHaveBeenCalledWith(other);
+  } finally {
+    cleanup();
+    unregister();
+    queue.mockRestore();
   }
 });

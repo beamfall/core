@@ -1,4 +1,4 @@
-import { Play } from "lucide-react";
+import { Pause, Play } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ import { SmartStationsShelf } from "../components/SmartStationsShelf";
 import { ContainerTracks, TrackCopy } from "../components/TrackList";
 import type { CatalogIndex } from "../lib/catalogIndexes";
 import { matchKey, matchPage, type NativeMatch } from "../lib/circleHistory";
+import { useDockedTransport } from "../lib/dockedTransport";
 import {
   browseStateParams,
   LIBRARY_SORTS,
@@ -41,8 +42,9 @@ import { type Containers, useContainers, useRelatedAlbums } from "../lib/mergedC
 import { type Personal, viewerCopy } from "../lib/personalState";
 import { loadPlaylists } from "../lib/playlists";
 import { type combineIndexes, sharedSorts as sorts } from "../lib/sourceCatalog";
-import { compareParts } from "../lib/sourcePlayback";
+import { compareParts, entryKey } from "../lib/sourcePlayback";
 import { albumTrackRows, isAudioListing, listedRow } from "../lib/trackList";
+import { useSourceQueue } from "../player/SourceQueue";
 import { CircleCover } from "./CirclesPage";
 import { MergedSongbook } from "./MergedSongbook";
 import "./library-categories.css";
@@ -1267,6 +1269,10 @@ export function SharedTracks({
 }) {
   const [params] = useSearchParams();
   const t = useT();
+  const current = useSourceQueue()?.current;
+  const transport = useDockedTransport(
+    current && current.source !== local ? entryKey(current) : undefined,
+  );
   if (!rows.length) return null;
   const audioItems: SourceItem[] = rows.map(([hit]) => ({ ...hit.item, kind: "media" }));
   const copies = new Map(audioItems.map((item, i) => [item, rows[i]]));
@@ -1287,22 +1293,33 @@ export function SharedTracks({
           const row = copies.get(track.item)!;
           const hit = row[0];
           const key = itemKey(hit);
+          const mediaID = hit.source === local ? hit.item.id : entryKey(hit);
+          const active = transport?.mediaID === mediaID ? transport : null;
+          const playing = active && !active.paused;
           const detail = new URLSearchParams(params);
           detail.set("item", key);
           return (
             <li key={key} className="bf-card-shell bf-track">
               <Link className="bf-track-row" aria-label={track.item.title} to={"?" + detail}>
-                <TrackCopy row={track} />
+                <TrackCopy row={track} playing={!!playing} />
               </Link>
               {row.length === 1 && canPlay(hit) && (
                 <div className="bf-child-actions">
                   <Button
                     variant="ghost"
                     className="bf-row-play bf-track-play-slot"
-                    aria-label={t("trackPlay", { title: track.item.title })}
-                    onClick={() => play(hit)}
+                    aria-label={
+                      playing
+                        ? [t("pause"), track.item.title].join(" · ")
+                        : t("trackPlay", { title: track.item.title })
+                    }
+                    onClick={active ? active.toggle : () => play(hit)}
                   >
-                    <Play aria-hidden fill="currentColor" />
+                    {playing ? (
+                      <Pause aria-hidden fill="currentColor" />
+                    ) : (
+                      <Play aria-hidden fill="currentColor" />
+                    )}
                   </Button>
                 </div>
               )}

@@ -34,8 +34,8 @@ function snapshot() {
   return dockedTransport;
 }
 
-export function useDockedTransport() {
+export function useDockedTransport(peerID?: string) {
   const id = useActivePlayingMediaID();
   const transport = useSyncExternalStore(subscribe, snapshot, snapshot);
-  return transport?.mediaID === id ? transport : null;
+  return transport?.mediaID === (peerID ?? id) ? transport : null;
 }
