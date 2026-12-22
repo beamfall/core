@@ -17,3 +17,17 @@ func RemoteOrigin(ctx context.Context) bool {
 	remote, _ := ctx.Value(remoteOriginKey{}).(bool)
 	return remote
 }
+
+type relayOriginKey struct{}
+
+// WithRelayOrigin marks a connection accepted by Core's relay backend.
+// Forwarding headers and public source addresses cannot establish this marker.
+func WithRelayOrigin(ctx context.Context) context.Context {
+	return context.WithValue(ctx, relayOriginKey{}, true)
+}
+
+// RelayOrigin distinguishes relay ingress from other remote connections.
+func RelayOrigin(ctx context.Context) bool {
+	relay, _ := ctx.Value(relayOriginKey{}).(bool)
+	return relay
+}
