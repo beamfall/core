@@ -273,7 +273,8 @@ viewer who loses access.
 
 ### Requirement: A Profile can hide Media from itself
 
-A Profile that is not managed SHALL be able to mark Media Hidden. Until that
+A Profile that is neither managed nor a Player Profile SHALL be able to mark Media Hidden. The server
+SHALL refuse the mark from a managed Profile or a Player Profile. Until the marking
 Profile uses Reveal, Hidden Media SHALL be absent for it from every read path and byte route. The mark SHALL NOT change any
 other viewer's access and SHALL NOT admit anyone.
 
@@ -282,3 +283,9 @@ other viewer's access and SHALL NOT admit anyone.
 - **WHEN** Profile A hides a photo in a shared Library
 - **THEN** A does not find it until Reveal is active
 - **AND** other viewers with access see it as before
+
+#### Scenario: Player Profile cannot hide Media
+
+- **WHEN** a Player Profile tries to mark Media Hidden
+- **THEN** the server refuses
+- **AND** the Media stays visible to that Player Profile as before
