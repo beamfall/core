@@ -1283,6 +1283,7 @@ run_support_orchestration_tests() {
         'python3 script/source_artifact_test.py' \
         'script/release-workflow-test.sh' \
         'tools/gate/design-token-drift_test.sh' \
+        'python3 script/test_read_scopes_test.py' \
         'python3 script/test_commands_test.py'
   )
 }
