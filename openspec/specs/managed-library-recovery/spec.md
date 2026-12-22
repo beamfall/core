@@ -2,8 +2,8 @@
 
 ## Purpose
 
-Keep encrypted Libraries recoverable across shutdown, backup, restore and a quarantined catalog, without
-changing the original or carrying temporary access into the restored copy.
+Keep encrypted Libraries recoverable after shutdown, backup and restore. Recover a quarantined catalog into
+a separate copy without changing the original. Never carry temporary access into a restored or recovered copy.
 
 ## Requirements
 
