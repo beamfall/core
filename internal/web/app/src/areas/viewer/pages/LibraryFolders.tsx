@@ -170,6 +170,19 @@ export function LibraryFolders({
           : page.start + page.items.length,
       });
       if (loadSeq !== loadSeqRef.current) return;
+      // The folder may have shrunk between the rendered count and this
+      // click. Keep the current page visible until the first page arrives.
+      if (!next.items.length) {
+        const first = await fetchLibraryFolder({
+          libraryID,
+          path,
+          limit: LIBRARY_FOLDER_PAGE,
+          offset: 0,
+        });
+        if (loadSeq === loadSeqRef.current && first.path === page.path)
+          setPage({ ...first, start: 0, epoch: page.epoch });
+        return;
+      }
       setPage((current) =>
         current && current.path === next.path
           ? back

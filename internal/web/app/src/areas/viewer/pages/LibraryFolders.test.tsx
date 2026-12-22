@@ -371,26 +371,36 @@ describe("Library folder view (CORE-2359)", () => {
     expect(screen.queryByRole("button", { name: "Posters" })).toBeNull();
   });
 
-  it("returns to the first page if a rescan removes the open page", async () => {
-    let total = 201;
-    vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
-      const page = folderFor(request);
-      if (request.path !== "/a") return page;
-      return {
-        ...page,
-        total,
-        items: Array.from({ length: Math.min(200, total - request.offset) }, (_, i) =>
-          media(String(request.offset + i)),
-        ),
-      };
-    });
-    renderAt("/n/archive/all?view=folders&folder=%2Fa");
-    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
-    await screen.findByText("Clip 200");
-    total = 200;
-    act(() => notifyEngagementChanged());
-    await screen.findByText("Clip 0");
-  }, 20000);
+  it.each(["open", "next"])(
+    "recovers when a rescan removes the %s page",
+    async (which) => {
+      let total = 201;
+      vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+        const page = folderFor(request);
+        if (request.path !== "/a") return page;
+        return {
+          ...page,
+          total,
+          items: Array.from({ length: Math.min(200, total - request.offset) }, (_, i) =>
+            media(String(request.offset + i)),
+          ),
+        };
+      });
+      renderAt("/n/archive/all?view=folders&folder=%2Fa");
+      const more = await screen.findByRole("button", { name: "Load more" });
+      if (which === "next") total = 200;
+      fireEvent.click(more);
+      if (which === "open") {
+        await screen.findByText("Clip 200");
+        total = 200;
+        act(() => notifyEngagementChanged());
+      }
+      await waitFor(() => expect(more).not.toBeInTheDocument());
+      await screen.findByText("Clip 0");
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    },
+    20000,
+  );
 
   it("refreshes an open folder's cards when engagement changes", async () => {
     let engagement: SourceItem["engagement"];
