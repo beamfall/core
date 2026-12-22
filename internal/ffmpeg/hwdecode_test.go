@@ -493,3 +493,42 @@ func TestSDRDeviceDecodeFailedVerdictFallsBackToSoftware(t *testing.T) {
 		t.Fatal("a working class did not select device decode")
 	}
 }
+
+func TestHEVCProbeUsesPixelFormatForMissingDepth(t *testing.T) {
+	probe, err := parseProbe([]byte(`{"streams":[
+ {"codec_type":"video","codec_name":"hevc","profile":"Main 10","pix_fmt":"yuv420p10le"},
+ {"codec_type":"video","codec_name":"hevc","profile":"Main 10","pix_fmt":"yuv420p"},
+ {"codec_type":"video","codec_name":"hevc","profile":"Main 10","pix_fmt":"yuv420p10le","bits_per_raw_sample":"8"},
+ {"codec_type":"video","codec_name":"hevc","profile":"Main 4:2:2 10","pix_fmt":"yuv422p10le"}
+ ]}`), "sample.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	for _, stream := range probe.Streams {
+		got = append(got, stream.BitDepth)
+	}
+	if !slices.Equal(got, []int{10, 0, 8, 0}) {
+		t.Fatalf("depths %v", got)
+	}
+}
+
+func TestDeviceDecodeDepthProbeOnlyForEligibleHardware(t *testing.T) {
+	var runner Runner
+	r := deviceDecodeRendition(HWAccelQSV)
+	r.SourceVideoBitDepth = 0
+	if runner.NeedsVideoDepthProbe(r) {
+		t.Fatal("software host requested depth probe")
+	}
+	runner.SetHardwareAccel(HWAccelQSV, true)
+	if !runner.NeedsVideoDepthProbe(r) {
+		t.Fatal("missing depth was not checked")
+	}
+	if runner.NeedsVideoDepthProbe(r.WithEncodePolicy(EncodePolicy{SoftwareOnly: true})) {
+		t.Fatal("software-only policy requested depth probe")
+	}
+	r.SourceVideoProfile = "Main"
+	if runner.NeedsVideoDepthProbe(r) {
+		t.Fatal("ineligible profile requested depth probe")
+	}
+}

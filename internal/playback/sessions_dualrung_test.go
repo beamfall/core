@@ -334,3 +334,24 @@ func TestSegmentMemoryEvictsPairRungBehindPlayhead(t *testing.T) {
 		t.Fatalf("pair segment %d inside the rewind window was released", keep)
 	}
 }
+
+type depthProber []ffmpeg.ProbeStream
+
+func (p depthProber) Probe(context.Context, string) (ffmpeg.Probe, error) {
+	return ffmpeg.Probe{Streams: p}, nil
+}
+
+func TestLiveHEVCDepthRecoveryPreservesSessionIdentity(t *testing.T) {
+	signal := VideoSignal{Codec: "hevc", Profile: "Main 10", ColorTransfer: "smpte2084", DoViProfile: 8, DoViBLCompatID: 1}
+	stream := ffmpeg.ProbeStream{Type: "video", Codec: "hevc", Profile: "Main 10", BitDepth: 10}
+	session := &hlsSession{sourceVideo: signal, burnSubtitleIndex: -1}
+	session.verifiedVideoDepth = probeMissingVideoDepth(t.Context(), depthProber{stream}, "sample.mkv", signal)
+	if session.rendition(Rung{Codec: "h264"}).SourceVideoBitDepth != 10 || session.sourceVideo != signal {
+		t.Fatal("expected verified depth on the encoder only")
+	}
+	for _, p := range []depthProber{{stream, stream}, {{Type: "video", AttachedPicture: true}, stream}, {{Type: "video", Codec: "hevc", Profile: "Main", BitDepth: 10}}} {
+		if probeMissingVideoDepth(t.Context(), p, "sample.mkv", signal) != 0 {
+			t.Fatal("accepted ambiguous or mismatched video")
+		}
+	}
+}

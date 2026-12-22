@@ -2014,6 +2014,17 @@ func (r Rendition) deviceDecodeClass() (TransferClass, bool) {
 	return class, classified && HardwareCertifiableClass(class)
 }
 
+// NeedsVideoDepthProbe reports whether a verified ten-bit sample could
+// enable device decode for this rendition under the current encoder policy.
+// It does not authorize hardware use. The runtime probe still has to pass.
+func (r *Runner) NeedsVideoDepthProbe(candidate Rendition) bool {
+	if candidate.SourceVideoBitDepth != 0 {
+		return false
+	}
+	candidate.SourceVideoBitDepth = 10
+	return r.hardwareRendition(candidate).deviceDecodeEligible()
+}
+
 // deviceDecodeEligible reports whether this rendition's shape allows the
 // device-decode chain: an HEVC source with a PQ or HLG picture that is
 // re-encoded on QSV or VA-API with nothing that needs a system-memory filter.
@@ -3934,6 +3945,7 @@ type probeDocument struct {
 		Channels         int               `json:"channels"`
 		ChannelLayout    string            `json:"channel_layout"`
 		BitsPerRawSample string            `json:"bits_per_raw_sample"`
+		PixelFormat      string            `json:"pix_fmt"`
 		BitsPerSample    int               `json:"bits_per_sample"`
 		SampleRate       string            `json:"sample_rate"`
 		SampleAspect     string            `json:"sample_aspect_ratio"`
@@ -4011,6 +4023,12 @@ func parseProbe(data []byte, path string) (Probe, error) {
 			AverageFrameRate:   stream.AvgFrameRate,
 			ColorTransfer:      stream.ColorTransfer,
 			ColorPrimaries:     stream.ColorPrimaries,
+		}
+		// Matroska HEVC often omits both coded-depth fields. Main 10 alone
+		// also permits 8-bit pictures, so require the decoded pixel format.
+		if ps.Type == "video" && ps.Codec == "hevc" && ps.BitDepth == 0 && hevcMain10Profile(ps.Profile) &&
+			(stream.PixelFormat == "yuv420p10le" || stream.PixelFormat == "yuv420p10be") {
+			ps.BitDepth = 10
 		}
 		if ps.Type == "subtitle" {
 			applySubtitleTitleFlags(&ps)

@@ -540,6 +540,7 @@ type hlsSession struct {
 	audioProfile          ffmpeg.AudioProfile
 	audioStreamIndex      *int
 	sourceVideo           VideoSignal
+	verifiedVideoDepth    int
 	burnSubtitleIndex     int
 	// burnSubtitleFile and burnFontsDir are the extracted styled subtitle
 	// script and its embedded fonts when the burned stream is ASS/SSA text;
@@ -750,6 +751,29 @@ func IsAudioCopyArtifact(name string) bool {
 	return name == audioCopyRungID || strings.HasPrefix(name, audioCopyRungID+"/")
 }
 
+// Older catalogs may lack HEVC bit depth. Verify it once outside the lock
+// for a new plaintext session, keeping the catalog signal as the reuse key.
+func probeMissingVideoDepth(ctx context.Context, prober durationProber, src string, signal VideoSignal) int {
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	probe, err := prober.Probe(probeCtx, src)
+	if err != nil {
+		return 0
+	}
+	// A cover or second video makes the encoder's stream selection ambiguous.
+	depth := 0
+	for _, stream := range probe.Streams {
+		if stream.Type != "video" {
+			continue
+		}
+		if depth != 0 || stream.AttachedPicture || stream.Codec != signal.Codec || stream.Profile != signal.Profile || stream.BitDepth != 10 {
+			return 0
+		}
+		depth = stream.BitDepth
+	}
+	return depth
+}
+
 func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 	primedSampleRate := 0
 	if h.primed.segments > 0 {
@@ -778,6 +802,9 @@ func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 		SourceVideoCodec:    h.sourceVideo.Codec,
 		SourceVideoBitDepth: h.sourceVideo.BitDepth,
 		SourceVideoProfile:  h.sourceVideo.Profile,
+	}
+	if h.verifiedVideoDepth != 0 {
+		rendition.SourceVideoBitDepth = h.verifiedVideoDepth
 	}
 	if h.burnSubtitleFile != "" {
 		rendition = rendition.WithBurnTextSubtitle(h.burnSubtitleIndex, h.burnSubtitleFile, h.burnFontsDir)
@@ -2225,6 +2252,10 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		session.upload = session.live
 	} else {
 		session.upload, err = encderiv.NewPlainLiveSession(dir)
+		if runner, ok := s.transcoder.(*ffmpeg.Runner); ok && err == nil && picture == nil && burnSubtitleIndex < 0 &&
+			len(requestedRungs) > 0 && runner.NeedsVideoDepthProbe(session.rendition(requestedRungs[0])) {
+			session.verifiedVideoDepth = probeMissingVideoDepth(setupCtx, runner, src, sourceVideo)
+		}
 		if err == nil && s.segmentMemory != nil {
 			if err = session.upload.UseMemory(s.segmentMemory); err == nil {
 				session.segMem = s.segmentMemory
