@@ -1,5 +1,4 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
 import { displayString } from "@/lib/display";
@@ -49,6 +48,7 @@ import {
   viewSearchParams,
 } from "../lib/libraryViews";
 import { useTimelineField } from "../lib/timeline";
+import { useRequestedSearchParams } from "../lib/useRequestedSearchParams";
 import { LibraryFolders } from "./LibraryFolders";
 
 // A wide viewport shows more cards than the See All cap allows for.
@@ -98,7 +98,7 @@ export function LibraryViews({
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { searchParams, requestedParams, requestParams } = useRequestedSearchParams();
   const requested = searchParams.get(LIBRARY_VIEW_PARAM);
   // A Library with a Timeline opens on the Media view, which is that Timeline.
   const timeline = !!useTimelineField(libraryID);
@@ -175,8 +175,7 @@ export function LibraryViews({
         );
   const view = selectedView(views, requested);
   const facets = useLibraryFacets(libraryID, !!view?.kind && plan !== null && plan !== "failed");
-  const choose = (id: string) =>
-    setSearchParams(viewSearchParams(searchParams, id), { replace: true });
+  const choose = (id: string) => requestParams(viewSearchParams(requestedParams, id));
   const switcher =
     views.length > 0 && view ? (
       <LibraryViewSwitcher views={views} selected={view.id} onSelect={choose} />
@@ -346,8 +345,9 @@ function LibraryEntityGrid({
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { searchParams, requestedParams, requestParams } = useRequestedSearchParams();
   const state = useMemo(() => parseBrowseState(searchParams), [searchParams]);
+  const requested = useMemo(() => parseBrowseState(requestedParams), [requestedParams]);
   const stateKey = browseStateParams(state).toString();
   const takeSeedRef = useRef(takeSeed);
   const [total, setTotal] = useState<number | null>(null);
@@ -538,10 +538,10 @@ function LibraryEntityGrid({
   });
 
   function update(patch: Partial<LibraryBrowseState>) {
-    const params = browseStateParams({ ...state, ...patch });
-    const view = searchParams.get(LIBRARY_VIEW_PARAM);
+    const params = browseStateParams({ ...requested, ...patch });
+    const view = requestedParams.get(LIBRARY_VIEW_PARAM);
     if (view) params.set(LIBRARY_VIEW_PARAM, view);
-    setSearchParams(params, { replace: true });
+    requestParams(params);
   }
 
   const count = (mediaCount: number) => t("libraryBrowseCount", { count: mediaCount });
@@ -567,7 +567,7 @@ function LibraryEntityGrid({
   return (
     <EntityPageFrame nodeID={nodeID} libraryID={libraryID} heading={heading} status={status}>
       <LibraryBrowseToolbar
-        state={state}
+        state={requested}
         facets={facets.facets}
         audioOnly={facets.audioOnly}
         onUpdate={update}

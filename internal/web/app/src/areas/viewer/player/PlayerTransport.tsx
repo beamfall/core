@@ -178,6 +178,7 @@ export function PlayerTransport({
   profileID = "",
   metadataAttribution,
   stageRef,
+  inline = false,
   skipBack = VIDEO_SKIP.back,
   skipForward = VIDEO_SKIP.forward,
   onSkipBackChange,
@@ -245,6 +246,8 @@ export function PlayerTransport({
   metadataAttribution?: MetadataAttribution;
   /** The player stage element — subtitle styling rides a CSS var/class on it. */
   stageRef: React.RefObject<HTMLElement | null>;
+  /** The player is one part of a page, so its keys work only inside it. */
+  inline?: boolean;
   /** Seconds used by the transport's back/forward skip controls. */
   skipBack?: number;
   skipForward?: number;
@@ -1127,6 +1130,7 @@ export function PlayerTransport({
   const visualControls = audioStage && canVisualize();
   usePlayerShortcuts({
     videoRef,
+    ...(inline && { within: stageRef }),
     skipBack: activeSkipBack,
     skipForward: activeSkipForward,
     ...(specInputs && { horizontal: specInputs.chromeHidden }),
@@ -1388,7 +1392,7 @@ export function PlayerTransport({
           disabled={previousChapter === null}
           aria-label={t("previousChapter")}
           title={t("previousChapter")}
-          className="bf-control is-icon"
+          className="bf-control is-icon is-shuttle"
         >
           <SkipBack aria-hidden="true" />
           <span className="sr-only">{t("previousChapter")}</span>
@@ -1418,7 +1422,7 @@ export function PlayerTransport({
           disabled={nextChapter === null}
           aria-label={t("nextChapter")}
           title={t("nextChapter")}
-          className="bf-control is-icon"
+          className="bf-control is-icon is-shuttle"
         >
           <SkipForward aria-hidden="true" />
           <span className="sr-only">{t("nextChapter")}</span>
@@ -1594,7 +1598,7 @@ export function PlayerTransport({
       type="button"
       onClick={() => onShare(Math.floor(current))}
       aria-label={t("shareCurrentTime")}
-      className="bf-control is-icon"
+      className="bf-control is-icon is-share"
     >
       <Share2 aria-hidden="true" />
       <span className="sr-only">{t("share")}</span>
@@ -1620,7 +1624,7 @@ export function PlayerTransport({
             disabled={!pipSupported}
             aria-label={pipActive ? t("exitPictureInPicture") : t("pictureInPicture")}
             aria-describedby={pipStatusId}
-            className="bf-control is-icon"
+            className="bf-control is-icon is-pip"
             title={!pipSupported ? t("pictureInPictureUnavailable") : undefined}
           >
             <PictureInPicture2 aria-hidden="true" />
