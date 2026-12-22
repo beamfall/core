@@ -45,6 +45,7 @@ ProcessIdentity = tuple[int, int]
 # instead (CORE-3962).
 ENVIRONMENT_HIDDEN = "environment-hidden"
 PROCARGS_TRANSIENT = "procargs-transient"
+DISARM_RETRY_DELAYS = (0.1, 0.2, 0.4, 0.8)
 
 
 class InspectionIndeterminate(RuntimeError):
@@ -470,6 +471,9 @@ def owned_process_ids(
     session_id: Optional[int],
     token: str,
     preexisting_indeterminate: frozenset[ProcessIdentity] = frozenset(),
+    *,
+    extra_delays: tuple[float, ...] = (),
+    rescans: int = 2,
 ) -> tuple[list[ProcessIdentity], bool]:
     token_entry = f"{token_env_name(token)}={token}".encode()
     darwin_buffer = (
@@ -480,6 +484,8 @@ def owned_process_ids(
     found: list[ProcessIdentity] = []
     hidden: dict[int, ProcessIdentity] = {}
     retry: dict[int, ProcessIdentity] = {}
+    session_members: dict[int, ProcessIdentity] = {}
+    busy_sessions: dict[int, int] = {}
     indeterminate = False
     try:
         process_ids = all_process_ids()
@@ -491,16 +497,17 @@ def owned_process_ids(
         # and signalling; capturing first and revalidating before append keeps
         # a reused PID from turning an old ownership proof into a signal target.
         identity = process_identity(pid)
+        sid = None
         if session_id is not None:
             try:
-                same_session = os.getsid(pid) == session_id
+                sid = os.getsid(pid)
             except ProcessLookupError:
                 continue
             except PermissionError:
                 if process_matches_effective_uid(pid) is not False:
                     indeterminate = True
                 continue
-            if same_session:
+            if sid == session_id:
                 if sys.platform == "linux" and linux_process_is_zombie(pid):
                     continue
                 if identity is None:
@@ -516,6 +523,8 @@ def owned_process_ids(
             # This exact PID/starttime existed before the per-run token was
             # minted, so it cannot belong to this invocation. Check this before
             # environ: shared CI hosts may have thousands of protected peers.
+            if sid is not None and sid > 1:
+                session_members.setdefault(sid, identity)
             continue
         subreaper = active_subreaper_identity()
         if session_id is not None and subreaper is not None:
@@ -544,6 +553,11 @@ def owned_process_ids(
                 hidden[pid] = identity
             continue
         if token_match is None or token_match is PROCARGS_TRANSIENT:
+            if (
+                token_match is PROCARGS_TRANSIENT and sid is not None
+                and identity is not None and process_identity(pid) == identity
+            ):
+                busy_sessions[pid] = sid
             if session_id is not None:
                 peer = descends_from_protected_process(
                     pid, session_id, preexisting_indeterminate
@@ -566,27 +580,64 @@ def owned_process_ids(
     # KERN_PROCARGS2 can fail with EIO during exec. Retry only unresolved
     # reads, sharing one bounded backoff across the sweep. Never transfer a
     # result across PID generations or discard evidence already collected.
-    for delay in (0, 0.002, 0.008, 0.025, 0.055):
+    # Only the final disarm inventory waits longer for a live busy
+    # process. Keep signal and quiescence sweeps responsive.
+    delays = (0, 0.002, 0.008, 0.025, 0.055)
+    retired = False
+    for index, delay in enumerate(delays + extra_delays):
         if not retry:
             break
+        if index >= len(delays):
+            if found or indeterminate:
+                break
+            # Share one disarm budget across any fresh sweeps.
+            extra_delays = extra_delays[1:]
         if delay:
             time.sleep(delay)
         for pid, identity in list(retry.items()):
             match = process_has_token(pid, token_entry, darwin_buffer)
             if match is PROCARGS_TRANSIENT:
                 continue
-            del retry[pid]
-            if match is None or process_identity(pid) != identity:
+            current = process_identity(pid)
+            if current is None and (match is False or match is ENVIRONMENT_HIDDEN):
+                # After EIO the process may exit during a negative or
+                # redacted read. Missing metadata alone never proves exit.
+                if not pid_retired(pid):
+                    continue
+                # The child starts in a new session. Neither it nor a
+                # detached descendant can join a pre-launch peer's session.
+                # Without that proof a vanished parent could have left a
+                # redacted orphan that a fresh inventory cannot attribute.
+                sid = busy_sessions.get(pid)
+                member = session_members.get(sid) if sid is not None else None
+                try:
+                    if member is None or os.getsid(member[0]) != sid or process_identity(member[0]) != member:
+                        indeterminate = True
+                except OSError:
+                    indeterminate = True
+                retired = True
+            elif match is None or current != identity:
                 indeterminate = True
             elif match is True:
                 found.append(identity)
             elif match is ENVIRONMENT_HIDDEN:
                 hidden[pid] = identity
+            del retry[pid]
     if retry:
         indeterminate = True
     for identity in hidden_descendants_of_owned(hidden, found):
         if identity not in found:
             found.append(identity)
+    if retired:
+        # An exiting process could have forked after enumeration. Require
+        # another complete sweep, never clearing other evidence or looping
+        # indefinitely on a host with continuous process churn.
+        if found or indeterminate or not rescans:
+            return found, True
+        return owned_process_ids(
+            session_id, token, preexisting_indeterminate,
+            extra_delays=extra_delays, rescans=rescans - 1,
+        )
     return found, indeterminate
 
 
@@ -833,14 +884,31 @@ def wait_owned_quiescent(
     token: str,
     preexisting_indeterminate: frozenset[ProcessIdentity] = frozenset(),
     grace_seconds: float = 0.15,
+    *,
+    inspection_grace: float = 0.0,
 ) -> bool:
     """Require sustained absence so a delayed descendant cannot race disarm."""
     if grace_seconds <= 0:
         return not owned_alive(session_id, token, preexisting_indeterminate)
     deadline = time.monotonic() + grace_seconds * 3
+    original_deadline = deadline
     quiet_since: Optional[float] = None
     while time.monotonic() < deadline:
-        if owned_alive(session_id, token, preexisting_indeterminate):
+        if inspection_grace:
+            # An uncertain sweep resets the entire quiet window. Allow
+            # bounded time to prove absence before the parent starts reaping,
+            # but never extend the lifetime of a known process or group.
+            pids, uncertain = owned_process_ids(session_id, token, preexisting_indeterminate)
+            present = bool(pids) or (session_id is not None and group_alive(session_id))
+            if present:
+                deadline = original_deadline
+                inspection_grace = 0.0
+            elif uncertain:
+                deadline = original_deadline + inspection_grace
+            busy = present or uncertain
+        else:
+            busy = owned_alive(session_id, token, preexisting_indeterminate)
+        if busy:
             quiet_since = None
         elif quiet_since is None:
             quiet_since = time.monotonic()
@@ -863,9 +931,12 @@ def owned_process_inventory(
     session_id: Optional[int],
     token: str,
     preexisting_indeterminate: frozenset[ProcessIdentity] = frozenset(),
+    *,
+    confirmation: bool = False,
 ) -> list[str]:
     pids, indeterminate = owned_process_ids(
-        session_id, token, preexisting_indeterminate
+        session_id, token, preexisting_indeterminate,
+        extra_delays=DISARM_RETRY_DELAYS if confirmation else (),
     )
     rows: list[str] = []
     for pid, _started in sorted(pids):
@@ -916,7 +987,9 @@ def guardian_main(
         return 0
     reported = False
     disarm_inventory = (
-        owned_process_inventory(session_id, token, preexisting_indeterminate)
+        owned_process_inventory(
+            session_id, token, preexisting_indeterminate, confirmation=True
+        )
         if disarmed
         else []
     )
@@ -1095,7 +1168,9 @@ def stop_guardian(
     finally:
         os.close(control_fd)
     try:
-        guardian.wait(timeout=1.0)
+        # Don't race the guardian's final Darwin process-table confirmation.
+        extra = sum(DISARM_RETRY_DELAYS) if sys.platform == "darwin" else 0
+        guardian.wait(timeout=1.0 + extra)
     except subprocess.TimeoutExpired:
         reap_owned(
             session_id,
@@ -1604,6 +1679,7 @@ def main() -> int:
                 token,
                 runtime_protected,
                 grace_seconds=quiescence_grace,
+                inspection_grace=sum(DISARM_RETRY_DELAYS) if sys.platform == "darwin" else 0.0,
             )
         )
         cleanup_inventory = (
