@@ -85,6 +85,11 @@ commands declared in `.corvint/test-commands.json`. **Iterate** with `make gate-
 then `make gate-preflight`; BASE defaults to the merge-base with main. **Verify:** `make gate` (a
 `gate-affected` or narrowed `corvint test` PASS is not a gate PASS).
 
+`.corvint/test-read-scopes.json` lists packages whose tests read nothing in the repo beyond their own
+directory and the paths given, so unrelated changes skip them. A test there that starts reading another
+repo path needs that path declared. Check with `CORVINT_SRC=<corvint checkout> script/test-read-scopes.sh
+[package-dir...]`; the confined half needs Linux.
+
 ## Spec-driven changes (OpenSpec)
 
 New or changed behaviour needs an OpenSpec change in `openspec/changes/<id>/` committed before the

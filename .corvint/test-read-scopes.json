@@ -1,0 +1,72 @@
+{
+  "profile": "corvint-test-read-scopes/0",
+  "packages": {
+    "cmd/circle-viewer": [],
+    "cmd/featurecheck": [],
+    "cmd/scenariocheck": [],
+    "internal/apptest": [],
+    "internal/artwork": [],
+    "internal/auth": [],
+    "internal/backup": [],
+    "internal/beam": [],
+    "internal/compat": [],
+    "internal/conductor": [],
+    "internal/config": [],
+    "internal/decodeverify": [],
+    "internal/exportv1": [
+      "contracts/export/v1/"
+    ],
+    "internal/filmtvintegration": [],
+    "internal/genassets": [],
+    "internal/graphquery": [],
+    "internal/identify": [],
+    "internal/ingest": [],
+    "internal/jobs": [],
+    "internal/l10n": [
+      "contracts/locales/locales.json"
+    ],
+    "internal/lanorigin": [],
+    "internal/libencrypt": [],
+    "internal/liveguide": [],
+    "internal/livetune": [],
+    "internal/manifest": [],
+    "internal/migrate": [],
+    "internal/moderation": [],
+    "internal/nodehost": [],
+    "internal/pairing": [],
+    "internal/photoexport": [],
+    "internal/playback/subtitleingest": [],
+    "internal/playbacklayers": [],
+    "internal/playerspec": [
+      "contracts/player-spec/v1/"
+    ],
+    "internal/providerclient": [],
+    "internal/proxytee": [],
+    "internal/qbittorrent": [],
+    "internal/release": [],
+    "internal/remoteaccess": [],
+    "internal/remoteart": [],
+    "internal/scan": [],
+    "internal/schedule": [],
+    "internal/scrape": [],
+    "internal/signatureagility": [
+      "contracts/signature-agility/v1/"
+    ],
+    "internal/skipdetect": [],
+    "internal/store/migrate/catalog": [],
+    "internal/streamtoken": [],
+    "internal/watcher": [],
+    "internal/web": [
+      "README.md"
+    ],
+    "internal/webhook": [],
+    "internal/workflow/convert": [],
+    "tools/regen-fixtures": [],
+    "tools/wire-contract": [],
+    "tools/wire-contract/artifactsign": [
+      "internal/conformance/testdata/offlinepack-wrap/v1.0.0/vectors.json"
+    ],
+    "tools/wire-contract/cmd/sign-artifact": [],
+    "tools/wire-contract/contract": []
+  }
+}
