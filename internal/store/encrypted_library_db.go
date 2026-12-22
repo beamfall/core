@@ -522,6 +522,9 @@ func backupEncryptedLibraryCiphertext(ctx context.Context, logger *slog.Logger, 
 	return nil
 }
 
+// reconcileEncryptedLibraryDBs finishes interrupted seals and quarantines
+// plaintext leftovers. It changes the working directory, so never open a data
+// directory that another process may be sealing.
 func (s *Store) reconcileEncryptedLibraryDBs(ctx context.Context) error {
 	if err := os.MkdirAll(s.encryptedDBRoot, 0o700); err != nil {
 		return err
@@ -543,7 +546,7 @@ func (s *Store) reconcileEncryptedLibraryDBs(ctx context.Context) error {
 		libraryID := LibraryID(entry.Name())
 		dir := filepath.Join(s.encryptedDBWorkingRoot, entry.Name())
 		working := filepath.Join(dir, "working.db")
-		// A failed wipe keeps the file, which the scan below then quarantines.
+		// If a failed wipe leaves the file, the scan below quarantines it.
 		if err := finishSealedWorkingWipe(encryptedLibraryDBPaths{
 			ciphertext: filepath.Join(s.encryptedDBRoot, entry.Name(), "encrypted_library"+encryptedLibraryDBCipherExt),
 			working:    working,

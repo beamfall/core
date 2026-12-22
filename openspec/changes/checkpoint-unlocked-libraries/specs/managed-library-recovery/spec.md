@@ -19,5 +19,6 @@ without key material and SHALL NOT discard recoverable working state.
 - **AND** leftover plaintext remains quarantined at startup
 
 #### Scenario: Interrupted plaintext removal
-- **WHEN** the process dies after the new seal is durable but before the working copy is removed
+- **WHEN** the process dies after the new seal is durable and the working copy is renamed for removal
 - **THEN** startup finishes the removal and the library unlocks from the new seal
+- **AND** a working copy that still has its original name remains quarantined
