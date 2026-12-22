@@ -163,8 +163,10 @@ describe("MediaDetailPage requests (CORE-2509)", () => {
     expect(aborted).toEqual([]);
     expect(sent.filter((read, i) => sent.indexOf(read) !== i)).toEqual([]);
     expect(sent.map((read) => read.split(" ")[0]).sort()).toEqual([
+      "clientPrefs",
       "itemState",
       "libraryItems",
+      "markers",
       "media",
       "mediaFields",
       "mediaRelations",
