@@ -8,13 +8,15 @@
 # 1. Corvint's static check, on any OS: no declared test names an undeclared path.
 # 2. On Linux with Landlock: each package (default: all declared) runs normally and
 #    confined to its declared reads, and every test must have the same outcome.
+# Declare a package before naming it here; an undeclared one is refused.
 # A test that skips for want of a file can match in both runs: read the skips
 # listed at the end before declaring its package.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+src="$(cd "${CORVINT_SRC:?set CORVINT_SRC to a checkout of github.com/beamfall/corvint}" && pwd)"
 cd "$ROOT"
-src="${CORVINT_SRC:?set CORVINT_SRC to a checkout of github.com/beamfall/corvint}"
+export GOWORK=off
 # Landlock grants whole directories, so tests cannot use a temporary directory that
 # contains the checkout: every confined test would fail there.
 tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
@@ -24,32 +26,44 @@ case "$(pwd -P)/" in
     exit 2
     ;;
 esac
-work="$(mktemp -d)"
+work="$(mktemp -d "$tmp/test-read-scopes.XXXXXX")"
 pids=()
 cleanup() {
-  [ "${#pids[@]}" -eq 0 ] || kill "${pids[@]}" 2>/dev/null || true
+  if [ "${#pids[@]}" -gt 0 ]; then
+    kill "${pids[@]}" 2>/dev/null || true
+    wait "${pids[@]}" 2>/dev/null || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-(cd "$src" && GOWORK=off go build -o "$work/check" ./tools/test-read-scopes-check)
+# An undeclared package would run unconfined and pass falsely.
+python3 - "$@" > "$work/packages" <<'PY'
+import json
+import sys
+
+declared = json.load(open(".corvint/test-read-scopes.json", encoding="utf-8"))["packages"]
+packages = [p.removeprefix("./").rstrip("/") for p in sys.argv[1:]] or list(declared)
+unknown = [p for p in packages if p not in declared]
+if unknown:
+    print("test-read-scopes: not declared:", *unknown, file=sys.stderr)
+    sys.exit(2)
+print(*dict.fromkeys(packages), sep="\n")
+PY
+
+(cd "$src" && go build -o "$work/check" ./tools/test-read-scopes-check)
 "$work/check"
 
 if [ "$(uname -s)" != Linux ]; then
   echo "test-read-scopes: static check passed; the confined run needs Linux" >&2
   exit 0
 fi
-(cd "$src" && GOWORK=off go build -o "$work/confine" ./.github/testconfine/cmd)
+(cd "$src" && go build -o "$work/confine" ./.github/testconfine/cmd)
 "$work/confine" -probe
 
-if [ "$#" -eq 0 ]; then
-  mapfile -t packages < <(python3 -c 'import json
-print(*json.load(open(".corvint/test-read-scopes.json"))["packages"], sep="\n")')
-else
-  packages=("$@")
-fi
+mapfile -t packages < "$work/packages"
 go test -count=1 -json "${packages[@]/#/./}" > "$work/normal" &
 pids+=("$!")
 CORVINT_CONFINE_ROOT="$ROOT" go test -count=1 -json -exec "$work/confine" "${packages[@]/#/./}" > "$work/confined" &

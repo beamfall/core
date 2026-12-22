@@ -15,16 +15,38 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCOPES = ROOT / ".corvint" / "test-read-scopes.json"
 
 
+def load(text):
+    def unique(pairs):
+        found = dict(pairs)
+        if len(found) != len(pairs):
+            raise ValueError("duplicate key")
+        return found
+
+    return json.loads(text, object_pairs_hook=unique)
+
+
+def canonical(path):
+    """Whether path is a clean relative path outside .git."""
+    parts = path.split("/")
+    return not {"", ".", "..", ".git"} & set(parts)
+
+
 def problems(root, doc):
     found = []
     if set(doc) != {"profile", "packages"} or doc.get("profile") != "corvint-test-read-scopes/0":
         return ["unknown shape or profile"]
     for package, entries in doc["packages"].items():
+        if not canonical(package):
+            found.append(f"{package}: not a clean relative path")
+            continue
         if not any((root / package).glob("*_test.go")):
             found.append(f"{package}: no Go tests there")
         if entries != sorted(set(entries)):
             found.append(f"{package}: entries must be sorted and unique")
         for entry in entries:
+            if not canonical(entry.removesuffix("/")):
+                found.append(f"{package}: {entry} is not a clean relative path")
+                continue
             path = root / entry
             if path.is_symlink() or not (path.is_dir() if entry.endswith("/") else path.is_file()):
                 found.append(f"{package}: {entry} is not a file, or a directory ending in /")
@@ -33,7 +55,7 @@ def problems(root, doc):
 
 class TestReadScopesTest(unittest.TestCase):
     def test_declarations_are_well_formed(self):
-        doc = json.loads(SCOPES.read_text(encoding="utf-8"))
+        doc = load(SCOPES.read_text(encoding="utf-8"))
         self.assertTrue(doc["packages"])
         self.assertEqual(problems(ROOT, doc), [])
 
@@ -46,6 +68,12 @@ class TestReadScopesTest(unittest.TestCase):
         self.assertTrue(check({"internal/web": ["absent.md"]}))
         self.assertTrue(check({"internal/web": ["docs"]}))
         self.assertTrue(check({"internal/web": ["README.md", "LICENSE"]}))
+        for path in ("./README.md", "docs//", "docs/../README.md", "/README.md", ".git/", ""):
+            self.assertTrue(check({"internal/web": [path]}), path)
+        for package in ("./internal/web", "internal/web/", "internal//web", "../internal/web"):
+            self.assertTrue(check({package: []}), package)
+        with self.assertRaises(ValueError):
+            load('{"packages": {"internal/web": [], "internal/web": []}}')
 
 
 if __name__ == "__main__":
