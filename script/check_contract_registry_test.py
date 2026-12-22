@@ -450,8 +450,12 @@ if __name__ == "__main__":
         test_wrapper_default_behavior_is_unchanged,
         test_explicit_repo_root_must_be_existing_directory,
     )
-    with ThreadPoolExecutor(max_workers=2) as workers:
+    workers = ThreadPoolExecutor(max_workers=2)
+    try:
         futures = [workers.submit(case) for case in cases]
         for future in futures:
             future.result()
+    finally:
+        # On Ctrl-C, drain running checkers without starting queued cases.
+        workers.shutdown(wait=True, cancel_futures=True)
     print("ok")
