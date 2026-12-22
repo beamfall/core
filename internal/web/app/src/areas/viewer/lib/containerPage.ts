@@ -139,8 +139,8 @@ export async function confirmedEmptyCopies(
         if ((await readMedia(id)).length || signal?.aborted) continue;
         const detail = await readEntity(id);
         if (
-          detail?.relatedEntities &&
-          !detail.relatedEntities.some(
+          detail &&
+          !(detail.relatedEntities ?? []).some(
             (group) =>
               group.archetype === "container" &&
               group.direction !== "parent" &&

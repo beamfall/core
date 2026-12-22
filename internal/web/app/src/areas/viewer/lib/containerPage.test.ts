@@ -441,7 +441,7 @@ describe("similarContainers (CORE-2512)", () => {
     const empty = await confirmedEmptyCopies(
       [group],
       async () => [],
-      async (id) => ({ ...through(id, []), relatedEntities: [] }),
+      async (id) => ({ ...through(id, []), relatedEntities: undefined }),
     );
     expect(groupSections(group, "en", empty)[0].items).toEqual([full, items[2]]);
     const split = { ...group, sections: [{ value: "all", count: 3 }] };
