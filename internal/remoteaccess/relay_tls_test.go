@@ -74,21 +74,19 @@ func TestRelayTLSBundle(t *testing.T) {
 	valid := issue(template, identity.leaf.PublicKey)
 	publish(valid)
 	opens := 0
-	raw, err := readRelayFile(path, func(name string) (*os.File, error) {
+	raw, err := readRelayFile(path, func() {
 		opens++
 		if opens == 1 {
 			publish(valid)
 		}
-		return os.Open(name)
 	})
 	if err != nil || opens != 2 || !bytes.Equal(raw, valid) {
 		t.Fatal("renewal race rejected a valid chain")
 	}
 	opens = 0
-	if _, err := readRelayFile(path, func(name string) (*os.File, error) {
+	if _, err := readRelayFile(path, func() {
 		opens++
 		publish(valid)
-		return os.Open(name)
 	}); err == nil || opens != 2 {
 		t.Fatal("unstable certificate path must fail closed")
 	}
