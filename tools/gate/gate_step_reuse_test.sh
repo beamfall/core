@@ -192,8 +192,8 @@ GOFLAGS=-mod=mod step "go vet"; expect_ran 5 "gate-relevant environment"
 git -C "$REPO" add -A && git -C "$REPO" commit -q -m two
 step "go vet"; expect_ran 5 "committing the same content keeps the pass"
 
-# Both groups start from the same committed tree. Keep the original
-# tool paths for the group that reuses and corrupts the live pass.
+# Keep the original tool paths for the group that reuses and corrupts
+# the live pass. Other groups start from private copies of this tree.
 record_cases() {
 # Switches and modes that must always run.
 GATE_STEP_REUSE=0 step "go vet"; expect_ran 6 "GATE_STEP_REUSE=0"
@@ -259,7 +259,18 @@ printf 'padded\n' >>"$REPO/tracked.txt"
 GATE_STEP_REUSE_MAX_AGE_S=09 step "go vet"; expect_ran "$((before + 8))" "zero-padded age limit runs"
 step "go vet"; expect_ran "$((before + 8))" "zero-padded age limit records"
 git -C "$REPO" checkout -q -- tracked.txt
+}
 
+# Recreate the ignored bundle and installed lockfile left by the web cases.
+web_inputs() {
+printf 'internal/web/app-dist/\n' >>"$REPO/.gitignore"
+printf 'node_modules\n' >>"$REPO/.git/info/exclude"
+mkdir -p "$REPO/internal/web/app-dist/production" "$REPO/internal/web/app/node_modules"
+printf fresh >"$REPO/internal/web/app-dist/production/index.html"
+printf '{}\n' >"$REPO/internal/web/app/node_modules/.package-lock.json"
+}
+
+policy_cases() {
 # The support selftests are a listed step; a step off the list always runs.
 before="$(runs)"
 step "support script tests"; step "support script tests"
@@ -334,13 +345,7 @@ STEPS="$TMP/bound-steps.sh" step "secret scan selftest"
 expect_ran "$((before + 3))" "an unbound step beside a mode-bound one"
 git -C "$REPO" checkout -q -- tracked.txt
 
-# The version and store probes used to follow the web cases. Recreate
-# their ignored bundle and installed lockfile so go vet still hashes both.
-printf 'internal/web/app-dist/\n' >>"$REPO/.gitignore"
-printf 'node_modules\n' >>"$REPO/.git/info/exclude"
-mkdir -p "$REPO/internal/web/app-dist/production" "$REPO/internal/web/app/node_modules"
-printf fresh >"$REPO/internal/web/app-dist/production/index.html"
-printf '{}\n' >"$REPO/internal/web/app/node_modules/.package-lock.json"
+web_inputs
 
 # No usable store means the step runs; reuse never turns into a failure.
 before="$(runs)"
@@ -364,12 +369,6 @@ done
 }
 
 input_cases() {
-TMP="$root/inputs"
-REPO="$TMP/repo"
-COUNT="$TMP/count"
-VERSIONS="$TMP/versions"
-export PATH="$VERSIONS:$original_path" HOME="$TMP/default-home"
-
 # race-short selects packages from the diff base, so the base is part of its key.
 before="$(runs)"
 step "race-short"; step "race-short"
@@ -483,6 +482,14 @@ expect_ran "$((before + 3))" "unstaging returns to the state that already passed
 step "secret scan selftest"; step "secret scan selftest"
 expect_ran "$((before + 4))" "the secret-scan selftest is an index-reading step"
 rm -f "$REPO/staged.txt"
+}
+
+browser_cases() {
+# Start with the same committed diff and web inputs as the end of input_cases.
+printf 'raced later\n' >>"$REPO/tracked.txt"
+git -C "$REPO" add -A
+git -C "$REPO" commit -q -m "commit the edit"
+web_inputs
 
 # The web E2E step keys the browsers in Playwright's registry directory for
 # this host, and runs whenever that directory cannot be established; other
@@ -551,24 +558,46 @@ check_index() {
 git -C "$REPO" diff --cached --quiet || { echo "step reuse staged files in the real index" >&2; exit 1; }
 }
 
-# Snapshot before either worker writes. Git metadata, counters, browser
+run_cases() {
+  set +m
+  TMP="$root/$1"
+  REPO="$TMP/repo"
+  COUNT="$TMP/count"
+  VERSIONS="$TMP/versions"
+  export PATH="$VERSIONS:$original_path" HOME="$TMP/default-home"
+  "$2"
+  check_index
+  : >"$TMP.ok"
+}
+
+# Snapshot before any worker writes. Git metadata, counters, browser
 # directories, version probes and evidence all belong to a single worker.
-cp -R "$TMP" "$root/inputs"
+for copy in policy inputs browsers; do
+  cp -R "$TMP" "$root/$copy"
+done
 cancel_cases() {
   trap '' HUP INT TERM
   kill -KILL %1 2>/dev/null || true
   kill -KILL %2 2>/dev/null || true
+  kill -KILL %3 2>/dev/null || true
+  kill -KILL %4 2>/dev/null || true
   wait
   exit 1
 }
 trap cancel_cases HUP INT TERM
 # Use separate process groups and keep errexit active inside each worker.
-# Bash 3.2 can report success on a shell abort, so require both end markers.
+# Bash 3.2 can report success on a shell abort, so require every end marker.
 set -m
-( set +m; record_cases; check_index; : >"$root/records.ok" ) & records=$!
-( set +m; input_cases; check_index; : >"$root/inputs.ok" ) & inputs=$!
+run_cases records record_cases & records=$!
+run_cases policy policy_cases & policy=$!
+run_cases inputs input_cases & inputs=$!
+run_cases browsers browser_cases & browsers=$!
 rc=0
-wait "$records" || rc=1
-wait "$inputs" || rc=1
-[ "$rc" = 0 ] && [ -f "$root/records.ok" ] && [ -f "$root/inputs.ok" ] || exit 1
+for worker in "$records" "$policy" "$inputs" "$browsers"; do
+  wait "$worker" || rc=1
+done
+[ "$rc" = 0 ] || exit 1
+for group in records policy inputs browsers; do
+  [ -f "$root/$group.ok" ] || exit 1
+done
 echo "gate step reuse test: passed"
