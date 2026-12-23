@@ -127,8 +127,9 @@ type CapabilityProfile struct {
 	// dolbyVisionP7BaseLayerReason) and the generic "dolby-vision" sentinel for DV
 	// shapes without an HDR10-compatible base (they take the transcode path).
 	// HDRFormatSDR ("sdr") declares an SDR-only display: a list holding only
-	// "sdr" turns the gate on, so every HDR stream transcodes (tone-maps) and SDR
-	// content direct-plays. An empty or unset list stays ungated.
+	// "sdr" (or an explicit non-nil empty list) turns the gate on, so every HDR
+	// stream transcodes (tone-maps) and SDR content direct-plays. An absent
+	// (nil) list stays ungated for legacy callers.
 	HDRFormats []string `json:"hdrFormats,omitempty"`
 	// SubtitleFormats lists the subtitle formats the engine renders without a
 	// burn-in transcode ("srt", "webvtt", "ass", "pgs"). When non-empty it
