@@ -590,7 +590,7 @@ func (h *Handler) filePlanApply(ctx context.Context, scope auth.Scope, req reque
 	}
 
 	spec := h.resolveLibrarySpec(ctx, storeReq.LibraryID)
-	batch, results, err := h.store.FilePlanApply(ctx, storeReq, spec, scope.LibraryFilter(), time.Now().UTC())
+	batch, results, err := h.store.FilePlanApply(ctx, storeReq, spec, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return FilePlanApplyResultInfo{}, err
 	}
@@ -753,7 +753,7 @@ func (h *Handler) setFileManagementPolicy(ctx context.Context, scope auth.Scope,
 	if _, ok := req.Variables["coupleSidecars"]; ok {
 		cur.SidecarWritebackEnabled = boolVar(req, "coupleSidecars")
 	}
-	updated, err := h.store.SetLibraryFileManagementPolicy(ctx, store.LibraryID(libraryID), cur, scope.LibraryFilter(), time.Now().UTC())
+	updated, err := h.store.SetLibraryFileManagementPolicy(ctx, store.LibraryID(libraryID), cur, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return FileManagementPolicyInfo{}, err
 	}
@@ -867,7 +867,7 @@ func (h *Handler) parseFilenamesApply(ctx context.Context, scope auth.Scope, req
 	for _, id := range mediaIDStrs {
 		mediaIDs = append(mediaIDs, store.MediaID(id))
 	}
-	res, err := h.store.ParseFilenamesApply(ctx, store.LibraryID(libraryID), mediaIDs, mask, lockOnApply, scope.LibraryFilter(), time.Now().UTC())
+	res, err := h.store.ParseFilenamesApply(ctx, store.LibraryID(libraryID), mediaIDs, mask, lockOnApply, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return ParseFilenamesApplyResultInfo{}, err
 	}

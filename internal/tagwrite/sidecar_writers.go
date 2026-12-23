@@ -1008,6 +1008,13 @@ func extractUnknownXMPContent(existing []byte) (map[string]string, []xmpRawAttr,
 		if !ok {
 			continue
 		}
+		if !inDesc && se.Name.Local != "Description" {
+			for _, a := range se.Attr {
+				if a.Name.Space == "xmlns" && a.Name.Local != "x" && a.Name.Local != "rdf" {
+					ns[a.Name.Local] = a.Value
+				}
+			}
+		}
 		if se.Name.Local == "Description" {
 			inDesc = true
 			for _, a := range se.Attr {
@@ -1053,6 +1060,12 @@ func xmpSpacePrefix(ns map[string]string, space string) string {
 		}
 	}
 	switch space {
+	case "http://www.w3.org/1999/02/22-rdf-syntax-ns#":
+		return "rdf"
+	case "http://www.w3.org/XML/1998/namespace":
+		return "xml"
+	case "adobe:ns:meta/":
+		return "x"
 	case "http://purl.org/dc/elements/1.1/":
 		return "dc"
 	case "http://ns.adobe.com/xap/1.0/":
@@ -1073,6 +1086,11 @@ func xmpSpacePrefix(ns map[string]string, space string) string {
 func readXMPRawElement(dec *xml.Decoder, start xml.StartElement, ns map[string]string) (string, error) {
 	var buf bytes.Buffer
 	writeStart := func(se xml.StartElement) {
+		for _, a := range se.Attr {
+			if a.Name.Space == "xmlns" {
+				ns[a.Name.Local] = a.Value
+			}
+		}
 		name := se.Name.Local
 		if p := xmpSpacePrefix(ns, se.Name.Space); p != "" {
 			name = p + ":" + se.Name.Local

@@ -442,6 +442,19 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 		flagOrphans = spec.HygieneRules.FlagUnmatchedSidecars
 	}
 
+	foreignRoots, err := s.otherLibraryRoots(ctx, libraryID, normKey)
+	if err != nil {
+		return DiskHygieneReport{}, err
+	}
+	folderFixed := map[string]bool{}
+	for _, rule := range buildMergedCompanionRules(spec, interactive) {
+		if rule.matchMode == "folder-fixed" {
+			for _, name := range rule.fixedNames {
+				folderFixed[name] = true
+			}
+		}
+	}
+
 	// Walk each visible root (skipping symlinks and .beamfall-trash).
 	for _, root := range roots {
 		cleanRoot := filepath.Clean(root)
@@ -482,6 +495,9 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 			}
 			parent := filepath.Dir(path)
 			dirEntriesCount[parent]++
+			if d.IsDir() && foreignRoots[normKey(path)] {
+				return filepath.SkipDir
+			}
 			if d.IsDir() {
 				visitedDirs = append(visitedDirs, path)
 				return nil
@@ -541,13 +557,20 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 					}
 				}
 			}
+			// Show and season files sit above or beside several media.
+			mediaDirs := map[string]bool{}
+			for path := range catalogedPaths {
+				for dir := filepath.Dir(path); pathWithinRoot(normKey(cleanRoot), dir) && !mediaDirs[dir]; dir = filepath.Dir(dir) {
+					mediaDirs[dir] = true
+				}
+			}
 			for _, files := range dirFiles {
 				for _, f := range files {
 					k := normKey(f)
 					if _, isMedia := catalogedPaths[k]; isMedia {
 						continue
 					}
-					if claimedCompanions[k] {
+					if claimedCompanions[k] || folderFixed[strings.ToLower(filepath.Base(f))] && mediaDirs[filepath.Dir(k)] {
 						continue
 					}
 					ext := strings.ToLower(filepath.Ext(f))
@@ -2131,17 +2154,40 @@ type pathItemWriteTagsState struct {
 	Prior               *tagwrite.PriorTagSnapshot `json:"prior,omitempty"`
 }
 
+// buildTagRestoreMap limits an undo to the written fields: rewriting untouched
+// ones would coerce values the encoders only understand as text.
 func buildTagRestoreMap(prior map[string][]string, writtenKeys []string) map[string][]string {
-	out := make(map[string][]string, len(prior)+len(writtenKeys))
-	for k, v := range prior {
-		out[k] = append([]string(nil), v...)
-	}
-	for _, k := range writtenKeys {
-		if _, exists := out[k]; !exists {
-			out[k] = []string{}
+	out := make(map[string][]string, len(writtenKeys))
+	for _, written := range writtenKeys {
+		found := false
+		for k, v := range prior {
+			if sameTagField(written, k) {
+				out[k] = append([]string(nil), v...)
+				found = found || !isID3DateKey(written) || strings.EqualFold(written, k)
+			}
+		}
+		if !found {
+			out[written] = []string{}
 		}
 	}
 	return out
+}
+
+func sameTagField(written, prior string) bool {
+	if strings.EqualFold(written, prior) || isID3DateKey(written) && isID3DateKey(prior) {
+		return true
+	}
+	// MP4 stores TXXX: names as iTunes freeform atoms.
+	name, custom := strings.CutPrefix(written, "TXXX:")
+	return custom && strings.EqualFold(prior, "----:com.apple.iTunes:"+name)
+}
+
+func isID3DateKey(k string) bool {
+	switch strings.ToUpper(k) {
+	case "TDRC", "TDRL", "TYER", "TDAT":
+		return true
+	}
+	return false
 }
 
 func appendBatchPathItemTx(ctx context.Context, tx *sql.Tx, batchID string, seq int, op, sourcePath, targetPath string, priorState []byte) error {
@@ -2648,4 +2694,30 @@ func RekeyMediaFileFingerprintTx(ctx context.Context, tx *sql.Tx, params RekeyMe
 		return err
 	}
 	return nil
+}
+
+// otherLibraryRoots returns the roots of every other library, which may sit
+// inside this one's.
+func (s *Store) otherLibraryRoots(
+	ctx context.Context,
+	libraryID LibraryID,
+	normKey func(string) string,
+) (map[string]bool, error) {
+	rows, err := s.catalogR.QueryContext(ctx, `SELECT root FROM library_roots WHERE library_id <> ?`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var root string
+		if err := rows.Scan(&root); err != nil {
+			return nil, err
+		}
+		if canonical, err := canonicalExistingPath(root); err == nil {
+			root = canonical
+		}
+		out[normKey(root)] = true
+	}
+	return out, rows.Err()
 }

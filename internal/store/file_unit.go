@@ -173,6 +173,13 @@ func (s *Store) resolveFileUnitLocked(
 	lowerStem := strings.ToLower(stem)
 	stemRunes := len([]rune(stem))
 	allowFolderFixed := distinctMediaCount <= 1
+	var longerMedia []string
+	for path := range catalogedInDir {
+		name := strings.ToLower(filepath.Base(path))
+		if len(strings.TrimSuffix(name, filepath.Ext(name))) > len(lowerStem) {
+			longerMedia = append(longerMedia, name)
+		}
+	}
 
 	for _, entry := range entries {
 		name := entry.Name()
@@ -193,7 +200,7 @@ func (s *Store) resolveFileUnitLocked(
 		}
 
 		matched, ok := matchCompanionEntry(name, lowerBase, lowerStem, stemRunes, rules, allowFolderFixed)
-		if !ok {
+		if !ok || ownedByLongerStem(name, longerMedia, rules) {
 			continue
 		}
 		matched.Path = fullPath
@@ -365,6 +372,18 @@ func matchCompanionEntry(
 		}
 	}
 	return FileUnitCompanion{}, false
+}
+
+// ownedByLongerStem reports whether a sidecar belongs to other media with a
+// more specific name, as Movie.Part.II.srt does beside Movie.mp4.
+func ownedByLongerStem(name string, longerMedia []string, rules []companionRule) bool {
+	for _, base := range longerMedia {
+		stem := strings.TrimSuffix(base, filepath.Ext(base))
+		if _, ok := matchCompanionEntry(name, base, stem, len([]rune(stem)), rules, false); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func companionStemSuffix(name string, stemRunes int, renameWithMedia bool) string {

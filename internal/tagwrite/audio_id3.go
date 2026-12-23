@@ -73,8 +73,10 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 		}
 	}
 
+	// A v2.3 tag stays v2.3: converting it would rewrite frames nobody edited
+	// and lose comment and lyrics descriptions.
 	targetVer := byte(4)
-	if opts.ID3v23Compat {
+	if opts.ID3v23Compat || existingVer == 3 {
 		targetVer = 3
 	}
 
@@ -88,8 +90,10 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 		// In ID3v2.3 compat mode, TDRC splits into TYER (+ optional TDAT).
 		if targetVer == 3 && nk == "TDRC" {
 			if len(vals) == 0 {
-				normUpdates["TYER"] = nil
-				normUpdates["TDAT"] = nil
+				if _, restoring := updates["TYER"]; !restoring {
+					normUpdates["TYER"] = nil
+					normUpdates["TDAT"] = nil
+				}
 				normUpdates["TDRC"] = nil
 			} else {
 				yr, dm := splitID3v23Date(vals[0])
@@ -98,6 +102,8 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 				}
 				if dm != "" {
 					normUpdates["TDAT"] = []string{dm}
+				} else {
+					normUpdates["TDAT"] = nil
 				}
 				normUpdates["TDRC"] = nil
 			}
@@ -116,7 +122,7 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 	}
 
 	// Readers prefer the v2.3 date frames, so leaving them would hide a new v2.4 date.
-	if targetVer == 4 && (len(normUpdates["TDRC"]) > 0 || len(normUpdates["TDRL"]) > 0) {
+	if (len(normUpdates["TDRC"]) > 0 || len(normUpdates["TDRL"]) > 0) && len(normUpdates["TYER"]) == 0 {
 		normUpdates["TYER"] = nil
 		normUpdates["TDAT"] = nil
 	}
