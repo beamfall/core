@@ -263,15 +263,19 @@ type Service struct {
 	quotaMu         sync.Mutex
 	reservations    map[*storageReservation]struct{}
 	// freeBytes reports the pack volume's free space; nil uses statfs.
-	freeBytes     func(path string) (uint64, error)
-	transcode     Transcoder
-	pipeTranscode PipeTranscoder
-	pipeProbe     PipeDurationProbe
-	qualityKbps   QualityKbps
-	deviceMu      sync.RWMutex
-	devices       map[string]deviceRegistration
-	speedMu       sync.RWMutex
-	buildSpeeds   map[store.OfflinePackID]float64
+	freeBytes func(path string) (uint64, error)
+	// transcodeHeadroom and transcodePoll override the transcode cap's
+	// defaults when set.
+	transcodeHeadroom uint64
+	transcodePoll     time.Duration
+	transcode         Transcoder
+	pipeTranscode     PipeTranscoder
+	pipeProbe         PipeDurationProbe
+	qualityKbps       QualityKbps
+	deviceMu          sync.RWMutex
+	devices           map[string]deviceRegistration
+	speedMu           sync.RWMutex
+	buildSpeeds       map[store.OfflinePackID]float64
 
 	downloadGrantMu       sync.Mutex
 	downloadGrantWindow   time.Time

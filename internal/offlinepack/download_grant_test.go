@@ -155,6 +155,66 @@ func (failedLeaseConsumption) ConsumeOfflinePackDownloadGrant(context.Context, [
 	return false, errors.New("injected catalog delete failure")
 }
 
+// shortWriter is a connection that drops after limit bytes of a response.
+type shortWriter struct {
+	*httptest.ResponseRecorder
+	limit int
+}
+
+func (w *shortWriter) Write(p []byte) (int, error) {
+	if len(p) <= w.limit {
+		w.limit -= len(p)
+		return w.ResponseRecorder.Write(p)
+	}
+	n, _ := w.ResponseRecorder.Write(p[:w.limit])
+	w.limit = 0
+	return n, errors.New("injected write failure")
+}
+
+func TestDownloadLeaseShortWriteRefundsAndResumes(t *testing.T) {
+	const sent = 10
+	svc, authService, _, _ := newFixture(t)
+	scope := scopeFor(t, authService, "session-default")
+	pack, err := svc.BuildPack(t.Context(), scope, BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHTTPHandlers(svc, authService)
+	handler.SetAuditRecorder(&recordingAudit{})
+	token, err := svc.IssuePackGrant(t.Context(), scope, pack.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := serveContent(t, handler, token, "media-alpha").Body.Bytes()
+	grant, _, err := svc.IssueDownloadGrant(t.Context(), scope, store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func() *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+		r.Header.Set(DownloadGrantHeader, grant)
+		return r
+	}
+	// The cap is twice the Part: only a refund lets a third full request in.
+	for attempt := range 3 {
+		w := &shortWriter{ResponseRecorder: httptest.NewRecorder(), limit: sent}
+		handler.Content(w, request())
+		if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), full[:sent]) {
+			t.Fatalf("attempt %d: status=%d len=%d", attempt, w.Code, w.Body.Len())
+		}
+	}
+	resume := request()
+	resume.Header.Set("Range", fmt.Sprintf("bytes=%d-", sent))
+	rec := httptest.NewRecorder()
+	handler.Content(rec, resume)
+	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), full[sent:]) {
+		t.Fatalf("resume status=%d len=%d", rec.Code, rec.Body.Len())
+	}
+	if after := fetchDownloadGrant(handler, pack.ID, "media-alpha", grant); after.Code != http.StatusUnauthorized {
+		t.Fatalf("completed grant status=%d, want 401", after.Code)
+	}
+}
+
 func TestDownloadLeaseRangeResumeETagIfRangeAndByteCap(t *testing.T) {
 	ctx := t.Context()
 	svc, authService, st, _ := newFixture(t)

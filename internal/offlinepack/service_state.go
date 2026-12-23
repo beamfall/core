@@ -324,6 +324,9 @@ type packBuildSource struct {
 	// duration is the source video's catalog length when a single-file Media
 	// records it, used to turn FFmpeg out_time_us into progress %.
 	duration time.Duration
+	// floor is the least a running transcode is claimed at, from what it has
+	// written so far.
+	floor uint64
 	// markers are the Media's chapter Markers, carried on its Part 0 only.
 	markers []ManifestMarker
 	// playerSpec is the Media's Player Spec without the user layer, on its
@@ -447,9 +450,10 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 		}
 		if sources[i].encrypted || s.isEncrypted(sources[i].libraryID) {
 			sources[i].encrypted = true
-			s.startWrite(reservation, filepath.Join(stageDir, fmt.Sprintf("%04d", i)+encderiv.StageSuffix),
-				stagedFileSize(s.estimateTranscodeBytes(sources[i], quality), true))
-			if err := s.transcodeEncrypted(ctx, scope, &sources[i], stageDir, i, quality); err != nil {
+			staged := filepath.Join(stageDir, fmt.Sprintf("%04d", i)+encderiv.StageSuffix)
+			if err := s.transcodeCapped(ctx, reservation, sources, i, quality, staged, running, func(ctx context.Context) error {
+				return s.transcodeEncrypted(ctx, scope, &sources[i], stageDir, i, quality)
+			}); err != nil {
 				return err
 			}
 			if err := s.admitTranscodedItem(&running, sources[i].size); err != nil {
@@ -465,14 +469,21 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 			return fmt.Errorf("%w: transcoder is not configured", ErrTranscode)
 		}
 		dst := filepath.Join(stageDir, fmt.Sprintf("%04d.src.mp4", i))
-		s.startWrite(reservation, dst, s.estimateTranscodeBytes(sources[i], quality))
-		if err := s.transcode(ctx, sources[i].path, dst, quality, sources[i].streams, progress.transcodeReporter(sources[i].duration)); err != nil {
+		src, streams, report := sources[i].path, sources[i].streams, progress.transcodeReporter(sources[i].duration)
+		var transcodeErr error
+		if err := s.transcodeCapped(ctx, reservation, sources, i, quality, dst, running, func(ctx context.Context) error {
+			transcodeErr = s.transcode(ctx, src, dst, quality, streams, report)
+			return transcodeErr
+		}); err != nil {
 			_ = os.Remove(dst)
 			// A transcoder may flatten a cancellation into its own error. Keep
 			// shutdown and preemption visible so the job yields and reruns under
 			// the same pack ID instead of failing.
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return fmt.Errorf("offline pack transcode interrupted: %w", ctxErr)
+			}
+			if transcodeErr == nil || errors.Is(err, ErrStorageFull) || errors.Is(err, ErrStorageQuota) {
+				return err
 			}
 			return fmt.Errorf("%w: %w", ErrTranscode, err)
 		}

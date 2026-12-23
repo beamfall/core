@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"time"
 
 	"github.com/beamfall/core/internal/encderiv"
 	"github.com/beamfall/core/internal/store"
@@ -83,6 +85,79 @@ func (s *Service) finishWrite(r *storageReservation) {
 	r.writing, r.expect = "", 0
 }
 
+const (
+	// transcodeHeadroom is claimed beyond what a running transcode has written,
+	// so free space cannot be used up between two looks at its output. It is
+	// far more than an encoder writes in one transcodeCapPoll.
+	transcodeHeadroom = 64 << 20
+	transcodeCapPoll  = 250 * time.Millisecond
+)
+
+// transcodeCapped runs one transcode within what is reserved for it. The claim
+// is made before it starts and grows as the staged file at path does, which
+// covers an unknown or low estimate (every part of a multi-part video has
+// none); the transcode is cancelled once the claim is refused. running is the
+// plaintext already finished.
+func (s *Service) transcodeCapped(ctx context.Context, r *storageReservation, sources []packBuildSource, index int, quality, path string, running uint64, run func(context.Context) error) error {
+	headroom, poll := s.transcodeHeadroom, s.transcodePoll
+	if headroom == 0 {
+		headroom = transcodeHeadroom
+	}
+	if poll == 0 {
+		poll = transcodeCapPoll
+	}
+	// A copy: run records its result in sources while the watcher reads.
+	sources = slices.Clone(sources)
+	source := &sources[index]
+	encrypted := source.encrypted
+	estimate := s.estimateTranscodeBytes(*source, quality)
+	claim := func() error {
+		var written uint64
+		if info, err := os.Stat(path); err == nil {
+			written = uint64(max(info.Size(), 0)) //nolint:gosec // clamped non-negative
+		}
+		source.floor = written + headroom
+		_, disk := s.buildDemand(sources, quality)
+		return s.reserveWriting(ctx, r, max(r.bytes, running+written), disk,
+			path, stagedFileSize(max(estimate, source.floor), encrypted))
+	}
+	if err := claim(); err != nil {
+		return err
+	}
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var refused error
+	done, watched := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watched)
+		ticker := time.NewTicker(poll)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+				if err := claim(); err != nil {
+					if ctx.Err() == nil {
+						refused = err
+						cancel(err)
+					}
+					return
+				}
+			}
+		}
+	}()
+	err := run(runCtx)
+	close(done)
+	<-watched
+	if err != nil && refused != nil {
+		return refused
+	}
+	return err
+}
+
 // packFileSize is the size on disk of a sealed item: plaintext plus the BFOP
 // header and per-chunk tags.
 func packFileSize(plaintext uint64) uint64 {
@@ -110,7 +185,7 @@ func (s *Service) buildDemand(sources []packBuildSource, quality string) (sealed
 	for _, source := range sources {
 		size := source.size
 		if source.transcode && !source.transcoded {
-			size = s.estimateTranscodeBytes(source, quality)
+			size = max(s.estimateTranscodeBytes(source, quality), source.floor)
 			disk += stagedFileSize(size, source.encrypted || s.isEncrypted(source.libraryID))
 		}
 		sealed += size
@@ -155,6 +230,12 @@ func (s *Service) estimateTranscodeBytes(source packBuildSource, quality string)
 // Serialize the usage snapshot and reservation update, never the transcode.
 // A build holds its reservation until its catalog commit or cleanup completes.
 func (s *Service) reserveStorage(ctx context.Context, r *storageReservation, want, disk uint64) error {
+	return s.reserveWriting(ctx, r, want, disk, "", 0)
+}
+
+// reserveWriting is reserveStorage for a build that is writing path, whose
+// share of disk is expect.
+func (s *Service) reserveWriting(ctx context.Context, r *storageReservation, want, disk uint64, path string, expect uint64) error {
 	s.quotaMu.Lock()
 	defer s.quotaMu.Unlock()
 	q := s.quota
@@ -198,17 +279,19 @@ func (s *Service) reserveStorage(ctx context.Context, r *storageReservation, wan
 			return fmt.Errorf("%w: %s limit %d bytes", ErrStorageQuota, limit.name, limit.quota)
 		}
 	}
-	if reserved+disk < reserved {
+	next := *r
+	next.bytes, next.disk, next.writing, next.expect = want, disk, path, expect
+	pending := next.pendingDisk()
+	if reserved+pending < reserved {
 		return ErrStorageFull
 	}
-	if err := s.checkFreeSpace(reserved + disk); err != nil {
+	if err := s.checkFreeSpace(reserved + pending); err != nil {
 		return err
 	}
 	if s.reservations == nil {
 		s.reservations = make(map[*storageReservation]struct{})
 	}
-	r.bytes, r.disk = want, disk
-	r.writing, r.expect = "", 0
+	*r = next
 	s.reservations[r] = struct{}{}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -114,8 +115,75 @@ func TestTranscodeBuildFitsItsActualPeak(t *testing.T) {
 	setFixtureClass(t, st, "media-alpha", store.MediaClassVideo)
 	svc.SetTranscoder((&fakeTranscoder{out: map[string][]byte{QualityMedium: make([]byte, output)}}).transcode)
 	svc.freeBytes = volume(output + packFileSize(output))
+	svc.transcodeHeadroom = output
 	if _, err := svc.BuildPack(context.Background(), scopeFor(t, authService, "session-default"),
 		BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A transcode with no estimate is claimed before it starts and cancelled when
+// it outgrows the free space, instead of filling the volume first.
+func TestUnestimatedTranscodeIsCappedByFreeSpace(t *testing.T) {
+	const reserve, headroom, capacity, step = 1 << 20, 32 << 10, 1<<20 + 512<<10, 4 << 10
+	for name, quota := range map[string]StorageQuota{
+		"free space": {MinFreeBytes: reserve},
+		"quota":      {Global: 64 << 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, authService, st, _ := newFixture(t)
+			setFixtureClass(t, st, "media-alpha", store.MediaClassVideo)
+			svc.SetStorageQuota(quota)
+			svc.freeBytes = volume(capacity)
+			svc.transcodeHeadroom, svc.transcodePoll = headroom, time.Millisecond
+			written := 0
+			svc.SetTranscoder(func(ctx context.Context, _, dst, _ string, _ []store.MediaFileStream, _ func(TranscodeProgress)) error {
+				file, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // test path
+				if err != nil {
+					return err
+				}
+				defer func() { _ = file.Close() }()
+				for written < capacity {
+					n, err := file.Write(make([]byte, step))
+					written += n
+					if err != nil {
+						return err
+					}
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-time.After(5 * time.Millisecond):
+					}
+				}
+				return nil
+			})
+			_, err := svc.BuildPack(t.Context(), scopeFor(t, authService, "session-default"),
+				BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium})
+			want := ErrStorageQuota
+			if quota.MinFreeBytes != 0 {
+				want = ErrStorageFull
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("err = %v, want %v", err, want)
+			}
+			if written > capacity-reserve {
+				t.Fatalf("wrote %d bytes into the reserve", written)
+			}
+		})
+	}
+}
+
+// With no room for the headroom, an unestimated transcode never starts.
+func TestUnestimatedTranscodeNeedsRoomBeforeItStarts(t *testing.T) {
+	svc, authService, st, _ := newFixture(t)
+	setFixtureClass(t, st, "media-alpha", store.MediaClassVideo)
+	svc.freeBytes = volume(1 << 10)
+	svc.transcodeHeadroom = 1 << 10
+	fake := &fakeTranscoder{}
+	svc.SetTranscoder(fake.transcode)
+	_, err := svc.BuildPack(t.Context(), scopeFor(t, authService, "session-default"),
+		BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium})
+	if !errors.Is(err, ErrStorageFull) || len(fake.calls) != 0 {
+		t.Fatalf("err = %v, calls %v", err, fake.calls)
 	}
 }
