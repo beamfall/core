@@ -394,6 +394,348 @@ it("opens two 50,100-song libraries with two reads, jumps to Z directly and page
     vi.unstubAllGlobals();
   }
 });
+it("stops paging when a library shrinks while the songbook is open", async () => {
+  const member = { id: LIBRARY, title: "Songs", source: local, pluginID: "karaoke" };
+  let total = 250;
+  fetchLibraryItems.mockImplementation(async ({ libraryID, offset, limit }) => {
+    const count = libraryID === LIBRARY ? total : 0;
+    const items = Array.from({ length: Math.max(0, Math.min(limit, count - offset)) }, (_, i) =>
+      song("song-" + (offset + i), "Song " + String(offset + i).padStart(3, "0"), "A Singer"),
+    );
+    return { ...page(items), total: count };
+  });
+  const catalog = songCatalog([member, { ...member, id: "second" }], "en", vi.fn(), vi.fn());
+  const request = { libraryID: LIBRARY, limit: 100, offset: 0, state: DEFAULT_BROWSE_STATE };
+  const first = await catalog.read(request);
+  expect(first.total).toBe(250);
+  expect(first.cursor?.more).toBe(true);
+  total = 150;
+  const last = await catalog.read(request, undefined, { at: first.cursor!.after, back: false });
+  // The removed songs may have come before the cursor, so the list starts over.
+  expect(last.reset).toBe(true);
+  expect(last.items).toHaveLength(100);
+  expect(last.total).toBe(150);
+  const rest = await catalog.read(request, undefined, { at: last.cursor!.after, back: false });
+  expect(rest.reset).toBeUndefined();
+  expect(rest.items).toHaveLength(50);
+  expect(rest.cursor?.more).toBe(false);
+});
+it.each(["one library", "merged libraries"])(
+  "jumps to where a letter is now after %s shrinks while the songbook is open",
+  async (kind) => {
+    // jsdom has no layout, so it lacks this.
+    Element.prototype.scrollIntoView = vi.fn();
+    const member = { id: LIBRARY, title: "Songs", source: local, pluginID: "karaoke" };
+    let counts = { A: 400, M: 50, Z: 50 };
+    fetchLibraryItems.mockImplementation(async ({ libraryID, offset, limit }) => {
+      const rows =
+        libraryID === LIBRARY
+          ? Object.entries(counts).flatMap(([letter, count]) =>
+              Array.from({ length: count }, (_, i) => {
+                const name = letter + String(i).padStart(3, "0");
+                return song("song-" + name, "Song " + name, letter + " Singer");
+              }),
+            )
+          : [];
+      let at = 0;
+      const letters = Object.entries(counts).flatMap(([letter, count]) => {
+        const entry = { letter, offset: at, count };
+        at += count;
+        return count && rows.length ? [entry] : [];
+      });
+      return { ...page(rows.slice(offset, offset + limit)), total: rows.length, letters };
+    });
+    const catalog =
+      kind === "merged libraries"
+        ? songCatalog([member, { ...member, id: "second" }], "en", vi.fn(), vi.fn())
+        : undefined;
+    renderSongbook(null, undefined, catalog);
+    await screen.findByText("Song A000");
+    const firstShown = () => document.querySelector(".bf-song")?.textContent;
+    const user = userEvent.setup();
+    const rail = screen.getByRole("button", { name: /^A, / });
+
+    counts = { A: 120, M: 50, Z: 50 };
+    rail.focus();
+    await user.keyboard("m");
+    await waitFor(() => expect(firstShown()).toContain("Song M000"));
+
+    // The letter itself can go: the jump lands on the next one that remains.
+    await user.keyboard("a");
+    await waitFor(() => expect(firstShown()).toContain("Song A000"));
+    counts = { A: 110, M: 0, Z: 50 };
+    await user.keyboard("m");
+    await waitFor(() => expect(firstShown()).toContain("Song Z000"));
+
+    // With nothing after it, the jump lands on the last letter there is.
+    await user.keyboard("a");
+    await waitFor(() => expect(firstShown()).toContain("Song A000"));
+    counts = { A: 20, M: 0, Z: 0 };
+    await user.keyboard("z");
+    await waitFor(() => expect(document.querySelectorAll(".bf-song")).toHaveLength(20));
+    expect(firstShown()).toContain("Song A000");
+    expect(screen.queryByText("Show earlier songs")).toBeNull();
+  },
+);
+type Counts = Record<string, number>;
+/** Serves each library's current song counts by letter, as the server would. */
+function serveCounts(counts: Record<string, Counts>) {
+  // jsdom has no layout, so it lacks this.
+  Element.prototype.scrollIntoView = vi.fn();
+  fetchLibraryItems.mockImplementation(async ({ libraryID, offset, limit }) => {
+    let at = 0;
+    const letters = Object.entries(counts[libraryID]).flatMap(([letter, count]) => {
+      const entry = { letter, offset: at, count };
+      at += count;
+      return count ? [entry] : [];
+    });
+    const rows = Object.entries(counts[libraryID]).flatMap(([letter, count]) =>
+      Array.from({ length: count }, (_, i) => {
+        const name = letter + String(i).padStart(3, "0");
+        return song(libraryID + name, "Song " + name + " " + libraryID, letter + " Singer");
+      }),
+    );
+    return { ...page(rows.slice(offset, offset + limit)), total: rows.length, letters };
+  });
+}
+const shownSongs = () =>
+  Array.from(document.querySelectorAll(".bf-song"), (row) => row.textContent ?? "");
+const twoLibraries = () => {
+  const member = { id: LIBRARY, title: "Songs", source: local, pluginID: "karaoke" };
+  return songCatalog([member, { ...member, id: "second" }], "en", vi.fn(), vi.fn());
+};
+const pickLetter = async (letter: string) => {
+  screen.getByRole("button", { name: /^A, / }).focus();
+  await userEvent.keyboard(letter);
+};
+
+it("reloads a letter when the loaded songs predate the newest letters", async () => {
+  const counts = { [LIBRARY]: { A: 100, M: 200, Z: 50 } };
+  serveCounts(counts);
+  renderSongbook(null);
+  await screen.findByText(/Song A000/);
+  counts[LIBRARY].A = 101;
+  await userEvent.click(screen.getByText("Load more songs"));
+  await screen.findByText(/Song M098/);
+  await pickLetter("m");
+  await waitFor(() => expect(shownSongs()[0]).toContain("Song M000"));
+}, 15000);
+it("drops a jump still loading when a loaded letter is picked", async () => {
+  serveCounts({ [LIBRARY]: { A: 50, M: 150, Z: 50 } });
+  renderSongbook(null);
+  await screen.findByText(/Song A000/);
+  let finish = () => {};
+  const serve = fetchLibraryItems.getMockImplementation()!;
+  fetchLibraryItems.mockImplementationOnce(async (request) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return serve(request);
+  });
+  await pickLetter("z");
+  expect(screen.getByText("Load more songs")).toBeDisabled();
+  await userEvent.keyboard("m");
+  expect(screen.getByText("Load more songs")).toBeEnabled();
+  finish();
+  await userEvent.click(screen.getByText("Load more songs"));
+  await screen.findByText(/Song M149/);
+  expect(shownSongs()[0]).toContain("Song A000");
+}, 15000);
+it("lets the reader try again after a jump fails", async () => {
+  serveCounts({ [LIBRARY]: { A: 150, M: 50 } });
+  renderSongbook(null);
+  await screen.findByText(/Song A000/);
+  fetchLibraryItems.mockRejectedValueOnce(Error("offline"));
+  await pickLetter("m");
+  await screen.findByRole("alert");
+  expect(shownSongs()[0]).toContain("Song A000");
+  await pickLetter("m");
+  await waitFor(() => expect(shownSongs()[0]).toContain("Song M000"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it("finds a letter that moved in two libraries by the same number of songs", async () => {
+  const counts = { [LIBRARY]: { A: 200, M: 50 }, second: { A: 50, M: 50 } };
+  serveCounts(counts);
+  renderSongbook(null, undefined, twoLibraries());
+  await screen.findByText(/Song A000 library/);
+  counts[LIBRARY].A = 190;
+  counts.second.A = 60;
+  await pickLetter("m");
+  await waitFor(() => expect(shownSongs()[0]).toContain("Song M000"));
+  expect(shownSongs().filter((title) => title.includes("Song A"))).toEqual([]);
+  expect(shownSongs()).toHaveLength(100);
+});
+it("jumps into songs a finished library gained", async () => {
+  const counts: Record<string, Counts> = { [LIBRARY]: { A: 200, Z: 5 }, second: { A: 10 } };
+  serveCounts(counts);
+  renderSongbook(null, undefined, twoLibraries());
+  await screen.findByText(/Song A000 library/);
+  counts.second.Z = 5;
+  await pickLetter("z");
+  await waitFor(() => expect(shownSongs()[0]).toContain("Song Z000"));
+  expect(shownSongs()).toHaveLength(10);
+});
+it("jumps past a finished library that has gone offline, and leaves out one that never answered", async () => {
+  const counts = { [LIBRARY]: { A: 200, Z: 5 }, second: { A: 10 } };
+  serveCounts(counts);
+  const serve = fetchLibraryItems.getMockImplementation()!;
+  let offline = false;
+  fetchLibraryItems.mockImplementation(async (request) => {
+    if (offline && request.libraryID === "second") throw Error("offline");
+    return serve(request);
+  });
+  const request = { libraryID: LIBRARY, limit: 100, offset: 0, state: DEFAULT_BROWSE_STATE };
+  const catalog = twoLibraries();
+  const first = await catalog.read(request);
+  offline = true;
+  const jump = { ...request, offset: first.letters[1].offset };
+  expect((await catalog.read(jump)).items).toHaveLength(5);
+  // A library still being read is missed, so that jump reports the failure.
+  await expect(catalog.read(request)).rejects.toThrow("offline");
+
+  const partial = twoLibraries();
+  const start = await partial.read(request);
+  offline = false;
+  fetchLibraryItems.mockClear();
+  const last = await partial.read({ ...request, offset: start.letters[1].offset });
+  expect(last.items).toHaveLength(5);
+  expect(fetchLibraryItems.mock.calls.map(([r]) => r.libraryID)).toEqual([LIBRARY]);
+});
+const more = () => userEvent.click(screen.getByText("Load more songs"));
+/** Serves the songs still in `kept`, all under one letter. */
+function serveKept(kept: { from: number; to: number }) {
+  Element.prototype.scrollIntoView = vi.fn();
+  fetchLibraryItems.mockImplementation(async ({ libraryID, offset, limit }) => {
+    const count = libraryID === LIBRARY ? kept.to - kept.from : 0;
+    const rows = Array.from({ length: count }, (_, i) => {
+      const name = String(kept.from + i).padStart(3, "0");
+      return song("song-" + name, "Song " + name, "A Singer");
+    });
+    const letters = count ? [{ letter: "A", offset: 0, count }] : [];
+    return { ...page(rows.slice(offset, offset + limit)), total: count, letters };
+  });
+}
+describe.each(["one library", "merged libraries"])("when %s loses songs", (kind) => {
+  const catalog = () => (kind === "one library" ? undefined : twoLibraries());
+
+  it("still reaches every song after ones already loaded are removed", async () => {
+    const kept = { from: 0, to: 150 };
+    serveKept(kept);
+    renderSongbook(null, undefined, catalog());
+    await screen.findByText("Song 000");
+    kept.from = 60;
+    await more();
+    await screen.findByText("Song 149");
+    expect(shownSongs()).toHaveLength(90);
+    expect(shownSongs()[0]).toContain("Song 060");
+    expect(screen.queryByText("Load more songs")).toBeNull();
+    expect(screen.queryByText("Show earlier songs")).toBeNull();
+  });
+  it("shows what is left on the first press of Show earlier songs", async () => {
+    const counts: Record<string, Counts> = { [LIBRARY]: { A: 600, Z: 100 }, second: {} };
+    serveCounts(counts);
+    renderSongbook(null, undefined, catalog());
+    await screen.findByText(/Song A000/);
+    await pickLetter("z");
+    await screen.findByText(/Song Z000/);
+    counts[LIBRARY] = { A: 50 };
+    await userEvent.click(screen.getByText("Show earlier songs"));
+    await screen.findByText(/Song A000/);
+    expect(shownSongs()).toHaveLength(50);
+    expect(screen.queryByText("Show earlier songs")).toBeNull();
+    expect(screen.queryByText("Load more songs")).toBeNull();
+  });
+  it("keeps the loaded songs and recovers later when the reload fails", async () => {
+    const kept = { from: 0, to: 150 };
+    serveKept(kept);
+    renderSongbook(null, undefined, catalog());
+    await screen.findByText("Song 000");
+    const serve = fetchLibraryItems.getMockImplementation()!;
+    let reads = 0;
+    fetchLibraryItems.mockImplementation(async (request) => {
+      if (request.libraryID === LIBRARY && ++reads === 2) throw Error("offline");
+      return serve(request);
+    });
+    kept.from = 60;
+    await more();
+    await screen.findByRole("alert");
+    expect(shownSongs()).toHaveLength(100);
+    await more();
+    await screen.findByText("Song 149");
+    expect(shownSongs()).toHaveLength(90);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it.each(["Load more songs", "Show earlier songs"])(
+    "reaches every song with %s after a jump's corrected read fails",
+    async (button) => {
+      const counts: Record<string, Counts> = { [LIBRARY]: { A: 120, M: 120, Z: 20 }, second: {} };
+      serveCounts(counts);
+      renderSongbook(null, undefined, catalog());
+      await screen.findByText(/Song A000/);
+      if (button === "Show earlier songs") {
+        await pickLetter("m");
+        await waitFor(() => expect(shownSongs()[0]).toContain("Song M000"));
+      }
+      const serve = fetchLibraryItems.getMockImplementation()!;
+      let reads = 0;
+      fetchLibraryItems.mockImplementation(async (request) => {
+        if (request.libraryID === LIBRARY && ++reads === 2) throw Error("offline");
+        return serve(request);
+      });
+      counts[LIBRARY].A = 60;
+      await pickLetter("z");
+      await screen.findByRole("alert");
+      await userEvent.click(screen.getByText(button));
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      for (const name of ["Show earlier songs", "Load more songs"])
+        while (screen.queryByText(name)) {
+          const before = shownSongs().length;
+          await userEvent.click(screen.getByText(name));
+          await waitFor(() => expect(shownSongs().length).toBeGreaterThan(before));
+        }
+      const shown = (letter: string) =>
+        new Set(shownSongs().filter((title) => title.includes("Song " + letter))).size;
+      expect([shown("A"), shown("M"), shown("Z")]).toEqual([60, 120, 20]);
+      expect(shownSongs()).toHaveLength(200);
+    },
+    15000,
+  );
+});
+it("reaches every song when two merged libraries lose different ones", async () => {
+  const counts = { [LIBRARY]: { A: 150, M: 150 }, second: { A: 40, M: 120 } };
+  serveCounts(counts);
+  renderSongbook(null, undefined, twoLibraries());
+  await screen.findByText(/Song A000 library/);
+  await more();
+  await waitFor(() => expect(shownSongs().length).toBeGreaterThan(100));
+  counts[LIBRARY] = { A: 30, M: 60 };
+  counts.second = { A: 20, M: 100 };
+  while (screen.queryByText("Load more songs")) {
+    const before = shownSongs();
+    await more();
+    await waitFor(() => expect(shownSongs()).not.toEqual(before));
+  }
+  expect(new Set(shownSongs()).size).toBe(210);
+  expect(shownSongs()).toHaveLength(210);
+}, 15000);
+it("lets the reader try again when a jump's corrected read fails", async () => {
+  const counts = { [LIBRARY]: { A: 150, M: 50 } };
+  serveCounts(counts);
+  renderSongbook(null);
+  await screen.findByText(/Song A000/);
+  const serve = fetchLibraryItems.getMockImplementation()!;
+  let reads = 0;
+  fetchLibraryItems.mockImplementation(async (request) => {
+    if (++reads === 2) throw Error("offline");
+    return serve(request);
+  });
+  counts[LIBRARY].A = 100;
+  await pickLetter("m");
+  await screen.findByRole("alert");
+  expect(shownSongs()[0]).toContain("Song A000");
+  await pickLetter("m");
+  await waitFor(() => expect(shownSongs()[0]).toContain("Song M000"));
+});
 it("bounds the rendered window and restores earlier pages without re-reading the catalog", async () => {
   fetchLibraryItems.mockImplementation(async ({ offset, limit }) => largeSongs(offset, limit));
   renderSongbook(null);

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { type Entry, local, type Member, memberKey, useDirectory } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
-import { fetchMedia, fetchMutes, fetchSourceItems } from "@/lib/graphql/viewer";
+import { fetchMedia, fetchMutes } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { useEngagementEpoch } from "../actions/engagementSync";
@@ -27,7 +27,7 @@ import { SectionHeading, ShelfFrame } from "../components/SectionView";
 import { SmartStationsShelf } from "../components/SmartStationsShelf";
 import { ContainerTracks, TrackCopy } from "../components/TrackList";
 import type { CatalogIndex } from "../lib/catalogIndexes";
-import { matchKey, matchPage, type NativeMatch } from "../lib/circleHistory";
+import { matchKey, type NativeMatch } from "../lib/circleHistory";
 import { useDockedTransport } from "../lib/dockedTransport";
 import {
   browseStateParams,
@@ -39,6 +39,7 @@ import {
 } from "../lib/libraryBrowse";
 import { isUnknownMedia } from "../lib/mediaDetail";
 import { type Containers, useContainers, useRelatedAlbums } from "../lib/mergedContainers";
+import { feedIDs, nativeMatches } from "../lib/nativeMatches";
 import { matchedPersonal, type Personal, viewerCopy } from "../lib/personalState";
 import { loadPlaylists } from "../lib/playlists";
 import { type combineIndexes, sharedSorts as sorts } from "../lib/sourceCatalog";
@@ -372,22 +373,6 @@ function EntityShelf({
     </div>
   );
 }
-async function nativeMatches(
-  copies: Hit[],
-  members: Member[],
-  signal: AbortSignal,
-  ratings: boolean,
-) {
-  const matches = await matchPage(copies, members, signal, ratings);
-  if (matches.size) {
-    const muted = new Set(
-      (await fetchMutes(signal)).filter((m) => m.kind === "media").map((m) => m.targetID),
-    );
-    for (const match of matches.values()) match.muted = muted.has(match.card.id);
-  }
-  return matches;
-}
-
 function useNativeMatches(copies: Hit[], members: Member[], ratings: boolean) {
   const identity = useViewerIdentity();
   const epoch = useEngagementEpoch();
@@ -494,18 +479,8 @@ function useLocalMembership(members: Member[], filter: string) {
         if (!signal.aborted) setFeed({ scope, kind: filter, ids, hidden });
         return;
       }
-      const limit = 200;
       for (const libraryID of libraries) {
-        for (let offset = 0; ; offset += limit) {
-          signal.throwIfAborted();
-          const page = await fetchSourceItems(
-            { kind, libraryID, entityID: "", fieldFilters: null, offset, limit },
-            signal,
-          );
-          for (const item of page)
-            if (!item.locked && item.libraryID === libraryID) ids.add(item.id);
-          if (page.length < limit) break;
-        }
+        for (const id of await feedIDs(kind, libraryID, signal)) ids.add(id);
       }
       if (!signal.aborted) setFeed({ scope, kind: filter, ids });
     }
@@ -554,7 +529,8 @@ export function useLibrarySelection(
   const directory = useDirectory();
   const compatible = directory.members.filter((m) => m.pluginID === members[0]?.pluginID);
   const homes = compatible.filter((m) => m.source === local);
-  const matchPeers = !!personal && !!homes.length && members.some((m) => m.source !== local);
+  // Hiding applies in every library, including those without personal state.
+  const matchPeers = !!homes.length && members.some((m) => m.source !== local);
   const native = useLocalMembership(
     personal && tab === "all" && !entitySection ? (matchPeers ? homes : localMembers) : [],
     filterPersonal,
@@ -674,7 +650,7 @@ export function MergedLibrary({
     native,
     hiddenLocal,
   } = selection;
-  const ratings = !!indexed?.state.minRating;
+  const ratings = !!personal && !!indexed?.state.minRating;
   const resolved = useNativeMatches(
     matchPeers ? rawRows.flat().filter((h) => h.source !== local) : [],
     compatible,
@@ -697,12 +673,13 @@ export function MergedLibrary({
         continue;
       const match = matches?.get(matchKey(copy));
       if (match?.muted && !query.trim() && !filterPersonal) continue;
-      const value: Personal | undefined = match
-        ? matchedPersonal(personal?.get(copy), {
-            engagement: match.card.engagement,
-            rating: match.rating,
-          })
-        : personal?.get(copy);
+      const value: Personal | undefined =
+        match && personal
+          ? matchedPersonal(personal.get(copy), {
+              engagement: match.card.engagement,
+              rating: match.rating,
+            })
+          : personal?.get(copy);
       const hit = viewerCopy(copy, value ?? {});
       if (copy.source !== local && indexed) {
         const state = hit.item.engagement;
@@ -906,6 +883,7 @@ export function MergedLibrary({
             key={JSON.stringify([scoped, localMembers])}
             members={scoped}
             hostIDs={localMembers.map((m) => m.id)}
+            compatible={matchPeers ? compatible : undefined}
           />
         )
       ) : facets ? (

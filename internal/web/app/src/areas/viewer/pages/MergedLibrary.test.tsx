@@ -8,9 +8,11 @@ import * as api from "@/lib/api";
 import * as directory from "@/lib/circleDirectory";
 import { local, memberKey } from "@/lib/circleDirectory";
 import * as manage from "@/lib/graphql/manage";
+import type { MuteInfo } from "@/lib/graphql/types";
 import * as viewer from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
 import * as actions from "../actions/SourceActions";
+import { covered } from "../lib/sourceCatalog";
 import { useLibraryViewPlan } from "./LibraryViews";
 import { browseRows, MergedLibrary as Grid, useLibrarySelection } from "./MergedLibrary";
 
@@ -418,6 +420,112 @@ it.each(["", "&q=First", "recommended", "&shelf=recent"])(
       feed.mockRestore();
       read.mockRestore();
       store.mockRestore();
+    }
+  },
+);
+
+const direct = { kind: "entity", targetID: "series", includeDescendants: false, mutedAt: "now" };
+const broad = { ...direct, includeDescendants: true };
+const onMedia = { ...direct, kind: "media", targetID: "media-sha256-0123456789abcdef" };
+const tagged = { ...broad, kind: "tag", targetID: "tag" };
+const others = (n: number) => Array.from({ length: n }, (_, i) => "other-" + i);
+it.each([
+  ["hides a direct container mute", [direct], { favorites: ["self"] }, false],
+  ["hides a broad mute", [broad], {}, false],
+  ["keeps a favorite under a broad mute", [broad], { favorites: ["self"] }, true],
+  ["keeps a started item under a broad mute", [broad], { started: ["self"] }, true],
+  ["keeps a favorite past the first page", [broad], { favorites: [...others(200), "self"] }, true],
+  ["hides a broad mute beside another favorite", [broad], { favorites: others(1) }, false],
+  ["keeps a favorite beside a direct mute", [broad, direct], { favorites: ["self"] }, true],
+  ["hides a media mute despite a favorite", [broad, onMedia], { favorites: ["self"] }, false],
+  ["hides an artist mute", [{ ...broad, targetID: "artist" }], {}, false],
+  ["hides a tag mute", [tagged], {}, false],
+  ["keeps a favorite under a tag mute", [tagged], { favorites: ["self"] }, true],
+  ["hides a tag mute without personal state", [tagged], {}, false, "karaoke"],
+  ["hides a media mute without personal state", [onMedia], {}, false, "karaoke"],
+] as [string, MuteInfo[], { favorites?: string[]; started?: string[] }, boolean, string?][])(
+  "%s on linked results and Play All",
+  async (_, targets, feeds, visible, pluginID = "audiobook") => {
+    const id = "media-sha256-0123456789abcdef";
+    const linked = {
+      ...first,
+      source: "Production",
+      item: { ...first.item, libraryID: "b", id, engagement: undefined },
+    };
+    const other = {
+      ...second,
+      source: "Production",
+      item: { ...second.item, libraryID: "b", id: "unmatched", engagement: undefined },
+    };
+    const card = { ...first.item, id, kind: "media", libraryID: "a", muted: true };
+    const owners = members.map((m) => ({ ...m, pluginID }));
+    const playList = vi.fn();
+    const spies = [
+      vi.spyOn(actions, "usePersonal").mockReturnValue(
+        covered(pluginID)
+          ? {
+              get: () => ({}),
+              lists: [],
+              load: vi.fn(),
+              retry: vi.fn(),
+              update: vi.fn(),
+              pending: () => false,
+              failed: () => false,
+            }
+          : undefined,
+      ),
+      vi.spyOn(api, "graphql").mockResolvedValue({ m0: card }),
+      vi.spyOn(viewer, "fetchMutes").mockResolvedValue(targets),
+      // The server leaves whatever a mute still hides out of these feeds.
+      vi
+        .spyOn(viewer, "fetchSourceItems")
+        .mockImplementation(async ({ kind, value, libraryID, offset = 0, limit = 200 }) => {
+          expect(libraryID).toBe("a");
+          if (kind === "all-items") return [card];
+          if (kind === "resume-progress") expect(value).toBe("in-progress");
+          const listed = (kind === "favorites" ? feeds.favorites : feeds.started) ?? [];
+          return listed
+            .slice(offset, offset + limit)
+            .map((it) => (it === "self" ? card : { ...card, id: it }));
+        }),
+      vi.spyOn(manage, "fetchCollections").mockResolvedValue([]),
+      vi
+        .spyOn(directory, "useDirectory")
+        .mockReturnValue({ members: owners } as ReturnType<typeof directory.useDirectory>),
+    ];
+    try {
+      render(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/shared/Production/b/all"]}>
+            <MergedLibrary
+              title="Books"
+              members={[owners[1]]}
+              rows={[[linked], [other]]}
+              tab="all"
+              mode="poster"
+              chooseMode={() => {}}
+              busy={false}
+              complete
+              canPlay={() => true}
+              play={() => {}}
+              playList={playList}
+              itemKey={(h) => h.item.id}
+              footer={null}
+            />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+      expect(await screen.findByRole("link", { name: /^Second/ })).toBeInTheDocument();
+      const link = screen.queryByRole("link", { name: /^First/ });
+      if (visible) expect(link).toBeInTheDocument();
+      else expect(link).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: /^play all$/i }));
+      const queued = await playList.mock.calls[0][1]([linked, other], new AbortController().signal);
+      expect(queued.map((c: typeof first) => c.item.id)).toEqual(
+        visible ? [id, "unmatched"] : ["unmatched"],
+      );
+    } finally {
+      for (const spy of spies) spy.mockRestore();
     }
   },
 );
