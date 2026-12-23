@@ -109,11 +109,12 @@ func relayConnect(ctx context.Context, dataDir, source string, stdin io.Reader, 
 	defer release()
 	if !replace {
 		if err := config.CheckRelayConnectionReplace(dataDir, connection); errors.Is(err, config.ErrRelayConnectionExists) {
-			return fmt.Errorf("%w; add --replace to use this one instead", err)
+			return fmt.Errorf("%w. If its settings are in the environment or flags the server starts with, remove those BEAMFALL_RELAY_ settings first. Then add --replace to use this connection instead", err)
 		} else if err != nil {
 			return err
 		}
 	}
+	previous, _, _ := config.LoadSavedRelay(dataDir) // empty when there is none or it is damaged
 	staged, err := config.StageRelayConnection(dataDir, connection)
 	if err != nil {
 		return err
@@ -127,6 +128,9 @@ func relayConnect(ctx context.Context, dataDir, source string, stdin io.Reader, 
 	}
 	if err := staged.Commit(); err != nil {
 		return err
+	}
+	if previous.Hostname != "" && previous.Hostname != connection.Hostname {
+		_, _ = fmt.Fprintf(stdout, "The hostname changed from %s. If the server uses a relay certificate (BEAMFALL_RELAY_TLS_BUNDLE), it was issued for the old name: replace it with one for %s, or remove the setting.\n", previous.Hostname, connection.Hostname)
 	}
 	_, err = fmt.Fprintf(stdout, "Saved. Start Beamfall; the Console reports when it is connected as %s.\nBrowsers, Cast and Android playback also need a public certificate: see `beamfall relay certificate-request --help`.\nDelete the connection file: it holds this server's relay secret.\n", connection.Hostname)
 	return err
@@ -211,13 +215,20 @@ func relayDisconnect(ctx context.Context, dataDir string, stdout io.Writer) erro
 		_, err = fmt.Fprintln(stdout, "No relay connection is saved.")
 		return err
 	}
-	_, err = fmt.Fprintln(stdout, "Removed the relay connection. On the relay, run `beamfall-relay remove-server` so its secret stops working.")
+	_, err = fmt.Fprintln(stdout, "Removed the relay connection. On the relay, run `beamfall-relay remove-server` so its secret stops working.\nIf the server starts with BEAMFALL_RELAY_TLS_BUNDLE or --relay-tls-bundle, remove that setting too, or it will not start.")
 	return err
 }
 
 func relayCertificateRequest(ctx context.Context, dataDir, hostname string, stdout io.Writer) error {
 	if err := store.RequireExistingDataDir(ctx, dataDir); err != nil {
 		return err
+	}
+	if hostname == "" && os.Getenv("BEAMFALL_RELAY_ENDPOINT") != "" {
+		// A configured relay takes priority over the saved connection.
+		hostname = os.Getenv("BEAMFALL_RELAY_PUBLIC_HOST")
+		if hostname == "" {
+			return errors.New("BEAMFALL_RELAY_ENDPOINT is set without BEAMFALL_RELAY_PUBLIC_HOST; name the relay hostname with --hostname")
+		}
 	}
 	if hostname == "" {
 		saved, found, err := config.LoadSavedRelay(dataDir)
