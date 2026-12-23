@@ -133,16 +133,18 @@ func (s *Store) UnlinkOIDCSubjectWithOptions(ctx context.Context, subjectKey str
 		for rows.Next() {
 			var id DeviceID
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return false, 0, err
 			}
 			revokedIDs = append(revokedIDs, id)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return false, 0, err
 		}
-		rows.Close()
+		if err := rows.Close(); err != nil {
+			return false, 0, err
+		}
 
 		if _, err := tx.ExecContext(ctx, `UPDATE device SET revoked = 1 WHERE oidc_subject_key = ? AND revoked = 0`, key); err != nil {
 			return false, 0, err

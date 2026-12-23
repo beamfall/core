@@ -238,6 +238,16 @@ func TestEveryMountedRouteRefusesWrongTierCredentials(t *testing.T) {
 		return raw
 	}
 	allScopesKey := mint(t, "wrong-tier-all-scopes", allScopes...)
+	// These handlers must reject even a compatible key before checking
+	// request payloads or looking up resources. A generic 4xx is insufficient.
+	deviceOnly := map[string]string{
+		"GET " + folderArtworkServePattern: "folder artwork",
+		"POST /api/playback-info":          "playback",
+		"POST /api/playback-prewarm":       "playback prewarm",
+		"POST /api/player-spec/resolve":    "playback",
+		"POST /api/preview-info":           "playback",
+		"POST /api/group/calibrate":        "group calibration",
+	}
 	_, adminToken, err := st.CreateAPIToken(context.Background(), "wrong-tier-ops", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateAPIToken: %v", err)
@@ -326,13 +336,22 @@ func TestEveryMountedRouteRefusesWrongTierCredentials(t *testing.T) {
 				{keyCredential, keyBearer},
 				{"party guest token", guestToken},
 			} {
-				if rec := send(route.Method, path, wrong.bearer); served(rec) && rec.Code != anonymous.Code {
+				rec := send(route.Method, path, wrong.bearer)
+				if operation, ok := deviceOnly[key]; ok && wrong.bearer == allScopesKey {
+					if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), operation+" is not available to API keys") {
+						t.Errorf("seeded key: got %d %s, want handler refusal", rec.Code, rec.Body.String())
+					}
+				}
+				if served(rec) && rec.Code != anonymous.Code {
 					t.Errorf("%s: served %d where an anonymous request gets %d", wrong.credential, rec.Code, anonymous.Code)
 				}
 			}
 		})
 	}
 	pinned := map[string][]string{}
+	for key := range deviceOnly {
+		pinned["deviceOnly"] = append(pinned["deviceOnly"], key)
+	}
 	for key := range anonymousServedPrivateRoutes {
 		pinned["anonymousServedPrivateRoutes"] = append(pinned["anonymousServedPrivateRoutes"], key)
 	}

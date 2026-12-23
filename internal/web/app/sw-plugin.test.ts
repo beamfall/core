@@ -299,7 +299,11 @@ describe("Beamfall shell service worker", () => {
     });
 
     let activation: Promise<unknown> | undefined;
-    handlers.activate?.({ waitUntil: (p) => { activation = p; } });
+    handlers.activate?.({
+      waitUntil: (p) => {
+        activation = p;
+      },
+    });
     await activation;
     expect(deleted).toEqual(["beamfall-artwork-v1"]);
 

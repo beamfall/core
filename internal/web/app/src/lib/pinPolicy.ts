@@ -4,7 +4,7 @@ const decimalDigit = /\p{Decimal_Number}/u;
 // Keep enrollment in sync with internal/store/pin_policy.go.
 export function isValidEnrollmentPin(pin: string): boolean {
   const characters = [...pin];
-  if (characters.length < 4 || nonAlphanumeric.test(pin)) return false;
+  if (characters.length < 6 || nonAlphanumeric.test(pin)) return false;
   if (characters.every((character) => character === characters[0])) return false;
 
   const digits = characters.map(digitValue);

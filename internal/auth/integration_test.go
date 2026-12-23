@@ -66,6 +66,15 @@ func TestIntegrationAuthenticationOptInScopeRevocationAndReveal(t *testing.T) {
 	if err := svc.RevokeIntegrationSession(ctx, string(scope.SessionID)); err == nil {
 		t.Fatal("session ID authorized logout")
 	}
+	listed, err := st.MyProfileSessions(ctx, scope.ProfileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range listed {
+		if row.ID == scope.SessionID || string(row.ID) == session.Token {
+			t.Fatal("device session listing included a keyless integration session")
+		}
+	}
 	profile, err := st.Profile(ctx, "profile-default")
 	if err != nil || profile.OwnerID == "" || scope.OwnerID != profile.OwnerID {
 		t.Fatalf("integration session owner = %q, Profile owner = %q, %v", scope.OwnerID, profile.OwnerID, err)

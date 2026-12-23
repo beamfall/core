@@ -453,9 +453,12 @@ describe("Console Profiles lane", () => {
     const setup = within(dialog);
     await user.type(setup.getByLabelText("New PIN"), "2468");
     await user.type(setup.getByLabelText("Confirm PIN"), "2468");
+    expect(setup.getByRole("button", { name: "Set PIN" })).toBeDisabled();
+    await user.type(setup.getByLabelText("New PIN"), "24");
+    await user.type(setup.getByLabelText("Confirm PIN"), "24");
     await user.click(setup.getByRole("button", { name: "Set PIN" }));
 
-    expect(setProfileEntryPin).toHaveBeenCalledWith("p3", "2468", undefined);
+    expect(setProfileEntryPin).toHaveBeenCalledWith("p3", "246824", undefined);
     await waitFor(() => expect(fetchProfilesAdmin).toHaveBeenCalledTimes(3));
     expect(
       screen.queryByText("Set an Entry PIN before anyone can switch to this Profile."),

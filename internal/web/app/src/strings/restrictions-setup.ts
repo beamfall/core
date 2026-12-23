@@ -27,7 +27,7 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNotSaved: "The change was not saved. Try again.",
     pinSetupKeypad: "Keypad",
     pinSetupPolicyHelp:
-      "Use at least 4 letters or digits. A PIN can’t be one repeated character or a run of consecutive digits.",
+      "Use at least 6 letters or digits. A PIN can’t be one repeated character or a run of consecutive digits.",
     pinSetupDirections: "Directions",
     pinSetupDirectionsHelp:
       "Use at least 6 steps with the arrow buttons or keyboard arrow keys. Include more than one direction.",
@@ -71,7 +71,7 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNotSaved: "La modification n’a pas été enregistrée. Réessayez.",
     pinSetupKeypad: "Clavier",
     pinSetupPolicyHelp:
-      "Utilisez au moins 4 lettres ou chiffres. Le PIN ne peut pas être composé d’un seul caractère répété ou d’une suite de chiffres consécutifs.",
+      "Utilisez au moins 6 lettres ou chiffres. Le PIN ne peut pas être composé d’un seul caractère répété ou d’une suite de chiffres consécutifs.",
     pinSetupDirections: "Directions",
     pinSetupDirectionsHelp:
       "Saisissez au moins 6 directions avec les boutons fléchés ou les flèches du clavier. Utilisez plusieurs directions différentes.",
@@ -116,7 +116,7 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNotSaved: "Die Änderung wurde nicht gespeichert. Versuchen Sie es erneut.",
     pinSetupKeypad: "Tastatur",
     pinSetupPolicyHelp:
-      "Verwenden Sie mindestens 4 Buchstaben oder Ziffern. Die PIN darf nicht nur aus einem wiederholten Zeichen oder einer Folge aufeinanderfolgender Ziffern bestehen.",
+      "Verwenden Sie mindestens 6 Buchstaben oder Ziffern. Die PIN darf nicht nur aus einem wiederholten Zeichen oder einer Folge aufeinanderfolgender Ziffern bestehen.",
     pinSetupDirections: "Richtungen",
     pinSetupDirectionsHelp:
       "Geben Sie mindestens 6 Schritte über die Pfeilschaltflächen oder Pfeiltasten ein. Verwenden Sie mehrere verschiedene Richtungen.",
@@ -161,7 +161,7 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNotSaved: "No se guardó el cambio. Inténtalo de nuevo.",
     pinSetupKeypad: "Teclado",
     pinSetupPolicyHelp:
-      "Usa al menos 4 letras o dígitos. El PIN no puede ser un solo carácter repetido ni una secuencia de dígitos consecutivos.",
+      "Usa al menos 6 letras o dígitos. El PIN no puede ser un solo carácter repetido ni una secuencia de dígitos consecutivos.",
     pinSetupDirections: "Direcciones",
     pinSetupDirectionsHelp:
       "Introduce al menos 6 pasos con los botones de flecha o las flechas del teclado. Usa más de una dirección.",
@@ -206,7 +206,7 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNotSaved: "A alteração não foi guardada. Tente novamente.",
     pinSetupKeypad: "Teclado",
     pinSetupPolicyHelp:
-      "Utilize pelo menos 4 letras ou algarismos. O PIN não pode ser um único carácter repetido nem uma sequência de algarismos consecutivos.",
+      "Utilize pelo menos 6 letras ou algarismos. O PIN não pode ser um único carácter repetido nem uma sequência de algarismos consecutivos.",
     pinSetupDirections: "Direções",
     pinSetupDirectionsHelp:
       "Introduza pelo menos 6 passos com os botões ou as teclas de seta. Use mais do que uma direção.",
