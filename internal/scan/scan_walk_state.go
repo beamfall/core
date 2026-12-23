@@ -52,10 +52,10 @@ type scanWalkState struct {
 	// because their Media holds no duration.
 	durationlessPaths map[string]struct{}
 	// damagedTextPaths are the unchanged files probed on the fast path
-	// because their stored tag text holds U+FFFD; damagedTextOpen counts
-	// those this scan has not probed and imported yet (CORE-5044).
+	// because their stored tag text holds U+FFFD; rereadTextPaths are those
+	// this scan probed, recorded as read again on completion (CORE-5044).
 	damagedTextPaths map[string]struct{}
-	damagedTextOpen  int
+	rereadTextPaths  map[string]struct{}
 	// phashlessPaths are the unchanged image files hashed on the fast path
 	// because their stored perceptual hash is empty (CORE-0308).
 	phashlessPaths map[string]struct{}

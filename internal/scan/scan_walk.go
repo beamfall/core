@@ -156,7 +156,13 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		}
 		state.durationlessPaths = durationless
 	}
-	repairText := state.parser != nil && prober != nil && state.findDamagedText()
+	if state.parser != nil && prober != nil {
+		damaged, err := st.LibraryFilePathsWithDamagedText(ctx, req.LibraryID)
+		if err != nil {
+			return Result{}, err
+		}
+		state.damagedTextPaths = damaged
+	}
 	phashless, err := st.LibraryImagePathsWithoutPHash(ctx, req.LibraryID)
 	if err != nil {
 		return Result{}, err
@@ -206,7 +212,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	defer state.cancelDerivations()
 
 	if workers > 1 {
-		err = runScanPipeline(ctx, req.Root, workers, state.admitEntry, state.fill, state.consumeAndSettle, state.skipOrPropagate)
+		err = runScanPipeline(ctx, req.Root, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
 	} else {
 		err = walkScanTree(req.Root, func(path string, entry fs.DirEntry, walkErr error) error {
 			// Entries the walk skips (folders, sidecars, files at or before
@@ -229,7 +235,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				return nil
 			}
 			state.fill(ctx, task)
-			return state.skipOrPropagate(path, state.consumeAndSettle(task))
+			return state.skipOrPropagate(path, state.consumeTask(task))
 		})
 	}
 	if err != nil {
@@ -308,52 +314,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		}
 		slog.Warn("scan: motion Part pairing failed", "library", string(req.LibraryID), "error", err)
 	}
-	if repairText {
-		state.finishDamagedText()
-	}
 	return state.result, nil
-}
-
-// damagedTextCheck names the one-time repair of stored tag text per Library.
-const damagedTextCheck = "scan/damaged-tag-text"
-
-// findDamagedText loads the files whose stored tag text an earlier probe
-// damaged, and reports whether this Library's one-time repair is still open.
-// A failure only postpones the repair to a later scan.
-func (s *scanWalkState) findDamagedText() bool {
-	checked, err := s.st.HydrationBackfillChecked(s.ctx, s.req.LibraryID, damagedTextCheck)
-	if err == nil && !checked {
-		s.damagedTextPaths, err = s.st.LibraryFilePathsWithDamagedText(s.ctx, s.req.LibraryID)
-	}
-	if err != nil {
-		slog.Warn("scan: could not look for damaged tag text", "library", string(s.req.LibraryID), "error", err)
-		return false
-	}
-	s.damagedTextOpen = len(s.damagedTextPaths)
-	return !checked
-}
-
-// consumeAndSettle consumes a task and counts a damaged file as settled once
-// its probed parse was imported.
-func (s *scanWalkState) consumeAndSettle(task *workerTask) error {
-	if err := s.consumeTask(task); err != nil {
-		return err
-	}
-	if _, damaged := s.damagedTextPaths[task.path]; damaged && task.probe.succeeded {
-		s.damagedTextOpen--
-	}
-	return nil
-}
-
-// finishDamagedText closes the repair once every damaged file was probed. A
-// tag that truly holds U+FFFD would otherwise be probed on every scan.
-func (s *scanWalkState) finishDamagedText() {
-	if s.damagedTextOpen > 0 {
-		return
-	}
-	if err := s.st.MarkHydrationBackfillChecked(s.ctx, s.req.LibraryID, damagedTextCheck, now().UTC()); err != nil {
-		slog.Warn("scan: could not record the damaged tag text check", "library", string(s.req.LibraryID), "error", err)
-	}
 }
 
 func metadataBackfillStale(ctx context.Context, st *store.Store, libraryID store.LibraryID, capability MetadataHydrationCapability) (map[store.MediaID]struct{}, error) {

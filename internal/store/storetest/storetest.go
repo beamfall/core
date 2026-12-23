@@ -255,24 +255,6 @@ func ClearMediaFilePHash(t testing.TB, dataDir string) {
 	}
 }
 
-// ReopenHydrationBackfill forgets that a one-time Library check named check
-// ran, as in a data directory written before the check existed.
-func ReopenHydrationBackfill(t testing.TB, dataDir string, id store.LibraryID, check string) {
-	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(dataDir, "db", "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	result, err := db.ExecContext(t.Context(), `DELETE FROM server_config WHERE key LIKE '%' || ? || '.' || ?`, string(id), check)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		t.Fatalf("reopened %d checks, %v, want 1", n, err)
-	}
-}
-
 // RemoveMediaPart removes a Part from the local fixture catalog to model a
 // Version changing while a playback probe is running.
 func RemoveMediaPart(t testing.TB, dataDir string, file store.MediaFile) {

@@ -20,9 +20,9 @@ that partial character.
 ### Requirement: A scan repairs stored text damaged by an earlier probe
 
 A scan SHALL probe an unchanged file again when its Media's title, or a parser field that depends on
-the probe, holds U+FFFD, and SHALL apply the new parse under the usual field ownership rules. Once a
-scan has probed every such file of a Library, later scans SHALL NOT repeat the check for that Library.
-Until then, a file that is missing or cannot be probed leaves the check open.
+the probe, holds U+FFFD, and SHALL apply the new parse under the usual field ownership rules, keeping
+the Media's id. A file whose new parse was imported SHALL NOT be probed again for this reason while its
+content is unchanged. A file that was not reached, or could not be probed, SHALL be tried by a later scan.
 
 #### Scenario: A damaged artist is repaired by a rescan
 
@@ -33,6 +33,11 @@ Until then, a file that is missing or cannot be probed leaves the check open.
 
 - **WHEN** an operator edited the damaged field by hand
 - **THEN** the scan leaves the edited value alone
+
+#### Scenario: An interrupted scan resumes
+
+- **WHEN** a scan stops after repairing some files and later resumes
+- **THEN** the remaining files are repaired and none is probed a second time
 
 #### Scenario: A tag that really holds U+FFFD is read once
 

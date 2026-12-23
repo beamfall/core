@@ -304,10 +304,37 @@ func (s *Store) LibraryFilePathsWithLegacyParserFields(ctx context.Context, libr
 	return out, rows.Err()
 }
 
-// LibraryFilePathsWithDamagedText returns the file paths, missing files
-// included, of the Library's Media whose title or probe-dependent parser field
-// holds U+FFFD. Probes before CORE-5044 stored it in place of each accented
-// letter of a legacy tag.
+// damagedTextRereadPrefix names, with a content fingerprint, the provenance
+// row that records a file's tags as read again (CORE-5044).
+const damagedTextRereadPrefix = "scan:text-reread:"
+
+// MarkDamagedTextReread records that a scan read the tags of the Media's file
+// with these bytes again, so a tag that truly holds U+FFFD is not read on
+// every scan.
+func (s *Store) MarkDamagedTextReread(ctx context.Context, id MediaID, fingerprint string) error {
+	if id == "" || fingerprint == "" {
+		return errors.New("media ID and content fingerprint are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = plane.writer.ExecContext(ctx, `
+		INSERT INTO media_field_provenance(media_id, field, source) VALUES (?, ?, ?)
+		ON CONFLICT(media_id, field) DO NOTHING
+	`, id, damagedTextRereadPrefix+fingerprint, string(MutationSourceScan))
+	return err
+}
+
+// LibraryFilePathsWithDamagedText returns the available file paths of the
+// Library's Media whose title or probe-dependent parser field holds U+FFFD,
+// except files already read again (MarkDamagedTextReread). Probes before
+// CORE-5044 stored it in place of each accented letter of a legacy tag.
 func (s *Store) LibraryFilePathsWithDamagedText(ctx context.Context, libraryID LibraryID) (map[string]struct{}, error) {
 	if libraryID == "" {
 		return nil, errors.New("library ID is required")
@@ -324,14 +351,18 @@ func (s *Store) LibraryFilePathsWithDamagedText(ctx context.Context, libraryID L
 	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT f.path
 		FROM media m
-		JOIN media_file f ON f.media_id = m.id
+		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
 		WHERE m.library_id = ?
 		  AND (instr(m.title, char(65533)) > 0 OR EXISTS (
 		    SELECT 1 FROM media_field_provenance p
 		    JOIN media_field_text t ON t.media_id = p.media_id AND t.field = p.field
 		    WHERE p.media_id = m.id AND p.parser_owned = ? AND instr(t.value, char(65533)) > 0
 		  ))
-	`, libraryID, parserOwnedProbe)
+		  AND NOT EXISTS (
+		    SELECT 1 FROM media_field_provenance r
+		    WHERE r.media_id = m.id AND r.field = ? || f.content_fingerprint
+		  )
+	`, libraryID, parserOwnedProbe, damagedTextRereadPrefix)
 	if err != nil {
 		return nil, err
 	}
