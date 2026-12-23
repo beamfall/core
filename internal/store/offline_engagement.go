@@ -135,11 +135,11 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	if inserted == 0 {
 		return OfflineEngagementOutcome{Duplicate: true}, nil
 	}
-	var priorWatched int
+	var priorWatched, priorChannel int
 	var priorEventTime sql.NullInt64
 	err = tx.QueryRowContext(ctx, `
-		SELECT watched, event_time_ms FROM playback_progress WHERE profile_id = ? AND media_id = ?
-	`, progress.ProfileID, progress.MediaID).Scan(&priorWatched, &priorEventTime)
+		SELECT watched, channel_context, event_time_ms FROM playback_progress WHERE profile_id = ? AND media_id = ?
+	`, progress.ProfileID, progress.MediaID).Scan(&priorWatched, &priorChannel, &priorEventTime)
 	hasPrior := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return OfflineEngagementOutcome{}, err
@@ -152,7 +152,7 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	}
 	priorTime := int64(0)
 	if hasPrior {
-		priorTime, err = priorPositionTimeMS(ctx, tx, progress.ProfileID, progress.MediaID, priorEventTime)
+		priorTime, err = priorPositionTimeMS(ctx, tx, progress.ProfileID, progress.MediaID, priorEventTime, priorChannel != 0)
 		if err != nil {
 			return OfflineEngagementOutcome{}, err
 		}
@@ -184,10 +184,11 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 // priorPositionTimeMS is when the stored position was set: its event time, or,
 // for a report that carried none, when the server received the latest native
 // report that set it. Imports and version merges are not counted: they log a
-// time without setting the position from a play here. With no such report the
-// position is undated and the offline event wins, as a timed online report
-// beats an untimed row (positionAdvancedPredicate).
-func priorPositionTimeMS(ctx context.Context, tx *sql.Tx, profileID ProfileID, mediaID MediaID, eventTime sql.NullInt64) (int64, error) {
+// time without setting the position from a play here. Nor are Channel plays
+// when the position came from direct playback, which they leave alone. With no
+// such report the position is undated and the offline event wins, as a timed
+// online report beats an untimed row (positionAdvancedPredicate).
+func priorPositionTimeMS(ctx context.Context, tx *sql.Tx, profileID ProfileID, mediaID MediaID, eventTime sql.NullInt64, channel bool) (int64, error) {
 	if eventTime.Valid {
 		return eventTime.Int64, nil
 	}
@@ -196,8 +197,9 @@ func priorPositionTimeMS(ctx context.Context, tx *sql.Tx, profileID ProfileID, m
 		SELECT MAX(created_at_ms) FROM engagement_event
 		WHERE profile_id = ? AND media_id = ? AND kind = ?
 		  AND json_extract(payload, '$.operation') IN (?, ?)
+		  AND (? OR COALESCE(json_extract(payload, '$.channelContext'), 0) = 0)
 	`, profileID, mediaID, playbackProjectionEventKind,
-		playbackProjectionOperationProgress, playbackProjectionOperationMark).Scan(&positioned)
+		playbackProjectionOperationProgress, playbackProjectionOperationMark, channel).Scan(&positioned)
 	if err != nil {
 		return 0, err
 	}

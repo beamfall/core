@@ -239,9 +239,9 @@ func normalizedHomeHero(h HomeHeroConfig) HomeHeroConfig {
 }
 
 // ResolveHomeLayout applies documents in order (template, then Profile) over
-// base. A nil document is an absent layer. The access filter, Home Focus
-// overlay and the resolved row limit belong to the manifest resolver
-// (ADR-0251 §3.1 steps 4 and 5, CORE-4192).
+// base. A nil document is an absent layer. The access filter and Home Focus
+// overlay belong to the manifest resolver (ADR-0251 §3.1 steps 4 and 5,
+// CORE-4192). The resolved row limit is checked when a layout is written.
 func ResolveHomeLayout(base HomeLayoutResolved, docs ...*HomeLayoutDocument) HomeLayoutResolved {
 	out := cloneHomeLayoutResolved(base)
 	for _, doc := range docs {
@@ -452,8 +452,8 @@ func diffHomeLayoutRow(up, want HomeLayoutRow) (HomeLayoutRowOverride, bool) {
 }
 
 // ValidateHomeLayoutDocument validates and normalizes a document's content in
-// place. The resolved row limit is checked by the resolver, which knows the
-// upstream layers.
+// place. The resolved row limit needs the upstream layers, so the store checks
+// it in the write transaction.
 func ValidateHomeLayoutDocument(doc *HomeLayoutDocument) error {
 	if doc == nil {
 		return ValidationError("home layout document is required")
