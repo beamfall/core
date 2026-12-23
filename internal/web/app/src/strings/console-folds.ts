@@ -23,7 +23,7 @@ export const consoleFoldsStrings = {
     foldOn: "Activé",
     foldOff: "Désactivé",
     foldWorkers: "Processus : {count}",
-    foldWorkersLowPower: "Processus : {count}, mode basse consommation activé",
+    foldWorkersLowPower: "Processus : {count}, mode économie d’énergie activé",
     foldCpuMemory: "Processeur {cpu}, mémoire {memory}",
     foldBackupRequired: "Une sauvegarde vérifiée est exigée avant une mise à jour",
     foldBackupAdvised: "Une sauvegarde vérifiée est suggérée avant une mise à jour",

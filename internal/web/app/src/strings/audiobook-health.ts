@@ -109,7 +109,7 @@ export const audiobookHealthStrings = {
   pt: {
     bookHealthHeading: "Estado dos audiolivros",
     bookHealthLead:
-      "Audiolivros que precisam de atenção: sem capa, sem correspondência ou com arquivos que talvez pertençam juntos.",
+      "Audiolivros que precisam de atenção: sem capa, sem correspondência ou com arquivos que talvez façam parte do mesmo livro.",
     bookHealthMissingCover: "Capa em falta",
     bookHealthRefused: "Recusas da verificação",
     bookHealthSplit: "Possível divisão",

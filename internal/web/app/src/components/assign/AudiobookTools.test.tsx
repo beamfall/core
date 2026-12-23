@@ -63,11 +63,11 @@ const file = (path: string, fingerprint: string, partOrdinal: number) => ({
 
 const batch = (kind: string) => ({ batchID: `batch-${kind}`, kind, affected: 1 });
 
-function renderTools(onDirtyChange?: (dirty: boolean) => void) {
+function renderTools(onDirtyChange?: (dirty: boolean) => void, onWritten?: () => void) {
   return render(
     <I18nProvider>
       <MemoryRouter>
-        <AudiobookTools mediaID="book-1" onDirtyChange={onDirtyChange} />
+        <AudiobookTools mediaID="book-1" onDirtyChange={onDirtyChange} onWritten={onWritten} />
       </MemoryRouter>
     </I18nProvider>,
   );
@@ -223,6 +223,38 @@ describe("AudiobookTools", () => {
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   });
 
+  it("drops the unsaved order when the Parts cannot be read again after a save", async () => {
+    vi.mocked(reorderParts).mockResolvedValue(batch("reorder"));
+    const onDirtyChange = vi.fn();
+    const onWritten = vi.fn();
+    renderTools(onDirtyChange, onWritten);
+    await userEvent.click(await screen.findByRole("tab", { name: "Parts" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Move 01.mp3 down" }));
+    vi.mocked(fetchMediaFiles).mockRejectedValue(new Error("offline"));
+    await userEvent.click(screen.getByRole("button", { name: "Save order" }));
+    await waitFor(() => expect(onWritten).toHaveBeenCalled());
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it("forgets an unsaved series number when the series is removed", async () => {
+    const inSeries = {
+      entityID: "s-road",
+      title: "Road Saga",
+      kind: "series",
+      relation: "contains-book",
+      attributes: { sequence: "1" },
+    } as unknown as MediaCredit;
+    vi.mocked(fetchMedia).mockResolvedValue(book([inSeries]));
+    renderTools();
+    const number = await screen.findByDisplayValue("1");
+    await userEvent.clear(number);
+    await userEvent.type(number, "7");
+    // The series is still listed after the reload, as if it had been added back.
+    await userEvent.click(screen.getByRole("button", { name: /Remove.*Road Saga/ }));
+    await waitFor(() => expect(removeMediaRelation).toHaveBeenCalled());
+    expect(await screen.findByDisplayValue("1")).toBeInTheDocument();
+  });
+
   it("splits selected Parts but always leaves one", async () => {
     vi.mocked(splitMedia).mockResolvedValue(batch("split"));
     renderTools();
@@ -257,6 +289,9 @@ describe("AudiobookTools", () => {
     await userEvent.click(screen.getByRole("button", { name: /Remove book-1/ }));
     await userEvent.type(input, "book-2");
     await userEvent.click(await screen.findByRole("option", { name: "Use this ID: book-2" }));
+    await userEvent.click(screen.getByRole("button", { name: "Move 01.mp3 down" }));
+    expect(apply).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Move 01.mp3 up" }));
     await userEvent.click(apply);
     await waitFor(() => expect(combineMedia).toHaveBeenCalledWith("book-1", ["book-2"]));
     expect(await screen.findByText("Books combined.")).toBeInTheDocument();

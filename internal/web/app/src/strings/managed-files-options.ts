@@ -63,7 +63,7 @@ export const managedFileOptionsStrings = {
   },
   fr: {
     previewClipsHelp: "Courts aperçus muets pendant la navigation.",
-    libraryWatchHistory: "Conserver l’historique de visionnement",
+    libraryWatchHistory: "Conserver l’historique de visionnage",
     libraryWatchHistoryHelp:
       "Enregistre ce qui est lu depuis cette bibliothèque. Si cette option est désactivée, les nouvelles lectures ne laissent ni historique ni point de reprise : les éléments recommencent au début. L’historique antérieur est conservé.",
     showOnHomeHelp:

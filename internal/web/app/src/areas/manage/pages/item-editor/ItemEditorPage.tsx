@@ -163,9 +163,9 @@ function ItemEditor({
       case "artwork":
         return <ArtworkPanel key={panelKeys[id]} {...props} />;
       case "markers":
-        return <MarkersPanel {...props} />;
+        return <MarkersPanel key={panelKeys[id]} {...props} />;
       case "versions":
-        return <VersionsPanel {...props} as={as} />;
+        return <VersionsPanel key={panelKeys[id]} {...props} as={as} />;
       case "field-locks":
         return <FieldLocksPanel key={panelKeys[id]} {...props} />;
       case "lookup":
@@ -291,8 +291,10 @@ function usePanelReloads(tab: ItemEditorTab, dirty: ReadonlySet<ItemEditorTab>) 
   const loadedAt = useRef<Partial<Record<ItemEditorTab, number>>>({});
 
   const onWritten = useCallback((writer: ItemEditorTab) => {
+    // A writer that was already behind another tab's write stays behind.
+    const current = loadedAt.current[writer] === latest.current;
     latest.current++;
-    loadedAt.current[writer] = latest.current;
+    if (current) loadedAt.current[writer] = latest.current;
     setRevision(latest.current);
   }, []);
 

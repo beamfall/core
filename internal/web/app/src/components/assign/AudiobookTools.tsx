@@ -27,9 +27,11 @@ interface BookState {
  */
 export function AudiobookTools({
   mediaID,
+  onWritten,
   onDirtyChange,
 }: {
   mediaID: string;
+  onWritten?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const t = useT();
@@ -72,6 +74,7 @@ export function AudiobookTools({
   const refresh = () => {
     clearViewerCache();
     void load();
+    onWritten?.();
   };
 
   if (loadFailed) {

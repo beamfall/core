@@ -47,7 +47,7 @@ export const areaSplitSettingsStrings = {
     contentGroupFiles: "Archivos",
     contentGroupOrganize: "Organizar",
     contentGroupFix: "Corregir",
-    feedDefaultsNav: "Valores de los feeds",
+    feedDefaultsNav: "Valores predeterminados de los feeds",
     feedDefaultsLead: "Elige quién puede seguir feeds y qué descarga un feed nuevo.",
     profileAdminSettingsTitle: "PIN del perfil e idiomas de subtítulos",
     profileAdminSettingsLead:

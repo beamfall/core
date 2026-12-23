@@ -64,6 +64,8 @@ export function AudiobookSeriesForm({
     }
   };
 
+  const dropEdit = (entityID: string) => setEdits(({ [entityID]: _, ...rest }) => rest);
+
   const onAdd = async () => {
     if (!choice || !parsedNew) return;
     const target =
@@ -97,11 +99,15 @@ export function AudiobookSeriesForm({
         sortOrder: parsed.sortOrder,
       }),
     );
-    if (ok) setEdits(({ [link.entityID]: _, ...rest }) => rest);
+    if (ok) dropEdit(link.entityID);
   };
 
-  const onRemove = (link: SeriesLink) =>
-    run(() => removeMediaRelation({ mediaID, relation: CONTAINS_BOOK, entityID: link.entityID }));
+  const onRemove = async (link: SeriesLink) => {
+    const ok = await run(() =>
+      removeMediaRelation({ mediaID, relation: CONTAINS_BOOK, entityID: link.entityID }),
+    );
+    if (ok) dropEdit(link.entityID);
+  };
 
   return (
     <div className="space-y-5">

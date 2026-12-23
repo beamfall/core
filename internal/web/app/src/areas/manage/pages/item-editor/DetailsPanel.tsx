@@ -142,6 +142,7 @@ export function DetailsPanel({ mediaID, onDirtyChange, onWritten }: ItemPanelPro
         <AudiobookTools
           key={`${mediaID}:${assignmentRevision}`}
           mediaID={mediaID}
+          onWritten={onWritten}
           onDirtyChange={report.audiobook}
         />
       )}

@@ -41,7 +41,8 @@ export function MediaPartsEditor({ mediaID, onChanged, onDirtyChange }: MediaPar
   const [dragFrom, setDragFrom] = useState<number | null>(null);
 
   const dirty = saved !== null && !sameOrder(order, saved);
-  useReportUnsaved(dirty || sources.length > 0, onDirtyChange);
+  // A failed reload hides the form, so nothing in it can still be saved.
+  useReportUnsaved(!loadFailed && (dirty || sources.length > 0), onDirtyChange);
 
   const load = useCallback(async () => {
     try {
@@ -244,7 +245,7 @@ export function MediaPartsEditor({ mediaID, onChanged, onDirtyChange }: MediaPar
         <Button
           type="button"
           variant="outline"
-          disabled={busy || sources.length === 0 || combineSelf}
+          disabled={busy || sources.length === 0 || combineSelf || dirty}
           onClick={async () => {
             const ok = await write(() => combineMedia(mediaID, sources), "assignPartsCombined");
             if (ok) setSources([]);

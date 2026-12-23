@@ -179,7 +179,7 @@ export function MarkersPanel({ mediaID: itemID, onDirtyChange }: ItemPanelProps)
     };
   }, [itemID, load]);
 
-  // The rows holding edits nobody has saved.
+  // The rows, and the bulk form, holding edits nobody has saved.
   const dirtyRows = useRef(new Set<string>());
   const onRowDirty = useCallback(
     (id: string, dirty: boolean) => {
@@ -288,6 +288,7 @@ export function MarkersPanel({ mediaID: itemID, onDirtyChange }: ItemPanelProps)
           onSelectAll={() => setSelected(new Set(markers.map((m) => m.id)))}
           onClearSelection={() => setSelected(new Set())}
           onApplied={reload}
+          onDirtyChange={onRowDirty}
         />
       )}
 
@@ -662,6 +663,8 @@ function ConfirmDelete({
   );
 }
 
+const BULK_FORM = "bulk";
+
 // Bulk retag (add or replace) + bulk soft-delete over the current selection.
 // Each marker is updated/deleted server-side; the parent reloads after apply so
 // the list reflects the authoritative state.
@@ -671,12 +674,14 @@ function BulkSection({
   onSelectAll,
   onClearSelection,
   onApplied,
+  onDirtyChange,
 }: {
   selected: MarkerInfo[];
   totalCount: number;
   onSelectAll: () => void;
   onClearSelection: () => void;
   onApplied: () => void;
+  onDirtyChange: (id: string, dirty: boolean) => void;
 }) {
   const t = useT();
   const [mode, setMode] = useState<"add" | "replace">("add");
@@ -691,6 +696,13 @@ function BulkSection({
     const pending = tagInput.trim();
     return pending && !tags.includes(pending) ? [...tags, pending] : tags;
   }, [tags, tagInput]);
+  // Tags stay listed after a retag for the next selection, but they are saved by then.
+  const [savedTags, setSavedTags] = useState<string[]>([]);
+  const dirty = effectiveTags.some((tag) => !savedTags.includes(tag));
+  useEffect(() => {
+    onDirtyChange(BULK_FORM, dirty);
+    return () => onDirtyChange(BULK_FORM, false);
+  }, [dirty, onDirtyChange]);
   const canRun = count > 0 && effectiveTags.length > 0 && !busy;
 
   useEffect(() => {
@@ -720,6 +732,7 @@ function BulkSection({
     });
     setBusy(false);
     setApplied(count - failed);
+    if (failed === 0) setSavedTags(nextTags);
     if (failed > 0) setError(t("markersBulkPartialFailed", { failed, count }));
     onApplied();
   };

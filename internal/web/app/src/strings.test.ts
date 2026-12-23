@@ -22,8 +22,8 @@ const SHIPPED = new Set(
 // After a catalog change (or a merge conflict in these constants: take either side), run
 // `npm run strings:rerecord` (CORE-2455). It rewrites only the BASE_* constants below from the
 // current catalogs, then runs this file.
-const BASE_SERIALIZED_LENGTH = 1_631_879;
-const BASE_REGISTRY_SHA256 = "8c785645eec695aaff0ca4c66549a6a755c9ff8ec6410902b6936095500d1f20";
+const BASE_SERIALIZED_LENGTH = 1_631_898;
+const BASE_REGISTRY_SHA256 = "514ad3b3e93b7ac28247d5c33194f5d1ac4c6a49c454c68f4a35425c60c6e063";
 const BASE_KEY_ORDER_SHA256 = "9f7be8d3bd206ec6840bf405befc84d6fab3f51bd7f3016df5b99f35d77be36b";
 const BASE_PLACEHOLDER_SHA256 = "4df5bf2b2536c0edf4a8abdd39dba6b6a216bf1d3c5711b8f2f94bb04ee7b4d6";
 const BASE_CATALOGS = {
@@ -34,8 +34,8 @@ const BASE_CATALOGS = {
   },
   fr: {
     partialCount: 5_656,
-    partialSha256: "2e05baa56f3686e95d5df515a3458c8a170bc4ebf28222a9503b5ffc1cd33a71",
-    resolvedSha256: "25024b228d201443da4bd41491bd3d0513f6e8c5fd85f957c418022df6582abf",
+    partialSha256: "944deb1f20423d621d8df5469fadb3abe7c8744c50f5a1b5ff9f015de52c8e09",
+    resolvedSha256: "bb3be0817e400dc2b76e81dde6435f4daba0d92323cf178fbfd221b49511f1a6",
   },
   de: {
     partialCount: 5_656,
@@ -44,13 +44,13 @@ const BASE_CATALOGS = {
   },
   es: {
     partialCount: 5_656,
-    partialSha256: "4bf1bc9b12e950247ba33392199e73787722d4a39737001fdf457fc9a7cd79cf",
-    resolvedSha256: "176264c58dfdc2f112dc1b9191c46364d9260d8a412ea11b78fa710cb4e54f03",
+    partialSha256: "708efdede6bc655c81d830dd6df23e4a287fd0385413666dd61abc05feeb09bc",
+    resolvedSha256: "c1bfe131a2293893dd5fc3ed03053aeb8d70433b68dd0847495398b44b174aff",
   },
   pt: {
     partialCount: 5_656,
-    partialSha256: "c4a89fff492912b2e0a3ee5b332440c3dfc8dcc1e0125ecf5438747c8cd116e6",
-    resolvedSha256: "5d6da4c16ff8a834b4d6b5828bf537c415aeee4534729060b9843dab21143f2f",
+    partialSha256: "76413dceebf999d26ed86d59c38ecc6130f7aca2c88cf32e44e4bb766aaba1b5",
+    resolvedSha256: "cdca06aff959f4d65c792ee5ed720f2fdea3e1a55465ae1eeb5e22d733954249",
   },
 } as const satisfies Record<
   Locale,

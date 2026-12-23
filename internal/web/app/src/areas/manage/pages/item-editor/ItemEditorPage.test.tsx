@@ -226,6 +226,30 @@ describe("ItemEditorPage tabs", () => {
     expect(screen.getByLabelText("details draft")).toHaveValue("unsaved");
   });
 
+  it("reloads Versions & links after a save in Details", async () => {
+    const user = userEvent.setup();
+    renderAt("/manage/items/media-1/versions");
+    await user.click(screen.getByRole("tab", { name: "Details" }));
+    await user.click(screen.getByRole("button", { name: "details write" }));
+    await user.click(screen.getByRole("tab", { name: "Versions & links" }));
+    await waitFor(() => expect(mounts.filter((m) => m === "versions:media-1")).toHaveLength(2));
+  });
+
+  it("reloads a stale tab once its own unsaved edits are saved", async () => {
+    const user = userEvent.setup();
+    renderAt("/manage/items/media-1");
+    await user.type(screen.getByLabelText("details draft"), "unsaved");
+    await user.click(screen.getByRole("tab", { name: "Artwork" }));
+    await user.click(screen.getByRole("button", { name: "artwork write" }));
+    await user.click(screen.getByRole("tab", { name: "Details" }));
+    await user.click(screen.getByRole("button", { name: "details write" }));
+    expect(screen.getByLabelText("details draft")).toHaveValue("unsaved");
+    await user.clear(screen.getByLabelText("details draft"));
+    await user.click(screen.getByRole("tab", { name: "Artwork" }));
+    await user.click(screen.getByRole("tab", { name: "Details" }));
+    await waitFor(() => expect(mounts.filter((m) => m === "details:media-1")).toHaveLength(2));
+  });
+
   it("shows expert tabs in the Advanced view only, unless the address names one", async () => {
     const view = renderAt("/manage/items/media-1");
     expect(tabNames()).toEqual(["Details", "Artwork", "Entity lookup"]);

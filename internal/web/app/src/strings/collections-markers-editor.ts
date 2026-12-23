@@ -43,7 +43,7 @@ export const collectionMarkerEditorStrings = {
   },
   fr: {
     markersHeading: "Repères",
-    markersLead: "Modifiez les horaires, les titres et les types des repères de cet élément.",
+    markersLead: "Modifiez les temps, les titres et les types des repères de cet élément.",
     markersEdit: "Modifier les marqueurs",
     markersNew: "Nouveau repère",
     markersCount: "{count} repères",
@@ -166,7 +166,7 @@ export const collectionMarkerEditorStrings = {
   },
   pt: {
     markersHeading: "Marcadores",
-    markersLead: "Edite os horários, títulos e tipos dos marcadores deste item.",
+    markersLead: "Edite os tempos, títulos e tipos dos marcadores deste item.",
     markersEdit: "Editar marcadores",
     markersNew: "Novo marcador",
     markersCount: "{count} marcadores",

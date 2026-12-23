@@ -303,6 +303,14 @@ describe("MarkersPanel unsaved edits (CORE-5036)", () => {
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
     await user.type(title, "{Backspace}");
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+
+    // Tags queued for a bulk retag are unsaved until they are applied.
+    await user.click(screen.getAllByRole("checkbox")[0]);
+    const tagInputs = screen.getAllByPlaceholderText("Add tag…");
+    await user.type(tagInputs[tagInputs.length - 1], "review{enter}");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    await user.click(screen.getByRole("button", { name: "Retag 1" }));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
   });
 });
 
