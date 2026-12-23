@@ -25,6 +25,8 @@ const shortlist = [
   "drift",
   "spectrum",
   "seismograph",
+  "fireplace",
+  "fireplace-festive",
   "photo-veil",
 ];
 
@@ -43,6 +45,7 @@ function fromRelease(id: string): Visual {
     trailDecay: v.trailDecay,
   };
 }
+/** The whole curated list. offeredVisuals leaves out what is out of season. */
 export const VISUALS = shortlist.map(fromRelease);
 const automatic = VISUALS.filter((v) => !v.imageInput);
 const BY_ID = new Map([...VISUALS, fromRelease(AMBIENT)].map((v) => [v.id, v]));
@@ -50,6 +53,30 @@ const BY_ID = new Map([...VISUALS, fromRelease(AMBIENT)].map((v) => [v.id, v]));
 /** The visual with this id, if the release has it. */
 export function visualById(id: string): Visual | undefined {
   return BY_ID.get(id);
+}
+
+const FESTIVE = "fireplace-festive";
+/** The Christmas season as [month, day], both ends included, by the viewer's local date (CORE-5030). */
+const SEASON_START = [12, 1] as const;
+const SEASON_END = [1, 6] as const;
+
+/** Whether today is in the Christmas season. */
+export function festiveSeason(now = new Date()): boolean {
+  const day = (now.getMonth() + 1) * 100 + now.getDate();
+  // The season spans New Year, so a day is in it on either side.
+  return (
+    day >= SEASON_START[0] * 100 + SEASON_START[1] || day <= SEASON_END[0] * 100 + SEASON_END[1]
+  );
+}
+
+/** The id to use today: the festive fire gives way to the plain one out of season. */
+export function inSeason(id: string, now = new Date()): string {
+  return id === FESTIVE && !festiveSeason(now) ? "fireplace" : id;
+}
+
+/** The curated visuals offered today. */
+export function offeredVisuals(now = new Date()): Visual[] {
+  return VISUALS.filter((v) => inSeason(v.id, now) === v.id);
 }
 
 /** Drift can tint with a cover, but only the two artwork effects require one.
@@ -62,13 +89,15 @@ const CALM = automatic.filter((v) => v.calm);
 
 /**
  * The visual for a key: stable per key, so returning to it shows the same visual. With reduced
- * motion it is drawn from the calm visuals (CORE-2517).
+ * motion it is drawn from the calm visuals (CORE-2517). The pick is made from the whole list and
+ * then swapped for the season, so the season changes no other key's visual.
  */
 export function visualFor(key: string, reducedMotion = false): Visual {
   let h = 2166136261;
   for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
   const pool = reducedMotion && CALM.length > 0 ? CALM : automatic;
-  return pool[(h >>> 0) % pool.length];
+  const pick = pool[(h >>> 0) % pool.length];
+  return visualById(inSeason(pick.id)) ?? pick;
 }
 
 /**
@@ -76,7 +105,7 @@ export function visualFor(key: string, reducedMotion = false): Visual {
  * a calm one when the viewer prefers reduced motion (CORE-2517).
  */
 export function chosenVisual(choice: string, key: string, reducedMotion: boolean): Visual {
-  const pinned = visualById(choice);
+  const pinned = visualById(inSeason(choice));
   if (pinned && (!reducedMotion || pinned.calm)) return pinned;
   return visualFor(key, reducedMotion);
 }
@@ -95,7 +124,9 @@ export function nextInRotation(
   reducedMotion: boolean,
   random: () => number = Math.random,
 ): Visual {
-  const pool = automatic.filter((v) => v.id !== currentId && (!reducedMotion || v.calm));
+  const pool = offeredVisuals().filter(
+    (v) => !v.imageInput && v.id !== currentId && (!reducedMotion || v.calm),
+  );
   if (pool.length === 0) return VISUALS[0];
   return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
 }
@@ -110,13 +141,15 @@ export function steppedVisual(
   step: 1 | -1,
   reducedMotion: boolean,
 ): Visual {
-  const n = VISUALS.length;
-  const at = VISUALS.findIndex((v) => v.id === currentId);
+  const visuals = offeredVisuals();
+  const n = visuals.length;
+  const current = currentId && inSeason(currentId);
+  const at = visuals.findIndex((v) => v.id === current);
   const from = at >= 0 ? at : step > 0 ? -1 : n;
   const fits = (v: Visual) => !reducedMotion || CALM.length === 0 || v.calm;
   for (let i = 1; i <= n; i++) {
-    const v = VISUALS[(((from + step * i) % n) + n) % n];
-    if (fits(v) && v.id !== currentId) return v;
+    const v = visuals[(((from + step * i) % n) + n) % n];
+    if (fits(v) && v.id !== current) return v;
   }
-  return VISUALS[at >= 0 ? at : 0];
+  return visuals[at >= 0 ? at : 0];
 }

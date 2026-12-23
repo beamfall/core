@@ -406,8 +406,36 @@ describe("Renderer geometry (CORE-2516)", () => {
       for (let i = 0; i < 17 + BLACK_FRAMES; i++) frame(125);
     };
     const limiter = () => (r.size as { limiter: Limiter }).limiter;
-    return { r, renderer, flash, draw, drawIn, through, limiter, fadeGrant, ...recorded };
+    return { r, renderer, flash, draw, drawIn, through, limiter, fadeGrant, gl, ...recorded };
   };
+
+  it("draws from its own quad after another renderer of the canvas is disposed", () => {
+    const { draw, r, gl } = make();
+    const quad = {};
+    let bound: unknown = null;
+    let attribute: unknown = {};
+    const drawnFrom: unknown[] = [];
+    const ARRAY_BUFFER = 0x8892;
+    const calls: Record<string | symbol, unknown> = {
+      ARRAY_BUFFER,
+      bindBuffer: (target: number, buffer: unknown) => {
+        if (target === ARRAY_BUFFER) bound = buffer;
+      },
+      vertexAttribPointer: () => {
+        attribute = bound;
+      },
+      drawArrays: () => drawnFrom.push(attribute),
+    };
+    const shared = new Proxy(gl, { get: (target, key) => calls[key] ?? target[key] });
+    r.quad = quad;
+    r.gl = shared;
+    r.flash = new FrameLimiter(shared as unknown as WebGL2RenderingContext, new Array(6));
+    // The other renderer's dispose deleted the quad the shared attribute pointed to.
+    attribute = null;
+    draw(640, 360);
+    expect(drawnFrom.length).toBeGreaterThan(0);
+    expect(new Set(drawnFrom)).toEqual(new Set([quad]));
+  });
 
   it("keeps both histories separate while recycling the third target for the blend", () => {
     const { draw, r } = make();

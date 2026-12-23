@@ -21,20 +21,20 @@ export class ExtractedPalette {
         wasm.__wbg_extractedpalette_free(ptr, 0);
     }
     /**
-     * Vibrant accent colour as `0xRRGGBB` (`>= minContrast` over backdrop).
-     * @returns {number}
-     */
-    get accent() {
-        const ret = wasm.extractedpalette_accent(this.__wbg_ptr);
-        return ret >>> 0;
-    }
-    /**
      * Minimum WCAG 2.1 contrast ratio of `accent` across `[backdrop, backdropSecondary]`.
      * @returns {number}
      */
     get accentContrast() {
         const ret = wasm.extractedpalette_accent_contrast(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * Vibrant accent colour as `0xRRGGBB` (`>= minContrast` over backdrop).
+     * @returns {number}
+     */
+    get accent() {
+        const ret = wasm.extractedpalette_accent(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * Primary ambient backdrop colour as `0xRRGGBB`.
@@ -61,14 +61,6 @@ export class ExtractedPalette {
         return ret >>> 0;
     }
     /**
-     * Primary foreground ink colour as `0xRRGGBB` (`>= minContrast` over backdrop).
-     * @returns {number}
-     */
-    get ink() {
-        const ret = wasm.extractedpalette_ink(this.__wbg_ptr);
-        return ret >>> 0;
-    }
-    /**
      * Minimum WCAG 2.1 contrast ratio of `ink` across `[backdrop, backdropSecondary]`.
      * @returns {number}
      */
@@ -77,11 +69,11 @@ export class ExtractedPalette {
         return ret;
     }
     /**
-     * Secondary foreground ink colour as `0xRRGGBB` (`>= minContrast` over backdrop).
+     * Primary foreground ink colour as `0xRRGGBB` (`>= minContrast` over backdrop).
      * @returns {number}
      */
-    get inkSecondary() {
-        const ret = wasm.extractedpalette_ink_secondary(this.__wbg_ptr);
+    get ink() {
+        const ret = wasm.extractedpalette_ink(this.__wbg_ptr);
         return ret >>> 0;
     }
     /**
@@ -91,6 +83,14 @@ export class ExtractedPalette {
     get inkSecondaryContrast() {
         const ret = wasm.extractedpalette_ink_secondary_contrast(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * Secondary foreground ink colour as `0xRRGGBB` (`>= minContrast` over backdrop).
+     * @returns {number}
+     */
+    get inkSecondary() {
+        const ret = wasm.extractedpalette_ink_secondary(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * Whether the generated ambient backdrop is dark.
