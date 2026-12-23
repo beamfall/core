@@ -179,6 +179,13 @@ func TestMuteBroadCategoryYieldsToPositiveSignal(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustReport(t, st, profile, watching, 30, 120, false) // active CW
+	// A later partial Channel play leaves that resume point alone (ADR-0214 B).
+	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+		ProfileID: profile, MediaID: watching,
+		PositionSeconds: 20, DurationSeconds: 120, ChannelContext: true,
+	}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
 	// A Channel's partial play is not continue-watching (ADR-0158 Decision 4).
 	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
 		ProfileID: profile, MediaID: grazed,

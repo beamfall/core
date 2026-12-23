@@ -438,6 +438,26 @@ const positionAdvancedPredicate = `
 	OR excluded.event_time_ms IS NULL
 	OR excluded.event_time_ms >= playback_progress.event_time_ms`
 
+// channelGrazePredicate is the ON CONFLICT test for a partial Channel play
+// arriving on a resume point left by direct playback.
+const channelGrazePredicate = `
+	excluded.channel_context = 1 AND excluded.watched = 0
+	AND playback_progress.channel_context = 0 AND playback_progress.watched = 0
+	AND playback_progress.position_seconds > 0`
+
+// progressAdvancedPredicate is positionAdvancedPredicate plus ADR-0214 B:
+// between two partial plays, direct playback keeps the resume point over a
+// Channel play whichever is newer or arrives first. An offline direct play
+// synced after the Channel play still loses to a completion newer than it.
+const progressAdvancedPredicate = `
+	CASE
+	WHEN ` + channelGrazePredicate + ` THEN 0
+	WHEN excluded.channel_context = 0 AND excluded.watched = 0 AND excluded.position_seconds > 0
+	  AND playback_progress.channel_context = 1 AND playback_progress.watched = 0
+	THEN excluded.event_time_ms IS NULL OR playback_progress.last_played_at_ms IS NULL
+	  OR excluded.event_time_ms >= playback_progress.last_played_at_ms
+	ELSE (` + positionAdvancedPredicate + `) END`
+
 func optionalInt(set bool, value int) *int {
 	if !set {
 		return nil
