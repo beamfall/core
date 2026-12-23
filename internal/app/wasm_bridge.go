@@ -1622,7 +1622,11 @@ type wasmMatchScorer struct {
 }
 
 func (s *wasmMatchScorer) Score(candidate plugin.Candidate, parsed plugin.ParsedMedia) float64 {
-	score, err := s.host.ScoreCandidate(context.Background(), s.pluginID, "", candidate, parsed)
+	return s.ScoreContext(context.Background(), candidate, parsed)
+}
+
+func (s *wasmMatchScorer) ScoreContext(ctx context.Context, candidate plugin.Candidate, parsed plugin.ParsedMedia) float64 {
+	score, err := s.host.ScoreCandidate(ctx, s.pluginID, "", candidate, parsed)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warn("WASM match scorer failed", "plugin", s.pluginID, "error", err)
@@ -1639,6 +1643,12 @@ func registerWASMIdentifyScorers(service *identify.Service, host *wasmrt.Host, l
 	const defaultWASMThreshold = 0.8
 	for _, id := range host.LoadedIDs() {
 		if !host.HasCapability(id, "scorer") {
+			continue
+		}
+		if service.HasScorer(string(id)) {
+			if logger != nil {
+				logger.Warn("skipping WASM scorer; compiled scorer already registered", "plugin", id)
+			}
 			continue
 		}
 		threshold := defaultWASMThreshold

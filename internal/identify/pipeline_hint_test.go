@@ -2,7 +2,7 @@ package identify_test
 
 import (
 	"context"
-	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/beamfall/core/internal/identify"
@@ -30,7 +30,7 @@ func (e *hintEngine) Lookup(_ context.Context, _ plugin.ScraperSpec, id string, 
 	if result, ok := e.records[id]; ok {
 		return result, nil
 	}
-	return scrape.Result{}, errors.New("scrape: document request returned 404")
+	return scrape.Result{}, scrape.NewStatusError("demo", http.StatusNotFound)
 }
 
 // recordingPins is a MatchPinStore that also records pin writes.
@@ -95,8 +95,8 @@ func TestAutoIdentifyProviderHintSkipsSearch(t *testing.T) {
 	if len(engine.lookups) != 1 || engine.lookups[0] != "603" || st.calls != 1 {
 		t.Fatalf("lookups = %v, writes = %d; want one lookup of 603 and one write", engine.lookups, st.calls)
 	}
-	if len(pins.set) != 1 || pins.set[0] != "sha256:matrix" {
-		t.Fatalf("pinned %v, want the file's fingerprint", pins.set)
+	if len(pins.set) != 0 {
+		t.Fatalf("pinned %v, want provider-ID hint not to set operator match_pinned", pins.set)
 	}
 	if len(queue.queued) != 0 || len(queue.cleared) != 1 {
 		t.Fatalf("queue = %#v, want no row and the stale row cleared", queue)

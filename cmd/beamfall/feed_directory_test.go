@@ -897,3 +897,28 @@ func TestFeedDirectoryReturnsPastedAtomFeedBeforeEntryAlternates(t *testing.T) {
 		t.Fatalf("resolved base+href = (%v, %v), want path /feeds/updates.xml", resolved, err)
 	}
 }
+
+func TestFeedDirectorySearcherImplementsResponseDoer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "15")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"status":"rate_limited"}`)
+	}))
+	defer server.Close()
+
+	engine := scrape.New(scrape.WithInsecureLoopback())
+	searcher := newTestFeedDirectorySearcher(t, engine, nil, server.URL, "/search?term={query}", time.Now)
+	resp, err := searcher.FetchResponse(t.Context(), server.URL+"/search?term=test", nil)
+	if err != nil {
+		t.Fatalf("FetchResponse: %v", err)
+	}
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("StatusCode = %d, want 429", resp.StatusCode)
+	}
+	if len(resp.Header["Retry-After"]) == 0 || resp.Header["Retry-After"][0] != "15" {
+		t.Fatalf("Retry-After header = %v, want [15]", resp.Header["Retry-After"])
+	}
+	if string(resp.Body) != `{"status":"rate_limited"}` {
+		t.Fatalf("Body = %q", resp.Body)
+	}
+}

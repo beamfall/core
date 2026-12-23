@@ -10,6 +10,7 @@ import (
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 // UnmatchedStore is the Unmatched-queue write seam;
@@ -98,19 +99,43 @@ func (s *Service) embeddedCandidateIDs(ctx context.Context, mediaID store.MediaI
 // preferEmbedded applies an embedded ID to the scored choice: the candidate
 // carrying it wins and applies, and with no such candidate nothing applies,
 // because a different provider item would contradict the file (CORE-3027).
+// Multiple distinct IDs in embedded conflict and fail closed.
 // A parser hint (veto false) only picks: an item NFO's ID never names its
 // series candidate, so with no candidate carrying it the scored choice stands.
-func (s *Service) preferEmbedded(pluginID string, candidates []Candidate, parsed ParsedMedia, embedded []string, veto bool, best Candidate, decision MatchDecision, hasBest bool) (Candidate, MatchDecision, bool) {
+func (s *Service) preferEmbedded(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidates []Candidate, parsed ParsedMedia, embedded []string, veto bool, best Candidate, decision MatchDecision, hasBest bool) (Candidate, MatchDecision, bool) {
 	if len(embedded) == 0 {
 		return best, decision, hasBest
 	}
-	for _, candidate := range candidates {
-		for _, id := range embedded {
-			if strings.EqualFold(strings.TrimSpace(candidate.ID), id) {
-				matched := s.ScoreMatch(pluginID, candidate, parsed)
-				matched.AutoApply = matched.Scored
-				return candidate, matched, true
+	distinct := make([]string, 0, len(embedded))
+	for _, raw := range embedded {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		dup := false
+		for _, seen := range distinct {
+			if strings.EqualFold(seen, id) {
+				dup = true
+				break
 			}
+		}
+		if !dup {
+			distinct = append(distinct, id)
+		}
+	}
+	if len(distinct) == 0 {
+		return best, decision, hasBest
+	}
+	if len(distinct) > 1 {
+		decision.AutoApply = false
+		return best, decision, hasBest
+	}
+	target := distinct[0]
+	for _, candidate := range candidates {
+		if strings.EqualFold(strings.TrimSpace(candidate.ID), target) {
+			matched := s.scoreCandidate(ctx, pluginID, scraper, candidate, parsed)
+			matched.AutoApply = matched.Scored
+			return candidate, matched, true
 		}
 	}
 	if veto {
@@ -153,10 +178,26 @@ type AutoOutcome struct {
 // MatchSourceSearch marks an Applied match chosen by search and scoring.
 const MatchSourceSearch = "search"
 
-// matchPinWriter is the optional pin write side of the MatchPinStore;
-// *store.Store satisfies it. A hint match is pinned through it.
-type matchPinWriter interface {
-	SetMatchPinned(ctx context.Context, fingerprint string, pinned bool) (bool, error)
+// DefaultAmbiguityMargin is the minimum score lead over the runner-up required
+// for AutoIdentify and Fix Match ranking to consider the top match unambiguous.
+const DefaultAmbiguityMargin = 0.05
+
+// SetAmbiguityMargin configures the fail-closed ambiguity margin (default 0.05).
+// Negative values clamp to 0 (exact-tie only).
+func (s *Service) SetAmbiguityMargin(margin float64) {
+	if margin < 0 {
+		margin = 0
+	}
+	s.ambiguityMargin = margin
+	s.hasAmbiguityMargin = true
+}
+
+// AmbiguityMargin returns the configured ambiguity margin.
+func (s *Service) AmbiguityMargin() float64 {
+	if !s.hasAmbiguityMargin {
+		return DefaultAmbiguityMargin
+	}
+	return s.ambiguityMargin
 }
 
 // Why AutoIdentify skipped an item. A skip writes nothing, not even an
@@ -234,9 +275,13 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	}
 	best, decision, hasBest := s.bestCandidate(ctx, pluginID, scraper, candidates, parsed)
 	if len(recorded) > 0 {
-		best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, recorded, true, best, decision, hasBest)
+		if hinted != "" && !containsFold(recorded, hinted) {
+			decision.AutoApply = false
+		} else {
+			best, decision, hasBest = s.preferEmbedded(ctx, pluginID, scraper, candidates, parsed, recorded, true, best, decision, hasBest)
+		}
 	} else if hinted != "" {
-		best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, []string{hinted}, false, best, decision, hasBest)
+		best, decision, hasBest = s.preferEmbedded(ctx, pluginID, scraper, candidates, parsed, []string{hinted}, false, best, decision, hasBest)
 	}
 	// A Fix Match can land while the provider search runs. It pins the file
 	// under this lock, so check the pin again before writing: the operator's
@@ -247,12 +292,15 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 		return skipped(SkipPinned), err
 	}
 	if hasBest && decision.AutoApply {
-		if err := s.apply(ctx, mediaID, pluginID, scraper.ID, best.ID, store.MediaMetadata{}); err != nil {
+		clearedInTx, err := s.applyAuto(ctx, mediaID, pluginID, scraper.ID, best.ID)
+		if err != nil {
 			return AutoOutcome{}, err
 		}
-		// A successful auto-apply clears any stale queue row from a prior scan.
-		if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
-			return AutoOutcome{}, err
+		if !clearedInTx {
+			// A successful auto-apply clears any stale queue row from a prior scan.
+			if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
+				return AutoOutcome{}, err
+			}
 		}
 		return AutoOutcome{Applied: true, ScraperID: scraper.ID, Decision: decision, MatchSource: MatchSourceSearch}, nil
 	}
@@ -284,6 +332,15 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 // finds nothing (a stale or mistyped ID) is logged and the search runs as if
 // no hint had been carried; nothing is queued for the hint. The caller has
 // already checked the operator pin, which the hint never overrides.
+func containsFold(values []string, target string) bool {
+	for _, v := range values {
+		if strings.EqualFold(strings.TrimSpace(v), target) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, pluginID, fingerprint string, scraper plugin.ScraperSpec, parsed ParsedMedia) (AutoOutcome, bool, error) {
 	ids := nativeHintIDs(scraper, parsed.ProviderIDs)
 	if len(ids) == 0 {
@@ -295,7 +352,7 @@ func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, 
 		return skipped(SkipPinned), true, err
 	}
 	for _, id := range ids {
-		err := s.apply(ctx, mediaID, pluginID, scraper.ID, id, store.MediaMetadata{})
+		lookup, err := s.lookupForApply(ctx, mediaID, pluginID, scraper.ID, id, store.MediaMetadata{})
 		var failed hintLookupError
 		if errors.As(err, &failed) {
 			slog.Info("identify: provider-ID hint did not resolve; searching", "plugin", pluginID, "scraper", scraper.ID, "id", id, "error", err.Error())
@@ -304,13 +361,39 @@ func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, 
 		if err != nil {
 			return AutoOutcome{}, false, err
 		}
-		if pins, ok := s.pins.(matchPinWriter); ok && fingerprint != "" {
-			if _, err := pins.SetMatchPinned(ctx, fingerprint, true); err != nil {
-				return AutoOutcome{}, false, err
+		if parsed.HintSource == sdk.ParseHintSourceNFO && parsed.Year > 0 && lookup.metadata.Year != nil && *lookup.metadata.Year > 0 {
+			diff := *lookup.metadata.Year - parsed.Year
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 1 {
+				slog.Info("identify: NFO provider-ID hint year mismatch; queuing unmatched",
+					"plugin", pluginID, "scraper", scraper.ID, "id", id,
+					"parsedYear", parsed.Year, "lookupYear", *lookup.metadata.Year)
+				candidateTitle := ""
+				if lookup.metadata.Title != nil {
+					candidateTitle = *lookup.metadata.Title
+				}
+				if err := s.queue.QueueUnmatched(ctx, store.UnmatchedItem{
+					MediaID:        mediaID,
+					PluginID:       pluginID,
+					ScraperID:      scraper.ID,
+					CandidateID:    id,
+					CandidateTitle: candidateTitle,
+				}); err != nil {
+					return AutoOutcome{}, false, err
+				}
+				return AutoOutcome{Queued: true, ScraperID: scraper.ID}, true, nil
 			}
 		}
-		if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
+		clearedInTx, err := s.commitLookedUp(ctx, mediaID, pluginID, scraper.ID, id, store.MediaMetadata{}, nil, lookup, true)
+		if err != nil {
 			return AutoOutcome{}, false, err
+		}
+		if !clearedInTx {
+			if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
+				return AutoOutcome{}, false, err
+			}
 		}
 		return AutoOutcome{Applied: true, ScraperID: scraper.ID, MatchSource: "hint:" + string(parsed.HintSource)}, true, nil
 	}
@@ -400,21 +483,28 @@ func (s *Service) QueueManual(ctx context.Context, mediaID store.MediaID, plugin
 // the scorer the source returns for it (CORE-0362).
 func (s *Service) bestCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidates []Candidate, parsed ParsedMedia) (Candidate, MatchDecision, bool) {
 	var (
-		best      Candidate
-		bestDec   MatchDecision
-		hasBest   bool
-		tiedAtTop bool
+		best            Candidate
+		bestDec         MatchDecision
+		hasBest         bool
+		secondBestScore float64
+		hasSecondBest   bool
 	)
 	for _, candidate := range candidates {
 		decision := s.scoreCandidate(ctx, pluginID, scraper, candidate, parsed)
 		switch {
 		case !hasBest || decision.Score > bestDec.Score:
-			best, bestDec, hasBest, tiedAtTop = candidate, decision, true, false
-		case decision.Score == bestDec.Score && candidate.ID != best.ID:
-			tiedAtTop = true
+			if hasBest && candidate.ID != best.ID {
+				secondBestScore = bestDec.Score
+				hasSecondBest = true
+			}
+			best, bestDec, hasBest = candidate, decision, true
+		case candidate.ID != best.ID && (!hasSecondBest || decision.Score > secondBestScore):
+			secondBestScore = decision.Score
+			hasSecondBest = true
 		}
 	}
-	if tiedAtTop {
+	margin := s.AmbiguityMargin()
+	if hasBest && hasSecondBest && (bestDec.Score == secondBestScore || bestDec.Score-secondBestScore < margin) {
 		bestDec.AutoApply = false // ambiguous top — defer to manual (fail-closed)
 	}
 	return best, bestDec, hasBest

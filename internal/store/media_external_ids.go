@@ -278,6 +278,17 @@ func mediaIDsByExternalIDFrom(ctx context.Context, reader *sql.DB, query string,
 	return ids, rows.Err()
 }
 
+// purgeAutoDerivedMediaExternalIDsTx removes identification/scraper-derived
+// external IDs for mediaID when its matched candidate changes, preserving
+// subscription feed GUIDs and provisional GUIDs.
+func purgeAutoDerivedMediaExternalIDsTx(ctx context.Context, tx *sql.Tx, mediaID MediaID) error {
+	_, err := tx.ExecContext(ctx, `
+		DELETE FROM media_external_id
+		WHERE media_id = ? AND scheme NOT IN (?, ?)
+	`, mediaID, subscriptionFeedGUIDScheme, ProvisionalExternalIDScheme)
+	return err
+}
+
 func validExternalIDScheme(scheme string) bool {
 	if scheme == "" {
 		return false

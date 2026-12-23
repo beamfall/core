@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"net/http"
 	"slices"
 	"sort"
 	"strconv"
@@ -204,6 +205,14 @@ type MediaHintSource interface {
 	ParsedMediaHints(ctx context.Context, mediaID store.MediaID, pluginID string) (map[string]string, error)
 }
 
+// MediaParsedSource is optionally implemented by a MediaTitleSource. It
+// supplies the plugin parser's full ParsedMedia for a Media item's primary
+// file, so health remediation can re-run AutoIdentify with the plugin-parsed
+// class and hints rather than Core's media.Class.
+type MediaParsedSource interface {
+	ParsedMedia(ctx context.Context, mediaID store.MediaID, pluginID string) (ParsedMedia, bool, error)
+}
+
 // Candidate is one identification candidate from a scraper search.
 type Candidate = sdk.Candidate
 
@@ -237,6 +246,11 @@ type Service struct {
 	folderOwners []FolderOwnerRule
 	// writes serializes ordinal changes, lookups and hydration per Media item.
 	writes mediaWriteLocks
+	// ambiguityMargin is the minimum score lead required for AutoIdentify and
+	// Fix Match candidate ranking to treat a top candidate as unambiguous.
+	// Defaults to DefaultAmbiguityMargin (0.05).
+	ambiguityMargin    float64
+	hasAmbiguityMargin bool
 }
 
 // mediaWriteLocks hands out one mutex per Media item, dropping it once no
@@ -277,7 +291,17 @@ func (l *mediaWriteLocks) lock(id store.MediaID) func() {
 
 // NewService wires the identification service.
 func NewService(engine Engine, bundles Bundles, store MetadataStore) *Service {
-	return &Service{engine: engine, bundles: bundles, store: store}
+	return &Service{engine: engine, bundles: bundles, store: store, ambiguityMargin: DefaultAmbiguityMargin, hasAmbiguityMargin: true}
+}
+
+// ParsedMediaFor returns the plugin parser's ParsedMedia for mediaID's primary
+// file when the wired MediaTitleSource implements MediaParsedSource.
+func (s *Service) ParsedMediaFor(ctx context.Context, mediaID store.MediaID, pluginID string) (ParsedMedia, bool, error) {
+	source, ok := s.titles.(MediaParsedSource)
+	if !ok {
+		return ParsedMedia{}, false, nil
+	}
+	return source.ParsedMedia(ctx, mediaID, pluginID)
 }
 
 // SetArtwork wires scraped-artwork application: Apply downloads the chosen
@@ -1045,12 +1069,32 @@ func (s *Service) apply(ctx context.Context, mediaID store.MediaID, pluginID, sc
 	return err
 }
 
-func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata, fix *FixMatchRequest) (store.IdentificationReceipt, error) {
+type mediaIdentificationCommitter interface {
+	CommitMediaIdentification(ctx context.Context, id store.MediaID, commit store.IdentificationCommit) (store.IdentificationReceipt, error)
+}
+
+func (s *Service) applyAuto(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string) (clearedInTx bool, err error) {
+	lookup, err := s.lookupForApply(ctx, mediaID, pluginID, scraperID, candidateID, store.MediaMetadata{})
+	if err != nil {
+		return false, err
+	}
+	return s.commitLookedUp(ctx, mediaID, pluginID, scraperID, candidateID, store.MediaMetadata{}, nil, lookup, true)
+}
+
+type lookedUpApply struct {
+	bundle   plugin.Bundle
+	spec     plugin.ScraperSpec
+	result   scrape.Result
+	placed   *store.MediaOrdinal
+	metadata store.MediaMetadata
+}
+
+func (s *Service) lookupForApply(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata) (lookedUpApply, error) {
 	if mediaID == "" {
-		return store.IdentificationReceipt{}, errors.New("identify: media ID is required")
+		return lookedUpApply{}, errors.New("identify: media ID is required")
 	}
 	if strings.TrimSpace(candidateID) == "" {
-		return store.IdentificationReceipt{}, errors.New("identify: candidate ID is required")
+		return lookedUpApply{}, errors.New("identify: candidate ID is required")
 	}
 	if store.ExpectedArtworkOwner(ctx) == "" {
 		if owners, ok := s.store.(interface {
@@ -1058,19 +1102,54 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		}); ok {
 			owner, err := owners.MediaLibrary(ctx, mediaID)
 			if err != nil {
-				return store.IdentificationReceipt{}, err
+				return lookedUpApply{}, err
 			}
 			ctx = store.WithArtworkOwner(ctx, owner)
 		}
 	}
 	bundle, spec, result, placed, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
 	if err != nil {
-		return store.IdentificationReceipt{}, hintLookupError{err}
+		if ctx.Err() == nil && !scrape.IsTransient(err) {
+			if status, ok := scrape.HTTPStatus(err); ok && (status == http.StatusNotFound || status == http.StatusGone) {
+				return lookedUpApply{}, hintLookupError{err}
+			}
+		}
+		return lookedUpApply{}, err
 	}
 	metadata := metadataFromResult(result)
 	if metadata.Title == nil && metadata.Summary == nil && metadata.Year == nil && metadata.SortTitle == nil {
-		return store.IdentificationReceipt{}, hintLookupError{fmt.Errorf("identify: scraper %q returned no usable fields", scraperID)}
+		return lookedUpApply{}, hintLookupError{fmt.Errorf("identify: scraper %q returned no usable fields", scraperID)}
 	}
+	return lookedUpApply{bundle: bundle, spec: spec, result: result, placed: placed, metadata: metadata}, nil
+}
+
+func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata, fix *FixMatchRequest) (store.IdentificationReceipt, error) {
+	lookup, err := s.lookupForApply(ctx, mediaID, pluginID, scraperID, candidateID, edit)
+	if err != nil {
+		return store.IdentificationReceipt{}, err
+	}
+	var receipt store.IdentificationReceipt
+	if fix != nil {
+		receipt, err = s.commitLookedUpFix(ctx, mediaID, pluginID, scraperID, candidateID, edit, fix, lookup)
+		return receipt, err
+	}
+	_, err = s.commitLookedUp(ctx, mediaID, pluginID, scraperID, candidateID, edit, nil, lookup, false)
+	return receipt, err
+}
+
+func (s *Service) commitLookedUp(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata, fix *FixMatchRequest, lookup lookedUpApply, clearUnmatched bool) (bool, error) {
+	if store.ExpectedArtworkOwner(ctx) == "" {
+		if owners, ok := s.store.(interface {
+			MediaLibrary(context.Context, store.MediaID) (store.LibraryID, error)
+		}); ok {
+			owner, err := owners.MediaLibrary(ctx, mediaID)
+			if err != nil {
+				return false, err
+			}
+			ctx = store.WithArtworkOwner(ctx, owner)
+		}
+	}
+	bundle, spec, result, placed, metadata := lookup.bundle, lookup.spec, lookup.result, lookup.placed, lookup.metadata
 	if metadata.SortTitle == nil {
 		// A candidate without a sort title retracts one an earlier
 		// identification supplied; the store leaves an admin's value alone.
@@ -1087,11 +1166,66 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	metadata.ClearOrdinal = edit.ClearOrdinal
 	metadata.Artwork = s.committedArtwork(result)
 	provenance := store.MediaMetadataProvenance{PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID}
-	// A request that cannot hydrate is refused before anything commits, so an
-	// ordinal edit is never published by a request that could not finish.
-	// Hydration then follows the commit: it reads the committed year and the
-	// settled container chain, and a rejected commit leaves every link as it
-	// was. Its writes are idempotent, so a retry after a failed write converges.
+	if len(result.Entities) > 0 && s.entities == nil {
+		return false, fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
+	}
+	manual := s.effectiveOperatorOrdinal(ctx, mediaID, edit)
+	fields := withPlacedOrdinal(identifiedMediaFields(bundle, spec, result), placed)
+	if len(fields)+len(result.Entities)+len(metadata.Artwork)+len(edit.ClearLocks) > store.MaxIdentificationChanges {
+		return false, store.ErrIdentificationTooManyChanges
+	}
+	clearedInTx := false
+	if clearUnmatched {
+		if committer, ok := s.store.(mediaIdentificationCommitter); ok {
+			if _, err := committer.CommitMediaIdentification(ctx, mediaID, store.IdentificationCommit{
+				Metadata:       metadata,
+				Provenance:     provenance,
+				Fields:         fields,
+				ClearUnmatched: true,
+			}); err != nil {
+				return false, err
+			}
+			clearedInTx = true
+		} else if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
+			return false, err
+		}
+	} else if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
+		return false, err
+	}
+	if _, err := s.applyEntities(ctx, mediaID, bundle, spec, result, manual); err != nil {
+		return clearedInTx, err
+	}
+	s.applyArtwork(ctx, mediaID, pluginID, scraperID, result)
+	return clearedInTx, nil
+}
+
+func (s *Service) commitLookedUpFix(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata, fix *FixMatchRequest, lookup lookedUpApply) (store.IdentificationReceipt, error) {
+	if store.ExpectedArtworkOwner(ctx) == "" {
+		if owners, ok := s.store.(interface {
+			MediaLibrary(context.Context, store.MediaID) (store.LibraryID, error)
+		}); ok {
+			owner, err := owners.MediaLibrary(ctx, mediaID)
+			if err != nil {
+				return store.IdentificationReceipt{}, err
+			}
+			ctx = store.WithArtworkOwner(ctx, owner)
+		}
+	}
+	bundle, spec, result, placed, metadata := lookup.bundle, lookup.spec, lookup.result, lookup.placed, lookup.metadata
+	if metadata.SortTitle == nil {
+		none := ""
+		metadata.SortTitle = &none
+	}
+	if metadata.Title != nil {
+		title := s.appliedTitle(ctx, mediaID, pluginID, *metadata.Title, identifiedFieldTexts(bundle, spec, result))
+		metadata.Title = &title
+	}
+	metadata.ClearLocks = edit.ClearLocks
+	metadata.OperatorOrdinal = edit.OperatorOrdinal
+	metadata.OrdinalActor = edit.OrdinalActor
+	metadata.ClearOrdinal = edit.ClearOrdinal
+	metadata.Artwork = s.committedArtwork(result)
+	provenance := store.MediaMetadataProvenance{PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID}
 	if len(result.Entities) > 0 && s.entities == nil {
 		return store.IdentificationReceipt{}, fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
 	}
@@ -1101,7 +1235,8 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		return store.IdentificationReceipt{}, store.ErrIdentificationTooManyChanges
 	}
 	var receipt store.IdentificationReceipt
-	if committer, ok := s.store.(fixMatchCommitter); fix != nil && ok {
+	var err error
+	if committer, ok := s.store.(fixMatchCommitter); ok {
 		commit := store.FixMatchCommit{
 			IdentificationCommit: store.IdentificationCommit{
 				RequestID:        fix.RequestID,
@@ -1129,10 +1264,8 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	if err != nil {
 		return store.IdentificationReceipt{}, err
 	}
-	if fix != nil {
-		if err := s.lockAssignedRelations(ctx, *fix, edit.OperatorOrdinal, links); err != nil {
-			return store.IdentificationReceipt{}, err
-		}
+	if err := s.lockAssignedRelations(ctx, *fix, edit.OperatorOrdinal, links); err != nil {
+		return store.IdentificationReceipt{}, err
 	}
 	s.applyArtwork(ctx, mediaID, pluginID, scraperID, result)
 	return receipt, nil
@@ -1408,11 +1541,11 @@ func mediaFieldFromValue(name, fieldType, raw string) (store.MediaField, bool) {
 func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bundle plugin.Bundle, spec plugin.ScraperSpec, result scrape.Result, manual *store.MediaOrdinal) ([]store.EntityRelation, error) {
 	holders := ContainerRelations(bundle)
 	writer := relationWriter(bundle, spec)
-	if err := s.clearStaleHolderLinks(ctx, mediaID, spec, writer, holders, result); err != nil {
-		return nil, err
-	}
 	if len(result.Entities) == 0 {
-		return nil, s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, nil)
+		if err := s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, nil); err != nil {
+			return nil, err
+		}
+		return nil, s.clearStaleHolderLinks(ctx, mediaID, spec, writer, holders, result)
 	}
 	if s.entities == nil {
 		return nil, fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
@@ -1500,6 +1633,9 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 		}
 	}
 	if err := s.applyContainerEntities(ctx, mediaID, library, bundle, containers, holderLinks, manual); err != nil {
+		return nil, err
+	}
+	if err := s.clearStaleHolderLinks(ctx, mediaID, spec, writer, holders, result); err != nil {
 		return nil, err
 	}
 	return single, s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, keep)

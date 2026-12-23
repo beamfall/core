@@ -49,6 +49,7 @@ type IdentificationCommit struct {
 	ClearLocalLocks  []string
 	ExpectState      string
 	ExtraChangeCount int
+	ClearUnmatched   bool
 }
 
 // IdentificationReceipt is the committed revision of an identification.
@@ -356,6 +357,11 @@ func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit Ide
 	if err := enqueueArtworkActionsTx(ctx, tx, id, revision, commit, now); err != nil {
 		return IdentificationReceipt{}, err
 	}
+	if commit.ClearUnmatched {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM unmatched_queue WHERE media_id = ?", id); err != nil {
+			return IdentificationReceipt{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return IdentificationReceipt{}, err
 	}
@@ -424,6 +430,16 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 		return 0, err
 	}
 	changes += retracted
+	if candidateChanged, err := identificationCandidateChangedTx(ctx, tx, id, commit.Provenance); err != nil {
+		return 0, err
+	} else if candidateChanged {
+		if err := purgeScraperArtworkCandidatesTx(ctx, tx, id); err != nil {
+			return 0, err
+		}
+		if err := purgeAutoDerivedMediaExternalIDsTx(ctx, tx, id); err != nil {
+			return 0, err
+		}
+	}
 	if err := upsertMediaMetadataProvenance(ctx, tx, id, commit.Provenance); err != nil {
 		return 0, err
 	}
@@ -459,6 +475,26 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 		}
 	}
 	return changes, nil
+}
+
+func identificationCandidateChangedTx(ctx context.Context, tx *sql.Tx, id MediaID, next MediaMetadataProvenance) (bool, error) {
+	var pluginID, scraperID, candidateID string
+	err := tx.QueryRowContext(ctx,
+		`SELECT plugin_id, scraper_id, candidate_id FROM media_metadata_provenance WHERE media_id = ?`, id).
+		Scan(&pluginID, &scraperID, &candidateID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return pluginID != next.PluginID || scraperID != next.ScraperID || candidateID != next.CandidateID, nil
+}
+
+func purgeScraperArtworkCandidatesTx(ctx context.Context, tx *sql.Tx, id MediaID) error {
+	_, err := tx.ExecContext(ctx,
+		`DELETE FROM artwork_candidate WHERE media_id = ? AND (plugin_id <> '' OR scraper_id <> '')`, id)
+	return err
 }
 
 func appendIdentificationRevisionTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit, digest, kind, detail string, now time.Time) (int64, error) {
