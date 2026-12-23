@@ -8,6 +8,8 @@ const ENTITY = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][\da-z]{1,30});/gi;
 const PARAGRAPH = /^<\/?(?:blockquote|center|div|dl|figure|h[1-6]|hr|ol|p|pre|section|table|ul)\b/i;
 const LINE = /^<(?:br|\/?(?:dd|dt|li|tr))\b/i;
 const CELL = /^<\/?t[dh]\b/i;
+// Two or more blank lines in a row; feeds often pad paragraphs this way.
+const BLANK_LINES = /\n(?:[^\S\n]*\n){2,}/g;
 
 function separator(tag: string): string {
   if (PARAGRAPH.test(tag)) return "\n\n";
@@ -28,11 +30,11 @@ function decodeEntity(entity: string): string {
 /**
  * A description as plain text. Podcast feeds and some metadata providers send
  * HTML; its tags are dropped, blocks become paragraph breaks and character
- * references are decoded. Text without markup is returned unchanged. The result
- * is for React text nodes and is never safe to use as HTML.
+ * references are decoded. Text without markup only has its extra blank lines
+ * dropped. The result is for React text nodes and is never safe to use as HTML.
  */
 export function plainText(value: string): string {
-  if (!/[<&]/.test(value)) return value;
+  if (!/[<&]/.test(value)) return value.replace(BLANK_LINES, "\n\n");
   const stripped = value.replace(COMMENT, "").replace(HIDDEN, "");
   const markup = stripped.search(TAG) >= 0;
   const text = (
@@ -43,7 +45,7 @@ export function plainText(value: string): string {
           .replace(TAG, separator)
       : stripped
   ).replace(ENTITY, decodeEntity);
-  if (!markup) return text;
+  if (!markup) return text.replace(BLANK_LINES, "\n\n");
   return text
     .replace(/\u00a0/g, " ")
     .replace(/ *\n */g, "\n")

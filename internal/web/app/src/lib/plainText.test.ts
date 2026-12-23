@@ -47,6 +47,11 @@ describe("plainText", () => {
     }
   });
 
+  it("keeps one blank line between padded paragraphs", () => {
+    expect(plainText("One\n\n\n\nTwo")).toBe("One\n\nTwo");
+    expect(plainText("Q&A\r\n \r\n\r\nTwo")).toBe("Q&A\r\n\nTwo");
+  });
+
   it("gives one line for cards", () => {
     expect(plainTextLine("<p>One</p><p>Two</p>")).toBe("One Two");
   });

@@ -2014,22 +2014,29 @@
   line-height: 16px;
 }
 
-/* Content rating and audience score (CORE-2400): one muted line that clips
- * rather than wraps, so it never pushes the title or crowds a narrow card. */
+/* Content rating and audience score (CORE-2400): one muted line, so card
+ * heights stay even. A score that does not fit wraps out of sight whole. */
 [data-register="viewer"] .bf-card-rating {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  height: 18px;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   font-size: 12px;
-  line-height: 16px;
+  line-height: 18px;
   color: var(--text-muted);
+}
+
+[data-register="viewer"][data-poster-size="small"] :is(.bf-grid, .bf-shelf) .bf-card-rating {
+  gap: 4px;
 }
 
 [data-register="viewer"] .bf-card-cert {
   padding: 0 4px;
+  line-height: 16px;
   border: 1px solid var(--border-hairline-hover);
   border-radius: 3px;
   background: color-mix(in srgb, var(--text-primary) 5%, transparent);
@@ -2059,6 +2066,9 @@
   [data-register="viewer"] .bf-card-sub {
     font-size: 12px;
     line-height: 16px;
+  }
+  [data-register="viewer"] .bf-card-rating {
+    gap: 4px;
   }
 }
 
@@ -4103,6 +4113,9 @@
   line-height: 18px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+  /* A web address has no spaces to break at. */
+  overflow-wrap: anywhere;
 }
 
 /* ============================================================ *

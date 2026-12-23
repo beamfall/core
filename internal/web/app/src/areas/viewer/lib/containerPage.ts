@@ -169,17 +169,22 @@ export function rowOrdinals(items: readonly SourceItem[], locale: string): Map<s
       : new Set<string>();
   const out = new Map<string, string>();
   items.forEach((item, index) => {
-    const own = parts[index].filter((part) => part !== item.title && !shared.has(part));
+    const own = parts[index].filter((part) => !namesItem(part, item) && !shared.has(part));
     out.set(item.id, own.join(SUBTITLE_SEPARATOR));
   });
   return out;
+}
+
+/** Whether a subtitle part is the item's title, bare or as "S01E01 · Name". */
+function namesItem(part: string, item: SourceItem): boolean {
+  return item.title === part || item.title.endsWith(SUBTITLE_SEPARATOR + part);
 }
 
 /** The On Deck name of the next child: its subtitle, with the title added only when missing. */
 export function nextUpName(item: SourceItem, locale: string): string {
   const parts = subtitleParts(item, locale);
   if (parts.length === 0) return item.title;
-  if (!parts.includes(item.title)) parts.push(item.title);
+  if (!parts.some((part) => namesItem(part, item))) parts.push(item.title);
   return parts.join(SUBTITLE_SEPARATOR);
 }
 
@@ -190,7 +195,7 @@ export function nextUpName(item: SourceItem, locale: string): string {
  */
 export function nextUpOrdinal(item: SourceItem, locale: string): string {
   return subtitleParts(item, locale)
-    .filter((part) => part !== item.title)
+    .filter((part) => !namesItem(part, item))
     .join(" ");
 }
 

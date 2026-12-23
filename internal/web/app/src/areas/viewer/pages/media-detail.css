@@ -342,6 +342,8 @@
   -webkit-line-clamp: 3;
   line-clamp: 3;
   overflow: hidden;
+  /* Paragraph breaks would use up the three lines. */
+  white-space: normal;
 }
 
 [data-register="viewer"] .bf-detail-more {

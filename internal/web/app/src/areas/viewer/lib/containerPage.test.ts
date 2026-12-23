@@ -7,6 +7,7 @@ import {
   isRankedShelf,
   itemRuntimeSeconds,
   nextUpName,
+  nextUpOrdinal,
   rankShelfItems,
   rowOrdinals,
   siblingContainers,
@@ -204,6 +205,13 @@ describe("row ordinals and the On Deck name (CORE-2510)", () => {
     );
     expect(nextUpName(media("m1", "Countdown", "S1 · E1"), "en")).toBe("S1 · E1 · Countdown");
     expect(nextUpName(media("m1", "Countdown"), "en")).toBe("Countdown");
+  });
+
+  it("recognises a title that already carries its own ordinal", () => {
+    const item = media("m1", "S01E01 · Countdown", "S1 · E1 · Countdown");
+    expect(nextUpName(item, "en")).toBe("S1 · E1 · Countdown");
+    expect(nextUpOrdinal(item, "en")).toBe("S1 E1");
+    expect(rowOrdinals([item], "en").get("m1")).toBe("S1 · E1");
   });
 
   it("reads the runtime from the item, then its engagement, ignoring under a minute", () => {
