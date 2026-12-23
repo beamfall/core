@@ -1939,6 +1939,9 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		}
 	}
 
+	// A silent source still has a default HLS encoder profile, but there
+	// is no audio to encode when the video is copied.
+	encodeAudio := sourceHasAudio && hlsAudio.Codec != "copy"
 	if transcodeRefusal != "" {
 		// Capacity degrade (ADR-0010 §6 "drop to this quality"; PANEL-16): a real
 		// Watch-Party member blocked only by the server's concurrent-transcode cap
@@ -1968,15 +1971,14 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 					overlayApplied: true,
 				}, nil
 			}
-			audioTrackCopy := audio.overridesDefault() && videoCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 			copyGrant, copyEvidence := grant, false
-			if !barred && (audioTrackCopy || audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)) {
+			if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, audio.overridesDefault()) {
 				copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 			}
 			verdict := Decision("transcode")
 			if copyEvidence {
 				// Keep the capacity signal even when both tracks can be copied.
-				if hlsAudio.Codec == "copy" {
+				if !encodeAudio {
 					verdict = "direct-stream"
 				}
 				hls, err = s.degradedAudioCopyChoice(ctx, copyGrant, suffix, hlsAudio, expiresAt)
@@ -2012,9 +2014,8 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// rendition.
 	// A non-default audio track the client could otherwise play as-is takes
 	// the same rung: HLS maps the picked track and copies it when possible.
-	audioTrackCopy := audio.overridesDefault() && videoCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 	copyGrant, copyEvidence := grant, false
-	if !barred && (audioTrackCopy || audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)) {
+	if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, audio.overridesDefault()) {
 		copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 	}
 	if copyEvidence {
@@ -2023,7 +2024,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			return decision{}, err
 		}
 		reason := "container-remux"
-		if sourceHasAudio && hlsAudio.Codec != "copy" {
+		if encodeAudio {
 			reason = "audio-transcode-only"
 		}
 		return decision{
@@ -3453,24 +3454,12 @@ func audioOnlyCodecDeclared(media store.Media, streams []store.MediaFileStream, 
 // HDR-preservation rule applies to that swap, so a source without a recorded video stream, or
 // with HDR10+/Dolby Vision metadata, still falls through to the full transcode.
 //
-// An audio-class item never takes this rung: its only picture stream is
-// embedded art, which is not video to copy through. Its transcode is the
-// audio-only rendition (advertisedRungs).
-func audioCopyEligible(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
-	if media.Class == store.MediaClassAudio {
+// A non-default track requires remapping even if the audio is playable.
+// It cannot supply video to copy: any picture in audio Media is cover art.
+func audioCopyEligible(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay, trackOverride bool) bool {
+	if audioOnlyMedia(media) {
 		return false
 	}
-	containerDeclared := containerMatches(profile.Containers, media.Container)
-	return videoCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov) &&
-		(!containerDeclared || audioNeedsRework(streams, profile, ov))
-}
-
-// videoCopyEligible reports whether the audio-copy rung may copy this source's
-// video: the container is declared or the remux preserves HDR, no overlay
-// vetoes video passthrough, the video direct-plays, and the selected subtitle
-// needs no burn-in. audioCopyEligible adds that the rung has audio work to do;
-// a non-default audio track pick supplies that work on its own.
-func videoCopyEligible(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
 	containerDeclared := containerMatches(profile.Containers, media.Container)
 	if !containerDeclared && !remuxPreservesHDR(streams) {
 		return false
@@ -3478,7 +3467,8 @@ func videoCopyEligible(media store.Media, file store.MediaFile, streams []store.
 	if ov.vetoesVideoPassthrough(media, file, streams) {
 		return false
 	}
-	return videoDirectPlayable(media, file, streams, profile) &&
+	return (trackOverride || !containerDeclared || audioNeedsRework(streams, profile, ov)) &&
+		videoDirectPlayable(media, file, streams, profile) &&
 		subtitleFormatsCompatible(streams, profile, selectedSubtitleIndex, ov)
 }
 
@@ -3507,7 +3497,7 @@ func audioNeedsRework(streams []store.MediaFileStream, profile CapabilityProfile
 // overlay has already refused those rungs.
 func bitrateCeilingForced(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
 	return bitrateCeilingRefusedDirectPlay(media, file, streams, profile, selectedSubtitleIndex, ov) ||
-		(ov.streamCeiling() > 0 && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov.withoutClientCeiling()))
+		(ov.streamCeiling() > 0 && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov.withoutClientCeiling(), false))
 }
 
 // bitrateCeilingRefusedDirectPlay reports whether, without the viewer's

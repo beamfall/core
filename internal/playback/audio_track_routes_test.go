@@ -59,6 +59,94 @@ func TestInfoPassthroughFollowsSelectedAudioTrack(t *testing.T) {
 	}
 }
 
+func fillPartyEncoderCapacity(t *testing.T, service *Service) {
+	t.Helper()
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	t.Cleanup(func() {
+		if err := sessions.Close(); err != nil {
+			t.Errorf("close party sessions: %v", err)
+		}
+	})
+	sessions.SetTranscodeCap(1)
+	service.SetSessions(sessions)
+	service.SetPartyRoster(stubRoster{member: true})
+	startTranscode(t, sessions, SessionKey{SessionID: "session-managed", MediaID: "media-alpha"})
+}
+
+func TestSelectedAudioOnlyNeverCopiesVideo(t *testing.T) {
+	for name, degraded := range map[string]bool{"normal": false, "degraded": true} {
+		t.Run(name, func(t *testing.T) {
+			service, st, scope := capabilityTestService(t)
+			if degraded {
+				fillPartyEncoderCapacity(t, service)
+			}
+			// A declared container lets the track override reach the copy
+			// predicate without first being rejected by remuxPreservesHDR.
+			path := filepath.Join(t.TempDir(), "song.m4a")
+			if err := os.WriteFile(path, []byte("beamfall audio bytes"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			picked := 1
+			media, _, err := st.ImportMediaFile(t.Context(), store.ImportMediaFile{
+				LibraryID: "library-local", Path: path, Title: "Song", Container: "mp4", Codec: "aac",
+				Class: store.MediaClassAudio, ContentFingerprint: "fp-audio-pick", DurationSecondsHint: 30,
+				Streams: []store.MediaFileStream{audioStream(0, "aac", 2), audioStream(picked, "aac", 2)},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := service.Info(t.Context(), scope, InfoRequest{MediaID: string(media.ID), CapabilityProfile: main10_1080p, SelectedAudioIndex: &picked})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.Streams) != 1 || resp.Streams[0].Kind != "hls" {
+				t.Fatalf("want one HLS stream, got %s/%s", resp.Decision, resp.Reason)
+			}
+			grant := hlsGrant(t, resp.Streams[0].Token)
+			if grant.AudioCopy || grant.HLSCopyPeakBPS != 0 || grant.AudioStreamIndex != picked+1 || grant.Degraded != degraded {
+				t.Errorf("video copy=%v peak=%d index=%d degraded=%v", grant.AudioCopy, grant.HLSCopyPeakBPS, grant.AudioStreamIndex, grant.Degraded)
+			}
+			if rungs := resp.Streams[0].Renditions; len(rungs) != 1 || rungs[0].ID != audioOnlyRungID {
+				t.Errorf("want only the audio rendition, got %+v", rungs)
+			}
+		})
+	}
+}
+
+func TestSilentVideoRemuxClassification(t *testing.T) {
+	for name, degraded := range map[string]bool{"normal": false, "degraded": true} {
+		t.Run(name, func(t *testing.T) {
+			service, st, scope := capabilityTestService(t)
+			reason, cause := "container-remux", PlayReasonContainer
+			if degraded {
+				fillPartyEncoderCapacity(t, service)
+				reason, cause = "capacity-degraded", PlayReasonCapacity
+			}
+			profile := main10_1080p
+			profile.Containers = []string{"mp4"}
+			id := importProbedMedia(t, st, "fp-silent-remux", "mkv", "hevc", 1920, 1080,
+				[]store.MediaFileStream{videoStream("hevc", "Main 10", 0, "")})
+			resp, err := service.Info(t.Context(), scope, InfoRequest{MediaID: string(id), CapabilityProfile: profile})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Decision != "direct-stream" || resp.Reason != reason {
+				t.Errorf("got %s/%s, want direct-stream/%s", resp.Decision, resp.Reason, reason)
+			}
+			if len(resp.Streams) != 1 || resp.Streams[0].Kind != "hls" {
+				t.Fatal("want one HLS stream")
+			}
+			grant := hlsGrant(t, resp.Streams[0].Token)
+			if !grant.AudioCopy || grant.Degraded != degraded || grant.AudioStreamIndex != 0 {
+				t.Errorf("video copy=%v degraded=%v audio index=%d", grant.AudioCopy, grant.Degraded, grant.AudioStreamIndex)
+			}
+			if obs, ok := service.PlayObservation(scope.SessionID, id); !ok || obs.Method != PlayMethodRemux || obs.Reason != cause {
+				t.Errorf("observation = %+v, want remux/%s", obs, cause)
+			}
+		})
+	}
+}
+
 func TestSelectedAudioCopyClassification(t *testing.T) {
 	for _, tc := range []struct {
 		codec, output, reason string
@@ -72,12 +160,7 @@ func TestSelectedAudioCopyClassification(t *testing.T) {
 		t.Run(tc.codec+"/"+tc.reason, func(t *testing.T) {
 			service, st, scope := capabilityTestService(t)
 			if tc.degraded {
-				sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
-				defer sessions.Close()
-				sessions.SetTranscodeCap(1)
-				service.SetSessions(sessions)
-				service.SetPartyRoster(stubRoster{member: true})
-				startTranscode(t, sessions, SessionKey{SessionID: "session-managed", MediaID: "media-alpha"})
+				fillPartyEncoderCapacity(t, service)
 			}
 			profile := main10_1080p
 			profile.AudioCodecs = append([]AudioCodecCap{{Codec: "ac3", MaxChannels: 6}}, profile.AudioCodecs...)
