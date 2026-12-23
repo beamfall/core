@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -391,6 +391,80 @@ describe("MediaManagerPage", () => {
       expect.objectContaining({ offset: 500, limit: 10 }),
     );
     expect(await screen.findByText("File 4")).toBeInTheDocument();
+  });
+
+  const FILTERED = {
+    ...SAMPLE_ITEMS[0],
+    id: "m-2",
+    title: "Stalker",
+    filePath: "/media/Stalker.mkv",
+  };
+
+  it("drops a slower answer for an earlier filter", async () => {
+    let answerFirst = (_: { items: typeof SAMPLE_ITEMS; total: number }) => {};
+    vi.mocked(fetchMediaManagerItems).mockImplementation(({ filter }) =>
+      filter === "unmatched"
+        ? Promise.resolve({ items: [FILTERED], total: 1 })
+        : new Promise((resolve) => {
+            answerFirst = resolve;
+          }),
+    );
+    renderPage();
+    await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("tab", { name: /Unmatched/ }));
+    expect(await screen.findByText("Stalker")).toBeInTheDocument();
+    await act(async () => answerFirst({ items: SAMPLE_ITEMS, total: 1 }));
+    expect(screen.getByText("Stalker")).toBeInTheDocument();
+    expect(screen.queryByText("Solaris")).not.toBeInTheDocument();
+  });
+
+  it("refreshes the list on screen when the view changed during an action", async () => {
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ filter }) => ({
+      items: filter === "unmatched" ? [FILTERED] : SAMPLE_ITEMS,
+      total: 1,
+    }));
+    let finishTrash = () => {};
+    vi.mocked(deleteManagedPath).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishTrash = () => resolve(undefined as never);
+        }),
+    );
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    fireEvent.click(screen.getByRole("tab", { name: /Unmatched/ }));
+    expect(await screen.findByText("Stalker")).toBeInTheDocument();
+    vi.mocked(fetchMediaManagerItems).mockClear();
+    await act(async () => finishTrash());
+    await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalled());
+    for (const [request] of vi.mocked(fetchMediaManagerItems).mock.calls)
+      expect(request.filter).toBe("unmatched");
+    expect(await screen.findByText("Stalker")).toBeInTheDocument();
+    expect(screen.queryByText("Solaris")).not.toBeInTheDocument();
+  });
+
+  it("selects only files on screen, and starts a new view with none", async () => {
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ filter }) => ({
+      items: filter === "unmatched" ? [FILTERED] : SAMPLE_ITEMS,
+      total: 1,
+    }));
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Select Solaris"));
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Unmatched/ }));
+    expect(await screen.findByText("Stalker")).toBeInTheDocument();
+    expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Move selected" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /^All/ }));
+    expect(await screen.findByLabelText("Select Solaris")).not.toBeChecked();
+  });
+
+  it("says when the list could not be loaded", async () => {
+    vi.mocked(fetchMediaManagerItems).mockRejectedValue(new Error("offline"));
+    renderPage();
+    expect(await screen.findByText("Could not load these items. Try again.")).toBeInTheDocument();
+    expect(screen.queryByText("No items match this folder and filter.")).not.toBeInTheDocument();
   });
 
   it("supports multi-select dry-run move with companion sidecars and smart upload", async () => {

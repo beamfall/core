@@ -17,7 +17,15 @@ import {
   Unlock,
   Upload,
 } from "lucide-react";
-import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type DragEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   EmptyLine,
   ErrorLine,
@@ -193,7 +201,12 @@ export function MediaManagerPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const [selectedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(() => new Set());
+  const [pickedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(() => new Set());
+  // Only files on screen count as selected, so the count, a move and a trash all mean the same files.
+  const selectedPaths = useMemo(
+    () => new Set(items.map((item) => item.filePath).filter((path) => pickedPaths.has(path))),
+    [items, pickedPaths],
+  );
   const [inspector, setInspector] = useState<InspectorTarget>(null);
 
   // Create/rename folder state
@@ -227,6 +240,7 @@ export function MediaManagerPage() {
   const [nextOffset, setNextOffset] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
+  const [itemsFailed, setItemsFailed] = useState(false);
   const inspectorRef = useRef<HTMLElement>(null);
   const inspectedFrom = useRef<HTMLElement | null>(null);
 
@@ -291,6 +305,7 @@ export function MediaManagerPage() {
       if (offset === 0) setLoadingItems(true);
       setLoadingMore(offset > 0);
       setMoreFailed(false);
+      setItemsFailed(false);
       const loaded: MediaManagerItemInfo[] = [];
       let next = offset;
       let total = 0;
@@ -331,6 +346,7 @@ export function MediaManagerPage() {
         } else if (offset === 0) {
           setItems([]);
           setTotalItems(0);
+          setItemsFailed(true);
         } else {
           setMoreFailed(true);
         }
@@ -354,13 +370,21 @@ export function MediaManagerPage() {
   }, [libraryID, loadTree]);
 
   useEffect(() => {
+    // loadItems changes with the folder, filter or search: a new list starts with nothing selected.
+    setSelectedPaths(new Set());
     void loadItems();
   }, [loadItems]);
 
-  const refreshWorkspace = useCallback(async () => {
-    // Reload everything already shown, so acting on a late item keeps its place.
-    await Promise.all([loadTree(libraryID), loadItems(0, Math.max(nextOffset, ITEMS_PAGE))]);
-  }, [libraryID, loadTree, loadItems, nextOffset]);
+  // An action refreshes after the server answers, and the user may have opened another
+  // folder by then: reload the list on screen now, not the one the action started from.
+  const reload = useRef(async () => {});
+  useLayoutEffect(() => {
+    reload.current = async () => {
+      // Reload everything already shown, so acting on a late item keeps its place.
+      await Promise.all([loadTree(libraryID), loadItems(0, Math.max(nextOffset, ITEMS_PAGE))]);
+    };
+  });
+  const refreshWorkspace = useCallback(() => reload.current(), []);
 
   const toggleExpand = (path: string) => {
     setExpandedFolders((prev) => {
@@ -1331,6 +1355,8 @@ export function MediaManagerPage() {
 
             {loadingItems ? (
               <EmptyLine message={t("loading")} />
+            ) : itemsFailed ? (
+              <ErrorLine message={t("mediaManagerItemsFailed")} />
             ) : items.length === 0 ? (
               <EmptyLine message={t("mediaManagerNoItems")} />
             ) : viewMode === "grid" ? (

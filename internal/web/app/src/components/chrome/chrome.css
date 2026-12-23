@@ -266,7 +266,7 @@
  * set like a glyph so the icon rail can still tell libraries apart. */
 .bf-side-tile {
   --tile: var(--accent);
-  color: color-mix(in oklch, var(--tile) 75%, var(--text));
+  color: color-mix(in oklab, var(--tile) 75%, var(--text));
   font-size: 15px;
   font-weight: 600;
 }
@@ -1586,6 +1586,10 @@
   line-height: 28px;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+[data-register="viewer"] .bf-section-title :is(h2, h3) {
+  letter-spacing: inherit;
 }
 
 /* The negative margin keeps the taller hit area out of the heading's height. */
