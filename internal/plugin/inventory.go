@@ -26,6 +26,7 @@ var (
 	ErrInventoryIncompatible = errors.New("plugin inventory SDK incompatible")
 	ErrInventoryNotFound     = errors.New("plugin not found in dynamic inventory")
 	ErrInventoryNoHistory    = errors.New("no prior plugin inventory snapshot available for rollback")
+	ErrInventoryTrust        = errors.New("plugin inventory trust verification failed")
 )
 
 type BundleOrigin string
@@ -92,11 +93,33 @@ type Inventory struct {
 	// executableRefs are credential refs executable-owned plugins claim
 	// outside their bundles, keyed by plugin.
 	executableRefs map[ID][]string
+	trustVerifier  InventoryTrustVerifier
 	active         inventoryState
 }
 
+// InventoryTrustVerifier re-assesses a stored inventory entry's artifact and
+// envelope against current trust roots and revocations.
+type InventoryTrustVerifier func(entry InventoryEntry) PluginTrustAssessment
+
 // InventoryOption configures OpenInventory.
 type InventoryOption func(*Inventory)
+
+// WithTrustVerifier configures boot-time trust re-verification for stored
+// inventory entries when OpenInventory and inventory validation run.
+func WithTrustVerifier(verifier InventoryTrustVerifier) InventoryOption {
+	return func(i *Inventory) {
+		i.trustVerifier = verifier
+	}
+}
+
+// WithTrustRootsVerifier configures boot-time trust re-verification using
+// AssessPluginTrust against roots and revokedAuthorKeyIDs.
+func WithTrustRootsVerifier(roots PluginTrustRoots, revokedAuthorKeyIDs []string) InventoryOption {
+	revoked := append([]string(nil), revokedAuthorKeyIDs...)
+	return WithTrustVerifier(func(entry InventoryEntry) PluginTrustAssessment {
+		return AssessPluginTrust(entry.Artifact, entry.Envelope, roots, revoked)
+	})
+}
 
 // WithExecutableCredentialRefs records the credential refs executable-owned
 // plugins claim outside their bundle declarations, as declared (unscoped): the
@@ -313,7 +336,7 @@ func (i *Inventory) Incompatible() ([]IncompatiblePlugin, error) {
 func (i *Inventory) ActiveStandings() (map[ID]PluginStanding, error) {
 	standings := make(map[ID]PluginStanding, len(i.active.Entries))
 	for _, entry := range i.active.Entries {
-		bundle, err := validateInventoryEntry(entry)
+		bundle, err := validateInventoryEntryWithVerifier(entry, i.trustVerifier)
 		if err != nil {
 			return nil, err
 		}
@@ -337,7 +360,7 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 	loadable := make([]Bundle, 0, len(state.Entries))
 	var incompatible []IncompatiblePlugin
 	for _, entry := range state.Entries {
-		bundle, err := validateInventoryEntry(entry)
+		bundle, err := validateInventoryEntryWithVerifier(entry, i.trustVerifier)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -406,6 +429,10 @@ func validateInventoryAdditions(executable, staged []Bundle, executableRefs map[
 }
 
 func validateInventoryEntry(entry InventoryEntry) (Bundle, error) {
+	return validateInventoryEntryWithVerifier(entry, nil)
+}
+
+func validateInventoryEntryWithVerifier(entry InventoryEntry, verifier InventoryTrustVerifier) (Bundle, error) {
 	bundle, err := decodeInventoryBundle(entry.Artifact)
 	if err != nil {
 		return Bundle{}, err
@@ -427,6 +454,12 @@ func validateInventoryEntry(entry InventoryEntry) (Bundle, error) {
 	}
 	if !validInventoryProvenance(entry) {
 		return Bundle{}, fmt.Errorf("plugin inventory provenance %q is invalid for %s origin with %s trust", entry.Provenance, entry.Origin, entry.Trust.State)
+	}
+	if verifier != nil {
+		reassessed := verifier(entry)
+		if reassessed != entry.Trust {
+			return Bundle{}, fmt.Errorf("%w: stored trust %q does not match re-verified trust %q", ErrInventoryTrust, entry.Trust.State, reassessed.State)
+		}
 	}
 	return bundle, nil
 }

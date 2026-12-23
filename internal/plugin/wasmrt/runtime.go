@@ -87,12 +87,14 @@ type ConfigLookup func(ctx context.Context, pluginID sdk.ID, libraryID string) (
 
 // HostOptions configures resource bounds, capability-mediated host seams, and config lookup.
 type HostOptions struct {
-	Timeout            time.Duration
-	MaxMemoryPages     uint32
-	MaxOutputBytes     int
-	MaxInputBytes      int
-	MaxConcurrentCalls int
-	ConfigLookup       ConfigLookup
+	Timeout                 time.Duration
+	MaxMemoryPages          uint32
+	MaxOutputBytes          int
+	MaxInputBytes           int
+	MaxConcurrentCalls      int
+	CircuitBreakerThreshold int
+	CircuitBreakerCooldown  time.Duration
+	ConfigLookup            ConfigLookup
 	OutboundHTTP       WASMOutboundProxy
 	Secrets            WASMSecretStore
 	State              WASMStateStore
@@ -118,6 +120,7 @@ type Host struct {
 	opts      HostOptions
 	sem       chan struct{}
 	telemetry *telemetryStore
+	breaker   *circuitBreakerRegistry
 
 	mu      sync.RWMutex
 	closed  bool
@@ -146,7 +149,7 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		opts.Logger = slog.Default()
 	}
 
-	rtCfg := wazero.NewRuntimeConfig().
+	rtCfg := wazero.NewRuntimeConfigInterpreter().
 		WithCloseOnContextDone(true).
 		WithMemoryLimitPages(opts.MaxMemoryPages)
 	rt := wazero.NewRuntimeWithConfig(ctx, rtCfg)
@@ -163,6 +166,7 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		opts:      opts,
 		sem:       make(chan struct{}, opts.MaxConcurrentCalls),
 		telemetry: newTelemetryStore(),
+		breaker:   newCircuitBreakerRegistry(opts.CircuitBreakerThreshold, opts.CircuitBreakerCooldown, nil),
 		modules:   map[sdk.ID]loadedModule{},
 	}, nil
 }
@@ -240,6 +244,7 @@ func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.
 	if hadPrev && prev.compiled != nil {
 		_ = prev.compiled.Close(context.Background())
 	}
+	h.breaker.reset(pluginID)
 	return nil
 }
 
@@ -337,6 +342,7 @@ func (h *Host) UnloadModule(ctx context.Context, pluginID sdk.ID) error {
 	prev, ok := h.modules[pluginID]
 	delete(h.modules, pluginID)
 	h.mu.Unlock()
+	h.breaker.reset(pluginID)
 	if ok && prev.compiled != nil {
 		return prev.compiled.Close(ctx)
 	}
@@ -461,6 +467,12 @@ func (h *Host) invokeWithOutputLimit(
 	if !entry.caps[requiredCap] {
 		return fmt.Errorf("%w: %s requires %q for %s", ErrCapabilityDenied, pluginID, requiredCap, operation)
 	}
+	if !h.breaker.allow(pluginID) {
+		return fmt.Errorf("%w: %s", ErrCircuitOpen, pluginID)
+	}
+	defer func() {
+		h.breaker.recordResult(pluginID, invokeErr)
+	}()
 
 	if libraryID == "" {
 		libraryID = LibraryIDFromContext(ctx)

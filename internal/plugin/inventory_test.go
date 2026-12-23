@@ -729,3 +729,48 @@ func TestInventoryRequireStageConfirmationNonTrustedStates(t *testing.T) {
 		t.Fatalf("staged standing = (%q, %q), want (Unrecognized, Sideloaded)", staged.Trust.State, staged.Provenance)
 	}
 }
+
+func TestOpenInventoryTrustReverification(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "inv")
+	bundle := inventoryBundle("boot-trust-reverify")
+	req := signedRegistryRequest(t, bundle, false)
+
+	inv, err := OpenInventory(dir, nil, WithTrustRootsVerifier(req.Roots, nil))
+	if err != nil {
+		t.Fatalf("OpenInventory initial: %v", err)
+	}
+	if _, err := inv.Stage(req); err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("Apply = (applied=%v, err=%v)", applied, err)
+	}
+
+	// Matching roots and no revocations succeed on reboot.
+	if _, err := OpenInventory(dir, nil, WithTrustRootsVerifier(req.Roots, nil)); err != nil {
+		t.Fatalf("OpenInventory with valid roots: %v", err)
+	}
+
+	// Revoking the author key fails closed on reboot.
+	if _, err := OpenInventory(dir, nil, WithTrustRootsVerifier(req.Roots, []string{"author-test"})); !errors.Is(err, ErrInventoryTrust) {
+		t.Fatalf("OpenInventory with revoked author err = %v, want ErrInventoryTrust", err)
+	}
+
+	// Removing trust roots fails closed on reboot.
+	if _, err := OpenInventory(dir, nil, WithTrustRootsVerifier(PluginTrustRoots{}, nil)); !errors.Is(err, ErrInventoryTrust) {
+		t.Fatalf("OpenInventory with empty roots err = %v, want ErrInventoryTrust", err)
+	}
+
+	// Tampered envelope with unchanged ArtifactSHA256 and Trust fails closed when verifier is configured.
+	state, found, err := readInventoryState(filepath.Join(dir, "last-good.json"))
+	if err != nil || !found || len(state.Entries) != 1 {
+		t.Fatalf("readInventoryState = (found=%v, len=%d, err=%v)", found, len(state.Entries), err)
+	}
+	state.Entries[0].Envelope = []byte(`{"bad":true}`)
+	if err := saveInventoryState(filepath.Join(dir, "last-good.json"), state); err != nil {
+		t.Fatalf("saveInventoryState: %v", err)
+	}
+	if _, err := OpenInventory(dir, nil, WithTrustRootsVerifier(req.Roots, nil)); !errors.Is(err, ErrInventoryTrust) {
+		t.Fatalf("OpenInventory with tampered envelope err = %v, want ErrInventoryTrust", err)
+	}
+}
