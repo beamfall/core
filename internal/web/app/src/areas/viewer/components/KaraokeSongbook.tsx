@@ -18,6 +18,7 @@ import { type PartySession, partyAdd } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
+import { useHideChanges } from "../actions";
 import { karaokeInitial } from "../lib/karaoke";
 import {
   DEFAULT_BROWSE_STATE,
@@ -325,14 +326,17 @@ export function KaraokeSongbook({
       });
   }
 
-  // A new search or order starts the result over from the top.
+  // A combined catalog is replaced when hides change, which starts it over already.
+  const hideChanges = useHideChanges();
+  const hides = catalog ? 0 : hideChanges;
+  // A new search or order starts the result over from the top, as does a changed hide.
   useEffect(() => {
     jumpRef.current = null;
     setResult(null);
     setAdding(null);
     load(0, "replace");
     return () => loadRef.current?.abort();
-  }, [catalog, libraryID, query, sort, filters, retry]);
+  }, [catalog, libraryID, query, sort, filters, retry, hides]);
 
   const tail = result?.pages.at(-1);
   const end = tail

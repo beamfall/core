@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,18 +7,20 @@ import { local } from "@/lib/circleDirectory";
 import type { PartySession } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
+import { notifyEngagementChanged } from "../actions";
 import {
   DEFAULT_BROWSE_STATE,
   type LibraryItemsPage,
   type LibraryItemsRequest,
 } from "../lib/libraryBrowse";
-import { type SongCatalog, songCatalog } from "../lib/mergedSongbook";
+import { SONG_SKIP_PAGES, type SongCatalog, songCatalog } from "../lib/mergedSongbook";
 import { KaraokeSongbook } from "./KaraokeSongbook";
 
 // CORE-3362: the karaoke Library's Songbook.
 
 const fetchLibraryItems = vi.hoisted(() => vi.fn());
 const partyAdd = vi.hoisted(() => vi.fn());
+const fetchMutes = vi.hoisted(() => vi.fn());
 vi.mock("../lib/libraryBrowse", async (original) => ({
   ...(await original<typeof import("../lib/libraryBrowse")>()),
   fetchLibraryItems,
@@ -26,6 +28,7 @@ vi.mock("../lib/libraryBrowse", async (original) => ({
 vi.mock("@/lib/graphql", async (original) => ({
   ...(await original<typeof import("@/lib/graphql")>()),
   partyAdd,
+  fetchMutes,
 }));
 
 const LIBRARY = "library-karaoke";
@@ -96,6 +99,7 @@ const lastRequest = () => fetchLibraryItems.mock.lastCall?.[0] as LibraryItemsRe
 beforeEach(() => {
   fetchLibraryItems.mockImplementation(async () => page(SONGS));
   partyAdd.mockResolvedValue(null);
+  fetchMutes.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -812,4 +816,102 @@ it("adds differently sorted copies to a retained row and offers evicted songs ag
   for (let i = 0; i < 3; i++)
     next = await catalog.read(req, undefined, { at: next.cursor!.after, back: false });
   expect(next.items.some((item) => item.id === id)).toBe(true);
+});
+
+it("starts one library's list over when a hide changes, and only then", async () => {
+  renderSongbook(null);
+  await screen.findByText("Waterloo");
+  const asked = fetchMutes.mock.calls.length;
+  act(() => notifyEngagementChanged());
+  await waitFor(() => expect(fetchMutes.mock.calls.length).toBeGreaterThan(asked));
+  await act(async () => {});
+  expect(fetchLibraryItems).toHaveBeenCalledTimes(1);
+  fetchMutes.mockResolvedValue([{ kind: "media", targetID: "m2", includeDescendants: false }]);
+  fetchLibraryItems.mockImplementation(async () => page([SONGS[0], SONGS[2]]));
+  act(() => notifyEngagementChanged());
+  await waitFor(() => expect(screen.queryByText("Waterloo")).toBeNull());
+  await screen.findByText("Dancing Queen");
+  expect(fetchLibraryItems).toHaveBeenCalledTimes(2);
+});
+
+describe("when hides empty whole pages of a linked library", () => {
+  const request = { libraryID: "b", limit: 100, offset: 0, state: DEFAULT_BROWSE_STATE };
+  /** A linked library of `total` songs where those from `from` up to `to` are hidden. */
+  function hiding(total: number, from: number, to: number) {
+    const reads = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      const start = Number(url.searchParams.get("offset"));
+      const next = Math.min(total, start + 100);
+      const items = Array.from({ length: next - start }, (_, i) => ({
+        ...song("s" + (start + i), "Song " + String(start + i).padStart(4, "0"), "A Singer"),
+        libraryID: "b",
+        position: start + i,
+      }));
+      const letters = [{ letter: "A", offset: 0, count: total }];
+      const scope = { index: "browse", library: "b", plugin: "karaoke" };
+      return Response.json({ ...scope, total, next, letters, items });
+    });
+    vi.stubGlobal("fetch", reads);
+    const member = {
+      id: "b",
+      title: "Songs",
+      source: "Production",
+      pluginID: "karaoke",
+      mode: "direct" as const,
+    };
+    const catalog = songCatalog([member], "en", vi.fn(), vi.fn(), async (copies) => {
+      const at = (id: string) => Number(id.slice(1));
+      return new Set(copies.filter(({ item }) => at(item.id) >= from && at(item.id) < to));
+    });
+    return { catalog, reads };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes on to the next songs in both directions", async () => {
+    const { catalog } = hiding(500, 100, 400);
+    const first = await catalog.read(request);
+    const second = await catalog.read(request, undefined, {
+      at: first.cursor!.after,
+      back: false,
+      from: first,
+    });
+    expect(second.items[0].id).toBe("s400");
+    expect(second.cursor).toMatchObject({ before: [100], after: [500], more: false });
+    expect(second.total).toBe(200);
+    const back = await catalog.read(request, undefined, { at: [400], back: true, from: second });
+    expect(back.items.map((i) => i.id)).toEqual(first.items.map((i) => i.id));
+    expect(back.cursor).toMatchObject({ before: [0], after: [400] });
+  });
+  it("opens on the first songs left", async () => {
+    const { catalog } = hiding(500, 0, 300);
+    const first = await catalog.read(request);
+    expect(first.items[0].id).toBe("s300");
+    expect(first.cursor).toMatchObject({ before: [0], after: [400], more: true });
+  });
+  it("stops after a bounded number of reads", async () => {
+    const { catalog, reads } = hiding(5000, 0, 5000);
+    const first = await catalog.read(request);
+    expect(first.items).toEqual([]);
+    expect(first.cursor?.more).toBe(true);
+    expect(reads).toHaveBeenCalledTimes(SONG_SKIP_PAGES + 1);
+  });
+  it("still offers the rest once it stops", async () => {
+    const { catalog } = hiding(2000, 0, 1500);
+    renderSongbook(null, undefined, catalog);
+    await screen.findByText("Load more songs");
+    expect(shownSongs()).toHaveLength(0);
+    await more();
+    await screen.findByText("Song 1500");
+  });
+  it("stops when the read is cancelled", async () => {
+    const { catalog, reads } = hiding(5000, 0, 5000);
+    const controller = new AbortController();
+    const serve = reads.getMockImplementation()!;
+    reads.mockImplementation(async (input) => {
+      if (reads.mock.calls.length === 3) controller.abort();
+      return serve(input);
+    });
+    await expect(catalog.read(request, controller.signal)).rejects.toThrow();
+    expect(reads).toHaveBeenCalledTimes(3);
+  });
 });

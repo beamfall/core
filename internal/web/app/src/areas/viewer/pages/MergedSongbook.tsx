@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { InlineAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { local, type Member } from "@/lib/circleDirectory";
 import { useDisplayLocale, useT } from "@/lib/i18n";
-import { hiddenKeyMoved, useEngagementEpoch, useHiddenKey } from "../actions";
+import { useHideChanges } from "../actions";
 import { KaraokeLibraryView } from "../components/KaraokeLibraryView";
 import { type SongCopy, songCatalog } from "../lib/mergedSongbook";
 import { mutedCopies } from "../lib/nativeMatches";
@@ -24,18 +24,8 @@ export function MergedSongbook({
   const [playing, play] = useState<SongCopy>();
   const [failed, setFailed] = useState<string[]>([]);
   const [attempt, retry] = useState(0);
-  // A song hidden or shown again, here or on another client, can change any
-  // page, so the list starts over. Other engagement changes keep it in place.
-  const epoch = useEngagementEpoch(),
-    hiddenKey = useHiddenKey();
-  const seenEpoch = useRef(epoch),
-    seenHiddenKey = useRef<string | null>(null);
-  const [hides, setHides] = useState(0);
-  useEffect(() => {
-    if (hiddenKeyMoved(seenHiddenKey, hiddenKey, seenEpoch.current !== epoch))
-      setHides((x) => x + 1);
-    seenEpoch.current = epoch;
-  }, [hiddenKey, epoch]);
+  // A song hidden or shown again can change any page, so the catalog starts over.
+  const hides = useHideChanges();
   const scope = JSON.stringify([members, compatible]);
   const catalog = useMemo(
     () =>

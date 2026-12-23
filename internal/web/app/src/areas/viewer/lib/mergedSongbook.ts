@@ -18,7 +18,7 @@ type LinkedSong = { source: string; item: SourceItem };
 export const SONG_WINDOW_PAGES = 3;
 type RetainedPage = { before: number[]; after: number[]; rows: Map<string, SourceItem> };
 /** `from` is the last page shown, as a later read may have failed or gone unused. */
-export type SongStep = { at: number[]; back: boolean; from?: SongPage };
+export type SongStep = { at: number[]; back: boolean; from?: Pick<SongPage, "loaded"> };
 /** A letter's offset, with the rows that puts before it in each library. */
 export type SongLetter = LibraryItemsLetter & { at?: number[] };
 export type SongPage = Omit<LibraryItemsPage, "letters"> & {
@@ -56,6 +56,11 @@ type Row = { item: SourceItem; position: number };
 type Batch = Info & { rows: Row[]; start: number; end: number };
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const size = LIBRARY_BROWSE_PAGE;
+/**
+ * How many pages with nothing to show one read moves past, as when hides empty
+ * them. Bounded so a mostly hidden library is not read through in one go.
+ */
+export const SONG_SKIP_PAGES = 10;
 
 type Counted = { total: number; letters: LibraryItemsLetter[] };
 /** At least how many songs a library lost between two reads. */
@@ -224,6 +229,7 @@ export function songCatalog(
     signal: AbortSignal,
     step?: SongStep,
     resume?: number[],
+    skipped?: { from: number[]; pages: number },
   ): Promise<SongPage> {
     signal.throwIfAborted();
     const key = JSON.stringify([request.state, request.fieldSort, request.fieldFilters]);
@@ -361,8 +367,20 @@ export function songCatalog(
         }
       }
     }
-    const before = back ? cursor : at,
-      after = back ? at : cursor;
+    // The page starts where the first read did, so paging back covers what it skipped.
+    const from = skipped?.from ?? at,
+      skips = skipped?.pages ?? 0;
+    if (
+      !picks.size &&
+      skips < SONG_SKIP_PAGES &&
+      cursor.some((n, i) => (back ? n > 0 : n < infos[i].total))
+    ) {
+      const loaded = { key, infos, index, failed: previous?.failed ?? failed, pages };
+      const next = { at: cursor, back, from: { loaded } };
+      return load(request, signal, next, undefined, { from, pages: skips + 1 });
+    }
+    const before = back ? cursor : from,
+      after = back ? from : cursor;
     const more = after.some((n, i) => n < infos[i].total);
     const items = Array.from(picks.values(), (copy) => {
       const choices = alternatives.get(identity(copy.member, copy.item)) ?? [];
