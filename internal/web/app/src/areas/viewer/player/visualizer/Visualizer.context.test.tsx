@@ -2,7 +2,14 @@ import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveAnalysis } from "./analysis";
 import { Visualizer } from "./Visualizer";
+import {
+  getVisualChoice,
+  resetVisualChoiceForTest,
+  setVisualChoice,
+  useVisualChoice,
+} from "./visualChoice";
 import { resetVisualPrefsForTest, setVisualPrefs } from "./visualPrefs";
+import { visualFor } from "./visuals";
 
 // A mocked renderer factory: each create hands out a fresh renderer, as a restored context does.
 const made = vi.hoisted(() => ({
@@ -1186,5 +1193,58 @@ describe("Visualizer switch and rotation settings (CORE-2234)", () => {
     expect(r.use).toHaveBeenCalledTimes(uses);
     view.rerender(<Visualizer {...props} trackKey="m3" />);
     expect(r.use).toHaveBeenCalledTimes(uses + 1);
+  });
+});
+
+describe("a season that ends on an open page (CORE-5030)", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    resetVisualChoiceForTest();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(new Date(2027, 0, 6, 23, 59, 30));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    window.localStorage.clear();
+    resetVisualChoiceForTest();
+  });
+
+  const used = () => made.renderers[0].use.mock.calls.map(([v]) => v.id);
+
+  it("moves a chosen festive fire to the plain one and keeps the saved choice", async () => {
+    setVisualChoice("fireplace-festive");
+    const videoRef = { current: document.createElement("video") };
+    function Stage() {
+      return (
+        <Visualizer videoRef={videoRef} stream={direct} trackKey="m1" choice={useVisualChoice()} />
+      );
+    }
+    render(<Stage />);
+    await vi.waitFor(() => expect(pending.size).toBe(1));
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(getVisualChoice()).toBe("fireplace");
+    expect(used().at(-1)).toBe("fireplace");
+    expect(window.localStorage.getItem("beamfall.visualChoice")).toBe("fireplace-festive");
+  });
+
+  it("moves a per-album festive fire, and leaves any other visual alone", async () => {
+    const keys = Array.from({ length: 200 }, (_, i) => `album-${i}`);
+    const festive = keys.find((k) => visualFor(k).id === "fireplace-festive")!;
+    const other = keys.find((k) => !visualFor(k).id.startsWith("fireplace"))!;
+    const videoRef = { current: document.createElement("video") };
+    const stage = (key: string) => (
+      <Visualizer videoRef={videoRef} stream={direct} trackKey="m1" visualKey={key} />
+    );
+    const view = render(stage(festive));
+    await vi.waitFor(() => expect(pending.size).toBe(1));
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(used().at(-1)).toBe("fireplace");
+
+    vi.setSystemTime(new Date(2027, 0, 6, 23, 59, 30));
+    act(() => void vi.advanceTimersByTime(0));
+    view.rerender(stage(other));
+    const uses = used().length;
+    act(() => void vi.advanceTimersByTime(120_000));
+    expect(used()).toHaveLength(uses);
   });
 });

@@ -44,6 +44,11 @@ The web player SHALL offer Artwork, Ambient and Visualizer. Artwork SHALL be the
 - **WHEN** Festive Fireplace is the saved choice and the season is over
 - **THEN** Fireplace is used in its place, and the saved choice applies again next season unless the listener picks another
 
+#### Scenario: Season changes on an open page
+
+- **WHEN** the season ends while Festive Fireplace is playing as the chosen or per-album visual
+- **THEN** the player moves to Fireplace within about a minute without another action, the choices update, and the saved choice is kept; a rotation moves on at its next turn
+
 #### Scenario: Fireplace chosen
 
 - **WHEN** Fireplace, or Festive Fireplace in season, is selected with motion enabled

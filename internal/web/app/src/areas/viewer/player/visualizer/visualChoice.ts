@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { AMBIENT, inSeason, steppedVisual, visualById } from "./visuals";
+import { AMBIENT, festiveSeason, inSeason, steppedVisual, visualById } from "./visuals";
 
 // Keep the existing browser key and "off" value for Artwork. A missing key
 // used to imply rotation, so it carries no explicit preference to migrate.
@@ -99,9 +99,33 @@ export function useShownVisual(): string | null {
   return useSyncExternalStore(subscribe, getShownVisual, getShownVisual);
 }
 
+const SEASON_CHECK_MS = 60_000;
+let seasonTimer: number | undefined;
+
+// A page can stay open across the end of a season, so while anything listens, a change of season
+// is announced like a change of choice. Checking each minute also covers sleep and clock changes.
+function watchSeason(): void {
+  let season = festiveSeason();
+  seasonTimer = window.setInterval(() => {
+    const now = festiveSeason();
+    if (now === season) return;
+    season = now;
+    notify();
+  }, SEASON_CHECK_MS);
+}
+
 function subscribe(listener: () => void): () => void {
+  if (listeners.size === 0) watchSeason();
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) window.clearInterval(seasonTimer);
+  };
+}
+
+/** Whether it is the Christmas season, re-rendering when that changes. */
+export function useFestiveSeason(): boolean {
+  return useSyncExternalStore(subscribe, festiveSeason, festiveSeason);
 }
 
 /** The visual choice, re-rendering when it changes. */

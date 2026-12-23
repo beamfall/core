@@ -60,7 +60,8 @@ const FESTIVE = "fireplace-festive";
 const SEASON_START = [12, 1] as const;
 const SEASON_END = [1, 6] as const;
 
-function festiveSeason(now: Date): boolean {
+/** Whether today is in the Christmas season. */
+export function festiveSeason(now = new Date()): boolean {
   const day = (now.getMonth() + 1) * 100 + now.getDate();
   // The season spans New Year, so a day is in it on either side.
   return (

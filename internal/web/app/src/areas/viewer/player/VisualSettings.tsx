@@ -2,7 +2,13 @@ import { Blend, Repeat, Sparkles, Timer } from "lucide-react";
 import { NativeSelect } from "@/components/ui/select";
 import { useT } from "@/lib/i18n";
 import { ListeningModeSelect } from "./VisualControls";
-import { canVisualize, modeFor, setVisualChoice, useVisualChoice } from "./visualizer/visualChoice";
+import {
+  canVisualize,
+  modeFor,
+  setVisualChoice,
+  useFestiveSeason,
+  useVisualChoice,
+} from "./visualizer/visualChoice";
 import {
   ROTATE_EVERY,
   type RotateEvery,
@@ -26,6 +32,8 @@ export function VisualSettings() {
   const t = useT();
   const choice = useVisualChoice();
   const prefs = useVisualPrefs();
+  // The offered list changes with the season.
+  useFestiveSeason();
   // Without WebGL2 the visualizer slot stays empty, so there is nothing to choose.
   if (!canVisualize()) return null;
   return (
