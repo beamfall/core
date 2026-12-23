@@ -70,6 +70,7 @@ import {
 } from "../lib/containerChildren";
 import {
   ancestorOf,
+  confirmedEmptyCopies,
   groupHeading,
   groupSections,
   nextUpName,
@@ -172,6 +173,7 @@ export function EntityPage() {
   const [entity, setEntity] = useState<EntityInfo | null>(
     () => readViewerCache<EntityInfo>(identity, entityCacheKey(entityId)) ?? null,
   );
+  const [emptyCopies, setEmptyCopies] = useState<ReadonlySet<string>>();
   const [loading, setLoading] = useState(!entity);
   const [notFound, setNotFound] = useState(false);
   const [fallback, setFallback] = useState<SourceItem[] | null>(
@@ -572,6 +574,7 @@ export function EntityPage() {
     const key = entityCacheKey(entityId);
     const cached = readViewerCache<EntityInfo>(identity, key);
     setEntity(cached ?? null);
+    setEmptyCopies(undefined);
     setLoading(!cached);
     setNotFound(false);
     fetchEntity(entityId, controller.signal)
@@ -585,6 +588,14 @@ export function EntityPage() {
         }
         writeViewerCache(identity, key, e);
         setEntity(e);
+        void confirmedEmptyCopies(
+          e.relatedEntities ?? [],
+          (id) => fetchMediaForEntity(id, controller.signal),
+          (id) => fetchEntity(id, controller.signal),
+          controller.signal,
+        ).then((empty) => {
+          if (alive && empty.size) setEmptyCopies(empty);
+        });
       })
       .catch((err: unknown) => {
         if (!alive) return;
@@ -709,14 +720,27 @@ export function EntityPage() {
     if (unique.length === 0) return;
     let alive = true;
     const controller = new AbortController();
-    Promise.allSettled(unique.map((id) => fetchEntity(id, controller.signal))).then((reads) => {
-      if (!alive) return;
-      const found = reads.map((read) => (read.status === "fulfilled" ? read.value : null));
-      setSimilar({
-        id: similarFrom.id,
-        items: similarContainers(similarFrom, found, SIMILAR_LIMIT),
-      });
-    });
+    Promise.allSettled(unique.map((id) => fetchEntity(id, controller.signal))).then(
+      async (reads) => {
+        if (!alive) return;
+        const found = reads.map((read) => (read.status === "fulfilled" ? read.value : null));
+        setSimilar({
+          id: similarFrom.id,
+          items: similarContainers(similarFrom, found, SIMILAR_LIMIT),
+        });
+        const empty = await confirmedEmptyCopies(
+          found.flatMap((e) => e?.relatedEntities ?? []).filter((g) => g.kind === similarFrom.kind),
+          (id) => fetchMediaForEntity(id, controller.signal),
+          (id) => fetchEntity(id, controller.signal),
+          controller.signal,
+        );
+        if (!alive || !empty.size) return;
+        setSimilar({
+          id: similarFrom.id,
+          items: similarContainers(similarFrom, found, SIMILAR_LIMIT, empty),
+        });
+      },
+    );
     return () => {
       alive = false;
       controller.abort();
@@ -1259,7 +1283,7 @@ export function EntityPage() {
           {/* Child containers first, each card counting its items; a kind the
               plugin splits by a field (a release type) heads each run (CORE-2769). */}
           {groups.containers.flatMap((group) => {
-            const sections = groupSections(group, displayLocale);
+            const sections = groupSections(group, displayLocale, emptyCopies);
             return sections.map((section) => {
               const sectionItems = section.items.map((item) =>
                 withFallbackPoster(withItemCount(item, itemCount, displayLocale), photo),

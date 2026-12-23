@@ -320,6 +320,28 @@ func (s *Store) MarkTitleFoldMergeRecorded(ctx context.Context, batchID string) 
 	return err
 }
 
+// HasLiveScopeMember checks whether a parent still holds a live member of
+// the declared kind in its Library, even if its original name has changed.
+func (s *Store) HasLiveScopeMember(ctx context.Context, libraryID LibraryID, parent EntityID, relation, kind string) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return false, err
+	}
+	var found bool
+	err = plane.reader.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM entity_relation r JOIN entity e ON e.id = r.from_entity_id
+			WHERE r.to_entity_id = ? AND r.relation = ?
+			  AND +e.library_id = ? AND +e.kind = ? AND e.trashed_at_ms IS NULL
+		)`, parent, relation, libraryID, kind).Scan(&found)
+	return found, err
+}
+
 // LiveFoldEqualEntities lists the live Entities of a kind in a Library whose
 // titles fold equal to title, oldest first (catalog insertion order, which an
 // Entity keeps through updates, trash and restore). With a scope relation,

@@ -37,6 +37,19 @@ func (foldedAlbumMapper) MapHydration(metadata map[string]string, path string) H
 // (recoverable), a rating and a watchlist entry recorded on a loser carry over,
 // and each merge is in activity history with the batch that undoes it.
 func TestTitleFoldRepairMergesSplitEntitiesOnRescan(t *testing.T) {
+	testFoldRepair(t, "First Band", "FIRST BAND")
+}
+
+func TestTitleFoldRepairKeepsOldestAfterMetadataRecasesTitle(t *testing.T) {
+	testFoldRepair(t, "first band", "First Band")
+}
+
+func TestTitleFoldRepairKeepsOldestAfterMetadataChangesPunctuation(t *testing.T) {
+	testFoldRepair(t, "First-BAND", "First Band")
+}
+
+func testFoldRepair(t *testing.T, oldest, newest string) {
+	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -52,7 +65,7 @@ func TestTitleFoldRepairMergesSplitEntitiesOnRescan(t *testing.T) {
 	// The split, oldest first: every spelling hydrated into its own parent
 	// and child.
 	legacy := newTestAdapterWithMapper(st, scopedAlbumMapper{})
-	for _, file := range []struct{ name, artist string }{{"one", "First Band"}, {"two", "first.band"}, {"three", "FIRST BAND"}} {
+	for _, file := range []struct{ name, artist string }{{"one", oldest}, {"two", "first.band"}, {"three", newest}} {
 		media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
 			LibraryID: lib.ID, Path: "/shelf/" + file.name + ".flac", Title: file.name, Container: "flac", Codec: "flac",
 			Class: store.MediaClassAudio, ContentFingerprint: "fp-" + file.name,
@@ -88,8 +101,15 @@ func TestTitleFoldRepairMergesSplitEntitiesOnRescan(t *testing.T) {
 		switch artist.Title {
 		case "first.band":
 			loserArtist = artist.ID
-		case "First Band":
+		case oldest:
 			establishedArtist = artist.ID
+			if oldest != "First Band" {
+				// A provider changed the display spelling without changing the ID.
+				artist.Title = "First Band"
+				if err := st.UpsertEntity(ctx, artist); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 	}
 	for _, album := range albums {
