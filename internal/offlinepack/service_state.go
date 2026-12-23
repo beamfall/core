@@ -447,13 +447,15 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 		}
 		if sources[i].encrypted || s.isEncrypted(sources[i].libraryID) {
 			sources[i].encrypted = true
+			s.startWrite(reservation, filepath.Join(stageDir, fmt.Sprintf("%04d", i)+encderiv.StageSuffix),
+				stagedFileSize(s.estimateTranscodeBytes(sources[i], quality), true))
 			if err := s.transcodeEncrypted(ctx, scope, &sources[i], stageDir, i, quality); err != nil {
 				return err
 			}
 			if err := s.admitTranscodedItem(&running, sources[i].size); err != nil {
 				return err
 			}
-			if err := s.growStorage(ctx, reservation, running); err != nil {
+			if err := s.growStorage(ctx, reservation, running, sources, quality); err != nil {
 				return err
 			}
 			progress.transcodeStep()
@@ -463,6 +465,7 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 			return fmt.Errorf("%w: transcoder is not configured", ErrTranscode)
 		}
 		dst := filepath.Join(stageDir, fmt.Sprintf("%04d.src.mp4", i))
+		s.startWrite(reservation, dst, s.estimateTranscodeBytes(sources[i], quality))
 		if err := s.transcode(ctx, sources[i].path, dst, quality, sources[i].streams, progress.transcodeReporter(sources[i].duration)); err != nil {
 			_ = os.Remove(dst)
 			// A transcoder may flatten a cancellation into its own error. Keep
@@ -487,7 +490,7 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 		if err := s.admitTranscodedItem(&running, sources[i].size); err != nil {
 			return err
 		}
-		if err := s.growStorage(ctx, reservation, running); err != nil {
+		if err := s.growStorage(ctx, reservation, running, sources, quality); err != nil {
 			return err
 		}
 		progress.transcodeStep()

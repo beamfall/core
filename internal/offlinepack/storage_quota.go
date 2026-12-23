@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
+	"github.com/beamfall/core/internal/encderiv"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -19,7 +21,8 @@ var (
 
 // StorageQuota bounds the Offline Pack bytes held on the server. Every limit
 // is in plaintext bytes and zero means unlimited, except MinFreeBytes, the
-// free space a build must leave on the pack volume.
+// free space a build must leave on the pack volume, which is checked against
+// the stored (framed) sizes of the files builds have yet to write.
 type StorageQuota struct {
 	Global       uint64
 	PerProfile   uint64
@@ -34,10 +37,28 @@ func (s *Service) SetStorageQuota(quota StorageQuota) {
 	s.quota = quota
 }
 
+// storageReservation holds one build's claim: bytes is plaintext, against the
+// quotas; disk is the stored bytes it has yet to write, against free space.
+// What is written has already left the volume's free space.
 type storageReservation struct {
 	profile     store.ProfileID
 	device      store.DeviceID
 	bytes, disk uint64
+	// writing is the file being written now, and expect its share of disk.
+	writing string
+	expect  uint64
+}
+
+func (r *storageReservation) pendingDisk() uint64 {
+	if r.writing == "" {
+		return r.disk
+	}
+	info, err := os.Stat(r.writing)
+	if err != nil {
+		return r.disk
+	}
+	written := min(uint64(max(info.Size(), 0)), r.expect) //nolint:gosec // clamped non-negative
+	return r.disk - min(written, r.disk)
 }
 
 func (s *Service) releaseStorage(r *storageReservation) {
@@ -46,11 +67,63 @@ func (s *Service) releaseStorage(r *storageReservation) {
 	delete(s.reservations, r)
 }
 
-func (s *Service) growStorage(ctx context.Context, r *storageReservation, running uint64) error {
-	if running <= r.bytes {
-		return nil
+// startWrite names the file the build writes next, so the part of it already
+// on disk is not also counted as still to come.
+func (s *Service) startWrite(r *storageReservation, path string, expect uint64) {
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	r.writing, r.expect = path, expect
+}
+
+// finishWrite drops a finished file's share from the bytes still to be written.
+func (s *Service) finishWrite(r *storageReservation) {
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	r.disk -= min(r.expect, r.disk)
+	r.writing, r.expect = "", 0
+}
+
+// packFileSize is the size on disk of a sealed item: plaintext plus the BFOP
+// header and per-chunk tags.
+func packFileSize(plaintext uint64) uint64 {
+	bounded := min(plaintext, BFOPMaxItemSize)
+	size, err := BFOPFileSize(bounded)
+	if err != nil {
+		return plaintext
 	}
-	return s.reserveStorage(ctx, r, running, max(r.disk, running))
+	return size + (plaintext - bounded)
+}
+
+// stagedFileSize is the size on disk of a transcode awaiting sealing. An
+// Encrypted Library's is staged as an at-rest stream.
+func stagedFileSize(plaintext uint64, encrypted bool) uint64 {
+	if !encrypted {
+		return plaintext
+	}
+	return encderiv.StageSize(plaintext)
+}
+
+// buildDemand is what a build claims from here: the plaintext it will seal,
+// and the stored bytes it has yet to write. A transcode still to run is sized
+// by the presets' estimate and needs both its staged file and its sealed one.
+func (s *Service) buildDemand(sources []packBuildSource, quality string) (sealed, disk uint64) {
+	for _, source := range sources {
+		size := source.size
+		if source.transcode && !source.transcoded {
+			size = s.estimateTranscodeBytes(source, quality)
+			disk += stagedFileSize(size, source.encrypted || s.isEncrypted(source.libraryID))
+		}
+		sealed += size
+		disk += packFileSize(size)
+	}
+	return sealed, disk
+}
+
+// growStorage re-reserves after a transcode: the quota claim grows if the
+// output beat the estimate, and the disk claim drops what is now written.
+func (s *Service) growStorage(ctx context.Context, r *storageReservation, running uint64, sources []packBuildSource, quality string) error {
+	_, disk := s.buildDemand(sources, quality)
+	return s.reserveStorage(ctx, r, max(r.bytes, running), disk)
 }
 
 // admitStorage is the pre-transcode preflight. It sizes the build from the
@@ -58,20 +131,11 @@ func (s *Service) growStorage(ctx context.Context, r *storageReservation, runnin
 // refuses it against the quotas and the volume's free space (statfs) before
 // any transcode runs.
 func (s *Service) admitStorage(ctx context.Context, r *storageReservation, sources []packBuildSource, quality string) error {
-	var sealed, staged uint64
-	for _, source := range sources {
-		if !source.transcode {
-			sealed += source.size
-			continue
-		}
-		estimate := s.estimateTranscodeBytes(source, quality)
-		sealed += estimate
-		staged += estimate
-	}
-	if sealed+staged < sealed {
+	sealed, disk := s.buildDemand(sources, quality)
+	if disk < sealed {
 		return ErrStorageFull
 	}
-	return s.reserveStorage(ctx, r, sealed, sealed+staged)
+	return s.reserveStorage(ctx, r, sealed, disk)
 }
 
 // estimateTranscodeBytes is a transcoded item's preset bitrate over its
@@ -108,7 +172,7 @@ func (s *Service) reserveStorage(ctx context.Context, r *storageReservation, wan
 			continue
 		}
 		global += other.bytes
-		reserved += other.disk
+		reserved += other.pendingDisk()
 		if r.profile == other.profile {
 			profile += other.bytes
 		}
@@ -144,6 +208,7 @@ func (s *Service) reserveStorage(ctx context.Context, r *storageReservation, wan
 		s.reservations = make(map[*storageReservation]struct{})
 	}
 	r.bytes, r.disk = want, disk
+	r.writing, r.expect = "", 0
 	s.reservations[r] = struct{}{}
 	return nil
 }

@@ -749,8 +749,10 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
-	// Staged bytes are already on disk. Reserve the actual output through publication.
-	if err := s.reserveStorage(ctx, reservation, bytesTotal, bytesTotal); err != nil {
+	// Staged bytes are already on disk. Reserve the sealed files still to be
+	// written, and the actual output against the quotas through publication.
+	_, pending := s.buildDemand(sources, quality)
+	if err := s.reserveStorage(ctx, reservation, bytesTotal, pending); err != nil {
 		return store.OfflinePack{}, err
 	}
 
@@ -850,6 +852,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 			_ = reader.Close()
 			return store.OfflinePack{}, err
 		}
+		s.startWrite(reservation, path, packFileSize(source.size))
 		encodeErr := s.encryptItem(file, cek, manifestDigestRaw, uint32(i), source.size, digest, reader)
 		closeFileErr := file.Close()
 		closeReaderErr := reader.Close()
@@ -865,6 +868,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
 			return store.OfflinePack{}, err
 		}
+		s.finishWrite(reservation)
 		items[i].CiphertextPath = path
 		// Sealed: this item's transcode is no longer needed, so the build's
 		// peak disk use is one staged item beyond the sealed ones.
