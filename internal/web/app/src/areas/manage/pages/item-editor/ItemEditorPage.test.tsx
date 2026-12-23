@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SettingsMenuIntro } from "@/components/chrome/SettingsMenuIntro";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
 import { fetchEntity, fetchLibraries, fetchMedia, searchResult } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
@@ -11,6 +12,7 @@ import { ItemEditorPage } from "./ItemEditorPage";
 import { MOVED_TO_ITEM_EDITOR, MovedToItemEditor } from "./MovedToItemEditor";
 import type { ItemPanelProps } from "./types";
 
+vi.mock("@/lib/session", () => ({ useSession: () => ({ isManager: true }) }));
 vi.mock("@/lib/graphql", () => ({
   fetchEntity: vi.fn(),
   fetchLibraries: vi.fn(),
@@ -82,12 +84,14 @@ function VanishingLink() {
   );
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, basename = "") {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter basename={basename || undefined} initialEntries={[basename + path]}>
       <I18nProvider>
         <Address />
         <Link to="/manage/health">Menu link</Link>
+        <Link to="/">Home</Link>
+        <SettingsMenuIntro area="manage" />
         <VanishingLink />
         <Routes>
           <Route path="/manage/items" element={<ItemEditorPage />} />
@@ -310,6 +314,28 @@ describe("ItemEditorPage unsaved edits", () => {
     await user.click(within(dialog).getByRole("button", { name: "Leave without saving" }));
     await waitFor(() => expect(address()).toBe("/manage/health"));
     expect(screen.getByTestId("route-state")).toHaveTextContent('{"revealSetting":"scan"}');
+  });
+
+  it("asks before going home from the address the app is served at", async () => {
+    const user = userEvent.setup();
+    renderAt("/manage/items/media-1", "/web");
+    await user.type(screen.getByLabelText("details draft"), "unsaved");
+    await user.click(screen.getByRole("link", { name: "Home" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(address()).toBe("/manage/items/media-1");
+    await user.click(within(dialog).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(address()).toBe("/"));
+  });
+
+  it("asks before Enter in the settings search opens a result", async () => {
+    const user = userEvent.setup();
+    renderAt("/manage/items/media-1");
+    await user.type(screen.getByLabelText("details draft"), "unsaved");
+    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "trash{Enter}");
+    const dialog = await screen.findByRole("alertdialog");
+    expect(address()).toBe("/manage/items/media-1");
+    await user.click(within(dialog).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(address()).toBe("/manage/trash"));
   });
 
   it("does not ask when nothing is unsaved", async () => {

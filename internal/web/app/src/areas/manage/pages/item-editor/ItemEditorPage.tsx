@@ -257,8 +257,10 @@ function useLeaveGuard(
       if (!(link instanceof HTMLAnchorElement) || link.target === "_blank") return;
       if (link.hasAttribute("download")) return;
       const url = new URL(link.href);
-      if (url.origin !== window.location.origin || !url.pathname.startsWith(`${root}/`)) return;
-      const path = url.pathname.slice(root.length) + url.search + url.hash;
+      // The router writes its home address without the closing slash.
+      const inApp = url.pathname === root || url.pathname.startsWith(`${root}/`);
+      if (url.origin !== window.location.origin || !inApp) return;
+      const path = (url.pathname.slice(root.length) || "/") + url.search + url.hash;
       // Replaying the click keeps what the address lacks, such as the setting a
       // search result reveals.
       const leave = () => (link.isConnected ? link.click() : navigate(path));
