@@ -812,6 +812,8 @@ export function MergedLibrary({
     ([h]) => !h.item.engagement?.completed && (h.item.engagement?.positionSeconds ?? 0) > 0,
   );
   const showLibrary = tab === "all";
+  // Linked titles are left out until they are matched, so a failed match is not an empty result.
+  const settled = complete && !resolved.retry;
   const scoped = members.filter((m) => !source || memberKey(m) === source);
   const groups = new Map<string, CatalogIndex["choices"]>();
   for (const choice of catalog?.choices ?? []) {
@@ -875,6 +877,11 @@ export function MergedLibrary({
           libraryID={localMembers[0]?.id ?? ""}
         />
       )}
+      {resolved.retry && !(songbook && !tab) && (
+        <Button className="self-start" onClick={resolved.retry}>
+          {t("tryAgain")}
+        </Button>
+      )}
       {songbook && !tab ? (
         scoped.length > 0 && (
           <MergedSongbook
@@ -913,7 +920,7 @@ export function MergedLibrary({
                   {footer}
                 </>
               )}
-              {complete && !catalog?.pending && !rows.length && (
+              {settled && !catalog?.pending && !rows.length && (
                 <p className="bf-empty">{t("circleNoMatchingTitles")}</p>
               )}
             </>
@@ -1025,7 +1032,6 @@ export function MergedLibrary({
               ]}
             />
           )}
-          {resolved.retry && <Button onClick={resolved.retry}>{t("tryAgain")}</Button>}
           {native.retry && <Button onClick={native.retry}>{t("tryAgain")}</Button>}
           {queueActions(items)}
           {indexed ? (
@@ -1106,7 +1112,7 @@ export function MergedLibrary({
           <ul className={libraryViewClass(mode)} aria-label={title} aria-busy={busy}>
             {items.map((row) => card(row))}
           </ul>
-          {complete && !items.length && <p className="bf-empty">{t("circleNoMatchingTitles")}</p>}
+          {settled && !items.length && <p className="bf-empty">{t("circleNoMatchingTitles")}</p>}
           {footer}
         </>
       ) : shelves ? (
@@ -1199,7 +1205,7 @@ export function MergedLibrary({
             );
           })}
           {busy && <p role="status">{t("loading")}</p>}
-          {complete &&
+          {settled &&
             !shelves.some(({ section }) => section.source.kind === "entity-items") &&
             !rows.length && <p className="bf-empty">{t("circleNoMatchingTitles")}</p>}
         </>
@@ -1222,7 +1228,7 @@ export function MergedLibrary({
             </Shelf>
           )}
           {busy && <p role="status">{t("loading")}</p>}
-          {complete && (!entitySection || shelf !== entitySection) && !rows.length && (
+          {settled && (!entitySection || shelf !== entitySection) && !rows.length && (
             <p className="bf-empty">{t("circleNoMatchingTitles")}</p>
           )}
         </>

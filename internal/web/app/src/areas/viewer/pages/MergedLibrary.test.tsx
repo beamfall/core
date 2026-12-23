@@ -306,6 +306,82 @@ it.each(["Favorites", "Watchlist", "Road trip", "Hidden items"])(
   },
 );
 
+it.each([
+  ["the landing page", "", "", false],
+  ["the landing page's shelves", "", "", true],
+  ["a shelf", "", "?shelf=recent", true],
+  ["the full list", "all", "", false],
+] as const)(
+  "offers another try when matching linked titles fails on %s",
+  async (_, tab, search, shelved) => {
+    const user = userEvent.setup();
+    const id = "media-sha256-0123456789abcdef";
+    const linked = {
+      ...first,
+      source: "Production",
+      item: { ...first.item, libraryID: "b", id, engagement: undefined },
+    };
+    const card = { ...first.item, id, kind: "media", libraryID: "a" };
+    const owners = members.map((m) => ({ ...m, pluginID: "audiobook" }));
+    const section = {
+      id: "recent",
+      kind: "shelf",
+      title: { en: "Recent" },
+      source: { kind: "recent" },
+      artworkSlot: "poster",
+    };
+    const spies = [
+      vi.spyOn(actions, "usePersonal").mockReturnValue({
+        get: () => ({}),
+        lists: [],
+        load: vi.fn(),
+        retry: vi.fn(),
+        update: vi.fn(),
+        pending: () => false,
+        failed: () => false,
+      }),
+      vi.spyOn(manage, "fetchCollections").mockResolvedValue([]),
+      vi.spyOn(api, "graphql").mockResolvedValue({ m0: card }),
+      vi.spyOn(viewer, "fetchMutes").mockRejectedValueOnce(Error("offline")).mockResolvedValue([]),
+      vi.spyOn(viewer, "fetchSourceItems").mockResolvedValue([card]),
+      vi
+        .spyOn(directory, "useDirectory")
+        .mockReturnValue({ members: owners } as ReturnType<typeof directory.useDirectory>),
+    ];
+    try {
+      render(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/shared/Production/b" + (tab && "/" + tab) + search]}>
+            <MergedLibrary
+              title="Books"
+              members={[owners[1]]}
+              rows={[[linked]]}
+              shelves={shelved ? [{ section, rows: [[linked]] }] : undefined}
+              tab={tab}
+              mode="poster"
+              chooseMode={() => {}}
+              busy={false}
+              complete
+              canPlay={() => true}
+              play={() => {}}
+              itemKey={(h) => h.item.id}
+              footer={null}
+            />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+      const again = await screen.findByRole("button", { name: "Try again" });
+      expect(screen.queryByRole("link", { name: /^First/ })).toBeNull();
+      expect(screen.queryByText("No matching titles")).toBeNull();
+      await user.click(again);
+      expect((await screen.findAllByRole("link", { name: /^First/ })).length).toBeGreaterThan(0);
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  },
+);
+
 it.each(["", "&q=First", "recommended", "&shelf=recent"])(
   "applies native mutes and membership to linked results %s",
   async (search) => {
