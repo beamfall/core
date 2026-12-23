@@ -542,13 +542,17 @@ func TestStmtCacheReportsCorruption(t *testing.T) {
 	f.exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 
 	health := newSQLiteHealth(t.TempDir(), nil)
-	open := func(writer bool) *sql.DB {
+	open := func(health *sqliteHealth, writer bool) *sql.DB {
 		db := openMonitoredSQLite(sqliteDSN(f.path, nil, ""), "catalog", f.path, writer, health)
 		db.SetMaxOpenConns(1)
 		t.Cleanup(func() { _ = db.Close() })
 		return db
 	}
-	reader, writer := open(false), open(true)
+	reader, writer := open(health, false), open(health, true)
+	// The write that meets the damage itself, on a store of its own.
+	hitHealth := newSQLiteHealth(t.TempDir(), nil)
+	hit := open(hitHealth, true)
+	const hitSQL = `UPDATE big SET v = ? WHERE id = ?`
 	const q = `SELECT v FROM big WHERE id = ?`
 	var v string
 	for range 2 {
@@ -556,6 +560,9 @@ func TestStmtCacheReportsCorruption(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := writer.Exec(`UPDATE t SET v = ? WHERE id = 1`, "w"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hit.Exec(hitSQL, "w", 1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -587,6 +594,12 @@ func TestStmtCacheReportsCorruption(t *testing.T) {
 	}
 	if health.corruption() == nil {
 		t.Fatal("corruption from a kept statement did not latch")
+	}
+	if _, err := hit.Exec(hitSQL, "w", 390); !isSQLiteCorruption(err) {
+		t.Fatalf("write to damaged page = %v, want SQLITE_CORRUPT", err)
+	}
+	if hitHealth.corruption() == nil {
+		t.Fatal("corruption from a kept write did not latch")
 	}
 	var refused *DatabaseCorruptedError
 	if _, err := writer.Exec(`UPDATE t SET v = ? WHERE id = 1`, "w"); !errors.As(err, &refused) {
