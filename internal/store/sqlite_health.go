@@ -187,7 +187,7 @@ func (c *monitoredConnector) Connect(context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, c.observe(err)
 	}
-	return &monitoredConn{Conn: conn, c: c}, nil
+	return &monitoredConn{Conn: conn, c: c, stmts: newStmtCache(stmtCacheSize)}, nil
 }
 
 func (c *monitoredConnector) Driver() driver.Driver { return registeredSQLiteDriver() }
@@ -212,7 +212,18 @@ func (c *monitoredConnector) refuse() error {
 
 type monitoredConn struct {
 	driver.Conn
-	c *monitoredConnector
+	c     *monitoredConnector
+	stmts *stmtCache
+}
+
+func (m *monitoredConn) Close() error {
+	// The connection closes first: it finalizes every statement, so rows still
+	// open on one stop using it before its memory is freed.
+	if err := m.Conn.Close(); err != nil {
+		return err
+	}
+	m.stmts.closeAll()
+	return nil
 }
 
 func (m *monitoredConn) Prepare(query string) (driver.Stmt, error) {
@@ -249,7 +260,16 @@ func (m *monitoredConn) ExecContext(ctx context.Context, query string, args []dr
 	if err := m.c.refuse(); err != nil {
 		return nil, err
 	}
-	res, err := m.Conn.(driver.ExecerContext).ExecContext(ctx, query, args)
+	stmt, err := m.stmts.acquire(ctx, m.Conn, query)
+	if err != nil {
+		return nil, m.c.observe(err)
+	}
+	if stmt == nil {
+		res, err := m.Conn.(driver.ExecerContext).ExecContext(ctx, query, args)
+		return res, m.c.observe(err)
+	}
+	res, err := stmt.Stmt.(driver.StmtExecContext).ExecContext(ctx, args)
+	m.stmts.release(stmt, err)
 	return res, m.c.observe(err)
 }
 
@@ -257,11 +277,24 @@ func (m *monitoredConn) QueryContext(ctx context.Context, query string, args []d
 	if err := m.c.refuse(); err != nil {
 		return nil, err
 	}
-	rows, err := m.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
+	stmt, err := m.stmts.acquire(ctx, m.Conn, query)
 	if err != nil {
 		return nil, m.c.observe(err)
 	}
-	return &monitoredRows{Rows: rows, c: m.c}, nil
+	if stmt == nil {
+		rows, err := m.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
+		if err != nil {
+			return nil, m.c.observe(err)
+		}
+		return &monitoredRows{Rows: rows, c: m.c}, nil
+	}
+	rows, err := stmt.Stmt.(driver.StmtQueryContext).QueryContext(ctx, args)
+	if err != nil {
+		m.stmts.release(stmt, err)
+		return nil, m.c.observe(err)
+	}
+	stmt.busy = true
+	return &monitoredRows{Rows: rows, c: m.c, stmts: m.stmts, stmt: stmt}, nil
 }
 
 func (m *monitoredConn) Ping(ctx context.Context) error {
@@ -308,6 +341,19 @@ func (s *monitoredStmt) QueryContext(ctx context.Context, args []driver.NamedVal
 type monitoredRows struct {
 	driver.Rows
 	c *monitoredConnector
+
+	// stmt is the kept statement the rows read from, nil when they own theirs.
+	stmts *stmtCache
+	stmt  *cachedStmt
+}
+
+func (r *monitoredRows) Close() error {
+	err := r.Rows.Close()
+	if r.stmt != nil {
+		r.stmts.release(r.stmt, err)
+		r.stmt = nil
+	}
+	return r.c.observe(err)
 }
 
 func (r *monitoredRows) Next(dest []driver.Value) error { return r.c.observe(r.Rows.Next(dest)) }
