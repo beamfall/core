@@ -1904,14 +1904,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		logger.Warn("offline pack staging sweep failed", "error", err)
 	}
 	attestChallenges := offlinepack.NewAttestationChallenges(readClock)
-	verifiedKeys, err := offlinepack.NewVerifiedDeviceKeyRegistry(
-		filepath.Join(cfg.DataDir, "verified-device-keys.json"),
-		attestationStatusCacheKey(cfg.DataDir, logger),
-	)
-	if err != nil {
-		logger.Warn("verified device key registry load failed; starting empty", "error", err)
-		verifiedKeys, _ = offlinepack.NewVerifiedDeviceKeyRegistry("", nil)
-	}
+	verifiedKeys := openVerifiedDeviceKeys(cfg.DataDir, logger)
 	attestationVerifier, err := offlinePackAttestationVerifier(hooks.OfflinePackAttestationVerifier, logger, attestChallenges, verifiedKeys, filepath.Join(cfg.DataDir, "attestation-status-cache.json"), cfg.DataDir)
 	if err != nil {
 		return nil, err

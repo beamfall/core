@@ -130,6 +130,65 @@ func TestSweepSocketDirs(t *testing.T) {
 	}
 }
 
+// A restarted container reuses its pid (often 1), so the dead server's
+// directories name a live process: this one.
+func TestSweepSocketDirsRemovesPredecessorWithReusedPid(t *testing.T) {
+	parent := t.TempDir()
+	now := time.Now()
+	prefix := "bfo-" + strconv.Itoa(os.Getpid()) + "-"
+	stale := mkOrphan(t, parent, prefix+"stale", time.Minute, now)
+	unmarked := mkOrphan(t, parent, prefix+"foreign", time.Minute, now)
+	if err := os.Remove(filepath.Join(unmarked, socketDirMarker)); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := sweepSocketDirs([]string{parent}, os.Geteuid(), func(int) bool { return true }, now)
+	if err != nil || removed != 1 || exists(stale) || !exists(unmarked) {
+		t.Fatalf("removed %d, err %v, stale %v, unmarked %v", removed, err, exists(stale), exists(unmarked))
+	}
+}
+
+// A sweep running while this process makes run directories must not take one
+// that is not yet registered for a predecessor's.
+func TestSweepSocketDirsDoesNotRaceDirCreation(t *testing.T) {
+	tmp, err := os.MkdirTemp("/tmp", "bf-race-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	if tmp, err = filepath.EvalSymlinks(tmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	done := make(chan error)
+	go func() {
+		for range 200 {
+			dir, err := unixSocketDir()
+			if err == nil {
+				_, err = os.Stat(filepath.Join(dir, socketDirMarker))
+				(&unixOutput{dir: dir}).close()
+			}
+			if err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		default:
+			if _, err := sweepSocketDirs([]string{tmp}, os.Geteuid(), func(int) bool { return true }, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestSweepSocketDirsSkipsDirsOfOtherUsers(t *testing.T) {
 	parent := t.TempDir()
 	now := time.Now()

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -219,6 +220,29 @@ type persistedDeviceKeys struct {
 	MAC     []byte                       `json:"mac"`
 }
 
+// errVerifiedDeviceKeysRejected marks a store that was read but cannot be
+// trusted, so reading it again would not help.
+var errVerifiedDeviceKeysRejected = errors.New("verified device key store rejected")
+
+// OpenVerifiedDeviceKeyRegistry is NewVerifiedDeviceKeyRegistry for startup: a
+// store that is malformed or fails its integrity check (corrupt, or written
+// under a key since lost) is moved aside, never deleted, and an empty
+// disk-backed registry takes its place; devices then register again. aside is
+// where it went. Errors reading or moving the file are returned and leave it in
+// place.
+func OpenVerifiedDeviceKeyRegistry(path string, key []byte) (reg *VerifiedDeviceKeyRegistry, aside string, err error) {
+	reg, err = NewVerifiedDeviceKeyRegistry(path, key)
+	if !errors.Is(err, errVerifiedDeviceKeysRejected) {
+		return reg, "", err
+	}
+	aside = fmt.Sprintf("%s.rejected-%d", path, time.Now().UnixNano())
+	if renameErr := os.Rename(path, aside); renameErr != nil {
+		return nil, "", errors.Join(err, renameErr)
+	}
+	reg, err = NewVerifiedDeviceKeyRegistry(path, key)
+	return reg, aside, err
+}
+
 // NewVerifiedDeviceKeyRegistry opens or initializes a verified device key
 // registry. When path is non-empty and len(key) >= 16, records are loaded from
 // disk if the HMAC validates and written atomically (0600) on every change.
@@ -254,14 +278,14 @@ func (r *VerifiedDeviceKeyRegistry) load() error {
 	}
 	var doc persistedDeviceKeys
 	if err := json.Unmarshal(raw, &doc); err != nil || doc.V != 1 {
-		return errors.New("verified device key store is malformed")
+		return fmt.Errorf("%w: malformed", errVerifiedDeviceKeysRejected)
 	}
 	canonical, err := json.Marshal(doc.Records)
 	if err != nil {
 		return err
 	}
 	if !hmac.Equal(doc.MAC, r.computeMAC(doc.V, canonical)) {
-		return errors.New("verified device key store failed integrity check")
+		return fmt.Errorf("%w: integrity check failed", errVerifiedDeviceKeysRejected)
 	}
 	if doc.Records != nil {
 		r.records = doc.Records
@@ -295,6 +319,9 @@ func (r *VerifiedDeviceKeyRegistry) saveLocked() error {
 	}
 	name := tmp.Name()
 	_, writeErr := tmp.Write(out)
+	if writeErr == nil {
+		writeErr = tmp.Sync()
+	}
 	if closeErr := tmp.Close(); writeErr != nil || closeErr != nil {
 		_ = os.Remove(name)
 		if writeErr != nil {
@@ -310,7 +337,19 @@ func (r *VerifiedDeviceKeyRegistry) saveLocked() error {
 		_ = os.Remove(name)
 		return err
 	}
-	return nil
+	return syncRegistryDir(filepath.Dir(r.path))
+}
+
+// syncRegistryDir makes a rename in dir durable.
+func syncRegistryDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil // a directory handle cannot be flushed
+	}
+	f, err := os.Open(dir) // #nosec G304 -- the registry's own directory
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 // Register persists a verified device key binding for rec.EnrollmentID.

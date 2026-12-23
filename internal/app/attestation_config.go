@@ -2,6 +2,7 @@ package app
 
 import (
 	"crypto/rand"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -38,8 +39,16 @@ func attestationStatusCacheKey(dir string, logger *slog.Logger) []byte {
 		return nil
 	}
 	path := filepath.Join(dir, "secrets", "attestation-status-cache.key")
-	if key, err := os.ReadFile(path); err == nil && len(key) >= 16 { // #nosec G304 -- path is DataDir + fixed secret filename
-		return key
+	existing, err := os.ReadFile(path) // #nosec G304 -- path is DataDir + fixed secret filename
+	if err == nil && len(existing) >= 16 {
+		return existing
+	}
+	// Replacing a key that could not be read would orphan the files it signed.
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if logger != nil {
+			logger.Warn("attestation status disk cache disabled: cannot read its key", "error", err)
+		}
+		return nil
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -55,4 +64,22 @@ func attestationStatusCacheKey(dir string, logger *slog.Logger) []byte {
 		logger.Warn("attestation status disk cache disabled: cannot store its key")
 	}
 	return nil
+}
+
+// openVerifiedDeviceKeys opens the persisted device key registrations. A
+// rejected store is moved aside; on any other error registration stays
+// unavailable until a restart, with the file untouched.
+func openVerifiedDeviceKeys(dir string, logger *slog.Logger) *offlinepack.VerifiedDeviceKeyRegistry {
+	reg, aside, err := offlinepack.OpenVerifiedDeviceKeyRegistry(
+		filepath.Join(dir, "verified-device-keys.json"),
+		attestationStatusCacheKey(dir, logger),
+	)
+	if err != nil {
+		logger.Warn("verified device key registry load failed; device key registration is unavailable", "error", err)
+		reg, _ = offlinepack.NewVerifiedDeviceKeyRegistry("", nil)
+	}
+	if aside != "" {
+		logger.Warn("verified device key registry rejected and moved aside; devices must register again", "moved_to", aside)
+	}
+	return reg
 }

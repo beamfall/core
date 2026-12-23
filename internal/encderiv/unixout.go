@@ -212,6 +212,8 @@ func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.
 // the platform's sun_path; a temporary directory too deep for that falls
 // back to /tmp, and the run is refused if neither fits.
 func unixSocketDir() (string, error) {
+	socketDirMu.Lock()
+	defer socketDirMu.Unlock()
 	var lastErr error
 	for _, parent := range []string{os.TempDir(), "/tmp"} {
 		dir, err := os.MkdirTemp(parent, socketDirPrefix+strconv.Itoa(os.Getpid())+"-")

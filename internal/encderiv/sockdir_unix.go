@@ -33,10 +33,15 @@ const (
 	maxSocketDirAge = DefaultTTL + time.Hour
 )
 
-// liveSocketDirs holds the socket directories this process's live runs use, so
-// a sweep never removes one (even if its pid is also a dead server's, as when
-// a container restarts as pid 1).
+// liveSocketDirs holds the socket directories this process's live runs use. A
+// sweep never removes one, and takes any other directory naming this process's
+// pid for a dead server's (a container restarts its server with the same pid).
 var liveSocketDirs sync.Map
+
+// socketDirMu is held while a directory is made and registered, and while the
+// sweep judges and removes one, so a directory not yet registered is never
+// taken for an orphan.
+var socketDirMu sync.Mutex
 
 // SweepSocketDirs removes the socket directories (bfo-*) that a server which
 // crashed or was killed left in the temporary directory. A live run removes
@@ -44,8 +49,8 @@ var liveSocketDirs sync.Map
 // leaves it behind with its sockets. Call it once at startup, before the
 // server accepts a session. It touches only a real directory owned by this
 // process's user, never a symlink, whose server is gone: the pid in its name
-// is dead, or it is older than any run can be. It returns how many it
-// removed.
+// is dead, or is this process's own with no live run using the directory, or it
+// is older than any run can be. It returns how many it removed.
 func SweepSocketDirs() (int, error) {
 	return sweepSocketDirs(socketDirParents(), os.Geteuid(), processAlive, time.Now())
 }
@@ -86,15 +91,7 @@ func sweepSocketDirs(parents []string, euid int, alive func(pid int) bool, now t
 				continue
 			}
 			path := filepath.Join(parent, entry.Name())
-			ok, err := orphanedSocketDir(path, entry.Name(), euid, alive, now)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			if !ok {
-				continue
-			}
-			cleaned, err := removeSocketDir(path, euid)
+			cleaned, err := sweepSocketDir(path, entry.Name(), euid, alive, now)
 			if err != nil {
 				errs = append(errs, err)
 				continue
@@ -108,6 +105,16 @@ func sweepSocketDirs(parents []string, euid int, alive func(pid int) bool, now t
 		return removed, fmt.Errorf("encderiv: sweep socket directories: %w", err)
 	}
 	return removed, nil
+}
+
+func sweepSocketDir(path, name string, euid int, alive func(int) bool, now time.Time) (bool, error) {
+	socketDirMu.Lock()
+	defer socketDirMu.Unlock()
+	ok, err := orphanedSocketDir(path, name, euid, alive, now)
+	if err != nil || !ok {
+		return false, err
+	}
+	return removeSocketDir(path, euid)
 }
 
 // Never recurse into arbitrary contents of the shared temporary directory.
@@ -209,7 +216,8 @@ func orphanedSocketDir(path, name string, euid int, alive func(int) bool, now ti
 		if err != nil || pid <= 0 || suffix == "" {
 			return false, nil
 		}
-		return age > maxSocketDirAge || !alive(pid), nil
+		// This process's live runs are all in liveSocketDirs, checked above.
+		return pid == os.Getpid() || age > maxSocketDirAge || !alive(pid), nil
 	}
 	// A name without a pid: made by an older build, whose server cannot be
 	// told from this one's siblings. Take it only once it is long untouched.

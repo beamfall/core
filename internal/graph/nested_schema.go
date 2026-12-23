@@ -560,6 +560,9 @@ var fieldArguments = map[string][]NestedArgument{
 	// their whole agent-catalog argument list.
 	// CORE-3620: clientKey and expectedPackGeneration (C9) are wire contract,
 	// so createOfflinePack publishes its whole argument list too.
+	// In production deviceAttestation is the unpadded base64url of the literal
+	// BFOP-registered-v1, after POST /api/pack/device-key registered
+	// devicePublicKey with a fresh challenge (docs/api/offline-packs.md).
 	"createofflinepack": {
 		{Name: "clientKey", Kind: "string", Optional: true},
 		{Name: "deviceAttestation", Kind: "string", Optional: true},
