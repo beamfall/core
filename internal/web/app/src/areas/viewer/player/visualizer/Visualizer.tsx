@@ -21,6 +21,7 @@ import { canVisualize, setShownVisual, type VisualChoice } from "./visualChoice"
 import { rotateSeconds, rotatesPerTrack, switchStyleIndex, useVisualPrefs } from "./visualPrefs";
 import {
   chosenVisual,
+  inSeason,
   nextInRotation,
   ROTATE_GRACE_SECONDS,
   ROTATE_SECONDS,
@@ -172,7 +173,7 @@ export type Rotation = { rotating: boolean; played: number; at: number; upcoming
 export function takeUpcoming(r: Rotation, current: Visual | null, reducedMotion: boolean): Visual {
   const u = r.upcoming;
   r.upcoming = null;
-  if (u && u.id !== current?.id && (!reducedMotion || u.calm)) return u;
+  if (u && u.id !== current?.id && inSeason(u.id) === u.id && (!reducedMotion || u.calm)) return u;
   return nextInRotation(current?.id ?? null, reducedMotion);
 }
 

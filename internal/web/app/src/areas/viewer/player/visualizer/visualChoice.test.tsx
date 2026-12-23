@@ -24,7 +24,9 @@ import {
   switchStyleIndex,
 } from "./visualPrefs";
 import {
+  chosenVisual,
   nextInRotation,
+  offeredVisuals,
   ROTATE_SECONDS,
   steppedVisual,
   VISUALS,
@@ -33,6 +35,87 @@ import {
 } from "./visuals";
 
 const KEY = "beamfall.visualChoice";
+
+// The offered list depends on the date, so every test runs on a fixed local day.
+const onDay = (year: number, month: number, day: number, hour = 12, minute = 0, second = 0) =>
+  vi.setSystemTime(new Date(year, month - 1, day, hour, minute, second));
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onDay(2026, 12, 23);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("the festive fire's season (CORE-5030)", () => {
+  const FESTIVE = "fireplace-festive";
+  const offered = () => offeredVisuals().map((v) => v.id);
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    resetVisualChoiceForTest();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["the last second of November", [2026, 11, 30, 23, 59, 59], false],
+    ["the start of December 1", [2026, 12, 1, 0, 0, 0], true],
+    ["New Year's Eve", [2026, 12, 31, 23, 59, 59], true],
+    ["New Year's Day", [2027, 1, 1, 0, 0, 0], true],
+    ["the last second of January 6", [2027, 1, 6, 23, 59, 59], true],
+    ["the start of January 7", [2027, 1, 7, 0, 0, 0], false],
+    ["July", [2027, 7, 1, 12, 0, 0], false],
+  ] as const)("on %s", (_, [y, mo, d, h, mi, s], festive) => {
+    onDay(y, mo, d, h, mi, s);
+    const all = VISUALS.map((v) => v.id);
+    expect(offered()).toEqual(festive ? all : all.filter((id) => id !== FESTIVE));
+    expect(offered()).toContain("fireplace");
+  });
+
+  it("stays out of rotation, albums and stepping out of season, and moves no other album", () => {
+    const keys = Array.from({ length: 200 }, (_, i) => `album-${i}`);
+    const inDecember = keys.map((key) => visualFor(key).id);
+    const picks = () =>
+      Array.from({ length: 50 }, (_, i) => nextInRotation(null, false, () => i / 50).id);
+    expect(inDecember).toContain(FESTIVE);
+    expect(picks()).toContain(FESTIVE);
+    expect(steppedVisual("fireplace", 1, false).id).toBe(FESTIVE);
+
+    onDay(2027, 1, 7);
+    expect(keys.map((key) => visualFor(key).id)).toEqual(
+      inDecember.map((id) => (id === FESTIVE ? "fireplace" : id)),
+    );
+    expect(picks()).not.toContain(FESTIVE);
+    expect(steppedVisual("fireplace", 1, false).id).toBe("photo-veil");
+    expect(steppedVisual("photo-veil", -1, false).id).toBe("fireplace");
+  });
+
+  it("shows a saved festive choice as Fireplace until the next season", () => {
+    vi.stubGlobal("WebGL2RenderingContext", class {});
+    vi.stubGlobal("AudioContext", class {});
+    vi.stubGlobal("ResizeObserver", class {});
+    setVisualChoice(FESTIVE);
+    expect(getVisualChoice()).toBe(FESTIVE);
+    // A page left open over the end of the season, then a reload.
+    onDay(2027, 1, 7);
+    expect(getVisualChoice()).toBe("fireplace");
+    resetVisualChoiceForTest();
+    expect(getVisualChoice()).toBe("fireplace");
+    expect(chosenVisual(FESTIVE, "k", false).id).toBe("fireplace");
+    render(
+      <I18nProvider initialLocale="en">
+        <VisualSettings />
+      </I18nProvider>,
+    );
+    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Visualizer" });
+    expect(select.value).toBe("fireplace");
+    expect(Array.from(select.options, (o) => o.value)).not.toContain(FESTIVE);
+    onDay(2027, 12, 1);
+    expect(getVisualChoice()).toBe(FESTIVE);
+  });
+});
 
 describe("visual choice and rotation (CORE-2368)", () => {
   beforeEach(() => {
@@ -51,6 +134,8 @@ describe("visual choice and rotation (CORE-2368)", () => {
       "drift",
       "spectrum",
       "seismograph",
+      "fireplace",
+      "fireplace-festive",
       "photo-veil",
     ]);
     expect(visualById("cover-drift")?.imageInput).toBe(true);

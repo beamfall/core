@@ -12,7 +12,7 @@ import {
   setVisualPrefs,
   useVisualPrefs,
 } from "./visualizer/visualPrefs";
-import { VISUALS } from "./visualizer/visuals";
+import { offeredVisuals } from "./visualizer/visuals";
 
 const SWITCH_LABELS = {
   lumaKey: "visualSwitchLumaKey",
@@ -52,7 +52,7 @@ export function VisualSettings() {
             <option value="rotate">{t("visualChoiceRotate")}</option>
             <option value="album">{t("visualChoiceAlbum")}</option>
 
-            {VISUALS.map((visual) => (
+            {offeredVisuals().map((visual) => (
               <option key={visual.id} value={visual.id}>
                 {visual.name}
               </option>

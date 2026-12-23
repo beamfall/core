@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { AMBIENT, steppedVisual, visualById } from "./visuals";
+import { AMBIENT, inSeason, steppedVisual, visualById } from "./visuals";
 
 // Keep the existing browser key and "off" value for Artwork. A missing key
 // used to imply rotation, so it carries no explicit preference to migrate.
@@ -32,9 +32,10 @@ function readChoice(): VisualChoice {
   }
 }
 
+/** The choice in effect today. A saved seasonal visual stays saved for its next season. */
 export function getVisualChoice(): VisualChoice {
   choice ??= readChoice();
-  return choice;
+  return inSeason(choice);
 }
 
 /** Sets and keeps the visual choice. */

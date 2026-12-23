@@ -39,7 +39,7 @@ layout(location = 1) out vec4 oHist;
 //                          block (conformance/packing/overlay-uniforms.schema.json) that
 //                          oscillux_overlay_pack writes, then post0 (bloom strength, chromatic
 //                          aberration, grain, dither amplitude in output codes) and post1 (frame
-//                          seed, vignette strength in [0, 1], 0, 0)
+//                          seed, vignette strength in [0, 1], display headroom, 0)
 //   oColor, oHist          the presented colour and the history the next frame reads
 //
 // In order, the pass: dissolves a switch in linear light, with red and blue sampled along the
@@ -71,6 +71,13 @@ layout(location = 1) out vec4 oHist;
 // measures, before the sRGB encode), and returns display-linear colour in [0, 1]. Text-region
 // contrast, the output rounding and alpha apply on top of it. The layer is not damped and does
 // not enter the history, which holds the visual alone after the contrast step.
+
+// Optional highlight output (OSCILLUX_PRESENT_HDR, wrapper option { hdr: true }): oHdr holds the
+// luminance above SDR white that the tone map compressed, in SDR-white units and at most
+// post1.z - 1. The passes in shaders/hdr/ add it back after the flash limiter. It is zero in
+// overlay regions and wherever the host layer covers or changes the picture, fades in over a
+// region's feather, and is zero for saturated reds; damping and vignette dim it. The layer is
+// evaluated twice. Without the define the pass is unchanged.
 
 const vec3 PRESENT_LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -184,10 +191,25 @@ vec3 presentContrast(vec3 c, float flo, float cap) {
 
 // OSCILLUX_PRESENT_LAYER_SOURCE
 
+#ifdef OSCILLUX_PRESENT_HDR
+// The highlight for graded scene luminance l at the given headroom: zero up to 1, a soft start,
+// then a shoulder that approaches headroom - 1.
+float presentHighlight(float l, float headroom) {
+    float room = headroom - 1.0;
+    if (room <= 0.0 || l <= 1.0) return 0.0;
+    float over = min(l, 1e4) - 1.0;
+    over = over * over / (over + 0.5);
+    return room * over / (over + room);
+}
+#endif
+
 void main() {
     if (pu.present0.z < 0.5) {
         oColor = vec4(presentScene(vUV), 1.0);
         oHist = vec4(0.0);
+#ifdef OSCILLUX_PRESENT_HDR
+        oHdr = vec4(0.0, 0.0, 0.0, 1.0);
+#endif
         return;
     }
     float aspect = pu.overlay2.w;
@@ -198,6 +220,9 @@ void main() {
     float cap = 1.0, flo = 0.0;
     bool light = false, dark = false;
     float wDesat = 0.0, wBlur = 0.0, blurStrength = 0.0, wMotion = 0.0, wFlash = 0.0;
+#ifdef OSCILLUX_PRESENT_HDR
+    float hdrClear = 1.0; // 1 outside every region, 0 inside one
+#endif
     int count = int(pu.overlay0.x);
     for (int i = 0; i < 8; i++) {
         if (i >= count) break;
@@ -208,6 +233,9 @@ void main() {
         float t = shape.y > 0.0 ? clamp(d / shape.y, 0.0, 1.0) : (d > 0.0 ? 1.0 : 0.0);
         float edge = t * t * (3.0 - 2.0 * t);
         float w = shape.z * (1.0 - edge);
+#ifdef OSCILLUX_PRESENT_HDR
+        hdrClear = min(hdrClear, edge);
+#endif
         float mode = shape.w;
         if (presentHasMode(mode, 1.0)) {
             cap = min(cap, mix(pu.overlay0.y, 1.0, edge));
@@ -246,6 +274,14 @@ void main() {
     c = mix(c, vec3(presentLum(c)), wDesat);
     c *= presentVignette(vUV, aspect, pu.post1.y);
 
+#ifdef OSCILLUX_PRESENT_HDR
+    // Taken before damping, so the ratio below dims the highlight with the picture.
+    float hdrLum = presentLum(c);
+    float redShare = x.r / max(x.r + x.g + x.b, 1e-6);
+    float highlight = presentHighlight(presentLum(x), pu.post1.z) * hdrClear
+        * presentVignette(vUV, aspect, pu.post1.y) * (1.0 - smoothstep(0.7, 0.8, redShare));
+#endif
+
     // Temporal damping against the previous presented frame: keep a fraction of it, then
     // limit the luminance step.
     vec4 h = PRESENT_HIST(ivec2(gl_FragCoord.xy));
@@ -259,6 +295,9 @@ void main() {
         else if (y < lo && y < 1.0) c += (lo - y) / (1.0 - y) * (1.0 - c);
     }
     vec3 visual = presentContrast(c, flo, cap);
+#ifdef OSCILLUX_PRESENT_HDR
+    highlight *= min(presentLum(c) / max(hdrLum, 1e-6), 1.0);
+#endif
 
     // Noise for the grain and the dither, from the pixel (top-left origin on every host) and the
     // frame seed.
@@ -277,6 +316,17 @@ void main() {
     vec3 s = presentContrast(clamp(oscillux_present_layer(vUV, c), 0.0, 1.0), flo, cap);
 #else
     vec3 s = grain > 0.0 ? presentContrast(c, flo, cap) : visual;
+#endif
+
+#ifdef OSCILLUX_PRESENT_HDR
+#ifdef OSCILLUX_PRESENT_LAYER
+    // What the layer changed here, or would change were the picture the opposite colour: a white
+    // glyph over white leaves the picture as it was, and only the second shows that it covers it.
+    vec3 other = 1.0 - step(0.5, c);
+    vec3 layered = max(abs(s - c), abs(clamp(oscillux_present_layer(vUV, other), 0.0, 1.0) - other));
+    highlight *= 1.0 - step(0.0005, max(layered.r, max(layered.g, layered.b)));
+#endif
+    oHdr = vec4(highlight, 0.0, 0.0, 1.0);
 #endif
 
     // Exact piecewise sRGB encode (boolean select and clamped pow base avoid pow(0.0, ...) NaN).
