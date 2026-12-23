@@ -637,6 +637,10 @@ type Handler struct {
 	// feedCatalogue overrides the store's feed-catalogue reads and writes;
 	// nil uses the store (graph_feeds.go).
 	feedCatalogue subscriptionCatalogue
+
+	filePlanMu    sync.Mutex
+	filePlanCache map[string]cachedFilePlan
+	filePlanOrder []string
 	prePlayPolicy PrePlayPolicy
 	// playbackCache wires the precomputed-playback-rendition cache controls:
 	// explicit operator generation, on-demand eviction, and the
@@ -3670,6 +3674,9 @@ type LibraryInfo struct {
 	// SourceHealth reports the reachability of this Library's source roots
 	// when tracked (CORE-4556). Omitted when no root has been probed yet.
 	SourceHealth *LibrarySourceHealthInfo `json:"sourceHealth,omitempty"`
+	// FileManagementSpec declares how Libraries bound to this plugin organize,
+	// name, sidecar-match, write back tags, and check disk hygiene (ADR-0258).
+	FileManagementSpec *FileManagementSpecInfo `json:"fileManagementSpec,omitempty"`
 }
 
 // createLibrary inserts a Library granted to the manager's Profile, or to the
@@ -3841,23 +3848,24 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 		iconChoice = ""
 	}
 	return LibraryInfo{
-		ID:           string(library.ID),
-		Title:        library.Title,
-		PluginID:     library.PluginID,
-		PreviewClips: library.PreviewClips,
-		ShowOnHome:   library.ShowOnHome,
-		Restricted:   library.IsRestricted,
-		Roots:        roots,
-		FamilyScope:  library.FamilyScope,
-		Custodial:    library.Custodial,
-		Encrypted:    library.Encrypted,
-		Icon:         library.EffectiveIcon(declaredIcon, mediaClasses),
-		IconChoice:   iconChoice,
-		DefaultIcon:  store.DefaultLibraryIcon(declaredIcon, mediaClasses),
-		MediaClasses: mediaClasses,
-		Presentation: presentation,
-		Capabilities: capabilities,
-		SourceHealth: h.librarySourceHealth(roots),
+		ID:                 string(library.ID),
+		Title:              library.Title,
+		PluginID:           library.PluginID,
+		PreviewClips:       library.PreviewClips,
+		ShowOnHome:         library.ShowOnHome,
+		Restricted:         library.IsRestricted,
+		Roots:              roots,
+		FamilyScope:        library.FamilyScope,
+		Custodial:          library.Custodial,
+		Encrypted:          library.Encrypted,
+		Icon:               library.EffectiveIcon(declaredIcon, mediaClasses),
+		IconChoice:         iconChoice,
+		DefaultIcon:        store.DefaultLibraryIcon(declaredIcon, mediaClasses),
+		MediaClasses:       mediaClasses,
+		Presentation:       presentation,
+		Capabilities:       capabilities,
+		SourceHealth:       h.librarySourceHealth(roots),
+		FileManagementSpec: h.libraryFileManagementSpec(library),
 	}, nil
 }
 
@@ -8392,14 +8400,20 @@ var queryFields = map[string]bool{
 	"stations":        true,
 	"stationgenerate": true,
 	// Manage curation helpers: bounded reads and dry-run previews.
-	"foldertree":              true,
-	"foldermetadata":          true,
-	"mediamanagerfoldertree":  true,
-	"mediamanageritems":       true,
-	"previewmanagedmediamove": true,
-	"batcheditpreview":        true,
-	"bulkeditpreview":         true,
-	"organizepreview":         true,
+	"foldertree":                  true,
+	"foldermetadata":              true,
+	"mediamanagerfoldertree":      true,
+	"mediamanageritems":           true,
+	"fileplanpreview":             true,
+	"recentbatches":               true,
+	"parsefilenamespreview":       true,
+	"filemanagementpolicy":        true,
+	"libraryfilemanagementpolicy": true,
+	"auditlibrarydiskhygiene":     true,
+	"previewmanagedmediamove":     true,
+	"batcheditpreview":            true,
+	"bulkeditpreview":             true,
+	"organizepreview":             true,
 	// Setup folder picker: manager-gated, non-Library-scoped server
 	// filesystem browse for the first-run wizard's root field.
 	"browseserverfolders": true,
@@ -8510,6 +8524,10 @@ var mutationFields = map[string]bool{
 	"setmute":                            true, // ENR-4 (ADR-0054 §2.8): set "Not interested" on an Entity/Tag (own Profile)
 	"clearmute":                          true, // ENR-4 (ADR-0054 §2.8): unmute one target (own Profile)
 	"clearallmutes":                      true, // ENR-4 (ADR-0054 §2.8): My-Data clear-all reset (own Profile)
+	"fileplanapply":                      true,
+	"parsefilenamesapply":                true,
+	"setfilemanagementpolicy":            true,
+	"setlibraryfilemanagementpolicy":     true,
 	"recordengagement":                   true, // ADULT-1 (ADR-0027 D1): increment a per-Profile engagement counter (own Profile)
 	"removelastengagement":               true, // ADULT-1 (ADR-0027 D1): remove-last correction (compensating event; own Profile)
 	"deletemyengagement":                 true,

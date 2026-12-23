@@ -1,0 +1,261 @@
+package graph
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/manifest"
+	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
+	"github.com/beamfall/core/internal/tagwrite"
+	sdk "github.com/beamfall/plugin-sdk"
+)
+
+func TestFileManagementGraphQLIntegration(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+
+	mediaPath := filepath.Join(root, "Artist - 2024 - Track One.flac")
+	sidecarPath := filepath.Join(root, "Artist - 2024 - Track One.en.srt")
+	junkPath := filepath.Join(root, "Thumbs.db")
+
+	// Write a minimal valid FLAC file so tagwrite.ReadTags / WriteTags work on it.
+	flacHeader := []byte{
+		'f', 'L', 'a', 'C',
+		0x80, 0x00, 0x00, 0x22, // STREAMINFO (last metadata block, 34 bytes)
+		0x10, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x0a, 0xc4, 0x42, 0xf0, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00,
+	}
+	if err := os.WriteFile(mediaPath, flacHeader, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sidecarPath, []byte("1\n00:00:00,000 --> 00:00:01,000\nHi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(junkPath, []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write an initial tag on disk that differs from catalog title so diskTags detects drift.
+	dirRoot, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
+		Root:    dirRoot,
+		RelPath: filepath.Base(mediaPath),
+		Tags:    map[string][]string{"title": {"Old Disk Title"}},
+	}); err != nil {
+		_ = dirRoot.Close()
+		t.Fatal(err)
+	}
+	_ = dirRoot.Close()
+
+	imported, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID:          "library-local",
+		Path:               mediaPath,
+		Title:              "Track One",
+		Container:          "flac",
+		Codec:              "flac",
+		Class:              store.MediaClassAudio,
+		ContentFingerprint: store.HashMediaFilePath(mediaPath),
+		Year:               2024,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bundle := sdk.Bundle{
+		ID:           "fixture-music",
+		Version:      "1.0.0",
+		SDKFloor:     sdk.Version,
+		SDKCeiling:   sdk.Version,
+		DisplayName:  sdk.LocaleString{"en": "Fixture Music"},
+		MediaLabel:   sdk.LocaleString{"en": "Track"},
+		MediaClasses: []string{"audio"},
+		Layouts: []sdk.LayoutSpec{{
+			ID:   "browse",
+			Role: "browse",
+			Sections: []sdk.SectionSpec{{
+				ID:          "all",
+				Kind:        "grid",
+				Title:       sdk.LocaleString{"en": "All"},
+				ArtworkSlot: "poster",
+				Source:      sdk.SourceSpec{Kind: "all-items"},
+			}},
+		}},
+		FileManagement: &sdk.FileManagementSpec{
+			StorageBacked:  true,
+			FolderUnitMode: "none",
+			Presets: []sdk.NamingPresetSpec{
+				{
+					ID:          "default",
+					DisplayName: sdk.LocaleString{"en": "Default"},
+					Template:    "{title} ({year})",
+					Default:     true,
+				},
+			},
+			CompanionSidecars: []sdk.CompanionSidecarSpec{
+				{Kind: "caption", MatchMode: "stem-dot", Extensions: []string{"srt"}, RenameWithMedia: true},
+			},
+			TagWriteback: &sdk.TagWritebackSpec{
+				Formats: []string{"vorbis"},
+				FieldMappings: []sdk.TagFieldMappingSpec{
+					{Source: "title", FormatKeys: map[string]string{"vorbis": "TITLE"}, Writable: true},
+				},
+			},
+			HygieneRules: &sdk.DiskHygieneSpec{
+				JunkGlobs:             []string{"Thumbs.db"},
+				FlagUnmatchedSidecars: true,
+			},
+		},
+	}
+	reg, err := plugin.NewRegistry([]sdk.Bundle{bundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := st.Profiles(ctx)
+	if err != nil || len(profiles) == 0 {
+		t.Fatalf("profiles: %v (len=%d)", err, len(profiles))
+	}
+	if _, err := st.CreateLibrary(ctx, "Music", false, "fixture-music", profiles[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	openManagerAdminSession(t, st)
+	handler := NewHandler(manifest.NewService(st, nil, reg), auth.NewService(st), st, reg)
+
+	// 1. LibraryInfo.fileManagementSpec
+	var libs []LibraryInfo
+	execGraph(t, handler, authorizeManager,
+		`query { libraries { id title fileManagementSpec { storageBacked capabilities folderUnitMode presets { id label template } tagWriteback { supported formats writableFields } } } }`,
+		nil, "libraries", &libs,
+	)
+	var foundSpec *FileManagementSpecInfo
+	for _, l := range libs {
+		if l.FileManagementSpec != nil {
+			foundSpec = l.FileManagementSpec
+			break
+		}
+	}
+	if foundSpec == nil || !foundSpec.StorageBacked || len(foundSpec.Presets) != 1 || foundSpec.TagWriteback == nil {
+		t.Fatalf("expected fileManagementSpec on bound library, got %+v", libs)
+	}
+
+	// 2. MediaManagerItemInfo.diskTags & sidecars
+	var items MediaManagerItemsResultInfo
+	execGraph(t, handler, authorizeManager,
+		`query($libraryID:String!,$folderPath:String){ mediaManagerItems(libraryID:$libraryID, folderPath:$folderPath){ total items { id filePath diskTags { field catalogValue diskValue drifted } sidecars { ext relPath kind } } } }`,
+		map[string]any{"libraryID": "library-local", "folderPath": root},
+		"mediaManagerItems", &items,
+	)
+	if items.Total != 1 || len(items.Items[0].Sidecars) != 1 {
+		t.Fatalf("expected 1 item with 1 sidecar, got %+v", items)
+	}
+	var sawTitleDrift bool
+	for _, dt := range items.Items[0].DiskTags {
+		if dt.Field == "title" && dt.Drifted && dt.CatalogValue == "Track One" && dt.DiskValue == "Old Disk Title" {
+			sawTitleDrift = true
+		}
+	}
+	if !sawTitleDrift {
+		t.Fatalf("expected title drift in diskTags, got %+v", items.Items[0].DiskTags)
+	}
+
+	// 3. Policy read & write (both fileManagementPolicy and libraryFileManagementPolicy aliases)
+	var pol FileManagementPolicyInfo
+	execGraph(t, handler, authorizeManager,
+		`query($libraryID:String!){ fileManagementPolicy(libraryID:$libraryID){ libraryID tagWritebackMode defaultCollisionPolicy } }`,
+		map[string]any{"libraryID": "library-local"},
+		"fileManagementPolicy", &pol,
+	)
+	if pol.TagWritebackMode != "off" {
+		t.Fatalf("default tagWritebackMode = %q, want off", pol.TagWritebackMode)
+	}
+
+	execGraph(t, handler, authorizeManager,
+		`mutation($libraryID:String!,$tagWritebackMode:String,$pruneEmptyDirs:Boolean){ setLibraryFileManagementPolicy(libraryID:$libraryID, tagWritebackMode:$tagWritebackMode, pruneEmptyDirs:$pruneEmptyDirs){ libraryID tagWritebackMode pruneEmptyDirs } }`,
+		map[string]any{"libraryID": "library-local", "tagWritebackMode": "manual-only", "pruneEmptyDirs": true},
+		"setLibraryFileManagementPolicy", &pol,
+	)
+	if pol.TagWritebackMode != "manual-only" || !pol.PruneEmptyDirs {
+		t.Fatalf("updated policy = %+v", pol)
+	}
+
+	// 4. filePlanPreview + filePlanApply (write-tags) + recentBatches
+	var plan FilePlanPreviewInfo
+	execGraph(t, handler, authorizeManager,
+		`query($libraryID:String!,$kind:String!,$mediaIDs:[String!]){ filePlanPreview(libraryID:$libraryID, kind:$kind, mediaIDs:$mediaIDs){ planHash kind hasConflicts summary { totalActions tagWriteCount } actions { id mediaID kind oldPath tagDiffs { field oldValue newValue } } } }`,
+		map[string]any{"libraryID": "library-local", "kind": "write-tags", "mediaIDs": []string{string(imported.ID)}},
+		"filePlanPreview", &plan,
+	)
+	if plan.PlanHash == "" || plan.Summary.TagWriteCount != 1 || len(plan.Actions) != 1 {
+		t.Fatalf("filePlanPreview(write-tags) = %+v", plan)
+	}
+
+	var applyRes FilePlanApplyResultInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation($libraryID:String!,$planHash:String!){ filePlanApply(libraryID:$libraryID, planHash:$planHash){ batchID planHash kind appliedCount reversible } }`,
+		map[string]any{"libraryID": "library-local", "planHash": plan.PlanHash},
+		"filePlanApply", &applyRes,
+	)
+	if applyRes.BatchID == "" || applyRes.AppliedCount != 1 {
+		t.Fatalf("filePlanApply = %+v", applyRes)
+	}
+
+	var batches []RecentBatchInfo
+	execGraph(t, handler, authorizeManager,
+		`query($libraryID:String!,$limit:Int){ recentBatches(libraryID:$libraryID, limit:$limit){ batchID kind affected reversible } }`,
+		map[string]any{"libraryID": "library-local", "limit": 10},
+		"recentBatches", &batches,
+	)
+	if len(batches) == 0 || batches[0].BatchID != applyRes.BatchID {
+		t.Fatalf("recentBatches = %+v, want head %q", batches, applyRes.BatchID)
+	}
+
+	// 5. parseFilenamesPreview + parseFilenamesApply
+	var parsePreview ParseFilenamesPreviewInfo
+	execGraph(t, handler, authorizeManager,
+		`query($libraryID:String!,$mediaIDs:[String!]!,$mask:String!){ parseFilenamesPreview(libraryID:$libraryID, mediaIDs:$mediaIDs, mask:$mask){ matchedCount unmatchedCount rows { mediaID matched fields { field value } } } }`,
+		map[string]any{"libraryID": "library-local", "mediaIDs": []string{string(imported.ID)}, "mask": "{artist} - {year} - {title}"},
+		"parseFilenamesPreview", &parsePreview,
+	)
+	if parsePreview.MatchedCount != 1 || len(parsePreview.Rows[0].Fields) != 3 {
+		t.Fatalf("parseFilenamesPreview = %+v", parsePreview)
+	}
+
+	var parseApply ParseFilenamesApplyResultInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation($libraryID:String!,$mediaIDs:[String!]!,$mask:String!,$lockOnApply:Boolean){ parseFilenamesApply(libraryID:$libraryID, mediaIDs:$mediaIDs, mask:$mask, lockOnApply:$lockOnApply){ batchID updatedCount lockedCount } }`,
+		map[string]any{"libraryID": "library-local", "mediaIDs": []string{string(imported.ID)}, "mask": "{artist} - {year} - {title}", "lockOnApply": true},
+		"parseFilenamesApply", &parseApply,
+	)
+	if parseApply.BatchID == "" || parseApply.UpdatedCount != 1 || parseApply.LockedCount != 3 {
+		t.Fatalf("parseFilenamesApply = %+v", parseApply)
+	}
+
+	// 6. auditLibraryDiskHygiene
+	var audit DiskHygieneAuditInfo
+	execGraph(t, handler, authorizeManager,
+		`query($libraryID:String!){ auditLibraryDiskHygiene(libraryID:$libraryID){ libraryID auditedAt findings { path category message } } }`,
+		map[string]any{"libraryID": "library-local"},
+		"auditLibraryDiskHygiene", &audit,
+	)
+	if audit.LibraryID != "library-local" || audit.AuditedAt == "" {
+		t.Fatalf("auditLibraryDiskHygiene = %+v", audit)
+	}
+}
