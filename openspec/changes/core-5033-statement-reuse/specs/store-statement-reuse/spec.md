@@ -5,7 +5,8 @@
 Each monitored store connection SHALL keep the prepared form of a single data statement that it
 runs repeatedly, and SHALL reuse it when the same SQL text runs again on that connection. It SHALL
 NOT keep scripts, schema statements, `PRAGMA`, SQL above the length limit, or SQL it has not run
-before recently.
+before recently. It MAY treat any SQL that contains a semicolon, or that starts with a comment, as
+not reusable.
 
 #### Scenario: Repeated statement
 
@@ -25,14 +26,20 @@ before recently.
 
 ### Requirement: Kept statements are bounded and closed
 
-A connection SHALL keep no more than a fixed number of prepared statements. At the limit it SHALL
-close the least recently used statement that is not in use before keeping another. Closing the
+A connection SHALL keep no more than a fixed number of prepared statements, with no more than a
+fixed total length of SQL text. At either limit it SHALL close the least recently used statements
+that are not in use before keeping another. Closing the
 connection SHALL close every statement it kept, including when the pool discards the connection.
 
 #### Scenario: More repeated statements than the limit
 
 - **WHEN** a connection repeatedly runs more distinct statements than it may keep
 - **THEN** it never holds more than the limit, and an evicted statement still runs correctly
+
+#### Scenario: Long generated lists
+
+- **WHEN** a connection repeatedly runs statements with parameter lists of many different lengths
+- **THEN** the total SQL text it keeps stays within the limit
 
 #### Scenario: Connection discarded
 

@@ -16,6 +16,11 @@ const (
 	stmtCacheSize = 128
 	// stmtCacheMaxSQL is the longest SQL text, in bytes, a connection keeps.
 	stmtCacheMaxSQL = 8 << 10
+	// stmtCacheMaxText is how much SQL text, in bytes, a connection's kept
+	// statements have in total. A prepared statement grows with its text, to
+	// about 65 times its size for a long parameter list, so a count alone would
+	// let generated lists take tens of megabytes per connection.
+	stmtCacheMaxText = 64 << 10
 	// stmtCacheRecent is how many SQL texts run once a connection remembers,
 	// so that it keeps a statement only from its second recent run.
 	stmtCacheRecent = 256
@@ -27,6 +32,7 @@ const (
 type stmtCache struct {
 	size    int
 	entries map[string]*cachedStmt
+	text    int // Total length of the kept SQL, in bytes.
 	clock   uint64
 
 	seed   maphash.Seed
@@ -59,7 +65,7 @@ func (c *stmtCache) acquire(ctx context.Context, conn driver.Conn, query string)
 		e.lastUsed = c.clock
 		return e, nil
 	}
-	if !reusableSQL(query) || !c.ranRecently(query) || !c.makeRoom() {
+	if !reusableSQL(query) || !c.ranRecently(query) || !c.makeRoom(len(query)) {
 		return nil, nil
 	}
 	stmt, err := conn.(driver.ConnPrepareContext).PrepareContext(ctx, query)
@@ -69,6 +75,7 @@ func (c *stmtCache) acquire(ctx context.Context, conn driver.Conn, query string)
 	c.clock++
 	e := &cachedStmt{Stmt: stmt, query: query, lastUsed: c.clock}
 	c.entries[query] = e
+	c.text += len(query)
 	return e, nil
 }
 
@@ -83,26 +90,26 @@ func (c *stmtCache) release(e *cachedStmt, err error) {
 
 func (c *stmtCache) remove(e *cachedStmt) {
 	delete(c.entries, e.query)
+	c.text -= len(e.query)
 	// Closing reports the statement's last failure again; its caller has it.
 	_ = e.Close()
 }
 
-// makeRoom closes the least recently used idle statement of a full cache. It
-// reports false when there is none.
-func (c *stmtCache) makeRoom() bool {
-	if len(c.entries) < c.size {
-		return true
-	}
-	var oldest *cachedStmt
-	for _, e := range c.entries {
-		if !e.busy && (oldest == nil || e.lastUsed < oldest.lastUsed) {
-			oldest = e
+// makeRoom closes the least recently used idle statements until one more, with
+// text bytes of SQL, fits. It reports false when open rows prevent that.
+func (c *stmtCache) makeRoom(text int) bool {
+	for len(c.entries) >= c.size || c.text+text > stmtCacheMaxText {
+		var oldest *cachedStmt
+		for _, e := range c.entries {
+			if !e.busy && (oldest == nil || e.lastUsed < oldest.lastUsed) {
+				oldest = e
+			}
 		}
+		if oldest == nil {
+			return false
+		}
+		c.remove(oldest)
 	}
-	if oldest == nil {
-		return false
-	}
-	c.remove(oldest)
 	return true
 }
 
@@ -131,8 +138,9 @@ func (c *stmtCache) closeAll() {
 }
 
 // reusableSQL reports whether query is one data statement of moderate length.
-// Any semicolon counts as a script, even in a comment or string literal: the
-// driver parses a script again on each run, so keeping it would gain nothing.
+// The driver parses a script again on each run, so keeping one gains nothing.
+// Any semicolon counts as a script: one in a comment or string literal only
+// costs that statement its reuse.
 func reusableSQL(query string) bool {
 	if len(query) > stmtCacheMaxSQL || strings.Contains(query, ";") {
 		return false

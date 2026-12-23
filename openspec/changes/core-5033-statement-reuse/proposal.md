@@ -14,7 +14,9 @@ about a third of its CPU.
   prepared statements and reuses them when the same SQL runs again. Callers do not change.
 - A statement is kept only from its second recent run. Scripts, schema statements, `PRAGMA` and
   very long SQL are never kept, so generated one-off SQL does not fill the cache.
-- When a connection is full, it closes its least recently used idle statement. A statement whose
+- A connection keeps at most 128 statements and 64 KiB of SQL text. A full one closes its least
+  recently used idle statements. In measurements a statement took about 7 KiB and a connection held
+  about 10 to 25; long generated parameter lists could take a connection to a few MiB. A statement whose
   rows are still open is never reused, reset or closed. Closing the connection closes them all.
 - Results, error text, cancellation and corruption detection stay the same.
 

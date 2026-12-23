@@ -218,6 +218,36 @@ func TestStmtCacheIsBounded(t *testing.T) {
 	wantStrings(t, f.strings(repeated(0), 1), "v10")
 }
 
+func TestStmtCacheBoundsGeneratedLists(t *testing.T) {
+	f := newStmtCacheFixture(t)
+	const hot = `SELECT v FROM t WHERE id = ?`
+	for i := range 200 {
+		n := 3000 + i
+		args := make([]any, n)
+		for j := range args {
+			args[j] = j
+		}
+		q := `SELECT v FROM t WHERE id IN (?` + strings.Repeat(`,?`, n-1) + `) ORDER BY id`
+		for range 2 {
+			wantStrings(t, f.strings(q, args...), "v1", "v2", "v3", "v4", "v5")
+			f.strings(hot, 1)
+		}
+		if f.kept(q) == nil || f.kept(hot) == nil {
+			t.Fatalf("list %d: statements not kept", i)
+		}
+		text := 0
+		for kept := range f.conn().stmts.entries {
+			text += len(kept)
+		}
+		if c := f.conn().stmts; text != c.text || text > stmtCacheMaxText {
+			t.Fatalf("list %d: kept %d bytes of SQL, counted %d, limit %d", i, text, c.text, stmtCacheMaxText)
+		}
+	}
+	if used := f.stmtBytes(); used > 8<<20 {
+		t.Fatalf("generated lists hold %d bytes of statement memory", used)
+	}
+}
+
 func TestStmtCacheLeavesOpenRowsAlone(t *testing.T) {
 	f := newStmtCacheFixture(t)
 	const q = `SELECT v FROM t WHERE id >= ? ORDER BY id`
@@ -453,9 +483,38 @@ func TestStmtCacheCancellation(t *testing.T) {
 	}
 	wantStrings(t, f.strings(slow, 3), "3")
 
+	// During the run in a transaction, which keeps its connection afterwards.
+	for range 2 {
+		f.strings(q, 1)
+		f.strings(slow, 3)
+	}
+	conn = f.conn()
+	tx, err := f.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := tx.QueryRowContext(ctx, slow, int64(1)<<40).Scan(&n); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("query past its deadline in a transaction = %v", err)
+	}
+	if conn.stmts.entries[slow] != nil {
+		t.Fatal("kept a cancelled statement")
+	}
+	if err := tx.QueryRow(slow, 3).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("same SQL after cancellation = %d, %v", n, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
 	// Between rows.
 	f.strings(q, 1)
 	f.strings(q, 1)
+	if f.kept(q) == nil {
+		t.Fatal("statement not kept")
+	}
 	ctx, cancel = context.WithCancel(context.Background())
 	rows, err := f.db.QueryContext(ctx, q, 1)
 	if err != nil {
