@@ -13,4 +13,4 @@ rules:
     - Name the Tasks ticket ID.
     - State non-goals, failure modes, acceptance evidence and rollback.
   tasks:
-    - End with the gate to run (make gate) and the archive step.
+    - End with the archive step, then the gate to run (make gate).
