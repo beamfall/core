@@ -460,6 +460,38 @@ describe("MediaManagerPage", () => {
     expect(await screen.findByLabelText("Select Solaris")).not.toBeChecked();
   });
 
+  it("returns to the item's new row after a refresh, or to the list if it is gone", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    try {
+      renderPage();
+      const row = async () =>
+        (await screen.findByText("Solaris")).closest("button") as HTMLButtonElement;
+      // Slow enough that the loading message replaces the rows, as on a real server.
+      vi.mocked(fetchMediaManagerItems).mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { items: SAMPLE_ITEMS, total: 1 };
+      });
+      vi.mocked(deleteManagedPath).mockResolvedValue(undefined as never);
+      const refresh = () =>
+        fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+      const before = await row();
+      fireEvent.click(before);
+      refresh();
+      await waitFor(() => expect(before).not.toBeInTheDocument());
+      const after = await row();
+      fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+      expect(after).toHaveFocus();
+
+      vi.mocked(fetchMediaManagerItems).mockResolvedValue({ items: [], total: 0 });
+      refresh();
+      await screen.findByText("No items match this folder and filter.");
+      fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+      expect(screen.getByRole("region", { name: "Media Manager" })).toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("says when the list could not be loaded", async () => {
     vi.mocked(fetchMediaManagerItems).mockRejectedValue(new Error("offline"));
     renderPage();

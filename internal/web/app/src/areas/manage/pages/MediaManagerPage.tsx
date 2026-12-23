@@ -242,21 +242,26 @@ export function MediaManagerPage() {
   const [moreFailed, setMoreFailed] = useState(false);
   const [itemsFailed, setItemsFailed] = useState(false);
   const inspectorRef = useRef<HTMLElement>(null);
-  const inspectedFrom = useRef<HTMLElement | null>(null);
+  const listRef = useRef<HTMLElement>(null);
 
   // Below the three-pane width the inspector sits under the whole list, so a
   // pick would change something off screen: bring it into view and move focus.
-  function inspect(target: InspectorTarget, from: HTMLElement) {
+  function inspect(target: InspectorTarget) {
     setInspector(target);
-    inspectedFrom.current = from;
     if (window.matchMedia?.(THREE_PANE_QUERY).matches !== false) return;
     inspectorRef.current?.scrollIntoView?.({ block: "start" });
     inspectorRef.current?.focus({ preventScroll: true });
   }
 
   function returnToList() {
-    inspectedFrom.current?.scrollIntoView?.({ block: "center" });
-    inspectedFrom.current?.focus({ preventScroll: true });
+    // A save reloads the list, so look the item up now; it may also be gone.
+    const id = inspector?.kind === "item" ? inspector.mediaID : "";
+    const row = Array.from(
+      listRef.current?.querySelectorAll<HTMLElement>("[data-inspect-item]") ?? [],
+    ).find((button) => button.dataset.inspectItem === id);
+    const target = row ?? listRef.current;
+    target?.scrollIntoView?.({ block: row ? "center" : "start" });
+    target?.focus({ preventScroll: true });
   }
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1245,8 +1250,10 @@ export function MediaManagerPage() {
 
           {/* CENTER PANE: Multi-select Grid/Table + Cleanup Filters */}
           <section
+            ref={listRef}
+            tabIndex={-1}
             aria-label={t("mediaManagerTitle")}
-            className="min-w-0 space-y-3 rounded-md border p-3"
+            className="min-w-0 scroll-mt-20 space-y-3 rounded-md border p-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1" role="tablist">
@@ -1408,9 +1415,8 @@ export function MediaManagerPage() {
                       <Button
                         type="button"
                         variant="ghost"
-                        onClick={(event) =>
-                          inspect({ kind: "item", mediaID: item.id }, event.currentTarget)
-                        }
+                        data-inspect-item={item.id}
+                        onClick={() => inspect({ kind: "item", mediaID: item.id })}
                         className="h-auto w-full flex-col items-stretch justify-start gap-0 whitespace-normal px-0 py-0 text-left font-normal hover:bg-transparent"
                       >
                         <div className="manage-art-tile mb-1.5 flex aspect-[2/3] items-center justify-center rounded bg-muted">
@@ -1535,9 +1541,8 @@ export function MediaManagerPage() {
                           <Button
                             type="button"
                             variant="ghost"
-                            onClick={(event) =>
-                              inspect({ kind: "item", mediaID: item.id }, event.currentTarget)
-                            }
+                            data-inspect-item={item.id}
+                            onClick={() => inspect({ kind: "item", mediaID: item.id })}
                             className="h-auto justify-start whitespace-normal px-0 py-0 text-left font-medium hover:bg-transparent hover:underline"
                           >
                             {item.title}
