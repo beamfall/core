@@ -22,7 +22,7 @@ import (
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
-const testRelaySecret = "test-only-relay-secret-0123456789abcdef"
+var testRelaySecret = strings.Repeat("r", 40)
 
 func relayConnectionFile(t *testing.T, endpoint, hostname string) string {
 	t.Helper()

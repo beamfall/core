@@ -33,7 +33,7 @@ func testRelayConnection(t *testing.T) RelayConnection {
 	return RelayConnection{
 		Version: 1, Endpoint: "relay.example.com:9443", Hostname: "home.example.com",
 		CA:     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
-		Secret: "test-only-relay-secret-0123456789abcdef",
+		Secret: strings.Repeat("r", 40),
 	}
 }
 
