@@ -179,6 +179,8 @@ export function groupSections(
   locale: string,
   empty?: ReadonlySet<string>,
 ): RelatedSection[] {
+  // The populated copy can sit in another group, leaving no card to head here.
+  if (empty?.size && group.items.every((item) => empty.has(item.id))) return [];
   const heading = groupHeading(group, locale);
   const whole = [
     {
