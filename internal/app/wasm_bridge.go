@@ -243,11 +243,10 @@ func initWASMHost(
 	}
 	deps.setHost(host)
 
-	for _, mod := range enabled {
-		if err := host.LoadModule(ctx, mod.Bundle.ID, mod.Manifest, mod.WasmBytes); err != nil {
-			_ = host.Close(context.Background())
-			return nil, nil, nil, err
-		}
+	// SyncModules records each module's signer, which live revocation needs.
+	if err := host.SyncModules(ctx, enabled); err != nil {
+		_ = host.Close(context.Background())
+		return nil, nil, nil, err
 	}
 	var unsub func()
 	if bus != nil {

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -164,6 +165,30 @@ func TestInventoryScopedRegistryRevocations(t *testing.T) {
 	}
 	if _, found := restarted.findActiveEntry("custom-wasm"); found {
 		t.Fatal("revoked entry survived removal")
+	}
+}
+
+func TestStagingWaitDoesNotBlockRevocation(t *testing.T) {
+	inv, err := OpenInventory(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewAddonManager(t.TempDir(), inv, PluginTrustRoots{})
+	inv.stageMu.Lock() // a promotion in progress
+	removed := make(chan error, 1)
+	go func() { removed <- mgr.Remove("missing") }()
+	for mgr.staging.TryLock() {
+		mgr.staging.Unlock()
+		runtime.Gosched()
+	}
+	free := mgr.mu.TryLock()
+	if free {
+		mgr.mu.Unlock()
+	}
+	inv.stageMu.Unlock()
+	<-removed
+	if !free {
+		t.Fatal("manager lock held while waiting for a promotion")
 	}
 }
 

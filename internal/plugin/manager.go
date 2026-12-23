@@ -116,8 +116,11 @@ func registryCacheLock(path string) *sync.Mutex {
 // AddonManager coordinates registry configuration, offline-aware catalog refresh,
 // artifact download + verification, sideloading, removal, and rollback staging.
 type AddonManager struct {
-	halt      func(RegistrySigner) error
-	mu        sync.Mutex
+	halt func(RegistrySigner) error
+	mu   sync.Mutex
+	// staging serializes inventory changes. They can wait on a promotion, so
+	// they must not hold mu, which catalog refresh and revocation need.
+	staging   sync.Mutex
 	dataDir   string
 	inventory *Inventory
 	roots     PluginTrustRoots
@@ -915,8 +918,8 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 		}
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.staging.Lock()
+	defer m.staging.Unlock()
 	if m.inventory == nil {
 		return InventoryEntry{}, errors.New("plugin inventory is not initialized")
 	}
@@ -968,8 +971,8 @@ func (m *AddonManager) Sideload(artifact, envelope []byte, confirm bool) (Invent
 		}
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.staging.Lock()
+	defer m.staging.Unlock()
 	if m.inventory == nil {
 		return InventoryEntry{}, errors.New("plugin inventory is not initialized")
 	}
@@ -997,8 +1000,8 @@ func (m *AddonManager) RecoveryAlert(acknowledge bool) (string, error) {
 
 // Remove stages removal of one dynamically installed plugin bundle.
 func (m *AddonManager) Remove(pluginID ID) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.staging.Lock()
+	defer m.staging.Unlock()
 	if m.inventory == nil {
 		return errors.New("plugin inventory is not initialized")
 	}
@@ -1007,8 +1010,8 @@ func (m *AddonManager) Remove(pluginID ID) error {
 
 // Rollback stages the most recent inventory snapshot from history.json.
 func (m *AddonManager) Rollback() (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.staging.Lock()
+	defer m.staging.Unlock()
 	if m.inventory == nil {
 		return 0, errors.New("plugin inventory is not initialized")
 	}
