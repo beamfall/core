@@ -89,3 +89,30 @@ Without a scorer, Core SHALL only attempt declared record-ID lookups for an expl
 
 - **WHEN** the bundle explicitly requests automatic identification and the selected provider resolves the hint
 - **THEN** Core looks up and persists the provider-native record ID without pinning the match
+
+### Requirement: Aggregate play import
+
+Core SHALL aggregate positive play counts without expanding rows, treat zero as one legacy play and reject negative counts and overflowing totals.
+
+#### Scenario: Repeated import
+
+- **WHEN** an operator imports the same aggregate history twice
+- **THEN** the projected count remains the source total and the last play never moves backwards
+
+### Requirement: Hydration evidence
+
+Core SHALL retain per-credit identifiers, track contributor identifiers and content advisories separately from numeric ratings.
+
+#### Scenario: Missing first identifier
+
+- **WHEN** only the second credit has a valid identifier
+- **THEN** only that credit receives the identifier
+
+### Requirement: Conditional scalar extraction
+
+Core SHALL permit a scalar path to test a root object before reading its fields.
+
+#### Scenario: Absent flag
+
+- **WHEN** a required root predicate is missing
+- **THEN** no artwork URL is generated from that path
