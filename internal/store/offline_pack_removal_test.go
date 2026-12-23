@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,5 +71,19 @@ func TestRestoreBackupBumpsOfflinePackBackupGeneration(t *testing.T) {
 	}
 	if got.RevBackup != 2 {
 		t.Fatalf("restored pack rev_backup = %d, want 2", got.RevBackup)
+	}
+	if _, err := restored.VerifyRestoredAgainstBackup(ctx, res.Manifest); err != nil {
+		t.Fatalf("valid pack reset failed restore drill: %v", err)
+	}
+	for _, mutation := range []string{
+		`UPDATE offline_pack SET rev_backup = 1`,
+		`UPDATE offline_pack SET rev_backup = 2, manifest_json = 'corrupted'`,
+	} {
+		if _, err := restored.catalogW.ExecContext(ctx, mutation); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := restored.VerifyRestoredAgainstBackup(ctx, res.Manifest); err == nil || !strings.Contains(err.Error(), "offline_pack row checksum") {
+			t.Fatalf("drill missed pack corruption after %s: %v", mutation, err)
+		}
 	}
 }

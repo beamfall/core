@@ -264,8 +264,9 @@ func bumpRestoredOfflinePackBackupGeneration(ctx context.Context, catalogPath st
 		return err
 	}
 	defer db.Close()
-	var tableName string
-	err = db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'offline_pack'`).Scan(&tableName)
+	// Pre-0103 snapshots can contain packs but predate the grant protocol.
+	var columnName string
+	err = db.QueryRowContext(ctx, `SELECT name FROM pragma_table_info('offline_pack') WHERE name = 'rev_backup'`).Scan(&columnName)
 	if err == sql.ErrNoRows {
 		return nil
 	}

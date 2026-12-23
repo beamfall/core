@@ -253,6 +253,9 @@ func TestBackupRestoreDrillDetectsRowChecksumCorruption(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := verifyMigratedFixture(ctx, fixtureDatabases(restored), expected, nil); err != nil {
+		t.Fatalf("clean restore before corrupting migration: %v", err)
+	}
 	corrupting := corruptingCatalogMigrationFS(t,
 		"9999_test_only_corrupting_row_update.sql",
 		"UPDATE library SET title = title || '-corrupted' WHERE id = (SELECT id FROM library ORDER BY id LIMIT 1);\n",
@@ -1580,7 +1583,7 @@ func TestNarrowAdditiveFixtureMigrationChecksDerivedRows(t *testing.T) {
 }
 
 // Preserve the historical full-row expectation. Verify it against the original
-// snapshot first, then prove the only changes before boot are the session reset.
+// snapshot first, then verify the session reset and pack generation bump.
 // Continue to compare all columns across any subsequent migrations.
 func verifyFixtureSessionReset(t *testing.T, ctx context.Context, opener SnapshotOpener, restoreDir, envelope string, expected fixtureExpectations) {
 	t.Helper()
@@ -1624,5 +1627,35 @@ func verifyFixtureSessionReset(t *testing.T, ctx context.Context, opener Snapsho
 	}
 	updated, err := fixtureTableChecksum(ctx, fresh, "auth_session", "*", columns)
 	must(err)
+	expected.Tables[key] = updated
+	verifyFixturePackReset(t, ctx, old, fresh, expected)
+}
+
+func verifyFixturePackReset(t *testing.T, ctx context.Context, old, fresh *sql.DB, expected fixtureExpectations) {
+	t.Helper()
+	const key = "catalog.offline_pack"
+	want, ok := expected.Tables[key]
+	if !ok {
+		return
+	}
+	columns, err := tableColumnNames(ctx, old, "offline_pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := fixtureTableChecksum(ctx, old, "offline_pack", "*", columns)
+	if err != nil || original != want {
+		t.Fatalf("original offline_pack checksum: got %v, want %v: %v", original, want, err)
+	}
+	if !slices.Contains(columns, "rev_backup") {
+		return
+	}
+	rows, err := expectedRestoredPackRows(ctx, old, fresh, columns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := fixtureRowsChecksum(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
 	expected.Tables[key] = updated
 }
