@@ -95,14 +95,14 @@ type HostOptions struct {
 	CircuitBreakerThreshold int
 	CircuitBreakerCooldown  time.Duration
 	ConfigLookup            ConfigLookup
-	OutboundHTTP       WASMOutboundProxy
-	Secrets            WASMSecretStore
-	State              WASMStateStore
-	ExternalIDLookup   WASMExternalIDLookup
-	Catalog            WASMCatalogBridge
-	Playback           WASMPlaybackBridge
-	Extensions         WASMExtensionBroker
-	Logger             *slog.Logger
+	OutboundHTTP            WASMOutboundProxy
+	Secrets                 WASMSecretStore
+	State                   WASMStateStore
+	ExternalIDLookup        WASMExternalIDLookup
+	Catalog                 WASMCatalogBridge
+	Playback                WASMPlaybackBridge
+	Extensions              WASMExtensionBroker
+	Logger                  *slog.Logger
 }
 
 type loadedModule struct {
@@ -333,7 +333,39 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 			_ = entry.compiled.Close(context.Background())
 		}
 	}
+	for id := range prevSnapshot {
+		if _, stillPresent := next[id]; !stillPresent {
+			h.breaker.reset(id)
+		}
+	}
+	for id, nextMod := range next {
+		prev, hadPrev := prevSnapshot[id]
+		if !hadPrev || prev.wasmHash != nextMod.wasmHash || prev.manifestHash != nextMod.manifestHash {
+			h.breaker.reset(id)
+		}
+	}
 	return nil
+}
+
+// PreflightModule validates and compiles a single staged wasm-wasi-v1 package
+// using a bounded temporary runtime so invalid WASM modules are excluded before
+// promotion rather than aborting startup.
+func PreflightModule(ctx context.Context, mod plugin.ActiveWASMModule) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	preflightCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	host, err := NewHost(preflightCtx, HostOptions{
+		Timeout:            2 * time.Second,
+		MaxConcurrentCalls: 1,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = host.Close(context.Background()) }()
+	return host.LoadModule(preflightCtx, mod.Bundle.ID, mod.Manifest, mod.WasmBytes)
 }
 
 // UnloadModule removes a compiled WASM module and releases its compiled code.
@@ -528,11 +560,13 @@ func (h *Host) invokeWithOutputLimit(
 	if !entry.caps[requiredCap] {
 		return fmt.Errorf("%w: %s requires %q for %s", ErrCapabilityDenied, pluginID, requiredCap, operation)
 	}
-	if !h.breaker.allow(pluginID) {
+	token := h.breaker.allow(pluginID)
+	if !token.allowed {
 		return fmt.Errorf("%w: %s", ErrCircuitOpen, pluginID)
 	}
+	pluginExecuted := false
 	defer func() {
-		h.breaker.recordResult(pluginID, invokeErr)
+		h.breaker.recordResult(pluginID, token, pluginExecuted, invokeErr)
 	}()
 
 	if libraryID == "" {
@@ -613,6 +647,7 @@ func (h *Host) invokeWithOutputLimit(
 		WithStdout(stdout).
 		WithStderr(stderr)
 
+	pluginExecuted = true
 	mod, instErr := h.rt.InstantiateModule(callCtx, entry.compiled, modCfg)
 	if mod != nil {
 		_ = mod.Close(context.Background())

@@ -383,13 +383,26 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		_ = st.Close()
 		return nil, fmt.Errorf("load plugin trust roots: %w", err)
 	}
+	revokedAuthorKeyIDs := plugin.CachedRevokedAuthorKeyIDs(cfg.DataDir, trustRoots)
 	jobWake := newJobWake()
 	st.SetJobEnqueueObserver(jobWake.notify)
 	inventory, err := plugin.OpenInventory(filepath.Join(cfg.DataDir, "plugins", "inventory"), executableBundles,
-		ScrobbleCredentialRefOption(hooks.ScrobbleAdapters))
+		ScrobbleCredentialRefOption(hooks.ScrobbleAdapters),
+		plugin.WithTrustRootsVerifier(trustRoots, revokedAuthorKeyIDs),
+		plugin.WithWASMPreflight(preflightWASMModule),
+		plugin.WithRecoveryAlertHandler(func(alert string, quarantined []plugin.InventoryEntry) {
+			logger.Error("plugin boot crash recovery reverted inventory", "alert", alert, "quarantined", len(quarantined))
+		}),
+	)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
+	}
+	if recovery, err := inventory.BeginBoot(); err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("begin plugin boot recovery: %w", err)
+	} else if recovery.Reverted {
+		logger.Warn("plugin inventory reverted during boot recovery", "alert", recovery.Alert, "quarantined", len(recovery.Quarantined))
 	}
 	bundles, applied, inventoryWarning := inventory.Apply()
 	if inventoryWarning != nil {
@@ -2174,6 +2187,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	watcherOwned = false
 	sessionsAndStoreOwned = false
 	wasmOwned = false
+	if err := inventory.MarkBootHealthy(); err != nil {
+		logger.Warn("failed to mark plugin boot healthy", "error", err)
+	}
 	return app, nil
 }
 

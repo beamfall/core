@@ -26,8 +26,15 @@ const (
 	circuitHalfOpen
 )
 
+type admissionToken struct {
+	allowed bool
+	epoch   uint64
+	isProbe bool
+}
+
 type pluginCircuitBreaker struct {
 	state               circuitState
+	epoch               uint64
 	consecutiveFailures int
 	openedAt            time.Time
 	probeInFlight       bool
@@ -38,6 +45,7 @@ type circuitBreakerRegistry struct {
 	threshold int
 	cooldown  time.Duration
 	now       func() time.Time
+	nextEpoch uint64
 	breakers  map[sdk.ID]*pluginCircuitBreaker
 }
 
@@ -59,98 +67,124 @@ func newCircuitBreakerRegistry(threshold int, cooldown time.Duration, now func()
 	}
 }
 
+func (r *circuitBreakerRegistry) allocEpochLocked() uint64 {
+	r.nextEpoch++
+	return r.nextEpoch
+}
+
 func (r *circuitBreakerRegistry) entryLocked(pluginID sdk.ID) *pluginCircuitBreaker {
 	b, ok := r.breakers[pluginID]
 	if !ok {
-		b = &pluginCircuitBreaker{state: circuitClosed}
+		b = &pluginCircuitBreaker{
+			state: circuitClosed,
+			epoch: r.allocEpochLocked(),
+		}
 		r.breakers[pluginID] = b
 	}
 	return b
 }
 
-// allow reports whether a call to pluginID may proceed. When an open circuit's
-// cooldown has elapsed, it transitions to half-open and admits a single probe.
-func (r *circuitBreakerRegistry) allow(pluginID sdk.ID) bool {
+// allow reports whether a call to pluginID may proceed and returns an admission
+// token bound to the breaker's current epoch. When an open circuit's cooldown
+// has elapsed, it transitions to half-open and admits a single probe.
+func (r *circuitBreakerRegistry) allow(pluginID sdk.ID) admissionToken {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	b := r.entryLocked(pluginID)
 	switch b.state {
 	case circuitClosed:
-		return true
+		return admissionToken{allowed: true, epoch: b.epoch}
 	case circuitOpen:
 		if r.now().Sub(b.openedAt) >= r.cooldown {
 			b.state = circuitHalfOpen
 			b.probeInFlight = true
-			return true
+			b.epoch = r.allocEpochLocked()
+			return admissionToken{allowed: true, epoch: b.epoch, isProbe: true}
 		}
-		return false
+		return admissionToken{}
 	case circuitHalfOpen:
 		if b.probeInFlight {
-			return false
+			return admissionToken{}
 		}
 		b.probeInFlight = true
-		return true
+		b.epoch = r.allocEpochLocked()
+		return admissionToken{allowed: true, epoch: b.epoch, isProbe: true}
 	default:
-		return false
+		return admissionToken{}
 	}
 }
 
 // recordResult updates the breaker for pluginID after an admitted invocation.
-// Caller-initiated context cancellations release any in-flight half-open probe
+// Results from an earlier breaker epoch are ignored. Early host, queue, or
+// caller exits before guest execution (pluginExecuted == false) and
+// caller-initiated context cancellations release any in-flight half-open probe
 // without counting as a plugin failure.
-func (r *circuitBreakerRegistry) recordResult(pluginID sdk.ID, err error) {
+func (r *circuitBreakerRegistry) recordResult(pluginID sdk.ID, token admissionToken, pluginExecuted bool, err error) {
+	if !token.allowed {
+		return
+	}
 	if err == nil {
-		r.recordSuccess(pluginID)
+		r.recordSuccess(pluginID, token)
 		return
 	}
-	if errors.Is(err, context.Canceled) && !errors.Is(err, ErrExecutionTimeout) {
-		r.releaseProbe(pluginID)
+	if !pluginExecuted || (errors.Is(err, context.Canceled) && !errors.Is(err, ErrExecutionTimeout)) {
+		r.releaseProbe(pluginID, token)
 		return
 	}
-	r.recordFailure(pluginID)
+	r.recordFailure(pluginID, token)
 }
 
-func (r *circuitBreakerRegistry) recordSuccess(pluginID sdk.ID) {
+func (r *circuitBreakerRegistry) recordSuccess(pluginID sdk.ID, token admissionToken) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	b := r.entryLocked(pluginID)
+	b, ok := r.breakers[pluginID]
+	if !ok || b.epoch != token.epoch {
+		return
+	}
 	b.state = circuitClosed
 	b.consecutiveFailures = 0
 	b.openedAt = time.Time{}
 	b.probeInFlight = false
+	b.epoch = r.allocEpochLocked()
 }
 
-func (r *circuitBreakerRegistry) recordFailure(pluginID sdk.ID) {
+func (r *circuitBreakerRegistry) recordFailure(pluginID sdk.ID, token admissionToken) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	b := r.entryLocked(pluginID)
+	b, ok := r.breakers[pluginID]
+	if !ok || b.epoch != token.epoch {
+		return
+	}
 	switch b.state {
 	case circuitHalfOpen:
 		b.state = circuitOpen
 		b.openedAt = r.now()
 		b.probeInFlight = false
+		b.epoch = r.allocEpochLocked()
 	case circuitClosed:
 		b.consecutiveFailures++
 		if b.consecutiveFailures >= r.threshold {
 			b.state = circuitOpen
 			b.openedAt = r.now()
 			b.probeInFlight = false
+			b.epoch = r.allocEpochLocked()
 		}
 	case circuitOpen:
 		b.openedAt = r.now()
 		b.probeInFlight = false
+		b.epoch = r.allocEpochLocked()
 	}
 }
 
-func (r *circuitBreakerRegistry) releaseProbe(pluginID sdk.ID) {
+func (r *circuitBreakerRegistry) releaseProbe(pluginID sdk.ID, token admissionToken) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	b, ok := r.breakers[pluginID]
-	if !ok {
+	if !ok || b.epoch != token.epoch {
 		return
 	}
 	if b.state == circuitHalfOpen {

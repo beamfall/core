@@ -37,11 +37,13 @@ const (
 	BFPRuntimeWorker      = "worker"
 
 	// MaxBFPArchiveBytes caps the outer ZIP size accepted for install/sideload.
-	MaxBFPArchiveBytes  = 32 << 20
-	MaxBFPManifestBytes = 64 << 10
-	MaxBFPBundleBytes   = 4 << 20
-	MaxBFPWasmBytes     = 24 << 20
-	MaxBFPWorkerBytes   = 24 << 20
+	MaxBFPArchiveBytes     = 32 << 20
+	MaxBFPManifestBytes    = 64 << 10
+	MaxBFPBundleBytes      = 4 << 20
+	MaxBFPWasmBytes        = 24 << 20
+	MaxBFPWorkerBytes      = 24 << 20
+	MaxBFPWorkerEntries    = 16
+	MaxBFPWorkerTotalBytes = 48 << 20
 
 	// MaxBFPSchedules caps scheduled task declarations per .bfp package.
 	MaxBFPSchedules = 16
@@ -60,10 +62,13 @@ var (
 	bfpSkinTokenRe   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
 	bfpHexColorRe    = regexp.MustCompile(`^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`)
 	bfpWorkerEntryRe = regexp.MustCompile(`^workers/[a-z0-9]+-[a-z0-9]+/worker$`)
-	allowedBFPCaps = []string{
+	allowedBFPCaps   = []string{
 		"action",
 		"event",
 		"extension",
+		"importer",
+		"library-setup",
+		"live-source",
 		"metadata",
 		"outbound",
 		"parser",
@@ -72,6 +77,7 @@ var (
 		"read-playback-state",
 		"schedule",
 		"scorer",
+		"scrobble",
 		"state",
 		"subtitle",
 		"surface",
@@ -349,6 +355,10 @@ func BuildBFPWorker(bundle Bundle, workers map[string][]byte, capabilities []str
 	if len(workers) == 0 {
 		return nil, fmt.Errorf("%w: worker package requires at least one workers/<goos>-<goarch>/worker entry", ErrInvalidBFP)
 	}
+	if len(workers) > MaxBFPWorkerEntries {
+		return nil, fmt.Errorf("%w: worker entries exceed max %d", ErrOversizedBFP, MaxBFPWorkerEntries)
+	}
+	var totalBytes int64
 	for path, data := range workers {
 		if !isBFPWorkerEntry(path) {
 			return nil, fmt.Errorf("%w: invalid worker entry path %q", ErrInvalidBFP, path)
@@ -358,6 +368,10 @@ func BuildBFPWorker(bundle Bundle, workers map[string][]byte, capabilities []str
 		}
 		if len(data) > MaxBFPWorkerBytes {
 			return nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrOversizedBFP, path, MaxBFPWorkerBytes)
+		}
+		totalBytes += int64(len(data))
+		if totalBytes > MaxBFPWorkerTotalBytes {
+			return nil, fmt.Errorf("%w: combined worker entries exceed %d bytes", ErrOversizedBFP, MaxBFPWorkerTotalBytes)
 		}
 	}
 	manifest, err := newBaseBFPManifest(bundle, capabilities, true, opts)
@@ -482,6 +496,8 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 	seen := make(map[string]struct{}, len(zr.File))
 	var manifestBytes, bundleBytes, wasmBytes []byte
 	var workerBytes map[string][]byte
+	var workerCount int
+	var workerTotalBytes int64
 	for _, f := range zr.File {
 		if err := validateBFPArchiveEntry(f); err != nil {
 			return BFPPackage{}, err
@@ -498,9 +514,19 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 		case f.Name == BFPWasmPath:
 			wasmBytes, err = readBoundedZIPEntry(f, MaxBFPWasmBytes)
 		case isBFPWorkerEntry(f.Name):
+			workerCount++
+			if workerCount > MaxBFPWorkerEntries {
+				return BFPPackage{}, fmt.Errorf("%w: worker entries exceed max %d", ErrOversizedBFP, MaxBFPWorkerEntries)
+			}
+			remaining := MaxBFPWorkerTotalBytes - workerTotalBytes
+			limit := int64(MaxBFPWorkerBytes)
+			if remaining < limit {
+				limit = remaining
+			}
 			var data []byte
-			data, err = readBoundedZIPEntry(f, MaxBFPWorkerBytes)
+			data, err = readBoundedZIPEntry(f, limit)
 			if err == nil {
+				workerTotalBytes += int64(len(data))
 				if workerBytes == nil {
 					workerBytes = make(map[string][]byte)
 				}

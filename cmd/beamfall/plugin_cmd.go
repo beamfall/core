@@ -122,11 +122,15 @@ func openCLIAddonManagerWithCoreOnly(dataDir string, coreOnly bool) (*plugin.Add
 		builtins = firstPartyBundles()
 		hooks = firstPartyHooks()
 	}
-	inv, err := plugin.OpenInventory(invDir, builtins, app.ScrobbleCredentialRefOption(hooks.ScrobbleAdapters))
+	roots, err := plugin.DefaultTrustRoots()
 	if err != nil {
 		return nil, err
 	}
-	roots, err := plugin.DefaultTrustRoots()
+	revokedAuthorKeyIDs := plugin.CachedRevokedAuthorKeyIDs(cleaned, roots)
+	inv, err := plugin.OpenInventory(invDir, builtins,
+		app.ScrobbleCredentialRefOption(hooks.ScrobbleAdapters),
+		plugin.WithTrustRootsVerifier(roots, revokedAuthorKeyIDs),
+	)
 	if err != nil {
 		return nil, err
 	}

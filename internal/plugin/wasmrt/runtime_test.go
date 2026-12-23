@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -1329,12 +1330,22 @@ func TestRevokePluginLiveHalt(t *testing.T) {
 
 	blockedEntered := make(chan struct{})
 	spinEntered := make(chan struct{})
+	var spinOnce sync.Once
 	var callNum int
 	var callMu sync.Mutex
+
+	spinLogger := slog.New(&guestLogSignalHandler{
+		onMessage: func(msg string) {
+			if msg == "spin-entered" {
+				spinOnce.Do(func() { close(spinEntered) })
+			}
+		},
+	})
 
 	host, err := NewHost(ctx, HostOptions{
 		Timeout:            10 * time.Second,
 		MaxConcurrentCalls: 4,
+		Logger:             spinLogger,
 		ConfigLookup: func(callCtx context.Context, pluginID sdk.ID, _ string) (map[string]string, error) {
 			if pluginID != targetBundle.ID {
 				return nil, nil
@@ -1348,7 +1359,6 @@ func TestRevokePluginLiveHalt(t *testing.T) {
 				<-callCtx.Done()
 				return nil, callCtx.Err()
 			}
-			close(spinEntered)
 			return nil, nil
 		},
 	})
@@ -1408,5 +1418,266 @@ func TestRevokePluginLiveHalt(t *testing.T) {
 	}
 	if _, err := host.RunAction(ctx, bystanderBundle.ID, "read-env", nil); err != nil {
 		t.Fatalf("bystander RunAction after target revocation failed: %v", err)
+	}
+}
+
+type guestLogSignalHandler struct {
+	onMessage func(string)
+}
+
+func (h *guestLogSignalHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *guestLogSignalHandler) Handle(_ context.Context, r slog.Record) error {
+	if h.onMessage != nil {
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "message" {
+				h.onMessage(a.Value.String())
+				return false
+			}
+			return true
+		})
+	}
+	return nil
+}
+func (h *guestLogSignalHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *guestLogSignalHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestNewCapabilityOperationsThroughPackagedBFP(t *testing.T) {
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+
+	bundle := testWASMBundle("new-ops-addon")
+	caps := []string{"library-setup", "live-source", "scrobble", "importer"}
+	bfpBytes, err := plugin.BuildBFP(bundle, wasmBytes, caps)
+	if err != nil {
+		t.Fatalf("BuildBFP(%v): %v", caps, err)
+	}
+	pkg, err := plugin.ParseBFP(bfpBytes)
+	if err != nil {
+		t.Fatalf("ParseBFP: %v", err)
+	}
+
+	host, err := NewHost(ctx, HostOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+
+	if err := host.LoadModule(ctx, bundle.ID, pkg.Manifest, pkg.WasmBytes); err != nil {
+		t.Fatalf("LoadModule: %v", err)
+	}
+
+	var validateResp struct {
+		Valid bool `json:"valid"`
+	}
+	if err := host.Invoke(ctx, bundle.ID, OpValidateLibrarySetup, "", map[string]any{"library": "movies"}, &validateResp); err != nil || !validateResp.Valid {
+		t.Fatalf("OpValidateLibrarySetup = (%+v, %v), want valid=true", validateResp, err)
+	}
+
+	var applyResp struct {
+		Applied bool `json:"applied"`
+	}
+	if err := host.Invoke(ctx, bundle.ID, OpApplyLibrarySetup, "", map[string]any{"library": "movies"}, &applyResp); err != nil || !applyResp.Applied {
+		t.Fatalf("OpApplyLibrarySetup = (%+v, %v), want applied=true", applyResp, err)
+	}
+
+	var lineupResp struct {
+		Channels []map[string]any `json:"channels"`
+	}
+	if err := host.Invoke(ctx, bundle.ID, OpLiveLineup, "", map[string]any{}, &lineupResp); err != nil || len(lineupResp.Channels) != 1 {
+		t.Fatalf("OpLiveLineup = (%+v, %v), want 1 channel", lineupResp, err)
+	}
+
+	var schedResp struct {
+		Programs []map[string]any `json:"programs"`
+	}
+	if err := host.Invoke(ctx, bundle.ID, OpLiveSchedule, "", map[string]any{"channelId": "ch-1"}, &schedResp); err != nil || len(schedResp.Programs) != 1 {
+		t.Fatalf("OpLiveSchedule = (%+v, %v), want 1 program", schedResp, err)
+	}
+
+	var resolveResp struct {
+		StreamURL string `json:"streamUrl"`
+	}
+	if err := host.Invoke(ctx, bundle.ID, OpLiveResolve, "", map[string]any{"channelId": "ch-1"}, &resolveResp); err != nil || resolveResp.StreamURL == "" {
+		t.Fatalf("OpLiveResolve = (%+v, %v), want streamUrl", resolveResp, err)
+	}
+
+	var scrobbleResp struct {
+		Accepted bool `json:"accepted"`
+	}
+	if err := host.Invoke(ctx, bundle.ID, OpScrobbleSubmit, "", map[string]any{"item": "movie-1"}, &scrobbleResp); err != nil || !scrobbleResp.Accepted {
+		t.Fatalf("OpScrobbleSubmit = (%+v, %v), want accepted=true", scrobbleResp, err)
+	}
+
+	var importResp struct {
+		Imported int `json:"imported"`
+	}
+	if err := host.Invoke(ctx, bundle.ID, OpImportItems, "", map[string]any{"count": 1}, &importResp); err != nil || importResp.Imported != 1 {
+		t.Fatalf("OpImportItems = (%+v, %v), want imported=1", importResp, err)
+	}
+}
+
+func TestSyncModulesResetsChangedAndRemovedBreakersOnly(t *testing.T) {
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+
+	unchangedBundle := testWASMBundle("sync-unchanged")
+	changedBundle := testWASMBundle("sync-changed")
+	removedBundle := testWASMBundle("sync-removed")
+
+	buildMod := func(b plugin.Bundle, caps []string) plugin.ActiveWASMModule {
+		raw, err := plugin.BuildBFP(b, wasmBytes, caps)
+		if err != nil {
+			t.Fatalf("BuildBFP(%s): %v", b.ID, err)
+		}
+		pkg, err := plugin.ParseBFP(raw)
+		if err != nil {
+			t.Fatalf("ParseBFP(%s): %v", b.ID, err)
+		}
+		return plugin.ActiveWASMModule{
+			Bundle:    pkg.Bundle,
+			Manifest:  pkg.Manifest,
+			WasmBytes: pkg.WasmBytes,
+		}
+	}
+
+	unchangedMod := buildMod(unchangedBundle, []string{"action"})
+	changedModV1 := buildMod(changedBundle, []string{"action"})
+	removedMod := buildMod(removedBundle, []string{"action"})
+
+	host, err := NewHost(ctx, HostOptions{
+		Timeout:                 100 * time.Millisecond,
+		CircuitBreakerThreshold: 1,
+		CircuitBreakerCooldown:  time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+
+	if err := host.SyncModules(ctx, []plugin.ActiveWASMModule{unchangedMod, changedModV1, removedMod}); err != nil {
+		t.Fatalf("SyncModules initial: %v", err)
+	}
+
+	// Trip the circuit breaker on all 3 modules via guest execution timeout.
+	for _, id := range []sdk.ID{unchangedBundle.ID, changedBundle.ID, removedBundle.ID} {
+		if _, err := host.RunAction(ctx, id, "spin-timeout", nil); !errors.Is(err, ErrExecutionTimeout) {
+			t.Fatalf("RunAction(%s, spin-timeout) = %v, want ErrExecutionTimeout", id, err)
+		}
+		if _, err := host.RunAction(ctx, id, "read-env", nil); !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("RunAction(%s) after trip = %v, want ErrCircuitOpen", id, err)
+		}
+	}
+
+	// Sync with unchangedMod kept, changedBundle updated (different manifest caps), and removedBundle dropped.
+	changedModV2 := buildMod(changedBundle, []string{"action", "parser"})
+	if err := host.SyncModules(ctx, []plugin.ActiveWASMModule{unchangedMod, changedModV2}); err != nil {
+		t.Fatalf("SyncModules reload: %v", err)
+	}
+
+	// Unchanged module MUST retain its open breaker.
+	if _, err := host.RunAction(ctx, unchangedBundle.ID, "read-env", nil); !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("unchanged module after SyncModules = %v, want ErrCircuitOpen", err)
+	}
+	// Changed module MUST have its breaker reset.
+	if _, err := host.RunAction(ctx, changedBundle.ID, "read-env", nil); err != nil {
+		t.Fatalf("changed module after SyncModules failed: %v", err)
+	}
+	// Removed module's breaker must be cleared so re-adding it starts fresh.
+	if err := host.SyncModules(ctx, []plugin.ActiveWASMModule{unchangedMod, changedModV2, removedMod}); err != nil {
+		t.Fatalf("SyncModules re-add: %v", err)
+	}
+	if _, err := host.RunAction(ctx, removedBundle.ID, "read-env", nil); err != nil {
+		t.Fatalf("re-added module after removal failed: %v", err)
+	}
+}
+
+func TestHostAndQueueErrorsDoNotOpenCircuitBreaker(t *testing.T) {
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+
+	healthyBundle := testWASMBundle("cb-healthy")
+	hogBundle := testWASMBundle("cb-hog")
+
+	healthyBFP, err := plugin.BuildBFP(healthyBundle, wasmBytes, []string{"action"})
+	if err != nil {
+		t.Fatalf("BuildBFP healthy: %v", err)
+	}
+	healthyPkg, err := plugin.ParseBFP(healthyBFP)
+	if err != nil {
+		t.Fatalf("ParseBFP healthy: %v", err)
+	}
+	hogBFP, err := plugin.BuildBFP(hogBundle, wasmBytes, []string{"action"})
+	if err != nil {
+		t.Fatalf("BuildBFP hog: %v", err)
+	}
+	hogPkg, err := plugin.ParseBFP(hogBFP)
+	if err != nil {
+		t.Fatalf("ParseBFP hog: %v", err)
+	}
+
+	var failConfigLookup bool
+	host, err := NewHost(ctx, HostOptions{
+		Timeout:                 120 * time.Millisecond,
+		MaxConcurrentCalls:      1,
+		MaxInputBytes:           256,
+		CircuitBreakerThreshold: 2,
+		CircuitBreakerCooldown:  time.Minute,
+		ConfigLookup: func(_ context.Context, pluginID sdk.ID, _ string) (map[string]string, error) {
+			if pluginID == healthyBundle.ID && failConfigLookup {
+				return nil, errors.New("db unavailable")
+			}
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+
+	if err := host.LoadModule(ctx, healthyBundle.ID, healthyPkg.Manifest, healthyPkg.WasmBytes); err != nil {
+		t.Fatalf("LoadModule healthy: %v", err)
+	}
+	if err := host.LoadModule(ctx, hogBundle.ID, hogPkg.Manifest, hogPkg.WasmBytes); err != nil {
+		t.Fatalf("LoadModule hog: %v", err)
+	}
+
+	// 1. ConfigLookup errors must not open healthy plugin's breaker.
+	failConfigLookup = true
+	for i := 0; i < 3; i++ {
+		if _, err := host.RunAction(ctx, healthyBundle.ID, "read-env", nil); err == nil {
+			t.Fatalf("expected ConfigLookup error on attempt %d", i+1)
+		}
+	}
+	failConfigLookup = false
+
+	// 2. Input limit errors must not open healthy plugin's breaker.
+	oversize := map[string]string{"big": strings.Repeat("a", 512)}
+	for i := 0; i < 3; i++ {
+		if _, err := host.RunAction(ctx, healthyBundle.ID, "read-env", oversize); !errors.Is(err, ErrInputLimitExceeded) {
+			t.Fatalf("expected ErrInputLimitExceeded on attempt %d, got %v", i+1, err)
+		}
+	}
+
+	// 3. Semaphore queue timeouts caused by another plugin must not open healthy plugin's breaker.
+	hogDone := make(chan error, 1)
+	go func() {
+		_, callErr := host.RunAction(ctx, hogBundle.ID, "spin-timeout", nil)
+		hogDone <- callErr
+	}()
+	// Give hog a brief moment to acquire the single semaphore slot.
+	time.Sleep(25 * time.Millisecond)
+	for i := 0; i < 3; i++ {
+		qCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		_, callErr := host.RunAction(qCtx, healthyBundle.ID, "read-env", nil)
+		cancel()
+		if !errors.Is(callErr, ErrExecutionTimeout) {
+			t.Fatalf("queue wait attempt %d err = %v, want ErrExecutionTimeout", i+1, callErr)
+		}
+	}
+	<-hogDone
+
+	// Healthy plugin must still run normally without ErrCircuitOpen.
+	if _, err := host.RunAction(ctx, healthyBundle.ID, "read-env", nil); err != nil {
+		t.Fatalf("healthy plugin should not have tripped breaker, got %v", err)
 	}
 }

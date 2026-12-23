@@ -110,13 +110,31 @@ type BootRecoveryResult struct {
 	Alert       string
 }
 
+type bootRecoveryRollback struct {
+	Target           inventoryState   `json:"target"`
+	RemainingHistory []inventoryState `json:"remaining_history,omitempty"`
+	Quarantined      []InventoryEntry `json:"quarantined,omitempty"`
+	Alert            string           `json:"alert"`
+}
+
 type bootRecoveryState struct {
-	SchemaVersion int              `json:"schema_version"`
-	PendingPromo  bool             `json:"pending_promo,omitempty"`
-	Consecutive   int              `json:"consecutive,omitempty"`
-	PluginStrikes map[string]int   `json:"plugin_strikes,omitempty"`
-	Quarantined   []InventoryEntry `json:"quarantined,omitempty"`
-	Alert         string           `json:"alert,omitempty"`
+	SchemaVersion   int                   `json:"schema_version"`
+	PendingPromo    bool                  `json:"pending_promo,omitempty"`
+	Consecutive     int                   `json:"consecutive,omitempty"`
+	PluginStrikes   map[string]int        `json:"plugin_strikes,omitempty"`
+	Quarantined     []InventoryEntry      `json:"quarantined,omitempty"`
+	Alert           string                `json:"alert,omitempty"`
+	PendingRollback *bootRecoveryRollback `json:"pending_rollback,omitempty"`
+}
+
+type preflightExcludedEntry struct {
+	Entry  InventoryEntry `json:"entry"`
+	Reason string         `json:"reason"`
+}
+
+type preflightExcludedState struct {
+	SchemaVersion int                      `json:"schema_version"`
+	Entries       []preflightExcludedEntry `json:"entries,omitempty"`
 }
 
 type Inventory struct {
@@ -201,10 +219,24 @@ func OpenInventory(dir string, executable []Bundle, opts ...InventoryOption) (*I
 	if _, _, err := inventory.validate(state); err != nil {
 		return nil, fmt.Errorf("validate last-good plugin inventory: %w", err)
 	}
+	excluded, err := inventory.loadPreflightExcluded()
+	if err != nil {
+		return nil, fmt.Errorf("load preflight-excluded plugin inventory: %w", err)
+	}
+	inventory.preflightExcluded = excluded
 	return inventory, nil
 }
 
 func (i *Inventory) Stage(req StageBundleRequest) (InventoryEntry, error) {
+	if IsBFP(req.Artifact) {
+		pkg, err := ParseBFP(req.Artifact)
+		if err != nil {
+			return InventoryEntry{}, err
+		}
+		if pkg.Manifest.Runtime == BFPRuntimeWorker {
+			return InventoryEntry{}, fmt.Errorf("%w: worker runtime packages cannot be installed until worker launcher is available", ErrInvalidBFP)
+		}
+	}
 	bundle, err := decodeInventoryBundle(req.Artifact)
 	if err != nil {
 		return InventoryEntry{}, err
@@ -267,13 +299,13 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 		return current, false, fmt.Errorf("reject staged plugin inventory: %w", err)
 	}
 	promoted := staged
-	var excluded []IncompatiblePlugin
+	var excludedEntries []preflightExcludedEntry
 	if i.wasmPreflight != nil {
-		promoted, excluded, err = i.preflightStagedWASM(staged)
+		promoted, excludedEntries, err = i.preflightStagedWASM(staged)
 		if err != nil {
 			return current, false, fmt.Errorf("reject staged plugin inventory: %w", err)
 		}
-		if len(excluded) > 0 {
+		if len(excludedEntries) > 0 {
 			candidate, _, err = i.validate(promoted)
 			if err != nil {
 				return current, false, fmt.Errorf("reject staged plugin inventory: %w", err)
@@ -286,8 +318,11 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 	if err := saveInventoryState(i.activePath(), promoted); err != nil {
 		return current, false, fmt.Errorf("promote staged plugin inventory: %w", err)
 	}
+	if err := i.savePreflightExcluded(excludedEntries); err != nil {
+		return current, false, fmt.Errorf("persist preflight-excluded plugin inventory: %w", err)
+	}
 	i.active = cloneInventoryState(promoted)
-	i.preflightExcluded = excluded
+	i.preflightExcluded = incompatibleFromExcludedEntries(excludedEntries)
 	if err := i.markPendingPromotion(); err != nil {
 		return candidate, true, fmt.Errorf("record pending plugin promotion: %w", err)
 	}
@@ -509,6 +544,15 @@ func validateInventoryEntry(entry InventoryEntry) (Bundle, error) {
 }
 
 func validateInventoryEntryWithVerifier(entry InventoryEntry, verifier InventoryTrustVerifier) (Bundle, error) {
+	if IsBFP(entry.Artifact) {
+		pkg, err := ParseBFP(entry.Artifact)
+		if err != nil {
+			return Bundle{}, err
+		}
+		if pkg.Manifest.Runtime == BFPRuntimeWorker {
+			return Bundle{}, fmt.Errorf("%w: worker runtime packages cannot be installed until worker launcher is available", ErrInvalidBFP)
+		}
+	}
 	bundle, err := decodeInventoryBundle(entry.Artifact)
 	if err != nil {
 		return Bundle{}, err
@@ -613,7 +657,7 @@ func (i *Inventory) ActiveDeclarativeDigests() (map[ID]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			if pkg.Manifest.Runtime == BFPRuntimeWasmWASIV1 {
+			if pkg.Manifest.Runtime != BFPRuntimeDeclarative {
 				continue
 			}
 		}
@@ -802,13 +846,94 @@ func (i *Inventory) activePath() string   { return filepath.Join(i.dir, "last-go
 func (i *Inventory) stagedPath() string   { return filepath.Join(i.dir, "staged.json") }
 func (i *Inventory) historyPath() string  { return filepath.Join(i.dir, "history.json") }
 func (i *Inventory) recoveryPath() string { return filepath.Join(i.dir, "boot-recovery.json") }
+func (i *Inventory) preflightExcludedPath() string {
+	return filepath.Join(i.dir, "preflight-excluded.json")
+}
 
-func (i *Inventory) preflightStagedWASM(staged inventoryState) (inventoryState, []IncompatiblePlugin, error) {
+func (i *Inventory) loadPreflightExcluded() ([]IncompatiblePlugin, error) {
+	raw, err := os.ReadFile(i.preflightExcludedPath()) // #nosec G304 -- path is composed only by this package from its own inventory directory and fixed filename preflight-excluded.json.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var state preflightExcludedState
+	if err := decoder.Decode(&state); err != nil {
+		return nil, err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return nil, errors.New("plugin preflight-excluded state has trailing JSON")
+	}
+	if state.SchemaVersion != inventorySchemaVersion {
+		return nil, fmt.Errorf("plugin preflight-excluded schema %d, want %d", state.SchemaVersion, inventorySchemaVersion)
+	}
+	valid := make([]preflightExcludedEntry, 0, len(state.Entries))
+	for _, item := range state.Entries {
+		if _, err := validateInventoryEntryWithVerifier(item.Entry, nil); err != nil {
+			return nil, err
+		}
+		valid = append(valid, item)
+	}
+	return incompatibleFromExcludedEntries(valid), nil
+}
+
+func (i *Inventory) savePreflightExcluded(entries []preflightExcludedEntry) error {
+	if len(entries) == 0 {
+		err := os.Remove(i.preflightExcludedPath())
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	state := preflightExcludedState{
+		SchemaVersion: inventorySchemaVersion,
+		Entries:       entries,
+	}
+	raw, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeStateFile(i.preflightExcludedPath(), raw)
+}
+
+func incompatibleFromExcludedEntries(entries []preflightExcludedEntry) []IncompatiblePlugin {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]IncompatiblePlugin, 0, len(entries))
+	for _, item := range entries {
+		bundle, err := decodeInventoryBundle(item.Entry.Artifact)
+		if err != nil {
+			continue
+		}
+		out = append(out, IncompatiblePlugin{
+			Bundle:   bundle,
+			Standing: PluginStanding{Provenance: item.Entry.Provenance, TrustState: item.Entry.Trust.State},
+			reason:   item.Reason,
+		})
+	}
+	return out
+}
+
+func (i *Inventory) findActiveEntry(id ID) (InventoryEntry, bool) {
+	for _, entry := range i.active.Entries {
+		bundle, err := decodeInventoryBundle(entry.Artifact)
+		if err == nil && bundle.ID == id {
+			return entry, true
+		}
+	}
+	return InventoryEntry{}, false
+}
+
+func (i *Inventory) preflightStagedWASM(staged inventoryState) (inventoryState, []preflightExcludedEntry, error) {
 	promoted := inventoryState{
 		SchemaVersion: staged.SchemaVersion,
 		Entries:       make([]InventoryEntry, 0, len(staged.Entries)),
 	}
-	var excluded []IncompatiblePlugin
+	var excluded []preflightExcludedEntry
 	for _, entry := range staged.Entries {
 		if !IsBFP(entry.Artifact) {
 			promoted.Entries = append(promoted.Entries, entry)
@@ -828,11 +953,15 @@ func (i *Inventory) preflightStagedWASM(staged inventoryState) (inventoryState, 
 			WasmBytes: pkg.WasmBytes,
 		}
 		if preflightErr := i.wasmPreflight(mod); preflightErr != nil {
-			excluded = append(excluded, IncompatiblePlugin{
-				Bundle:   pkg.Bundle,
-				Standing: PluginStanding{Provenance: entry.Provenance, TrustState: entry.Trust.State},
-				reason:   fmt.Sprintf("plugin %s %s failed WASM promotion preflight: %v", pkg.Bundle.ID, pkg.Bundle.Version, preflightErr),
+			reason := fmt.Sprintf("plugin %s %s failed WASM promotion preflight: %v", pkg.Bundle.ID, pkg.Bundle.Version, preflightErr)
+			excluded = append(excluded, preflightExcludedEntry{
+				Entry:  entry,
+				Reason: reason,
 			})
+			// Preserve a previously active version of the same plugin if an update failed preflight.
+			if prior, ok := i.findActiveEntry(pkg.Bundle.ID); ok {
+				promoted.Entries = append(promoted.Entries, prior)
+			}
 			continue
 		}
 		promoted.Entries = append(promoted.Entries, entry)
@@ -848,6 +977,9 @@ func (i *Inventory) BeginBoot() (BootRecoveryResult, error) {
 	state, err := readBootRecoveryState(i.recoveryPath())
 	if err != nil {
 		return BootRecoveryResult{}, fmt.Errorf("load plugin boot recovery state: %w", err)
+	}
+	if state.PendingRollback != nil {
+		return i.completePendingRollback(&state)
 	}
 	if !state.PendingPromo {
 		return BootRecoveryResult{
@@ -881,12 +1013,13 @@ func (i *Inventory) BeginBoot() (BootRecoveryResult, error) {
 		return BootRecoveryResult{}, fmt.Errorf("load plugin inventory history for crash recovery: %w", err)
 	}
 	prev := inventoryState{SchemaVersion: inventorySchemaVersion}
+	var remainingHistory []inventoryState
 	if len(hist.Snapshots) > 0 {
 		prev = cloneInventoryState(hist.Snapshots[len(hist.Snapshots)-1])
 		if prev.SchemaVersion == 0 {
 			prev.SchemaVersion = inventorySchemaVersion
 		}
-		hist.Snapshots = hist.Snapshots[:len(hist.Snapshots)-1]
+		remainingHistory = append([]inventoryState(nil), hist.Snapshots[:len(hist.Snapshots)-1]...)
 	}
 	if _, _, err := i.validate(prev); err != nil {
 		return BootRecoveryResult{}, fmt.Errorf("validate last-good snapshot during crash recovery: %w", err)
@@ -895,31 +1028,63 @@ func (i *Inventory) BeginBoot() (BootRecoveryResult, error) {
 	if len(quarantined) == 0 && len(i.active.Entries) > 0 {
 		quarantined = cloneInventoryEntries(i.active.Entries)
 	}
-	if err := saveInventoryState(i.activePath(), prev); err != nil {
+	alert := fmt.Sprintf("reverted plugin inventory to last-good after %d consecutive boot crashes; %d newly promoted plugin(s) quarantined",
+		maxBootStrikes, len(quarantined))
+
+	// Persist the rollback intent and clear PendingPromo BEFORE mutating
+	// last-good.json or history.json so an interrupted write resumes
+	// idempotently without popping a second history snapshot.
+	state.PendingPromo = false
+	state.Consecutive = 0
+	state.PendingRollback = &bootRecoveryRollback{
+		Target:           prev,
+		RemainingHistory: remainingHistory,
+		Quarantined:      cloneInventoryEntries(quarantined),
+		Alert:            alert,
+	}
+	if err := saveBootRecoveryState(i.recoveryPath(), state); err != nil {
+		return BootRecoveryResult{}, fmt.Errorf("save plugin boot recovery rollback intent: %w", err)
+	}
+	return i.completePendingRollback(&state)
+}
+
+func (i *Inventory) completePendingRollback(state *bootRecoveryState) (BootRecoveryResult, error) {
+	rb := state.PendingRollback
+	if rb == nil {
+		return BootRecoveryResult{}, nil
+	}
+	target := cloneInventoryState(rb.Target)
+	if target.SchemaVersion == 0 {
+		target.SchemaVersion = inventorySchemaVersion
+	}
+	if err := saveInventoryState(i.activePath(), target); err != nil {
 		return BootRecoveryResult{}, fmt.Errorf("revert plugin inventory to last-good: %w", err)
+	}
+	hist := inventoryHistory{
+		SchemaVersion: inventorySchemaVersion,
+		Snapshots:     rb.RemainingHistory,
 	}
 	if err := saveInventoryHistory(i.historyPath(), hist); err != nil {
 		return BootRecoveryResult{}, fmt.Errorf("update plugin inventory history during crash recovery: %w", err)
 	}
-	i.active = cloneInventoryState(prev)
+	i.active = target
 
-	alert := fmt.Sprintf("reverted plugin inventory to last-good after %d consecutive boot crashes; %d newly promoted plugin(s) quarantined",
-		maxBootStrikes, len(quarantined))
 	state.PendingPromo = false
 	state.Consecutive = 0
-	state.Quarantined = append(state.Quarantined, cloneInventoryEntries(quarantined)...)
-	state.Alert = alert
-	if err := saveBootRecoveryState(i.recoveryPath(), state); err != nil {
+	state.PendingRollback = nil
+	state.Quarantined = append(state.Quarantined, cloneInventoryEntries(rb.Quarantined)...)
+	state.Alert = rb.Alert
+	if err := saveBootRecoveryState(i.recoveryPath(), *state); err != nil {
 		return BootRecoveryResult{}, fmt.Errorf("save plugin boot recovery state: %w", err)
 	}
 	if i.recoveryAlertHandler != nil {
-		i.recoveryAlertHandler(alert, cloneInventoryEntries(quarantined))
+		i.recoveryAlertHandler(rb.Alert, cloneInventoryEntries(rb.Quarantined))
 	}
 	return BootRecoveryResult{
 		Strikes:     maxBootStrikes,
 		Reverted:    true,
-		Quarantined: cloneInventoryEntries(quarantined),
-		Alert:       alert,
+		Quarantined: cloneInventoryEntries(rb.Quarantined),
+		Alert:       rb.Alert,
 	}, nil
 }
 

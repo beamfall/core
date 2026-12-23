@@ -130,6 +130,43 @@ func NewAddonManager(dataDir string, inventory *Inventory, roots PluginTrustRoot
 	}
 }
 
+// CachedRevokedAuthorKeyIDs reads locally cached, signature-verified
+// revocation lists across enabled registries in dataDir without network I/O.
+func CachedRevokedAuthorKeyIDs(dataDir string, roots PluginTrustRoots) []string {
+	mgr := NewAddonManager(dataDir, nil, roots)
+	cfg, err := mgr.Config()
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var revoked []string
+	for _, src := range cfg.Registries {
+		if !src.Enabled {
+			continue
+		}
+		_, artifactRoots, err := mgr.rootsForRegistry(src)
+		if err != nil {
+			artifactRoots = roots
+		}
+		consumer, err := mgr.newRevocationConsumer(src, artifactRoots)
+		if err != nil || consumer == nil {
+			continue
+		}
+		status, err := consumer.CachedOnly()
+		if err != nil {
+			continue
+		}
+		for _, id := range status.List.RevokedKeyIDs {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			revoked = append(revoked, id)
+		}
+	}
+	return revoked
+}
+
 // SetHTTPClient replaces the HTTP client used for registry/artifact fetches (tests).
 func (m *AddonManager) SetHTTPClient(client *http.Client) {
 	m.mu.Lock()

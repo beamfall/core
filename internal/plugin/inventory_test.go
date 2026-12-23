@@ -954,3 +954,179 @@ func TestInventoryCrashRecoveryTwoStrikeAutoRevert(t *testing.T) {
 		t.Fatalf("RecoveryAlert after ack = (%q, %v), want empty", alert, err)
 	}
 }
+
+func TestInventoryRejectsWorkerPackageStage(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "inv")
+	base := inventoryBundle("compiled")
+	workerBundle := inventoryBundle("worker-addon")
+	workerBFP, err := BuildBFPWorker(workerBundle, map[string][]byte{
+		"workers/linux-amd64/worker": []byte("#!/bin/sh\necho hi\n"),
+	}, []string{"action"}, BFPBuildOptions{})
+	if err != nil {
+		t.Fatalf("BuildBFPWorker: %v", err)
+	}
+
+	inv, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatalf("OpenInventory: %v", err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, workerBundle, workerBFP)); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("Stage(worker) err = %v, want ErrInvalidBFP", err)
+	}
+}
+
+func TestInventoryPreflightExcludedPersistsAcrossRestartAndPreservesActiveUpdate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "inv")
+	base := inventoryBundle("compiled")
+	addonV1 := inventoryBundle("updatable-wasm")
+	addonV1.Version = "1.0.0"
+	addonV2 := inventoryBundle("updatable-wasm")
+	addonV2.Version = "2.0.0"
+	freshBad := inventoryBundle("fresh-bad-wasm")
+
+	goodWasm := []byte{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00}
+	badWasm := []byte{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x01}
+
+	v1BFP, err := BuildBFP(addonV1, goodWasm, []string{"parser"})
+	if err != nil {
+		t.Fatalf("BuildBFP v1: %v", err)
+	}
+	v2BFP, err := BuildBFP(addonV2, badWasm, []string{"parser"})
+	if err != nil {
+		t.Fatalf("BuildBFP v2: %v", err)
+	}
+	freshBadBFP, err := BuildBFP(freshBad, badWasm, []string{"parser"})
+	if err != nil {
+		t.Fatalf("BuildBFP freshBad: %v", err)
+	}
+
+	preflight := func(mod ActiveWASMModule) error {
+		if bytes.Equal(mod.WasmBytes, badWasm) {
+			return errors.New("compile failed")
+		}
+		return nil
+	}
+
+	inv, err := OpenInventory(dir, []Bundle{base}, WithWASMPreflight(preflight))
+	if err != nil {
+		t.Fatalf("OpenInventory initial: %v", err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, addonV1, v1BFP)); err != nil {
+		t.Fatalf("Stage v1: %v", err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("Apply v1 = (%v, %v)", applied, err)
+	}
+
+	// Stage a broken v2 update for addonV1 and a broken fresh plugin.
+	if _, err := inv.Stage(sideloadRequest(t, addonV2, v2BFP)); err != nil {
+		t.Fatalf("Stage v2: %v", err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, freshBad, freshBadBFP)); err != nil {
+		t.Fatalf("Stage freshBad: %v", err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("Apply v2+freshBad = (%v, %v)", applied, err)
+	}
+
+	// Restart inventory and verify both excluded entries and their reasons survive,
+	// while addonV1 remains active.
+	restarted, err := OpenInventory(dir, []Bundle{base}, WithWASMPreflight(preflight))
+	if err != nil {
+		t.Fatalf("OpenInventory restarted: %v", err)
+	}
+	inc, err := restarted.Incompatible()
+	if err != nil {
+		t.Fatalf("Incompatible after restart: %v", err)
+	}
+	if len(inc) != 2 {
+		t.Fatalf("Incompatible len after restart = %d, want 2 (%+v)", len(inc), inc)
+	}
+	activeWASM, err := restarted.ActiveWASMModules()
+	if err != nil {
+		t.Fatalf("ActiveWASMModules after restart: %v", err)
+	}
+	if len(activeWASM) != 1 || activeWASM[0].Bundle.ID != addonV1.ID || activeWASM[0].Bundle.Version != "1.0.0" {
+		t.Fatalf("ActiveWASMModules = %+v, want updatable-wasm@1.0.0 preserved", activeWASM)
+	}
+}
+
+func TestInventoryBeginBootInterruptedRollbackDoesNotDoubleRollback(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "inv")
+	base := inventoryBundle("compiled")
+	v1 := inventoryBundle("dyn-v1")
+	v2 := inventoryBundle("dyn-v2")
+
+	inv, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatalf("OpenInventory: %v", err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, v1, inventoryArtifact(t, v1))); err != nil {
+		t.Fatalf("Stage v1: %v", err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("Apply v1 = (%v, %v)", applied, err)
+	}
+	if _, err := inv.BeginBoot(); err != nil {
+		t.Fatalf("BeginBoot v1: %v", err)
+	}
+	if err := inv.MarkBootHealthy(); err != nil {
+		t.Fatalf("MarkBootHealthy v1: %v", err)
+	}
+
+	if _, err := inv.Stage(sideloadRequest(t, v2, inventoryArtifact(t, v2))); err != nil {
+		t.Fatalf("Stage v2: %v", err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("Apply v2 = (%v, %v)", applied, err)
+	}
+
+	// Simulate strike 1, then an interrupted rollback at strike 2 where
+	// PendingRollback was persisted before boot-recovery.json was finalized.
+	boot1, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatalf("OpenInventory boot1: %v", err)
+	}
+	if res, err := boot1.BeginBoot(); err != nil || res.Reverted || res.Strikes != 1 {
+		t.Fatalf("BeginBoot strike 1 = (%+v, %v)", res, err)
+	}
+
+	// Manually simulate crash right after saving PendingRollback (before clearing it).
+	hist, err := readInventoryHistory(boot1.historyPath())
+	if err != nil || len(hist.Snapshots) != 2 {
+		t.Fatalf("history len = %d, err=%v, want 2", len(hist.Snapshots), err)
+	}
+	target := hist.Snapshots[len(hist.Snapshots)-1]
+	remaining := hist.Snapshots[:len(hist.Snapshots)-1]
+	state, err := readBootRecoveryState(boot1.recoveryPath())
+	if err != nil {
+		t.Fatalf("readBootRecoveryState: %v", err)
+	}
+	state.PendingPromo = false
+	state.Consecutive = 0
+	state.PendingRollback = &bootRecoveryRollback{
+		Target:           target,
+		RemainingHistory: remaining,
+		Quarantined:      diffPromotedEntries(target.Entries, boot1.ActiveEntries()),
+		Alert:            "resumed rollback",
+	}
+	if err := saveBootRecoveryState(boot1.recoveryPath(), state); err != nil {
+		t.Fatalf("saveBootRecoveryState: %v", err)
+	}
+
+	// Resuming BeginBoot must complete the single rollback to v1 (not pop history twice to empty).
+	boot2, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatalf("OpenInventory boot2: %v", err)
+	}
+	res2, err := boot2.BeginBoot()
+	if err != nil || !res2.Reverted {
+		t.Fatalf("BeginBoot resume = (%+v, %v), want Reverted=true", res2, err)
+	}
+	if got := len(boot2.ActiveEntries()); got != 1 {
+		t.Fatalf("ActiveEntries len after resumed rollback = %d, want 1 (v1 preserved)", got)
+	}
+	if hCount, err := boot2.HistoryCount(); err != nil || hCount != 1 {
+		t.Fatalf("HistoryCount after resumed rollback = (%d, %v), want 1", hCount, err)
+	}
+}

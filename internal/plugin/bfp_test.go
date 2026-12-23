@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -686,5 +687,27 @@ func TestBFPWorkerRuntime(t *testing.T) {
 	declWithWorker := rewriteZIPForTest(t, declRaw, nil, "workers/linux-amd64/worker", []byte("bin"))
 	if _, err := ParseBFP(declWithWorker); !errors.Is(err, ErrInvalidBFP) {
 		t.Fatalf("ParseBFP(declarative with worker) err = %v, want ErrInvalidBFP", err)
+	}
+
+	// Reject worker archives exceeding MaxBFPWorkerEntries.
+	tooManyWorkers := make(map[string][]byte, MaxBFPWorkerEntries+1)
+	for i := 0; i <= MaxBFPWorkerEntries; i++ {
+		tooManyWorkers[fmt.Sprintf("workers/os%d-arch/worker", i)] = []byte("x")
+	}
+	if _, err := BuildBFPWorker(bundle, tooManyWorkers, nil, BFPBuildOptions{}); !errors.Is(err, ErrOversizedBFP) {
+		t.Fatalf("BuildBFPWorker(too many entries) err = %v, want ErrOversizedBFP", err)
+	}
+
+	// Reject crafted worker archive exceeding MaxBFPWorkerTotalBytes across entries.
+	// Use 3 highly-compressible 17 MiB entries (51 MiB > 48 MiB total, but < 24 MiB each and < 32 MiB ZIP).
+	bigChunk := bytes.Repeat([]byte("A"), 17<<20)
+	oversizedTotal := rewriteZIPForTest(t, raw, func(name string, data []byte) (string, []byte) {
+		if strings.HasPrefix(name, "workers/") {
+			return name, bigChunk
+		}
+		return name, data
+	}, "workers/linux-arm64/worker", bigChunk)
+	if _, err := ParseBFP(oversizedTotal); !errors.Is(err, ErrOversizedBFP) {
+		t.Fatalf("ParseBFP(combined worker size > MaxBFPWorkerTotalBytes) err = %v, want ErrOversizedBFP", err)
 	}
 }

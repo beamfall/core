@@ -163,6 +163,10 @@ func (d *wasmBridgeDeps) bundleFor(id sdk.ID) (plugin.Bundle, bool) {
 	return b, ok
 }
 
+func preflightWASMModule(mod plugin.ActiveWASMModule) error {
+	return wasmrt.PreflightModule(context.Background(), mod)
+}
+
 func initWASMHost(
 	ctx context.Context,
 	inventory *plugin.Inventory,
