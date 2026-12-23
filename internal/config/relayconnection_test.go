@@ -217,3 +217,31 @@ func TestRelayConnectionReplaceNeedsConsent(t *testing.T) {
 		}
 	}
 }
+
+// The data directory's name is not a pattern: cleanup touches only that directory.
+func TestStagedRelayCleanupTakesTheDirectoryLiterally(t *testing.T) {
+	parent := t.TempDir()
+	stale := func(name string) string {
+		dir := filepath.Join(parent, name, stagedRelayPrefix+"stale")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	other := stale("media1")
+	for _, name := range []string{"media[1]", "media["} {
+		own := stale(name)
+		if err := removeStagedRelays(filepath.Join(parent, name)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(own); !os.IsNotExist(err) {
+			t.Fatalf("%s: the stale copy is still there: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("another data directory lost its copy: %v", err)
+	}
+	if err := removeStagedRelays(filepath.Join(parent, "missing")); err != nil {
+		t.Fatal(err)
+	}
+}

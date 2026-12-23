@@ -215,9 +215,14 @@ func (s *StagedRelay) Discard() { _ = os.RemoveAll(s.dir) }
 // removeStagedRelays removes the copies a killed connect left behind; they hold
 // a secret. The caller holds the server lock, so none is in use.
 func removeStagedRelays(secretsDir string) error {
-	stale, err := filepath.Glob(filepath.Join(secretsDir, stagedRelayPrefix+"*"))
-	for _, dir := range stale {
-		err = errors.Join(err, os.RemoveAll(dir)) // #nosec G703 -- own prefix in the operator's data directory
+	entries, err := os.ReadDir(secretsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), stagedRelayPrefix) {
+			err = errors.Join(err, os.RemoveAll(filepath.Join(secretsDir, entry.Name()))) // #nosec G703 -- own prefix in the operator's data directory
+		}
 	}
 	return err
 }
