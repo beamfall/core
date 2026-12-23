@@ -17,10 +17,11 @@ import { createHeardClock } from "./heardClock";
 import { lagBounds, lagHistory, recordLag } from "./limiter";
 import { loadOscillux } from "./oscillux";
 import { MAX_SIDE, Renderer, sameFrame, TRACKED_BLACK } from "./renderer";
-import { canVisualize, setShownVisual, type VisualChoice } from "./visualChoice";
+import { canVisualize, setShownVisual, useFestiveSeason, type VisualChoice } from "./visualChoice";
 import { rotateSeconds, rotatesPerTrack, switchStyleIndex, useVisualPrefs } from "./visualPrefs";
 import {
   chosenVisual,
+  inSeason,
   nextInRotation,
   ROTATE_GRACE_SECONDS,
   ROTATE_SECONDS,
@@ -172,7 +173,7 @@ export type Rotation = { rotating: boolean; played: number; at: number; upcoming
 export function takeUpcoming(r: Rotation, current: Visual | null, reducedMotion: boolean): Visual {
   const u = r.upcoming;
   r.upcoming = null;
-  if (u && u.id !== current?.id && (!reducedMotion || u.calm)) return u;
+  if (u && u.id !== current?.id && inSeason(u.id) === u.id && (!reducedMotion || u.calm)) return u;
   return nextInRotation(current?.id ?? null, reducedMotion);
 }
 
@@ -776,6 +777,10 @@ export function Visualizer({
   // per visualKey, or for a rotation a new one whenever the choice changes and, unless it is
   // timed in minutes, at each track (CORE-2234).
   const reducedMotion = usePrefersReducedMotion();
+  // Follows a change of season on an open page. Only a visual that the change replaces switches;
+  // a rotation leaves the old one at its next turn.
+  useFestiveSeason();
+  const pickedId = choice === "rotate" ? null : chosenVisual(choice, visualKey, reducedMotion).id;
   const pickRef = useRef<{ choice: VisualChoice; reducedMotion: boolean } | null>(null);
   useEffect(() => {
     const rotating = choice === "rotate";
@@ -816,7 +821,7 @@ export function Visualizer({
         console.warn("visualizer: off", err);
         setFailed(true);
       });
-  }, [choice, visualKey, trackKey, reducedMotion]);
+  }, [choice, pickedId, visualKey, trackKey, reducedMotion]);
 
   // A change of rotation interval applies to the visual on screen, counting the time it has had.
   useEffect(() => {

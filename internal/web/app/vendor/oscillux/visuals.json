@@ -2,13 +2,13 @@
   "source": {
     "repo": "oscillux",
     "paths": {
-      "shaders/manifest.json": "57268a721c8e3c01ad102dd64ae6cc4db1ba96a4ce2930bc727e0747a19207f3",
+      "shaders/manifest.json": "c68b668cefb105ac4a09a87f2cfc04733e36edc5251fd05484c929cb4835f442",
       "shaders/originals/manifest.json": "964044a6883443c9889e1fc0ac8506b900944f15d5cff916ea874f66a4d11ef4"
     },
-    "rev": "86f773d54e891e443b81e84149a3b058bdd491a5",
-    "release": "v0.2.30",
+    "rev": "e1edbe062fdf954c49ae1663e0eb32a4cdb4b3ee",
+    "release": "v0.2.31",
     "license": "AGPL-3.0-only",
-    "note": "The release set the v0.2.30 shader legs ship (tools/shader/manifest.mjs loadReleaseSet at the pinned rev), in catalogOrder. A visual a rebuilt original overrides takes the original's header, palette, trailDecay and params and its post as the release set resolves it, and keeps the catalog's name, tier and calm flag; the paths map gives each manifest's SHA-256. Data only: the shader bytes are in glsl300/."
+    "note": "The release set the v0.2.31 shader legs ship (tools/shader/manifest.mjs loadReleaseSet at the pinned rev), in catalogOrder. A visual a rebuilt original overrides takes the original's header, palette, trailDecay and params and its post as the release set resolves it, and keeps the catalog's name, tier and calm flag; the paths map gives each manifest's SHA-256. Data only: the shader bytes are in glsl300/."
   },
   "visuals": [
     {
@@ -3789,6 +3789,126 @@
         "chroma": 0,
         "vignette": 0,
         "grain": 0
+      }
+    },
+    {
+      "id": "fireplace",
+      "name": "Fireplace",
+      "header": "// Fireplace: A log fire in a brick hearth, with embers and slow flame.",
+      "tier": "standard",
+      "calm": true,
+      "imageInput": false,
+      "palette": [
+        17,
+        0,
+        17,
+        0
+      ],
+      "trailDecay": 0,
+      "params": [
+        {
+          "id": "fire",
+          "uniform": "param0",
+          "label": "Fire size",
+          "labelKey": "visual.fireplace.fire",
+          "min": 0,
+          "max": 1,
+          "default": 0.6,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "shape"
+        },
+        {
+          "id": "lamp",
+          "uniform": "param1",
+          "label": "Room light",
+          "labelKey": "visual.fireplace.lamp",
+          "min": 0,
+          "max": 1,
+          "default": 0.4,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "color"
+        },
+        {
+          "id": "decorations",
+          "uniform": "param2",
+          "label": "Decorations",
+          "labelKey": "visual.fireplace.decorations",
+          "min": 0,
+          "max": 1,
+          "default": 0,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "detail"
+        }
+      ],
+      "post": {
+        "bloomStrength": 0.3,
+        "bloomThreshold": 0.9,
+        "chroma": 0,
+        "vignette": 0.25,
+        "grain": 0.02
+      }
+    },
+    {
+      "id": "fireplace-festive",
+      "name": "Festive Fireplace",
+      "header": "// Festive Fireplace: A log fire under a mantel hung with fir, fairy lights and stockings.",
+      "tier": "standard",
+      "calm": true,
+      "imageInput": false,
+      "palette": [
+        17,
+        0,
+        17,
+        0
+      ],
+      "trailDecay": 0,
+      "params": [
+        {
+          "id": "fire",
+          "uniform": "param0",
+          "label": "Fire size",
+          "labelKey": "visual.fireplace-festive.fire",
+          "min": 0,
+          "max": 1,
+          "default": 0.6,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "shape"
+        },
+        {
+          "id": "lamp",
+          "uniform": "param1",
+          "label": "Room light",
+          "labelKey": "visual.fireplace-festive.lamp",
+          "min": 0,
+          "max": 1,
+          "default": 0.4,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "color"
+        },
+        {
+          "id": "decorations",
+          "uniform": "param2",
+          "label": "Decorations",
+          "labelKey": "visual.fireplace-festive.decorations",
+          "min": 0,
+          "max": 1,
+          "default": 1,
+          "step": 0.01,
+          "curve": "linear",
+          "group": "detail"
+        }
+      ],
+      "post": {
+        "bloomStrength": 0.3,
+        "bloomThreshold": 0.9,
+        "chroma": 0,
+        "vignette": 0.25,
+        "grain": 0.02
       }
     }
   ]

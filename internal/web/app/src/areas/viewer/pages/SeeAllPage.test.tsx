@@ -132,6 +132,10 @@ describe("See All opened without navigation state", () => {
 
 describe("See All rendering contract", () => {
   it("moves the four-page window back without replaying earlier pages", async () => {
+    // Six pages of cards and role queries over them take longer than the default
+    // 1 s wait and 5 s test limit on a loaded gate host. A timed-out run also
+    // keeps clicking into the next test's mock.
+    const slow = { timeout: 10_000 };
     const offsets: number[] = [];
     vi.mocked(fetchSectionItems).mockImplementation(async (_section, request) => {
       const offset = request?.paging?.offset ?? 0;
@@ -142,13 +146,13 @@ describe("See All rendering contract", () => {
     });
     const user = userEvent.setup();
     renderSeeAll(context);
-    await screen.findByRole("link", { name: "Item 0" });
+    await screen.findByRole("link", { name: "Item 0" }, slow);
     for (let i = 0; i < 5; i++) await user.click(screen.getByRole("button", { name: "Load more" }));
-    await screen.findByRole("link", { name: "Item 120" });
+    await screen.findByRole("link", { name: "Item 120" }, slow);
     await user.click(screen.getByRole("button", { name: "Show earlier results" }));
-    await screen.findByRole("link", { name: "Item 60" });
+    await screen.findByRole("link", { name: "Item 60" }, slow);
     expect(offsets).toEqual([0, 60, 120, 180, 240, 300, 60]);
-  });
+  }, 40_000);
   it("windows the accumulated result grid while retaining total set semantics", async () => {
     vi.mocked(fetchSectionItems)
       .mockResolvedValueOnce(rows.slice(0, 60))
