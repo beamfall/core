@@ -392,13 +392,14 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			pm := pathUndoMoves[i]
 			_ = executeManagedMove(pm.move, pm.dst, pm.src)
 		}
+		compErr := compensateFileMoves(err, diskMoves)
 		for i := len(createdUndoDirs) - 1; i >= 0; i-- {
 			if pRoot, oErr := openManagedDir(filepath.Dir(createdUndoDirs[i])); oErr == nil {
 				_ = pRoot.Remove(filepath.Base(createdUndoDirs[i]))
 				_ = pRoot.Close()
 			}
 		}
-		return BulkOpBatch{}, compensateFileMoves(err, diskMoves)
+		return BulkOpBatch{}, compErr
 	}
 
 	reverted := 0

@@ -128,7 +128,7 @@ func tagwriteFormatFamily(ext string) string {
 		return "mkv"
 	case "jpg", "jpeg", "png", "webp":
 		return "xmp-embedded"
-	case "xmp":
+	case "xmp", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "pef", "srw":
 		return "xmp-sidecar"
 	case "nfo":
 		return "nfo-sidecar"

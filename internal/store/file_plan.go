@@ -11,10 +11,12 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1085,6 +1087,19 @@ func (s *Store) buildFilePlanLocked(
 			}
 			diskTags := reverseMapDiskTags(readDiskTagsForPath(p), p, spec)
 			catalogTags, _ := mediaCatalogTagMapSQL(ctx, q, id)
+			lockedSet := map[string]bool{}
+			if lRows, lErr := q.QueryContext(ctx,
+				`SELECT field FROM media_field_provenance WHERE media_id = ? AND source IN (?, ?, ?)`,
+				id, MutationSourceManual, MutationSourceLocal, MutationSourceOperator,
+			); lErr == nil {
+				for lRows.Next() {
+					var lf string
+					if lRows.Scan(&lf) == nil {
+						lockedSet[lf] = true
+					}
+				}
+				_ = lRows.Close()
+			}
 			allow := map[string]bool{}
 			for _, f := range req.Fields {
 				if trimF := strings.TrimSpace(f); trimF != "" {
@@ -1093,14 +1108,14 @@ func (s *Store) buildFilePlanLocked(
 				}
 			}
 			var diffs []FilePlanTagDiff
-			for k, dv := range diskTags {
-				if k != strings.ToLower(k) {
+			for _, k := range slices.Sorted(maps.Keys(diskTags)) {
+				if k != strings.ToLower(k) || lockedSet[k] {
 					continue
 				}
 				if len(allow) > 0 && !allow[k] && !allow["media."+k] {
 					continue
 				}
-				newVal := strings.Join(dv, "; ")
+				newVal := strings.Join(diskTags[k], "; ")
 				oldVal := strings.Join(catalogTags[k], "; ")
 				if newVal != "" && newVal != oldVal {
 					diffs = append(diffs, FilePlanTagDiff{
@@ -1187,6 +1202,25 @@ func (s *Store) FilePlanApply(
 			}
 		}
 		plan.Actions = filtered
+		targetCounts := make(map[string]int, len(plan.Actions))
+		for _, act := range plan.Actions {
+			if act.TargetPath != "" {
+				targetCounts[filepath.Clean(act.TargetPath)]++
+			}
+		}
+		for i := range plan.Actions {
+			act := &plan.Actions[i]
+			if !act.Conflict {
+				continue
+			}
+			if strings.HasPrefix(act.ConflictMsg, "duplicate rename target in batch:") &&
+				targetCounts[filepath.Clean(act.TargetPath)] <= 1 {
+				if _, stErr := os.Lstat(act.TargetPath); errors.Is(stErr, os.ErrNotExist) {
+					act.Conflict = false
+					act.ConflictMsg = ""
+				}
+			}
+		}
 	}
 	hasRemainingConflicts := false
 	for _, act := range plan.Actions {
@@ -1214,6 +1248,14 @@ func (s *Store) FilePlanApply(
 	roots, err := s.visibleLibraryRootsLocked(ctx, req.LibraryID, live)
 	if err != nil {
 		return BulkOpBatch{}, nil, err
+	}
+	dstRoots := roots
+	if req.DestinationLibrary != "" && req.DestinationLibrary != req.LibraryID {
+		var dErr error
+		dstRoots, dErr = s.visibleLibraryRootsLocked(ctx, req.DestinationLibrary, live)
+		if dErr != nil {
+			return BulkOpBatch{}, nil, dErr
+		}
 	}
 	spec, _ = s.resolveLibraryFileSpec(ctx, req.LibraryID, spec, nil)
 
@@ -1243,10 +1285,31 @@ func (s *Store) FilePlanApply(
 		target string
 		state  pathItemWriteTagsState
 	}
+	var rewrittenCompanions []struct {
+		path      string
+		origBytes []byte
+	}
 
 	rollbackAll := func() {
+		for i := len(rewrittenCompanions) - 1; i >= 0; i-- {
+			rw := rewrittenCompanions[i]
+			if cwRoot, oErr := openManagedDir(filepath.Dir(rw.path)); oErr == nil {
+				base := filepath.Base(rw.path)
+				if id, idErr := tagwrite.StatIdentity(cwRoot, base); idErr == nil {
+					_, _ = tagwrite.AtomicWriteFile(cwRoot, base, rw.origBytes, &id, tagwrite.WriteOptions{PreserveTimestamps: true})
+				}
+				_ = cwRoot.Close()
+			}
+		}
 		for i := len(appliedTagWrites) - 1; i >= 0; i-- {
 			aw := appliedTagWrites[i]
+			if aw.state.SidecarCreated {
+				if dirRoot, rErr := openManagedDir(filepath.Dir(aw.target)); rErr == nil {
+					_ = dirRoot.Remove(filepath.Base(aw.target))
+					_ = dirRoot.Close()
+				}
+				continue
+			}
 			if aw.state.Prior == nil {
 				continue
 			}
@@ -1285,8 +1348,75 @@ func (s *Store) FilePlanApply(
 		switch act.Op {
 		case "rename", "move":
 			srcRoot := owningRootForPath(roots, act.SourcePath)
-			dstRoot := owningRootForPath(roots, act.TargetPath)
+			dstRoot := owningRootForPath(dstRoots, act.TargetPath)
+			destLib := req.DestinationLibrary
+			if destLib == "" {
+				destLib = req.LibraryID
+			}
 			if act.MediaID != "" {
+				if act.TrashExisting {
+					if _, stErr := os.Lstat(act.TargetPath); stErr == nil {
+						trID, idErr := newManagedTrashID()
+						if idErr != nil {
+							rollbackAll()
+							return BulkOpBatch{}, nil, idErr
+						}
+						trRoot := managedTrashRoot(dstRoot)
+						if trErr := refuseManagedTrashAncestorSymlinks(trRoot); trErr != nil {
+							rollbackAll()
+							return BulkOpBatch{}, nil, trErr
+						}
+						trDir := filepath.Join(trRoot, trID)
+						trPath := filepath.Join(trDir, managedTrashEntryName)
+						trMV, pErr := s.prepareManagedMove(act.TargetPath, trPath)
+						if pErr != nil {
+							rollbackAll()
+							return BulkOpBatch{}, nil, pErr
+						}
+						if err := os.MkdirAll(trDir, 0o700); err != nil {
+							rollbackAll()
+							return BulkOpBatch{}, nil, err
+						}
+						if wErr := writeManagedTrashManifest(trDir, managedTrashManifest{
+							ID:           trID,
+							OriginalPath: act.TargetPath,
+							TrashPath:    trPath,
+							Kind:         "file",
+							DeletedAt:    now.UTC(),
+						}); wErr != nil {
+							_ = os.RemoveAll(trDir)
+							rollbackAll()
+							return BulkOpBatch{}, nil, wErr
+						}
+						if err := executeManagedMove(trMV, act.TargetPath, trPath); err != nil {
+							_ = os.RemoveAll(trDir)
+							rollbackAll()
+							return BulkOpBatch{}, nil, err
+						}
+						trashedActions = append(trashedActions, trashedAction{
+							trashID: trID, originalPath: act.TargetPath, trashPath: trPath, trashDir: trDir, move: trMV,
+						})
+						if mErr := markManagedMediaMissingTx(ctx, tx, act.TargetPath, "file", s.managedPathFoldsCase(act.TargetPath), now); mErr != nil {
+							rollbackAll()
+							return BulkOpBatch{}, nil, mErr
+						}
+						trPrior, mErr := json.Marshal(pathItemTrashState{
+							TrashID:   trID,
+							Root:      dstRoot,
+							LibraryID: destLib,
+							Kind:      "file",
+						})
+						if mErr != nil {
+							rollbackAll()
+							return BulkOpBatch{}, nil, mErr
+						}
+						if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "trash", act.TargetPath, trPath, trPrior); err != nil {
+							rollbackAll()
+							return BulkOpBatch{}, nil, err
+						}
+						pathSeq++
+					}
+				}
 				unit, uErr := s.resolveFileUnitLocked(ctx, tx, req.LibraryID, act.SourcePath, spec, nil)
 				if uErr != nil {
 					rollbackAll()
@@ -1317,6 +1447,7 @@ func (s *Store) FilePlanApply(
 				}
 				var renamedRels [][2]string
 				var compStates []fileMoveCompanionState
+				var compRewrites []companionRewriteState
 				for j, c := range om.companions {
 					if err := executeManagedMove(c.move, c.oldPath, c.newPath); err != nil {
 						for k := j - 1; k >= 0; k-- {
@@ -1334,9 +1465,33 @@ func (s *Store) FilePlanApply(
 					}
 					for _, uc := range unit.Companions {
 						if uc.Path == c.oldPath && (uc.RewritePaths || strings.EqualFold(filepath.Ext(c.newPath), ".zip")) {
-							if cwRoot, oErr := openManagedDir(filepath.Dir(c.newPath)); oErr == nil {
-								_, _, _ = tagwrite.RewriteCompanionPaths(ctx, cwRoot, filepath.Base(c.newPath), filepath.Base(act.SourcePath), filepath.Base(act.TargetPath), tagwrite.WriteOptions{PreserveTimestamps: true})
-								_ = cwRoot.Close()
+							cwRoot, oErr := openManagedDir(filepath.Dir(c.newPath))
+							if oErr != nil {
+								for k := j; k >= 0; k-- {
+									_ = executeManagedMove(om.companions[k].move, om.companions[k].newPath, om.companions[k].oldPath)
+								}
+								_ = executeManagedMove(om.move, om.newPath, om.oldPath)
+								rollbackAll()
+								return BulkOpBatch{}, nil, oErr
+							}
+							origBytes, changed, rwErr := tagwrite.RewriteCompanionPaths(ctx, cwRoot, filepath.Base(c.newPath), filepath.Base(act.SourcePath), filepath.Base(act.TargetPath), tagwrite.WriteOptions{PreserveTimestamps: true})
+							_ = cwRoot.Close()
+							if rwErr != nil {
+								for k := j; k >= 0; k-- {
+									_ = executeManagedMove(om.companions[k].move, om.companions[k].newPath, om.companions[k].oldPath)
+								}
+								_ = executeManagedMove(om.move, om.newPath, om.oldPath)
+								rollbackAll()
+								return BulkOpBatch{}, nil, rwErr
+							}
+							if changed {
+								rewrittenCompanions = append(rewrittenCompanions, struct {
+									path      string
+									origBytes []byte
+								}{path: c.newPath, origBytes: origBytes})
+								compRewrites = append(compRewrites, companionRewriteState{
+									OldPath: c.oldPath, OrigBytes: origBytes,
+								})
 							}
 							break
 						}
@@ -1370,11 +1525,12 @@ func (s *Store) FilePlanApply(
 					return BulkOpBatch{}, nil, err
 				}
 				state, mErr := json.Marshal(fileMoveItemState{
-					OldPath:         om.oldPath,
-					NewPath:         om.newPath,
-					Companions:      compStates,
-					SourceLibraryID: req.LibraryID,
-					TargetLibraryID: req.DestinationLibrary,
+					OldPath:           om.oldPath,
+					NewPath:           om.newPath,
+					Companions:        compStates,
+					CompanionRewrites: compRewrites,
+					SourceLibraryID:   req.LibraryID,
+					TargetLibraryID:   req.DestinationLibrary,
 				})
 				if mErr != nil {
 					rollbackAll()
@@ -1387,6 +1543,12 @@ func (s *Store) FilePlanApply(
 				mediaSeq++
 				updatedMedia = append(updatedMedia, om.mediaID)
 			} else {
+				srcInfo, stErr := os.Lstat(act.SourcePath)
+				if stErr != nil {
+					rollbackAll()
+					return BulkOpBatch{}, nil, stErr
+				}
+				isDir := srcInfo.IsDir()
 				mv, pErr := s.prepareManagedMove(act.SourcePath, act.TargetPath)
 				if pErr != nil {
 					rollbackAll()
@@ -1401,22 +1563,22 @@ func (s *Store) FilePlanApply(
 					newPath string
 					move    managedMove
 				}{oldPath: act.SourcePath, newPath: act.TargetPath, move: mv})
-				if info, stErr := os.Lstat(act.SourcePath); stErr == nil && info.IsDir() {
+				if isDir {
 					foldCase := s.managedPathFoldsCase(act.SourcePath)
+					pairs, pErr := managedMediaPathPairs(ctx, tx, act.SourcePath, act.TargetPath, "folder", foldCase)
+					if pErr != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, pErr
+					}
 					if uErr := updateManagedMediaPathsTx(ctx, tx, act.SourcePath, act.TargetPath, "folder", foldCase); uErr != nil {
 						rollbackAll()
 						return BulkOpBatch{}, nil, uErr
-					}
-					destLib := req.DestinationLibrary
-					if destLib == "" {
-						destLib = req.LibraryID
 					}
 					if mErr := s.migrateFolderMetadataOnMoveTx(ctx, tx, req.LibraryID, destLib, srcRoot, dstRoot, act.SourcePath, act.TargetPath, now); mErr != nil {
 						rollbackAll()
 						return BulkOpBatch{}, nil, mErr
 					}
 					if destLib != req.LibraryID {
-						pairs, _ := managedMediaPathPairs(ctx, tx, act.SourcePath, act.TargetPath, "folder", foldCase)
 						for _, newP := range pairs {
 							if _, uErr := tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file WHERE path = ?)`, destLib, newP); uErr != nil {
 								rollbackAll()
@@ -1664,6 +1826,12 @@ func (s *Store) FilePlanApply(
 				}
 				return BulkOpBatch{}, nil, ValidationError("write-tags target is not a regular file")
 			}
+			var sidecarExisted bool
+			if tagwrite.IsProprietaryRAW(baseName) {
+				sidecarBase := tagwrite.XMPSidecarPath(baseName, "")
+				_, lErr := dirRoot.Lstat(sidecarBase)
+				sidecarExisted = (lErr == nil)
+			}
 			writeRes, wErr := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
 				Root:    dirRoot,
 				RelPath: baseName,
@@ -1724,6 +1892,7 @@ func (s *Store) FilePlanApply(
 				OldSize:             oldSize,
 				WrittenKeys:         writtenKeys,
 				RedirectedToSidecar: writeRes.RedirectedToSidecar,
+				SidecarCreated:      writeRes.RedirectedToSidecar && !sidecarExisted,
 				Prior:               writeRes.Prior,
 			}
 			targetFull := filepath.Join(filepath.Dir(act.SourcePath), writeRes.TargetPath)
@@ -1791,10 +1960,55 @@ func (s *Store) FilePlanApply(
 				}
 				coreChanged = true
 			}
+			if vals := diskTags["year"]; len(vals) > 0 && vals[0] != "" && !lockedSet["year"] && (len(allow) == 0 || allow["year"]) {
+				if y, pErr := strconv.Atoi(vals[0]); pErr == nil && y > 0 {
+					if _, uErr := tx.ExecContext(ctx, `UPDATE media SET year = ? WHERE id = ?`, y, act.MediaID); uErr != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, uErr
+					}
+					coreChanged = true
+				}
+			}
 			if vals := diskTags["summary"]; len(vals) > 0 && vals[0] != "" && !lockedSet["summary"] && (len(allow) == 0 || allow["summary"]) {
 				if _, uErr := tx.ExecContext(ctx, `UPDATE media SET summary = ? WHERE id = ?`, vals[0], act.MediaID); uErr != nil {
 					rollbackAll()
 					return BulkOpBatch{}, nil, uErr
+				}
+				coreChanged = true
+			}
+			var extraFields []MediaField
+			var extraNames []string
+			for _, k := range slices.Sorted(maps.Keys(diskTags)) {
+				if k != strings.ToLower(k) || k == "title" || k == "year" || k == "summary" || lockedSet[k] {
+					continue
+				}
+				if len(allow) > 0 && !allow[k] && !allow["media."+k] {
+					continue
+				}
+				if vals := diskTags[k]; len(vals) > 0 && vals[0] != "" {
+					extraFields = append(extraFields, MediaField{Name: k, Type: EntityFieldText, Text: vals[0]})
+					extraNames = append(extraNames, k)
+				}
+			}
+			if len(extraFields) > 0 {
+				priorFields, fErr := mediaFieldsBatchByNamesTx(ctx, tx, []MediaID{act.MediaID}, extraNames)
+				if fErr != nil {
+					rollbackAll()
+					return BulkOpBatch{}, nil, fErr
+				}
+				beState, _ := json.Marshal(bulkEditItemState{Edited: extraNames, Fields: priorFields[act.MediaID]})
+				if err := appendBatchItemTx(ctx, tx, batchID, mediaSeq, act.MediaID, beState); err != nil {
+					rollbackAll()
+					return BulkOpBatch{}, nil, err
+				}
+				mediaSeq++
+				if err := clearMediaFieldsBatchTx(ctx, tx, []MediaID{act.MediaID}, extraNames); err != nil {
+					rollbackAll()
+					return BulkOpBatch{}, nil, err
+				}
+				if err := insertMediaFieldsBatchTx(ctx, tx, []MediaID{act.MediaID}, extraFields); err != nil {
+					rollbackAll()
+					return BulkOpBatch{}, nil, err
 				}
 				coreChanged = true
 			}
@@ -1922,6 +2136,7 @@ type pathItemWriteTagsState struct {
 	OldSize             int64                      `json:"oldSize,omitempty"`
 	WrittenKeys         []string                   `json:"writtenKeys,omitempty"`
 	RedirectedToSidecar bool                       `json:"redirectedToSidecar,omitempty"`
+	SidecarCreated      bool                       `json:"sidecarCreated,omitempty"`
 	Prior               *tagwrite.PriorTagSnapshot `json:"prior,omitempty"`
 }
 
@@ -2055,6 +2270,10 @@ func (s *Store) replayPathItemsUndoTx(ctx context.Context, tx *sql.Tx, items []o
 			undoMoves = append(undoMoves, pathUndoMove{src: item.TargetPath, dst: item.SourcePath, move: mv})
 			if state.IsDir {
 				foldCase := s.managedPathFoldsCase(item.SourcePath)
+				var pairs map[string]string
+				if state.TargetLibraryID != "" && state.TargetLibraryID != state.LibraryID {
+					pairs, _ = managedMediaPathPairs(ctx, tx, item.TargetPath, item.SourcePath, "folder", foldCase)
+				}
 				if uErr := updateManagedMediaPathsTx(ctx, tx, item.TargetPath, item.SourcePath, "folder", foldCase); uErr != nil {
 					return reverted, outDirs, undoMoves, uErr
 				}
@@ -2067,12 +2286,9 @@ func (s *Store) replayPathItemsUndoTx(ctx context.Context, tx *sql.Tx, items []o
 						return reverted, outDirs, undoMoves, mErr
 					}
 				}
-				if state.TargetLibraryID != "" && state.TargetLibraryID != state.LibraryID {
-					pairs, _ := managedMediaPathPairs(ctx, tx, item.TargetPath, item.SourcePath, "folder", foldCase)
-					for _, origP := range pairs {
-						if _, uErr := tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file WHERE path = ?)`, state.LibraryID, origP); uErr != nil {
-							return reverted, outDirs, undoMoves, uErr
-						}
+				for _, origP := range pairs {
+					if _, uErr := tx.ExecContext(ctx, `UPDATE media SET library_id = ? WHERE id IN (SELECT media_id FROM media_file WHERE path = ?)`, state.LibraryID, origP); uErr != nil {
+						return reverted, outDirs, undoMoves, uErr
 					}
 				}
 			}
@@ -2136,16 +2352,24 @@ func (s *Store) replayPathItemsUndoTx(ctx context.Context, tx *sql.Tx, items []o
 				if rErr != nil {
 					return reverted, outDirs, undoMoves, rErr
 				}
-				restoreTags := buildTagRestoreMap(state.Prior.Tags, state.WrittenKeys)
-				_, wErr := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
-					Root:    dirRoot,
-					RelPath: filepath.Base(target),
-					Tags:    restoreTags,
-					Options: tagwrite.WriteOptions{PreserveTimestamps: true, AllowClear: true},
-				})
-				_ = dirRoot.Close()
-				if wErr != nil && !errors.Is(wErr, tagwrite.ErrMutationRefused) {
-					return reverted, outDirs, undoMoves, wErr
+				if state.SidecarCreated {
+					if rmErr := dirRoot.Remove(filepath.Base(target)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+						_ = dirRoot.Close()
+						return reverted, outDirs, undoMoves, rmErr
+					}
+					_ = dirRoot.Close()
+				} else {
+					restoreTags := buildTagRestoreMap(state.Prior.Tags, state.WrittenKeys)
+					_, wErr := tagwrite.WriteTags(ctx, tagwrite.TagWriteRequest{
+						Root:    dirRoot,
+						RelPath: filepath.Base(target),
+						Tags:    restoreTags,
+						Options: tagwrite.WriteOptions{PreserveTimestamps: true, AllowClear: true},
+					})
+					_ = dirRoot.Close()
+					if wErr != nil && !errors.Is(wErr, tagwrite.ErrMutationRefused) {
+						return reverted, outDirs, undoMoves, wErr
+					}
 				}
 				if !state.RedirectedToSidecar && state.NewFingerprint != "" && state.OldFingerprint != "" {
 					if rkErr := RekeyMediaFileFingerprintTx(ctx, tx, RekeyMediaFileFingerprintParams{

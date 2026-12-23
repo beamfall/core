@@ -17,8 +17,14 @@ func TestFilePlanOrganizeTemplate2HopRelationsTagsFormattersAndRoots(t *testing.
 	now := time.Unix(1700200000, 0).UTC()
 	filter := LibraryFilter{AllLibraries: true}
 
-	rootA := t.TempDir()
-	rootB := t.TempDir()
+	rootA, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootB, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := st.SetLibraryRoots(ctx, "library-local", []string{rootA, rootB}); err != nil {
 		t.Fatal(err)
 	}
@@ -557,5 +563,207 @@ func TestFilePlanWriteTagsUndoExcludedAndRecentBatchesScope(t *testing.T) {
 	}
 	if len(hidden) != 0 {
 		t.Fatalf("expected 0 batches for hidden-library filter, got %+v", hidden)
+	}
+}
+
+func TestFilePlanFolderMoveCrossLibraryTrashExistingExclusionAndReadTags(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(1700270000, 0).UTC()
+	filter := LibraryFilter{AllLibraries: true}
+
+	rootA, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootB, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{rootA}); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := st.Profiles(ctx)
+	if err != nil || len(profiles) == 0 {
+		t.Fatalf("profiles: %v", err)
+	}
+	libB, err := st.CreateLibrary(ctx, "Dest Lib", false, "", profiles[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, libB.ID, []string{rootB}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Folder move updating descendant media_file.path + undo
+	srcDir := filepath.Join(rootA, "FolderOld")
+	dstDir := filepath.Join(rootA, "FolderNew")
+	if err := os.MkdirAll(srcDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	childFile := filepath.Join(srcDir, "child.mkv")
+	childItem := importFileOnDisk(t, st, "library-local", childFile, "Child Item", "oshash-child")
+	folderPlan, err := st.FilePlanPreview(ctx, FilePlanRequest{
+		LibraryID: "library-local",
+		Kind:      FilePlanRename,
+		Renames:   []ManagedPathRename{{Path: srcDir, Name: "FolderNew"}},
+	}, nil, filter)
+	if err != nil {
+		t.Fatalf("FilePlanPreview(folder rename): %v", err)
+	}
+	folderBatch, _, err := st.FilePlanApply(ctx, FilePlanRequest{
+		LibraryID:        "library-local",
+		Kind:             FilePlanRename,
+		Renames:          []ManagedPathRename{{Path: srcDir, Name: "FolderNew"}},
+		ExpectedPlanHash: folderPlan.PlanHash,
+	}, nil, filter, now)
+	if err != nil {
+		t.Fatalf("FilePlanApply(folder rename): %v", err)
+	}
+	var gotPath string
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT path FROM media_file WHERE media_id = ? AND missing_at_ms IS NULL`, childItem).Scan(&gotPath); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != filepath.Join(dstDir, "child.mkv") {
+		t.Fatalf("descendant media_file path = %q, want %q", gotPath, filepath.Join(dstDir, "child.mkv"))
+	}
+	if _, err := st.UndoBatch(ctx, folderBatch.ID, filter, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UndoBatch(folder rename): %v", err)
+	}
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT path FROM media_file WHERE media_id = ? AND missing_at_ms IS NULL`, childItem).Scan(&gotPath); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != childFile {
+		t.Fatalf("restored descendant media_file path = %q, want %q", gotPath, childFile)
+	}
+
+	// 2. Cross-library FilePlanMove with companion sidecar + media.library_id update + undo
+	xFile := filepath.Join(rootA, "cross.mkv")
+	xSidecar := filepath.Join(rootA, "cross.en.srt")
+	xItem := importFileOnDisk(t, st, "library-local", xFile, "Cross", "oshash-cross")
+	if err := os.WriteFile(xSidecar, []byte("1\n00:00:00,000 --> 00:00:01,000\nHi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	xReq := FilePlanRequest{
+		LibraryID:          "library-local",
+		Kind:               FilePlanMove,
+		Paths:              []string{xFile},
+		DestinationLibrary: libB.ID,
+		DestinationFolder:  rootB,
+	}
+	xPlan, err := st.FilePlanPreview(ctx, xReq, nil, filter)
+	if err != nil {
+		t.Fatalf("FilePlanPreview(cross-lib move): %v", err)
+	}
+	xReq.ExpectedPlanHash = xPlan.PlanHash
+	xBatch, _, err := st.FilePlanApply(ctx, xReq, nil, filter, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("FilePlanApply(cross-lib move): %v", err)
+	}
+	var gotLib string
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT library_id FROM media WHERE id = ?`, xItem).Scan(&gotLib); err != nil {
+		t.Fatal(err)
+	}
+	if gotLib != string(libB.ID) {
+		t.Fatalf("cross-lib media.library_id = %q, want %q", gotLib, libB.ID)
+	}
+	if _, err := os.Stat(filepath.Join(rootB, "cross.en.srt")); err != nil {
+		t.Fatalf("expected companion moved to rootB: %v", err)
+	}
+	if _, err := st.UndoBatch(ctx, xBatch.ID, filter, now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("UndoBatch(cross-lib move): %v", err)
+	}
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT library_id FROM media WHERE id = ?`, xItem).Scan(&gotLib); err != nil {
+		t.Fatal(err)
+	}
+	if gotLib != "library-local" {
+		t.Fatalf("restored media.library_id = %q, want library-local", gotLib)
+	}
+
+	// 3. OrganizeCollisionTrashExisting in FilePlanApply
+	orgSrc := filepath.Join(rootA, "src-org.mkv")
+	orgTarget := filepath.Join(rootA, "SameTitle.mkv")
+	orgSrcItem := importFileOnDisk(t, st, "library-local", orgSrc, "SameTitle", "oshash-orgsrc")
+	if err := os.WriteFile(orgTarget, []byte("old-target"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	orgReq := FilePlanRequest{
+		LibraryID: "library-local",
+		Kind:      FilePlanOrganize,
+		MediaIDs:  []MediaID{orgSrcItem},
+		Organize: &OrganizeOptions{
+			Template:        "{media.title}",
+			CollisionPolicy: OrganizeCollisionTrashExisting,
+		},
+	}
+	orgPlan, err := st.FilePlanPreview(ctx, orgReq, nil, filter)
+	if err != nil || orgPlan.HasConflicts {
+		t.Fatalf("FilePlanPreview(trashExisting): plan=%+v err=%v", orgPlan, err)
+	}
+	orgReq.ExpectedPlanHash = orgPlan.PlanHash
+	if _, _, err := st.FilePlanApply(ctx, orgReq, nil, filter, now.Add(4*time.Minute)); err != nil {
+		t.Fatalf("FilePlanApply(trashExisting): %v", err)
+	}
+
+	// 4. Excluding Action 0 in an intra-batch collision allows Action 1 to apply cleanly
+	colA := filepath.Join(rootA, "colA.mkv")
+	colB := filepath.Join(rootA, "colB.mkv")
+	importFileOnDisk(t, st, "library-local", colA, "ColA", "oshash-cola")
+	importFileOnDisk(t, st, "library-local", colB, "ColB", "oshash-colb")
+	colReq := FilePlanRequest{
+		LibraryID: "library-local",
+		Kind:      FilePlanRename,
+		Renames: []ManagedPathRename{
+			{Path: colA, Name: "SharedName.mkv"},
+			{Path: colB, Name: "SharedName.mkv"},
+		},
+	}
+	colPlan, err := st.FilePlanPreview(ctx, colReq, nil, filter)
+	if err != nil || !colPlan.HasConflicts {
+		t.Fatalf("FilePlanPreview(intra-batch collision): plan=%+v err=%v", colPlan, err)
+	}
+	colReq.ExpectedPlanHash = colPlan.PlanHash
+	colReq.ExcludedIndices = []int{0}
+	if _, _, err := st.FilePlanApply(ctx, colReq, nil, filter, now.Add(5*time.Minute)); err != nil {
+		t.Fatalf("FilePlanApply(excluded colliding action 0): %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rootA, "SharedName.mkv")); err != nil {
+		t.Fatalf("expected colB renamed to SharedName.mkv: %v", err)
+	}
+
+	// 5. FilePlanReadTags deterministic PlanHash + apply
+	lrcPath := filepath.Join(rootA, "readback.lrc")
+	lrcItem := importFileOnDisk(t, st, "library-local", lrcPath, "Old Catalog Title", "oshash-lrc-rb")
+	if err := os.WriteFile(lrcPath, []byte("[ti:Disk Title]\n[00:01.00]Lyric\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rbSpec := &sdk.FileManagementSpec{
+		StorageBacked: true,
+		TagWriteback: &sdk.TagWritebackSpec{
+			Formats: []string{"lrc-sidecar"},
+			FieldMappings: []sdk.TagFieldMappingSpec{
+				{Source: "title", FormatKeys: map[string]string{"lrc-sidecar": "ti"}, Writable: true},
+			},
+		},
+	}
+	rbReq := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanReadTags, MediaIDs: []MediaID{lrcItem}}
+	rb1, err := st.FilePlanPreview(ctx, rbReq, rbSpec, filter)
+	if err != nil {
+		t.Fatalf("FilePlanPreview(read-tags): %v", err)
+	}
+	rb2, err := st.FilePlanPreview(ctx, rbReq, rbSpec, filter)
+	if err != nil || rb1.PlanHash != rb2.PlanHash || len(rb1.Actions) != 1 || len(rb1.Actions[0].TagDiffs) == 0 {
+		t.Fatalf("FilePlanPreview(read-tags) determinism/diffs: rb1=%+v rb2=%+v err=%v", rb1, rb2, err)
+	}
+	rbReq.ExpectedPlanHash = rb1.PlanHash
+	if _, _, err := st.FilePlanApply(ctx, rbReq, rbSpec, filter, now.Add(6*time.Minute)); err != nil {
+		t.Fatalf("FilePlanApply(read-tags): %v", err)
+	}
+	var gotTitle string
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT title FROM media WHERE id = ?`, lrcItem).Scan(&gotTitle); err != nil {
+		t.Fatal(err)
+	}
+	if gotTitle != "Disk Title" {
+		t.Fatalf("read-tags updated title = %q, want Disk Title", gotTitle)
 	}
 }

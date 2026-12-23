@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beamfall/core/internal/tagwrite"
 	sdk "github.com/beamfall/plugin-sdk"
 	"github.com/beamfall/plugin-sdk/filetemplate"
 )
@@ -66,12 +67,18 @@ type fileMoveCompanionState struct {
 
 // fileMoveItemState is the per-item journal snapshot for an organize/move: the
 // path the file (and its companions) occupied before the move, restored on undo.
+type companionRewriteState struct {
+	OldPath   string `json:"oldPath"`
+	OrigBytes []byte `json:"origBytes"`
+}
+
 type fileMoveItemState struct {
-	OldPath         string                   `json:"oldPath"`
-	NewPath         string                   `json:"newPath"`
-	Companions      []fileMoveCompanionState `json:"companions,omitempty"`
-	SourceLibraryID LibraryID                `json:"sourceLibraryId,omitempty"`
-	TargetLibraryID LibraryID                `json:"targetLibraryId,omitempty"`
+	OldPath           string                   `json:"oldPath"`
+	NewPath           string                   `json:"newPath"`
+	Companions        []fileMoveCompanionState `json:"companions,omitempty"`
+	CompanionRewrites []companionRewriteState  `json:"companionRewrites,omitempty"`
+	SourceLibraryID   LibraryID                `json:"sourceLibraryId,omitempty"`
+	TargetLibraryID   LibraryID                `json:"targetLibraryId,omitempty"`
 }
 
 // mergeItemState is the per-item journal snapshot for a merge: the trashed
@@ -482,6 +489,18 @@ func (s *Store) undoFileMoveItemTx(ctx context.Context, tx *sql.Tx, item opBatch
 		}
 		if c.oldRel != c.newRel && c.oldRel != "" && c.newRel != "" {
 			renamedRels = append(renamedRels, [2]string{c.oldRel, c.newRel})
+		}
+	}
+	for _, rw := range state.CompanionRewrites {
+		if len(rw.OrigBytes) == 0 || rw.OldPath == "" {
+			continue
+		}
+		if cwRoot, oErr := openManagedDir(filepath.Dir(rw.OldPath)); oErr == nil {
+			base := filepath.Base(rw.OldPath)
+			if id, idErr := tagwrite.StatIdentity(cwRoot, base); idErr == nil {
+				_, _ = tagwrite.AtomicWriteFile(cwRoot, base, rw.OrigBytes, &id, tagwrite.WriteOptions{PreserveTimestamps: true})
+			}
+			_ = cwRoot.Close()
 		}
 	}
 	_, err = tx.ExecContext(ctx,
