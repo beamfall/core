@@ -51,7 +51,7 @@ func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 	}
 	head = head[:n]
 	if len(head) < 8 || !movieFirstBoxes[string(head[4:8])] {
-		return nil, unstrippable("movie: unrecognised container")
+		return nil, unstrippable("clip: unrecognised container")
 	}
 
 	top, err := boxes(src, 0, size)

@@ -382,6 +382,34 @@ func (d *contextualDirectoryPreflight) skipsStillImage(path string) bool {
 	return d != nil && d.audioParts && imageClassForPath(path) && !d.accepted[path]
 }
 
+// A guest parser returns the match and its fields in one invocation. Keep
+// them together so retries cannot mix answers from different guest states.
+type combinedFieldParser interface {
+	ParseWithFields(context.Context, string, ParseProbe, ParseContext) (ParsedMedia, bool, []ParsedField, error)
+}
+
+func (s *scanWalkState) parseImport(path string, probe ParseProbe) (ParsedMedia, bool, bool, []store.MediaField, error) {
+	if guest, ok := s.parser.(combinedFieldParser); ok {
+		pc := s.directoryContext(path)
+		parsed, matched, fields, err := guest.ParseWithFields(s.ctx, path, probe, pc)
+		if err != nil {
+			return ParsedMedia{}, false, false, nil, err
+		}
+		if matched {
+			parsed.Hints = SearchHints(parsed, probe.Tags, s.tagHints)
+		} else if pc.DirectoryMediaFileCount == DirectoryMediaFileCountMultiple {
+			legacy, accepted, _, err := guest.ParseWithFields(s.ctx, path, probe, ParseContext{})
+			return legacy, false, accepted, nil, err
+		}
+		return parsed, matched, false, mediaFieldsFromParsedTyped(fields), nil
+	}
+	parsed, matched, refused := s.parseFilename(path, probe)
+	if refused {
+		return parsed, matched, true, nil, nil
+	}
+	return parsed, matched, false, parserMediaFields(s.parser, path, probe), nil
+}
+
 // parseFilename parses path with probe and fills the result's named search
 // hints from the probe's embedded tags (SearchHints).
 func (s *scanWalkState) parseFilename(path string, probe ParseProbe) (ParsedMedia, bool, bool) {
@@ -758,12 +786,24 @@ func (s *scanWalkState) parserFieldRefresh(path string, probe ParseProbe, parsed
 	}
 	var unprobed ParsedMedia
 	var unprobedOK bool
-	if contextual, ok := s.parser.(ContextFilenameParser); ok {
+	var baseline []store.MediaField
+	if guest, ok := s.parser.(combinedFieldParser); ok {
+		var fields []ParsedField
+		var err error
+		unprobed, unprobedOK, fields, err = guest.ParseWithFields(s.ctx, path, ParseProbe{}, s.directoryContext(path))
+		if err != nil {
+			// Without a baseline we cannot prove which values a probe owns.
+			refresh.Authoritative = false
+			return refresh
+		}
+		baseline = mediaFieldsFromParsedTyped(fields)
+	} else if contextual, ok := s.parser.(ContextFilenameParser); ok {
 		unprobed, unprobedOK = contextual.ParseWithContext(path, ParseProbe{}, s.directoryContext(path))
+		baseline = parserMediaFields(s.parser, path, ParseProbe{})
 	} else {
 		unprobed, unprobedOK = s.parser.Parse(path, ParseProbe{})
+		baseline = parserMediaFields(s.parser, path, ParseProbe{})
 	}
-	baseline := parserMediaFields(s.parser, path, ParseProbe{})
 	if unprobedOK {
 		baseline = appendParsedStructuralMediaFields(baseline, unprobed)
 	}

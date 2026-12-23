@@ -466,7 +466,7 @@ func executeHostCall(ctx context.Context, inv *invocationContext, rawReq []byte)
 	case "playback.set_watched":
 		data, err = handleHostPlaybackSetWatched(ctx, inv, req.Payload)
 	case "extension.list":
-		data, err = handleHostExtensionList(ctx, inv)
+		data, err = handleHostExtensionList(ctx, inv, req.Payload)
 	case "extension.invoke":
 		data, err = handleHostExtensionInvoke(ctx, inv, req.Payload)
 	default:
@@ -1199,15 +1199,17 @@ func handleHostCatalogAddCollectionMedia(ctx context.Context, inv *invocationCon
 	}{Collection: col}, nil
 }
 
+type catalogSetArtworkRequest struct {
+	MediaID     string `json:"mediaID"`
+	Slot        string `json:"slot"`
+	ImageBase64 string `json:"imageBase64"`
+}
+
 func handleHostCatalogSetArtwork(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {
 	if err := checkCatalogAccess(inv, "write-artwork", "catalog.set_artwork"); err != nil {
 		return nil, err
 	}
-	var in struct {
-		MediaID     string `json:"mediaID"`
-		Slot        string `json:"slot"`
-		ImageBase64 string `json:"imageBase64"`
-	}
+	var in catalogSetArtworkRequest
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, errors.New("invalid catalog.set_artwork payload")
 	}
@@ -1366,7 +1368,15 @@ func handleHostPlaybackSetWatched(ctx context.Context, inv *invocationContext, p
 	return map[string]bool{"ok": true}, nil
 }
 
-func handleHostExtensionList(ctx context.Context, inv *invocationContext) (any, error) {
+type extensionListRequest struct {
+	ExtensionPointID string `json:"extensionPointID,omitempty"`
+}
+
+type extensionListResult struct {
+	Extensions []WASMExtensionBinding `json:"extensions"`
+}
+
+func handleHostExtensionList(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {
 	if !inv.caps["extension"] {
 		return nil, fmt.Errorf("%w: %s requires %q capability for extensions", ErrCapabilityDenied, inv.pluginID, "extension")
 	}
@@ -1375,6 +1385,10 @@ func handleHostExtensionList(ctx context.Context, inv *invocationContext) (any, 
 	}
 	if err := inv.bumpExtCall(); err != nil {
 		return nil, err
+	}
+	var in extensionListRequest
+	if len(payload) != 0 && json.Unmarshal(payload, &in) != nil {
+		return nil, errors.New("invalid extension.list payload")
 	}
 	var (
 		bindings []WASMExtensionBinding
@@ -1388,9 +1402,16 @@ func handleHostExtensionList(ctx context.Context, inv *invocationContext) (any, 
 	if err != nil {
 		return nil, err
 	}
-	return struct {
-		Extensions []WASMExtensionBinding `json:"extensions"`
-	}{Extensions: bindings}, nil
+	if in.ExtensionPointID != "" {
+		filtered := make([]WASMExtensionBinding, 0, len(bindings))
+		for _, binding := range bindings {
+			if binding.ExtensionPointID == in.ExtensionPointID {
+				filtered = append(filtered, binding)
+			}
+		}
+		bindings = filtered
+	}
+	return extensionListResult{Extensions: bindings}, nil
 }
 
 func handleHostExtensionInvoke(ctx context.Context, inv *invocationContext, payload json.RawMessage) (any, error) {

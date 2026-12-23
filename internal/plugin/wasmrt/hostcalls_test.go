@@ -11,6 +11,35 @@ import (
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
+type listingBroker struct {
+	WASMExtensionBroker
+	rows []WASMExtensionBinding
+}
+
+func (b listingBroker) ListExtensions(context.Context, string) ([]WASMExtensionBinding, error) {
+	return b.rows, nil
+}
+
+func TestExtensionListPointFilter(t *testing.T) {
+	broker := listingBroker{rows: []WASMExtensionBinding{{ExtensionPointID: "a"}, {ExtensionPointID: "b"}}}
+	inv := &invocationContext{host: &Host{opts: HostOptions{Extensions: broker}}, caps: map[string]bool{"extension": true}}
+	for _, tc := range []struct {
+		payload string
+		want    int
+	}{
+		{`{"extensionPointID":"b"}`, 1}, {`{}`, 2}, {`{"extensionPointID":"absent"}`, 0},
+	} {
+		got, err := handleHostExtensionList(t.Context(), inv, []byte(tc.payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := got.(extensionListResult).Extensions
+		if len(rows) != tc.want || (tc.want == 1 && rows[0].ExtensionPointID != "b") || broker.rows[0].ExtensionPointID != "a" {
+			t.Fatalf("list %s: %+v", tc.payload, rows)
+		}
+	}
+}
+
 type denyingSecretStore struct {
 	authErr error
 	lookups int
@@ -26,9 +55,9 @@ func (s *denyingSecretStore) ResolveSecret(_ context.Context, _ sdk.ID, _ string
 }
 
 type recordingOutboundProxy struct {
-	calls        int
-	checkCalls   int
-	checkErr     error
+	calls      int
+	checkCalls int
+	checkErr   error
 }
 
 func (p *recordingOutboundProxy) CheckOutbound(_ context.Context, _ string, _ string) error {

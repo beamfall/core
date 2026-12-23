@@ -80,3 +80,12 @@ Core SHALL allow declared identifier lookups to produce a scraper-native candida
 
 - **WHEN** a search by parsed identifier resolves to a provider record
 - **THEN** the returned candidate uses the record key for subsequent lookup and refresh
+
+### Requirement: Automatic identifier resolution
+
+Without a scorer, Core SHALL only attempt declared record-ID lookups for an explicitly automatic bundle carrying a valid parser hint. It SHALL respect operator pins, optional credentials and queue-only policy and SHALL never fall back to automatic text search without a scorer.
+
+#### Scenario: Explicit opt-in
+
+- **WHEN** the bundle explicitly requests automatic identification and the selected provider resolves the hint
+- **THEN** Core looks up and persists the provider-native record ID without pinning the match

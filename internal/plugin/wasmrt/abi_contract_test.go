@@ -53,10 +53,13 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 
 	assertWireContractRoundTrip[ParseFilenameRequest](t, "ParseFilenameRequest", `{
 		"path": "/movies/Horizon.2024.mkv",
+		"context": {"directoryMediaFileCount":"single","familyScope":"scope"},
 		"probe": {"HasVideo": true, "HasAudio": true, "DurationSeconds": 5400, "Tags": null}
 	}`)
 	assertWireContractRoundTrip[ParseFilenameResponse](t, "ParseFilenameResponse", `{
 		"matched": true,
+		"mediaFields": [{"name":"label","text":"one"}],
+		"typedMediaFields": [{"name":"date","date":"2026-01-01T00:00:00Z"}],
 		"parsed": {"Title": "Horizon", "Class": "movie", "Year": 2024, "Sequence": "", "Index": 0, "IndexEnd": 0, "PartGroup": "", "AbsoluteOrdinal": 0, "ProviderIDs": null, "HintSource": "", "VersionLabel": ""}
 	}`)
 	assertWireContractRoundTrip[ParseFilenameBatchRequest](t, "ParseFilenameBatchRequest", `{
@@ -239,6 +242,15 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 	}`)
 
 	// Hostcall envelopes
+	assertWireContractRoundTrip[catalogSetArtworkRequest](t, "CatalogSetArtworkRequest", `{
+		"mediaID":"m-1","slot":"poster","imageBase64":"AQID"
+	}`)
+	assertWireContractRoundTrip[extensionListRequest](t, "ExtensionListRequest", `{
+		"extensionPointID":"metadata-slot"
+	}`)
+	assertWireContractRoundTrip[extensionListResult](t, "ExtensionListResult", `{
+		"extensions":[{"parentPluginID":"parent-plugin","extensionPointID":"metadata-slot","childPluginID":"child-meta","interface":"beamfall.metadata","interfaceVersion":"1.0.0"}]
+	}`)
 	assertWireContractRoundTrip[httpReqEnvelope](t, "HTTPRequest", `{
 		"method": "POST",
 		"url": "https://api.example.test/v1/items",

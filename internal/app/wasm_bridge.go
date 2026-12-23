@@ -1575,13 +1575,19 @@ func (p *wasmDiagnosticsProvider) PluginDiagnostics(_ context.Context, pluginID 
 // --- Existing scan parser, match scorer, webhook formatter, and action runner adapters ---
 
 type wasmScanParser struct {
-	host     *wasmrt.Host
+	host interface {
+		Invoke(context.Context, sdk.ID, string, string, any, any) error
+	}
 	pluginID sdk.ID
 	logger   *slog.Logger
 }
 
 func (p *wasmScanParser) Parse(path string, probe scanpkg.ParseProbe) (sdk.ParsedMedia, bool) {
-	parsed, matched, err := p.host.ParseFilename(context.Background(), p.pluginID, "", path, probe)
+	return p.ParseWithContext(path, probe, sdk.ParseContext{})
+}
+
+func (p *wasmScanParser) ParseWithContext(path string, probe sdk.ParseProbe, pc sdk.ParseContext) (sdk.ParsedMedia, bool) {
+	parsed, matched, _, err := p.ParseWithFields(context.Background(), path, probe, pc)
 	if err != nil {
 		if p.logger != nil {
 			p.logger.Warn("WASM parser invocation failed", "plugin", p.pluginID, "error", err)
@@ -1589,6 +1595,28 @@ func (p *wasmScanParser) Parse(path string, probe scanpkg.ParseProbe) (sdk.Parse
 		return sdk.ParsedMedia{}, false
 	}
 	return parsed, matched
+}
+
+func (p *wasmScanParser) ParseWithFields(ctx context.Context, path string, probe sdk.ParseProbe, pc sdk.ParseContext) (sdk.ParsedMedia, bool, []sdk.ParsedField, error) {
+	req := wasmrt.ParseFilenameRequest{Path: path, Probe: probe, Context: wasmrt.ParseContext(pc)}
+	var resp wasmrt.ParseFilenameResponse
+	if err := p.host.Invoke(ctx, p.pluginID, wasmrt.OpParseFilename, "", req, &resp); err != nil {
+		return sdk.ParsedMedia{}, false, nil, err
+	}
+	if !resp.Matched {
+		return sdk.ParsedMedia{}, false, nil, nil
+	}
+	if err := sdk.ValidateParseHints(resp.Parsed); err != nil {
+		return sdk.ParsedMedia{}, false, nil, err
+	}
+	fields := make([]sdk.ParsedField, 0, len(resp.TypedMediaFields)+len(resp.MediaFields))
+	for _, field := range resp.TypedMediaFields {
+		fields = append(fields, sdk.ParsedField(field))
+	}
+	for _, field := range resp.MediaFields {
+		fields = append(fields, sdk.ParsedField{Name: field.Name, Text: field.Text})
+	}
+	return resp.Parsed, true, fields, nil
 }
 
 func mergeWASMScanParsers(

@@ -311,11 +311,14 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	}
 	if s.parser != nil {
 		var refused bool
-		parsed, parsedOK, refused = s.parseFilename(path, parseProbe)
+		var parseErr error
+		parsed, parsedOK, refused, parsedFields, parseErr = s.parseImport(path, parseProbe)
+		if parseErr != nil {
+			return parseErr
+		}
 		if refused {
 			return s.queueContextRefusal(path, parsed, contextRefusalReason(s.parser, path, parseProbe, s.directoryContext(path)))
 		}
-		parsedFields = parserMediaFields(s.parser, path, parseProbe)
 		s.applyParsedMetadata(&imported, path, parseProbe, parsed, parsedOK, authoritative)
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
 	}
@@ -611,11 +614,14 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	}
 	if s.parser != nil {
 		var refused bool
-		parsed, parsedOK, refused = s.parseFilename(path, parseProbe)
+		var parseErr error
+		parsed, parsedOK, refused, parsedFields, parseErr = s.parseImport(path, parseProbe)
+		if parseErr != nil {
+			return parseErr
+		}
 		if refused {
 			return s.queueContextRefusal(path, parsed, contextRefusalReason(s.parser, path, parseProbe, s.directoryContext(path)))
 		}
-		parsedFields = parserMediaFields(s.parser, path, parseProbe)
 		s.applyParsedMetadata(&imported, path, parseProbe, parsed, parsedOK, authoritative)
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
 	}
