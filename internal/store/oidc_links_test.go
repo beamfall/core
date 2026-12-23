@@ -129,3 +129,70 @@ func TestOIDCSubjectLinkLifecycleAndEnrollment(t *testing.T) {
 		t.Fatalf("unlinked EnrollOIDCSignInDevice error = %v, want ErrOIDCSubjectNotFound", err)
 	}
 }
+
+func TestUnlinkOIDCSubjectRevokesDevicesAndSessions(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	now := time.Unix(1700000000, 0).UTC()
+	subject := "oidc_sub_revoke_0123456789"
+	if err := st.LinkOIDCSubject(ctx, subject, "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.EnrollOIDCSignInDevice(ctx, subject, Device{
+		ID:         "dev-oidc-revoke",
+		Name:       "Browser",
+		SecretHash: HashDeviceSecret("oidc-revoke-secret"),
+	}, "sess-oidc-revoke", now); err != nil {
+		t.Fatal(err)
+	}
+	removed, revoked, err := st.UnlinkOIDCSubjectWithOptions(ctx, subject, true)
+	if err != nil || !removed || revoked != 1 {
+		t.Fatalf("UnlinkOIDCSubjectWithOptions = (%v, %d, %v), want (true, 1, nil)", removed, revoked, err)
+	}
+	var isRevoked int
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT revoked FROM device WHERE id = ?`, "dev-oidc-revoke").Scan(&isRevoked); err != nil {
+		t.Fatal(err)
+	}
+	if isRevoked != 1 {
+		t.Fatalf("device revoked = %d, want 1", isRevoked)
+	}
+	var sessCount int
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM auth_session WHERE id = ?`, "sess-oidc-revoke").Scan(&sessCount); err != nil {
+		t.Fatal(err)
+	}
+	if sessCount != 0 {
+		t.Fatalf("auth_session count = %d, want 0", sessCount)
+	}
+}
+
+func TestPairingCodeHashedAtRest(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	now := time.Unix(1700000000, 0).UTC()
+	plain := "PAIR-HASH-9876"
+	if err := st.insertPairingCode(ctx, PairingCode{
+		Code:       plain,
+		ProfileID:  "profile-default",
+		DeviceRole: DeviceRoleViewer,
+		ExpiresAt:  now.Add(10 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var rawStored int
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM pairing_code WHERE code = ?`, plain).Scan(&rawStored); err != nil {
+		t.Fatal(err)
+	}
+	if rawStored != 0 {
+		t.Fatalf("plaintext pairing code stored in DB (%d rows)", rawStored)
+	}
+	got, err := st.validPairingCode(ctx, plain, now)
+	if err != nil || got.Code != plain {
+		t.Fatalf("validPairingCode = (%+v, %v), want Code=%q", got, err, plain)
+	}
+	if _, err := st.consumePairingCodeSQL(ctx, plain, now); err != nil {
+		t.Fatalf("consumePairingCodeSQL: %v", err)
+	}
+	if _, err := st.validPairingCode(ctx, plain, now); !errors.Is(err, ErrPairingCodeInvalid) {
+		t.Fatalf("validPairingCode after consume = %v, want ErrPairingCodeInvalid", err)
+	}
+}

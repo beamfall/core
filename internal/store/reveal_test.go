@@ -45,7 +45,7 @@ func TestSetRevealPINSaltsPerProfile(t *testing.T) {
 		t.Fatalf("CreateProfile Bravo: %v", err)
 	}
 
-	const pin = "2468"
+	const pin = "246810"
 	if err := st.SetProfileRevealPIN(ctx, a.ID, pin); err != nil {
 		t.Fatalf("SetProfileRevealPIN Alpha: %v", err)
 	}
@@ -110,11 +110,11 @@ func TestVerifyRevealPINCorrectAndWrong(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProfile: %v", err)
 	}
-	if err := st.SetProfileRevealPIN(ctx, p.ID, "4242"); err != nil {
+	if err := st.SetProfileRevealPIN(ctx, p.ID, "424290"); err != nil {
 		t.Fatalf("SetProfileRevealPIN: %v", err)
 	}
 
-	if err := st.VerifyRevealPIN(ctx, p.ID, "4242"); err != nil {
+	if err := st.VerifyRevealPIN(ctx, p.ID, "424290"); err != nil {
 		t.Fatalf("VerifyRevealPIN correct PIN: got %v, want nil", err)
 	}
 	if err := st.VerifyRevealPIN(ctx, p.ID, "0000"); !errors.Is(err, ErrRevealPINMismatch) {

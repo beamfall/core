@@ -49,7 +49,11 @@ func TestSetRevealPinRefusesManagedProfileWithWeakPIN(t *testing.T) {
 // (old PIN rejected, new PIN reveals restricted content, wrong PIN throttles),
 // and non-manager callers are refused with the real role error.
 func TestSetRevealPinPersistsAndGatesByRole(t *testing.T) {
-	handler := newTestHandler(t)
+	st := storetest.Open(t)
+	if err := st.SetSessionAdminUntil(t.Context(), "session-manager", time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandlerWithStore(st)
 
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -180,7 +184,11 @@ func TestSetRevealPinPersistsAndGatesByRole(t *testing.T) {
 // corruption of the verifier).
 func TestSetRevealPinIsIdempotentOverwrite(t *testing.T) {
 	// feature:reveal-contract
-	handler := newTestHandler(t)
+	st := storetest.Open(t)
+	if err := st.SetSessionAdminUntil(t.Context(), "session-manager", time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandlerWithStore(st)
 
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
@@ -200,7 +208,7 @@ func TestSetRevealPinIsIdempotentOverwrite(t *testing.T) {
 		return `{"query":"mutation SetPin($pin: String!) { setRevealPin(pin: $pin) { revealed } }","variables":{"pin":"` + pin + `"}}`
 	}
 
-	const pin = "5150"
+	const pin = "515092"
 
 	// First set and re-send both succeed (overwrite, not append).
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -224,7 +232,7 @@ func TestSetRevealPinRequiresAdultProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newTestHandlerWithStore(st)
-	_, errs := post(t, h, `{"query":"mutation SetPin($pin: String!) { setRevealPin(pin: $pin) { revealed } }","variables":{"pin":"7391"}}`, authorizeManager)
+	_, errs := post(t, h, `{"query":"mutation SetPin($pin: String!) { setRevealPin(pin: $pin) { revealed } }","variables":{"pin":"739152"}}`, authorizeManager)
 	if len(errs) != 1 || errs[0].Extensions.Code != ErrorCodeForbidden {
 		t.Fatalf("managed setRevealPin errors = %#v, want FORBIDDEN", errs)
 	}
@@ -233,10 +241,10 @@ func TestSetRevealPinRequiresAdultProfile(t *testing.T) {
 func TestRevealPINGlobalProfileThrottleAcrossDevices(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := t.Context()
-	if err := st.SetProfileRevealPIN(ctx, "profile-default", "7391"); err != nil {
+	if err := st.SetProfileRevealPIN(ctx, "profile-default", "739152"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, "profile-default", "7391"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, "profile-default", "739152"); err != nil {
 		t.Fatal(err)
 	}
 	h := newTestHandlerWithStore(st)
@@ -266,8 +274,20 @@ func TestRevealPINGlobalProfileThrottleAcrossDevices(t *testing.T) {
 		req.Header.Set("X-Beamfall-Device", "device-throttle-fresh")
 		req.Header.Set("X-Beamfall-Device-Secret", "secret-fresh")
 	}
-	_, errs := post(t, h, `{"query":"mutation { reveal(pin: \"7391\") { revealed } }"}`, authFresh)
+	_, errs := post(t, h, `{"query":"mutation { reveal(pin: \"739152\") { revealed } }"}`, authFresh)
 	if len(errs) != 1 || errs[0].Message != "reveal attempts throttled" {
 		t.Fatalf("fresh device reveal errors = %#v, want reveal attempts throttled", errs)
+	}
+}
+
+func TestSetRevealPinRequiresAdminSession(t *testing.T) {
+	st := storetest.Open(t)
+	if err := st.SetSessionAdminUntil(t.Context(), "session-manager", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandlerWithStore(st)
+	_, errs := post(t, h, `{"query":"mutation SetPin($pin: String!) { setRevealPin(pin: $pin) { revealed } }","variables":{"pin":"739152"}}`, authorizeManager)
+	if len(errs) != 1 || errs[0].Extensions.Code != ErrorCodeForbidden || errs[0].Message != "admin session required" {
+		t.Fatalf("non-admin manager setRevealPin errors = %#v, want FORBIDDEN admin session required", errs)
 	}
 }

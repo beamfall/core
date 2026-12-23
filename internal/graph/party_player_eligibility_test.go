@@ -167,8 +167,16 @@ func TestPartyStageEligibilityPerScreenAndRelockSwitchProfile(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	extraLib, err := st.CreateLibrary(ctx, "Host Extras", false, partyEligiblePluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extraMedia, err := st.CreateManualMedia(ctx, store.ManualMedia{LibraryID: extraLib.ID, Title: "Host Extra Item"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	h.auth.SetCertificationScales(map[string][]string{"demo": {"low", "high"}})
-	if _, err := st.SetProfileLibraries(ctx, "profile-default", []store.LibraryID{"library-local", "library-archive", certLib.ID}); err != nil {
+	if _, err := st.SetProfileLibraries(ctx, "profile-default", []store.LibraryID{"library-local", extraLib.ID, certLib.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.SetProfileLibraries(ctx, "profile-managed", []store.LibraryID{"library-local", certLib.ID}); err != nil {
@@ -180,16 +188,16 @@ func TestPartyStageEligibilityPerScreenAndRelockSwitchProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Host (revealed) starts party with local, archive, and certLib.
+	// Host starts party with local, extraLib, and certLib (Party always runs Revealed: false).
 	var session PartySessionInfo
-	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyStart(libraryIDs: ["library-local", "library-archive", %q]) { id } }`, certLib.ID), nil, "partyStart", &session)
-	// Current = media-archive (restricted); UpNext[0] = lockedMedia (visible in managed LibraryFilter, denied in PlaybackFilter); UpNext[1] = media-archive.
-	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-archive", participantName: "Rowan") { id } }`, nil, "partyAdd", &session)
+	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyStart(libraryIDs: ["library-local", %q, %q]) { id } }`, extraLib.ID, certLib.ID), nil, "partyStart", &session)
+	// Current = extraMedia (missing from managed); UpNext[0] = lockedMedia (visible in managed LibraryFilter, denied in PlaybackFilter); UpNext[1] = extraMedia.
+	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyAdd(mediaID: %q, participantName: "Rowan") { id } }`, extraMedia), nil, "partyAdd", &session)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyAdd(mediaID: %q, participantName: "Casey") { id } }`, lockedMedia), nil, "partyAdd", &session)
-	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-archive", participantName: "Blake") { id } }`, nil, "partyAdd", &session)
+	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyAdd(mediaID: %q, participantName: "Blake") { id } }`, extraMedia), nil, "partyAdd", &session)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdvance { id } }`, nil, "partyAdvance", &session)
 
-	// Host screen (revealed) + ordinary joined screen on session-default (unrevealed) + managed screen (session-managed).
+	// Host screen + ordinary joined screen on session-default + managed screen (session-managed).
 	var hostScr, unrevScr, managedScr PartyScreenInfo
 	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyScreenRegister(sessionID: %q, name: "Host", kind: "popout", carrier: "local") { id } }`, session.ID), nil, "partyScreenRegister", &hostScr)
 	execGraph(t, h, withPlayerControl(authorizeViewer), fmt.Sprintf(`mutation { partyScreenRegister(sessionID: %q, name: "Viewer", kind: "joined", carrier: "local") { id } }`, session.ID), nil, "partyScreenRegister", &unrevScr)
@@ -201,24 +209,22 @@ func TestPartyStageEligibilityPerScreenAndRelockSwitchProfile(t *testing.T) {
 	execGraph(t, h, withPlayerControl(authorizeViewer), fmt.Sprintf(stageQ, session.ID, unrevScr.ID), nil, "partyStage", &unrevStage)
 	execGraph(t, h, withPlayerControl(authorizeManaged), fmt.Sprintf(stageQ, session.ID, managedScr.ID), nil, "partyStage", &managedStage)
 
-	// Eligible host screen sees full metadata.
-	if hostStage.Current == nil || hostStage.Current.MediaID != "media-archive" || hostStage.Current.Title == "" || hostStage.Current.Ineligible {
+	// Eligible host and viewer screens see full metadata for unrevealed extraMedia.
+	if hostStage.Current == nil || hostStage.Current.MediaID != extraMedia || hostStage.Current.Title == "" || hostStage.Current.Ineligible {
 		t.Fatalf("eligible hostStage.Current = %+v", hostStage.Current)
 	}
 	if hostStage.Playback == nil {
 		t.Fatal("eligible hostStage.Playback is nil")
 	}
-
-	// Unrevealed screen sees NO mediaID/title/artwork on restricted current or restricted upNext, rendering "Up next: Rowan".
-	if unrevStage.Current == nil || !unrevStage.Current.Ineligible || unrevStage.Current.MediaID != "" || unrevStage.Current.Title != "" || unrevStage.Current.ArtworkURL != "" ||
-		unrevStage.Current.Label != "Up next: Rowan" || unrevStage.Playback != nil {
-		t.Fatalf("unrevealed current = %+v, playback=%+v", unrevStage.Current, unrevStage.Playback)
-	}
-	if len(unrevStage.UpNext) != 2 || unrevStage.UpNext[1].MediaID != "" || unrevStage.UpNext[1].Title != "" || unrevStage.UpNext[1].Label != "Blake" {
-		t.Fatalf("unrevealed upNext = %+v", unrevStage.UpNext)
+	if unrevStage.Current == nil || unrevStage.Current.MediaID != extraMedia || unrevStage.Current.Ineligible {
+		t.Fatalf("unrevStage.Current = %+v", unrevStage.Current)
 	}
 
-	// Managed screen sees lockedMedia title in upNext (LibraryFilter admits locked), but restricted media-archive is redacted.
+	// Managed screen sees lockedMedia title in upNext (LibraryFilter admits locked), but extraMedia (not in managed libraries) is redacted.
+	if managedStage.Current == nil || !managedStage.Current.Ineligible || managedStage.Current.MediaID != "" || managedStage.Current.Title != "" ||
+		managedStage.Current.Label != "Up next: Rowan" || managedStage.Playback != nil {
+		t.Fatalf("managed current = %+v, playback=%+v", managedStage.Current, managedStage.Playback)
+	}
 	if len(managedStage.UpNext) != 2 || managedStage.UpNext[0].MediaID != lockedMedia || managedStage.UpNext[0].Title != "Locked Ballad" || managedStage.UpNext[0].Ineligible {
 		t.Fatalf("managed upNext[0] (LibraryFilter) = %+v", managedStage.UpNext[0])
 	}
@@ -255,25 +261,21 @@ func TestPartyStageEligibilityPerScreenAndRelockSwitchProfile(t *testing.T) {
 	if err := st.RecordStreamToken(ctx, "session-jordan", adult2.ID, "device-jordan", "media-hls", "media-archive", true, time.Now().UTC().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	// Advance back to a restricted item (media-archive).
+	// Advance to extraMedia (visible to adult2).
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdvance { id } }`, nil, "partyAdvance", &session)
 	var jordanStage PartyStageInfo
 	execGraph(t, h, authJordan, fmt.Sprintf(stageQ, session.ID, jordanScr.ID), nil, "partyStage", &jordanStage)
-	if jordanStage.Current == nil || jordanStage.Current.MediaID != "media-archive" || jordanStage.Current.Ineligible {
+	if jordanStage.Current == nil || jordanStage.Current.MediaID != extraMedia || jordanStage.Current.Ineligible {
 		t.Fatalf("jordan before relock = %+v", jordanStage.Current)
 	}
 
-	// Relock Jordan's session -> detaches restricted transcode, clears restricted grant, and clears restricted stage metadata.
+	// Relock Jordan's session -> detaches restricted transcode and clears restricted grant.
 	_, relockErrs := post(t, h, `{"query":"mutation { relock { revealed } }"}`, authJordan)
 	if len(relockErrs) != 0 {
 		t.Fatalf("relock errors = %#v", relockErrs)
 	}
 	if len(term.detached) != 1 || term.detached[0] != "media-archive" {
 		t.Fatalf("relock detached = %v, want [media-archive]", term.detached)
-	}
-	execGraph(t, h, authJordan, fmt.Sprintf(stageQ, session.ID, jordanScr.ID), nil, "partyStage", &jordanStage)
-	if jordanStage.Current == nil || !jordanStage.Current.Ineligible || jordanStage.Current.MediaID != "" || jordanStage.Current.Title != "" || jordanStage.Current.Label != "Up next: Blake" {
-		t.Fatalf("jordan after relock = %+v", jordanStage.Current)
 	}
 
 	// switchProfile on Jordan's joined screen to managed updates scope immediately and terminates session transcodes.
@@ -325,15 +327,26 @@ func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Host starts party with local + archive.
+	// Host starts party with local + extraLib (unrevealed; player lacks extraLib).
+	extraLib, err := st.CreateLibrary(ctx, "Host Extras", false, partyEligiblePluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extraMedia, err := st.CreateManualMedia(ctx, store.ManualMedia{LibraryID: extraLib.ID, Title: "Host Extra Item"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetProfileLibraries(ctx, "profile-default", []store.LibraryID{"library-local", extraLib.ID}); err != nil {
+		t.Fatal(err)
+	}
 	var session PartySessionInfo
-	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyStart(libraryIDs: ["library-local", "library-archive"]) {
+	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyStart(libraryIDs: ["library-local", %q]) {
 		id availableDisplays { handle displayName presence joined coversLibraries missingLibraryIDs }
-	} }`, nil, "partyStart", &session)
+	} }`, extraLib.ID), nil, "partyStart", &session)
 	// Screens list offers only controlled displays (Karaoke room TV, NOT Bedroom TV).
 	if len(session.AvailableDisplays) != 1 || session.AvailableDisplays[0].DisplayName != "Karaoke room TV" ||
 		session.AvailableDisplays[0].CoversLibraries || len(session.AvailableDisplays[0].MissingLibraryIDs) != 1 ||
-		session.AvailableDisplays[0].MissingLibraryIDs[0] != "library-archive" {
+		session.AvailableDisplays[0].MissingLibraryIDs[0] != extraLib.ID {
 		t.Fatalf("availableDisplays = %+v", session.AvailableDisplays)
 	}
 	displayHandle := session.AvailableDisplays[0].Handle
@@ -349,26 +362,26 @@ func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
 		t.Fatalf("add uncontrolled display = %#v, want NOT_FOUND", unctrlErrs)
 	}
 
-	// Register popout lead + queue restricted media-archive then unrestricted media-alpha.
+	// Register popout lead + queue extraMedia (missing from display) then media-alpha.
 	var popout PartyScreenInfo
 	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyScreenRegister(sessionID: %q, name: "Host Popout", kind: "popout", carrier: "local") { id lead } }`, session.ID), nil, "partyScreenRegister", &popout)
-	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-archive", participantName: "Rowan") { id } }`, nil, "partyAdd", &session)
+	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyAdd(mediaID: %q, participantName: "Rowan") { id } }`, extraMedia), nil, "partyAdd", &session)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-alpha", participantName: "Avery") { id } }`, nil, "partyAdd", &session)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdvance { id } }`, nil, "partyAdvance", &session)
 
-	// Host adds Karaoke room TV -> joins as follower, reports missing library-archive.
+	// Host adds Karaoke room TV -> joins as follower, reports missing extraLib.
 	var joinRes PartyScreenJoinResult
 	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyScreenAddDisplay(handle: %q) {
 		coversLibraries missingLibraryIDs
 		screen { id kind lead ticker playerDisplay playerDisplayHandle }
 		session { id screens { id lead playerDisplay } availableDisplays { handle joined } }
 	} }`, displayHandle), nil, "partyScreenAddDisplay", &joinRes)
-	if joinRes.CoversLibraries || len(joinRes.MissingLibraryIDs) != 1 || joinRes.MissingLibraryIDs[0] != "library-archive" ||
+	if joinRes.CoversLibraries || len(joinRes.MissingLibraryIDs) != 1 || joinRes.MissingLibraryIDs[0] != extraLib.ID ||
 		joinRes.Screen.Lead || joinRes.Screen.Kind != "joined" || !joinRes.Screen.PlayerDisplay || joinRes.Screen.PlayerDisplayHandle != displayHandle {
 		t.Fatalf("joinRes = %+v", joinRes)
 	}
 
-	// While media-archive (ineligible for display) is current, choosing display as lead is refused; popout stays lead.
+	// While extraMedia (ineligible for display) is current, choosing display as lead is refused; popout stays lead.
 	_, leadErrs := post(t, h, marshalQuery(fmt.Sprintf(`mutation { partyScreenLead(screenID: %q) { id } }`, joinRes.Screen.ID)), withPlayerControl(authorizeRevealed))
 	if len(leadErrs) != 1 || leadErrs[0].Extensions.Code != ErrorCodeForbidden {
 		t.Fatalf("ineligible partyScreenLead = %#v, want FORBIDDEN", leadErrs)
@@ -391,8 +404,8 @@ func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
 	if err := h.requireWalkUpOrCommandedMedia(ctx, mustScope(t, h, displaySess), "media-alpha"); err != nil {
 		t.Fatalf("joined display current party media denied: %v", err)
 	}
-	if err := h.requireWalkUpOrCommandedMedia(ctx, mustScope(t, h, displaySess), "media-archive"); err == nil {
-		t.Fatal("joined display allowed uncommanded restricted media")
+	if err := h.requireWalkUpOrCommandedMedia(ctx, mustScope(t, h, displaySess), extraMedia); err == nil {
+		t.Fatal("joined display allowed uncommanded extra media")
 	}
 	// Display reads its own stage screen, and cannot self-register a screen.
 	var dispStage PartyStageInfo
@@ -406,7 +419,7 @@ func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
 	}
 	// If the rotation advances to an entry the chosen-lead display cannot play, the pop-out leads instead,
 	// and media-alpha is no longer admitted as the current party item.
-	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdd(mediaID: "media-archive", participantName: "Blake") { id } }`, nil, "partyAdd", &session)
+	execGraph(t, h, withPlayerControl(authorizeRevealed), fmt.Sprintf(`mutation { partyAdd(mediaID: %q, participantName: "Blake") { id } }`, extraMedia), nil, "partyAdd", &session)
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyAdvance { id screens { id lead } } }`, nil, "partyAdvance", &session)
 	var popoutLeads, displayLeads bool
 	for _, scr := range session.Screens {

@@ -136,10 +136,10 @@ func TestIssueDeviceSessionEnterChecksReplacesBeforePIN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, target.ID, "4242"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, target.ID, "424290"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.IssueDeviceSession(ctx, issueReq("device-phone", "session-x", "", target.ID, "4242")); err == nil {
+	if _, err := st.IssueDeviceSession(ctx, issueReq("device-phone", "session-x", "", target.ID, "424290")); err == nil {
 		t.Fatal("enter without replaces was accepted")
 	}
 	// A wrong replaces is refused as replaced, even with a wrong PIN.
@@ -154,7 +154,7 @@ func TestIssueDeviceSessionEnterChecksReplacesBeforePIN(t *testing.T) {
 	if _, err := st.Session(ctx, "session-a1"); err != nil {
 		t.Fatalf("refused entry deleted the current session: %v", err)
 	}
-	got, err := st.IssueDeviceSession(ctx, issueReq("device-phone", "session-c", "session-a1", target.ID, "4242"))
+	got, err := st.IssueDeviceSession(ctx, issueReq("device-phone", "session-c", "session-a1", target.ID, "424290"))
 	if err != nil {
 		t.Fatalf("enter with PIN: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestIssueDeviceSessionPINLaneIsAtomicAndAfterReplaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, target.ID, "4242"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, target.ID, "424290"); err != nil {
 		t.Fatal(err)
 	}
 	// One attempt time for the whole lockout: ProfileEntryBackoff.BaseDelay is
@@ -361,14 +361,14 @@ func TestIssueDeviceSessionPINLaneIsAtomicAndAfterReplaces(t *testing.T) {
 	}
 	// While the lane is locked a stale replaces still answers replaced, and
 	// the right PIN is throttled.
-	if err := attempt("session-x", "session-stale", "4242"); !errors.Is(err, ErrSessionReplaced) {
+	if err := attempt("session-x", "session-stale", "424290"); !errors.Is(err, ErrSessionReplaced) {
 		t.Fatalf("stale replaces under lockout = %v, want ErrSessionReplaced", err)
 	}
-	if err := attempt("session-x", "session-a1", "4242"); !errors.Is(err, ErrProfileEntryThrottled) {
+	if err := attempt("session-x", "session-a1", "424290"); !errors.Is(err, ErrProfileEntryThrottled) {
 		t.Fatalf("right PIN under lockout = %v, want ErrProfileEntryThrottled", err)
 	}
 	// After the lockout the right PIN enters and its success reopens the lane.
-	later := issueReq("device-phone", "session-c", "session-a1", target.ID, "4242")
+	later := issueReq("device-phone", "session-c", "session-a1", target.ID, "424290")
 	later.AttemptAt = attemptAt.Add(ProfileEntryBackoff.MaxDelay + time.Minute)
 	if _, err := st.IssueDeviceSession(ctx, later); err != nil {
 		t.Fatalf("right PIN after lockout: %v", err)

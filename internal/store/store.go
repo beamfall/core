@@ -416,6 +416,7 @@ type Device struct {
 	PlayerProfileID         ProfileID
 	PlayerDisplayName       string
 	PlayerBindingGeneration int
+	OIDCSubjectKey          string
 }
 
 // DeviceSurface is the persisted first-party client surface bound to a device.

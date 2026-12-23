@@ -45,9 +45,9 @@ func profileQueueIDs(t *testing.T, st *store.Store, profileID store.ProfileID) [
 func TestAuditCrossProfileRevealBatch(t *testing.T) {
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
-	profileB := createAdultProfileWithPINs(t, st, "Second", "2468", "9753")
+	profileB := createAdultProfileWithPINs(t, st, "Second", "246810", "975310")
 
-	body := `{"query":"mutation M($profileID: String!, $entryPIN: String, $revealPIN: String!){ switchProfile(profileID:$profileID, pin:$entryPIN){ profileID } reveal(pin:$revealPIN){ revealed } }","variables":{"profileID":"` + string(profileB) + `","entryPIN":"2468","revealPIN":"1234"}}`
+	body := `{"query":"mutation M($profileID: String!, $entryPIN: String, $revealPIN: String!){ switchProfile(profileID:$profileID, pin:$entryPIN){ profileID } reveal(pin:$revealPIN){ revealed } }","variables":{"profileID":"` + string(profileB) + `","entryPIN":"246810","revealPIN":"1234"}}`
 	data, errs := post(t, h, body, authorizeViewer)
 	if len(errs) != 1 || errs[0].Message != "reveal PIN mismatch" {
 		t.Fatalf("switch then reveal with the previous Profile's PIN: data=%s errors=%#v, want reveal PIN mismatch", data, errs)
@@ -61,7 +61,7 @@ func TestAuditCrossProfileRevealBatch(t *testing.T) {
 	}
 
 	// The new Profile's own PIN still reveals it after an earlier field.
-	own := `{"query":"mutation M($revealPIN: String!){ relock { revealed } reveal(pin:$revealPIN){ revealed } }","variables":{"revealPIN":"9753"}}`
+	own := `{"query":"mutation M($revealPIN: String!){ relock { revealed } reveal(pin:$revealPIN){ revealed } }","variables":{"revealPIN":"975310"}}`
 	if _, errs := post(t, h, own, authorizeViewer); len(errs) != 0 {
 		t.Fatalf("relock then reveal with the current Profile's PIN errors = %#v", errs)
 	}

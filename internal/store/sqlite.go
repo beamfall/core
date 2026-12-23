@@ -3124,8 +3124,8 @@ func insertDeviceSessionTx(ctx context.Context, tx *sql.Tx, device Device, sessi
 		playerProfileID = string(device.PlayerProfileID)
 	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration,
+		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation, oidc_subject_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration, device.OIDCSubjectKey,
 	); err != nil {
 		return err
 	}
@@ -3136,10 +3136,15 @@ func insertDeviceSessionTx(ctx context.Context, tx *sql.Tx, device Device, sessi
 	return err
 }
 
+func hashPairingCode(code string) string {
+	sum := sha256.Sum256([]byte("beamfall:pairing-code:v1:" + code))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *Store) insertPairingCode(ctx context.Context, code PairingCode) error {
 	_, err := s.catalogW.ExecContext(ctx,
 		"INSERT INTO pairing_code(code, profile_id, device_role, expires_at_ms, consumed_at_ms) VALUES (?, ?, ?, ?, ?)",
-		code.Code, code.ProfileID, code.DeviceRole, timeToMillis(code.ExpiresAt), nullableMillis(code.ConsumedAt),
+		hashPairingCode(code.Code), code.ProfileID, code.DeviceRole, timeToMillis(code.ExpiresAt), nullableMillis(code.ConsumedAt),
 	)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint") {
 		return ErrPairingCodeExists
@@ -3159,7 +3164,7 @@ func (s *Store) consumePairingCodeSQL(ctx context.Context, code string, consumed
 	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE pairing_code SET consumed_at_ms = ? WHERE code = ?",
-		timeToMillis(consumedAt), code,
+		timeToMillis(consumedAt), hashPairingCode(code),
 	); err != nil {
 		return PairingCode{}, err
 	}
@@ -3171,7 +3176,7 @@ func pendingPairingCode(ctx context.Context, q queryRower, code string, now time
 	var expires int64
 	err := q.QueryRowContext(ctx,
 		"SELECT code, profile_id, device_role, expires_at_ms FROM pairing_code WHERE code = ? AND consumed_at_ms IS NULL AND expires_at_ms > ?",
-		code, timeToMillis(now),
+		hashPairingCode(code), timeToMillis(now),
 	).Scan(&pending.Code, &pending.ProfileID, &pending.DeviceRole, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PairingCode{}, ErrPairingCodeInvalid
@@ -3179,6 +3184,7 @@ func pendingPairingCode(ctx context.Context, q queryRower, code string, now time
 	if err != nil {
 		return PairingCode{}, err
 	}
+	pending.Code = code
 	pending.ExpiresAt = millisToTime(expires)
 	return pending, nil
 }
@@ -3242,7 +3248,7 @@ func (s *Store) redeemPairingCode(ctx context.Context, code string, consumedAt t
 	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE pairing_code SET consumed_at_ms = ? WHERE code = ?",
-		timeToMillis(consumedAt), code,
+		timeToMillis(consumedAt), hashPairingCode(code),
 	); err != nil {
 		return PairingCode{}, err
 	}
@@ -3251,8 +3257,8 @@ func (s *Store) redeemPairingCode(ctx context.Context, code string, consumedAt t
 		playerProfileID = string(device.PlayerProfileID)
 	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration,
+		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation, oidc_subject_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration, device.OIDCSubjectKey,
 	); err != nil {
 		return PairingCode{}, err
 	}
@@ -3307,7 +3313,7 @@ func (s *Store) redeemPairingCodeForDevice(ctx context.Context, code string, con
 	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE pairing_code SET consumed_at_ms = ? WHERE code = ?",
-		timeToMillis(consumedAt), code,
+		timeToMillis(consumedAt), hashPairingCode(code),
 	); err != nil {
 		return PairingCode{}, err
 	}

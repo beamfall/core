@@ -143,7 +143,7 @@ func TestDeviceSessionIssueRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, locked.ID, "4242"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, locked.ID, "424290"); err != nil {
 		t.Fatal(err)
 	}
 	enter := func(profileID, pin string) string {
@@ -200,7 +200,7 @@ func TestDeviceSessionIssueReplacesMismatchCountsNoPINAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, locked.ID, "4242"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, locked.ID, "424290"); err != nil {
 		t.Fatal(err)
 	}
 	stale := `{"replaces":"session-stale","enter":{"profileID":"` + string(locked.ID) + `","pin":"0000"}}`
