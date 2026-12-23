@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Apple App Attest (ADR-0208 DEVICE_KEY_ATTESTATION).
@@ -50,6 +51,14 @@ type AppleAppAttestOptions struct {
 	// AllowedAppIDs optionally restricts authData.rpIdHash to SHA256(appID)
 	// for one of the listed "<TeamID>.<BundleID>" identifiers.
 	AllowedAppIDs []string
+	// Challenges, when set, binds Apple App Attest to a server-issued
+	// single-use nonce (via "BFOP-apple-attest-v2\x00" clientDataHash) scoped
+	// to (enrollmentID, sessionID). When nil, falls back to the static
+	// enrollment-ID clientDataHash ("BFOP-apple-attest-v1\x00").
+	Challenges *AttestationChallenges
+	// AllowStaticChallenge permits the legacy static enrollment-ID
+	// clientDataHash alongside Challenges during client migration.
+	AllowStaticChallenge bool
 	// Now is the verification clock; nil means time.Now.
 	Now func() time.Time
 	// roots replaces the embedded Apple root in tests.
@@ -79,7 +88,7 @@ func NewAppleAppAttestVerifier(opts AppleAppAttestOptions) (*AppleAppAttestVerif
 }
 
 // VerifyDeviceKey implements DeviceKeyAttestationVerifier.
-func (v *AppleAppAttestVerifier) VerifyDeviceKey(_ context.Context, enrollmentID string, publicKey, attestation []byte) error {
+func (v *AppleAppAttestVerifier) VerifyDeviceKey(ctx context.Context, enrollmentID string, publicKey, attestation []byte) error {
 	if _, err := parseP256PublicKey(publicKey); err != nil {
 		return err
 	}
@@ -135,17 +144,29 @@ func (v *AppleAppAttestVerifier) VerifyDeviceKey(_ context.Context, enrollmentID
 		return err
 	}
 
-	clientDataHash := appleClientDataHash(enrollmentID, publicKey)
-	nonceInput := make([]byte, len(authData)+len(clientDataHash))
-	copy(nonceInput, authData)
-	copy(nonceInput[len(authData):], clientDataHash[:])
-	expectedNonce := sha256.Sum256(nonceInput)
-
 	certNonce, err := extractAppleNonceExtension(chain[0])
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(certNonce, expectedNonce[:]) {
+	matchesClientDataHash := func(clientDataHash [sha256.Size]byte) bool {
+		nonceInput := make([]byte, len(authData)+len(clientDataHash))
+		copy(nonceInput, authData)
+		copy(nonceInput[len(authData):], clientDataHash[:])
+		expectedNonce := sha256.Sum256(nonceInput)
+		return bytes.Equal(certNonce, expectedNonce[:])
+	}
+	if v.opts.Challenges != nil {
+		err := v.opts.Challenges.RedeemMatch(enrollmentID, attestationSession(ctx), func(nonce []byte) bool {
+			return matchesClientDataHash(appleClientDataHashWithChallenge(enrollmentID, nonce, publicKey))
+		})
+		if err == nil {
+			return nil
+		}
+		if !v.opts.AllowStaticChallenge {
+			return errors.New("apple attestation nonce does not match a live server-issued challenge")
+		}
+	}
+	if !matchesClientDataHash(appleClientDataHash(enrollmentID, publicKey)) {
 		return errors.New("apple attestation nonce does not match device key and enrollment")
 	}
 	return nil
@@ -250,35 +271,57 @@ func appleClientDataHash(enrollmentID string, publicKey []byte) [sha256.Size]byt
 	return out
 }
 
+func appleClientDataHashWithChallenge(enrollmentID string, challenge, publicKey []byte) [sha256.Size]byte {
+	h := sha256.New()
+	_, _ = h.Write([]byte("BFOP-apple-attest-v2\x00"))
+	_, _ = h.Write([]byte(enrollmentID))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(challenge)
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(publicKey)
+	var out [sha256.Size]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
 func extractAppleNonceExtension(cert *x509.Certificate) ([]byte, error) {
+	var found []byte
 	for _, ext := range cert.Extensions {
-		if ext.Id.Equal(appleNonceExtensionOID) {
-			var outer asn1.RawValue
-			rest, err := asn1.Unmarshal(ext.Value, &outer)
-			if err != nil || len(rest) != 0 || outer.Class != asn1.ClassUniversal || outer.Tag != asn1.TagSequence || !outer.IsCompound {
-				return nil, errors.New("apple attestation nonce extension is malformed")
-			}
-			var inner asn1.RawValue
-			rest, err = asn1.Unmarshal(outer.Bytes, &inner)
-			if err != nil || len(rest) != 0 || inner.Class != asn1.ClassContextSpecific || inner.Tag != 1 || !inner.IsCompound {
-				return nil, errors.New("apple attestation nonce extension missing [1] field")
-			}
-			var nonce []byte
-			rest, err = asn1.Unmarshal(inner.Bytes, &nonce)
-			if err != nil || len(rest) != 0 || len(nonce) != sha256.Size {
-				return nil, errors.New("apple attestation nonce octet string is invalid")
-			}
-			return nonce, nil
+		if !ext.Id.Equal(appleNonceExtensionOID) {
+			continue
 		}
+		if found != nil {
+			return nil, errors.New("apple attestation leaf certificate has duplicate nonce extension")
+		}
+		var outer asn1.RawValue
+		rest, err := asn1.Unmarshal(ext.Value, &outer)
+		if err != nil || len(rest) != 0 || outer.Class != asn1.ClassUniversal || outer.Tag != asn1.TagSequence || !outer.IsCompound {
+			return nil, errors.New("apple attestation nonce extension is malformed")
+		}
+		var inner asn1.RawValue
+		rest, err = asn1.Unmarshal(outer.Bytes, &inner)
+		if err != nil || len(rest) != 0 || inner.Class != asn1.ClassContextSpecific || inner.Tag != 1 || !inner.IsCompound {
+			return nil, errors.New("apple attestation nonce extension missing [1] field")
+		}
+		var nonce []byte
+		rest, err = asn1.Unmarshal(inner.Bytes, &nonce)
+		if err != nil || len(rest) != 0 || len(nonce) != sha256.Size {
+			return nil, errors.New("apple attestation nonce octet string is invalid")
+		}
+		found = nonce
 	}
-	return nil, errors.New("apple attestation leaf certificate missing nonce extension")
+	if found == nil {
+		return nil, errors.New("apple attestation leaf certificate missing nonce extension")
+	}
+	return found, nil
 }
 
 // MultiPlatformAttestationVerifier dispatches Android DER certificate chains
 // (0x30) and Apple App Attest CBOR maps (0xa0..0xbf) to their respective verifiers.
 type MultiPlatformAttestationVerifier struct {
-	android DeviceKeyAttestationVerifier
-	apple   DeviceKeyAttestationVerifier
+	android  DeviceKeyAttestationVerifier
+	apple    DeviceKeyAttestationVerifier
+	registry *VerifiedDeviceKeyRegistry
 }
 
 // NewMultiPlatformAttestationVerifier combines Android and Apple attestation verifiers.
@@ -286,10 +329,23 @@ func NewMultiPlatformAttestationVerifier(android, apple DeviceKeyAttestationVeri
 	return &MultiPlatformAttestationVerifier{android: android, apple: apple}
 }
 
+// SetVerifiedDeviceKeyRegistry attaches a persisted verified device key
+// registry so RegisteredDeviceKeyAttestation is accepted for previously
+// verified (enrollmentID, publicKey) pairs across restarts.
+func (m *MultiPlatformAttestationVerifier) SetVerifiedDeviceKeyRegistry(reg *VerifiedDeviceKeyRegistry) {
+	m.registry = reg
+}
+
 // VerifyDeviceKey implements DeviceKeyAttestationVerifier.
 func (m *MultiPlatformAttestationVerifier) VerifyDeviceKey(ctx context.Context, enrollmentID string, publicKey, attestation []byte) error {
 	if len(attestation) == 0 {
 		return errors.New("device attestation is empty")
+	}
+	if m.registry != nil && bytes.Equal(attestation, RegisteredDeviceKeyAttestation) {
+		if m.registry.IsVerified(enrollmentID, publicKey) {
+			return nil
+		}
+		return errors.New("device key is not registered")
 	}
 	switch {
 	case attestation[0] == 0x30:
@@ -407,6 +463,9 @@ func (r *cborReader) readValue(depth int) (any, error) {
 		bs, err := r.readBytes(int(n)) // #nosec G115 -- n is bounded by the remaining input above
 		if err != nil {
 			return nil, err
+		}
+		if !utf8.Valid(bs) {
+			return nil, errors.New("CBOR text string is not valid UTF-8")
 		}
 		return string(bs), nil
 	case 4: // array

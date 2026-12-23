@@ -47,7 +47,7 @@ func TestOfflinePackAttestationVerifierApplePolicy(t *testing.T) {
 	t.Run("empty app IDs fails closed on Apple attestation", func(t *testing.T) {
 		capabilities.ReleaseVersion = "development"
 		t.Setenv(appleAttestAllowedAppIDsEnv, "")
-		verifier, err := offlinePackAttestationVerifier(nil, slog.Default())
+		verifier, err := offlinePackAttestationVerifier(nil, slog.Default(), nil, nil, "", "")
 		if err != nil {
 			t.Fatalf("offlinePackAttestationVerifier startup failed: %v", err)
 		}

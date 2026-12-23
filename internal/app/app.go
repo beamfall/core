@@ -1896,7 +1896,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err := offlinePacks.SweepStaging(); err != nil {
 		logger.Warn("offline pack staging sweep failed", "error", err)
 	}
-	attestationVerifier, err := offlinePackAttestationVerifier(hooks.OfflinePackAttestationVerifier, logger)
+	attestChallenges := offlinepack.NewAttestationChallenges(nil)
+	verifiedKeys, err := offlinepack.NewVerifiedDeviceKeyRegistry(
+		filepath.Join(cfg.DataDir, "verified-device-keys.json"),
+		attestationStatusCacheKey(cfg.DataDir, logger),
+	)
+	if err != nil {
+		logger.Warn("verified device key registry load failed; starting empty", "error", err)
+		verifiedKeys, _ = offlinepack.NewVerifiedDeviceKeyRegistry("", nil)
+	}
+	attestationVerifier, err := offlinePackAttestationVerifier(hooks.OfflinePackAttestationVerifier, logger, attestChallenges, verifiedKeys, filepath.Join(cfg.DataDir, "attestation-status-cache.json"), cfg.DataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1969,7 +1978,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	packHandlers := offlinepack.NewHTTPHandlers(offlinePacks, authService)
 	packHandlers.SetAuditRecorder(offlinePackAuditRecorder{recorder: observability.NewAuditLogger(logger)})
+	packHandlers.SetAttestationChallenges(attestChallenges)
+	packHandlers.SetVerifiedDeviceKeyRegistry(verifiedKeys)
 	srv.SetPackHandlers(packHandlers.Authority, packHandlers.Manifest, packHandlers.Content, packHandlers.Key, packHandlers.Status)
+	srv.SetPackTransferHandlers(packHandlers.TransferMint, packHandlers.TransferContent, packHandlers.AttestationChallenge, packHandlers.RegisterDeviceKey)
 	graphHandler.SetOfflinePacks(offlinePacks)
 	srv.SetBuildMetadata("", cfg.SeedProfile, seedProfileVersion(cfg.SeedProfile))
 	srv.SetTestFaults(cfg.SeedProfile == string(store.SeedProfileAcceptance))
@@ -5558,23 +5570,33 @@ const appleAttestAllowedAppIDsEnv = "BEAMFALL_APPLE_APP_ATTEST_APP_IDS"
 // build plus explicit opt-in.
 // Google's revocation list is fetched on the first verification and held in
 // memory.
-func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifier, logger *slog.Logger) (offlinepack.DeviceKeyAttestationVerifier, error) {
+func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifier, logger *slog.Logger, challenges *offlinepack.AttestationChallenges, verifiedKeys *offlinepack.VerifiedDeviceKeyRegistry, cachePath, cacheKeyDir string) (offlinepack.DeviceKeyAttestationVerifier, error) {
 	if hook != nil {
 		return hook, nil
 	}
-	status := &offlinepack.AttestationStatusSource{}
+	status := &offlinepack.AttestationStatusSource{CachePath: cachePath, CacheKey: attestationStatusCacheKey(cacheKeyDir, logger)}
 	android, err := offlinepack.NewAndroidKeyAttestationVerifier(offlinepack.AndroidKeyAttestationOptions{
-		AllowSoftware: emulatorAttestationAllowed(capabilities.ReleaseVersion, logger),
-		Status:        status.Current,
+		AllowSoftware:       emulatorAttestationAllowed(capabilities.ReleaseVersion, logger),
+		Status:              status.Current,
+		AllowedApplications: androidAllowedApplications(logger),
+		Challenges:          challenges,
+		// Existing Android clients attest with the static enrollment ID until
+		// they adopt POST /api/pack/attestation-challenge.
+		AllowStaticChallenge: true,
 	})
 	if err != nil {
 		return nil, err
 	}
-	apple, err := offlinepack.NewAppleAppAttestVerifier(appleAppAttestOptions(logger))
+	appleOpts := appleAppAttestOptions(logger)
+	appleOpts.Challenges = challenges
+	appleOpts.AllowStaticChallenge = true
+	apple, err := offlinepack.NewAppleAppAttestVerifier(appleOpts)
 	if err != nil {
 		return nil, err
 	}
-	return offlinepack.NewMultiPlatformAttestationVerifier(android, apple), nil
+	multi := offlinepack.NewMultiPlatformAttestationVerifier(android, apple)
+	multi.SetVerifiedDeviceKeyRegistry(verifiedKeys)
+	return multi, nil
 }
 
 // appleAppAttestOptions is the verifier configuration the server builds from

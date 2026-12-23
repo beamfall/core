@@ -1,10 +1,15 @@
 package offlinepack
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -122,5 +127,160 @@ func TestAttestationStatusSourceRefreshesAListFromTheFuture(t *testing.T) {
 	now = now.Add(attestationStatusRetryAfter + time.Second)
 	if _, err := src.Current(context.Background()); err != nil {
 		t.Fatalf("refresh after clock step: %v", err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAttestationStatusSourceDiskCacheAcrossRestarts(t *testing.T) {
+	cachePath := filepath.Join(t.TempDir(), "attestation-status-cache.json")
+	cacheKey := []byte("0123456789abcdef0123456789abcdef")
+
+	var online atomic.Bool
+	online.Store(true)
+	var hits atomic.Int32
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hits.Add(1)
+			if !online.Load() {
+				return nil, errors.New("offline")
+			}
+			body := `{"entries":{"2A":{"status":"REVOKED"}}}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		}),
+	}
+
+	now := testNow
+	src1 := &AttestationStatusSource{
+		URL: "https://status.test/list", Client: client,
+		Now: func() time.Time { return now }, CachePath: cachePath, CacheKey: cacheKey,
+	}
+	list, err := src1.Current(context.Background())
+	if err != nil {
+		t.Fatalf("initial fetch: %v", err)
+	}
+	if status, ok := list.status(big.NewInt(0x2a)); !ok || status != "REVOKED" {
+		t.Fatalf("serial 2a = %q, %v", status, ok)
+	}
+	if info, err := os.Stat(cachePath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("cache file stat = %v, %v; want 0600", info, err)
+	}
+
+	// Simulate server restart during an ISP outage: new source loads cache offline.
+	online.Store(false)
+	now = now.Add(2 * time.Hour)
+	src2 := &AttestationStatusSource{
+		URL: "https://status.test/list", Client: client,
+		Now: func() time.Time { return now }, CachePath: cachePath, CacheKey: cacheKey,
+	}
+	list2, err := src2.Current(context.Background())
+	if err != nil {
+		t.Fatalf("offline restart with fresh cache failed: %v", err)
+	}
+	if status, ok := list2.status(big.NewInt(0x2a)); !ok || status != "REVOKED" {
+		t.Fatalf("reloaded serial 2a = %q, %v", status, ok)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("fresh disk cache triggered unnecessary fetch (hits=%d)", hits.Load())
+	}
+
+	// Past 24h refresh interval while still offline: tries fetch, still serves up to 30d.
+	now = testNow.Add(attestationStatusRefreshAfter + time.Hour)
+	if _, err := src2.Current(context.Background()); err != nil {
+		t.Fatalf("within 30d max age offline failed: %v", err)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("expected refresh attempt past 24h (hits=%d)", hits.Load())
+	}
+
+	// Past 30d max age: fails closed on restart too.
+	now = testNow.Add(attestationStatusMaxAge + time.Hour)
+	src3 := &AttestationStatusSource{
+		URL: "https://status.test/list", Client: client,
+		Now: func() time.Time { return now }, CachePath: cachePath, CacheKey: cacheKey,
+	}
+	if _, err := src3.Current(context.Background()); err == nil {
+		t.Fatal("stale >30d cache did not fail closed")
+	}
+
+	// Wall clock stepped back before fetched_at: cache ignored and fails closed offline.
+	now = testNow.Add(-time.Minute)
+	srcBack := &AttestationStatusSource{
+		URL: "https://status.test/list", Client: client,
+		Now: func() time.Time { return now }, CachePath: cachePath, CacheKey: cacheKey,
+	}
+	if _, err := srcBack.Current(context.Background()); err == nil {
+		t.Fatal("clock-rollback cache did not fail closed")
+	}
+
+	// Tampered cache file is ignored and fails closed offline.
+	now = testNow.Add(time.Hour)
+	raw, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := bytes.Replace(raw, []byte("2A"), []byte("2B"), 1)
+	if bytes.Equal(tampered, raw) {
+		tampered = append(raw[:len(raw)-2], 'X', '}')
+	}
+	if err := os.WriteFile(cachePath, tampered, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srcTampered := &AttestationStatusSource{
+		URL: "https://status.test/list", Client: client,
+		Now: func() time.Time { return now }, CachePath: cachePath, CacheKey: cacheKey,
+	}
+	if _, err := srcTampered.Current(context.Background()); err == nil {
+		t.Fatal("tampered cache file was trusted")
+	}
+}
+
+func TestAttestationStatusSourceRejectsHTTPStoHTTPRedirect(t *testing.T) {
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/downgrade" {
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": []string{"http://status.test/plain"}},
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    r,
+				}, nil
+			}
+			if r.URL.Path == "/https-redirect" {
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": []string{"https://status.test/final"}},
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    r,
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"entries":{"1":{"status":"REVOKED"}}}`)),
+				Request:    r,
+			}, nil
+		}),
+	}
+	srcDowngrade := &AttestationStatusSource{
+		URL: "https://status.test/downgrade", Client: client, Now: func() time.Time { return testNow },
+	}
+	if _, err := srcDowngrade.Current(context.Background()); err == nil || !strings.Contains(err.Error(), "HTTPS to HTTP") {
+		t.Fatalf("HTTPS->HTTP redirect err = %v, want HTTPS to HTTP rejection", err)
+	}
+	srcOK := &AttestationStatusSource{
+		URL: "https://status.test/https-redirect", Client: client, Now: func() time.Time { return testNow },
+	}
+	if list, err := srcOK.Current(context.Background()); err != nil {
+		t.Fatalf("HTTPS->HTTPS redirect failed: %v", err)
+	} else if _, ok := list.status(big.NewInt(1)); !ok {
+		t.Fatal("expected serial 1 from HTTPS->HTTPS redirect")
 	}
 }

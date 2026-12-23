@@ -7,14 +7,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/store"
 )
-
-const keyAuditOperation = "http:GET /api/pack/key/"
 
 // ErrPackNotServable is returned when a pack's live state denies byte/material
 // serving (revoked, expired, or not yet ready).
@@ -31,9 +28,12 @@ type Scoper interface {
 // values mountable via the server's SetProxyTee-style seam, so server never
 // imports offlinepack.
 type HTTPHandlers struct {
-	svc   *Service
-	auth  Scoper
-	audit AuditRecorder
+	svc          *Service
+	auth         Scoper
+	audit        AuditRecorder
+	leases       downloadLeases
+	challenges   *AttestationChallenges
+	verifiedKeys *VerifiedDeviceKeyRegistry
 }
 
 func NewHTTPHandlers(svc *Service, scoper Scoper) *HTTPHandlers {
@@ -223,88 +223,15 @@ func (s *Service) livePackItems(ctx context.Context, pack store.OfflinePack, sco
 // Manifest serves the encrypted-at-rest-eligible manifest blob for a pack after
 // the dual check. Mount at /api/pack/manifest/.
 func (h *HTTPHandlers) Manifest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	pack, _, _, status, msg := h.authorize(r, "/api/pack/manifest/")
 	if status != http.StatusOK {
 		http.Error(w, msg, status)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/jose")
 	_, _ = w.Write([]byte(pack.Manifest))
-}
-
-// Content serves one frozen Media Part's encrypted BFOP bytes at
-// /api/pack/content/<token>/<media_id>[/<part>]. For a single-use download
-// grant, the header carries the credential and the path carries the pack ID.
-// Without a part it serves Part 0 (CORE-3016).
-func (h *HTTPHandlers) Content(w http.ResponseWriter, r *http.Request) {
-	header := r.Header.Values(DownloadGrantHeader)
-	if len(header) > 0 {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-	}
-	rest := strings.TrimPrefix(r.URL.Path, "/api/pack/content/")
-	credentialOrID, mediaIDRaw, ok := strings.Cut(rest, "/")
-	if !ok || credentialOrID == "" || mediaIDRaw == "" {
-		http.Error(w, "missing stream token", http.StatusUnauthorized)
-		return
-	}
-	var pack store.OfflinePack
-	var items []store.OfflinePackItem
-	if len(header) == 0 {
-		var status int
-		var message string
-		pack, items, _, _, status, message = h.authorizeToken(r, credentialOrID)
-		if status != http.StatusOK {
-			http.Error(w, message, status)
-			return
-		}
-	}
-	mediaIDText, partRaw, hasPart := strings.Cut(strings.Trim(mediaIDRaw, "/"), "/")
-	part := 0
-	if hasPart {
-		parsed, convErr := strconv.Atoi(partRaw)
-		if convErr != nil || parsed < 0 || strconv.Itoa(parsed) != partRaw {
-			http.Error(w, "unknown offline pack item", http.StatusNotFound)
-			return
-		}
-		part = parsed
-	}
-	target := store.OfflinePackDownloadTarget{
-		PackID: store.OfflinePackID(credentialOrID), MediaID: store.MediaID(mediaIDText), PartOrdinal: part,
-	}
-	var download downloadAuthorization
-	if len(header) > 0 {
-		var authorized bool
-		download, authorized = h.authorizeDownload(w, r, header, target)
-		if !authorized {
-			return
-		}
-		pack, items = download.pack, download.items
-	}
-	found := packPart(items, target)
-	if found.MediaID == "" {
-		http.Error(w, "unknown offline pack item", http.StatusNotFound)
-		return
-	}
-	f, info, err := h.openPackMember(pack.ID, found.CiphertextPath)
-	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errPackMemberScope) {
-			status = http.StatusNotFound
-		}
-		http.Error(w, "media file unavailable", status)
-		return
-	}
-	defer f.Close()
-	if len(header) > 0 && !h.consumeDownload(w, r, download) {
-		return
-	}
-	w.Header().Set("Content-Type", "application/vnd.beamfall.offline-pack")
-	http.ServeContent(w, r, filepath.Base(found.CiphertextPath), info.ModTime(), f)
 }
 
 func packPart(items []store.OfflinePackItem, target store.OfflinePackDownloadTarget) store.OfflinePackItem {
@@ -375,107 +302,6 @@ func (h *HTTPHandlers) openPackMember(packID store.OfflinePackID, ciphertextPath
 		return nil, nil, errPackMemberScope
 	}
 	return file, opened, nil
-}
-
-// Key serves the fixed 153-byte BFKW envelope only after the pack checks, an
-// active Admin Session check, and a mandatory audit record. Audit failure is a
-// fail-closed serving failure: key material is never written first.
-func (h *HTTPHandlers) Key(w http.ResponseWriter, r *http.Request) {
-	pack, scope, _, status, msg := h.authorize(r, "/api/pack/key/")
-	if status != http.StatusOK {
-		h.writeKeyError(w, r, scope, status, msg, AuditRefused)
-		return
-	}
-	if !scope.Admin {
-		h.writeKeyError(
-			w,
-			r,
-			scope,
-			http.StatusForbidden,
-			"offline pack key requires admin session",
-			AuditRefused,
-		)
-		return
-	}
-	if err := validateStoredWrappedEnvelope(pack.WrappedCEK); err != nil {
-		h.writeKeyError(w, r, scope, http.StatusNotFound, "no key material", AuditError)
-		return
-	}
-	if err := h.recordKeyAudit(r.Context(), scope, AuditSuccess); err != nil {
-		http.Error(w, "offline pack key audit unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	w.Header().Set("Content-Type", "application/vnd.beamfall.offline-pack-key")
-	_, _ = w.Write(pack.WrappedCEK)
-}
-
-func (h *HTTPHandlers) writeKeyError(
-	w http.ResponseWriter,
-	r *http.Request,
-	scope auth.Scope,
-	status int,
-	message string,
-	outcome AuditOutcome,
-) {
-	if err := h.recordKeyAudit(r.Context(), scope, outcome); err != nil {
-		http.Error(w, "offline pack key audit unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	http.Error(w, message, status)
-}
-
-func (h *HTTPHandlers) recordKeyAudit(
-	ctx context.Context,
-	scope auth.Scope,
-	outcome AuditOutcome,
-) error {
-	recorder := h.audit
-	if recorder == nil {
-		recorder = newSlogAuditRecorder(nil)
-	}
-	return recorder.RecordAudit(ctx, AuditRecord{
-		Actor: AuditActor{
-			Authenticated: scope.SessionID != "" || scope.APITokenID != "" || scope.APIKeyID != "",
-			SessionID:     string(scope.SessionID),
-			DeviceID:      string(scope.DeviceID),
-			ProfileID:     string(scope.ProfileID),
-			APITokenID:    scope.APITokenID,
-			APIKeyID:      scope.APIKeyID,
-		},
-		Operation: keyAuditOperation,
-		Outcome:   outcome,
-	})
-}
-
-func (h *HTTPHandlers) Status(w http.ResponseWriter, r *http.Request) {
-	token := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/pack/status/"), "/")
-	scope, err := h.auth.ScopeFromRequest(r.Context(), r)
-	if err != nil || token == "" || h.svc.authority == nil {
-		http.Error(w, "invalid offline pack status request", http.StatusUnauthorized)
-		return
-	}
-	var grant GrantClaims
-	if _, err := verifyCompact(token, GrantType, h.svc.authority.PublicKeys(), &grant, grantClaimKeys); err != nil {
-		http.Error(w, "invalid offline pack grant", http.StatusUnauthorized)
-		return
-	}
-	if err := validateGrantShape(grant); err != nil || grant.ProfileID != string(scope.ProfileID) ||
-		grant.DeviceEnrollmentID != string(scope.DeviceID) {
-		http.Error(w, "invalid offline pack grant", http.StatusUnauthorized)
-		return
-	}
-	pack, err := h.svc.store.OfflinePackByID(r.Context(), store.OfflinePackID(grant.PackID), scope.ProfileID)
-	if err != nil {
-		http.Error(w, "unknown offline pack", http.StatusNotFound)
-		return
-	}
-	envelope, err := h.svc.IssueStatus(r.Context(), scope, pack.ID)
-	if err != nil {
-		http.Error(w, "offline pack status unavailable", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/jose")
-	_, _ = w.Write([]byte(envelope)) //nolint:gosec // G705: compact-JWS envelope served as application/jose, never rendered as HTML
 }
 
 // ParseMediaRefs splits a comma/space-separated list of Media ids into a

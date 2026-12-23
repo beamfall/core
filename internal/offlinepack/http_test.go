@@ -379,8 +379,62 @@ func TestKeyRouteRefusalAfterLosingLibraryAccessAuditsCaller(t *testing.T) {
 		},
 		Operation: keyAuditOperation,
 		Outcome:   AuditRefused,
+		PackID:    string(pack.ID),
+		At:        clock(),
 	}
 	if audit.records[0] != want {
 		t.Fatalf("key audit record = %+v, want %+v", audit.records[0], want)
+	}
+}
+
+func TestPackRoutesSetCacheControlNoStoreAndSeparateUnauthenticatedKeyNoise(t *testing.T) {
+	svc, authService, _, clock := newFixture(t)
+	ctx := context.Background()
+	scope := scopeFor(t, authService, "session-default")
+	pack, err := svc.BuildPack(ctx, scope, BuildPackRequest{
+		TargetKind: TargetKindMedia,
+		TargetRef:  "media-alpha",
+	})
+	if err != nil {
+		t.Fatalf("BuildPack: %v", err)
+	}
+	token, err := svc.IssuePackGrant(ctx, scope, pack.ID)
+	if err != nil {
+		t.Fatalf("IssuePackGrant: %v", err)
+	}
+	audit := &recordingAudit{}
+	handlers := NewHTTPHandlers(svc, authService)
+	handlers.SetAuditRecorder(audit)
+
+	// Manifest, token-Content, Key, and Status must all carry Cache-Control: no-store.
+	if rec := serveManifest(t, handlers, token); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("manifest = %d cache-control=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	if rec := serveContent(t, handlers, token, "media-alpha"); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("ETag") == "" {
+		t.Fatalf("content = %d cache-control=%q etag=%q", rec.Code, rec.Header().Get("Cache-Control"), rec.Header().Get("ETag"))
+	}
+	statusReq := httptest.NewRequest(http.MethodGet, "/api/pack/status/"+token, nil)
+	authenticateOfflineRequest(statusReq)
+	statusRec := httptest.NewRecorder()
+	handlers.Status(statusRec, statusReq)
+	if statusRec.Code != http.StatusOK || statusRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("status = %d cache-control=%q", statusRec.Code, statusRec.Header().Get("Cache-Control"))
+	}
+	// Non-admin owning device session succeeds on /api/pack/key/ with PackID and service clock.
+	if rec := serveKey(t, handlers, token); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("key = %d cache-control=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	if len(audit.records) != 1 || audit.records[0].PackID != string(pack.ID) || !audit.records[0].At.Equal(clock()) {
+		t.Fatalf("key audit = %+v, want PackID=%s At=%v", audit.records, pack.ID, clock())
+	}
+
+	// Unauthenticated probe on /api/pack/key/ is refused 401 without writing an audit record,
+	// even if the audit sink is failing.
+	handlers.SetAuditRecorder(&recordingAudit{err: os.ErrClosed})
+	probeReq := httptest.NewRequest(http.MethodGet, "/api/pack/key/"+token, nil)
+	probeRec := httptest.NewRecorder()
+	handlers.Key(probeRec, probeReq)
+	if probeRec.Code != http.StatusUnauthorized || probeRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unauthenticated key probe = %d cache-control=%q, want 401 no-store", probeRec.Code, probeRec.Header().Get("Cache-Control"))
 	}
 }

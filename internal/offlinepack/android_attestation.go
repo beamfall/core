@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	_ "embed"
 	"encoding/asn1"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -46,7 +47,20 @@ const (
 	// authorizationTagOrigin is KeyMint Tag::ORIGIN; 0 is GENERATED.
 	authorizationTagOrigin = 702
 	keyOriginGenerated     = 0
+	// authorizationTagAttestationApplicationID is KeyMint
+	// Tag::ATTESTATION_APPLICATION_ID: the package names and signing
+	// certificate digests of the app that asked for the attestation.
+	authorizationTagAttestationApplicationID = 709
 )
+
+// AndroidApplication is one Android app the server accepts attestations from:
+// its package name and the SHA-256 of its signing certificate.
+type AndroidApplication struct {
+	Package string
+	// SigningCertSHA256 is the hex SHA-256 of the app's signing certificate,
+	// as `apksigner` prints it; colons and case are ignored.
+	SigningCertSHA256 string
+}
 
 //go:embed google_attestation_roots.pem
 var googleAttestationRootsPEM []byte
@@ -58,6 +72,21 @@ type AndroidKeyAttestationOptions struct {
 	// composition root enables it only on an explicit opt-in in a development
 	// build, never by default.
 	AllowSoftware bool
+	// AllowedApplications, when set, restricts attestations to keys generated
+	// by these apps: the leaf's ATTESTATION_APPLICATION_ID must name only
+	// allowlisted packages and carry only their signing certificate digests. An
+	// empty list leaves the app unchecked, which lets any app on a genuine
+	// device register a device key.
+	AllowedApplications []AndroidApplication
+	// Challenges, when set, makes the attestation challenge a server-issued
+	// single-use nonce bound to the enrollment and Session (see
+	// WithAttestationSession). When nil the challenge is the static enrollment
+	// ID, which a captured chain replays: legacy behavior, for servers whose
+	// clients predate the challenge endpoint.
+	Challenges *AttestationChallenges
+	// AllowStaticChallenge keeps accepting the static enrollment-ID challenge
+	// alongside Challenges, for the transition while clients update.
+	AllowStaticChallenge bool
 	// Status returns Google's current revocation status list. It is
 	// required unless AllowSoftware is set; an error refuses verification.
 	Status func(context.Context) (*AttestationStatusList, error)
@@ -144,8 +173,12 @@ func (v *AndroidKeyAttestationVerifier) VerifyDeviceKey(ctx context.Context, enr
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(desc.AttestationChallenge, []byte(enrollmentID)) {
+	staticChallenge := bytes.Equal(desc.AttestationChallenge, []byte(enrollmentID))
+	switch {
+	case v.opts.Challenges == nil && !staticChallenge:
 		return errors.New("attestation challenge is not the enrollment ID")
+	case v.opts.Challenges != nil && staticChallenge && !v.opts.AllowStaticChallenge:
+		return errors.New("attestation challenge must be a server-issued nonce")
 	}
 	software := false
 	for _, level := range []asn1.Enumerated{desc.AttestationSecurityLevel, desc.KeymasterSecurityLevel} {
@@ -185,7 +218,82 @@ func (v *AndroidKeyAttestationVerifier) VerifyDeviceKey(ctx context.Context, enr
 	if !agree {
 		return errors.New("attested key is not authorized for key agreement")
 	}
-	return leafKeyMatches(chain[0], publicKey)
+	if err := v.checkApplication(softwareList, enforced); err != nil {
+		return err
+	}
+	if err := leafKeyMatches(chain[0], publicKey); err != nil {
+		return err
+	}
+	// The nonce is spent last, so a chain refused for any other reason leaves
+	// it for the device's retry.
+	if v.opts.Challenges != nil && !staticChallenge {
+		return v.opts.Challenges.Redeem(desc.AttestationChallenge, enrollmentID, attestationSession(ctx))
+	}
+	return nil
+}
+
+type attestationPackageInfo struct {
+	PackageName []byte
+	Version     asn1.RawValue
+}
+
+type attestationApplicationID struct {
+	PackageInfos     []attestationPackageInfo `asn1:"set"`
+	SignatureDigests [][]byte                 `asn1:"set"`
+}
+
+func normalizeCertDigest(text string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(text), ":", ""))
+}
+
+// checkApplication enforces AllowedApplications against the leaf's
+// ATTESTATION_APPLICATION_ID. The tag is software-enforced (the Keystore
+// daemon fills it in from the calling UID), so both lists are searched.
+func (v *AndroidKeyAttestationVerifier) checkApplication(lists ...authorizationList) error {
+	if len(v.opts.AllowedApplications) == 0 {
+		return nil
+	}
+	var body []byte
+	for _, list := range lists {
+		if entry, ok := list[authorizationTagAttestationApplicationID]; ok {
+			body = entry
+			break
+		}
+	}
+	if body == nil {
+		return errors.New("attestation does not name the requesting application")
+	}
+	var octets []byte
+	if rest, err := asn1.Unmarshal(body, &octets); err != nil || len(rest) != 0 {
+		return errors.New("attestation application ID is malformed")
+	}
+	var id attestationApplicationID
+	if rest, err := asn1.Unmarshal(octets, &id); err != nil || len(rest) != 0 {
+		return errors.New("attestation application ID is malformed")
+	}
+	if len(id.PackageInfos) == 0 || len(id.SignatureDigests) == 0 {
+		return errors.New("attestation application ID is incomplete")
+	}
+	allowedDigests := map[string]bool{}
+	for _, info := range id.PackageInfos {
+		name := string(info.PackageName)
+		matched := false
+		for _, app := range v.opts.AllowedApplications {
+			if app.Package == name {
+				matched = true
+				allowedDigests[normalizeCertDigest(app.SigningCertSHA256)] = true
+			}
+		}
+		if !matched {
+			return errors.New("attestation was requested by an application that is not allowed")
+		}
+	}
+	for _, digest := range id.SignatureDigests {
+		if !allowedDigests[hex.EncodeToString(digest)] {
+			return errors.New("attestation application is not signed by an allowed certificate")
+		}
+	}
+	return nil
 }
 
 // checkRevocation refuses a chain with any certificate on Google's status

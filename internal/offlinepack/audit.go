@@ -35,6 +35,9 @@ type AuditRecord struct {
 	Operation string
 	Outcome   AuditOutcome
 	PackID    string
+	// At is the service clock's time for the record; zero means the recorder's
+	// own clock.
+	At time.Time
 }
 
 // AuditRecorder is the narrow method set the key route needs: record, or fail.
@@ -59,7 +62,11 @@ func newSlogAuditRecorder(logger *slog.Logger) slogAuditRecorder {
 }
 
 func (r slogAuditRecorder) RecordAudit(ctx context.Context, record AuditRecord) error {
-	entry := slog.NewRecord(time.Now(), slog.LevelInfo, "privileged operation", 0)
+	at := record.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	entry := slog.NewRecord(at, slog.LevelInfo, "privileged operation", 0)
 	entry.AddAttrs(
 		slog.String("operation", record.Operation),
 		slog.String("outcome", string(record.Outcome)),

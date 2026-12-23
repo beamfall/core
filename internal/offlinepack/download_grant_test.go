@@ -5,12 +5,17 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
-	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,7 +43,7 @@ func TestDownloadGrant(t *testing.T) {
 	issue := func(t *testing.T) string {
 		t.Helper()
 		grant, expires, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: packID, MediaID: "media-alpha"})
-		if err != nil || grant == "" || !expires.Equal(svc.now().Add(3*time.Minute)) {
+		if err != nil || grant == "" || !expires.Equal(svc.now().Add(downloadGrantLifetime)) {
 			t.Fatalf("issue valid=%t, expiry=%v, error=%v", grant != "", expires, err)
 		}
 		return grant
@@ -52,8 +57,9 @@ func TestDownloadGrant(t *testing.T) {
 	}
 	assertOutcome := func(t *testing.T, rec *httptest.ResponseRecorder, status int) {
 		t.Helper()
-		if rec.Code != status || bytes.HasPrefix(rec.Body.Bytes(), []byte("BFOP")) != (status == http.StatusOK) {
-			t.Fatalf("response status=%d, ciphertext=%t, want status=%d", rec.Code, bytes.HasPrefix(rec.Body.Bytes(), []byte("BFOP")), status)
+		wantCiphertext := status == http.StatusOK && rec.Body.Len() > 0
+		if rec.Code != status || bytes.HasPrefix(rec.Body.Bytes(), []byte("BFOP")) != wantCiphertext {
+			t.Fatalf("response status=%d, len=%d, ciphertext=%t, want status=%d", rec.Code, rec.Body.Len(), bytes.HasPrefix(rec.Body.Bytes(), []byte("BFOP")), status)
 		}
 		if rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("unexpected response headers: %v", rec.Header())
@@ -61,19 +67,33 @@ func TestDownloadGrant(t *testing.T) {
 	}
 
 	t.Run("cross-pack cannot redeem or burn a grant", func(t *testing.T) {
+		audit.records = nil
 		grant := issue(t)
 		assertOutcome(t, fetch(http.MethodGet, otherPack, grant), http.StatusUnauthorized)
-		assertOutcome(t, fetch(http.MethodGet, packID, grant), http.StatusOK)
+		rec := fetch(http.MethodGet, packID, grant)
+		if rec.Code != http.StatusOK || !bytes.HasPrefix(rec.Body.Bytes(), []byte("BFOP")) {
+			t.Fatalf("full GET status=%d len=%d", rec.Code, rec.Body.Len())
+		}
+		// Full delivery completes and spends the lease.
 		assertOutcome(t, fetch(http.MethodGet, packID, grant), http.StatusUnauthorized)
-		if len(audit.records) != 1 || audit.records[0].Operation != downloadGrantAuditOperation ||
-			audit.records[0].Outcome != AuditSuccess || audit.records[0].PackID != string(packID) ||
-			audit.records[0].Actor.ProfileID != string(scope.ProfileID) || audit.records[0].Actor.DeviceID != string(scope.DeviceID) {
+		if len(audit.records) != 2 ||
+			audit.records[0].Operation != downloadGrantAuditOperation ||
+			audit.records[1].Operation != downloadLeaseCompleteOperation ||
+			audit.records[0].Outcome != AuditSuccess || audit.records[1].Outcome != AuditSuccess ||
+			audit.records[0].PackID != string(packID) || audit.records[1].PackID != string(packID) ||
+			audit.records[0].Actor.ProfileID != string(scope.ProfileID) || audit.records[0].Actor.DeviceID != string(scope.DeviceID) ||
+			!audit.records[0].At.Equal(clock()) {
 			t.Fatalf("unexpected redemption audit: %+v", audit.records)
 		}
 	})
-	t.Run("HEAD and cookies cannot redeem", func(t *testing.T) {
+	t.Run("HEAD serves metadata without spending lease; cookies and POST cannot redeem", func(t *testing.T) {
 		grant := issue(t)
-		assertOutcome(t, fetch(http.MethodHead, packID, grant), http.StatusMethodNotAllowed)
+		head := fetch(http.MethodHead, packID, grant)
+		if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("ETag") == "" ||
+			head.Header().Get("Accept-Ranges") != "bytes" || head.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("HEAD status=%d len=%d headers=%v", head.Code, head.Body.Len(), head.Header())
+		}
+		assertOutcome(t, fetch(http.MethodPost, packID, grant), http.StatusMethodNotAllowed)
 		req := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(packID)+"/media-alpha", nil)
 		req.Header.Set("Cookie", DownloadGrantHeader+"="+grant)
 		rec := httptest.NewRecorder()
@@ -81,49 +101,31 @@ func TestDownloadGrant(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("grant cookie status=%d", rec.Code)
 		}
-		assertOutcome(t, fetch(http.MethodGet, packID, grant), http.StatusOK)
+		// Lease is still alive after HEAD and cookie attempt.
+		full := fetch(http.MethodGet, packID, grant)
+		if full.Code != http.StatusOK || !bytes.HasPrefix(full.Body.Bytes(), []byte("BFOP")) {
+			t.Fatalf("GET after HEAD status=%d len=%d", full.Code, full.Body.Len())
+		}
 	})
 	t.Run("expires at the deadline", func(t *testing.T) {
 		grant := issue(t)
-		svc.now = func() time.Time { return clock().Add(3 * time.Minute) }
+		svc.now = func() time.Time { return clock().Add(downloadGrantLifetime) }
 		t.Cleanup(func() { svc.now = clock })
 		assertOutcome(t, fetch(http.MethodGet, packID, grant), http.StatusUnauthorized)
 	})
-	t.Run("concurrent requests have exactly one winner", func(t *testing.T) {
-		grant := issue(t)
-		gate := &gatedDownloadGrantConsume{Store: st, arrived: make(chan struct{}, 2), release: make(chan struct{})}
-		svc.store = gate
-		defer func() { svc.store = st }()
-		responses := make(chan *httptest.ResponseRecorder, 2)
-		for range 2 {
-			go func() { responses <- fetch(http.MethodGet, packID, grant) }()
-		}
-		timeout := time.NewTimer(10 * time.Second)
-		defer timeout.Stop()
-		for range 2 {
-			select {
-			case <-gate.arrived:
-			case <-timeout.C:
-				close(gate.release)
-				<-responses
-				<-responses
-				t.Fatal("both requests must reach the atomic consume")
-			}
-		}
-		close(gate.release)
-		first, second := <-responses, <-responses
-		if second.Code == http.StatusOK {
-			first, second = second, first
-		}
-		assertOutcome(t, first, http.StatusOK)
-		assertOutcome(t, second, http.StatusUnauthorized)
-	})
-	t.Run("audit failure spends the grant without releasing bytes", func(t *testing.T) {
+	t.Run("audit failure fails closed without releasing bytes and stays retryable", func(t *testing.T) {
 		grant := issue(t)
 		handler.SetAuditRecorder(&recordingAudit{err: errors.New("injected audit failure")})
 		t.Cleanup(func() { handler.SetAuditRecorder(audit) })
 		assertOutcome(t, fetch(http.MethodGet, packID, grant), http.StatusServiceUnavailable)
-		assertOutcome(t, fetch(http.MethodGet, packID, grant), http.StatusUnauthorized)
+		// Still fails closed while audit is broken.
+		assertOutcome(t, fetch(http.MethodGet, packID, grant), http.StatusServiceUnavailable)
+		// Once audit recovers, the unstarted lease serves normally.
+		handler.SetAuditRecorder(audit)
+		full := fetch(http.MethodGet, packID, grant)
+		if full.Code != http.StatusOK || !bytes.HasPrefix(full.Body.Bytes(), []byte("BFOP")) {
+			t.Fatalf("GET after audit recovery status=%d", full.Code)
+		}
 	})
 	t.Run("member revocation cannot be undone by re-enabling", func(t *testing.T) {
 		grant := issue(t)
@@ -146,24 +148,375 @@ func TestDownloadGrant(t *testing.T) {
 	})
 }
 
+func TestDownloadLeaseRangeResumeETagIfRangeAndByteCap(t *testing.T) {
+	ctx := t.Context()
+	svc, authService, st, _ := newFixture(t)
+	scope := scopeFor(t, authService, "session-default")
+	pack, err := svc.BuildPack(ctx, scope, BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHTTPHandlers(svc, authService)
+	audit := &recordingAudit{}
+	handler.SetAuditRecorder(audit)
+
+	// Reference full ciphertext via token route.
+	token, err := svc.IssuePackGrant(ctx, scope, pack.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullRef := serveContent(t, handler, token, "media-alpha")
+	if fullRef.Code != http.StatusOK {
+		t.Fatalf("ref status=%d", fullRef.Code)
+	}
+	fullBytes := fullRef.Body.Bytes()
+	totalSize := len(fullBytes)
+	if totalSize < 64 {
+		t.Fatalf("expected >= 64 byte BFOP ciphertext, got %d", totalSize)
+	}
+
+	t.Run("multi-chunk Range resume with ETag and If-Range", func(t *testing.T) {
+		audit.records = nil
+		grant, _, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqHead := httptest.NewRequest(http.MethodHead, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+		reqHead.Header.Set(DownloadGrantHeader, grant)
+		headRec := httptest.NewRecorder()
+		handler.Content(headRec, reqHead)
+		if headRec.Code != http.StatusOK {
+			t.Fatalf("HEAD status=%d", headRec.Code)
+		}
+		etag := headRec.Header().Get("ETag")
+		wantETag := `"` + pack.ManifestSHA256 + `-0"`
+		if etag != wantETag {
+			t.Fatalf("ETag = %q, want %q", etag, wantETag)
+		}
+		if gotLen, err := strconv.Atoi(headRec.Header().Get("Content-Length")); err != nil || gotLen != totalSize {
+			t.Fatalf("HEAD Content-Length = %q, want %d", headRec.Header().Get("Content-Length"), totalSize)
+		}
+
+		// Chunk 1: bytes 0-31 with matching If-Range.
+		req1 := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+		req1.Header.Set(DownloadGrantHeader, grant)
+		req1.Header.Set("Range", "bytes=0-31")
+		req1.Header.Set("If-Range", etag)
+		rec1 := httptest.NewRecorder()
+		handler.Content(rec1, req1)
+		if rec1.Code != http.StatusPartialContent || !bytes.Equal(rec1.Body.Bytes(), fullBytes[:32]) {
+			t.Fatalf("chunk 1 status=%d len=%d", rec1.Code, rec1.Body.Len())
+		}
+		if len(audit.records) != 1 || audit.records[0].Operation != downloadGrantAuditOperation {
+			t.Fatalf("after chunk 1 audit = %+v, want 1 start audit (not completed)", audit.records)
+		}
+
+		// Chunk 2: bytes 32-63 with matching If-Range (does not emit duplicate start audit).
+		req2 := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+		req2.Header.Set(DownloadGrantHeader, grant)
+		req2.Header.Set("Range", "bytes=32-63")
+		req2.Header.Set("If-Range", etag)
+		rec2 := httptest.NewRecorder()
+		handler.Content(rec2, req2)
+		if rec2.Code != http.StatusPartialContent || !bytes.Equal(rec2.Body.Bytes(), fullBytes[32:64]) {
+			t.Fatalf("chunk 2 status=%d len=%d", rec2.Code, rec2.Body.Len())
+		}
+		if len(audit.records) != 1 {
+			t.Fatalf("after chunk 2 audit = %+v, want still 1", audit.records)
+		}
+
+		// Final chunk: bytes 64-(totalSize-1) completes and spends the lease.
+		req3 := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+		req3.Header.Set(DownloadGrantHeader, grant)
+		req3.Header.Set("Range", fmt.Sprintf("bytes=64-%d", totalSize-1))
+		req3.Header.Set("If-Range", etag)
+		rec3 := httptest.NewRecorder()
+		handler.Content(rec3, req3)
+		if rec3.Code != http.StatusPartialContent || !bytes.Equal(rec3.Body.Bytes(), fullBytes[64:]) {
+			t.Fatalf("chunk 3 status=%d len=%d", rec3.Code, rec3.Body.Len())
+		}
+		if len(audit.records) != 2 || audit.records[1].Operation != downloadLeaseCompleteOperation {
+			t.Fatalf("after completion audit = %+v, want start + complete", audit.records)
+		}
+		// Lease is now spent.
+		after := fetchDownloadGrant(handler, pack.ID, "media-alpha", grant)
+		if after.Code != http.StatusUnauthorized {
+			t.Fatalf("post-completion GET status=%d, want 401", after.Code)
+		}
+	})
+
+	t.Run("mismatched If-Range serves full 200 representation", func(t *testing.T) {
+		grant, _, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+		req.Header.Set(DownloadGrantHeader, grant)
+		req.Header.Set("Range", "bytes=0-31")
+		req.Header.Set("If-Range", `"stale-etag"`)
+		rec := httptest.NewRecorder()
+		handler.Content(rec, req)
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), fullBytes) {
+			t.Fatalf("mismatched If-Range status=%d len=%d, want 200 full %d", rec.Code, rec.Body.Len(), totalSize)
+		}
+	})
+
+	t.Run("byte cap stops excessive partial re-reads on one lease", func(t *testing.T) {
+		grant, _, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Request bytes 0..(totalSize-2) repeatedly (never reaching final byte).
+		// Cap is 2*totalSize; by the 4th attempt served >= limit -> 403 Forbidden.
+		hitCap := false
+		for range 5 {
+			req := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+			req.Header.Set(DownloadGrantHeader, grant)
+			req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", totalSize-2))
+			rec := httptest.NewRecorder()
+			handler.Content(rec, req)
+			if rec.Code == http.StatusForbidden {
+				hitCap = true
+				break
+			}
+		}
+		if !hitCap {
+			t.Fatal("lease byte cap never triggered 403 Forbidden")
+		}
+	})
+
+	t.Run("live revocation mid-transfer stops chunk 2 immediately", func(t *testing.T) {
+		grant, _, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req1 := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+		req1.Header.Set(DownloadGrantHeader, grant)
+		req1.Header.Set("Range", "bytes=0-15")
+		rec1 := httptest.NewRecorder()
+		handler.Content(rec1, req1)
+		if rec1.Code != http.StatusPartialContent {
+			t.Fatalf("chunk 1 status=%d", rec1.Code)
+		}
+		if err := st.RevokeDevice(ctx, scope.DeviceID); err != nil {
+			t.Fatal(err)
+		}
+		req2 := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+		req2.Header.Set(DownloadGrantHeader, grant)
+		req2.Header.Set("Range", "bytes=16-31")
+		rec2 := httptest.NewRecorder()
+		handler.Content(rec2, req2)
+		if rec2.Code != http.StatusUnauthorized {
+			t.Fatalf("post-revoke chunk 2 status=%d, want 401", rec2.Code)
+		}
+	})
+}
+
+func TestTransferMintAndTransferContentEndpoints(t *testing.T) {
+	ctx := t.Context()
+	svc, authService, _, _ := newFixture(t)
+	scope := scopeFor(t, authService, "session-default")
+	pack, err := svc.BuildPack(ctx, scope, BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := svc.IssuePackGrant(ctx, scope, pack.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHTTPHandlers(svc, authService)
+	audit := &recordingAudit{}
+	handler.SetAuditRecorder(audit)
+
+	// Reference full ciphertext.
+	refRec := serveContent(t, handler, token, "media-alpha")
+	if refRec.Code != http.StatusOK {
+		t.Fatalf("ref status=%d", refRec.Code)
+	}
+	wantBytes := refRec.Body.Bytes()
+
+	// Mint using MobileURLSessionTransferDriver's exact JSON contract:
+	// POST /api/pack/transfer {"contentPath": "/api/pack/content/<signed-grant>/<media_id>"}
+	mintBody := fmt.Sprintf(`{"contentPath":"/api/pack/content/%s/media-alpha"}`, token)
+	mintReq := httptest.NewRequest(http.MethodPost, "/api/pack/transfer", strings.NewReader(mintBody))
+	mintReq.Header.Set("Content-Type", "application/json")
+	authenticateOfflineRequest(mintReq)
+	mintRec := httptest.NewRecorder()
+	handler.TransferMint(mintRec, mintReq)
+	if mintRec.Code != http.StatusOK || mintRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("TransferMint status=%d body=%s cache=%q", mintRec.Code, mintRec.Body.String(), mintRec.Header().Get("Cache-Control"))
+	}
+	var resp struct {
+		Grant     string `json:"grant"`
+		ExpiresAt string `json:"expiresAt"`
+	}
+	if err := json.Unmarshal(mintRec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode mint response: %v", err)
+	}
+	// Verify grant satisfies MobileTransferOriginRule.backgroundRequest charset & length (16..512, [A-Za-z0-9_-]).
+	if len(resp.Grant) < 16 || len(resp.Grant) > 512 || resp.ExpiresAt == "" {
+		t.Fatalf("unexpected mint response: %+v", resp)
+	}
+	for i := range len(resp.Grant) {
+		c := resp.Grant[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			t.Fatalf("grant contains disallowed character %q", c)
+		}
+	}
+	if len(audit.records) != 1 || audit.records[0].Operation != downloadLeaseIssueOperation || audit.records[0].PackID != string(pack.ID) {
+		t.Fatalf("mint audit = %+v", audit.records)
+	}
+
+	// Background URLSession sends NO session headers on HEAD/GET /api/pack/transfer/<grant>.
+	headRec := httptest.NewRecorder()
+	handler.TransferContent(headRec, httptest.NewRequest(http.MethodHead, "/api/pack/transfer/"+resp.Grant, nil))
+	if headRec.Code != http.StatusOK || headRec.Header().Get("ETag") == "" || headRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("TransferContent HEAD status=%d headers=%v", headRec.Code, headRec.Header())
+	}
+
+	// Resume in two Range chunks without session headers.
+	mid := len(wantBytes) / 2
+	r1 := httptest.NewRequest(http.MethodGet, "/api/pack/transfer/"+resp.Grant, nil)
+	r1.Header.Set("Range", fmt.Sprintf("bytes=0-%d", mid-1))
+	r1.Header.Set("If-Range", headRec.Header().Get("ETag"))
+	rec1 := httptest.NewRecorder()
+	handler.TransferContent(rec1, r1)
+	if rec1.Code != http.StatusPartialContent || !bytes.Equal(rec1.Body.Bytes(), wantBytes[:mid]) {
+		t.Fatalf("transfer chunk 1 status=%d len=%d", rec1.Code, rec1.Body.Len())
+	}
+
+	r2 := httptest.NewRequest(http.MethodGet, "/api/pack/transfer/"+resp.Grant, nil)
+	r2.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", mid, len(wantBytes)-1))
+	r2.Header.Set("If-Range", headRec.Header().Get("ETag"))
+	rec2 := httptest.NewRecorder()
+	handler.TransferContent(rec2, r2)
+	if rec2.Code != http.StatusPartialContent || !bytes.Equal(rec2.Body.Bytes(), wantBytes[mid:]) {
+		t.Fatalf("transfer chunk 2 status=%d len=%d", rec2.Code, rec2.Body.Len())
+	}
+
+	// Structured {packId, mediaId, partOrdinal} mint form also works.
+	structReq := httptest.NewRequest(http.MethodPost, "/api/pack/transfer",
+		strings.NewReader(fmt.Sprintf(`{"packId":%q,"mediaId":"media-alpha","partOrdinal":0}`, pack.ID)))
+	structReq.Header.Set("Content-Type", "application/json")
+	authenticateOfflineRequest(structReq)
+	structRec := httptest.NewRecorder()
+	handler.TransferMint(structRec, structReq)
+	if structRec.Code != http.StatusOK {
+		t.Fatalf("structured TransferMint status=%d body=%s", structRec.Code, structRec.Body.String())
+	}
+
+	// Unauthenticated mint is rejected 401.
+	unauthReq := httptest.NewRequest(http.MethodPost, "/api/pack/transfer", strings.NewReader(mintBody))
+	unauthRec := httptest.NewRecorder()
+	handler.TransferMint(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated TransferMint status=%d, want 401", unauthRec.Code)
+	}
+}
+
+func TestAttestationChallengeAndRegisterDeviceKeyHTTP(t *testing.T) {
+	svc, authService, _, clock := newFixture(t)
+	now := clock()
+	f := newAttestationFixture(t)
+	// Align fixture cert validity with service clock (1970-01-01 + 1000s in newFixture).
+	oldTestNow := testNow
+	testNow = now
+	t.Cleanup(func() { testNow = oldTestNow })
+	f = newAttestationFixture(t)
+
+	empty, err := ParseAttestationStatusList([]byte(`{"entries":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenges := NewAttestationChallenges(func() time.Time { return now })
+	android, err := NewAndroidKeyAttestationVerifier(AndroidKeyAttestationOptions{
+		Now:        func() time.Time { return now },
+		roots:      []*x509.Certificate{f.root},
+		Status:     func(context.Context) (*AttestationStatusList, error) { return empty, nil },
+		Challenges: challenges,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	regPath := filepath.Join(t.TempDir(), "verified-keys.json")
+	regKey := []byte("0123456789abcdef0123456789abcdef")
+	registry, err := NewVerifiedDeviceKeyRegistry(regPath, regKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	multi := NewMultiPlatformAttestationVerifier(android, nil)
+	multi.SetVerifiedDeviceKeyRegistry(registry)
+	svc.SetDeviceKeyAttestationVerifier(multi)
+
+	handler := NewHTTPHandlers(svc, authService)
+	handler.SetAttestationChallenges(challenges)
+	handler.SetVerifiedDeviceKeyRegistry(registry)
+
+	// 1. Request ephemeral attestation challenge.
+	chReq := httptest.NewRequest(http.MethodPost, "/api/pack/attestation-challenge", nil)
+	authenticateOfflineRequest(chReq)
+	chRec := httptest.NewRecorder()
+	handler.AttestationChallenge(chRec, chReq)
+	if chRec.Code != http.StatusOK || chRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("AttestationChallenge status=%d body=%s", chRec.Code, chRec.Body.String())
+	}
+	var chResp struct {
+		Challenge string `json:"challenge"`
+		ExpiresAt string `json:"expiresAt"`
+	}
+	if err := json.Unmarshal(chRec.Body.Bytes(), &chResp); err != nil || chResp.Challenge == "" {
+		t.Fatalf("challenge decode: %v, %+v", err, chResp)
+	}
+	nonceBytes, err := base64.RawURLEncoding.DecodeString(chResp.Challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Register device key using the ephemeral challenge.
+	spec := defaultLeaf()
+	spec.challenge = string(nonceBytes)
+	spec.notAfter = now.Add(time.Hour)
+	chain := f.chain(t, spec)
+	pubKey := f.devicePublicKey(t)
+
+	regBody, _ := json.Marshal(map[string]string{
+		"publicKey":   base64.RawURLEncoding.EncodeToString(pubKey),
+		"attestation": base64.RawURLEncoding.EncodeToString(chain),
+	})
+	regReq := httptest.NewRequest(http.MethodPost, "/api/pack/device-key", bytes.NewReader(regBody))
+	authenticateOfflineRequest(regReq)
+	regRec := httptest.NewRecorder()
+	handler.RegisterDeviceKey(regRec, regReq)
+	if regRec.Code != http.StatusOK || regRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("RegisterDeviceKey status=%d body=%s", regRec.Code, regRec.Body.String())
+	}
+
+	// 3. Replaying the exact same attestation fails (single-use nonce consumed).
+	replayReq := httptest.NewRequest(http.MethodPost, "/api/pack/device-key", bytes.NewReader(regBody))
+	authenticateOfflineRequest(replayReq)
+	replayRec := httptest.NewRecorder()
+	handler.RegisterDeviceKey(replayRec, replayReq)
+	if replayRec.Code != http.StatusForbidden {
+		t.Fatalf("replay RegisterDeviceKey status=%d, want 403", replayRec.Code)
+	}
+
+	// 4. Persisted verified key survives reload and authorizes RegisteredDeviceKeyAttestation.
+	reloaded, err := NewVerifiedDeviceKeyRegistry(regPath, regKey)
+	if err != nil {
+		t.Fatalf("reload verified key registry: %v", err)
+	}
+	multiAfterRestart := NewMultiPlatformAttestationVerifier(android, nil)
+	multiAfterRestart.SetVerifiedDeviceKeyRegistry(reloaded)
+	if err := multiAfterRestart.VerifyDeviceKey(context.Background(), "device-tv", pubKey, RegisteredDeviceKeyAttestation); err != nil {
+		t.Fatalf("persisted verified device key failed after restart: %v", err)
+	}
+}
+
 func TestDownloadGrantRefusesNonDeviceScope(t *testing.T) {
 	svc, _, _, _ := newFixture(t)
 	if _, _, err := svc.IssueDownloadGrant(t.Context(), auth.Scope{APITokenID: "api-test"}, store.OfflinePackDownloadTarget{PackID: "pack-test", MediaID: "media-alpha"}); !errors.Is(err, ErrPackNotServable) {
 		t.Fatalf("API token scope returned %v", err)
 	}
-}
-
-// Hold the first request until the second has passed the same live checks.
-type gatedDownloadGrantConsume struct {
-	Store
-	arrived chan struct{}
-	release chan struct{}
-}
-
-func (s *gatedDownloadGrantConsume) ConsumeOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, now time.Time) (bool, error) {
-	s.arrived <- struct{}{}
-	<-s.release
-	return s.Store.ConsumeOfflinePackDownloadGrant(ctx, hash, binding, now)
 }
 
 func TestDownloadGrantOnlyServesIntendedFrozenPart(t *testing.T) {
