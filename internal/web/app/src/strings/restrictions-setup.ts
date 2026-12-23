@@ -112,7 +112,7 @@ export const restrictionsSetupStrings = {
     restrictionsSetupStepPin:
       "Legen Sie unten eine PIN fest. Wer sie kennt, kann eingeschränkte Inhalte zeigen.",
     restrictionsSetupStepLibrary:
-      "Entsperren Sie mit der PIN und schalten Sie dann in Server › Mediatheken „Eingeschränkt“ für die Mediathek ein.",
+      "Entsperren Sie mit der PIN und schalten Sie dann in Server › Bibliotheken „Eingeschränkt“ für die Mediathek ein.",
     restrictionsSetPin: "PIN festlegen",
     restrictionsChangePin: "PIN ändern",
     restrictionsNewPin: "Neue PIN",
@@ -121,7 +121,7 @@ export const restrictionsSetupStrings = {
     restrictionsPinSaved: "PIN gespeichert.",
     restrictionsPinNotSaved: "Die PIN wurde nicht gespeichert. Versuchen Sie es erneut.",
     restrictionsPinNoRevealPath: "Dieses Profil kann keine Einschränkungs-PIN haben.",
-    restrictionsLibrariesLink: "Eingeschränkte Mediatheken in Server › Mediatheken wählen",
+    restrictionsLibrariesLink: "Eingeschränkte Mediatheken in Server › Bibliotheken wählen",
     libraryRestrictedLabel: "Eingeschränkt",
     libraryRestrictedHelp: "Ausgeblendet, bis jemand mit der Einschränkungs-PIN entsperrt.",
     libraryRestrictedTip:

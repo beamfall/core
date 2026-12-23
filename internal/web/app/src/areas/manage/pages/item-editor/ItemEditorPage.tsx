@@ -94,7 +94,8 @@ function ItemEditor({
   const navigate = useNavigate();
   const [advanced] = useAdvancedSettings();
   const [picking, setPicking] = useState(false);
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<(() => void) | null>(null);
+  const leaving = useRef(false);
 
   // A visited tab stays mounted while hidden, so its unsaved edits survive. A
   // tab nobody opened is never mounted, so it sends no requests.
@@ -121,12 +122,13 @@ function ItemEditor({
 
   // Leaving this item with something unsaved asks first.
   const heldBack = useCallback(
-    (path: string) => {
+    (path: string, leave: () => void) => {
+      if (leaving.current) return false;
       const base = itemEditorPath(mediaID);
       const target = path.split(/[?#]/)[0];
       const sameItem = Boolean(mediaID) && (target === base || target.startsWith(`${base}/`));
       if (sameItem || dirty.current.size === 0) return false;
-      setPending(path);
+      setPending(() => leave);
       return true;
     },
     [mediaID],
@@ -139,7 +141,13 @@ function ItemEditor({
     if (!id) return;
     setPicking(false);
     const path = itemEditorPath(id, tab, item?.kind === "entity" ? "entity" : "media");
-    if (!heldBack(path)) navigate(path);
+    if (!heldBack(path, () => navigate(path))) navigate(path);
+  };
+
+  const confirmLeave = () => {
+    leaving.current = true;
+    pending?.();
+    leaving.current = false;
   };
 
   const tabs = ITEM_EDITOR_TABS.filter(
@@ -222,7 +230,7 @@ function ItemEditor({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("itemEditorLeaveStay")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => pending && navigate(pending)}>
+            <AlertDialogAction onClick={confirmLeave}>
               {t("itemEditorLeaveConfirm")}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -237,8 +245,9 @@ function ItemEditor({
 // button is not covered: the router offers no way to hold it.
 function useLeaveGuard(
   dirty: RefObject<ReadonlySet<ItemEditorTab>>,
-  heldBack: (path: string) => boolean,
+  heldBack: (path: string, leave: () => void) => boolean,
 ) {
+  const navigate = useNavigate();
   const root = useHref("/").replace(/\/$/, "");
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
@@ -249,7 +258,14 @@ function useLeaveGuard(
       if (link.hasAttribute("download")) return;
       const url = new URL(link.href);
       if (url.origin !== window.location.origin || !url.pathname.startsWith(`${root}/`)) return;
-      if (heldBack(url.pathname.slice(root.length) + url.search + url.hash)) event.preventDefault();
+      const path = url.pathname.slice(root.length) + url.search + url.hash;
+      // Replaying the click keeps what the address lacks, such as the setting a
+      // search result reveals.
+      const leave = () => (link.isConnected ? link.click() : navigate(path));
+      if (!heldBack(path, leave)) return;
+      event.preventDefault();
+      // The link's own handler must not run yet: it can remove the link.
+      event.stopPropagation();
     };
     const onUnload = (event: BeforeUnloadEvent) => {
       if (dirty.current.size > 0) event.preventDefault();
@@ -260,7 +276,7 @@ function useLeaveGuard(
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("beforeunload", onUnload);
     };
-  }, [root, heldBack, dirty]);
+  }, [root, heldBack, dirty, navigate]);
 }
 
 // Tabs share server state: saving a detail locks it, and choosing artwork

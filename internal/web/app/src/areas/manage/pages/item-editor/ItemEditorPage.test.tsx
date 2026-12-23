@@ -62,8 +62,24 @@ vi.mock("./FieldLocksPanel", () => ({
 }));
 
 function Address() {
-  const { pathname, search, hash } = useLocation();
-  return <output data-testid="address">{`${pathname}${search}${hash}`}</output>;
+  const { pathname, search, hash, state } = useLocation();
+  return (
+    <>
+      <output data-testid="address">{`${pathname}${search}${hash}`}</output>
+      <output data-testid="route-state">{JSON.stringify(state)}</output>
+    </>
+  );
+}
+
+// Like a settings-search result: it carries route state and goes when clicked.
+function VanishingLink() {
+  const [shown, setShown] = useState(true);
+  if (!shown) return null;
+  return (
+    <Link to="/manage/health" state={{ revealSetting: "scan" }} onClick={() => setShown(false)}>
+      Search result
+    </Link>
+  );
 }
 
 function renderAt(path: string) {
@@ -72,6 +88,7 @@ function renderAt(path: string) {
       <I18nProvider>
         <Address />
         <Link to="/manage/health">Menu link</Link>
+        <VanishingLink />
         <Routes>
           <Route path="/manage/items" element={<ItemEditorPage />} />
           <Route path="/manage/items/:mediaID/:tab?" element={<ItemEditorPage />} />
@@ -281,6 +298,18 @@ describe("ItemEditorPage unsaved edits", () => {
     expect(address()).toBe("/manage/items/media-1");
     await user.click(within(dialog).getByRole("button", { name: "Leave without saving" }));
     await waitFor(() => expect(address()).toBe("/manage/health"));
+  });
+
+  it("keeps a held link's route state", async () => {
+    const user = userEvent.setup();
+    renderAt("/manage/items/media-1");
+    await user.type(screen.getByLabelText("details draft"), "unsaved");
+    await user.click(screen.getByRole("link", { name: "Search result" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(address()).toBe("/manage/items/media-1");
+    await user.click(within(dialog).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(address()).toBe("/manage/health"));
+    expect(screen.getByTestId("route-state")).toHaveTextContent('{"revealSetting":"scan"}');
   });
 
   it("does not ask when nothing is unsaved", async () => {
