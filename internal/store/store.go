@@ -691,6 +691,9 @@ type MediaFile struct {
 	// "not recorded" and never matches a real stat.
 	SizeBytes int64
 	ModTime   time.Time
+	// Device is the recorded stat_device (0 when unknown), used by the scan's
+	// per-device missing guard to detect dropped sub-mounts.
+	Device int64
 }
 
 // ImportMediaFile is a file-plane import request resolved by content identity.
@@ -4617,6 +4620,166 @@ func (s *Store) KeepMediaFilesPresentUnder(ctx context.Context, libraryID Librar
 		    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
 	`, timeToMillis(seenAt.UTC()), path, likePrefix, libraryID)
 	return err
+}
+
+// FastPathSnapshot holds the read-only catalog state needed by the scan's
+// fast path to decide whether an unchanged file can skip ImportMediaFile.
+type FastPathSnapshot struct {
+	Media           Media
+	TitleIdentified bool
+	YearIdentified  bool
+	Extra           bool
+	VersionLabel    string
+	Sidecars        []MediaFileSidecarCaption
+	OK              bool
+}
+
+// FastPathMediaSnapshot reads the current Media, file VersionLabel, and
+// recorded sidecars for an unchanged fast-path file without opening a write
+// transaction.
+func (s *Store) FastPathMediaSnapshot(ctx context.Context, libraryID LibraryID, mediaID MediaID, path, fingerprint string, fromCopy bool) (FastPathSnapshot, error) {
+	if libraryID == "" || mediaID == "" || path == "" || fingerprint == "" {
+		return FastPathSnapshot{}, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return FastPathSnapshot{}, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return FastPathSnapshot{}, err
+	}
+	var snap FastPathSnapshot
+	var summary sql.NullString
+	var year sql.NullInt64
+	var titleID, yearID, extra int
+	err = plane.reader.QueryRowContext(ctx, `
+		SELECT id, library_id, title, summary, year, duration_seconds, container, codec, video_width, video_height, media_class, title_identified, year_identified, extra
+		FROM media
+		WHERE id = ? AND library_id = ? AND trashed_at_ms IS NULL
+	`, mediaID, libraryID).Scan(
+		&snap.Media.ID, &snap.Media.LibraryID, &snap.Media.Title, &summary, &year,
+		&snap.Media.DurationSeconds, &snap.Media.Container, &snap.Media.Codec,
+		&snap.Media.VideoWidth, &snap.Media.VideoHeight, &snap.Media.Class,
+		&titleID, &yearID, &extra,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FastPathSnapshot{}, nil
+	}
+	if err != nil {
+		return FastPathSnapshot{}, err
+	}
+	snap.Media.Summary = summary.String
+	if year.Valid {
+		snap.Media.Year = int(year.Int64)
+	}
+	snap.TitleIdentified = titleID != 0
+	snap.YearIdentified = yearID != 0
+	snap.Extra = extra != 0
+
+	if fromCopy {
+		var one int
+		err = plane.reader.QueryRowContext(ctx, `
+			SELECT 1 FROM media_file_copy WHERE path = ? AND content_fingerprint = ?
+		`, path, fingerprint).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return FastPathSnapshot{}, nil
+		}
+		if err != nil {
+			return FastPathSnapshot{}, err
+		}
+		sidecars, err := s.mediaFileCopySidecarsSQL(ctx, path)
+		if err != nil {
+			return FastPathSnapshot{}, err
+		}
+		snap.Sidecars = sidecars
+		snap.OK = true
+		return snap, nil
+	}
+
+	err = plane.reader.QueryRowContext(ctx, `
+		SELECT version_label
+		FROM media_file
+		WHERE media_id = ? AND path = ? AND content_fingerprint = ? AND missing_at_ms IS NULL
+	`, mediaID, path, fingerprint).Scan(&snap.VersionLabel)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FastPathSnapshot{}, nil
+	}
+	if err != nil {
+		return FastPathSnapshot{}, err
+	}
+	sidecars, err := s.mediaFileSidecarCaptionsSQL(ctx, mediaID, fingerprint)
+	if err != nil {
+		return FastPathSnapshot{}, err
+	}
+	snap.Sidecars = sidecars
+	snap.OK = true
+	return snap, nil
+}
+
+// TouchMediaFilesLastSeen batches last_seen_at_ms updates for unchanged
+// fast-path files in a single catalog transaction without rewriting media,
+// provenance, FTS5, or events.db.
+func (s *Store) TouchMediaFilesLastSeen(ctx context.Context, libraryID LibraryID, paths []string, seenAt time.Time) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	if libraryID == "" {
+		return errors.New("library ID is required")
+	}
+	if seenAt.IsZero() {
+		return errors.New("seen time is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	seenMS := timeToMillis(seenAt.UTC())
+	const batchSize = 400
+	for start := 0; start < len(paths); start += batchSize {
+		end := min(start+batchSize, len(paths))
+		batch := paths[start:end]
+		placeholders := strings.Repeat("?,", len(batch)-1) + "?"
+
+		args := make([]any, 0, len(batch)+2)
+		args = append(args, seenMS)
+		for _, p := range batch {
+			args = append(args, filepath.Clean(p))
+		}
+		args = append(args, libraryID)
+
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE media_file
+			SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
+			WHERE missing_at_ms IS NULL
+			  AND path IN (`+placeholders+`)
+			  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
+		`, args...); err != nil { // #nosec G202 -- placeholders are fixed '?' markers
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE media_file_copy
+			SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
+			WHERE path IN (`+placeholders+`)
+			  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+			    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+		`, args...); err != nil { // #nosec G202 -- placeholders are fixed '?' markers
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // MediaFingerprints returns the content-identity values for one Media item's

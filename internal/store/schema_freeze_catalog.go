@@ -280,4 +280,6 @@ package store
 // 'lyrics' rows for cached online lyrics lookups, off the entity-query hot path.
 // CORE-4642 adds 0197_origin_library for per-library node authorization,
 // outside entity queries. The ADR-0011 latency and scale benchmarks passed.
-const schemaFreezeCatalogMigrations = 188
+// CORE-5048 adds 0198_media_fts_update_when, adding WHEN old.title <> new.title
+// to the media_fts_update trigger so unchanged title updates skip FTS5 rewrites.
+const schemaFreezeCatalogMigrations = 189

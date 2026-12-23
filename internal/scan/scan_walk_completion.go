@@ -339,6 +339,11 @@ func (s *scanWalkState) recountedOnResume(lastPath string) map[string]bool {
 // resume point, so the next run still counts the files this one already put
 // in the catalog (CORE-2040).
 func (s *scanWalkState) stopped(err error) (Result, error) {
+	if s.ctx.Err() == nil {
+		if touchErr := s.flushTouchMediaFiles(); touchErr != nil && err == nil {
+			err = touchErr
+		}
+	}
 	err = s.flushDeferredArtworkOnYield(err)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		// The resumed run skips the Media this one finished, so their

@@ -233,6 +233,7 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 		scanStarted = time.Now().UTC()
 	}
 	var latest []byte
+	var lastProgress store.JobProgress
 	filesThisRun := 0
 	// The budget counts from the run's first checkpoint, not from the claim:
 	// a resumed run walks the whole tree up to its checkpoint again before it
@@ -240,6 +241,11 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 	// the budget, so every run yielded at its first checkpoint and a scan
 	// advanced by a few files per attempt (CORE-2353).
 	var workStarted time.Time
+	var lastCheckpointAt time.Time
+	const (
+		checkpointFlushEvery    = 25
+		checkpointFlushInterval = 2 * time.Second
+	)
 	tally := newIdentifyTally(checkpoint.Unidentified)
 	result, err := scanFromCheckpoint(withIdentifyTally(ctx, tally), st, prober, grabber, parsers, interactiveSidecarExts, identifier, localExtractors, metadataHydrators, gov, imageDeriver, req, checkpoint, scanStarted, func(checkpoint jobCheckpoint, progress store.JobProgress) error {
 		checkpoint.Unidentified = tally.snapshotExcluding(checkpoint.rewalked)
@@ -248,15 +254,21 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 			return err
 		}
 		latest = data
-		if err := st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
-			return err
-		}
+		lastProgress = progress
 		filesThisRun++
 		now := scanJobClock()
 		if workStarted.IsZero() {
 			workStarted = now
+			lastCheckpointAt = now
 		}
-		if filesThisRun >= scanJobFileBatchSize || now.Sub(workStarted) >= scanJobRunBudget {
+		yielding := filesThisRun >= scanJobFileBatchSize || now.Sub(workStarted) >= scanJobRunBudget
+		if yielding || filesThisRun%checkpointFlushEvery == 0 || now.Sub(lastCheckpointAt) >= checkpointFlushInterval {
+			if err := st.UpdateJobCheckpoint(ctx, job.ID, job.LeaseOwner, latest, lastProgress, time.Now().UTC()); err != nil {
+				return err
+			}
+			lastCheckpointAt = now
+		}
+		if yielding {
 			return jobs.ErrYielded
 		}
 		return nil

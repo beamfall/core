@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
@@ -358,9 +359,38 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			return err
 		}
 	}
-	media, file, err := s.st.ImportMediaFile(s.ctx, imported)
-	if err != nil {
-		return skipManagedAdmissionInFlight(err, path)
+	var media store.Media
+	var file store.MediaFile
+	_, isBackfillStale := s.backfillStale[stored.MediaID]
+	canTouchOnly := !task.relinked && !task.probe.succeeded && task.phash == "" && !isBackfillStale
+	touched := false
+	if canTouchOnly {
+		snap, snapErr := s.st.FastPathMediaSnapshot(s.ctx, s.req.LibraryID, stored.MediaID, path, stored.ContentFingerprint, stored.FromCopy)
+		if snapErr == nil && snap.OK && sidecarsEqual(snap.Sidecars, imported.Sidecars) {
+			if stored.FromCopy || ((imported.KeepParsedTitle || snap.TitleIdentified || snap.Media.Title == imported.Title) &&
+				(snap.YearIdentified || imported.Year == 0 || snap.Media.Year == imported.Year) &&
+				(!imported.ExtraFromPath || snap.Extra == imported.Extra) &&
+				(imported.DurationSecondsHint <= 0 || snap.Media.DurationSeconds > 0)) {
+				if err := s.touchMediaFile(path); err != nil {
+					return err
+				}
+				media = snap.Media
+				file = store.MediaFile{
+					MediaID:            snap.Media.ID,
+					Path:               path,
+					ContentFingerprint: stored.ContentFingerprint,
+					VersionLabel:       snap.VersionLabel,
+				}
+				touched = true
+			}
+		}
+	}
+	if !touched {
+		var err error
+		media, file, err = s.st.ImportMediaFile(s.ctx, imported)
+		if err != nil {
+			return skipManagedAdmissionInFlight(err, path)
+		}
 	}
 	s.rememberVersionAnchor(versionKey, media.ID, stored.ContentFingerprint, parsed)
 	if stored.FromCopy && s.tagHydrationMarker != "" {
@@ -401,6 +431,48 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		return err
 	}
 	return s.ctx.Err()
+}
+
+const touchBatchSize = 100
+
+func (s *scanWalkState) touchMediaFile(path string) error {
+	s.pendingTouchPaths = append(s.pendingTouchPaths, path)
+	if len(s.pendingTouchPaths) >= touchBatchSize {
+		return s.flushTouchMediaFiles()
+	}
+	return nil
+}
+
+func (s *scanWalkState) flushTouchMediaFiles() error {
+	if len(s.pendingTouchPaths) == 0 {
+		return nil
+	}
+	seenAt := time.Now().UTC()
+	if seenAt.Before(s.scanStarted) {
+		seenAt = s.scanStarted
+	}
+	if err := s.st.TouchMediaFilesLastSeen(s.ctx, s.req.LibraryID, s.pendingTouchPaths, seenAt); err != nil {
+		return err
+	}
+	s.pendingTouchPaths = s.pendingTouchPaths[:0]
+	return nil
+}
+
+func sidecarsEqual(a, b []store.MediaFileSidecarCaption) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].RelPath != b[i].RelPath ||
+			a[i].Kind != b[i].Kind ||
+			a[i].Format != b[i].Format ||
+			a[i].Language != b[i].Language ||
+			a[i].Forced != b[i].Forced ||
+			a[i].SDH != b[i].SDH {
+			return false
+		}
+	}
+	return true
 }
 
 // retryAutoIdentify gives an unchanged file another auto-identify pass when it

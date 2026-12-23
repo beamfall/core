@@ -203,7 +203,7 @@ var localArtworkExts = []string{"jpg", "jpeg", "png", "webp"}
 // the file's own directory and keeps no state, so the walker and the consumer
 // may call it concurrently.
 func isLocalArtworkSidecar(path string) bool {
-	lower := strings.ToLower(filepath.Base(path))
+	lower := normalizedStem(filepath.Base(path))
 	ext := strings.TrimPrefix(filepath.Ext(lower), ".")
 	if !slices.Contains(localArtworkExts, ext) {
 		return false
@@ -267,7 +267,7 @@ func dirHasMediaStem(dir string, stems []string) bool {
 		if entry.IsDir() || !mediaExtensions[ext] || imageExtensions[ext] {
 			continue
 		}
-		if slices.Contains(stems, strings.ToLower(titleFromPath(name))) {
+		if slices.Contains(stems, normalizedStem(titleFromPath(name))) {
 			return true
 		}
 	}
@@ -303,7 +303,7 @@ func (d *sidecarDiscovery) artworkDir(dir string) *localArtworkDir {
 	index := &localArtworkDir{files: map[string]string{}}
 	for _, entry := range d.entries(dir) {
 		name := entry.Name()
-		lower := strings.ToLower(name)
+		lower := normalizedStem(name)
 		if entry.IsDir() {
 			if lower == "extrafanart" && index.extrafanart == "" {
 				index.extrafanart = name
@@ -359,7 +359,7 @@ func (d *sidecarDiscovery) firstExtrafanart(dir string, index *localArtworkDir) 
 func (d *sidecarDiscovery) localArtworkFor(mediaPath string) map[string]string {
 	dir := filepath.Dir(mediaPath)
 	index := d.artworkDir(dir)
-	stem := strings.ToLower(titleFromPath(mediaPath))
+	stem := normalizedStem(titleFromPath(mediaPath))
 	out := map[string]string{}
 	for _, row := range localArtworkVocabulary {
 		if row.Slot == "" || out[row.Slot] != "" {

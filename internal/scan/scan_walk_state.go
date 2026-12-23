@@ -135,6 +135,9 @@ type scanWalkState struct {
 	// keepPresentFailed is set when a path the walk could not judge could
 	// not be kept present either, so the missing pass must not run.
 	keepPresentFailed atomic.Bool
+	// pendingTouchPaths batches unchanged fast-path files for a single
+	// TouchMediaFilesLastSeen transaction instead of per-file ImportMediaFile.
+	pendingTouchPaths []string
 }
 
 func (s *scanWalkState) acquireBudget(ctx context.Context) error {
@@ -229,7 +232,15 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	if s.imageRule.skips(path) {
 		return nil, nil
 	}
-	if now().Sub(info.ModTime()) < stabilityWindow {
+	currentNow := now()
+	if info.ModTime().After(currentNow) {
+		slog.Warn("scan: file has future modification time (clock skew); checking stability",
+			"library", string(s.req.LibraryID), "path", path, "mtime", info.ModTime(), "now", currentNow)
+		if !s.stableAcrossWait(path, info, futureMtimeStabilityWait) {
+			s.keepPresent(path)
+			return nil, nil
+		}
+	} else if currentNow.Sub(info.ModTime()) < stabilityWindow {
 		// Still being written: a catalogued file stays present until a
 		// later scan sees it settle.
 		s.keepPresent(path)
@@ -242,6 +253,25 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 		info: fileStat{size: info.Size(), modTime: mtime, identity: fileIdentityOf(info)},
 		done: make(chan struct{}),
 	}, nil
+}
+
+var futureMtimeStabilityWait = 100 * time.Millisecond
+
+func (s *scanWalkState) stableAcrossWait(path string, initial fs.FileInfo, wait time.Duration) bool {
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-s.ctx.Done():
+			timer.Stop()
+			return false
+		}
+	}
+	second, err := os.Lstat(path)
+	if err != nil || !second.Mode().IsRegular() {
+		return false
+	}
+	return second.Size() == initial.Size() && second.ModTime().Equal(initial.ModTime())
 }
 
 func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {

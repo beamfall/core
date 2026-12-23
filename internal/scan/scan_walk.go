@@ -234,6 +234,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	if err != nil {
 		return state.stopped(err)
 	}
+	if err := state.flushTouchMediaFiles(); err != nil {
+		return state.stopped(err)
+	}
 	if err := state.flushPendingParts(); err != nil {
 		return state.stopped(err)
 	}
@@ -343,14 +346,15 @@ const (
 // markMissingIfPlausible runs the post-walk missing pass only when the walk
 // result is believable, after the caller has validated root readability.
 // A root that walked no media files while it still has present rows, or a
-// pass tripping the missing-ratio guard, skips marking with a warning. Paths
-// the walk could not verify were kept present as it went (keepPresent).
+// pass tripping the missing-ratio guard (globally or per-device) or empty-
+// transition guard, skips marking with a warning. Paths the walk could not
+// verify were kept present as it went (keepPresent).
 func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 	if s.keepPresentFailed.Load() {
 		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", "an unverified path could not be kept present")
 		return nil
 	}
-	present, stale, err := s.presentFilesUnderRoot(scanStarted)
+	present, stale, byDevice, err := s.presentFilesUnderRoot(scanStarted)
 	if err != nil {
 		return err
 	}
@@ -358,7 +362,11 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 	if s.prunedBeforeCheckpoint {
 		walked++
 	}
-	if reason := missingPassSkipReason(present, stale, walked); reason != "" {
+	var rootDev int64
+	if info, statErr := os.Stat(s.req.Root); statErr == nil {
+		rootDev = fileIdentityOf(info).Device
+	}
+	if reason := missingPassSkipReasonWithDevices(present, stale, walked, rootDev, byDevice); reason != "" {
 		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", reason, "present", present, "unseen", stale)
 		return nil
 	}
@@ -367,6 +375,11 @@ func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
 	}
 	s.result.FilesMissing = stale
 	return nil
+}
+
+type deviceMissingCounts struct {
+	present int
+	stale   int
 }
 
 func checkScanRootReadable(root string) error {
@@ -390,10 +403,11 @@ func checkScanRootReadable(root string) error {
 // out of both counts: the walk skips them on purpose, so they say nothing about
 // the root's health, and counting them would let a library with more artwork
 // than media trip the guard on every rescan and never drop them.
-func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time) (present, stale int, err error) {
+func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time) (present, stale int, byDevice map[int64]deviceMissingCounts, err error) {
 	root := filepath.Clean(s.req.Root)
 	prefix := rootPrefix(root)
 	cutoff := scanStarted.UnixMilli()
+	byDevice = map[int64]deviceMissingCounts{}
 	err = s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
 		if file.Path != root && !strings.HasPrefix(file.Path, prefix) {
 			return nil
@@ -406,9 +420,38 @@ func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time) (present, s
 		if unseen {
 			stale++
 		}
+		if file.Device != 0 {
+			counts := byDevice[file.Device]
+			counts.present++
+			if unseen {
+				counts.stale++
+			}
+			byDevice[file.Device] = counts
+		}
 		return nil
 	})
-	return present, stale, err
+	return present, stale, byDevice, err
+}
+
+func missingPassSkipReasonWithDevices(present, stale, walkedMediaFiles int, rootDev int64, byDevice map[int64]deviceMissingCounts) string {
+	if reason := missingPassSkipReason(present, stale, walkedMediaFiles); reason != "" {
+		return reason
+	}
+	if present >= 2 && stale == present {
+		return fmt.Sprintf("empty-transition guard: all %d present files would be marked missing", present)
+	}
+	for dev, counts := range byDevice {
+		if dev == 0 || counts.stale == 0 {
+			continue
+		}
+		if rootDev != 0 && dev != rootDev && counts.stale == counts.present {
+			return fmt.Sprintf("per-device guard: all %d present files on device %d would be marked missing", counts.present, dev)
+		}
+		if counts.present >= missingRatioGuardMinPresent && float64(counts.stale) > missingRatioGuardThreshold*float64(counts.present) {
+			return fmt.Sprintf("per-device missing-ratio guard: %d of %d present files on device %d would be marked missing (threshold %.0f%%)", counts.stale, counts.present, dev, missingRatioGuardThreshold*100)
+		}
+	}
+	return ""
 }
 
 func missingPassSkipReason(present, stale, walkedMediaFiles int) string {
