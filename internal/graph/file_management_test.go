@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/beamfall/core/internal/auth"
@@ -15,9 +16,40 @@ import (
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
+func TestFileManagementCapabilities(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		formats  []string
+		embedded bool
+		sidecars bool
+	}{
+		{"plain", nil, false, false},
+		{"embedded", []string{"xmp-embedded"}, true, false},
+		{"sidecar", []string{"xmp-sidecar"}, false, true},
+		{"mixed", []string{"vorbis", "mp4", "lrc-sidecar"}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := &sdk.FileManagementSpec{StorageBacked: true}
+			if tc.formats != nil {
+				spec.TagWriteback = &sdk.TagWritebackSpec{Formats: tc.formats}
+			}
+			caps := fileManagementCapabilities(spec, true)
+			if slices.Contains(caps, "manage.files.tags.embedded") != tc.embedded ||
+				slices.Contains(caps, "manage.files.sidecars") != tc.sidecars {
+				t.Fatalf("capabilities = %v", caps)
+			}
+			if got := fileManagementCapabilities(spec, false); got == nil || len(got) != 0 {
+				t.Fatalf("disabled capabilities = %#v, want []", got)
+			}
+		})
+	}
+}
+
 func TestFileManagementGraphQLIntegration(t *testing.T) {
 	ctx := context.Background()
-	st := storetest.Open(t)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	storetest.SetLibraryPlugin(t, dataDir, "library-local", "fixture-music")
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -128,14 +160,6 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	profiles, err := st.Profiles(ctx)
-	if err != nil || len(profiles) == 0 {
-		t.Fatalf("profiles: %v (len=%d)", err, len(profiles))
-	}
-	if _, err := st.CreateLibrary(ctx, "Music", false, "fixture-music", profiles[0].ID); err != nil {
-		t.Fatal(err)
-	}
-
 	openManagerAdminSession(t, st)
 	handler := NewHandler(manifest.NewService(st, nil, reg), auth.NewService(st), st, reg)
 
@@ -154,6 +178,16 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 	}
 	if foundSpec == nil || !foundSpec.StorageBacked || len(foundSpec.Presets) != 1 || foundSpec.TagWriteback == nil {
 		t.Fatalf("expected fileManagementSpec on bound library, got %+v", libs)
+	}
+	wantCaps := []string{"manage.files.browse", "manage.files.rename", "manage.files.organize", "manage.files.move",
+		"manage.files.tags.embedded", "manage.files.sidecars", "manage.files.trash"}
+	if !slices.Equal(foundSpec.Capabilities, wantCaps) {
+		t.Fatalf("capabilities = %v, want %v", foundSpec.Capabilities, wantCaps)
+	}
+	pluginID := "fixture-music"
+	encrypted := handler.libraryFileManagementSpec(store.Library{PluginID: &pluginID, Encrypted: true})
+	if encrypted.StorageBacked || len(encrypted.Capabilities) != 0 || encrypted.TagWriteback.Supported {
+		t.Fatalf("encrypted library advertised disk operations: %+v", encrypted)
 	}
 
 	// 2. MediaManagerItemInfo.diskTags & sidecars
@@ -183,8 +217,8 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 		map[string]any{"libraryID": "library-local"},
 		"fileManagementPolicy", &pol,
 	)
-	if pol.TagWritebackMode != "off" {
-		t.Fatalf("default tagWritebackMode = %q, want off", pol.TagWritebackMode)
+	if pol.TagWritebackMode != "off" || pol.DefaultCollisionPolicy != "fail" {
+		t.Fatalf("default policy = %+v", pol)
 	}
 
 	execGraph(t, handler, authorizeManager,
@@ -199,6 +233,43 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 	)
 	if pol.TagWritebackMode != "manual-only" || !pol.PruneEmptyDirs {
 		t.Fatalf("updated policy = %+v", pol)
+	}
+	var saved FileManagementPolicyInfo
+	execGraph(t, handler, authorizeManager,
+		`query($libraryID:String!){ libraryFileManagementPolicy(libraryID:$libraryID){ libraryID tagWritebackMode defaultCollisionPolicy defaultPresetID customTemplate pruneEmptyDirs coupleSidecars } }`,
+		map[string]any{"libraryID": "library-local"}, "libraryFileManagementPolicy", &saved)
+	if saved.LibraryID != "library-local" || saved.TagWritebackMode != "manual-only" || !saved.PruneEmptyDirs || saved.DefaultCollisionPolicy != "fail" {
+		t.Fatalf("saved policy = %+v", saved)
+	}
+
+	dest := filepath.Join(root, "destination")
+	if err := os.Mkdir(dest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"rename", "move", "trash"} {
+		t.Run(kind, func(t *testing.T) {
+			vars := map[string]any{"libraryID": "library-local", "kind": kind}
+			switch kind {
+			case "rename":
+				vars["renames"] = []map[string]string{{"path": mediaPath, "name": "new.flac"}}
+			case "move":
+				vars["paths"] = []string{mediaPath}
+				vars["destinationFolder"] = dest
+			case "trash":
+				vars["paths"] = []string{mediaPath}
+			}
+			var preview FilePlanPreviewInfo
+			execGraph(t, handler, authorizeManager,
+				`query($libraryID:String!,$kind:String!,$paths:[String!],$destinationFolder:String,$renames:[FilePlanRenameInput!]){
+					filePlanPreview(libraryID:$libraryID,kind:$kind,paths:$paths,destinationFolder:$destinationFolder,renames:$renames){
+						planHash kind hasConflicts actions { kind oldPath newPath }
+					}
+				}`, vars, "filePlanPreview", &preview)
+			if preview.PlanHash == "" || preview.Kind != kind || preview.HasConflicts || len(preview.Actions) != 1 ||
+				preview.Actions[0].Kind != kind || preview.Actions[0].OldPath != mediaPath {
+				t.Fatalf("preview = %+v", preview)
+			}
+		})
 	}
 
 	// 4. filePlanPreview + filePlanApply (write-tags) + recentBatches

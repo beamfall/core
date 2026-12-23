@@ -204,6 +204,32 @@ type ParseFilenamesApplyResultInfo struct {
 	LockedCount  int    `json:"lockedCount"`
 }
 
+func fileManagementCapabilities(spec *sdk.FileManagementSpec, storageBacked bool) []string {
+	if !storageBacked {
+		return []string{}
+	}
+	caps := []string{"manage.files.browse", "manage.files.rename", "manage.files.organize", "manage.files.move"}
+	sidecars := len(spec.CompanionSidecars) > 0
+	if tags := spec.TagWriteback; tags != nil {
+		// The SDK's closed format list includes both embedded and sidecar tags.
+		embedded := false
+		for _, format := range tags.Formats {
+			if strings.HasSuffix(format, "-sidecar") {
+				sidecars = true
+			} else {
+				embedded = true
+			}
+		}
+		if embedded {
+			caps = append(caps, "manage.files.tags.embedded")
+		}
+	}
+	if sidecars {
+		caps = append(caps, "manage.files.sidecars")
+	}
+	return append(caps, "manage.files.trash")
+}
+
 func (h *Handler) libraryFileManagementSpec(library store.Library) *FileManagementSpecInfo {
 	if h.plugins == nil || library.PluginID == nil || *library.PluginID == "" {
 		return nil
@@ -214,14 +240,6 @@ func (h *Handler) libraryFileManagementSpec(library store.Library) *FileManageme
 	}
 	spec := bundle.FileManagement
 	storageBacked := spec.StorageBacked && !library.Encrypted
-
-	caps := []string{}
-	if storageBacked {
-		caps = append(caps, "rename", "move", "organize", "trash", "hygiene", "parse-filenames")
-	}
-	if spec.TagWriteback != nil && !library.Encrypted {
-		caps = append(caps, "tag-writeback")
-	}
 
 	presets := make([]FileManagementPresetInfo, 0, len(spec.Presets))
 	for _, p := range spec.Presets {
@@ -269,8 +287,8 @@ func (h *Handler) libraryFileManagementSpec(library store.Library) *FileManageme
 				Ext:      ext,
 				Label:    c.Kind,
 				Group:    c.Kind,
-				Writable: c.RewritePaths,
-				Readonly: !c.RewritePaths,
+				Writable: storageBacked && c.RewritePaths,
+				Readonly: !storageBacked || !c.RewritePaths,
 			})
 		}
 	}
@@ -284,7 +302,7 @@ func (h *Handler) libraryFileManagementSpec(library store.Library) *FileManageme
 			}
 		}
 		tw = &TagWritebackSpecInfo{
-			Supported:      !library.Encrypted,
+			Supported:      storageBacked,
 			DefaultMode:    store.TagWritebackOff,
 			Formats:        append([]string(nil), spec.TagWriteback.Formats...),
 			WritableFields: writableFields,
@@ -310,7 +328,7 @@ func (h *Handler) libraryFileManagementSpec(library store.Library) *FileManageme
 
 	return &FileManagementSpecInfo{
 		StorageBacked:     storageBacked,
-		Capabilities:      caps,
+		Capabilities:      fileManagementCapabilities(spec, storageBacked),
 		Presets:           presets,
 		Tokens:            tokens,
 		FolderUnitMode:    folderUnitMode,
