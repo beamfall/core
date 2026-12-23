@@ -908,6 +908,7 @@ func (r *Runner) SampleClip(ctx context.Context, src string, offsets []float64, 
 			offset = 0
 		}
 		args = append(args,
+			"-threads", "1",
 			"-protocol_whitelist", productionProtocolAllowlist,
 			"-ss", fmt.Sprintf("%.3f", offset),
 			"-t", dur,

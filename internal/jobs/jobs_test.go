@@ -485,3 +485,35 @@ func TestRegistrySinceNeverPrecedesNow(t *testing.T) {
 		t.Fatalf("since = %v, want %v", got, now)
 	}
 }
+
+func TestRegistryRunOneRefusedDoesNotEmitEventsOrIncrementAttempts(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	now := time.Unix(100, 0).UTC()
+	if _, err := st.EnqueueJob(ctx, store.Job{ID: "job-refused-runner", Kind: "asset-sweep", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := NewRegistry(st, "worker")
+	registry.Register("asset-sweep", func(context.Context, store.Job) (Result, error) {
+		return Result{Refused: true, RunAfter: now.Add(30 * time.Second)}, ErrYielded
+	})
+
+	if _, err := registry.RunOne(ctx, nil, now); err != nil {
+		t.Fatalf("RunOne returned error: %v", err)
+	}
+	job, err := st.Job(ctx, "job-refused-runner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != store.JobStatusYielded || job.Attempts != 1 {
+		t.Fatalf("job = %+v, want yielded with 1 attempt", job)
+	}
+	events, err := st.ListJobEvents(ctx, "job-refused-runner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Type != "queued" {
+		t.Fatalf("events = %#v, want only queued event", events)
+	}
+}

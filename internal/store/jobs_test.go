@@ -826,3 +826,59 @@ func TestHasRunnableJob(t *testing.T) {
 	}
 	check("scan", now, false)
 }
+
+func TestRefuseJobDropsClaimEventAndAttemptCount(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Unix(100, 0).UTC()
+
+	if _, err := st.EnqueueJob(ctx, Job{
+		ID:        "job-refuse",
+		Kind:      "asset-sweep",
+		Class:     JobClassBackground,
+		CreatedAt: now,
+		RunAfter:  now,
+	}); err != nil {
+		t.Fatalf("EnqueueJob: %v", err)
+	}
+
+	for i := range 3 {
+		at := now.Add(time.Duration(i) * 30 * time.Second)
+		claimed, err := st.ClaimNextJob(ctx, "worker", []JobClass{JobClassBackground}, at)
+		if err != nil {
+			t.Fatalf("ClaimNextJob %d: %v", i, err)
+		}
+		if err := st.RefuseJob(ctx, claimed.ID, claimed.LeaseOwner, at.Add(30*time.Second), at); err != nil {
+			t.Fatalf("RefuseJob %d: %v", i, err)
+		}
+	}
+
+	job, err := st.Job(ctx, "job-refuse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != JobStatusYielded {
+		t.Fatalf("Status = %q, want yielded", job.Status)
+	}
+	if job.Attempts != 3 {
+		t.Fatalf("Attempts = %d, want 3 (monotonic ABA fence)", job.Attempts)
+	}
+	var yieldCount int
+	if err := st.eventsR.QueryRowContext(ctx, `SELECT yield_count FROM job WHERE id = 'job-refuse'`).Scan(&yieldCount); err != nil {
+		t.Fatal(err)
+	}
+	if yieldCount != 3 {
+		t.Fatalf("yield_count = %d, want 3 after 3 refusals", yieldCount)
+	}
+	events, err := st.ListJobEvents(ctx, "job-refuse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Type != "queued" {
+		t.Fatalf("events = %#v, want only initial queued event", events)
+	}
+}

@@ -3442,7 +3442,7 @@ func (a *App) drainBackgroundJobs(ctx context.Context) {
 
 func (a *App) drainBackgroundJobsUntil(ctx, claimsCtx context.Context) {
 	for ctx.Err() == nil && claimsCtx.Err() == nil {
-		if _, err := a.jobs.RunOne(ctx, []store.JobClass{store.JobClassBackground}, time.Now()); err != nil {
+		if _, err := a.jobs.RunOne(ctx, []store.JobClass{store.JobClassInteractive, store.JobClassBackground}, time.Now()); err != nil {
 			if !errors.Is(err, jobs.ErrNoRunnable) && !errors.Is(err, context.Canceled) {
 				a.logger.Error("job run failed", "error", err)
 			}

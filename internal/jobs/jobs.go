@@ -33,6 +33,7 @@ type Store interface {
 	CompleteJob(context.Context, store.JobID, string, time.Time) error
 	FailJob(context.Context, store.JobID, string, string, time.Time) error
 	YieldJob(context.Context, store.JobID, string, []byte, time.Time, time.Time) error
+	RefuseJob(context.Context, store.JobID, string, time.Time, time.Time) error
 	ResumeInterruptedJobs(context.Context, time.Time) (int, error)
 	RecoverExpiredJobLeases(context.Context, time.Time) (int, error)
 }
@@ -203,9 +204,9 @@ func (r *Registry) RunOne(ctx context.Context, classes []store.JobClass, now tim
 		}
 		if result.Refused {
 			r.logger.DebugContext(ctx, "job refused admission", "id", job.ID, "kind", job.Kind)
-		} else {
-			r.logger.InfoContext(ctx, "job yielded", "id", job.ID, "kind", job.Kind)
+			return job, r.store.RefuseJob(bookCtx, job.ID, job.LeaseOwner, runAfter, finishedAt)
 		}
+		r.logger.InfoContext(ctx, "job yielded", "id", job.ID, "kind", job.Kind)
 		return job, r.store.YieldJob(bookCtx, job.ID, job.LeaseOwner, result.Checkpoint, runAfter, finishedAt)
 	}
 	if err != nil {

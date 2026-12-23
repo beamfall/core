@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -757,6 +758,10 @@ func tileHeightFromSheet(sheet io.Reader) (int, error) {
 	return cfg.Height / SheetRows, nil
 }
 
+// previewClipTimeout bounds a single preview clip encode so one pathological
+// file cannot hold the background CPU slot indefinitely.
+var previewClipTimeout = 2 * time.Minute
+
 // GeneratePreviewClip produces the silent sampled preview clip for one Media
 // item, honoring the per-Library toggle (default ON; audio-class Media never
 // gets clips). An existing clip for the same fingerprint means nothing to do.
@@ -778,6 +783,11 @@ func (s *Service) GeneratePreviewClip(ctx context.Context, id store.MediaID) err
 	dst := s.PreviewClipPath(file.ContentFingerprint)
 	if regularFileExists(dst) {
 		return nil
+	}
+	if previewClipTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, previewClipTimeout)
+		defer cancel()
 	}
 	offsets, segmentSeconds := previewOffsets(media.DurationSeconds)
 	contract := fmt.Sprintf("preview:v1:width=%d:fps=%d:segments=%d", previewWidth, previewMaxFPS, previewSegments)
