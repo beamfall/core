@@ -459,6 +459,7 @@ func (s *scanWalkState) flushPendingParts() error {
 	// keeps a group larger than a job's batch from yielding inside it and
 	// resuming onto it again forever (CORE-2195).
 	for _, file := range files {
+		s.recordTextReread(file.Path, media.ID, file.ContentFingerprint)
 		s.result.FilesSeen++
 		s.applyTally(file.Path)
 		s.result.Files = append(s.result.Files, ImportedFile{

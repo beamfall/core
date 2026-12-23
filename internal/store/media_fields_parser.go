@@ -331,51 +331,39 @@ func (s *Store) MarkDamagedTextReread(ctx context.Context, id MediaID, fingerpri
 	return err
 }
 
-// LibraryFilePathsWithDamagedText returns the available file paths of the
-// Library's Media whose title or probe-dependent parser field holds U+FFFD,
-// except files already read again (MarkDamagedTextReread). Probes before
-// CORE-5044 stored it in place of each accented letter of a legacy tag.
-func (s *Store) LibraryFilePathsWithDamagedText(ctx context.Context, libraryID LibraryID) (map[string]struct{}, error) {
-	if libraryID == "" {
-		return nil, errors.New("library ID is required")
+// MediaHasDamagedText reports whether the Media's title or a probe-dependent
+// parser field holds U+FFFD and its file with these bytes was not read again
+// yet (MarkDamagedTextReread). Probes before CORE-5044 stored U+FFFD in place
+// of each accented letter of a legacy tag.
+func (s *Store) MediaHasDamagedText(ctx context.Context, libraryID LibraryID, id MediaID, fingerprint string) (bool, error) {
+	if libraryID == "" || id == "" {
+		return false, errors.New("library ID and media ID are required")
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return nil, err
+		return false, err
 	}
 	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	rows, err := plane.reader.QueryContext(ctx, `
-		SELECT f.path
-		FROM media m
-		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
-		WHERE m.library_id = ?
-		  AND (instr(m.title, char(65533)) > 0 OR EXISTS (
-		    SELECT 1 FROM media_field_provenance p
-		    JOIN media_field_text t ON t.media_id = p.media_id AND t.field = p.field
-		    WHERE p.media_id = m.id AND p.parser_owned = ? AND instr(t.value, char(65533)) > 0
-		  ))
-		  AND NOT EXISTS (
-		    SELECT 1 FROM media_field_provenance r
-		    WHERE r.media_id = m.id AND r.field = ? || f.content_fingerprint
-		  )
-	`, libraryID, parserOwnedProbe, damagedTextRereadPrefix)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]struct{}{}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		out[path] = struct{}{}
-	}
-	return out, rows.Err()
+	var damaged bool
+	err = plane.reader.QueryRowContext(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM media m
+		  WHERE m.id = ?
+		    AND (instr(m.title, char(65533)) > 0 OR EXISTS (
+		      SELECT 1 FROM media_field_provenance p
+		      JOIN media_field_text t ON t.media_id = p.media_id AND t.field = p.field
+		      WHERE p.media_id = m.id AND p.parser_owned = ? AND instr(t.value, char(65533)) > 0
+		    ))
+		    AND NOT EXISTS (
+		      SELECT 1 FROM media_field_provenance r WHERE r.media_id = m.id AND r.field = ?
+		    )
+		)
+	`, id, parserOwnedProbe, damagedTextRereadPrefix+fingerprint).Scan(&damaged)
+	return damaged, err
 }
 
 // parserOwnedFieldsTx returns the Media's parser-owned fields and their

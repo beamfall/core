@@ -144,3 +144,141 @@ func TestRescanRepairsDamagedTagText(t *testing.T) {
 	scan()
 	wantProbes("settled", map[string]int{})
 }
+
+// albumParser makes each folder one multi-part item titled by its album tag.
+type albumParser struct{}
+
+func (albumParser) Parse(path string, probe ParseProbe) (ParsedMedia, bool) {
+	title := probe.Tags["artist"]
+	if title == "" {
+		title = filepath.Base(filepath.Dir(path))
+	}
+	index := 1
+	if filepath.Base(path) == "2.mp3" {
+		index = 2
+	}
+	return ParsedMedia{Title: title, Class: "audio", Index: index, PartGroup: filepath.Dir(path)}, true
+}
+
+func (albumParser) ReadsEmbeddedTags() {}
+
+// TestRescanReadsDamagedPartsOnce: every part of a multi-part item whose title
+// keeps U+FFFD is read again once, and a corrected tag repairs the title.
+func TestRescanReadsDamagedPartsOnce(t *testing.T) {
+	for _, tc := range []struct{ name, after string }{
+		{"genuine", "Udo J\uFFFDrgens"},
+		{"repaired", "Udo Jürgens"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+			for _, name := range []string{"1.mp3", "2.mp3"} {
+				writeScanFile(t, root, filepath.Join("album", name), []byte(name))
+				prober.artists[name] = "Udo J\uFFFDrgens"
+			}
+			st := storetest.Open(t)
+			library, err := st.CreateLibrary(ctx, "Albums", false, "test.albums", "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}, Revealed: true}
+			scan := func() store.Media {
+				t.Helper()
+				clear(prober.probes)
+				result, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.albums": albumParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root})
+				if err != nil || len(result.Files) != 2 || result.Files[0].MediaID != result.Files[1].MediaID {
+					t.Fatalf("scan = %+v, err = %v, want two parts of one Media", result, err)
+				}
+				media, err := st.Media(ctx, result.Files[0].MediaID, filter)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return media
+			}
+			first := scan()
+			for name := range prober.artists {
+				prober.artists[name] = tc.after
+			}
+			second := scan()
+			if want := map[string]int{"1.mp3": 1, "2.mp3": 1}; !maps.Equal(prober.probes, want) {
+				t.Errorf("repair scan probes = %v, want %v", prober.probes, want)
+			}
+			if second.ID != first.ID || second.Title != tc.after {
+				t.Errorf("repaired Media = %s %q, want %s %q", second.ID, second.Title, first.ID, tc.after)
+			}
+			if scan(); len(prober.probes) != 0 {
+				t.Errorf("settled scan probes = %v, want none", prober.probes)
+			}
+		})
+	}
+}
+
+// episodeParser titles each file by its tag, and its Library drops a probe
+// that found no stream.
+type episodeParser struct{}
+
+func (episodeParser) Parse(path string, probe ParseProbe) (ParsedMedia, bool) {
+	title := probe.Tags["artist"]
+	if title == "" {
+		title = filepath.Base(path)
+	}
+	return ParsedMedia{Title: title, Class: "audio"}, true
+}
+
+func (episodeParser) ReadsEmbeddedTags() {}
+
+func (episodeParser) TagHydrationMarker() string { return "complete" }
+
+// settableProber returns the value the test set and counts its probes.
+type settableProber struct {
+	value  ffmpeg.Probe
+	probes int
+}
+
+func (p *settableProber) Probe(context.Context, string) (ffmpeg.Probe, error) {
+	p.probes++
+	return p.value, nil
+}
+
+// TestRescanRetriesDiscardedProbe: a probe the scan discards does not count as
+// reading the damaged tags again.
+func TestRescanRetriesDiscardedProbe(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeScanFile(t, root, "episode.mp3", []byte("episode"))
+	tagged := func(title string) ffmpeg.Probe {
+		return ffmpeg.Probe{AudioCodec: "mp3", DurationSeconds: 60, Tags: map[string]string{"artist": title}}
+	}
+	prober := &settableProber{value: tagged("J\uFFFDrgens")}
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Episodes", false, "test.episodes", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}, Revealed: true}
+	for _, step := range []struct {
+		name   string
+		probe  ffmpeg.Probe
+		title  string
+		probes int
+	}{
+		{"damaged", tagged("J\uFFFDrgens"), "J\uFFFDrgens", 1},
+		{"discarded", ffmpeg.Probe{}, "J\uFFFDrgens", 1},
+		{"repaired", tagged("Jürgens"), "Jürgens", 1},
+		{"settled", tagged("Jürgens"), "Jürgens", 0},
+	} {
+		prober.value, prober.probes = step.probe, 0
+		result, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.episodes": episodeParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root})
+		if err != nil || len(result.Files) != 1 {
+			t.Fatalf("%s scan = %+v, err = %v", step.name, result, err)
+		}
+		media, err := st.Media(ctx, result.Files[0].MediaID, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if media.Title != step.title || prober.probes != step.probes {
+			t.Errorf("%s: title = %q, probes = %d, want %q and %d", step.name, media.Title, prober.probes, step.title, step.probes)
+		}
+	}
+}

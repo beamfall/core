@@ -156,13 +156,6 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		}
 		state.durationlessPaths = durationless
 	}
-	if state.parser != nil && prober != nil {
-		damaged, err := st.LibraryFilePathsWithDamagedText(ctx, req.LibraryID)
-		if err != nil {
-			return Result{}, err
-		}
-		state.damagedTextPaths = damaged
-	}
 	phashless, err := st.LibraryImagePathsWithoutPHash(ctx, req.LibraryID)
 	if err != nil {
 		return Result{}, err

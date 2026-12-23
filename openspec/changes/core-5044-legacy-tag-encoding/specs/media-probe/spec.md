@@ -37,7 +37,7 @@ content is unchanged. A file that was not reached, or could not be probed, SHALL
 #### Scenario: An interrupted scan resumes
 
 - **WHEN** a scan stops after repairing some files and later resumes
-- **THEN** the remaining files are repaired and none is probed a second time
+- **THEN** the remaining files are repaired and no file recorded before the stop is probed again
 
 #### Scenario: A tag that really holds U+FFFD is read once
 

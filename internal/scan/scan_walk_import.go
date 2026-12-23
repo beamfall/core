@@ -100,12 +100,6 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 }
 
 func (s *scanWalkState) consumeTask(task *workerTask) error {
-	if _, damaged := s.damagedTextPaths[task.path]; damaged && task.probe.succeeded {
-		if s.rereadTextPaths == nil {
-			s.rereadTextPaths = map[string]struct{}{}
-		}
-		s.rereadTextPaths[task.path] = struct{}{}
-	}
 	if task.err != nil {
 		return task.err
 	}
@@ -313,6 +307,12 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			return err
 		}
 		parseProbe = cached
+	}
+	if task.damagedText && authoritative {
+		if s.rereadTextPaths == nil {
+			s.rereadTextPaths = map[string]struct{}{}
+		}
+		s.rereadTextPaths[path] = struct{}{}
 	}
 	if s.parser != nil {
 		var refused bool

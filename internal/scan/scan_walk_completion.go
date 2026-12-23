@@ -20,6 +20,17 @@ type completedFile struct {
 	err         error
 }
 
+// recordTextReread records that an imported file's damaged tag text was read
+// again. Without the record a later scan reads the file once more.
+func (s *scanWalkState) recordTextReread(path string, mediaID store.MediaID, fingerprint string) {
+	if _, reread := s.rereadTextPaths[path]; !reread {
+		return
+	}
+	if err := s.st.MarkDamagedTextReread(s.ctx, mediaID, fingerprint); err != nil {
+		slog.Warn("scan: could not record a repeated tag read", "path", path, "error", err)
+	}
+}
+
 func (s *scanWalkState) completeFirst() error {
 	// The file stays pending until its derivation succeeds, so a scan stopped
 	// while waiting still carries it in the resume checkpoint.
@@ -38,13 +49,8 @@ func (s *scanWalkState) completeFirst() error {
 			s.completedFingerprints = map[string]store.MediaID{}
 		}
 		s.completedFingerprints[completed.fingerprint] = completed.mediaID
-		if _, reread := s.rereadTextPaths[completed.path]; reread {
-			// Without the record a later scan reads the file once more.
-			if err := s.st.MarkDamagedTextReread(s.ctx, completed.mediaID, completed.fingerprint); err != nil {
-				slog.Warn("scan: could not record a repeated tag read", "path", completed.path, "error", err)
-			}
-		}
 	}
+	s.recordTextReread(completed.path, completed.mediaID, completed.fingerprint)
 	s.result.FilesSeen++
 	tally := s.applyTally(completed.path)
 	s.result.Files = append(s.result.Files, ImportedFile{
