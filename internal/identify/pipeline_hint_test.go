@@ -73,8 +73,8 @@ func hintedParse(id string) identify.ParsedMedia {
 	}
 }
 
-// A parser-carried tmdb ID identifies by lookup with no search, pins the
-// match and reports hint:filename (CORE-0360).
+// A parser-carried tmdb ID identifies without search or an operator pin
+// and reports hint:filename (CORE-0360).
 func TestAutoIdentifyProviderHintSkipsSearch(t *testing.T) {
 	t.Parallel()
 	engine := &hintEngine{records: map[string]scrape.Result{"603": {Fields: map[string]any{"title": "The Matrix", "year": "1999"}}}}

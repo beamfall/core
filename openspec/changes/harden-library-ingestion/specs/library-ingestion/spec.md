@@ -44,3 +44,39 @@ Core SHALL reject rollback and invalid signatures and limit stale revocation use
 
 - **WHEN** a fetched revocation list has an invalid signature
 - **THEN** Core refuses to trust it even if cached data is available
+
+### Requirement: Guest parser and extension data
+
+Core SHALL pass bounded parse context, consume text and typed fields from matched guests and honor the requested extension point.
+
+#### Scenario: A guest asks for a specific point
+
+- **WHEN** a guest lists extensions with an extension point ID
+- **THEN** only bindings at that point are returned
+
+### Requirement: Bounded child listings
+
+Core SHALL fetch successive offsets for a flat paginated listing, stopping at a short page or the configured item bound.
+
+#### Scenario: The first page fills
+
+- **WHEN** the first page contains 100 rows and the listing permits 200
+- **THEN** Core requests offset 100 and returns at most 200 rows
+
+### Requirement: Incomplete local metadata
+
+Core SHALL keep previously imported metadata and relations when a sidecar parse reports partial input.
+
+#### Scenario: Interrupted write
+
+- **WHEN** the parser recovers only the first part of a sidecar
+- **THEN** the scan leaves its previous signature and credits intact for retry
+
+### Requirement: Resolve external identifiers in manual identification
+
+Core SHALL allow declared identifier lookups to produce a scraper-native candidate for manual review without creating an automatic match.
+
+#### Scenario: A provider resolves a different record key
+
+- **WHEN** a search by parsed identifier resolves to a provider record
+- **THEN** the returned candidate uses the record key for subsequent lookup and refresh

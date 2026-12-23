@@ -4760,22 +4760,24 @@ func (s *Store) TouchMediaFilesLastSeen(ctx context.Context, libraryID LibraryID
 		}
 		args = append(args, libraryID)
 
+		// #nosec G202 -- only fixed '?' markers are interpolated; all paths are bound.
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE media_file
 			SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
 			WHERE missing_at_ms IS NULL
 			  AND path IN (`+placeholders+`)
 			  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
-		`, args...); err != nil { // #nosec G202 -- placeholders are fixed '?' markers
+		`, args...); err != nil {
 			return err
 		}
+		// #nosec G202 -- only fixed '?' markers are interpolated; all paths are bound.
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE media_file_copy
 			SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
 			WHERE path IN (`+placeholders+`)
 			  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
 			    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
-		`, args...); err != nil { // #nosec G202 -- placeholders are fixed '?' markers
+		`, args...); err != nil {
 			return err
 		}
 	}

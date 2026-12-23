@@ -351,7 +351,7 @@ func (s *feedDirectorySearcher) FetchDocument(ctx context.Context, rawURL string
 	return data, err
 }
 
-// FetchResponse implements podcasts.ResponseDoer so the Podcast Index client
+// FetchResponse implements feeds.ResponseDoer so the extended directory client
 // receives HTTP status codes and headers (Cache-Control, Expires, Retry-After)
 // for non-2xx responses as well as 2xx responses.
 func (s *feedDirectorySearcher) FetchResponse(ctx context.Context, rawURL string, headers map[string]string) (feeds.Response, error) {

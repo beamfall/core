@@ -334,11 +334,15 @@ func TestStripTIFFDeepAndSensitiveTags(t *testing.T) {
 		var buf []byte
 		buf = append(buf, 'I', 'I', 42, 0, 8, 0, 0, 0)
 		writeIFD := func(ifdOff int, specs []tiffTagSpec) int {
+			count := len(specs)
+			if count > 65535 {
+				t.Fatal("too many TIFF tags")
+			}
 			need := ifdOff + 2 + 12*len(specs) + 4
 			for len(buf) < need {
 				buf = append(buf, 0)
 			}
-			le.PutUint16(buf[ifdOff:], uint16(len(specs)))
+			le.PutUint16(buf[ifdOff:], uint16(count))
 			dataOff := need
 			for i, s := range specs {
 				ent := ifdOff + 2 + 12*i

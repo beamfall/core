@@ -157,7 +157,8 @@ func (c *RevocationConsumer) cacheWithinGrace(modTime time.Time) bool {
 	if modTime.IsZero() {
 		return false
 	}
-	return c.currentTime().Sub(modTime) <= revocationMaxStaleAge
+	age := c.currentTime().Sub(modTime)
+	return age >= 0 && age <= revocationMaxStaleAge
 }
 
 // URL returns the configured revocation list endpoint URL.

@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
-
-	"github.com/beamfall/core/internal/pluginsurface"
 )
 
 func assertWireContractRoundTrip[T any](t *testing.T, name, canonicalJSON string) T {
@@ -241,21 +239,6 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 	}`)
 
 	// Hostcall envelopes
-	type httpReqEnvelope struct {
-		Method        string            `json:"method"`
-		URL           string            `json:"url"`
-		Headers       map[string]string `json:"headers,omitempty"`
-		SecretHeaders map[string]string `json:"secretHeaders,omitempty"`
-		SecretQuery   map[string]string `json:"secretQuery,omitempty"`
-		Body          string            `json:"body,omitempty"`
-		BodyBase64    string            `json:"bodyBase64,omitempty"`
-	}
-	type httpRespEnvelope struct {
-		StatusCode int               `json:"statusCode"`
-		Headers    map[string]string `json:"headers,omitempty"`
-		Body       string            `json:"body,omitempty"`
-		BodyBase64 string            `json:"bodyBase64,omitempty"`
-	}
 	assertWireContractRoundTrip[httpReqEnvelope](t, "HTTPRequest", `{
 		"method": "POST",
 		"url": "https://api.example.test/v1/items",
@@ -270,21 +253,11 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 		"body": "{\"ok\":true}"
 	}`)
 
-	type stateGetEnvelope struct {
-		Found bool                      `json:"found"`
-		Entry *pluginsurface.StateEntry `json:"entry,omitempty"`
-	}
 	assertWireContractRoundTrip[stateGetEnvelope](t, "StateGetResponse", `{
 		"found": true,
 		"entry": {"key": "cursor", "value": {"page": 2}, "updatedAt": "2026-12-07T12:00:00Z"}
 	}`)
 
-	type extIDLookupReq struct {
-		Queries []pluginsurface.ExternalIDQuery `json:"queries"`
-	}
-	type extIDLookupResp struct {
-		Matches map[string]string `json:"matches"`
-	}
 	assertWireContractRoundTrip[extIDLookupReq](t, "ExternalIDLookupRequest", `{
 		"queries": [{"scheme": "tmdb", "value": "550"}]
 	}`)
@@ -292,13 +265,10 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 		"matches": {"tmdb:550": "media-550"}
 	}`)
 
-	type createColEnvelope struct {
-		Collection CatalogCollection `json:"collection"`
-	}
 	assertWireContractRoundTrip[createColEnvelope](t, "CatalogCreateCollectionResponse", `{
 		"collection": {"id": "col-1", "libraryID": "lib-1", "name": "Favorites", "itemCount": 2}
 	}`)
-	assertWireContractRoundTrip[CatalogMediaItem](t, "CatalogMediaItem", `{
+	assertWireContractRoundTrip[CatalogMediaItem](t, "CatalogMediaSummary", `{
 		"id": "m-1",
 		"libraryID": "lib-1",
 		"title": "Horizon",
@@ -316,26 +286,20 @@ func TestABIWireContractGoldenFixtures(t *testing.T) {
 		"playCount": 1,
 		"updatedAt": "2026-12-07T12:00:00Z"
 	}`)
-	assertWireContractRoundTrip[WASMExtensionBinding](t, "WASMExtensionBinding", `{
+	assertWireContractRoundTrip[WASMExtensionBinding](t, "ExtensionDescriptor", `{
 		"parentPluginID": "parent-plugin",
 		"extensionPointID": "metadata-slot",
 		"childPluginID": "child-meta",
 		"interface": "beamfall.metadata",
 		"interfaceVersion": "1.0.0"
 	}`)
-	type extInvokeReq struct {
-		ChildPluginID    string          `json:"childPluginID"`
-		ExtensionPointID string          `json:"extensionPointID"`
-		Interface        string          `json:"interface,omitempty"`
-		Input            json.RawMessage `json:"input,omitempty"`
-	}
 	assertWireContractRoundTrip[extInvokeReq](t, "ExtensionInvokeRequest", `{
 		"childPluginID": "child-meta",
 		"extensionPointID": "metadata-slot",
 		"interface": "beamfall.metadata",
 		"input": {"id": "m-1"}
 	}`)
-	assertWireContractRoundTrip[WASMExtensionInvokeResponse](t, "WASMExtensionInvokeResponse", `{
+	assertWireContractRoundTrip[WASMExtensionInvokeResponse](t, "ExtensionInvokeResponse", `{
 		"ok": true,
 		"output": {"score": 1},
 		"durationMS": 12,

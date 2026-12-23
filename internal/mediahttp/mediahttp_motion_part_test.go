@@ -83,6 +83,13 @@ func TestDirectStreamsMotionPartOfStill(t *testing.T) {
 		t.Fatalf("still Parts = %+v, want the still and its motion Part", info.Parts)
 	}
 	url := info.Streams[0].URL
+	// This fixture uses opaque bytes, which must never pass the stripper.
+	if rec := f.get(url, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unstrippable still status = %d", rec.Code)
+	}
+	if _, err := f.store.SetConsoleConfig(t.Context(), store.ConsoleConfigPatch{StripPhotoMetadata: new(false)}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if rec := f.get(url, ""); rec.Code != http.StatusOK || rec.Body.String() != "still image bytes" {
 		t.Fatalf("still bytes = %d %q", rec.Code, rec.Body.String())
 	}

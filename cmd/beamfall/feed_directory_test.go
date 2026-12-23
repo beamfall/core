@@ -409,6 +409,13 @@ type directoryTestFetcher struct {
 	extendedURL string
 }
 
+func (f directoryTestFetcher) FetchDocumentResponseLimited(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, admit func() error) (scrape.DocumentResponse, error) {
+	if strings.HasPrefix(rawURL, "https://api.podcastindex.org/") {
+		rawURL = f.extendedURL
+	}
+	return f.Engine.FetchDocumentResponseLimited(ctx, rawURL, headers, maxBytes, admit)
+}
+
 func (f directoryTestFetcher) FetchDocumentLimited(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, admit func() error) ([]byte, *url.URL, error) {
 	if strings.HasPrefix(rawURL, "https://api.podcastindex.org/") {
 		rawURL = f.extendedURL

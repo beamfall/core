@@ -150,6 +150,12 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 		t.Fatalf("CachedOnly = %#v, %v", cachedGot, err)
 	}
 
+	// A clock rollback must not extend grace indefinitely.
+	consumer.now = func() time.Time { return time.Now().Add(-time.Hour) }
+	if future, err := consumer.CachedOnly(); !errors.Is(err, ErrRevocationUnavailable) || future.List.Version != 0 {
+		t.Fatalf("future-dated cache = %#v, %v", future, err)
+	}
+
 	// After 24h grace expires, both Check (503) and CachedOnly fail closed.
 	consumer.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
 	got, err = consumer.Check(context.Background())

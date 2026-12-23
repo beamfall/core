@@ -17,5 +17,6 @@ func fileIdentity(info fs.FileInfo) (fileID, bool) {
 	if !ok || st == nil {
 		return fileID{}, false
 	}
+	// #nosec G115 -- device numbers are opaque equality keys; sign extension on Darwin is injective.
 	return fileID{dev: uint64(st.Dev), ino: uint64(st.Ino)}, true
 }

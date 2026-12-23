@@ -322,16 +322,6 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	return AutoOutcome{Queued: true, ScraperID: scraper.ID, Decision: decision}, nil
 }
 
-// applyProviderHint resolves the item by a provider ID its parser carried
-// (ParsedMedia.ProviderIDs, a "{tmdb-603}" tag or an NFO uniqueid) before any
-// search (CORE-0360). Only a provider that is the scraper's own record ID —
-// its LookupByIDTemplate entry is the LookupTemplate itself — is used, so the
-// hint is the candidate ID the lookup and every later refresh run with. The
-// match applies without scoring, is pinned like an operator Fix Match so a
-// rescan keeps it, and reports MatchSource "hint:<HintSource>". A lookup that
-// finds nothing (a stale or mistyped ID) is logged and the search runs as if
-// no hint had been carried; nothing is queued for the hint. The caller has
-// already checked the operator pin, which the hint never overrides.
 func containsFold(values []string, target string) bool {
 	for _, v := range values {
 		if strings.EqualFold(strings.TrimSpace(v), target) {
@@ -341,6 +331,9 @@ func containsFold(values []string, target string) bool {
 	return false
 }
 
+// applyProviderHint tries native record IDs before search (CORE-0360) so
+// refresh can reuse the candidate ID. A hint never creates an operator pin.
+// Unresolved hints fall through to search; implausible NFO years need review.
 func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, pluginID, fingerprint string, scraper plugin.ScraperSpec, parsed ParsedMedia) (AutoOutcome, bool, error) {
 	ids := nativeHintIDs(scraper, parsed.ProviderIDs)
 	if len(ids) == 0 {
