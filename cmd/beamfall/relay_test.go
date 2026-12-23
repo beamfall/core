@@ -101,7 +101,7 @@ func TestRelayCommand(t *testing.T) {
 	want("home.example.com", "", "", "status")
 	want("", "--replace", other, "connect", "--no-check", "-")
 	want("home.example.com", "", "", "status")
-	want("Saved.", "", other, "connect", "--no-check", "--replace", "-")
+	want("hostname changed from home.example.com", "", other, "connect", "--no-check", "--replace", "-")
 	want("tv.example.com", "", "", "status")
 	want("", "nothing was saved", home, "connect", "--replace", "-")
 	want("tv.example.com", "", "", "status")

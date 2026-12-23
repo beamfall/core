@@ -114,6 +114,7 @@ func relayConnect(ctx context.Context, dataDir, source string, stdin io.Reader, 
 			return err
 		}
 	}
+	previous, _, _ := config.LoadSavedRelay(dataDir) // empty when there is none or it is damaged
 	staged, err := config.StageRelayConnection(dataDir, connection)
 	if err != nil {
 		return err
@@ -127,6 +128,9 @@ func relayConnect(ctx context.Context, dataDir, source string, stdin io.Reader, 
 	}
 	if err := staged.Commit(); err != nil {
 		return err
+	}
+	if previous.Hostname != "" && previous.Hostname != connection.Hostname {
+		_, _ = fmt.Fprintf(stdout, "The hostname changed from %s. If the server uses a relay certificate (BEAMFALL_RELAY_TLS_BUNDLE), it was issued for the old name: replace it with one for %s, or remove the setting.\n", previous.Hostname, connection.Hostname)
 	}
 	_, err = fmt.Fprintf(stdout, "Saved. Start Beamfall; the Console reports when it is connected as %s.\nBrowsers, Cast and Android playback also need a public certificate: see `beamfall relay certificate-request --help`.\nDelete the connection file: it holds this server's relay secret.\n", connection.Hostname)
 	return err

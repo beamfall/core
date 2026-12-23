@@ -182,6 +182,9 @@ func TestSavedRelayConnectionAtStartup(t *testing.T) {
 	if cfg, err = Load([]string{"--data-dir", dir}, noEnv); err != nil || cfg.RemoteAccess.RelayConfigured() {
 		t.Fatalf("after removal: %+v, %v", cfg.RemoteAccess.Relay, err)
 	}
+	if _, err := Load([]string{"--data-dir", dir, "--relay-tls-bundle", "chain.pem"}, noEnv); err == nil || !strings.Contains(err.Error(), "remove BEAMFALL_RELAY_TLS_BUNDLE or --relay-tls-bundle") {
+		t.Fatalf("a relay certificate without a relay: %v", err)
+	}
 }
 
 func TestRelayConnectionReplaceNeedsConsent(t *testing.T) {

@@ -55,7 +55,9 @@ with the same request. The server picks up a replaced file without a restart.
 
 ## Change, back up or remove
 
-- **Another relay or hostname:** run `connect` with the new file and `--replace`.
+- **Another relay or hostname:** run `connect` with the new file and `--replace`. After a hostname
+  change, a public certificate for the old name no longer works: request a new one, or remove
+  `BEAMFALL_RELAY_TLS_BUNDLE`.
 - **Settings:** a relay endpoint set with `BEAMFALL_RELAY_ENDPOINT` or `--relay-endpoint` takes
   priority over the saved connection.
 - **Backups:** an encrypted Backup Set includes the relay connection, so a restored server connects
