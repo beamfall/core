@@ -335,6 +335,35 @@ func TestInvalidateHelpersReclaimFilesAndEmitDestroy(t *testing.T) {
 	})
 }
 
+func TestStorageReservationsCompeteAndRelease(t *testing.T) {
+	for _, q := range []StorageQuota{{Global: 20}, {PerProfile: 20}, {PerDevice: 20}, {MinFreeBytes: 80}} {
+		svc, _, _, _ := newFixture(t)
+		svc.SetStorageQuota(q)
+		svc.freeBytes = func(string) (uint64, error) { return 100, nil }
+		results := make(chan error, 2)
+		builds := []*storageReservation{{profile: "a", device: "x"}, {profile: "a", device: "x"}}
+		if q.PerDevice != 0 {
+			builds[1].profile = "b"
+		}
+		if q.PerProfile != 0 {
+			builds[1].device = "y"
+		}
+		for _, r := range builds {
+			go func() { results <- svc.reserveStorage(t.Context(), r, 12, 12) }()
+		}
+		a, b := <-results, <-results
+		if (a == nil) == (b == nil) {
+			t.Fatalf("quota %+v: want one winner, got %v, %v", q, a, b)
+		}
+		for _, r := range builds {
+			svc.releaseStorage(r)
+		}
+		if err := svc.reserveStorage(t.Context(), builds[0], 12, 12); err != nil {
+			t.Fatalf("reservation leaked: %v", err)
+		}
+	}
+}
+
 func TestStorageQuotaRefusesBuildsOverEachLimit(t *testing.T) {
 	for name, quota := range map[string]StorageQuota{
 		"global":  {Global: 20},

@@ -5,6 +5,7 @@ package encderiv
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +20,7 @@ const (
 	// bfo-<pid>-<random>. The pid lets a later start tell a directory whose
 	// server is gone from one a sibling process still serves.
 	socketDirPrefix = "bfo-"
+	socketDirMarker = ".beamfall-encderiv-v1"
 	// legacySocketDirGrace is how long a directory without a pid in its name
 	// (made before the pid was added) must have gone untouched before the
 	// sweep takes it for an orphan.
@@ -92,17 +94,92 @@ func sweepSocketDirs(parents []string, euid int, alive func(pid int) bool, now t
 			if !ok {
 				continue
 			}
-			if err := os.RemoveAll(path); err != nil {
+			cleaned, err := removeSocketDir(path, euid)
+			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			removed++
+			if cleaned {
+				removed++
+			}
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return removed, fmt.Errorf("encderiv: sweep socket directories: %w", err)
 	}
 	return removed, nil
+}
+
+// Never recurse into arbitrary contents of the shared temporary directory.
+// Validate both rungs before unlinking anything; unmarked legacy runs need
+// the two characteristic sockets to establish their identity.
+func removeSocketDir(path string, euid int) (bool, error) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	var sockets []string
+	var marked, initFound, playlistFound, pair bool
+	for _, dir := range []string{".", unixPairSubdir} {
+		if dir != "." && !pair {
+			break
+		}
+		entries, err := fs.ReadDir(root.FS(), dir)
+		if err != nil {
+			return false, err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			rel := filepath.Join(dir, name)
+			info, err := root.Lstat(rel)
+			if err != nil {
+				return false, err
+			}
+			if uid, ok := ownerUID(info); !ok || uid != euid {
+				return false, nil
+			}
+			switch {
+			case rel == socketDirMarker && info.Mode().IsRegular() && info.Size() == 0 && info.Mode().Perm() == 0o600:
+				marked = true
+			case rel == unixPairSubdir && info.IsDir() && info.Mode().Perm() == 0o700:
+				pair = true
+			case info.Mode()&os.ModeSocket != 0 && socketOutputName(name):
+				sockets = append(sockets, rel)
+				initFound = initFound || rel == liveInitName
+				playlistFound = playlistFound || rel == livePlaylistName
+			default:
+				return false, nil
+			}
+		}
+	}
+	if !marked && (!initFound || !playlistFound) {
+		return false, nil
+	}
+	if pair {
+		sockets = append(sockets, unixPairSubdir)
+	}
+	if marked {
+		sockets = append(sockets, socketDirMarker)
+	}
+	for _, rel := range sockets {
+		if err := root.Remove(rel); err != nil {
+			return false, err
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func socketOutputName(name string) bool {
+	switch name {
+	case liveInitName, livePlaylistName, liveIndexName:
+		return true
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, "seg"), ".m4s"))
+	return err == nil && n >= 0 && name == segmentName(n)
 }
 
 // orphanedSocketDir reports whether path is a socket directory nothing serves.
@@ -126,18 +203,16 @@ func orphanedSocketDir(path, name string, euid int, alive func(int) bool, now ti
 		return false, nil
 	}
 	age := now.Sub(info.ModTime())
-	if age > maxSocketDirAge {
-		return true, nil
-	}
 	rest := strings.TrimPrefix(name, socketDirPrefix)
-	if digits, _, found := strings.Cut(rest, "-"); found {
+	if digits, suffix, found := strings.Cut(rest, "-"); found {
 		pid, err := strconv.Atoi(digits)
-		if err != nil || pid <= 0 {
+		if err != nil || pid <= 0 || suffix == "" {
 			return false, nil
 		}
-		return !alive(pid), nil
+		return age > maxSocketDirAge || !alive(pid), nil
 	}
 	// A name without a pid: made by an older build, whose server cannot be
 	// told from this one's siblings. Take it only once it is long untouched.
-	return age > legacySocketDirGrace, nil
+	_, err = strconv.ParseUint(rest, 10, 32)
+	return err == nil && age > legacySocketDirGrace, nil
 }

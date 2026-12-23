@@ -357,9 +357,29 @@ func TestAppleAppAttestEphemeralChallengeAndDuplicateNonceOID(t *testing.T) {
 		t.Fatal("wrong session accepted Apple ephemeral nonce")
 	}
 	// Right session succeeds once.
-	if err := verifier.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-1"), "device-1", deviceKey.PublicKey().Bytes(), ephemeralAtt); err != nil {
+	reg := VerifiedDeviceKey{EnrollmentID: "device-1", PublicKey: deviceKey.PublicKey().Bytes()}
+	ctx := context.WithValue(WithAttestationSession(t.Context(), "session-1"), registrationEvidenceKey{}, &reg)
+	if err := verifier.VerifyDeviceKey(ctx, "device-1", reg.PublicKey, ephemeralAtt); err != nil {
 		t.Fatalf("Apple ephemeral nonce failed: %v", err)
 	}
+	registry, err := NewVerifiedDeviceKeyRegistry("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Register(reg); err != nil {
+		t.Fatal(err)
+	}
+	multi := NewMultiPlatformAttestationVerifier(nil, verifier)
+	multi.SetVerifiedDeviceKeyRegistry(registry)
+	if err := multi.VerifyDeviceKey(t.Context(), reg.EnrollmentID, reg.PublicKey, RegisteredDeviceKeyAttestation); err != nil {
+		t.Fatal(err)
+	}
+	ids := verifier.opts.AllowedAppIDs
+	verifier.opts.AllowedAppIDs = nil
+	if err := multi.VerifyDeviceKey(t.Context(), reg.EnrollmentID, reg.PublicKey, RegisteredDeviceKeyAttestation); err == nil {
+		t.Fatal("removed Apple application remained authorized")
+	}
+	verifier.opts.AllowedAppIDs = ids
 	// Replay fails (single-use).
 	if err := verifier.VerifyDeviceKey(WithAttestationSession(context.Background(), "session-1"), "device-1", deviceKey.PublicKey().Bytes(), ephemeralAtt); err == nil {
 		t.Fatal("replayed Apple ephemeral nonce was accepted")
@@ -420,8 +440,8 @@ func TestVerifiedDeviceKeyRegistryPersistenceAndMultiPlatform(t *testing.T) {
 
 	multi := NewMultiPlatformAttestationVerifier(nil, nil)
 	multi.SetVerifiedDeviceKeyRegistry(reloaded)
-	if err := multi.VerifyDeviceKey(context.Background(), "device-1", deviceKey.PublicKey().Bytes(), RegisteredDeviceKeyAttestation); err != nil {
-		t.Fatalf("registered device key sentinel failed: %v", err)
+	if err := multi.VerifyDeviceKey(context.Background(), "device-1", deviceKey.PublicKey().Bytes(), RegisteredDeviceKeyAttestation); err == nil {
+		t.Fatal("legacy registration without evidence or verifier accepted")
 	}
 	if err := multi.VerifyDeviceKey(context.Background(), "device-1", otherKey.PublicKey().Bytes(), RegisteredDeviceKeyAttestation); err == nil {
 		t.Fatal("unregistered public key accepted")

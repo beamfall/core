@@ -25,6 +25,12 @@ func TestOfflinePackDownloadGrantPersistsAcrossRestartAndCannotBeRestored(t *tes
 	hash := sha256.Sum256([]byte("synthetic grant secret"))
 	libraries := []LibraryID{"library-local"}
 	issueStoredDownloadGrant(t, source, hash, binding, libraries, now)
+	if ok, err := source.ReserveOfflinePackDownload(ctx, hash, binding, now, 15, 20); err != nil || !ok {
+		t.Fatalf("reserve before restart: %v %v", ok, err)
+	}
+	if complete, err := source.FinishOfflinePackDownload(ctx, hash, 5, 10, 10, 0); err != nil || complete {
+		t.Fatalf("suffix completed grant: %v %v", complete, err)
+	}
 	snapshot, err := source.backupPlaintextForTest(ctx, backupDir)
 	if err != nil {
 		t.Fatal(err)
@@ -38,6 +44,15 @@ func TestOfflinePackDownloadGrantPersistsAcrossRestartAndCannotBeRestored(t *tes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
+	if ok, err := reopened.ReserveOfflinePackDownload(ctx, hash, binding, now, 6, 20); err != nil || ok {
+		t.Fatalf("restart lost charged bytes: %v %v", ok, err)
+	}
+	if ok, err := reopened.ReserveOfflinePackDownload(ctx, hash, binding, now, 5, 20); err != nil || !ok {
+		t.Fatalf("reserve remaining bytes: %v %v", ok, err)
+	}
+	if complete, err := reopened.FinishOfflinePackDownload(ctx, hash, 0, 5, 10, 0); err != nil || !complete {
+		t.Fatalf("restart lost suffix coverage: %v %v", complete, err)
+	}
 	consumed, err := reopened.ConsumeOfflinePackDownloadGrant(ctx, hash, binding, now)
 	if err != nil || !consumed {
 		t.Fatalf("consume after restart = %t, %v", consumed, err)

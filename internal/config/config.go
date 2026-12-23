@@ -85,6 +85,11 @@ type Config struct {
 	// TranscodeScratchMaxBytes caps concurrent live-HLS scratch reservations.
 	// Zero leaves capacity governed by free-space headroom only.
 	TranscodeScratchMaxBytes uint64
+	// Offline pack limits apply to new builds only. Zero leaves each limit unset.
+	OfflinePackGlobalBytes  uint64
+	OfflinePackProfileBytes uint64
+	OfflinePackDeviceBytes  uint64
+	OfflinePackMinFreeBytes uint64
 	// TranscodeScratchHeadroomBytes is the free space live HLS must preserve.
 	// Zero derives max(5 GiB, 10% of the scratch filesystem).
 	TranscodeScratchHeadroomBytes uint64
@@ -598,6 +603,23 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	if value, ok := lookupEnv("BEAMFALL_TRANSCODE_TMP"); ok {
 		cfg.TranscodeScratchDir = strings.TrimSpace(value)
 		cfg.TranscodeScratchDirExplicit = cfg.TranscodeScratchDir != ""
+	}
+	for _, limit := range []struct {
+		key string
+		dst *uint64
+	}{
+		{"BEAMFALL_OFFLINE_PACK_GLOBAL_BYTES", &cfg.OfflinePackGlobalBytes},
+		{"BEAMFALL_OFFLINE_PACK_PROFILE_BYTES", &cfg.OfflinePackProfileBytes},
+		{"BEAMFALL_OFFLINE_PACK_DEVICE_BYTES", &cfg.OfflinePackDeviceBytes},
+		{"BEAMFALL_OFFLINE_PACK_MIN_FREE_BYTES", &cfg.OfflinePackMinFreeBytes},
+	} {
+		if value, ok := lookupEnv(limit.key); ok && value != "" {
+			n, err := strconv.ParseUint(value, 10, 64)
+			if err != nil {
+				return Config{}, fmt.Errorf("invalid %s: must be a non-negative integer", limit.key)
+			}
+			*limit.dst = n
+		}
 	}
 	if value, ok := lookupEnv("BEAMFALL_TRANSCODE_SCRATCH_MAX_BYTES"); ok && value != "" {
 		limit, err := strconv.ParseUint(value, 10, 64)

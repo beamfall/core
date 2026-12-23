@@ -1890,6 +1890,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	offlinePackAuthority.SetIssueEnabled(!cfg.Role.Attached())
 	offlinePacks := offlinepack.NewService(st, offlinePackAuthority, readClock)
+	offlinePacks.SetStorageQuota(offlinepack.StorageQuota{
+		Global: cfg.OfflinePackGlobalBytes, PerProfile: cfg.OfflinePackProfileBytes,
+		PerDevice: cfg.OfflinePackDeviceBytes, MinFreeBytes: cfg.OfflinePackMinFreeBytes,
+	})
 	offlinePacks.SetPackRoot(filepath.Join(cfg.DataDir, store.OfflinePackDirName))
 	// Manifests carry each item's Player Spec without the user layer, for a
 	// client that asks (ADR-0246 §4.3).

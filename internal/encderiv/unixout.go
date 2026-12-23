@@ -157,9 +157,12 @@ type playlistSlot struct {
 // rung, inside the first rung's directory and so inside the confinement the
 // encoder already holds for it).
 func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.UnixConn) (int, error), gate <-chan struct{}, parent string, limit func() int) error {
-	dir, err := unixSocketDir()
+	var dir string
+	var err error
 	if parent != "" {
 		dir, err = unixNestedSocketDir(parent)
+	} else {
+		dir, err = unixSocketDir()
 	}
 	if err != nil {
 		return err
@@ -220,6 +223,10 @@ func unixSocketDir() (string, error) {
 			dir = resolved
 		}
 		if len(dir)+1+unixLongestName < sunPathMax {
+			if err := os.WriteFile(filepath.Join(dir, socketDirMarker), nil, 0o600); err != nil {
+				_ = os.Remove(dir)
+				return "", err
+			}
 			liveSocketDirs.Store(dir, struct{}{})
 			return dir, nil
 		}
@@ -909,7 +916,10 @@ func (o *unixOutput) abort() {
 // directory.
 func (o *unixOutput) close() {
 	o.loops.Wait()
-	_ = os.RemoveAll(o.dir)
+	if filepath.Base(o.dir) != unixPairSubdir {
+		_ = os.Remove(filepath.Join(o.dir, socketDirMarker))
+	}
+	_ = os.Remove(o.dir)
 	liveSocketDirs.Delete(o.dir)
 }
 

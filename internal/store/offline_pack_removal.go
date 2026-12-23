@@ -119,12 +119,12 @@ func (s *Store) OfflinePackStorageUsage(ctx context.Context, profileID ProfileID
 	err := s.catalogR.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(bytes_total), 0),
 		       COALESCE(SUM(CASE WHEN profile_id = ? THEN bytes_total END), 0),
-		       COALESCE(SUM(CASE WHEN profile_id = ? AND device_id = ? THEN bytes_total END), 0)
+		       COALESCE(SUM(CASE WHEN device_id = ? THEN bytes_total END), 0)
 		FROM offline_pack
 		WHERE state IN (?, ?, ?)
 		  AND rev_grant <= 1 AND rev_enrollment <= 1 AND rev_profile <= 1
 		  AND rev_library_policy <= 1 AND rev_backup <= 1`,
-		profileID, profileID, deviceID, OfflinePackPending, OfflinePackBuilding, OfflinePackReady,
+		profileID, deviceID, OfflinePackPending, OfflinePackBuilding, OfflinePackReady,
 	).Scan(&usage.Global, &usage.Profile, &usage.Device)
 	return usage, err
 }

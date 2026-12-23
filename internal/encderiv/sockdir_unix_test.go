@@ -3,6 +3,7 @@
 package encderiv
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,7 +17,7 @@ func mkOrphan(t *testing.T, parent, name string, age time.Duration, now time.Tim
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "seg00000.m4s"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, socketDirMarker), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(filepath.Join(dir, unixPairSubdir), 0o700); err != nil {
@@ -27,6 +28,47 @@ func mkOrphan(t *testing.T, parent, name string, age time.Duration, now time.Tim
 		t.Fatal(err)
 	}
 	return dir
+}
+
+func TestSweepRequiresSocketIdentityAndPreservesForeignContents(t *testing.T) {
+	parent := t.TempDir()
+	now := time.Now()
+	age := maxSocketDirAge + time.Hour
+	unmarked := mkOrphan(t, parent, "bfo-9999-123", age, now)
+	if err := os.Remove(filepath.Join(unmarked, socketDirMarker)); err != nil {
+		t.Fatal(err)
+	}
+	mixed := mkOrphan(t, parent, "bfo-1111-123", age, now)
+	file := filepath.Join(mixed, unixPairSubdir, liveInitName)
+	if err := os.WriteFile(file, []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := sweepSocketDirs([]string{parent}, os.Geteuid(), func(int) bool { return false }, now); err != nil || n != 0 || !exists(unmarked) || !exists(file) {
+		t.Fatalf("unrelated directory or file removed: n=%d err=%v", n, err)
+	}
+}
+
+func TestRemoveLegacySocketDirectory(t *testing.T) {
+	dir, err := unixSocketDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer liveSocketDirs.Delete(dir)
+	defer os.RemoveAll(dir)
+	if err := os.Remove(filepath.Join(dir, socketDirMarker)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{liveInitName, livePlaylistName, segmentName(1)} {
+		l, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, name), Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.SetUnlinkOnClose(false)
+		_ = l.Close()
+	}
+	if removed, err := removeSocketDir(dir, os.Geteuid()); err != nil || !removed || exists(dir) {
+		t.Fatalf("legacy socket directory removal: removed=%v err=%v", removed, err)
+	}
 }
 
 func exists(path string) bool {

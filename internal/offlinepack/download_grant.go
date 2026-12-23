@@ -118,10 +118,18 @@ func (h *HTTPHandlers) authorizeDownload(w http.ResponseWriter, r *http.Request,
 		http.Error(w, message, status)
 		return downloadAuthorization{}, false
 	}
-	if len(values) != 1 || len(values[0]) != base64.RawURLEncoding.EncodedLen(32) || h.auth == nil {
+	if len(values) != 1 || h.auth == nil {
 		return deny(http.StatusUnauthorized, "invalid offline pack grant")
 	}
-	secret, err := decodeCanonicalRawURL(values[0])
+	credential := values[0]
+	if len(credential) != downloadGrantSecretLength {
+		short, bound, ok := parseTransferGrant(credential)
+		if !ok || bound != target {
+			return deny(http.StatusUnauthorized, "invalid offline pack grant")
+		}
+		credential = short
+	}
+	secret, err := decodeCanonicalRawURL(credential)
 	if err != nil {
 		return deny(http.StatusUnauthorized, "invalid offline pack grant")
 	}
@@ -172,13 +180,10 @@ func (h *HTTPHandlers) authorizeDownload(w http.ResponseWriter, r *http.Request,
 	return downloadAuthorization{pack: pack, items: content.items, binding: binding, hash: hash}, true
 }
 
-// downloadLease is the in-memory accounting for one grant. The grant row in the
-// store is the credential; the lease only meters it. Losing it on restart
-// resets the byte meter, never widens what the grant may reach.
+// Only audit deduplication is local. The catalog owns the meter and coverage.
 type downloadLease struct {
 	mu      sync.Mutex
 	started bool
-	served  int64
 	seen    time.Time
 }
 
@@ -240,46 +245,54 @@ func (h *HTTPHandlers) recordLeaseAudit(ctx context.Context, binding store.Offli
 	})
 }
 
-// leaseWriter meters the bytes a lease delivers and refuses to exceed its cap.
+// Reserve the exact response selected by ServeContent, including If-Range
+// fallback, before committing headers. Failure never releases ciphertext.
 type leaseWriter struct {
 	http.ResponseWriter
-	lease   *downloadLease
-	limit   int64
-	status  int
-	written int64
-	failed  bool
+	reserve  func(int64) (bool, error)
+	reserved int64
+	status   int
+	written  int64
+	denied   bool
 }
 
 func (w *leaseWriter) WriteHeader(status int) {
-	if w.status == 0 {
-		w.status = status
+	if w.status != 0 {
+		return
+	}
+	w.status = status
+	if status == http.StatusOK || status == http.StatusPartialContent {
+		length, err := strconv.ParseInt(w.Header().Get("Content-Length"), 10, 64)
+		var ok bool
+		if err == nil && length > 0 {
+			ok, err = w.reserve(length)
+		}
+		if !ok || err != nil {
+			w.denied = true
+			w.Header().Del("Content-Range")
+			w.Header().Del("Content-Type")
+			w.Header().Del("Content-Length")
+			if err != nil {
+				http.Error(w.ResponseWriter, "offline pack unavailable", http.StatusServiceUnavailable)
+			} else {
+				http.Error(w.ResponseWriter, errLeaseByteCap.Error(), http.StatusForbidden)
+			}
+			return
+		}
+		w.reserved = length
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
 
 func (w *leaseWriter) Write(p []byte) (int, error) {
 	if w.status == 0 {
-		w.status = http.StatusOK
+		w.WriteHeader(http.StatusOK)
 	}
-	w.lease.mu.Lock()
-	room := w.limit - w.lease.served
-	if room < 0 {
-		room = 0
+	if w.denied || (w.reserved > 0 && int64(len(p)) > w.reserved-w.written) {
+		return 0, errLeaseByteCap
 	}
-	capped := int64(len(p)) > room
-	if capped {
-		p = p[:room]
-	}
-	w.lease.served += int64(len(p))
-	w.lease.mu.Unlock()
 	n, err := w.ResponseWriter.Write(p)
 	w.written += int64(n)
-	if err == nil && capped {
-		err = errLeaseByteCap
-	}
-	if err != nil {
-		w.failed = true
-	}
 	return n, err
 }
 
@@ -293,32 +306,26 @@ func (w *leaseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 var errLeaseByteCap = errors.New("offline pack lease byte cap reached")
 
-// deliveredFinalByte reports whether the response just served ended at the
-// last byte of a size-byte Part, with every promised byte written.
-func (w *leaseWriter) deliveredFinalByte(size int64) bool {
-	if w.failed || size <= 0 {
-		return false
+func (h *HTTPHandlers) finishLease(ctx context.Context, download downloadAuthorization, w *leaseWriter, size int64) {
+	if w.reserved == 0 {
+		return
 	}
-	switch w.status {
-	case http.StatusOK:
-		return w.written == size
-	case http.StatusPartialContent:
-		var first, last, total int64
-		if _, err := fmt.Sscanf(w.Header().Get("Content-Range"), "bytes %d-%d/%d", &first, &last, &total); err != nil {
-			return false // multipart or unparsable: not a completion
+	var first, last, total int64
+	if w.status == http.StatusPartialContent {
+		if _, err := fmt.Sscanf(w.Header().Get("Content-Range"), "bytes %d-%d/%d", &first, &last, &total); err != nil ||
+			total != size || last-first+1 != w.reserved {
+			return // Multipart framing is charged but never proves full delivery.
 		}
-		return total == size && last == size-1 && w.written == last-first+1
 	}
-	return false
-}
-
-// completeLease audits a finished Part and spends the lease: a grant has no use
-// once its Part has been delivered, and the catalog caps outstanding grants.
-func (h *HTTPHandlers) completeLease(ctx context.Context, download downloadAuthorization) {
 	ctx = context.WithoutCancel(ctx)
+	complete, err := h.svc.store.FinishOfflinePackDownload(ctx, download.hash, first, first+w.written, size, w.reserved-w.written)
+	if err != nil || !complete {
+		return
+	}
 	_ = h.recordLeaseAudit(ctx, download.binding, downloadLeaseCompleteOperation, AuditSuccess)
-	_, _ = h.svc.store.ConsumeOfflinePackDownloadGrant(ctx, download.hash, download.binding, h.svc.now())
-	h.leases.drop(download.hash)
+	if consumed, err := h.svc.store.ConsumeOfflinePackDownloadGrant(ctx, download.hash, download.binding, h.svc.now()); err == nil && consumed {
+		h.leases.drop(download.hash)
+	}
 }
 
 // IssueTransferGrant mints a download grant for target and returns it in the

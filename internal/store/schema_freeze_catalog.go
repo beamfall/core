@@ -280,4 +280,6 @@ package store
 // 'lyrics' rows for cached online lyrics lookups, off the entity-query hot path.
 // CORE-4642 adds 0197_origin_library for per-library node authorization,
 // outside entity queries. The ADR-0011 latency and scale benchmarks passed.
-const schemaFreezeCatalogMigrations = 188
+// CORE-5053 adds 0198_offline_pack_lease_meter on download grants only,
+// outside entity queries.
+const schemaFreezeCatalogMigrations = 189

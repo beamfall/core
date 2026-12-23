@@ -199,6 +199,12 @@ func TestAttestationStatusSourceDiskCacheAcrossRestarts(t *testing.T) {
 	if hits.Load() != 2 {
 		t.Fatalf("expected refresh attempt past 24h (hits=%d)", hits.Load())
 	}
+	// A rollback to after fetched_at still invalidates the offline snapshot.
+	now = testNow.Add(2 * time.Hour)
+	rolled := &AttestationStatusSource{URL: src2.URL, Client: client, Now: src2.Now, CachePath: cachePath, CacheKey: cacheKey}
+	if _, err := rolled.Current(t.Context()); err == nil {
+		t.Fatal("offline restart accepted a clock behind the last failed refresh")
+	}
 
 	// Past 30d max age: fails closed on restart too.
 	now = testNow.Add(attestationStatusMaxAge + time.Hour)
@@ -208,6 +214,15 @@ func TestAttestationStatusSourceDiskCacheAcrossRestarts(t *testing.T) {
 	}
 	if _, err := src3.Current(context.Background()); err == nil {
 		t.Fatal("stale >30d cache did not fail closed")
+	}
+	now = testNow.Add(29 * 24 * time.Hour)
+	restarted := &AttestationStatusSource{
+		URL: src3.URL, Client: client, Now: src3.Now, CachePath: cachePath, CacheKey: cacheKey,
+	}
+	for _, source := range []*AttestationStatusSource{src3, restarted} {
+		if _, err := source.Current(t.Context()); err == nil {
+			t.Fatal("rollback into the freshness window revived an expired list")
+		}
 	}
 
 	// Wall clock stepped back before fetched_at: cache ignored and fails closed offline.
@@ -239,6 +254,19 @@ func TestAttestationStatusSourceDiskCacheAcrossRestarts(t *testing.T) {
 	}
 	if _, err := srcTampered.Current(context.Background()); err == nil {
 		t.Fatal("tampered cache file was trusted")
+	}
+	online.Store(true)
+	now = testNow.Add(32 * 24 * time.Hour)
+	if _, err := srcTampered.Current(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	online.Store(false)
+	if err := os.Remove(cachePath + ".clock"); err != nil {
+		t.Fatal(err)
+	}
+	missingClock := &AttestationStatusSource{URL: src2.URL, Client: client, Now: src2.Now, CachePath: cachePath, CacheKey: cacheKey}
+	if _, err := missingClock.Current(t.Context()); err == nil {
+		t.Fatal("snapshot accepted after losing its clock record")
 	}
 }
 

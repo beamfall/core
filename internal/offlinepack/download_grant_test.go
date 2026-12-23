@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -148,6 +149,12 @@ func TestDownloadGrant(t *testing.T) {
 	})
 }
 
+type failedLeaseConsumption struct{ Store }
+
+func (failedLeaseConsumption) ConsumeOfflinePackDownloadGrant(context.Context, [sha256.Size]byte, store.OfflinePackDownloadBinding, time.Time) (bool, error) {
+	return false, errors.New("injected catalog delete failure")
+}
+
 func TestDownloadLeaseRangeResumeETagIfRangeAndByteCap(t *testing.T) {
 	ctx := t.Context()
 	svc, authService, st, _ := newFixture(t)
@@ -261,6 +268,29 @@ func TestDownloadLeaseRangeResumeETagIfRangeAndByteCap(t *testing.T) {
 		}
 	})
 
+	t.Run("suffix and out of order ranges cannot complete a gap", func(t *testing.T) {
+		grant, _, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		original := svc.store
+		svc.store = failedLeaseConsumption{original}
+		t.Cleanup(func() { svc.store = original })
+		for _, span := range []string{"bytes=-1", "bytes=0-9", "bytes=5-11", fmt.Sprintf("bytes=12-%d", totalSize-2)} {
+			req := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(pack.ID)+"/media-alpha", nil)
+			req.Header.Set(DownloadGrantHeader, grant)
+			req.Header.Set("Range", span)
+			rec := httptest.NewRecorder()
+			NewHTTPHandlers(svc, authService).Content(rec, req)
+			if rec.Code != http.StatusPartialContent {
+				t.Fatalf("span %s status=%d", span, rec.Code)
+			}
+		}
+		if rec := fetchDownloadGrant(NewHTTPHandlers(svc, authService), pack.ID, "media-alpha", grant); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("completed grant replayed after failed delete: %d", rec.Code)
+		}
+	})
+
 	t.Run("byte cap stops excessive partial re-reads on one lease", func(t *testing.T) {
 		grant, _, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha"})
 		if err != nil {
@@ -274,7 +304,7 @@ func TestDownloadLeaseRangeResumeETagIfRangeAndByteCap(t *testing.T) {
 			req.Header.Set(DownloadGrantHeader, grant)
 			req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", totalSize-2))
 			rec := httptest.NewRecorder()
-			handler.Content(rec, req)
+			NewHTTPHandlers(svc, authService).Content(rec, req)
 			if rec.Code == http.StatusForbidden {
 				hitCap = true
 				break
@@ -366,6 +396,23 @@ func TestTransferMintAndTransferContentEndpoints(t *testing.T) {
 	if len(audit.records) != 1 || audit.records[0].Operation != downloadLeaseIssueOperation || audit.records[0].PackID != string(pack.ID) {
 		t.Fatalf("mint audit = %+v", audit.records)
 	}
+	for _, tc := range []struct {
+		path, grant string
+		want        int
+	}{
+		{"media-alpha", resp.Grant, http.StatusOK},
+		{"media-alpha", resp.Grant[:downloadGrantSecretLength], http.StatusOK},
+		{"media-alpha/1", resp.Grant, http.StatusUnauthorized},
+		{"media-alpha", resp.Grant[:downloadGrantSecretLength] + encodeTransferTarget(store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "wrong"}), http.StatusUnauthorized},
+	} {
+		req := httptest.NewRequest(http.MethodHead, transferContentPrefix+string(pack.ID)+"/"+tc.path, nil)
+		req.Header.Set(DownloadGrantHeader, tc.grant)
+		rec := httptest.NewRecorder()
+		handler.Content(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("content header for %s: got %d want %d", tc.path, rec.Code, tc.want)
+		}
+	}
 
 	// Background URLSession sends NO session headers on HEAD/GET /api/pack/transfer/<grant>.
 	headRec := httptest.NewRecorder()
@@ -428,11 +475,14 @@ func TestAttestationChallengeAndRegisterDeviceKeyHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	challenges := NewAttestationChallenges(func() time.Time { return now })
+	digest := sha256.Sum256([]byte("test signer"))
+	apps := []AndroidApplication{{Package: "com.beamfall.android", SigningCertSHA256: fmt.Sprintf("%x", digest)}}
 	android, err := NewAndroidKeyAttestationVerifier(AndroidKeyAttestationOptions{
-		Now:        func() time.Time { return now },
-		roots:      []*x509.Certificate{f.root},
-		Status:     func(context.Context) (*AttestationStatusList, error) { return empty, nil },
-		Challenges: challenges,
+		AllowedApplications: apps,
+		Now:                 func() time.Time { return now },
+		roots:               []*x509.Certificate{f.root},
+		Status:              func(context.Context) (*AttestationStatusList, error) { return empty, nil },
+		Challenges:          challenges,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -474,6 +524,8 @@ func TestAttestationChallengeAndRegisterDeviceKeyHTTP(t *testing.T) {
 	// 2. Register device key using the ephemeral challenge.
 	spec := defaultLeaf()
 	spec.challenge = string(nonceBytes)
+	spec.appPackages = []string{apps[0].Package}
+	spec.appCertDigests = [][]byte{digest[:]}
 	spec.notAfter = now.Add(time.Hour)
 	chain := f.chain(t, spec)
 	pubKey := f.devicePublicKey(t)
@@ -482,6 +534,21 @@ func TestAttestationChallengeAndRegisterDeviceKeyHTTP(t *testing.T) {
 		"publicKey":   base64.RawURLEncoding.EncodeToString(pubKey),
 		"attestation": base64.RawURLEncoding.EncodeToString(chain),
 	})
+	// A failed registry load must not turn a durable registration into a
+	// successful memory-only one, nor burn the single-use challenge.
+	volatile, err := NewVerifiedDeviceKeyRegistry("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.SetVerifiedDeviceKeyRegistry(volatile)
+	unavailableReq := httptest.NewRequest(http.MethodPost, "/api/pack/device-key", bytes.NewReader(regBody))
+	authenticateOfflineRequest(unavailableReq)
+	unavailableRec := httptest.NewRecorder()
+	handler.RegisterDeviceKey(unavailableRec, unavailableReq)
+	if unavailableRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("memory-only registration status=%d", unavailableRec.Code)
+	}
+	handler.SetVerifiedDeviceKeyRegistry(registry)
 	regReq := httptest.NewRequest(http.MethodPost, "/api/pack/device-key", bytes.NewReader(regBody))
 	authenticateOfflineRequest(regReq)
 	regRec := httptest.NewRecorder()
@@ -523,6 +590,21 @@ func TestAttestationChallengeAndRegisterDeviceKeyHTTP(t *testing.T) {
 	if err := multiAfterRestart.VerifyDeviceKey(context.Background(), "device-tv", pubKey, RegisteredDeviceKeyAttestation); err != nil {
 		t.Fatalf("persisted verified device key failed after restart: %v", err)
 	}
+	checkDenied := func(reason string) {
+		t.Helper()
+		if err := multiAfterRestart.VerifyDeviceKey(t.Context(), "device-tv", pubKey, RegisteredDeviceKeyAttestation); err == nil {
+			t.Fatalf("registered key bypassed %s", reason)
+		}
+	}
+	android.opts.AllowedApplications = []AndroidApplication{{Package: "other", SigningCertSHA256: apps[0].SigningCertSHA256}}
+	checkDenied("allowlist change")
+	android.opts.AllowedApplications = apps
+	android.opts.Status = func(context.Context) (*AttestationStatusList, error) { return empty, errors.New("stale") }
+	checkDenied("stale status")
+	android.opts.Status = func(context.Context) (*AttestationStatusList, error) {
+		return ParseAttestationStatusList([]byte(`{"entries":{"2":{"status":"REVOKED"}}}`))
+	}
+	checkDenied("revoked intermediate")
 }
 
 func TestDownloadGrantRefusesNonDeviceScope(t *testing.T) {

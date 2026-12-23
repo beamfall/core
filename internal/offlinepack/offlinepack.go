@@ -168,6 +168,8 @@ type Store interface {
 	CreateOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, libraries []store.LibraryID, now, expires time.Time) (bool, error)
 	OfflinePackDownloadGrantBinding(ctx context.Context, hash [sha256.Size]byte, target store.OfflinePackDownloadTarget, now time.Time) (store.OfflinePackDownloadBinding, error)
 	ConsumeOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, now time.Time) (bool, error)
+	ReserveOfflinePackDownload(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, now time.Time, length, limit int64) (bool, error)
+	FinishOfflinePackDownload(ctx context.Context, hash [sha256.Size]byte, first, end, size, refund int64) (bool, error)
 	BumpOfflinePackGeneration(ctx context.Context, id store.OfflinePackID, generation store.OfflinePackGeneration, now time.Time) (store.OfflinePack, error)
 	BumpOfflinePackGenerationForDevice(ctx context.Context, id store.DeviceID, now time.Time) ([]store.OfflinePackID, error)
 	BumpOfflinePackGenerationForProfile(ctx context.Context, id store.ProfileID, now time.Time) ([]store.OfflinePackID, error)
@@ -258,6 +260,8 @@ type Service struct {
 	packRoot        string
 	buildByteBudget uint64
 	quota           StorageQuota
+	quotaMu         sync.Mutex
+	reservations    map[*storageReservation]struct{}
 	// freeBytes reports the pack volume's free space; nil uses statfs.
 	freeBytes     func(path string) (uint64, error)
 	transcode     Transcoder
@@ -718,9 +722,11 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err := os.MkdirAll(s.packRoot, 0o700); err != nil {
 		return store.OfflinePack{}, err
 	}
-	if err := s.admitStorage(ctx, scope, sources, quality); err != nil {
+	reservation := &storageReservation{profile: scope.ProfileID, device: scope.DeviceID}
+	if err := s.admitStorage(ctx, reservation, sources, quality); err != nil {
 		return store.OfflinePack{}, err
 	}
+	defer s.releaseStorage(reservation)
 	stageDir, err := os.MkdirTemp(s.packRoot, stageDirPrefix+string(packID)+"-*")
 	if err != nil {
 		return store.OfflinePack{}, err
@@ -732,7 +738,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	// Registered first so a failure part-way through the transcodes still
 	// releases the ones already staged.
 	defer removeTranscodes(sources)
-	if err := s.transcodeSources(ctx, scope, sources, stageDir, quality, progress); err != nil {
+	if err := s.transcodeSources(ctx, scope, sources, stageDir, quality, progress, reservation); err != nil {
 		return store.OfflinePack{}, err
 	}
 	bytesTotal, err := s.checkBuildBytes(sources)
@@ -743,17 +749,8 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
-	// The transcodes' real sizes are known now: re-admit against the quotas,
-	// and require room for the largest item still to seal (staged bytes are
-	// already on disk and are freed item by item as each one seals).
-	if err := s.checkQuota(ctx, scope, bytesTotal); err != nil {
-		return store.OfflinePack{}, err
-	}
-	var largest uint64
-	for _, source := range sources {
-		largest = max(largest, source.size)
-	}
-	if err := s.checkFreeSpace(largest); err != nil {
+	// Staged bytes are already on disk. Reserve the actual output through publication.
+	if err := s.reserveStorage(ctx, reservation, bytesTotal, bytesTotal); err != nil {
 		return store.OfflinePack{}, err
 	}
 

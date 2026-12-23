@@ -430,7 +430,7 @@ func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, i
 // transcodeSources replaces each marked source with its transcode in stageDir
 // and records the transcoded size. An item in an Encrypted Library is staged
 // encrypted instead, under the scope that asked for the pack.
-func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, sources []packBuildSource, stageDir, quality string, progress *buildProgress) error {
+func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, sources []packBuildSource, stageDir, quality string, progress *buildProgress, reservation *storageReservation) error {
 	defer s.clearBuildTranscodeSpeed(progress.packID())
 	// running is the bytes already committed: every original plus each
 	// transcode as it lands, so a build fails at the item that breaks a bound
@@ -451,6 +451,9 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 				return err
 			}
 			if err := s.admitTranscodedItem(&running, sources[i].size); err != nil {
+				return err
+			}
+			if err := s.growStorage(ctx, reservation, running); err != nil {
 				return err
 			}
 			progress.transcodeStep()
@@ -482,6 +485,9 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 		}
 		sources[i].size = uint64(size)
 		if err := s.admitTranscodedItem(&running, sources[i].size); err != nil {
+			return err
+		}
+		if err := s.growStorage(ctx, reservation, running); err != nil {
 			return err
 		}
 		progress.transcodeStep()

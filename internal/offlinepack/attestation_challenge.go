@@ -176,12 +176,30 @@ func attestationSession(ctx context.Context) string {
 // VerifiedDeviceKey records one hardware-attested device key binding persisted
 // after ephemeral challenge verification.
 type VerifiedDeviceKey struct {
-	EnrollmentID        string    `json:"enrollment_id"`
-	PublicKey           []byte    `json:"public_key"`
-	DeviceKeyThumbprint string    `json:"device_key_thumbprint"`
-	Platform            string    `json:"platform,omitempty"`
-	VerifiedAt          time.Time `json:"verified_at"`
-	CertNotAfter        time.Time `json:"cert_not_after,omitempty"`
+	EnrollmentID         string    `json:"enrollment_id"`
+	PublicKey            []byte    `json:"public_key"`
+	DeviceKeyThumbprint  string    `json:"device_key_thumbprint"`
+	Platform             string    `json:"platform,omitempty"`
+	VerifiedAt           time.Time `json:"verified_at"`
+	CertNotAfter         time.Time `json:"cert_not_after,omitempty"`
+	AndroidSerials       []string  `json:"android_serials,omitempty"`
+	AndroidApplicationID []byte    `json:"android_application_id,omitempty"`
+	AndroidRoot          []byte    `json:"android_root,omitempty"`
+	Software             bool      `json:"software,omitempty"`
+	AppleIdentity        []byte    `json:"apple_identity,omitempty"`
+}
+
+// Only the registration endpoint requests this evidence. It is committed
+// together with the key only after challenge redemption succeeds.
+type registrationEvidenceKey struct{}
+
+func (rec VerifiedDeviceKey) clone() VerifiedDeviceKey {
+	rec.PublicKey = bytes.Clone(rec.PublicKey)
+	rec.AndroidSerials = append([]string(nil), rec.AndroidSerials...)
+	rec.AndroidApplicationID = bytes.Clone(rec.AndroidApplicationID)
+	rec.AndroidRoot = bytes.Clone(rec.AndroidRoot)
+	rec.AppleIdentity = bytes.Clone(rec.AppleIdentity)
+	return rec
 }
 
 // VerifiedDeviceKeyRegistry persists verified device keys across server
@@ -305,7 +323,7 @@ func (r *VerifiedDeviceKeyRegistry) Register(rec VerifiedDeviceKey) error {
 		return err
 	}
 	rec.DeviceKeyThumbprint = kid
-	rec.PublicKey = append([]byte(nil), rec.PublicKey...)
+	rec = rec.clone()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	prev, hadPrev := r.records[rec.EnrollmentID]
@@ -332,8 +350,7 @@ func (r *VerifiedDeviceKeyRegistry) Lookup(enrollmentID string) (VerifiedDeviceK
 	if !ok {
 		return VerifiedDeviceKey{}, false
 	}
-	rec.PublicKey = append([]byte(nil), rec.PublicKey...)
-	return rec, true
+	return rec.clone(), true
 }
 
 // IsVerified reports whether (enrollmentID, publicKey) matches a persisted

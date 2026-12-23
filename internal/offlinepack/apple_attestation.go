@@ -160,6 +160,11 @@ func (v *AppleAppAttestVerifier) VerifyDeviceKey(ctx context.Context, enrollment
 			return matchesClientDataHash(appleClientDataHashWithChallenge(enrollmentID, nonce, publicKey))
 		})
 		if err == nil {
+			if reg, ok := ctx.Value(registrationEvidenceKey{}).(*VerifiedDeviceKey); ok {
+				reg.Platform = "apple"
+				reg.AppleIdentity = authData[:53]
+				reg.CertNotAfter = chain[0].NotAfter
+			}
 			return nil
 		}
 		if !v.opts.AllowStaticChallenge {
@@ -196,7 +201,10 @@ func (v *AppleAppAttestVerifier) verifyChain(chain []*x509.Certificate) error {
 	return nil
 }
 
-func (v *AppleAppAttestVerifier) verifyAuthData(authData []byte, leaf *x509.Certificate) error {
+func (v *AppleAppAttestVerifier) verifyIdentity(authData []byte) error {
+	if len(authData) < 53 {
+		return errors.New("missing Apple registration identity")
+	}
 	rpHash := authData[:32]
 	configured := false
 	matched := false
@@ -238,7 +246,13 @@ func (v *AppleAppAttestVerifier) verifyAuthData(authData []byte, leaf *x509.Cert
 	default:
 		return errors.New("apple attestation AAGUID is unknown")
 	}
+	return nil
+}
 
+func (v *AppleAppAttestVerifier) verifyAuthData(authData []byte, leaf *x509.Certificate) error {
+	if err := v.verifyIdentity(authData); err != nil {
+		return err
+	}
 	credIDLen := binary.BigEndian.Uint16(authData[53:55])
 	if credIDLen != 32 || len(authData) < 55+int(credIDLen) {
 		return errors.New("apple attestation credentialId length must be 32")
@@ -342,10 +356,21 @@ func (m *MultiPlatformAttestationVerifier) VerifyDeviceKey(ctx context.Context, 
 		return errors.New("device attestation is empty")
 	}
 	if m.registry != nil && bytes.Equal(attestation, RegisteredDeviceKeyAttestation) {
-		if m.registry.IsVerified(enrollmentID, publicKey) {
-			return nil
+		rec, ok := m.registry.Lookup(enrollmentID)
+		if !ok || len(publicKey) == 0 || !bytes.Equal(rec.PublicKey, publicKey) {
+			return errors.New("device key is not registered")
 		}
-		return errors.New("device key is not registered")
+		switch rec.Platform {
+		case "android":
+			if verifier, ok := m.android.(*AndroidKeyAttestationVerifier); ok && verifier != nil {
+				return verifier.checkRegistration(ctx, rec)
+			}
+		case "apple":
+			if verifier, ok := m.apple.(*AppleAppAttestVerifier); ok && verifier != nil {
+				return verifier.verifyIdentity(rec.AppleIdentity)
+			}
+		}
+		return errors.New("registered key has no current attestation verifier")
 	}
 	switch {
 	case attestation[0] == 0x30:

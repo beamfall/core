@@ -143,7 +143,7 @@ func (h *HTTPHandlers) TransferContent(w http.ResponseWriter, r *http.Request) {
 // (pack, media, part), and capped in bytes. It is re-authorized live on every
 // request, so a revoked Session, Device, pack or Library stops the next
 // request, and it survives the first response so a dropped transfer resumes
-// with a Range request. It is spent only when the final byte is delivered.
+// with a Range request. It is spent once delivery covers the whole Part.
 func (h *HTTPHandlers) serveLeased(w http.ResponseWriter, r *http.Request, header []string, target store.OfflinePackDownloadTarget) {
 	download, ok := h.authorizeDownload(w, r, header, target)
 	if !ok {
@@ -172,24 +172,17 @@ func (h *HTTPHandlers) serveLeased(w http.ResponseWriter, r *http.Request, heade
 	size := info.Size()
 	limit := size * downloadLeaseByteCapFactor
 	lease := h.leases.lease(download.hash, h.now())
-	lease.mu.Lock()
-	spent := size > 0 && lease.served >= limit
-	lease.mu.Unlock()
-	if spent {
-		http.Error(w, errLeaseByteCap.Error(), http.StatusForbidden)
-		return
-	}
 	// Audit precedes the first byte and carries only stable identifiers; the
 	// lease stays unstarted on failure so the next request audits again.
 	if err := h.beginLease(r.Context(), lease, download.binding); err != nil {
 		http.Error(w, "offline pack unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	metered := &leaseWriter{ResponseWriter: w, lease: lease, limit: limit}
+	metered := &leaseWriter{ResponseWriter: w, reserve: func(length int64) (bool, error) {
+		return h.svc.store.ReserveOfflinePackDownload(r.Context(), download.hash, download.binding, h.now(), length, limit)
+	}}
 	http.ServeContent(metered, r, name, info.ModTime(), f)
-	if metered.deliveredFinalByte(size) {
-		h.completeLease(r.Context(), download)
-	}
+	h.finishLease(r.Context(), download, metered, size)
 }
 
 type transferMintRequest struct {
@@ -367,7 +360,7 @@ func (h *HTTPHandlers) RegisterDeviceKey(w http.ResponseWriter, r *http.Request)
 		writeAuthorityError(w, http.StatusForbidden, "device key registration requires an enrolled device session")
 		return
 	}
-	if h.svc == nil || h.svc.attester == nil || h.verifiedKeys == nil || h.challenges == nil {
+	if h.svc == nil || h.svc.attester == nil || !h.verifiedKeys.diskEnabled() || h.challenges == nil {
 		writeAuthorityError(w, http.StatusServiceUnavailable, "attestation verifier unavailable")
 		return
 	}
@@ -398,24 +391,21 @@ func (h *HTTPHandlers) RegisterDeviceKey(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	verifyCtx := WithAttestationSession(r.Context(), string(scope.SessionID))
+	registration := VerifiedDeviceKey{
+		EnrollmentID: string(scope.DeviceID), PublicKey: pubKey, DeviceKeyThumbprint: kid,
+	}
+	verifyCtx = context.WithValue(verifyCtx, registrationEvidenceKey{}, &registration)
 	if err := h.svc.attester.VerifyDeviceKey(verifyCtx, string(scope.DeviceID), pubKey, attestation); err != nil {
 		writeAuthorityError(w, http.StatusForbidden, "device attestation rejected")
 		return
 	}
 	verifiedAt := h.now().UTC()
-	platform := "unknown"
-	if attestation[0] == 0x30 {
-		platform = "android"
-	} else if (attestation[0] & 0xe0) == 0xa0 {
-		platform = "apple"
+	registration.VerifiedAt = verifiedAt
+	if registration.Platform == "" {
+		writeAuthorityError(w, http.StatusForbidden, "missing registration evidence")
+		return
 	}
-	if err := h.verifiedKeys.Register(VerifiedDeviceKey{
-		EnrollmentID:        string(scope.DeviceID),
-		PublicKey:           pubKey,
-		DeviceKeyThumbprint: kid,
-		Platform:            platform,
-		VerifiedAt:          verifiedAt,
-	}); err != nil {
+	if err := h.verifiedKeys.Register(registration); err != nil {
 		writeAuthorityError(w, http.StatusInternalServerError, "device key persistence unavailable")
 		return
 	}

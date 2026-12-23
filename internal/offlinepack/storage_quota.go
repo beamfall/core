@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/store"
 )
 
 var (
@@ -29,14 +29,35 @@ type StorageQuota struct {
 
 // SetStorageQuota installs the Offline Pack storage quotas.
 func (s *Service) SetStorageQuota(quota StorageQuota) {
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
 	s.quota = quota
+}
+
+type storageReservation struct {
+	profile     store.ProfileID
+	device      store.DeviceID
+	bytes, disk uint64
+}
+
+func (s *Service) releaseStorage(r *storageReservation) {
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	delete(s.reservations, r)
+}
+
+func (s *Service) growStorage(ctx context.Context, r *storageReservation, running uint64) error {
+	if running <= r.bytes {
+		return nil
+	}
+	return s.reserveStorage(ctx, r, running, max(r.disk, running))
 }
 
 // admitStorage is the pre-transcode preflight. It sizes the build from the
 // bytes it already knows (originals) and the transcode presets' estimate, then
 // refuses it against the quotas and the volume's free space (statfs) before
 // any transcode runs.
-func (s *Service) admitStorage(ctx context.Context, scope auth.Scope, sources []packBuildSource, quality string) error {
+func (s *Service) admitStorage(ctx context.Context, r *storageReservation, sources []packBuildSource, quality string) error {
 	var sealed, staged uint64
 	for _, source := range sources {
 		if !source.transcode {
@@ -47,10 +68,10 @@ func (s *Service) admitStorage(ctx context.Context, scope auth.Scope, sources []
 		sealed += estimate
 		staged += estimate
 	}
-	if err := s.checkQuota(ctx, scope, sealed); err != nil {
-		return err
+	if sealed+staged < sealed {
+		return ErrStorageFull
 	}
-	return s.checkFreeSpace(sealed + staged)
+	return s.reserveStorage(ctx, r, sealed, sealed+staged)
 }
 
 // estimateTranscodeBytes is a transcoded item's preset bitrate over its
@@ -67,34 +88,63 @@ func (s *Service) estimateTranscodeBytes(source packBuildSource, quality string)
 	return uint64(source.duration.Seconds()) * uint64(kbps) * 1000 / 8 //nolint:gosec // non-negative by construction
 }
 
-// checkQuota refuses want more bytes when the live packs plus want would pass
-// a configured global, per-Profile or per-Device quota.
-func (s *Service) checkQuota(ctx context.Context, scope auth.Scope, want uint64) error {
+// Serialize the usage snapshot and reservation update, never the transcode.
+// A build holds its reservation until its catalog commit or cleanup completes.
+func (s *Service) reserveStorage(ctx context.Context, r *storageReservation, want, disk uint64) error {
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
 	q := s.quota
-	if q.Global == 0 && q.PerProfile == 0 && q.PerDevice == 0 {
-		return nil
+	var usage store.OfflinePackStorageUsage
+	if q.Global != 0 || q.PerProfile != 0 || q.PerDevice != 0 {
+		var err error
+		usage, err = s.store.OfflinePackStorageUsage(ctx, r.profile, r.device)
+		if err != nil {
+			return err
+		}
 	}
-	usage, err := s.store.OfflinePackStorageUsage(ctx, scope.ProfileID, scope.DeviceID)
-	if err != nil {
-		return err
+	var global, profile, device, reserved uint64
+	for other := range s.reservations {
+		if other == r {
+			continue
+		}
+		global += other.bytes
+		reserved += other.disk
+		if r.profile == other.profile {
+			profile += other.bytes
+		}
+		if r.device == other.device {
+			device += other.bytes
+		}
 	}
 	for _, limit := range []struct {
 		name  string
 		quota uint64
 		used  int64
+		held  uint64
 	}{
-		{"server", q.Global, usage.Global},
-		{"profile", q.PerProfile, usage.Profile},
-		{"device", q.PerDevice, usage.Device},
+		{"server", q.Global, usage.Global, global},
+		{"profile", q.PerProfile, usage.Profile, profile},
+		{"device", q.PerDevice, usage.Device, device},
 	} {
 		if limit.quota == 0 {
 			continue
 		}
 		used := uint64(max(limit.used, 0)) //nolint:gosec // clamped non-negative
-		if used > limit.quota || want > limit.quota-used {
+		if used > limit.quota || limit.held > limit.quota-used || want > limit.quota-used-limit.held {
 			return fmt.Errorf("%w: %s limit %d bytes", ErrStorageQuota, limit.name, limit.quota)
 		}
 	}
+	if reserved+disk < reserved {
+		return ErrStorageFull
+	}
+	if err := s.checkFreeSpace(reserved + disk); err != nil {
+		return err
+	}
+	if s.reservations == nil {
+		s.reservations = make(map[*storageReservation]struct{})
+	}
+	r.bytes, r.disk = want, disk
+	s.reservations[r] = struct{}{}
 	return nil
 }
 

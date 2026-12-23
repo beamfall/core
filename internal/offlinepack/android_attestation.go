@@ -224,10 +224,63 @@ func (v *AndroidKeyAttestationVerifier) VerifyDeviceKey(ctx context.Context, enr
 	if err := leafKeyMatches(chain[0], publicKey); err != nil {
 		return err
 	}
+	if reg, ok := ctx.Value(registrationEvidenceKey{}).(*VerifiedDeviceKey); ok {
+		if v.opts.Challenges == nil || staticChallenge {
+			return errors.New("registration requires a fresh Android challenge")
+		}
+		reg.Platform = "android"
+		reg.Software = software
+		reg.CertNotAfter = chain[0].NotAfter
+		reg.AndroidRoot = chain[len(chain)-1].RawSubjectPublicKeyInfo
+		for _, cert := range chain {
+			reg.AndroidSerials = append(reg.AndroidSerials, cert.SerialNumber.Text(16))
+		}
+		reg.AndroidApplicationID = softwareList[authorizationTagAttestationApplicationID]
+		if reg.AndroidApplicationID == nil {
+			reg.AndroidApplicationID = enforced[authorizationTagAttestationApplicationID]
+		}
+	}
 	// The nonce is spent last, so a chain refused for any other reason leaves
 	// it for the device's retry.
 	if v.opts.Challenges != nil && !staticChallenge {
 		return v.opts.Challenges.Redeem(desc.AttestationChallenge, enrollmentID, attestationSession(ctx))
+	}
+	return nil
+}
+
+// The certificate authenticated the original registration. Recheck mutable
+// policy and every serial without reusing its nonce or requiring a new leaf.
+func (v *AndroidKeyAttestationVerifier) checkRegistration(ctx context.Context, rec VerifiedDeviceKey) error {
+	if len(rec.AndroidSerials) < 2 || len(rec.AndroidRoot) == 0 || rec.Software && !v.opts.AllowSoftware {
+		return errors.New("android registration lacks trusted evidence")
+	}
+	trusted := false
+	for _, root := range v.roots {
+		if bytes.Equal(root.RawSubjectPublicKeyInfo, rec.AndroidRoot) {
+			trusted = true
+			break
+		}
+	}
+	if !trusted && !v.opts.AllowSoftware {
+		return errors.New("android registration root no longer trusted")
+	}
+	if len(v.opts.AllowedApplications) == 0 {
+		return errors.New("android application allowlist unavailable")
+	}
+	if err := v.checkApplication(authorizationList{authorizationTagAttestationApplicationID: rec.AndroidApplicationID}); err != nil {
+		return err
+	}
+	if v.opts.Status == nil {
+		return errors.New("android revocation status unavailable")
+	}
+	list, err := v.opts.Status(ctx)
+	if err != nil || list == nil {
+		return errors.New("android revocation status unavailable")
+	}
+	for _, serial := range rec.AndroidSerials {
+		if _, listed := list.entries[serial]; listed {
+			return errors.New("android registration certificate revoked or suspended")
+		}
 	}
 	return nil
 }

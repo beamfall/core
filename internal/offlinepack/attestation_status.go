@@ -99,6 +99,8 @@ type AttestationStatusSource struct {
 	mu        sync.Mutex
 	list      *AttestationStatusList
 	fetchedAt time.Time
+	highWater time.Time
+	cacheTag  []byte
 	lastTry   time.Time
 	loaded    bool
 }
@@ -112,12 +114,11 @@ func (s *AttestationStatusSource) Current(ctx context.Context) (*AttestationStat
 	now := s.now()
 	if !s.loaded {
 		s.loaded = true
-		s.loadCache(now)
+		s.loadCache()
 	}
 	var fetchErr error
-	// A wall clock stepped back leaves fetchedAt in the future: the age is then
-	// unknowable, so the list is due for refresh and not trusted past max age.
-	clockBack := s.list != nil && now.Before(s.fetchedAt)
+	// Compare wall times explicitly even when Go also has a monotonic reading.
+	clockBack := s.list != nil && now.UnixMilli() < s.highWater.UnixMilli()
 	if (s.list == nil || clockBack || now.Sub(s.fetchedAt) > attestationStatusRefreshAfter) &&
 		(s.lastTry.IsZero() || now.Before(s.lastTry) || now.Sub(s.lastTry) > attestationStatusRetryAfter) {
 		s.lastTry = now
@@ -127,7 +128,13 @@ func (s *AttestationStatusSource) Current(ctx context.Context) (*AttestationStat
 		fetchErr = s.fetch(fetchCtx, now)
 		cancel()
 	}
-	if s.list == nil || now.Before(s.fetchedAt) || now.Sub(s.fetchedAt) > attestationStatusMaxAge {
+	// Advance even on failed refresh and on the first stale read after boot.
+	// Otherwise a restart with a rolled-back clock could revive an expired list.
+	if s.list != nil && now.UnixMilli() > s.highWater.UnixMilli() {
+		s.highWater = now
+		s.saveHighWater()
+	}
+	if s.list == nil || now.UnixMilli() < s.highWater.UnixMilli() || now.Sub(s.fetchedAt) > attestationStatusMaxAge {
 		if fetchErr == nil {
 			fetchErr = errors.New("no recent fetch")
 		}
@@ -193,7 +200,10 @@ func (s *AttestationStatusSource) fetch(ctx context.Context, now time.Time) erro
 		return err
 	}
 	s.list, s.fetchedAt = list, now
-	s.saveCache(data, now)
+	s.highWater = now
+	if s.cacheEnabled() {
+		s.saveCache(data)
+	}
 	return nil
 }
 
@@ -218,10 +228,8 @@ func (s *AttestationStatusSource) cacheMAC(c attestationStatusCache) []byte {
 	return mac.Sum(nil)
 }
 
-// loadCache adopts the disk cache when it authenticates, parses, is not from
-// the future of the clock and is within the maximum age. Any other state
-// leaves the source empty, so it fetches.
-func (s *AttestationStatusSource) loadCache(now time.Time) {
+// Even stale authenticated data retains known revocations. Current enforces age.
+func (s *AttestationStatusSource) loadCache() {
 	if !s.cacheEnabled() {
 		return
 	}
@@ -230,14 +238,23 @@ func (s *AttestationStatusSource) loadCache(now time.Time) {
 		return
 	}
 	var cached attestationStatusCache
-	if err := json.Unmarshal(raw, &cached); err != nil || cached.V != 1 ||
+	if err := json.Unmarshal(raw, &cached); err != nil || (cached.V != 1 && cached.V != 2) ||
 		!hmac.Equal(cached.MAC, s.cacheMAC(cached)) {
 		return
 	}
 	fetched, highWater := time.UnixMilli(cached.FetchedAt), time.UnixMilli(cached.HighWater)
-	// A clock before the file's own fetch time or before the highest time ever
-	// recorded has been stepped back: the age is unknowable, so refetch.
-	if now.Before(fetched) || now.Before(highWater) || now.Sub(fetched) > attestationStatusMaxAge {
+	if cached.V == 2 {
+		// The small clock record is mandatory and bound to this exact snapshot.
+		clock, err := os.ReadFile(s.CachePath + ".clock")
+		var stamp attestationStatusCache
+		if err != nil || json.Unmarshal(clock, &stamp) != nil || stamp.V != 2 ||
+			stamp.FetchedAt != cached.FetchedAt || !hmac.Equal(stamp.List, cached.MAC) ||
+			!hmac.Equal(stamp.MAC, s.cacheMAC(stamp)) {
+			return
+		}
+		highWater = time.UnixMilli(stamp.HighWater)
+	}
+	if highWater.Before(fetched) {
 		return
 	}
 	list, err := ParseAttestationStatusList(cached.List)
@@ -245,28 +262,46 @@ func (s *AttestationStatusSource) loadCache(now time.Time) {
 		return
 	}
 	s.list, s.fetchedAt = list, fetched
+	s.highWater, s.cacheTag = highWater, cached.MAC
+	if cached.V == 1 {
+		s.saveCache(cached.List)
+	}
 }
 
 // saveCache writes the fetched list atomically with owner-only permissions.
 // A write failure is not an error: the in-memory list still serves.
-func (s *AttestationStatusSource) saveCache(data []byte, now time.Time) {
-	if !s.cacheEnabled() {
+func (s *AttestationStatusSource) saveCache(data []byte) {
+	cached := attestationStatusCache{V: 2, FetchedAt: s.fetchedAt.UnixMilli(), HighWater: s.highWater.UnixMilli(), List: data}
+	cached.MAC = s.cacheMAC(cached)
+	s.cacheTag = cached.MAC
+	s.saveHighWater()
+	writeStatusCache(s.CachePath, cached)
+}
+
+// Advance the authenticated clock without rewriting a potentially 32 MiB
+// revocation list for each registered-key check.
+func (s *AttestationStatusSource) saveHighWater() {
+	if !s.cacheEnabled() || len(s.cacheTag) == 0 {
 		return
 	}
-	cached := attestationStatusCache{V: 1, FetchedAt: now.UnixMilli(), HighWater: now.UnixMilli(), List: data}
-	cached.MAC = s.cacheMAC(cached)
+	stamp := attestationStatusCache{V: 2, FetchedAt: s.fetchedAt.UnixMilli(), HighWater: s.highWater.UnixMilli(), List: s.cacheTag}
+	stamp.MAC = s.cacheMAC(stamp)
+	writeStatusCache(s.CachePath+".clock", stamp)
+}
+
+func writeStatusCache(path string, cached attestationStatusCache) {
 	out, err := json.Marshal(cached)
 	if err != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.CachePath), ".attestation-status-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".attestation-status-*")
 	if err != nil {
 		return
 	}
 	name := tmp.Name()
 	_, writeErr := tmp.Write(out)
 	if closeErr := tmp.Close(); writeErr != nil || closeErr != nil || os.Chmod(name, 0o600) != nil ||
-		os.Rename(name, s.CachePath) != nil {
+		os.Rename(name, path) != nil {
 		_ = os.Remove(name)
 	}
 }
