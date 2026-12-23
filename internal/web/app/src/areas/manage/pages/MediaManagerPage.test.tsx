@@ -449,6 +449,28 @@ describe("MediaManagerPage", () => {
     expect(screen.queryByTestId("folder-node-InA")).not.toBeInTheDocument();
   });
 
+  it("stays in the folder opened while a rename was saving", async () => {
+    let finishRename = () => {};
+    vi.mocked(renameManagedPath).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishRename = () => resolve({ path: "/media/films/Renamed" } as never);
+        }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Inbox" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename folder Inbox" }));
+    fireEvent.change(screen.getByDisplayValue("Inbox"), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    vi.mocked(fetchMediaManagerItems).mockClear();
+    await act(async () => finishRename());
+    await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalled());
+    for (const [query] of vi.mocked(fetchMediaManagerItems).mock.calls) {
+      expect(query.folderPath).toBe("/media/films/Archive");
+    }
+  });
+
   it("drops a slower answer for an earlier filter", async () => {
     let answerFirst = (_: { items: typeof SAMPLE_ITEMS; total: number }) => {};
     vi.mocked(fetchMediaManagerItems).mockImplementation(({ filter }) =>

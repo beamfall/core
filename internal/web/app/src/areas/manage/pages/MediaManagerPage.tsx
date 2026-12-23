@@ -435,9 +435,9 @@ export function MediaManagerPage() {
     setError("");
     try {
       const created = await createManagedFolder(libraryID, parent, name);
-      if (libraryID !== shownLibrary.current) return;
       setCreatingFolderUnder(null);
       setNewFolderName("");
+      if (libraryID !== shownLibrary.current) return;
       setExpandedFolders((prev) => new Set(prev).add(parent));
       setSelectedFolder(created.path);
       await loadTree(libraryID);
@@ -455,7 +455,10 @@ export function MediaManagerPage() {
         renamingFolderPath,
         renamingFolderValue.trim(),
       );
-      if (selectedFolder === renamingFolderPath) setSelectedFolder(renamed.path);
+      // Follow the rename only if that folder is still the open one.
+      if (libraryID === shownLibrary.current) {
+        setSelectedFolder((open) => (open === renamingFolderPath ? renamed.path : open));
+      }
       setRenamingFolderPath(null);
       setRenamingFolderValue("");
       await refreshWorkspace();
