@@ -461,3 +461,42 @@ func TestIssueDeviceSessionDropsReplacedSessionPartyScreen(t *testing.T) {
 		t.Fatal("the replaced session's party screen is still registered")
 	}
 }
+
+func TestIssueDeviceSessionPINGlobalLaneSpansDevices(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	target, err := st.CreateProfile(ctx, "Locked", ProfileAdult, LibraryFilter{Revealed: true, AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProfileEntryPIN(ctx, target.ID, "424290"); err != nil {
+		t.Fatal(err)
+	}
+	attemptAt := time.Now().UTC()
+	attempt := func(device DeviceID, pin string, at time.Time) error {
+		req := issueReq(device, SessionID("next-"+string(device)), SessionID("session-"+string(device)), target.ID, pin)
+		req.AttemptAt = at
+		_, err := st.IssueDeviceSession(ctx, req)
+		return err
+	}
+	for i := range ProfileEntryBackoff.FreeAttempts + 1 {
+		device := DeviceID(fmt.Sprintf("device-%d", i))
+		enrollIssueDevice(t, st, device, SessionID("session-"+string(device)), "profile-default")
+	}
+	for i := range ProfileEntryBackoff.FreeAttempts {
+		if err := attempt(DeviceID(fmt.Sprintf("device-%d", i)), "0000", attemptAt); !errors.Is(err, ErrProfileEntryPINMismatch) {
+			t.Fatalf("wrong PIN %d = %v", i, err)
+		}
+	}
+	fresh := DeviceID(fmt.Sprintf("device-%d", ProfileEntryBackoff.FreeAttempts))
+	if err := attempt(fresh, "424290", attemptAt); !errors.Is(err, ErrProfileEntryThrottled) {
+		t.Fatalf("fresh Device under global lockout = %v, want ErrProfileEntryThrottled", err)
+	}
+	later := attemptAt.Add(ProfileEntryBackoff.MaxDelay + time.Minute)
+	if err := attempt(fresh, "424290", later); err != nil {
+		t.Fatalf("right PIN after lockout: %v", err)
+	}
+	if until, err := st.AuthBackoffUntil(ctx, ProfileEntryAttemptAction, ProfileEntryGlobalAttemptKey(target.ID), later, ProfileEntryBackoff); err != nil || !until.IsZero() {
+		t.Fatalf("global lane after success = %v, %v", until, err)
+	}
+}

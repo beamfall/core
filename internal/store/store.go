@@ -71,6 +71,12 @@ func ProfileEntryGlobalAttemptKey(profile ProfileID) string {
 	return "profile:" + string(profile)
 }
 
+// ProfileEntryAttemptKeys is every lane a PIN attempt from a Device must
+// reserve: the per-(Profile, Device) lane and the global per-Profile lane.
+func ProfileEntryAttemptKeys(profile ProfileID, device DeviceID) []string {
+	return []string{ProfileEntryAttemptKey(profile, device), ProfileEntryGlobalAttemptKey(profile)}
+}
+
 // ValidationError rejects a caller-supplied value or reference: a bad
 // argument, a missing required field, or an unknown row the caller named.
 // The message is stable and safe to surface to clients verbatim — internal

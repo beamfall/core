@@ -4954,19 +4954,12 @@ const (
 	profileEntryAttemptAction = store.ProfileEntryAttemptAction
 )
 
-// pinAttemptKey is the throttle lane for PIN guesses against one Profile from
-// one Device. It must not include the session: a Device can renew into a new
-// session with only its device secret, which would hand it a fresh lane
-// (CORE-2108). Keeping the Device in the key stops one Device from locking a
-// Profile's PIN for the rest of the household.
-func pinAttemptKey(profile store.ProfileID, device store.DeviceID) string {
-	return store.ProfileEntryAttemptKey(profile, device)
-}
-
 // pinAttemptKeys is the per-(Profile, Device) lane plus a global per-Profile
-// lane, so many Devices cannot multiply one Profile's PIN guess budget.
+// lane, so many Devices cannot multiply one Profile's PIN guess budget. Neither
+// lane includes the session: a Device can renew into a new session with only its
+// device secret, which would hand it a fresh lane (CORE-2108).
 func pinAttemptKeys(profile store.ProfileID, device store.DeviceID) []string {
-	return []string{pinAttemptKey(profile, device), store.ProfileEntryGlobalAttemptKey(profile)}
+	return store.ProfileEntryAttemptKeys(profile, device)
 }
 
 // recordPINSuccess clears every lane in keys after a correct PIN.

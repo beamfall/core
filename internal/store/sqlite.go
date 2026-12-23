@@ -351,6 +351,9 @@ func (s *Store) migrateAndSeed(ctx context.Context, opts Options, logger *slog.L
 	if catalogApplied+eventsApplied > 0 {
 		logger.InfoContext(ctx, "applied migrations", "catalog", catalogApplied, "events", eventsApplied)
 	}
+	if err := hashPlaintextPairingCodes(ctx, s.catalogW); err != nil {
+		return fmt.Errorf("hash stored pairing codes: %w", err)
+	}
 	if err := migrateLegacyPluginIDs(ctx, s.catalogW, s.now().UTC()); err != nil {
 		return err
 	}

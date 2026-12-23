@@ -67,9 +67,10 @@ type IssuedDeviceSession struct {
 // the Device's current session it answers ErrSessionReplaced before any PIN
 // lane check. With EnterProfileID the target is that Profile, admitted by the
 // switchProfile entry rule (a Player Profile or a missing one is "profile not
-// found"; an adult target reserves a failure on its per-Device entry PIN lane
-// first, answering ErrProfileEntryThrottled when the lane is locked, and one
-// with an entry PIN needs it, answering ErrProfileEntryPINMismatch otherwise);
+// found"; an adult target reserves a failure on its per-Device and global
+// entry PIN lanes first, answering ErrProfileEntryThrottled when either is
+// locked, and one with an entry PIN needs it, answering
+// ErrProfileEntryPINMismatch otherwise);
 // without it the target is the current session's Profile. A player-bound
 // Device always targets its bound Player Profile. The new session has a new
 // ID, no Reveal and no admin window; an earlier session is never handed back.
@@ -155,14 +156,14 @@ func (s *Store) IssueDeviceSession(ctx context.Context, req IssueDeviceSessionRe
 	if err != nil {
 		return IssuedDeviceSession{}, err
 	}
-	// The PIN lane is reserved under sessionBindMu, after every guard and
+	// The PIN lanes are reserved under sessionBindMu, after every guard and
 	// before the PIN check, so parallel issues cannot all pass a lane that
 	// has one attempt left, and a request refused earlier counts nothing.
 	// The reservation is a failure until the success row below.
-	pinLane := ""
+	var pinLanes []string
 	if entered && admitted.kind == ProfileAdult {
-		pinLane = ProfileEntryAttemptKey(target, req.DeviceID)
-		_, locked, err := s.reserveAuthAttemptLocked(ctx, ProfileEntryAttemptAction, []string{pinLane}, req.AttemptAt.UTC(), ProfileEntryBackoff)
+		pinLanes = ProfileEntryAttemptKeys(target, req.DeviceID)
+		_, locked, err := s.reserveAuthAttemptLocked(ctx, ProfileEntryAttemptAction, pinLanes, req.AttemptAt.UTC(), ProfileEntryBackoff)
 		if err != nil {
 			return IssuedDeviceSession{}, err
 		}
@@ -203,7 +204,7 @@ func (s *Store) IssueDeviceSession(ctx context.Context, req IssueDeviceSessionRe
 	if err := tx.Commit(); err != nil {
 		return IssuedDeviceSession{}, err
 	}
-	if pinLane != "" {
+	for _, pinLane := range pinLanes {
 		if err := s.insertAuthAttempt(ctx, AuthAttempt{OccurredAt: req.AttemptAt.UTC(), Action: ProfileEntryAttemptAction, Key: pinLane, Success: true}); err != nil {
 			slog.Error("profile entry success attempt append failed", "profile", string(target), "error", err)
 		}
