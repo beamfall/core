@@ -90,7 +90,7 @@ func TestNewRAMStageValidatesItsRoot(t *testing.T) {
 	if err := os.Mkdir(loose, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(loose, 0o777); err != nil {
+	if err := os.Chmod(loose, 0o777); err != nil { // #nosec G302 -- test intentionally sets 0777 to verify NewRAMStage rejects world-writable dir
 		t.Fatal(err)
 	}
 	if _, err := NewRAMStage(loose, 1); err == nil {

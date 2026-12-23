@@ -130,7 +130,7 @@ func TestOrphanPackDirsAreSweptOnlyWhenNothingOwnsThem(t *testing.T) {
 	building := mkDir(48 * time.Hour)
 	queued := mkDir(48 * time.Hour)
 
-	payload, err := json.Marshal(BuildJobPayload{PackID: building})
+	payload, err := json.Marshal(BuildJobPayload{PackID: building}) // #nosec G117 -- ClientKey is an opaque dedup key, not a secret
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestOrphanPackDirsAreSweptOnlyWhenNothingOwnsThem(t *testing.T) {
 	}, time.Now()); err != nil {
 		t.Fatalf("TrackOfflinePackBuild: %v", err)
 	}
-	queuedPayload, err := json.Marshal(BuildJobPayload{ResultPackID: queued})
+	queuedPayload, err := json.Marshal(BuildJobPayload{ResultPackID: queued}) // #nosec G117 -- ClientKey is an opaque dedup key, not a secret
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,7 +38,7 @@ func attestationStatusCacheKey(dir string, logger *slog.Logger) []byte {
 		return nil
 	}
 	path := filepath.Join(dir, "secrets", "attestation-status-cache.key")
-	if key, err := os.ReadFile(path); err == nil && len(key) >= 16 {
+	if key, err := os.ReadFile(path); err == nil && len(key) >= 16 { // #nosec G304 -- path is DataDir + fixed secret filename
 		return key
 	}
 	key := make([]byte, 32)

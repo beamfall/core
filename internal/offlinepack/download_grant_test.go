@@ -359,7 +359,7 @@ func TestTransferMintAndTransferContentEndpoints(t *testing.T) {
 	}
 	for i := range len(resp.Grant) {
 		c := resp.Grant[i]
-		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
 			t.Fatalf("grant contains disallowed character %q", c)
 		}
 	}
@@ -417,12 +417,11 @@ func TestTransferMintAndTransferContentEndpoints(t *testing.T) {
 func TestAttestationChallengeAndRegisterDeviceKeyHTTP(t *testing.T) {
 	svc, authService, _, clock := newFixture(t)
 	now := clock()
-	f := newAttestationFixture(t)
 	// Align fixture cert validity with service clock (1970-01-01 + 1000s in newFixture).
 	oldTestNow := testNow
 	testNow = now
 	t.Cleanup(func() { testNow = oldTestNow })
-	f = newAttestationFixture(t)
+	f := newAttestationFixture(t)
 
 	empty, err := ParseAttestationStatusList([]byte(`{"entries":{}}`))
 	if err != nil {

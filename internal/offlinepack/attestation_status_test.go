@@ -222,7 +222,7 @@ func TestAttestationStatusSourceDiskCacheAcrossRestarts(t *testing.T) {
 
 	// Tampered cache file is ignored and fails closed offline.
 	now = testNow.Add(time.Hour)
-	raw, err := os.ReadFile(cachePath)
+	raw, err := os.ReadFile(cachePath) // #nosec G304 -- cachePath is inside t.TempDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestAttestationStatusSourceDiskCacheAcrossRestarts(t *testing.T) {
 	if bytes.Equal(tampered, raw) {
 		tampered = append(raw[:len(raw)-2], 'X', '}')
 	}
-	if err := os.WriteFile(cachePath, tampered, 0o600); err != nil {
+	if err := os.WriteFile(cachePath, tampered, 0o600); err != nil { // #nosec G703 -- cachePath is inside t.TempDir()
 		t.Fatal(err)
 	}
 	srcTampered := &AttestationStatusSource{

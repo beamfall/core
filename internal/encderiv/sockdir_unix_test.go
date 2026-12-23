@@ -61,10 +61,10 @@ func TestSweepSocketDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 	loose := mkOrphan(t, parent, "bfo-5555-loose", time.Minute, now)
-	if err := os.Chmod(loose, 0o777); err != nil {
+	if err := os.Chmod(loose, 0o777); err != nil { // #nosec G302 -- test intentionally sets 0777 to verify sweep skips loose perms
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(loose, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(loose, 0o700) }) // #nosec G302 -- restoring 0700 for t.TempDir cleanup
 
 	removed, err := sweepSocketDirs([]string{parent, filepath.Join(parent, "absent")}, euid, alive, now)
 	if err != nil {

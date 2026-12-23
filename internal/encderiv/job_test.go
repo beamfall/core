@@ -767,7 +767,7 @@ func countStageOpens(t *testing.T, _ *jobFixture) func() int {
 // honest run of its kind, so the short-lived kinds sit far below the 12h
 // default the callers used to share.
 func TestPerKindTTLsAreBoundedBelowTheDefault(t *testing.T) {
-	if !(SubtitleTTL < AssetTTL && AssetTTL < PrecomputeTTL && PrecomputeTTL < DefaultTTL) {
+	if SubtitleTTL >= AssetTTL || AssetTTL >= PrecomputeTTL || PrecomputeTTL >= DefaultTTL {
 		t.Fatalf("TTLs subtitle %v asset %v precompute %v default %v are not strictly ordered", SubtitleTTL, AssetTTL, PrecomputeTTL, DefaultTTL)
 	}
 	if LiveTTL > DefaultTTL || OfflinePackTTL > DefaultTTL {
