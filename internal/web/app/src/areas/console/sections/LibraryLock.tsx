@@ -268,11 +268,11 @@ function PinSettings({
       (PIN_PATTERN.test(pin) ? confirmInput : pinInput).current?.focus();
       return;
     }
+    setPassphrase("");
     if (await onEnroll(pin, passphrase)) {
       close();
       setSaved(true);
     } else {
-      setPassphrase("");
       passphraseInput.current?.focus();
     }
   };

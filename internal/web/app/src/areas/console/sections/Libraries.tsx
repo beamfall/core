@@ -724,7 +724,7 @@ function LibraryCard({
               </section>
             </Advanced>
           )}
-          <LibraryLock libraryID={library.id} />
+          <LibraryLock key={library.id} libraryID={library.id} />
         </div>
         <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-hairline)] px-4 py-3">
           <RefreshMetadataButton libraryID={library.id} />

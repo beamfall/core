@@ -701,8 +701,8 @@ function BulkSection({
   const [savedEdit, setSavedEdit] = useState("");
   const dirty = effectiveTags.length > 0 && edit !== savedEdit;
   useEffect(() => {
-    setSavedEdit((saved) => (saved === edit ? saved : ""));
-  }, [edit]);
+    if (effectiveTags.length === 0) setSavedEdit("");
+  }, [effectiveTags]);
   useEffect(() => {
     onDirtyChange(BULK_FORM, dirty);
     return () => onDirtyChange(BULK_FORM, false);

@@ -99,6 +99,11 @@ describe("PIN setup (CORE-5031)", () => {
     await user.click(screen.getAllByRole("button", { name: copy.pinSetupRemoveStep })[0]);
     expect(first).toHaveFocus();
 
+    await user.click(first);
+    screen.getAllByRole("button", { name: copy.pinSetupRemoveStep })[0].focus();
+    await user.keyboard("{Backspace}");
+    expect(first).toHaveFocus();
+
     // Seven steps, then six others: only submitting can call that a mismatch.
     await user.keyboard("{ArrowUp}{ArrowDown}{ArrowUp}{ArrowDown}{ArrowUp}{ArrowDown}{ArrowUp}");
     const second = screen.getAllByRole("button", { name: copy.pinDirectionUp })[1];

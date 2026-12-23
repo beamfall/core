@@ -254,6 +254,11 @@ function DirectionField({
   firstButtonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT();
+  const removeStep = () => {
+    // Removing the last step disables the remove button, which may have focus.
+    if (value.length === 1) firstButtonRef.current?.focus();
+    setValue((pin) => pin.slice(0, -1));
+  };
   return (
     <fieldset
       aria-describedby={helpID}
@@ -263,7 +268,7 @@ function DirectionField({
         if (disabled || event.altKey || event.ctrlKey || event.metaKey) return;
         if (event.key === "Backspace") {
           event.preventDefault();
-          setValue((pin) => pin.slice(0, -1));
+          removeStep();
           return;
         }
         const direction = directions.find((entry) => entry.key === event.key);
@@ -301,11 +306,7 @@ function DirectionField({
           size="icon"
           aria-label={t("pinSetupRemoveStep")}
           disabled={!value}
-          onClick={() => {
-            // Removing the last step disables this button.
-            if (value.length === 1) firstButtonRef.current?.focus();
-            setValue((pin) => pin.slice(0, -1));
-          }}
+          onClick={removeStep}
         >
           ⌫
         </Button>
