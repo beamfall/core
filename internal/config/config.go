@@ -867,7 +867,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.StringVar(&cfg.RemoteAccess.DirectHTTPS.PublicDomain, "public-domain", cfg.RemoteAccess.DirectHTTPS.PublicDomain, "public FQDN to obtain an ACME TLS cert for (empty = LAN-only HTTP)")
 	fs.BoolVar(&cfg.RemoteAccess.DirectHTTPS.ACMETermsAccepted, "acme-terms-accepted", cfg.RemoteAccess.DirectHTTPS.ACMETermsAccepted, "accept the ACME CA Terms of Service (required before any cert is issued)")
 	fs.StringVar(&cfg.RemoteAccess.DirectHTTPS.ACMECacheDir, "acme-cache-dir", cfg.RemoteAccess.DirectHTTPS.ACMECacheDir, "directory for autocert's cert/account cache (empty = <data-dir>/acme)")
-	fs.StringVar(&cfg.RemoteAccess.Relay.Endpoint, "relay-endpoint", cfg.RemoteAccess.Relay.Endpoint, "self-hosted relay carrier address to dial out to (empty disables the relay path)")
+	fs.StringVar(&cfg.RemoteAccess.Relay.Endpoint, "relay-endpoint", cfg.RemoteAccess.Relay.Endpoint, "self-hosted relay carrier address to dial out to (empty = the connection saved by `beamfall relay connect`, if any)")
 	fs.StringVar(&cfg.RemoteAccess.Relay.PublicHost, "relay-public-host", cfg.RemoteAccess.Relay.PublicHost, "SNI host the relay routes inbound connections by (empty = public-domain)")
 	fs.StringVar(&cfg.RemoteAccess.Relay.TLSBundle, "relay-tls-bundle", cfg.RemoteAccess.Relay.TLSBundle, "relay-only fullchain PEM for this server's pinned public key (certificates only, reloads on handshake)")
 	fs.StringVar(&cfg.RemoteAccess.Relay.CAFile, "relay-ca", cfg.RemoteAccess.Relay.CAFile, "relay carrier CA PEM file (empty = system roots)")

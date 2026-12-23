@@ -116,8 +116,8 @@ func (s SavedRelay) validate() error {
 		return fmt.Errorf("relay connection version %d is not supported; update Beamfall", s.Version)
 	}
 	host, port, err := net.SplitHostPort(s.Endpoint)
-	if err != nil || host == "" {
-		return errors.New("the relay connection endpoint must be host:port")
+	if _, addrErr := netip.ParseAddr(host); err != nil || addrErr != nil && !validDNSLabels(strings.ToLower(host)) {
+		return errors.New("the relay connection endpoint must be host:port, with a DNS name or IP address")
 	}
 	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
 		return errors.New("the relay connection endpoint must have a port from 1 to 65535")
@@ -131,17 +131,23 @@ func (s SavedRelay) validate() error {
 // ValidateRelayHostname accepts one exact lowercase DNS name, the only form
 // the relay routes by.
 func ValidateRelayHostname(name string) error {
-	labels := strings.Split(name, ".")
-	if _, err := netip.ParseAddr(name); err == nil || len(labels) < 2 || len(name) > 253 {
+	if _, err := netip.ParseAddr(name); err == nil || !strings.Contains(name, ".") {
 		return errors.New("must be a full name such as home.example.com")
 	}
-	for _, label := range labels {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' ||
-			strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
-			return errors.New("must be a lowercase DNS name such as home.example.com")
-		}
+	if !validDNSLabels(name) {
+		return errors.New("must be a lowercase DNS name such as home.example.com")
 	}
 	return nil
+}
+
+func validDNSLabels(name string) bool {
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' ||
+			strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+			return false
+		}
+	}
+	return len(name) <= 253
 }
 
 // StagedRelay is a complete connection written beside its final place, so it
@@ -329,7 +335,7 @@ func (cfg *Config) useSavedRelay() error {
 
 func (r RelayConfig) validateTLSBundle() error {
 	if r.TLSBundle != "" && (r.PublicHost == "" || r.Endpoint == "") {
-		return errors.New("relay TLS bundle requires a relay endpoint and relay public host")
+		return errors.New("relay TLS bundle requires a relay endpoint and relay public host; connect with `beamfall relay connect`, or remove BEAMFALL_RELAY_TLS_BUNDLE or --relay-tls-bundle")
 	}
 	return nil
 }

@@ -8,7 +8,11 @@ traffic along and cannot read it. Set one up with
 ## Connect
 
 Copy the connection file to this machine over SSH or another private channel. Stop the server,
-connect as the user that runs it, and start it again:
+connect as the user that runs it, and start it again.
+
+If the server already uses a relay through `BEAMFALL_RELAY_` settings or `--relay-` flags, remove
+those first, for example from `/etc/beamfall.env`. They take priority, and the command cannot see
+the settings of a systemd service.
 
 ```sh
 sudo systemctl stop beamfall.service
@@ -56,7 +60,8 @@ with the same request. The server picks up a replaced file without a restart.
   priority over the saved connection.
 - **Backups:** an encrypted Backup Set includes the relay connection, so a restored server connects
   as the same hostname. Do not run the original and the restored copy at the same time. A
-  database-only backup does not include it: run `beamfall-relay add-server <hostname> --replace` on
+  database-only backup does not include it: before you start the restored server, run `beamfall-relay add-server <hostname> --replace` on
   the relay and connect with the new file.
-- **Remove:** stop the server and run `beamfall relay disconnect`. Then run
-  `beamfall-relay remove-server <hostname>` on the relay so the secret stops working.
+- **Remove:** stop the server and run `beamfall relay disconnect`. Remove
+  `BEAMFALL_RELAY_TLS_BUNDLE` if you set it: the server does not start with a relay certificate and no
+  relay. Then run `beamfall-relay remove-server <hostname>` on the relay so the secret stops working.

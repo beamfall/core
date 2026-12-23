@@ -113,7 +113,7 @@ func TestRelayCommand(t *testing.T) {
 	want("BEGIN CERTIFICATE REQUEST", "", "", "certificate-request")
 	want("", "--hostname must be", "", "certificate-request", "--hostname", "*.example.com")
 
-	want("Removed", "", "", "disconnect")
+	want("BEAMFALL_RELAY_TLS_BUNDLE", "", "", "disconnect")
 	want("No relay connection", "", "", "disconnect")
 	if entries, _ := os.ReadDir(secrets); len(entries) != 0 {
 		t.Fatalf("disconnect left %v", entries)
@@ -131,6 +131,17 @@ func TestRelayCommand(t *testing.T) {
 	}
 	t.Setenv("BEAMFALL_RELAY_ENDPOINT", "relay.example.org:9443")
 	want("", "BEAMFALL_RELAY_ENDPOINT", home, "connect", "--no-check", "-")
+	want("", "name the relay hostname", "", "certificate-request")
+	t.Setenv("BEAMFALL_RELAY_PUBLIC_HOST", "configured.example.com")
+	out, err := run("", "certificate-request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode([]byte(out))
+	if request, err := x509.ParseCertificateRequest(block.Bytes); err != nil || len(request.DNSNames) != 1 || request.DNSNames[0] != "configured.example.com" {
+		t.Fatalf("request = %+v, %v", request, err)
+	}
+	t.Setenv("BEAMFALL_RELAY_PUBLIC_HOST", "")
 
 	dataDir = t.TempDir()
 	t.Setenv("BEAMFALL_RELAY_ENDPOINT", "")

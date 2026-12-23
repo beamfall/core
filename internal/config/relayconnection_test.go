@@ -76,6 +76,8 @@ func TestParseRelayConnection(t *testing.T) {
 		"unknown field":  []byte(strings.Replace(string(file), "{", `{"extra":1,`, 1)),
 		"version":        encode(func(c *RelayConnection) { c.Version = 2 }),
 		"endpoint":       encode(func(c *RelayConnection) { c.Endpoint = "relay.example.com" }),
+		"endpoint host":  encode(func(c *RelayConnection) { c.Endpoint = "not a host!:9443" }),
+		"spaced host":    encode(func(c *RelayConnection) { c.Endpoint = " relay.example.com:9443" }),
 		"port":           encode(func(c *RelayConnection) { c.Endpoint = "relay.example.com:0" }),
 		"hostname":       encode(func(c *RelayConnection) { c.Hostname = "*.example.com" }),
 		"address":        encode(func(c *RelayConnection) { c.Hostname = "192.0.2.1" }),
@@ -87,6 +89,11 @@ func TestParseRelayConnection(t *testing.T) {
 			t.Errorf("%s was accepted", name)
 		} else if strings.Contains(err.Error(), good.Secret) || strings.Contains(err.Error(), "short-secret") {
 			t.Errorf("%s: the error quotes the secret", name)
+		}
+	}
+	for _, endpoint := range []string{"Relay.example.com:9443", "relay:9443", "192.0.2.1:9443", "[2001:db8::1]:9443"} {
+		if _, err := ParseRelayConnection(encode(func(c *RelayConnection) { c.Endpoint = endpoint })); err != nil {
+			t.Errorf("%s: %v", endpoint, err)
 		}
 	}
 	if shown := fmt.Sprintf("%v %+v %#v", good, good, good); strings.Contains(shown, good.Secret) {
