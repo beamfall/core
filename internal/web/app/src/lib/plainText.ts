@@ -56,6 +56,5 @@ export function plainText(value: string): string {
 
 /** A description on one line, for cards and rows. */
 export function plainTextLine(value: string): string {
-  const text = plainText(value);
-  return text === value ? value : text.replace(/\s+/g, " ").trim();
+  return plainText(value).replace(/\s+/g, " ").trim();
 }

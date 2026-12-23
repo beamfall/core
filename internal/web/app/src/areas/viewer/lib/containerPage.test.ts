@@ -452,6 +452,7 @@ describe("similarContainers (CORE-2512)", () => {
       async (id) => ({ ...through(id, []), relatedEntities: undefined }),
     );
     expect(groupSections(group, "en", empty)[0].items).toEqual([full, items[2]]);
+    expect(groupSections({ ...group, items: [items[0]] }, "en", empty)).toEqual([]);
     const split = { ...group, sections: [{ value: "all", count: 3 }] };
     expect(groupSections(split, "en", empty)[0]).toMatchObject({
       count: 2,

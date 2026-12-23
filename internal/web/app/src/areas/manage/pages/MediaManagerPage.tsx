@@ -472,8 +472,8 @@ export function MediaManagerPage() {
     setError("");
     try {
       await renameManagedPath(libraryID, item.filePath, renamingItemValue.trim());
-      setRenamingItemID(null);
-      setRenamingItemValue("");
+      // Leave the form alone if it was opened for another file while this one saved.
+      setRenamingItemID((id) => (id === item.id ? null : id));
       await refreshWorkspace();
     } catch {
       setError(t("renameApplyFailed"));

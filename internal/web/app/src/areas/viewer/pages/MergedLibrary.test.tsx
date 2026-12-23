@@ -117,7 +117,7 @@ it("uses native navigation and shelves, then opens the unified grid via See all"
   expect(within(shelf).getAllByRole("link")).toHaveLength(2);
   expect(shelf.querySelector(".bf-poster-square .bf-card-progress")).not.toBeNull();
   expect(screen.getByRole("list", { name: "Continue Listening" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "See all" }));
+  fireEvent.click(screen.getByRole("link", { name: "See all All Books" }));
   expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("searchbox", { name: "Search Books" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();

@@ -1,6 +1,6 @@
 import { Pause, Play } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { type Entry, local, type Member, memberKey, useDirectory } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
@@ -23,7 +23,7 @@ import { LibraryLetterRail } from "../components/LibraryLetterRail";
 import { LibraryHeading, LibraryPivotLinks } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { PosterSizeControl } from "../components/PosterSizeControl";
-import { SectionHeading, ShelfFrame } from "../components/SectionView";
+import { SectionHeading, type SeeAllTarget, ShelfFrame } from "../components/SectionView";
 import { SmartStationsShelf } from "../components/SmartStationsShelf";
 import { ContainerTracks, TrackCopy } from "../components/TrackList";
 import type { CatalogIndex } from "../lib/catalogIndexes";
@@ -84,12 +84,12 @@ export function Shelf({
 }: {
   title: string;
   children: ReactNode;
-  seeAll?: () => void;
+  seeAll?: SeeAllTarget;
 }) {
   const rail = useRef<HTMLUListElement>(null);
   return (
     <section className="bf-section flex flex-col gap-3">
-      <SectionHeading title={title} onSeeAll={seeAll} />
+      <SectionHeading title={title} seeAll={seeAll} />
       <ShelfFrame enabled railRef={rail}>
         <ul className="bf-shelf" ref={rail} aria-label={title}>
           {children}
@@ -157,8 +157,7 @@ function EntityShelf({
   footer: ReactNode;
 }) {
   const t = useT(),
-    locale = useDisplayLocale(),
-    navigate = useNavigate();
+    locale = useDisplayLocale();
   const [params, setParams] = useSearchParams();
   const source = params.get("source") ?? "";
   const selected = !!chosen;
@@ -365,7 +364,7 @@ function EntityShelf({
           )}
         </>
       ) : (
-        <Shelf title={name} seeAll={() => navigate("?" + target)}>
+        <Shelf title={name} seeAll={{ href: "?" + target, state: null }}>
           {cards}
         </Shelf>
       )}
@@ -654,7 +653,6 @@ export function MergedLibrary({
   const locale = useDisplayLocale();
   const route = useParams();
   const [params, setParams] = useSearchParams();
-  const navigate = useNavigate();
   const base = group
     ? "/merged/" + encodeURIComponent(group)
     : "/shared/" +
@@ -1202,10 +1200,10 @@ export function MergedLibrary({
                 <section key={section.id} className="flex flex-col gap-3">
                   <SectionHeading
                     title={name}
-                    onSeeAll={
+                    seeAll={
                       shelf
                         ? undefined
-                        : () => navigate(link("all") + (source ? "&" : "?") + "view=media")
+                        : { href: link("all") + (source ? "&" : "?") + "view=media", state: null }
                     }
                   />
                   <ul className={libraryViewClass("poster")} aria-label={name}>
@@ -1217,7 +1215,7 @@ export function MergedLibrary({
             const target = new URLSearchParams(source ? { source } : {});
             target.set("shelf", section.id);
             return (
-              <Shelf key={section.id} title={name} seeAll={() => navigate("?" + target)}>
+              <Shelf key={section.id} title={name} seeAll={{ href: "?" + target, state: null }}>
                 {entries.slice(0, 36).map((row) => card(row, section.id))}
               </Shelf>
             );
@@ -1241,7 +1239,7 @@ export function MergedLibrary({
             </Shelf>
           )}
           {!!rows.length && (
-            <Shelf title={heading} seeAll={() => navigate(link("all"))}>
+            <Shelf title={heading} seeAll={{ href: link("all"), state: null }}>
               {rows.slice(0, 48).map((row) => card(row))}
             </Shelf>
           )}

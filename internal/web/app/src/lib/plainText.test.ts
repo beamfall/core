@@ -54,5 +54,6 @@ describe("plainText", () => {
 
   it("gives one line for cards", () => {
     expect(plainTextLine("<p>One</p><p>Two</p>")).toBe("One Two");
+    expect(plainTextLine("One\nTwo\n\nThree")).toBe("One Two Three");
   });
 });

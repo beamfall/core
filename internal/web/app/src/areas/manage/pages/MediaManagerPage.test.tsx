@@ -473,6 +473,31 @@ describe("MediaManagerPage", () => {
     }
   });
 
+  it("keeps a rename form opened for another file while the first one saved", async () => {
+    let finishRename = () => {};
+    vi.mocked(renameManagedPath).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishRename = () => resolve({ path: "/media/films/A.mkv" } as never);
+        }),
+    );
+    const files = ["one", "two"].map((name) => ({
+      ...SAMPLE_ITEMS[0],
+      id: name,
+      title: name,
+      fileName: `${name}.mkv`,
+      filePath: `/media/films/${name}.mkv`,
+    }));
+    vi.mocked(fetchMediaManagerItems).mockResolvedValue({ items: files, total: 2 } as never);
+    renderPage();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Rename" }))[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    fireEvent.change(screen.getByDisplayValue("two.mkv"), { target: { value: "Typed" } });
+    await act(async () => finishRename());
+    expect(screen.getByDisplayValue("Typed")).toBeInTheDocument();
+  });
+
   it("stays in the folder opened while a new folder was saving", async () => {
     let finishCreate = () => {};
     vi.mocked(createManagedFolder).mockImplementation(
