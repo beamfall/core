@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -165,6 +166,63 @@ func TestRescanProbesEveryVersionOfADurationlessMedia(t *testing.T) {
 					t.Fatalf("scan %d probed %v, want %v", scan+1, probed, want)
 				}
 			}
+		})
+	}
+}
+
+// partsProber probes tagged audio parts, of which only the named one yields no
+// streams, and records the paths probed.
+type partsProber struct {
+	recordingProber
+	tags       taggedPartsProber
+	streamless string
+}
+
+func (p *partsProber) Probe(ctx context.Context, path string) (ffmpeg.Probe, error) {
+	if _, err := p.recordingProber.Probe(ctx, path); err != nil {
+		return ffmpeg.Probe{}, err
+	}
+	probe, err := p.tags.Probe(ctx, path)
+	if filepath.Base(path) != p.streamless {
+		probe.Streams = []ffmpeg.ProbeStream{{Index: 0, Type: "audio", Codec: "mp3"}}
+	}
+	return probe, err
+}
+
+// TestRescanLeavesStreamlessPartAlone: a first part that yields no streams is
+// not an unprobed Version, so an unchanged group is not probed again (CORE-5037).
+func TestRescanLeavesStreamlessPartAlone(t *testing.T) {
+	for _, workers := range []int{1, 4} {
+		t.Run(fmt.Sprintf("workers=%d", workers), func(t *testing.T) {
+			root := t.TempDir()
+			_, parts := writePartsFolder(t, root)
+			prober := &partsProber{tags: taggedPartsProber{}, streamless: filepath.Base(parts[0])}
+			for i, part := range parts {
+				prober.tags[filepath.Base(part)] = map[string]string{"album": "Synthetic Tale", "track": fmt.Sprintf("%d/3", i+1)}
+			}
+			st := storetest.Open(t)
+			req := Request{LibraryID: partsLibrary(t, st), Root: root}
+			parsers := map[string]FilenameParser{"parts": taggedPartsParser{}}
+			for scan := range 3 {
+				prober.paths = nil
+				if _, err := ScanWithWorkerGovernor(t.Context(), st, prober, nil, parsers, nil, nil, nil, nil, fixedGovernor(workers), req); err != nil {
+					t.Fatal(err)
+				}
+				// Importing the group probes each part once more after the first
+				// scan's own probe; an unchanged group keeps only that one.
+				want := len(parts)
+				if scan == 0 {
+					want *= 2
+				}
+				if len(prober.paths) != want {
+					t.Fatalf("scan %d made %d probes, want %d", scan+1, len(prober.paths), want)
+				}
+			}
+			var names []string
+			for _, part := range parts {
+				names = append(names, filepath.Base(part))
+			}
+			assertPartGroupWhole(t, st, req.LibraryID, names)
 		})
 	}
 }

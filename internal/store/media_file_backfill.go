@@ -19,7 +19,9 @@ type MediaFileBackfill struct {
 	// Streams: FillsDuration, and the file has no streams while another of its
 	// Media does. Versions share one duration, so once one is probed only this
 	// tells that the other was not. A pinned Part is never reported, because
-	// its import stores no streams.
+	// its import stores no streams. Nor is a Version split into parts: its first
+	// part may never yield any, and probing it would probe every part on each
+	// scan. Such a Version is probed only for a missing duration.
 	Streams bool
 	// PHash: the file belongs to an image Media and has no perceptual hash,
 	// because it predates hashing or its hash once failed (CORE-0308).
@@ -34,17 +36,28 @@ type MediaFileBackfill struct {
 }
 
 // mediaFileBackfillSQL runs once per unchanged file, so it seeks the file by
-// path and its Media by id and never lists the Library.
+// path and its Media by id and never lists the Library. The CASE stops at the
+// first WHEN that holds, so only a first part lists the Media's other files.
+// Were every part to do so, a Media of many parts would cost quadratic work.
 const mediaFileBackfillSQL = `
 	SELECT f.part_ordinal = 0 AND m.media_class <> ?,
 	  m.duration_seconds <= 0,
-	  f.part_pinned = 0 AND f.part_role = '' AND NOT EXISTS (
-	    SELECT 1 FROM media_file_stream s WHERE s.content_fingerprint = f.content_fingerprint
-	  ) AND EXISTS (
-	    SELECT 1 FROM media_file sibling
-	    JOIN media_file_stream s ON s.content_fingerprint = sibling.content_fingerprint
-	    WHERE sibling.media_id = f.media_id
-	  ),
+	  CASE
+	    WHEN f.part_ordinal <> 0 OR m.media_class = ? OR f.part_pinned <> 0 OR f.part_role <> '' THEN 0
+	    WHEN EXISTS (
+	      SELECT 1 FROM media_file_stream s WHERE s.content_fingerprint = f.content_fingerprint
+	    ) THEN 0
+	    WHEN EXISTS (
+	      SELECT 1 FROM media_file part
+	      WHERE part.media_id = f.media_id AND part.version_label = f.version_label
+	        AND part.part_ordinal <> 0 AND part.missing_at_ms IS NULL
+	    ) THEN 0
+	    ELSE EXISTS (
+	      SELECT 1 FROM media_file sibling
+	      JOIN media_file_stream s ON s.content_fingerprint = sibling.content_fingerprint
+	      WHERE sibling.media_id = f.media_id
+	    )
+	  END,
 	  m.media_class = ? AND COALESCE(f.phash, '') = '',
 	  m.trashed_at_ms IS NULL AND NOT EXISTS (
 	    SELECT 1 FROM media_field_provenance p
@@ -59,6 +72,10 @@ const mediaFileBackfillSQL = `
 	JOIN media m ON m.id = f.media_id
 	WHERE f.path = ? AND f.missing_at_ms IS NULL AND m.library_id = ?
 	`
+
+func mediaFileBackfillArgs(libraryID LibraryID, path string) []any {
+	return []any{MediaClassImage, MediaClassImage, MediaClassImage, parserOwnedLegacy, parserOwnedLegacyScan, path, libraryID}
+}
 
 // MediaFileBackfill reports what the Library's available file at path still
 // lacks. LocalExtraction is reported only for Media of extractClass, or of any
@@ -82,7 +99,7 @@ func (s *Store) MediaFileBackfill(ctx context.Context, libraryID LibraryID, path
 	var out MediaFileBackfill
 	var class MediaClass
 	err = plane.reader.QueryRowContext(ctx, mediaFileBackfillSQL,
-		MediaClassImage, MediaClassImage, parserOwnedLegacy, parserOwnedLegacyScan, path, libraryID,
+		mediaFileBackfillArgs(libraryID, path)...,
 	).Scan(&out.FillsDuration, &out.Duration, &out.Streams, &out.PHash, &out.LocalExtraction, &out.LegacyParserFields, &class)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MediaFileBackfill{}, nil
@@ -91,7 +108,6 @@ func (s *Store) MediaFileBackfill(ctx context.Context, libraryID LibraryID, path
 		return MediaFileBackfill{}, err
 	}
 	out.Duration = out.Duration && out.FillsDuration
-	out.Streams = out.Streams && out.FillsDuration
 	out.LocalExtraction = out.LocalExtraction && (extractClass == "" || class == extractClass)
 	return out, nil
 }
