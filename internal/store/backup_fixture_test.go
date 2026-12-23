@@ -1158,6 +1158,7 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"subscription_seed_folder.state":      "pending",
 		"item_report.category":                "video",
 		"item_report.status":                  "open",
+		"pairing_code.code":                   hashPairingCode("fixture"),
 	}[table+"."+column]; ok {
 		return value
 	}

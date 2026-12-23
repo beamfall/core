@@ -354,6 +354,9 @@ func (s *Store) migrateAndSeed(ctx context.Context, opts Options, logger *slog.L
 	if err := hashPlaintextPairingCodes(ctx, s.catalogW); err != nil {
 		return fmt.Errorf("hash stored pairing codes: %w", err)
 	}
+	if err := s.dropLegacyOIDCPartyScreens(ctx); err != nil {
+		return fmt.Errorf("drop revoked OIDC party screens: %w", err)
+	}
 	if err := migrateLegacyPluginIDs(ctx, s.catalogW, s.now().UTC()); err != nil {
 		return err
 	}

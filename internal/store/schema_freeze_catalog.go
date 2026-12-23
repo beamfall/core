@@ -284,4 +284,6 @@ package store
 // revocation, off the entity-query hot path.
 // CORE-5068 adds 0199_integration_session_hash, verified by session primary
 // key only during compatibility authentication, outside entity queries.
-const schemaFreezeCatalogMigrations = 190
+// CORE-5068 adds 0200_revoke_unattributed_oidc_devices, a one-time data
+// revocation with no schema or query change.
+const schemaFreezeCatalogMigrations = 191
