@@ -248,6 +248,32 @@ func TestStmtCacheBoundsGeneratedLists(t *testing.T) {
 	}
 }
 
+func TestStmtCacheLongSQLEvictsSeveralShort(t *testing.T) {
+	f := newStmtCacheFixture(t)
+	padded := func(i, length int) string {
+		q := fmt.Sprintf(`SELECT v || %d FROM t WHERE id = ?`, i)
+		return q + strings.Repeat(" ", length-len(q))
+	}
+	const short, long = stmtCacheMaxText / 100, stmtCacheMaxSQL
+	for i := range 100 {
+		f.strings(padded(i, short), 1)
+		f.strings(padded(i, short), 1)
+	}
+	if n := len(f.conn().stmts.entries); n != 100 {
+		t.Fatalf("kept %d short statements, want 100", n)
+	}
+	for i := range 3 {
+		f.strings(padded(i, long), 1)
+		f.strings(padded(i, long), 1)
+		if c := f.conn().stmts; c.text > stmtCacheMaxText || f.kept(padded(i, long)) == nil {
+			t.Fatalf("long statement %d: kept %d bytes of SQL, limit %d", i, c.text, stmtCacheMaxText)
+		}
+	}
+	if f.kept(padded(0, short)) != nil || f.kept(padded(99, short)) == nil {
+		t.Fatal("did not evict the least recently used statements first")
+	}
+}
+
 func TestStmtCacheLeavesOpenRowsAlone(t *testing.T) {
 	f := newStmtCacheFixture(t)
 	const q = `SELECT v FROM t WHERE id >= ? ORDER BY id`
