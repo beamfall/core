@@ -774,3 +774,183 @@ func TestOpenInventoryTrustReverification(t *testing.T) {
 		t.Fatalf("OpenInventory with tampered envelope err = %v, want ErrInventoryTrust", err)
 	}
 }
+
+func TestInventoryWASMPromotionPreflight(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "inv")
+	base := inventoryBundle("compiled")
+	goodDecl := inventoryBundle("good-decl")
+	goodWasmBundle := inventoryBundle("good-wasm")
+	badWasmBundle := inventoryBundle("bad-wasm")
+
+	fakeWasm := []byte{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00}
+	goodWasmBFP, err := BuildBFP(goodWasmBundle, fakeWasm, []string{"parser"})
+	if err != nil {
+		t.Fatalf("BuildBFP goodWasm: %v", err)
+	}
+	badWasmBFP, err := BuildBFP(badWasmBundle, fakeWasm, []string{"parser"})
+	if err != nil {
+		t.Fatalf("BuildBFP badWasm: %v", err)
+	}
+
+	var preflightCalls []ID
+	preflight := func(mod ActiveWASMModule) error {
+		preflightCalls = append(preflightCalls, mod.Bundle.ID)
+		if mod.Bundle.ID == badWasmBundle.ID {
+			return errors.New("instantiate failed")
+		}
+		return nil
+	}
+
+	inv, err := OpenInventory(dir, []Bundle{base}, WithWASMPreflight(preflight))
+	if err != nil {
+		t.Fatalf("OpenInventory: %v", err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, goodDecl, inventoryArtifact(t, goodDecl))); err != nil {
+		t.Fatalf("Stage goodDecl: %v", err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, goodWasmBundle, goodWasmBFP)); err != nil {
+		t.Fatalf("Stage goodWasm: %v", err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, badWasmBundle, badWasmBFP)); err != nil {
+		t.Fatalf("Stage badWasm: %v", err)
+	}
+
+	bundles, applied, err := inv.Apply()
+	if err != nil || !applied {
+		t.Fatalf("Apply = (applied=%v, err=%v)", applied, err)
+	}
+	if len(preflightCalls) != 2 {
+		t.Fatalf("preflightCalls = %v, want 2 WASM modules checked", preflightCalls)
+	}
+	if !hasInventoryBundle(bundles, base.ID) || !hasInventoryBundle(bundles, goodDecl.ID) || !hasInventoryBundle(bundles, goodWasmBundle.ID) {
+		t.Fatalf("promoted bundles = %v, want base, good-decl, good-wasm", bundleIDs(bundles))
+	}
+	if hasInventoryBundle(bundles, badWasmBundle.ID) {
+		t.Fatalf("badWasm should have been excluded from promoted bundles: %v", bundleIDs(bundles))
+	}
+
+	incompatible, err := inv.Incompatible()
+	if err != nil {
+		t.Fatalf("Incompatible: %v", err)
+	}
+	if len(incompatible) != 1 || incompatible[0].Bundle.ID != badWasmBundle.ID {
+		t.Fatalf("Incompatible = %+v, want [bad-wasm]", incompatible)
+	}
+	if !strings.Contains(incompatible[0].Reason(), "instantiate failed") {
+		t.Fatalf("Incompatible.Reason() = %q, want preflight failure reason", incompatible[0].Reason())
+	}
+
+	activeWASM, err := inv.ActiveWASMModules()
+	if err != nil {
+		t.Fatalf("ActiveWASMModules: %v", err)
+	}
+	if len(activeWASM) != 1 || activeWASM[0].Bundle.ID != goodWasmBundle.ID {
+		t.Fatalf("ActiveWASMModules = %d, want only good-wasm", len(activeWASM))
+	}
+}
+
+func TestInventoryCrashRecoveryTwoStrikeAutoRevert(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "inv")
+	base := inventoryBundle("compiled")
+	v1 := inventoryBundle("dynamic-v1")
+	v1Artifact := inventoryArtifact(t, v1)
+
+	inv, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatalf("OpenInventory: %v", err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, v1, v1Artifact)); err != nil {
+		t.Fatalf("Stage v1: %v", err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("Apply v1 = (%v, %v)", applied, err)
+	}
+	// First promotion boots cleanly -> clears pending promotion.
+	if res, err := inv.BeginBoot(); err != nil || res.Reverted || res.Strikes != 1 {
+		t.Fatalf("BeginBoot v1 = %+v, err=%v", res, err)
+	}
+	if err := inv.MarkBootHealthy(); err != nil {
+		t.Fatalf("MarkBootHealthy v1: %v", err)
+	}
+	if strikes, err := inv.PluginStrikes(v1.ID, v1.Version); err != nil || strikes != 0 {
+		t.Fatalf("PluginStrikes after healthy boot = (%d, %v), want 0", strikes, err)
+	}
+
+	// Stage and apply a bad second plugin.
+	bad := inventoryBundle("bad-plugin")
+	bad.Version = "2.0.0"
+	badArtifact := inventoryArtifact(t, bad)
+	if _, err := inv.Stage(sideloadRequest(t, bad, badArtifact)); err != nil {
+		t.Fatalf("Stage bad: %v", err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("Apply bad = (%v, %v)", applied, err)
+	}
+
+	// Strike 1: abnormal exit (no MarkBootHealthy). Should not revert yet.
+	boot1, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatalf("OpenInventory boot1: %v", err)
+	}
+	res1, err := boot1.BeginBoot()
+	if err != nil {
+		t.Fatalf("BeginBoot strike 1: %v", err)
+	}
+	if res1.Reverted || res1.Strikes != 1 {
+		t.Fatalf("strike 1 = %+v, want Strikes=1, Reverted=false", res1)
+	}
+	if strikes, err := boot1.PluginStrikes(bad.ID, bad.Version); err != nil || strikes != 1 {
+		t.Fatalf("PluginStrikes after strike 1 = (%d, %v), want 1", strikes, err)
+	}
+
+	// Strike 2: second consecutive abnormal exit -> reverts to v1, quarantines bad, raises alert.
+	var alertSeen string
+	var quarantinedSeen []InventoryEntry
+	boot2, err := OpenInventory(dir, []Bundle{base}, WithRecoveryAlertHandler(func(alert string, quarantined []InventoryEntry) {
+		alertSeen = alert
+		quarantinedSeen = quarantined
+	}))
+	if err != nil {
+		t.Fatalf("OpenInventory boot2: %v", err)
+	}
+	res2, err := boot2.BeginBoot()
+	if err != nil {
+		t.Fatalf("BeginBoot strike 2: %v", err)
+	}
+	if !res2.Reverted || res2.Strikes != 2 || res2.Alert == "" {
+		t.Fatalf("strike 2 = %+v, want Reverted=true, Strikes=2, non-empty Alert", res2)
+	}
+	if len(res2.Quarantined) != 1 || alertSeen == "" || len(quarantinedSeen) != 1 {
+		t.Fatalf("quarantined/alert = (%d, %q, %d), want 1 quarantined and alert", len(res2.Quarantined), alertSeen, len(quarantinedSeen))
+	}
+
+	// Active inventory on disk and in memory must now be reverted to v1 only.
+	active := boot2.ActiveEntries()
+	if len(active) != 1 {
+		t.Fatalf("reverted ActiveEntries len = %d, want 1", len(active))
+	}
+	reloaded, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatalf("OpenInventory after revert: %v", err)
+	}
+	reloadedActive := reloaded.ActiveEntries()
+	if len(reloadedActive) != 1 {
+		t.Fatalf("reloaded ActiveEntries len = %d, want 1", len(reloadedActive))
+	}
+	gotBundle, err := decodeInventoryBundle(reloadedActive[0].Artifact)
+	if err != nil || gotBundle.ID != v1.ID {
+		t.Fatalf("reloaded active bundle = %s (%v), want %s", gotBundle.ID, err, v1.ID)
+	}
+	if alert, err := reloaded.RecoveryAlert(); err != nil || alert == "" {
+		t.Fatalf("RecoveryAlert = (%q, %v), want active alert", alert, err)
+	}
+	if q, err := reloaded.QuarantinedEntries(); err != nil || len(q) != 1 {
+		t.Fatalf("QuarantinedEntries = (%d, %v), want 1", len(q), err)
+	}
+	if err := reloaded.AcknowledgeRecoveryAlert(); err != nil {
+		t.Fatalf("AcknowledgeRecoveryAlert: %v", err)
+	}
+	if alert, err := reloaded.RecoveryAlert(); err != nil || alert != "" {
+		t.Fatalf("RecoveryAlert after ack = (%q, %v), want empty", alert, err)
+	}
+}

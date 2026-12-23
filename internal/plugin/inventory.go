@@ -18,6 +18,7 @@ import (
 const (
 	inventorySchemaVersion = 1
 	maxInventoryHistory    = 5
+	maxBootStrikes         = 2
 )
 
 var (
@@ -79,12 +80,43 @@ type inventoryHistory struct {
 type IncompatiblePlugin struct {
 	Bundle   Bundle
 	Standing PluginStanding
+	reason   string
 }
 
-// Reason states the SDK mismatch for logs and operator surfaces.
+// Reason states the incompatibility or preflight failure for logs and operator surfaces.
 func (p IncompatiblePlugin) Reason() string {
+	if p.reason != "" {
+		return p.reason
+	}
 	return fmt.Sprintf("plugin %s %s supports plugin SDK [%s, %s]; this server embeds %s",
 		p.Bundle.ID, p.Bundle.Version, p.Bundle.SDKFloor, p.Bundle.SDKCeiling, sdk.Version)
+}
+
+// WASMPreflightFunc verifies a staged wasm-wasi-v1 package (e.g., compile and
+// instantiate with an empty call) before promoting it to active. Returning a
+// non-nil error excludes the package as IncompatiblePlugin while retaining its
+// data and allowing other plugins to promote.
+type WASMPreflightFunc func(mod ActiveWASMModule) error
+
+// RecoveryAlertHandler is invoked when 2-strike crash recovery reverts to
+// last-good and quarantines the newly promoted set.
+type RecoveryAlertHandler func(alert string, quarantined []InventoryEntry)
+
+// BootRecoveryResult summarizes one BeginBoot crash-recovery check.
+type BootRecoveryResult struct {
+	Strikes     int
+	Reverted    bool
+	Quarantined []InventoryEntry
+	Alert       string
+}
+
+type bootRecoveryState struct {
+	SchemaVersion int              `json:"schema_version"`
+	PendingPromo  bool             `json:"pending_promo,omitempty"`
+	Consecutive   int              `json:"consecutive,omitempty"`
+	PluginStrikes map[string]int   `json:"plugin_strikes,omitempty"`
+	Quarantined   []InventoryEntry `json:"quarantined,omitempty"`
+	Alert         string           `json:"alert,omitempty"`
 }
 
 type Inventory struct {
@@ -92,9 +124,12 @@ type Inventory struct {
 	executable []Bundle
 	// executableRefs are credential refs executable-owned plugins claim
 	// outside their bundles, keyed by plugin.
-	executableRefs map[ID][]string
-	trustVerifier  InventoryTrustVerifier
-	active         inventoryState
+	executableRefs       map[ID][]string
+	trustVerifier        InventoryTrustVerifier
+	wasmPreflight        WASMPreflightFunc
+	recoveryAlertHandler RecoveryAlertHandler
+	preflightExcluded    []IncompatiblePlugin
+	active               inventoryState
 }
 
 // InventoryTrustVerifier re-assesses a stored inventory entry's artifact and
@@ -119,6 +154,22 @@ func WithTrustRootsVerifier(roots PluginTrustRoots, revokedAuthorKeyIDs []string
 	return WithTrustVerifier(func(entry InventoryEntry) PluginTrustAssessment {
 		return AssessPluginTrust(entry.Artifact, entry.Envelope, roots, revoked)
 	})
+}
+
+// WithWASMPreflight configures an optional preflight callback invoked before
+// promoting any staged wasm-wasi-v1 package to active in Apply.
+func WithWASMPreflight(fn WASMPreflightFunc) InventoryOption {
+	return func(i *Inventory) {
+		i.wasmPreflight = fn
+	}
+}
+
+// WithRecoveryAlertHandler configures a callback invoked when 2-strike
+// crash-recovery auto-revert quarantines a promoted set and raises an alert.
+func WithRecoveryAlertHandler(fn RecoveryAlertHandler) InventoryOption {
+	return func(i *Inventory) {
+		i.recoveryAlertHandler = fn
+	}
 }
 
 // WithExecutableCredentialRefs records the credential refs executable-owned
@@ -215,13 +266,31 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 	if err != nil {
 		return current, false, fmt.Errorf("reject staged plugin inventory: %w", err)
 	}
+	promoted := staged
+	var excluded []IncompatiblePlugin
+	if i.wasmPreflight != nil {
+		promoted, excluded, err = i.preflightStagedWASM(staged)
+		if err != nil {
+			return current, false, fmt.Errorf("reject staged plugin inventory: %w", err)
+		}
+		if len(excluded) > 0 {
+			candidate, _, err = i.validate(promoted)
+			if err != nil {
+				return current, false, fmt.Errorf("reject staged plugin inventory: %w", err)
+			}
+		}
+	}
 	if err := i.pushHistory(i.active); err != nil {
 		return current, false, fmt.Errorf("record plugin inventory history: %w", err)
 	}
-	if err := saveInventoryState(i.activePath(), staged); err != nil {
+	if err := saveInventoryState(i.activePath(), promoted); err != nil {
 		return current, false, fmt.Errorf("promote staged plugin inventory: %w", err)
 	}
-	i.active = cloneInventoryState(staged)
+	i.active = cloneInventoryState(promoted)
+	i.preflightExcluded = excluded
+	if err := i.markPendingPromotion(); err != nil {
+		return candidate, true, fmt.Errorf("record pending plugin promotion: %w", err)
+	}
 	if err := os.Remove(i.stagedPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return candidate, true, fmt.Errorf("remove applied plugin inventory: %w", err)
 	}
@@ -327,10 +396,17 @@ func (i *Inventory) StageRollback() (int, error) {
 }
 
 // Incompatible lists the active inventory entries Core keeps but does not load
-// because their SDK range excludes the embedded plugin SDK.
+// because their SDK range excludes the embedded plugin SDK, as well as any
+// staged WASM packages excluded by promotion preflight.
 func (i *Inventory) Incompatible() ([]IncompatiblePlugin, error) {
 	_, incompatible, err := i.validate(i.active)
-	return incompatible, err
+	if err != nil {
+		return nil, err
+	}
+	if len(i.preflightExcluded) > 0 {
+		incompatible = append(incompatible, i.preflightExcluded...)
+	}
+	return incompatible, nil
 }
 
 func (i *Inventory) ActiveStandings() (map[ID]PluginStanding, error) {
@@ -722,6 +798,263 @@ func saveInventoryHistory(path string, hist inventoryHistory) error {
 	return writeStateFile(path, raw)
 }
 
-func (i *Inventory) activePath() string  { return filepath.Join(i.dir, "last-good.json") }
-func (i *Inventory) stagedPath() string  { return filepath.Join(i.dir, "staged.json") }
-func (i *Inventory) historyPath() string { return filepath.Join(i.dir, "history.json") }
+func (i *Inventory) activePath() string   { return filepath.Join(i.dir, "last-good.json") }
+func (i *Inventory) stagedPath() string   { return filepath.Join(i.dir, "staged.json") }
+func (i *Inventory) historyPath() string  { return filepath.Join(i.dir, "history.json") }
+func (i *Inventory) recoveryPath() string { return filepath.Join(i.dir, "boot-recovery.json") }
+
+func (i *Inventory) preflightStagedWASM(staged inventoryState) (inventoryState, []IncompatiblePlugin, error) {
+	promoted := inventoryState{
+		SchemaVersion: staged.SchemaVersion,
+		Entries:       make([]InventoryEntry, 0, len(staged.Entries)),
+	}
+	var excluded []IncompatiblePlugin
+	for _, entry := range staged.Entries {
+		if !IsBFP(entry.Artifact) {
+			promoted.Entries = append(promoted.Entries, entry)
+			continue
+		}
+		pkg, err := ParseBFP(entry.Artifact)
+		if err != nil {
+			return inventoryState{}, nil, err
+		}
+		if pkg.Manifest.Runtime != BFPRuntimeWasmWASIV1 || !sdk.CompatibleWithSDK(pkg.Bundle, sdk.Version) {
+			promoted.Entries = append(promoted.Entries, entry)
+			continue
+		}
+		mod := ActiveWASMModule{
+			Bundle:    pkg.Bundle,
+			Manifest:  pkg.Manifest,
+			WasmBytes: pkg.WasmBytes,
+		}
+		if preflightErr := i.wasmPreflight(mod); preflightErr != nil {
+			excluded = append(excluded, IncompatiblePlugin{
+				Bundle:   pkg.Bundle,
+				Standing: PluginStanding{Provenance: entry.Provenance, TrustState: entry.Trust.State},
+				reason:   fmt.Sprintf("plugin %s %s failed WASM promotion preflight: %v", pkg.Bundle.ID, pkg.Bundle.Version, preflightErr),
+			})
+			continue
+		}
+		promoted.Entries = append(promoted.Entries, entry)
+	}
+	return promoted, excluded, nil
+}
+
+// BeginBoot records a boot/load attempt after a promotion. After 2 consecutive
+// abnormal exits (BeginBoot calls without MarkBootHealthy) following a
+// promotion, it reverts last-good.json to the prior snapshot, quarantines the
+// newly promoted set, and raises a Console health alert.
+func (i *Inventory) BeginBoot() (BootRecoveryResult, error) {
+	state, err := readBootRecoveryState(i.recoveryPath())
+	if err != nil {
+		return BootRecoveryResult{}, fmt.Errorf("load plugin boot recovery state: %w", err)
+	}
+	if !state.PendingPromo {
+		return BootRecoveryResult{
+			Strikes:     state.Consecutive,
+			Quarantined: cloneInventoryEntries(state.Quarantined),
+			Alert:       state.Alert,
+		}, nil
+	}
+	state.Consecutive++
+	if state.PluginStrikes == nil {
+		state.PluginStrikes = make(map[string]int)
+	}
+	for _, entry := range i.active.Entries {
+		if bundle, err := decodeInventoryBundle(entry.Artifact); err == nil {
+			state.PluginStrikes[pluginStrikeKey(bundle.ID, bundle.Version)]++
+		}
+	}
+	if state.Consecutive < maxBootStrikes {
+		if err := saveBootRecoveryState(i.recoveryPath(), state); err != nil {
+			return BootRecoveryResult{}, fmt.Errorf("save plugin boot recovery state: %w", err)
+		}
+		return BootRecoveryResult{
+			Strikes:     state.Consecutive,
+			Quarantined: cloneInventoryEntries(state.Quarantined),
+			Alert:       state.Alert,
+		}, nil
+	}
+
+	hist, err := readInventoryHistory(i.historyPath())
+	if err != nil {
+		return BootRecoveryResult{}, fmt.Errorf("load plugin inventory history for crash recovery: %w", err)
+	}
+	prev := inventoryState{SchemaVersion: inventorySchemaVersion}
+	if len(hist.Snapshots) > 0 {
+		prev = cloneInventoryState(hist.Snapshots[len(hist.Snapshots)-1])
+		if prev.SchemaVersion == 0 {
+			prev.SchemaVersion = inventorySchemaVersion
+		}
+		hist.Snapshots = hist.Snapshots[:len(hist.Snapshots)-1]
+	}
+	if _, _, err := i.validate(prev); err != nil {
+		return BootRecoveryResult{}, fmt.Errorf("validate last-good snapshot during crash recovery: %w", err)
+	}
+	quarantined := diffPromotedEntries(prev.Entries, i.active.Entries)
+	if len(quarantined) == 0 && len(i.active.Entries) > 0 {
+		quarantined = cloneInventoryEntries(i.active.Entries)
+	}
+	if err := saveInventoryState(i.activePath(), prev); err != nil {
+		return BootRecoveryResult{}, fmt.Errorf("revert plugin inventory to last-good: %w", err)
+	}
+	if err := saveInventoryHistory(i.historyPath(), hist); err != nil {
+		return BootRecoveryResult{}, fmt.Errorf("update plugin inventory history during crash recovery: %w", err)
+	}
+	i.active = cloneInventoryState(prev)
+
+	alert := fmt.Sprintf("reverted plugin inventory to last-good after %d consecutive boot crashes; %d newly promoted plugin(s) quarantined",
+		maxBootStrikes, len(quarantined))
+	state.PendingPromo = false
+	state.Consecutive = 0
+	state.Quarantined = append(state.Quarantined, cloneInventoryEntries(quarantined)...)
+	state.Alert = alert
+	if err := saveBootRecoveryState(i.recoveryPath(), state); err != nil {
+		return BootRecoveryResult{}, fmt.Errorf("save plugin boot recovery state: %w", err)
+	}
+	if i.recoveryAlertHandler != nil {
+		i.recoveryAlertHandler(alert, cloneInventoryEntries(quarantined))
+	}
+	return BootRecoveryResult{
+		Strikes:     maxBootStrikes,
+		Reverted:    true,
+		Quarantined: cloneInventoryEntries(quarantined),
+		Alert:       alert,
+	}, nil
+}
+
+// MarkBootHealthy clears the pending-promotion strike counter after a healthy
+// boot completes.
+func (i *Inventory) MarkBootHealthy() error {
+	state, err := readBootRecoveryState(i.recoveryPath())
+	if err != nil {
+		return fmt.Errorf("load plugin boot recovery state: %w", err)
+	}
+	state.PendingPromo = false
+	state.Consecutive = 0
+	for _, entry := range i.active.Entries {
+		if bundle, err := decodeInventoryBundle(entry.Artifact); err == nil {
+			delete(state.PluginStrikes, pluginStrikeKey(bundle.ID, bundle.Version))
+		}
+	}
+	if err := saveBootRecoveryState(i.recoveryPath(), state); err != nil {
+		return fmt.Errorf("save plugin boot recovery state: %w", err)
+	}
+	return nil
+}
+
+// QuarantinedEntries returns all entries quarantined by crash-recovery auto-revert.
+func (i *Inventory) QuarantinedEntries() ([]InventoryEntry, error) {
+	state, err := readBootRecoveryState(i.recoveryPath())
+	if err != nil {
+		return nil, err
+	}
+	return cloneInventoryEntries(state.Quarantined), nil
+}
+
+// RecoveryAlert returns the active Console health alert raised by crash recovery,
+// or an empty string if none is active.
+func (i *Inventory) RecoveryAlert() (string, error) {
+	state, err := readBootRecoveryState(i.recoveryPath())
+	if err != nil {
+		return "", err
+	}
+	return state.Alert, nil
+}
+
+// AcknowledgeRecoveryAlert clears the active crash-recovery Console health alert.
+func (i *Inventory) AcknowledgeRecoveryAlert() error {
+	state, err := readBootRecoveryState(i.recoveryPath())
+	if err != nil {
+		return err
+	}
+	state.Alert = ""
+	return saveBootRecoveryState(i.recoveryPath(), state)
+}
+
+// PluginStrikes returns the recorded boot-crash strike count for pluginID@version.
+func (i *Inventory) PluginStrikes(pluginID ID, version string) (int, error) {
+	state, err := readBootRecoveryState(i.recoveryPath())
+	if err != nil {
+		return 0, err
+	}
+	return state.PluginStrikes[pluginStrikeKey(pluginID, version)], nil
+}
+
+func (i *Inventory) markPendingPromotion() error {
+	state, err := readBootRecoveryState(i.recoveryPath())
+	if err != nil {
+		return err
+	}
+	state.SchemaVersion = inventorySchemaVersion
+	state.PendingPromo = true
+	state.Consecutive = 0
+	return saveBootRecoveryState(i.recoveryPath(), state)
+}
+
+func pluginStrikeKey(id ID, version string) string {
+	return string(id) + "@" + version
+}
+
+func diffPromotedEntries(prev, next []InventoryEntry) []InventoryEntry {
+	prevDigests := make(map[string]struct{}, len(prev))
+	for _, entry := range prev {
+		prevDigests[entry.ArtifactSHA256] = struct{}{}
+	}
+	var added []InventoryEntry
+	for _, entry := range next {
+		if _, existed := prevDigests[entry.ArtifactSHA256]; !existed {
+			added = append(added, entry)
+		}
+	}
+	return cloneInventoryEntries(added)
+}
+
+func cloneInventoryEntries(entries []InventoryEntry) []InventoryEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]InventoryEntry, len(entries))
+	for idx, entry := range entries {
+		cloned := entry
+		cloned.Artifact = append([]byte(nil), entry.Artifact...)
+		cloned.Envelope = append([]byte(nil), entry.Envelope...)
+		cloned.Catalog = cloneCatalogEntry(entry.Catalog)
+		out[idx] = cloned
+	}
+	return out
+}
+
+func readBootRecoveryState(path string) (bootRecoveryState, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is composed only by this package from its own inventory directory and fixed filename boot-recovery.json.
+	if errors.Is(err, os.ErrNotExist) {
+		return bootRecoveryState{SchemaVersion: inventorySchemaVersion}, nil
+	}
+	if err != nil {
+		return bootRecoveryState{}, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var state bootRecoveryState
+	if err := decoder.Decode(&state); err != nil {
+		return bootRecoveryState{}, err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return bootRecoveryState{}, errors.New("plugin boot recovery state has trailing JSON")
+	}
+	if state.SchemaVersion != inventorySchemaVersion {
+		return bootRecoveryState{}, fmt.Errorf("plugin boot recovery schema %d, want %d", state.SchemaVersion, inventorySchemaVersion)
+	}
+	return state, nil
+}
+
+func saveBootRecoveryState(path string, state bootRecoveryState) error {
+	if state.SchemaVersion == 0 {
+		state.SchemaVersion = inventorySchemaVersion
+	}
+	raw, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeStateFile(path, raw)
+}
