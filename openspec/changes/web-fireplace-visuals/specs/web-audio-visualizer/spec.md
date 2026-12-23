@@ -32,11 +32,21 @@ The web player SHALL offer Artwork, Ambient and Visualizer. Artwork SHALL be the
 #### Scenario: Curated visuals
 
 - **WHEN** a listener opens the Visualizer choices
-- **THEN** they are Waveform, Ribbons, Filament, Drift, Spectrum, Seismograph, Fireplace, Festive Fireplace and Photo Veil, in that order
+- **THEN** in the Christmas season they are Waveform, Ribbons, Filament, Drift, Spectrum, Seismograph, Fireplace, Festive Fireplace and Photo Veil, in that order
+
+#### Scenario: Festive Fireplace out of season
+
+- **WHEN** the viewer's local date is outside December 1 to January 6 inclusive
+- **THEN** Festive Fireplace is absent from the choices, stepping, rotation and per-album picks, and Fireplace remains
+
+#### Scenario: Festive Fireplace saved when the season ends
+
+- **WHEN** Festive Fireplace is the saved choice and the season is over
+- **THEN** Fireplace is used in its place, and the saved choice applies again next season unless the listener picks another
 
 #### Scenario: Fireplace chosen
 
-- **WHEN** Fireplace or Festive Fireplace is selected with motion enabled
+- **WHEN** Fireplace, or Festive Fireplace in season, is selected with motion enabled
 - **THEN** that visual draws without needing artwork, and the choice survives a reload
 
 #### Scenario: Fireplace under reduced motion
