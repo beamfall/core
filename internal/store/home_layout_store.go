@@ -276,6 +276,13 @@ func (s *Store) writeHomeLayout(ctx context.Context, w HomeLayoutWrite, kind str
 			return 0, err
 		}
 	}
+	// A write with no document returns the layer to upstream, like a reset, and
+	// always passes.
+	if doc != nil {
+		if err := checkHomeLayoutRowLimitTx(ctx, tx, w.Scope, state.Document, doc); err != nil {
+			return 0, err
+		}
+	}
 	revision, err := insertHomeLayoutRevisionTx(ctx, tx, w.Scope, w.ScopeID, state.Revision, kind, restoreFrom, doc, w.Actor, now)
 	if err != nil {
 		return 0, err
@@ -533,6 +540,22 @@ func checkHomeLayoutLockTx(ctx context.Context, tx *sql.Tx, profileID string, pr
 	nextState := lockedHomeLayoutRows(ResolveHomeLayout(upstream, next), locked)
 	if !slices.Equal(nextState, prevState) && !slices.Equal(nextState, upState) {
 		return ErrHomeLayoutLocked
+	}
+	return nil
+}
+
+// checkHomeLayoutRowLimitTx refuses a write that grows the resolved layout
+// past MaxHomeShelves rows, hidden rows included (ADR-0251 §3.2). Rows added
+// upstream can put a layout over the limit without a write to it, so a write
+// that does not add to the row count still passes.
+func checkHomeLayoutRowLimitTx(ctx context.Context, tx *sql.Tx, scope string, prev, next *HomeLayoutDocument) error {
+	upstream, err := homeLayoutUpstreamTx(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	rows := len(ResolveHomeLayout(upstream, next).Rows)
+	if rows > MaxHomeShelves && rows > len(ResolveHomeLayout(upstream, prev).Rows) {
+		return ValidationError(fmt.Sprintf("at most %d rows are allowed on Home", MaxHomeShelves))
 	}
 	return nil
 }

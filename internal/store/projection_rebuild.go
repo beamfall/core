@@ -159,21 +159,22 @@ func applyCombinePartsProjectionEvent(ctx context.Context, tx *sql.Tx, event pla
 // applyProgressProjectionEvent applies one playback report. A report that
 // moves the resume position clears continue_hidden, so playing an item again
 // returns it to Continue Watching; a repeat of the same position (a paused
-// player's heartbeat) leaves a removal in place.
+// player's heartbeat) leaves a removal in place. A partial Channel play leaves
+// a resume point from direct playback alone (ADR-0214 B).
 func applyProgressProjectionEvent(ctx context.Context, tx *sql.Tx, event playbackProjectionEvent) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO playback_progress(profile_id, media_id, position_seconds, duration_seconds, watched, updated_at_ms, play_count, last_played_at_ms, provenance, occurred_at_ms, import_run_id, import_importer_id, import_match_method, event_time_ms, channel_context)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(profile_id, media_id) DO UPDATE SET
-		  position_seconds = CASE WHEN (`+positionAdvancedPredicate+`) THEN excluded.position_seconds ELSE playback_progress.position_seconds END,
-		  duration_seconds = excluded.duration_seconds,
-		  play_count = CASE WHEN ? > 0 THEN MAX(playback_progress.play_count, excluded.play_count) ELSE play_count + (CASE WHEN excluded.watched = 1 AND playback_progress.watched = 0 AND (`+positionAdvancedPredicate+`) THEN 1 ELSE 0 END) END,
-		  last_played_at_ms = CASE WHEN (? > 0 AND excluded.play_count > playback_progress.play_count) THEN excluded.updated_at_ms WHEN excluded.watched = 1 AND playback_progress.watched = 0 AND (`+positionAdvancedPredicate+`) THEN excluded.updated_at_ms ELSE last_played_at_ms END,
-		  watched = CASE WHEN (`+positionAdvancedPredicate+`) THEN excluded.watched ELSE playback_progress.watched END,
-		  updated_at_ms = CASE WHEN (`+positionAdvancedPredicate+`) THEN excluded.updated_at_ms ELSE playback_progress.updated_at_ms END,
-		  event_time_ms = CASE WHEN (`+positionAdvancedPredicate+`) THEN excluded.event_time_ms ELSE playback_progress.event_time_ms END,
-		  channel_context = CASE WHEN (`+positionAdvancedPredicate+`) THEN excluded.channel_context ELSE playback_progress.channel_context END,
-		  continue_hidden = CASE WHEN (`+positionAdvancedPredicate+`) AND excluded.position_seconds <> playback_progress.position_seconds THEN 0 ELSE playback_progress.continue_hidden END,
+		  position_seconds = CASE WHEN (`+progressAdvancedPredicate+`) THEN excluded.position_seconds ELSE playback_progress.position_seconds END,
+		  duration_seconds = CASE WHEN (`+channelGrazePredicate+`) THEN playback_progress.duration_seconds ELSE excluded.duration_seconds END,
+		  play_count = CASE WHEN ? > 0 THEN MAX(playback_progress.play_count, excluded.play_count) ELSE play_count + (CASE WHEN excluded.watched = 1 AND playback_progress.watched = 0 AND (`+progressAdvancedPredicate+`) THEN 1 ELSE 0 END) END,
+		  last_played_at_ms = CASE WHEN (? > 0 AND excluded.play_count > playback_progress.play_count) THEN excluded.updated_at_ms WHEN excluded.watched = 1 AND playback_progress.watched = 0 AND (`+progressAdvancedPredicate+`) THEN excluded.updated_at_ms ELSE last_played_at_ms END,
+		  watched = CASE WHEN (`+progressAdvancedPredicate+`) THEN excluded.watched ELSE playback_progress.watched END,
+		  updated_at_ms = CASE WHEN (`+progressAdvancedPredicate+`) THEN excluded.updated_at_ms ELSE playback_progress.updated_at_ms END,
+		  event_time_ms = CASE WHEN (`+progressAdvancedPredicate+`) THEN excluded.event_time_ms ELSE playback_progress.event_time_ms END,
+		  channel_context = CASE WHEN (`+progressAdvancedPredicate+`) THEN excluded.channel_context ELSE playback_progress.channel_context END,
+		  continue_hidden = CASE WHEN (`+progressAdvancedPredicate+`) AND excluded.position_seconds <> playback_progress.position_seconds THEN 0 ELSE playback_progress.continue_hidden END,
 		  provenance = excluded.provenance,
 		  occurred_at_ms = excluded.occurred_at_ms,
 		  import_run_id = excluded.import_run_id,
