@@ -57,9 +57,7 @@ describe("UndoHistoryBar", () => {
   });
 
   it("disables Undo buttons while a batch is being undone", () => {
-    render(
-      <UndoHistoryBar batches={[SAMPLE_BATCHES[0]]} undoingBatchID="b-1" onUndo={vi.fn()} />,
-    );
+    render(<UndoHistoryBar batches={[SAMPLE_BATCHES[0]]} undoingBatchID="b-1" onUndo={vi.fn()} />);
     const btn = screen.getByRole("button", { name: /undo organize batch b-1/i });
     expect(btn).toBeDisabled();
     expect(btn).toHaveTextContent("Undoing…");

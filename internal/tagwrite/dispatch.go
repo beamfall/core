@@ -3,6 +3,7 @@ package tagwrite
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -57,7 +58,7 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 		if err != nil {
 			return nil, err
 		}
-	case errors.Is(statErr, fs.ErrNotExist) && isCreatableSidecarFormat(format):
+	case !req.RequireExisting && errors.Is(statErr, fs.ErrNotExist) && isCreatableSidecarFormat(format):
 		// New sidecar file: expected remains nil.
 	default:
 		return nil, statErr
@@ -236,7 +237,13 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 		return nil, err
 	}
 
+	var sidecarHash string
+	if isCreatableSidecarFormat(format) {
+		sidecarHash = fmt.Sprintf("%x", sha256.Sum256(updatedBytes))
+	}
 	return &TagWriteResult{
+		SidecarHash:         sidecarHash,
+		Created:             expected == nil,
 		TargetPath:          targetPath,
 		Format:              format,
 		RedirectedToSidecar: redirected,

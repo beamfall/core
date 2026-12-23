@@ -45,6 +45,86 @@ func TestFileManagementCapabilities(t *testing.T) {
 	}
 }
 
+func TestFilePlanPreviewPruning(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(root, "original", "old.flac")
+	if err := os.Mkdir(filepath.Dir(source), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: "library-local", Path: source, Title: "New", Class: store.MediaClassAudio,
+		Container: "flac", Codec: "flac", ContentFingerprint: store.HashMediaFilePath(source),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openManagerAdminSession(t, st)
+	handler := NewHandler(manifest.NewService(st, nil, nil), auth.NewService(st), st, nil)
+	preview := func(kind string, prune *bool) FilePlanPreviewInfo {
+		t.Helper()
+		vars := map[string]any{
+			"libraryID": "library-local", "mediaIDs": []string{string(media.ID)}, "kind": kind,
+			"template": "sorted/{title}",
+		}
+		if prune != nil {
+			vars["pruneEmptyDirs"] = *prune
+		}
+		var plan FilePlanPreviewInfo
+		execGraph(t, handler, authorizeManager,
+			`query($libraryID:String!,$kind:String!,$mediaIDs:[String!],$template:String,$pruneEmptyDirs:Boolean){
+				filePlanPreview(libraryID:$libraryID,kind:$kind,mediaIDs:$mediaIDs,template:$template,
+					pruneEmptyDirs:$pruneEmptyDirs){
+					planHash actions { oldPath newPath }
+				}
+			}`, vars, "filePlanPreview", &plan)
+		if plan.PlanHash == "" || len(plan.Actions) != 1 || plan.Actions[0].OldPath != source {
+			t.Fatalf("unexpected preview: %+v", plan)
+		}
+		return plan
+	}
+	t.Logf("rename probe: %+v", preview("rename", nil).Actions)
+	yes, no := true, false
+	keep := preview("organize", nil)
+	prune := preview("organize", &yes)
+	if keep.PlanHash == prune.PlanHash {
+		t.Fatal("organizing must not opt in to pruning")
+	}
+	var policy FileManagementPolicyInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation($libraryID:String!,$pruneEmptyDirs:Boolean){
+			setFileManagementPolicy(libraryID:$libraryID,pruneEmptyDirs:$pruneEmptyDirs){ pruneEmptyDirs }
+		}`, map[string]any{"libraryID": "library-local", "pruneEmptyDirs": true}, "setFileManagementPolicy", &policy)
+	if !policy.PruneEmptyDirs || preview("organize", nil).PlanHash != prune.PlanHash {
+		t.Fatal("omitting pruneEmptyDirs must inherit the saved policy")
+	}
+	override := preview("organize", &no)
+	if override.PlanHash != keep.PlanHash {
+		t.Fatal("explicit false must override the saved pruning policy")
+	}
+	var applied FilePlanApplyResultInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation($libraryID:String!,$planHash:String!){
+			filePlanApply(libraryID:$libraryID,planHash:$planHash){ appliedCount }
+		}`, map[string]any{"libraryID": "library-local", "planHash": override.PlanHash}, "filePlanApply", &applied)
+	if applied.AppliedCount != 1 {
+		t.Fatalf("apply = %+v", applied)
+	}
+	if entries, err := os.ReadDir(filepath.Dir(source)); err != nil || len(entries) != 0 {
+		t.Fatalf("expected original directory retained and empty: entries=%v err=%v", entries, err)
+	}
+}
+
 func TestFileManagementGraphQLIntegration(t *testing.T) {
 	ctx := context.Background()
 	dataDir := storetest.MigratedDataDir(t)
@@ -334,4 +414,42 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 	if audit.LibraryID != "library-local" || audit.AuditedAt == "" {
 		t.Fatalf("auditLibraryDiskHygiene = %+v", audit)
 	}
+
+	// 7. An on-edit policy writes a catalog edit to disk without a plan review.
+	var onEdit FileManagementPolicyInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation($libraryID:String!,$tagWritebackMode:String){ setFileManagementPolicy(libraryID:$libraryID, tagWritebackMode:$tagWritebackMode){ tagWritebackMode } }`,
+		map[string]any{"libraryID": "library-local", "tagWritebackMode": "on-edit"},
+		"setFileManagementPolicy", &onEdit,
+	)
+	var edited MediaMetadataInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation($mediaID:String!,$title:String){ editMediaMetadata(mediaID:$mediaID, title:$title){ title } }`,
+		map[string]any{"mediaID": string(imported.ID), "title": "Edited Title"},
+		"editMediaMetadata", &edited,
+	)
+	current, err := st.Media(ctx, imported.ID, store.LibraryFilter{Revealed: true, AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) != ".flac" {
+			continue
+		}
+		tags, _, err := tagwrite.ReadTags(files, entry.Name())
+		if err != nil || len(tags["TITLE"]) != 1 || tags["TITLE"][0] != "Edited Title" {
+			t.Fatalf("%s (%s) after on-edit: tags=%v err=%v", entry.Name(), current.ID, tags, err)
+		}
+		return
+	}
+	t.Fatalf("no media file left in %v", entries)
 }

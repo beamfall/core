@@ -842,6 +842,57 @@ describe("MediaManagerPage", () => {
     await confirmPlan();
   });
 
+  it("rechecks template names in the original folder and applies only the in-place hash", async () => {
+    const oldPath = SAMPLE_ITEMS[0].filePath;
+    const plan = {
+      libraryID: "lib-1",
+      kind: "rename",
+      hasConflicts: false,
+      summary: {
+        totalActions: 1,
+        moveCount: 0,
+        renameCount: 1,
+        tagWriteCount: 0,
+        sidecarCount: 0,
+        conflictCount: 0,
+      },
+    };
+    const action = { id: "act-0", kind: "rename", oldPath, conflict: false };
+    vi.mocked(previewFilePlan)
+      .mockResolvedValueOnce({
+        ...plan,
+        planHash: "unsafe-root",
+        actions: [{ ...action, newPath: "/media/films/Solaris.mkv" }],
+      })
+      .mockResolvedValueOnce({
+        ...plan,
+        planHash: "reviewed",
+        actions: [{ ...action, newPath: "/media/films/Inbox/Solaris.mkv" }],
+      });
+    renderPage();
+    await screen.findByText("Solaris");
+    fireEvent.click(screen.getByTestId("open-template-drawer-btn"));
+    fireEvent.change(screen.getByLabelText("Template"), {
+      target: { value: "{media.year}/{media.title}" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview Plan" }));
+    await screen.findByText(/→ \/media\/films\/Inbox\/Solaris\.mkv/);
+    expect(previewFilePlan).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        kind: "rename",
+        template: "{media.title}",
+      }),
+    );
+    expect(previewFilePlan).toHaveBeenNthCalledWith(2, {
+      libraryID: "lib-1",
+      kind: "rename",
+      renames: [{ path: oldPath, name: "Solaris.mkv" }],
+      collisionPolicy: "fail",
+    });
+    await confirmPlan();
+  });
+
   it("previews selected trash as a single batch and leaves cancelled files untouched", async () => {
     renderPage();
     fireEvent.click(await screen.findByLabelText("Select Solaris"));
@@ -884,7 +935,8 @@ describe("MediaManagerPage", () => {
     vi.mocked(fetchFileManagementPolicy).mockResolvedValue(policy);
     vi.mocked(setFileManagementPolicy)
       .mockResolvedValueOnce({ ...policy, tagWritebackMode: "manual-only" })
-      .mockResolvedValueOnce({ ...policy, tagWritebackMode: "manual-only", coupleSidecars: true });
+      .mockResolvedValueOnce({ ...policy, tagWritebackMode: "manual-only", coupleSidecars: true })
+      .mockResolvedValueOnce({ ...policy, tagWritebackMode: "on-edit", coupleSidecars: true });
     renderPage();
     fireEvent.click(await screen.findByLabelText("Select Solaris"));
     expect(screen.getByRole("button", { name: "Write tags to disk" })).toBeDisabled();
@@ -903,6 +955,15 @@ describe("MediaManagerPage", () => {
       libraryID: "lib-1",
       coupleSidecars: true,
     });
+    fireEvent.click(screen.getByLabelText("Write tags automatically after edits"));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Write tags automatically after edits")).toBeChecked(),
+    );
+    expect(setFileManagementPolicy).toHaveBeenNthCalledWith(3, {
+      libraryID: "lib-1",
+      tagWritebackMode: "on-edit",
+    });
+    expect(screen.getByRole("button", { name: "Write tags to disk" })).toBeEnabled();
     expect(applyFilePlan).not.toHaveBeenCalled();
   });
 

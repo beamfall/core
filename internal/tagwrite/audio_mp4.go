@@ -382,7 +382,7 @@ func decodeMP4IlstItem(it mp4Box) (string, []string) {
 			}
 		}
 	}
-	return it.typ, vals
+	return normalizeMP4Key(it.typ), vals
 }
 
 func updateMP4Ilst(existing []byte, updates map[string][]string, cover *CoverArt, opts WriteOptions) ([]byte, error) {
@@ -428,10 +428,12 @@ func updateMP4Ilst(existing []byte, updates map[string][]string, cover *CoverArt
 		if len(vals) == 0 {
 			continue
 		}
+		// The replaced item is already gone, so skipping one here would lose it.
 		itemBytes := encodeMP4IlstItem(k, vals)
-		if len(itemBytes) > 0 {
-			out.Write(itemBytes)
+		if len(itemBytes) == 0 {
+			return nil, fmt.Errorf("%w: cannot encode MP4 tag %q", ErrMutationRefused, k)
 		}
+		out.Write(itemBytes)
 	}
 
 	if cover != nil && len(cover.Data) > 0 {
@@ -447,6 +449,10 @@ func updateMP4Ilst(existing []byte, updates map[string][]string, cover *CoverArt
 func normalizeMP4Key(k string) string {
 	if strings.HasPrefix(k, "TXXX:") {
 		return "----:com.apple.iTunes:" + k[5:]
+	}
+	// Tag maps spell the atom's 0xA9 lead byte as "©" so keys stay valid UTF-8.
+	if len(k) == 4 && k[0] == 0xA9 {
+		return "©" + k[1:]
 	}
 	return k
 }
@@ -478,12 +484,22 @@ func encodeMP4IlstItem(key string, vals []string) []byte {
 		return buildMP4Box("----", body.Bytes())
 	}
 
-	if len(key) != 4 {
+	typ := key
+	if rest, ok := strings.CutPrefix(key, "©"); ok {
+		typ = "\xa9" + rest
+	}
+	if len(typ) != 4 {
 		return nil
 	}
 
 	var body bytes.Buffer
 	switch key {
+	case "tvsn", "tves":
+		n, err := strconv.ParseUint(strings.TrimSpace(vals[0]), 10, 32)
+		if err != nil {
+			return nil
+		}
+		body.Write(buildMP4DataBox(21, binary.BigEndian.AppendUint32(nil, uint32(n))))
 	case "trkn", "disk":
 		num, tot := parseMP4Pair(vals[0])
 		sz := 6
@@ -519,7 +535,7 @@ func encodeMP4IlstItem(key string, vals []string) []byte {
 			body.Write(buildMP4DataBox(1, []byte(v)))
 		}
 	}
-	return buildMP4Box(key, body.Bytes())
+	return buildMP4Box(typ, body.Bytes())
 }
 
 func parseMP4Pair(s string) (uint16, uint16) {

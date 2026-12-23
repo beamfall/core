@@ -493,8 +493,13 @@ func ReadJSONSidecar(data []byte) (map[string][]string, error) {
 func WriteJSONSidecar(existing []byte, updates map[string][]string, isABS bool, opts WriteOptions) ([]byte, error) {
 	doc := make(map[string]any)
 	if len(bytes.TrimSpace(existing)) > 0 {
-		if err := json.Unmarshal(existing, &doc); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(existing))
+		dec.UseNumber()
+		if err := dec.Decode(&doc); err != nil {
 			return nil, fmt.Errorf("tagwrite: parse json sidecar: %w", err)
+		}
+		if doc == nil || !json.Valid(existing) {
+			return nil, errors.New("tagwrite: expected a JSON object")
 		}
 	}
 
@@ -606,20 +611,21 @@ func ReadOPF(data []byte) (map[string][]string, error) {
 // WriteOPF writes a deterministic Calibre/ABS OPF XML metadata file, merging
 // updates onto any existing OPF metadata.
 func WriteOPF(existing []byte, updates map[string][]string, opts WriteOptions) ([]byte, error) {
-	merged, err := ReadOPF(existing)
-	if err != nil {
-		return nil, err
+	if len(bytes.TrimSpace(existing)) != 0 {
+		return patchOPF(existing, updates, opts)
 	}
-	for k, vals := range updates {
-		if len(vals) == 0 {
-			if opts.AllowClear {
-				delete(merged, k)
-			}
-			continue
-		}
-		merged[k] = append([]string(nil), vals...)
-	}
+	var buf bytes.Buffer
+	buf.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
+	buf.WriteString(`<package version="2.0" xmlns="http://www.idpf.org/2007/opf">` + "\n")
+	buf.WriteString("  <metadata>\n")
+	buf.Write(opfFields(updates))
+	buf.WriteString("  </metadata>\n</package>\n")
+	return buf.Bytes(), nil
+}
 
+func opfFields(merged map[string][]string) []byte {
+	const dcNS = ` xmlns:dc="http://purl.org/dc/elements/1.1/"`
+	const opfNS = ` xmlns:opf="http://www.idpf.org/2007/opf"`
 	keys := make([]string, 0, len(merged))
 	for k := range merged {
 		keys = append(keys, k)
@@ -627,16 +633,13 @@ func WriteOPF(existing []byte, updates map[string][]string, opts WriteOptions) (
 	sort.Strings(keys)
 
 	var buf bytes.Buffer
-	buf.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
-	buf.WriteString(`<package version="2.0" xmlns="http://www.idpf.org/2007/opf">` + "\n")
-	buf.WriteString(`  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">` + "\n")
 	for _, k := range keys {
 		vals := merged[k]
 		switch {
 		case strings.HasPrefix(k, "dc:creator[") && strings.HasSuffix(k, "]"):
 			role := strings.TrimSuffix(strings.TrimPrefix(k, "dc:creator["), "]")
 			for _, v := range vals {
-				buf.WriteString(`    <dc:creator opf:role="`)
+				buf.WriteString(`    <dc:creator` + dcNS + opfNS + ` opf:role="`)
 				_ = xml.EscapeText(&buf, []byte(role))
 				buf.WriteString(`">`)
 				_ = xml.EscapeText(&buf, []byte(v))
@@ -645,7 +648,7 @@ func WriteOPF(existing []byte, updates map[string][]string, opts WriteOptions) (
 		case strings.HasPrefix(k, "dc:identifier[") && strings.HasSuffix(k, "]"):
 			scheme := strings.TrimSuffix(strings.TrimPrefix(k, "dc:identifier["), "]")
 			for _, v := range vals {
-				buf.WriteString(`    <dc:identifier opf:scheme="`)
+				buf.WriteString(`    <dc:identifier` + dcNS + opfNS + ` opf:scheme="`)
 				_ = xml.EscapeText(&buf, []byte(scheme))
 				buf.WriteString(`">`)
 				_ = xml.EscapeText(&buf, []byte(v))
@@ -656,6 +659,7 @@ func WriteOPF(existing []byte, updates map[string][]string, opts WriteOptions) (
 			for _, v := range vals {
 				buf.WriteString("    <dc:")
 				buf.WriteString(elem)
+				buf.WriteString(dcNS)
 				buf.WriteByte('>')
 				_ = xml.EscapeText(&buf, []byte(v))
 				buf.WriteString("</dc:")
@@ -678,8 +682,63 @@ func WriteOPF(existing []byte, updates map[string][]string, opts WriteOptions) (
 			}
 		}
 	}
-	buf.WriteString("  </metadata>\n</package>\n")
-	return buf.Bytes(), nil
+	return buf.Bytes()
+}
+
+// patchOPF retains the package, manifest and unrelated metadata byte-for-byte.
+// Only direct metadata children selected by the plugin may be replaced.
+func patchOPF(data []byte, updates map[string][]string, opts WriteOptions) ([]byte, error) {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var out bytes.Buffer
+	var last int64
+	inMetadata := false
+	for {
+		start := dec.InputOffset()
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("tagwrite: missing OPF metadata")
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if !inMetadata {
+				inMetadata = t.Name.Local == "metadata"
+				continue
+			}
+			key := "dc:" + t.Name.Local
+			for _, a := range t.Attr {
+				switch {
+				case t.Name.Local == "meta" && a.Name.Local == "name":
+					key = a.Value
+					if key == "abridged" {
+						key = "meta[abridged]"
+					}
+				case t.Name.Local == "creator" && a.Name.Local == "role", t.Name.Local == "identifier" && a.Name.Local == "scheme":
+					key += "[" + a.Value + "]"
+				}
+			}
+			if err := dec.Skip(); err != nil {
+				return nil, err
+			}
+			if vals, ok := updates[key]; ok && (len(vals) > 0 || opts.AllowClear) {
+				out.Write(data[last:start])
+				last = dec.InputOffset()
+			}
+		case xml.EndElement:
+			if !inMetadata || t.Name.Local != "metadata" {
+				continue
+			}
+			if !bytes.HasPrefix(data[start:], []byte("</")) {
+				return nil, errors.New("tagwrite: self-closing OPF metadata")
+			}
+			out.Write(data[last:start])
+			out.Write(opfFields(updates))
+			out.Write(data[start:])
+			return out.Bytes(), nil
+		}
+	}
 }
 
 // --- XMP Sidecar & Embedded Packet (MWG-Compliant RDF/XML) ---

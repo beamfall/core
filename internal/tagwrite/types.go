@@ -11,6 +11,8 @@ import (
 
 // WriteOptions controls how tag and sidecar writeback behaves.
 type WriteOptions struct {
+	// Journal retains the original inode until the caller's catalog commit.
+	Journal *Journal
 	// PreserveTimestamps restores the target file's prior mtime/atime after atomic swap.
 	PreserveTimestamps bool
 	// ID3v23Compat writes ID3v2.3 frames (TYER+TDAT, "; " multi-value join) instead of ID3v2.4 UTF-8.
@@ -36,6 +38,8 @@ type CoverArt struct {
 
 // TagWriteRequest describes a single tag or sidecar writeback operation.
 type TagWriteRequest struct {
+	// RequireExisting prevents a disappeared companion being recreated.
+	RequireExisting bool
 	// Root confines all filesystem operations inside the library root.
 	Root *os.Root
 	// RelPath is the path relative to Root.
@@ -74,6 +78,8 @@ type PriorTagSnapshot struct {
 
 // TagWriteResult summarizes a completed tag or sidecar writeback operation.
 type TagWriteResult struct {
+	SidecarHash         string
+	Created             bool
 	TargetPath          string
 	Format              string
 	RedirectedToSidecar bool

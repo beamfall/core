@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,14 +69,16 @@ type ParseFilenamesApplyResult struct {
 
 func mediaCatalogTagMapSQL(ctx context.Context, q rowsQueryer, mediaID MediaID) (map[string][]string, error) {
 	tags := map[string][]string{}
-	mRows, err := q.QueryContext(ctx, `SELECT COALESCE(title, ''), COALESCE(year, 0), COALESCE(summary, '') FROM media WHERE id = ?`, mediaID)
+	mRows, err := q.QueryContext(ctx, `SELECT COALESCE(title, ''),
+		COALESCE((SELECT sort_title FROM media_sort_title WHERE media_id = media.id), ''),
+		COALESCE(year, 0), COALESCE(summary, '') FROM media WHERE id = ?`, mediaID)
 	if err != nil {
 		return nil, err
 	}
-	var title, summary string
+	var title, sortTitle, summary string
 	var year int
 	if mRows.Next() {
-		if sErr := mRows.Scan(&title, &year, &summary); sErr != nil {
+		if sErr := mRows.Scan(&title, &sortTitle, &year, &summary); sErr != nil {
 			_ = mRows.Close()
 			return nil, sErr
 		}
@@ -86,6 +90,9 @@ func mediaCatalogTagMapSQL(ctx context.Context, q rowsQueryer, mediaID MediaID) 
 	if title != "" {
 		tags["title"] = []string{title}
 	}
+	if sortTitle != "" {
+		tags["sortTitle"] = []string{sortTitle}
+	}
 	if year > 0 {
 		tags["year"] = []string{strconv.Itoa(year)}
 	}
@@ -93,21 +100,98 @@ func mediaCatalogTagMapSQL(ctx context.Context, q rowsQueryer, mediaID MediaID) 
 		tags["summary"] = []string{summary}
 	}
 
-	rows, err := q.QueryContext(ctx, `SELECT field, value FROM media_field_text WHERE media_id = ? ORDER BY field`, mediaID)
+	fields, err := mediaFieldsTx(ctx, q, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	for _, field := range fields {
+		if value := fieldDisplayValue(field); value != "" {
+			tags[field.Name] = []string{value}
+		}
+	}
+
+	// Use the same relation and attribute tokens as templates. A credit can
+	// carry several comma-separated roles; never mix them or replace an
+	// explicitly edited field with inferred values.
+	rows, err := q.QueryContext(ctx, `SELECT er.relation, e.title, COALESCE(er.attributes,'')
+		FROM entity_relation er JOIN entity e ON e.id=er.from_entity_id
+		JOIN media m ON m.id=er.to_media_id AND m.library_id=e.library_id
+		WHERE er.to_media_id=? ORDER BY COALESCE(er.sort_order,0), e.id, er.relation`, mediaID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	roles := map[string][]string{}
 	for rows.Next() {
-		var f, v string
-		if err := rows.Scan(&f, &v); err != nil {
+		var relation, title, attrs string
+		if err := rows.Scan(&relation, &title, &attrs); err != nil {
 			return nil, err
 		}
-		if f != "" && v != "" {
-			tags[f] = []string{v}
+		values := parseRelationAttrsMap(attrs)
+		prefix := "rel." + relation
+		if _, found := tags[prefix+".title"]; !found {
+			for k, v := range values {
+				tags[prefix+"@attr."+k] = []string{v}
+			}
+		}
+		// Every related title, so a repeated mapping does not drop credits.
+		if !slices.Contains(tags[prefix+".title"], title) {
+			tags[prefix+".title"] = append(tags[prefix+".title"], title)
+		}
+		for _, role := range strings.Split(values["role"], ",") {
+			role = strings.TrimSpace(role)
+			if role != "" && title != "" && !slices.Contains(roles[role], title) {
+				roles[role] = append(roles[role], title)
+			}
 		}
 	}
-	return tags, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for role, names := range roles {
+		if len(tags[role]) == 0 {
+			tags[role] = names
+		}
+	}
+	// Related items' fields and their parents (the second relation hop),
+	// under the same tokens templates use.
+	rels, err := loadMediaTemplateRelationsSQL(ctx, q, mediaID, true)
+	if err != nil {
+		return nil, err
+	}
+	add := func(token, value string) {
+		if len(tags[token]) == 0 && value != "" {
+			tags[token] = []string{value}
+		}
+	}
+	for name, rel := range rels {
+		for field, value := range rel.Fields {
+			add("rel."+name+"."+field, value)
+		}
+		for parent, value := range rel.Relations {
+			add("rel."+name+"."+parent+".title", value.Title)
+			for field, v := range value.Fields {
+				add("rel."+name+"."+parent+"."+field, v)
+			}
+		}
+	}
+	if len(tags["tags"]) == 0 {
+		tagRows, err := q.QueryContext(ctx, `SELECT t.name FROM media_tag mt JOIN tag t ON t.id=mt.tag_id
+			WHERE mt.media_id=? AND t.trashed_at_ms IS NULL ORDER BY lower(t.name), t.id`, mediaID)
+		if err != nil {
+			return nil, err
+		}
+		defer tagRows.Close()
+		for tagRows.Next() {
+			var name string
+			if err := tagRows.Scan(&name); err != nil {
+				return nil, err
+			}
+			tags["tags"] = append(tags["tags"], name)
+		}
+		return tags, tagRows.Err()
+	}
+	return tags, nil
 }
 
 func hashCatalogTagMap(tags map[string][]string) string {
@@ -161,16 +245,17 @@ func mapCatalogTagsForWriteback(catalogTags map[string][]string, filePath string
 			}
 		}
 	}
-	if spec == nil || spec.TagWriteback == nil || len(spec.TagWriteback.FieldMappings) == 0 {
-		return filtered
-	}
 	family := tagwriteFormatFamily(filepath.Ext(filePath))
+	if spec == nil || !spec.StorageBacked || spec.TagWriteback == nil ||
+		!slices.Contains(spec.TagWriteback.Formats, family) {
+		return nil
+	}
 	mapped := make(map[string][]string, len(filtered))
 	for _, fm := range spec.TagWriteback.FieldMappings {
 		if !fm.Writable {
 			continue
 		}
-		targetKey := fm.FormatKeys[family]
+		targetKey := strings.TrimSpace(fm.FormatKeys[family])
 		if targetKey == "" {
 			continue
 		}
@@ -180,11 +265,18 @@ func mapCatalogTagsForWriteback(catalogTags map[string][]string, filePath string
 			vals = filtered[strings.TrimPrefix(src, "media.")]
 		}
 		if len(vals) > 0 {
+			switch fm.MultiValue {
+			case "first":
+				vals = vals[:1]
+			case "join-slash":
+				vals = []string{strings.Join(vals, "/")}
+			case "join-semicolon":
+				if family != "json-sidecar" && family != "opf-sidecar" {
+					vals = []string{strings.Join(vals, "; ")}
+				}
+			}
 			mapped[targetKey] = append([]string(nil), vals...)
 		}
-	}
-	if len(mapped) == 0 && len(onlyFields) == 0 {
-		return filtered
 	}
 	return mapped
 }
@@ -218,13 +310,48 @@ func reverseMapDiskTags(diskTags map[string][]string, filePath string, spec *sdk
 	return out
 }
 
-func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, mediaID MediaID, filePath string, spec *sdk.FileManagementSpec, onlyFields []string) []FilePlanTagDiff {
+// importableDiskTags keeps the disk values a tag readback may store: the core
+// fields and the media fields the plugin maps. Relations, tags and unmapped
+// keys are never turned into media fields.
+func importableDiskTags(diskTags map[string][]string, filePath string, spec *sdk.FileManagementSpec) map[string][]string {
+	mapped := reverseMapDiskTags(diskTags, filePath, spec)
+	names := []string{"title", "year", "summary"}
+	if spec != nil && spec.TagWriteback != nil {
+		for _, fm := range spec.TagWriteback.FieldMappings {
+			if !strings.HasPrefix(fm.Source, "rel.") && fm.Source != "tags" {
+				names = append(names, strings.TrimPrefix(fm.Source, "media."))
+			}
+		}
+	}
+	out := make(map[string][]string, len(names))
+	for _, name := range names {
+		if vals := mapped[name]; len(vals) > 0 {
+			out[name] = vals
+		}
+	}
+	return out
+}
+
+func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, library LibraryID, mediaID MediaID, filePath string, spec *sdk.FileManagementSpec, onlyFields []string) ([]FilePlanTagDiff, error) {
 	catalogTags, err := mediaCatalogTagMapSQL(ctx, q, mediaID)
-	if err != nil || len(catalogTags) == 0 {
-		return nil
+	if err != nil {
+		return nil, err
 	}
 	writeTags := mapCatalogTagsForWriteback(catalogTags, filePath, spec, onlyFields)
-	diskTags := reverseMapDiskTags(readDiskTagsForPath(filePath), filePath, spec)
+	if len(writeTags) == 0 {
+		return nil, nil
+	}
+	root, err := openTagParent(ctx, q, library, filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	raw, _, err := tagwrite.ReadTags(root, filepath.Base(filePath))
+	// Matroska metadata is probed by the external remux adapter at write time.
+	if err != nil && tagwriteFormatFamily(filepath.Ext(filePath)) != "mkv" {
+		return nil, err
+	}
+	diskTags := reverseMapDiskTags(raw, filePath, spec)
 	if diskTags == nil {
 		diskTags = map[string][]string{}
 	}
@@ -249,21 +376,61 @@ func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, medi
 			})
 		}
 	}
-	return diffs
+	return diffs, nil
 }
 
-func readDiskTagsForPath(filePath string) map[string][]string {
+// folderSidecarBelongsTo reports whether a companion may take one item's tags.
+// A folder-fixed .nfo conventionally describes a container; other folder-fixed
+// sidecars qualify only while the folder holds no other item.
+func folderSidecarBelongsTo(ctx context.Context, q rowsQueryer, library LibraryID, id MediaID, c FileUnitCompanion) bool {
+	if c.MatchMode != "folder-fixed" {
+		return true
+	}
+	if strings.EqualFold(filepath.Ext(c.Path), ".nfo") {
+		return false
+	}
+	prefix := filepath.Dir(c.Path) + string(filepath.Separator)
+	rows, err := q.QueryContext(ctx, `SELECT 1 FROM media m JOIN media_file f ON f.media_id=m.id
+		WHERE m.library_id=? AND m.id<>? AND f.missing_at_ms IS NULL AND substr(f.path,1,length(?))=? LIMIT 1`,
+		library, id, prefix, prefix)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	return !rows.Next() && rows.Err() == nil
+}
+
+// multiBlockNFO reports an .nfo holding several documents (a multi-episode
+// file). An unreadable one counts, so it is never rewritten.
+func multiBlockNFO(ctx context.Context, q rowsQueryer, library LibraryID, filePath string) bool {
+	if !strings.EqualFold(filepath.Ext(filePath), ".nfo") {
+		return false
+	}
+	root, err := openTagParent(ctx, q, library, filePath)
+	if err != nil {
+		return true
+	}
+	defer root.Close()
+	data, err := root.ReadFile(filepath.Base(filePath))
+	if err != nil {
+		return true
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return false
+	}
+	blocks, err := tagwrite.ReadNFO(data)
+	return err != nil || len(blocks) > 1
+}
+
+func readDiskTagsForPath(ctx context.Context, q rowsQueryer, library LibraryID, filePath string) map[string][]string {
 	if strings.TrimSpace(filePath) == "" {
 		return nil
 	}
-	root, err := openManagedDir(filepath.Dir(filePath))
+	root, err := openTagParent(ctx, q, library, filePath)
 	if err != nil {
 		return nil
 	}
 	defer root.Close()
-	if pErr := managedParentsAreDirectories(root, filepath.Base(filePath)); pErr != nil {
-		return nil
-	}
 	tags, _, err := tagwrite.ReadTags(root, filepath.Base(filePath))
 	if err != nil {
 		return nil
@@ -312,7 +479,7 @@ func (s *Store) MediaDiskTags(
 		return nil, err
 	}
 	spec, _ := s.resolveLibraryFileSpec(ctx, libraryID, nil, nil)
-	diskTags := reverseMapDiskTags(readDiskTagsForPath(filePath), filePath, spec)
+	diskTags := reverseMapDiskTags(readDiskTagsForPath(ctx, s.catalogR, libraryID, filePath), filePath, spec)
 	if diskTags == nil {
 		diskTags = map[string][]string{}
 	}

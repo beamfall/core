@@ -8,10 +8,7 @@ export interface LegacyPageWorkbenchBannerProps {
   query?: string;
 }
 
-export function LegacyPageWorkbenchBanner({
-  featureLabel,
-  query,
-}: LegacyPageWorkbenchBannerProps) {
+export function LegacyPageWorkbenchBanner({ featureLabel, query }: LegacyPageWorkbenchBannerProps) {
   const inRouter = useInRouterContext();
   const to = query ? `/manage/media-manager?${query}` : "/manage/media-manager";
   const linkClass = "inline-flex items-center gap-1 font-medium text-primary hover:underline";

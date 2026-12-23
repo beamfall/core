@@ -25,11 +25,22 @@ func ReadTags(root *os.Root, relPath string) (map[string][]string, string, error
 	}
 	if IsProprietaryRAW(clean) {
 		for _, candidate := range []string{XMPSidecarPath(clean, "stem"), XMPSidecarPath(clean, "full")} {
-			data, err := root.ReadFile(candidate)
-			if err == nil {
-				tags, pErr := ParseXMPPacket(data)
-				return tags, "xmp", pErr
+			id, err := StatIdentity(root, candidate)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
 			}
+			if err != nil {
+				return nil, "xmp", err
+			}
+			if id.Size > maxTagWriteFileBytes {
+				return nil, "xmp", ErrMutationRefused
+			}
+			data, err := root.ReadFile(candidate)
+			if err != nil {
+				return nil, "xmp", err
+			}
+			tags, pErr := ParseXMPPacket(data)
+			return tags, "xmp", pErr
 		}
 		return map[string][]string{}, strings.TrimPrefix(strings.ToLower(path.Ext(clean)), "."), nil
 	}

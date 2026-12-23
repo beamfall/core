@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { mediaAddressIDs } from "@/areas/viewer/lib/mediaAddress";
-import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { AssignDialog } from "@/components/assign/AssignDialog";
 import { EntityMultiPicker } from "@/components/beamfall/EntityPicker";
 import {
@@ -50,6 +49,7 @@ import type {
 } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 
 function fieldSummary(fields: MediaFieldInput[]): string {
   return fields.map((f) => `${f.name}=${f.value}`).join(", ");

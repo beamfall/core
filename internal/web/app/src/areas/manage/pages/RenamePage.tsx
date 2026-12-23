@@ -1,6 +1,5 @@
 import { RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import {
   EmptyLine,
   ErrorLine,
@@ -43,6 +42,7 @@ import { fetchFolderTree, fetchLibraries } from "@/lib/graphql";
 import type { FolderEntryInfo, LibraryInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { batchRenameManagedPaths, undoBatchRename } from "../lib/powertools";
 import {
   type CaseTransform,

@@ -138,7 +138,11 @@ func AtomicWriteFunc(root *os.Root, rel string, expected *FileIdentity, opts Wri
 		}
 	}
 
-	if err := root.Rename(tmpRel, clean); err != nil {
+	if opts.Journal != nil {
+		if err := opts.Journal.replace(root, clean, tmpRel, expected); err != nil {
+			return nil, err
+		}
+	} else if err := root.Rename(tmpRel, clean); err != nil {
 		return nil, fmt.Errorf("tagwrite: atomic rename: %w", err)
 	}
 	cleanup = false

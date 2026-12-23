@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import {
   EmptyLine,
   ErrorLine,
@@ -39,6 +38,7 @@ import {
 import type { ActivityRecord } from "@/lib/graphql/activity";
 import type { DuplicateCopySet, TrashEntry, TrashMergeInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { formatDateTime } from "../lib/schedule";
 
 // Trash policy + Activity undo (WEB-5L / ADR-0005 retention / ADR-0012 §11):

@@ -227,6 +227,10 @@ const ITEMS_MAX = 500;
 // Tailwind's xl: the width where the folders, list and inspector sit side by side.
 const THREE_PANE_QUERY = "(min-width: 80rem)";
 
+function parentPath(path: string) {
+  return path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+}
+
 export function MediaManagerPage() {
   const t = useT();
   const [searchParams] = useSearchParams();
@@ -365,7 +369,8 @@ export function MediaManagerPage() {
   const canWriteTags =
     (embeddedTags || canWriteSidecars) && !!fileManagementSpec?.tagWriteback?.supported;
   const currentPolicy = filePolicy?.libraryID === libraryID ? filePolicy : null;
-  const manualWriteback = currentPolicy?.tagWritebackMode === "manual-only";
+  const manualWriteback =
+    !!currentPolicy?.tagWritebackMode && currentPolicy.tagWritebackMode !== "off";
   const writebackEnabled =
     canWriteTags && manualWriteback && (embeddedTags || currentPolicy.coupleSidecars);
 
@@ -731,15 +736,45 @@ export function MediaManagerPage() {
     setError("");
     const withPolicy = {
       ...req,
-      collisionPolicy: req.template
-        ? (req.collisionPolicy ?? currentPolicy?.defaultCollisionPolicy ?? "fail")
-        : ("fail" as const),
+      collisionPolicy:
+        req.kind === "organize" && req.template
+          ? (req.collisionPolicy ?? currentPolicy?.defaultCollisionPolicy ?? "fail")
+          : ("fail" as const),
     };
     try {
-      const plan = await previewFilePlan(withPolicy);
+      let plan = await previewFilePlan(withPolicy);
       if (request !== previewRequest.current || libraryID !== shownLibrary.current) return;
       if (!plan.planHash || plan.libraryID !== libraryID || plan.kind !== req.kind)
         throw new Error();
+      if (req.kind === "rename" && req.template) {
+        // Some servers render templates relative to the library root. Use only
+        // the rendered names, then recheck collisions in each original folder.
+        const changesFolder = (action: FilePlanPreviewInfo["actions"][number]) =>
+          !action.oldPath ||
+          !action.newPath ||
+          parentPath(action.oldPath) !== parentPath(action.newPath);
+        if (plan.actions.some(changesFolder)) {
+          const renames = plan.actions.map(({ oldPath, newPath }) => ({
+            path: oldPath,
+            name: newPath.slice(parentPath(newPath).length),
+          }));
+          if (renames.some(({ path, name }) => !path || !name)) throw new Error();
+          plan = await previewFilePlan({
+            libraryID,
+            kind: "rename",
+            renames,
+            collisionPolicy: "fail",
+          });
+          if (request !== previewRequest.current || libraryID !== shownLibrary.current) return;
+          if (
+            !plan.planHash ||
+            plan.libraryID !== libraryID ||
+            plan.kind !== "rename" ||
+            plan.actions.some(changesFolder)
+          )
+            throw new Error();
+        }
+      }
       setLastPlanRequest(withPolicy);
       setActivePlan(plan);
       setPlanModalOpen(true);
@@ -1330,6 +1365,18 @@ export function MediaManagerPage() {
                   }
                 />
                 Allow manual tag writeback
+              </Label>
+            )}
+            {canWriteTags && manualWriteback && (
+              <Label>
+                <Checkbox
+                  disabled={savingPolicy}
+                  checked={currentPolicy.tagWritebackMode === "on-edit"}
+                  onCheckedChange={(checked) =>
+                    void savePolicy({ tagWritebackMode: checked ? "on-edit" : "manual-only" })
+                  }
+                />
+                Write tags automatically after edits
               </Label>
             )}
             {canWriteSidecars && (
@@ -2341,7 +2388,6 @@ export function MediaManagerPage() {
               kind: organizeSubfolders ? "organize" : "rename",
               mediaIDs: (selectedItems.length > 0 ? selectedItems : items).map((i) => i.id),
               template,
-              organizeSubfolders,
             })
           }
           onPreviewParse={async (mask) => {
@@ -2400,7 +2446,7 @@ export function MediaManagerPage() {
         plan={activePlan}
         collisionPolicy={lastPlanRequest?.collisionPolicy ?? "fail"}
         onCollisionPolicyChange={
-          lastPlanRequest?.template
+          lastPlanRequest?.kind === "organize" && lastPlanRequest.template
             ? (collisionPolicy) => void openFilePlanPreview({ ...lastPlanRequest, collisionPolicy })
             : undefined
         }

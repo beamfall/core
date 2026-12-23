@@ -97,6 +97,20 @@ describe("TemplateBuilderDrawer", () => {
       template: input.value.trim(),
       organizeSubfolders: false,
     });
+
+    fireEvent.change(input, { target: { value: "Library/{media.year}/{media.title}" } });
+    expect(screen.getByTestId("tag-to-file-sample-preview")).toHaveTextContent("→ Solaris.mkv");
+    fireEvent.click(screen.getByRole("button", { name: "Preview Plan" }));
+    expect(onPreviewOrganize).toHaveBeenLastCalledWith({
+      template: "{media.title}",
+      organizeSubfolders: false,
+    });
+    fireEvent.click(screen.getByRole("switch", { name: "Organize into subfolders" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview Plan" }));
+    expect(onPreviewOrganize).toHaveBeenLastCalledWith({
+      template: "Library/{media.year}/{media.title}",
+      organizeSubfolders: true,
+    });
   });
 
   it("highlights matched vs unmatched rows in Filename -> Tag tab and applies with lockOnApply", () => {

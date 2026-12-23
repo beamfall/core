@@ -186,6 +186,42 @@ func TestFilePlanOrganizeCollisionPoliciesAndIntraMediaCollision(t *testing.T) {
 	assertFileContent(t, src, "Collision bytes")
 }
 
+func TestFilePlanPruneExplicitFalse(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{AllLibraries: true}
+	now := time.Unix(1700260000, 0)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetLibraryFileManagementPolicy(ctx, "library-local", FileManagementPolicy{CustomTemplate: "{title}", PruneEmptyDirs: true}, filter, now); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "source")
+	id := importFileOnDisk(t, st, "library-local", filepath.Join(dir, "file.mp3"), "Song", "song")
+	req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanOrganize, MediaIDs: []MediaID{id}}
+	saved, err := st.FilePlanPreview(ctx, req, nil, filter)
+	if err != nil || !saved.pruneEmptyDirs {
+		t.Fatalf("saved: %+v %v", saved, err)
+	}
+	req.Organize = &OrganizeOptions{PruneEmptyDirs: false}
+	plan, err := st.FilePlanPreview(ctx, req, nil, filter)
+	if err != nil || plan.pruneEmptyDirs || len(plan.Actions) != 1 || plan.PlanHash == saved.PlanHash {
+		t.Fatalf("explicit: %+v %v", plan, err)
+	}
+	req.ExpectedPlanHash = plan.PlanHash
+	if _, _, err := st.FilePlanApply(ctx, req, nil, filter, now); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("vacated directory: %v %v", entries, err)
+	}
+}
+
 func TestFilePlanPolicyCRUDAndEncryptedRefusal(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -273,7 +309,7 @@ func TestFilePlanAuditDiskHygieneAllCategories(t *testing.T) {
 
 	spec := &sdk.FileManagementSpec{
 		StorageBacked: true,
-		TagWriteback:  &sdk.TagWritebackSpec{Formats: []string{"mp4"}},
+		TagWriteback:  tagWriteSpec("mp4", "©nam").TagWriteback,
 		HygieneRules: &sdk.DiskHygieneSpec{
 			JunkGlobs:             []string{"Thumbs.db"},
 			FlagUnmatchedSidecars: true,
@@ -482,7 +518,7 @@ func TestFilePlanWriteTagsUndoExcludedAndRecentBatchesScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := st.SetLibraryFileManagementPolicy(ctx, "library-local", FileManagementPolicy{
-		TagWritebackMode: TagWritebackManualOnly,
+		TagWritebackMode: TagWritebackManualOnly, SidecarWritebackEnabled: true,
 	}, filter, now); err != nil {
 		t.Fatal(err)
 	}
@@ -660,6 +696,9 @@ func TestFilePlanFolderMoveCrossLibraryTrashExistingExclusionAndReadTags(t *test
 	if err != nil {
 		t.Fatalf("FilePlanApply(cross-lib move): %v", err)
 	}
+	if _, err := st.UndoBatch(ctx, xBatch.ID, LibraryFilter{AllowedIDs: []LibraryID{libB.ID}}, now); err == nil {
+		t.Fatal("undo allowed restoration into hidden source")
+	}
 	var gotLib string
 	if err := st.catalogR.QueryRowContext(ctx, `SELECT library_id FROM media WHERE id = ?`, xItem).Scan(&gotLib); err != nil {
 		t.Fatal(err)
@@ -692,15 +731,27 @@ func TestFilePlanFolderMoveCrossLibraryTrashExistingExclusionAndReadTags(t *test
 		Kind:      FilePlanOrganize,
 		MediaIDs:  []MediaID{orgSrcItem},
 		Organize: &OrganizeOptions{
-			Template:        "{media.title}",
+			Template:        "{title}",
 			CollisionPolicy: OrganizeCollisionTrashExisting,
 		},
 	}
 	orgPlan, err := st.FilePlanPreview(ctx, orgReq, nil, filter)
-	if err != nil || orgPlan.HasConflicts {
+	if err != nil || orgPlan.HasConflicts || len(orgPlan.Actions) != 1 || !orgPlan.Actions[0].TrashExisting {
 		t.Fatalf("FilePlanPreview(trashExisting): plan=%+v err=%v", orgPlan, err)
 	}
 	orgReq.ExpectedPlanHash = orgPlan.PlanHash
+	if _, err := st.catalogW.Exec(`CREATE TRIGGER fail_move BEFORE UPDATE OF path ON media_file
+		BEGIN SELECT RAISE(ABORT, 'forced move failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.FilePlanApply(ctx, orgReq, nil, filter, now); err == nil || !strings.Contains(err.Error(), "forced move failure") {
+		t.Fatalf("expected injected failure, got %v", err)
+	}
+	assertFileContent(t, orgSrc, "SameTitle bytes")
+	assertFileContent(t, orgTarget, "old-target")
+	if _, err := st.catalogW.Exec("DROP TRIGGER fail_move"); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := st.FilePlanApply(ctx, orgReq, nil, filter, now.Add(4*time.Minute)); err != nil {
 		t.Fatalf("FilePlanApply(trashExisting): %v", err)
 	}

@@ -17,8 +17,8 @@ import type {
   FileManagementSpec,
   FileManagementTokenInfo,
   MediaManagerItemInfo,
-  ParseFilenamesPreviewInfo,
   ParsedFilenameRowInfo,
+  ParseFilenamesPreviewInfo,
 } from "@/lib/graphql";
 import {
   type CaseTransform,
@@ -65,11 +65,7 @@ function splitExt(name: string): [string, string] {
 }
 
 /** Lightweight client-side preview for the 3-item live sample in Tab 1. */
-function renderSampleTemplate(
-  template: string,
-  item: MediaManagerItemInfo,
-  organizeSubfolders: boolean,
-): string {
+function renderSampleTemplate(template: string, item: MediaManagerItemInfo): string {
   const [, ext] = splitExt(item.fileName || `${item.title}.mkv`);
   let out = template
     .replaceAll("{media.title}", item.title || "Untitled")
@@ -90,10 +86,6 @@ function renderSampleTemplate(
   });
 
   out = out.replace(/\s+/g, " ").trim();
-  if (!organizeSubfolders) {
-    const slash = out.lastIndexOf("/");
-    if (slash >= 0) out = out.slice(slash + 1);
-  }
   return `${out || item.title || "file"}${ext}`;
 }
 
@@ -190,6 +182,9 @@ export function TemplateBuilderDrawer({
   const [organizeSubfolders, setOrganizeSubfolders] = useState(
     Boolean(presets[0]?.folderUnit ?? false),
   );
+  const previewTemplate = (
+    organizeSubfolders ? template : template.slice(template.lastIndexOf("/") + 1)
+  ).trim();
 
   // Tab 2: Filename -> Tag
   const [mask, setMask] = useState("{title} ({year})");
@@ -389,12 +384,15 @@ export function TemplateBuilderDrawer({
                 ) : (
                   <div className="space-y-1.5 rounded border p-2">
                     {sampleItems.map((item) => (
-                      <div key={item.id} className="space-y-0.5 border-b pb-1.5 last:border-b-0 last:pb-0">
+                      <div
+                        key={item.id}
+                        className="space-y-0.5 border-b pb-1.5 last:border-b-0 last:pb-0"
+                      >
                         <div className="break-all font-mono text-muted-foreground">
                           {item.fileName}
                         </div>
                         <div className="break-all font-mono font-medium">
-                          → {renderSampleTemplate(template, item, organizeSubfolders)}
+                          → {previewTemplate && renderSampleTemplate(previewTemplate, item)}
                         </div>
                       </div>
                     ))}
@@ -409,10 +407,10 @@ export function TemplateBuilderDrawer({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={busy || !template.trim() || selectedItems.length === 0}
+                  disabled={busy || !previewTemplate || selectedItems.length === 0}
                   onClick={() =>
                     void onPreviewOrganize({
-                      template: template.trim(),
+                      template: previewTemplate,
                       organizeSubfolders,
                     })
                   }
@@ -450,7 +448,12 @@ export function TemplateBuilderDrawer({
 
               <div className="flex flex-wrap gap-1">
                 {(fileManagementSpec?.tokens && fileManagementSpec.tokens.length > 0
-                  ? [...fileManagementSpec.tokens.map((t) => t.token).filter((t) => t.startsWith("{")), "{ignore}"]
+                  ? [
+                      ...fileManagementSpec.tokens
+                        .map((t) => t.token)
+                        .filter((t) => t.startsWith("{")),
+                      "{ignore}",
+                    ]
                   : FALLBACK_MASK_TOKENS
                 ).map((tok) => (
                   <Button
@@ -631,9 +634,7 @@ export function TemplateBuilderDrawer({
                 <label className="flex items-center gap-1.5">
                   <Checkbox
                     checked={Boolean(pattern.dotsToSpaces)}
-                    onCheckedChange={(v) =>
-                      setPattern((p) => ({ ...p, dotsToSpaces: Boolean(v) }))
-                    }
+                    onCheckedChange={(v) => setPattern((p) => ({ ...p, dotsToSpaces: Boolean(v) }))}
                   />
                   <span>Dots → spaces</span>
                 </label>

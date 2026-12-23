@@ -205,7 +205,19 @@ func (s *Store) resolveFileUnitLocked(
 	sort.Slice(unit.Companions, func(i, j int) bool {
 		return unit.Companions[i].RelPath < unit.Companions[j].RelPath
 	})
+	// Implicit directory operations must account for every entry. Even one
+	// unclassified file, subfolder, symlink or other version stays in place.
+	if unit.FolderUnitDir != "" && (distinctMediaCount != 1 || len(entries) != 1+len(unit.Companions)) {
+		unit.FolderUnitDir = ""
+		unit.FolderUnitMode = "none"
+		unit.FolderUnitDegraded = true
+	}
 	return unit, nil
+}
+
+func (u FileUnit) movableDirectory(root string) bool {
+	return !u.FolderUnitDegraded && u.FolderUnitDir != "" && u.FolderUnitDir != root &&
+		pathWithinRoot(root, u.FolderUnitDir)
 }
 
 type companionRule struct {

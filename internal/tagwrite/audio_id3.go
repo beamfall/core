@@ -115,6 +115,12 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 		normUpdates[nk] = vals
 	}
 
+	// Readers prefer the v2.3 date frames, so leaving them would hide a new v2.4 date.
+	if targetVer == 4 && (len(normUpdates["TDRC"]) > 0 || len(normUpdates["TDRL"]) > 0) {
+		normUpdates["TYER"] = nil
+		normUpdates["TDAT"] = nil
+	}
+
 	// Keep untouched frames, re-encoding known text frames if switching versions.
 	var outFrames []id3Frame
 	for _, fr := range existingFrames {
@@ -127,7 +133,7 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 		if key == "APIC" && cover != nil {
 			continue
 		}
-		if _, replaced := normUpdates[key]; replaced {
+		if _, replaced := normUpdates[key]; replaced || replacesUserText(normUpdates, key) {
 			continue
 		}
 		// Re-encode text/known frames if converting between v2.3 and v2.4.
@@ -167,6 +173,20 @@ func WriteID3(data []byte, ext string, updates map[string][]string, cover *Cover
 		return nil, err
 	}
 	return replaceID3TagBytes(data, ext, newTag)
+}
+
+// replacesUserText matches custom TXXX frames by name ignoring case, as
+// readers do, so an older spelling cannot sit beside the new value.
+func replacesUserText(updates map[string][]string, key string) bool {
+	if !strings.HasPrefix(key, "TXXX:") {
+		return false
+	}
+	for update := range updates {
+		if strings.EqualFold(update, key) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeID3Key(k string) string {

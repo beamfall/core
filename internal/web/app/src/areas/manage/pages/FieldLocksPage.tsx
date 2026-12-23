@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
-import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { EntityPicker } from "@/components/beamfall/EntityPicker";
 import {
   EmptyLine,
@@ -18,6 +17,7 @@ import { fetchMediaFieldLocks, fetchMediaMetadata, setMediaFieldLock } from "@/l
 import type { FieldLockInfo, MediaMetadataInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 
 // fieldLockField_<field> is the localized label for the generic metadata-field
 // names the server returns (title / summary / year). Falls back to a spaced
@@ -115,93 +115,96 @@ export function FieldLocksPage() {
     <div className="space-y-4">
       <LegacyPageWorkbenchBanner featureLabel="Field Locks & Dual-Truth Inspector" />
       <ManageSection>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1">
-          <Label htmlFor="field-locks-media">{t("fieldLocksMediaLabel")}</Label>
-          <EntityPicker
-            id="field-locks-media"
-            value={mediaID}
-            onChange={(id) => {
-              setMediaID(id);
-              if (id) void onLoad(id);
-              else onClear();
-            }}
-          />
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1">
+            <Label htmlFor="field-locks-media">{t("fieldLocksMediaLabel")}</Label>
+            <EntityPicker
+              id="field-locks-media"
+              value={mediaID}
+              onChange={(id) => {
+                setMediaID(id);
+                if (id) void onLoad(id);
+                else onClear();
+              }}
+            />
+          </div>
+          {loadedID && (
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/manage/items/${encodeURIComponent(loadedID)}`}>
+                {t("itemMetadataHeading")}
+              </Link>
+            </Button>
+          )}
         </div>
-        {loadedID && (
-          <Button asChild variant="outline" size="sm">
-            <Link to={`/manage/items/${encodeURIComponent(loadedID)}`}>
-              {t("itemMetadataHeading")}
-            </Link>
-          </Button>
-        )}
-      </div>
 
-      <div className="mt-3">
-        {loading ? (
-          <ManageTable>
-            <TableBody>
-              <TableSkeletonRows columns={4} rows={4} />
-            </TableBody>
-          </ManageTable>
-        ) : !loadedID || locks === null || locks.length === 0 ? (
-          <EmptyLine message={t("fieldLocksEmpty")} />
-        ) : (
-          <ManageTable>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("bulkEditFieldName")}</TableHead>
-                <TableHead>{t("bulkEditFieldValue")}</TableHead>
-                <TableHead>{t("consoleOverviewStatus")}</TableHead>
-                <TableHead className="text-right">{t("tagActionsHeading")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {locks.map((lock) => {
-                const value = fieldValue(meta, lock.field);
-                return (
-                  <TableRow key={lock.field}>
-                    <TableCell className="manage-cell-primary">
-                      {fieldLabel(t, lock.field)}
-                    </TableCell>
-                    <TableCell className="max-w-xs break-words text-muted-foreground" title={value}>
-                      {value || "—"}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge state={lock.locked ? "green" : "neutral"}>
-                        {lock.locked ? t("fieldLockLocked") : t("fieldLockUnlocked")}
-                      </StatusBadge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busyField !== ""}
-                        onClick={() => void onToggle(lock)}
+        <div className="mt-3">
+          {loading ? (
+            <ManageTable>
+              <TableBody>
+                <TableSkeletonRows columns={4} rows={4} />
+              </TableBody>
+            </ManageTable>
+          ) : !loadedID || locks === null || locks.length === 0 ? (
+            <EmptyLine message={t("fieldLocksEmpty")} />
+          ) : (
+            <ManageTable>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("bulkEditFieldName")}</TableHead>
+                  <TableHead>{t("bulkEditFieldValue")}</TableHead>
+                  <TableHead>{t("consoleOverviewStatus")}</TableHead>
+                  <TableHead className="text-right">{t("tagActionsHeading")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {locks.map((lock) => {
+                  const value = fieldValue(meta, lock.field);
+                  return (
+                    <TableRow key={lock.field}>
+                      <TableCell className="manage-cell-primary">
+                        {fieldLabel(t, lock.field)}
+                      </TableCell>
+                      <TableCell
+                        className="max-w-xs break-words text-muted-foreground"
+                        title={value}
                       >
-                        {busyField === lock.field
-                          ? t("loading")
-                          : lock.locked
-                            ? t("fieldLockRelease")
-                            : t("fieldLockPin")}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </ManageTable>
+                        {value || "—"}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge state={lock.locked ? "green" : "neutral"}>
+                          {lock.locked ? t("fieldLockLocked") : t("fieldLockUnlocked")}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busyField !== ""}
+                          onClick={() => void onToggle(lock)}
+                        >
+                          {busyField === lock.field
+                            ? t("loading")
+                            : lock.locked
+                              ? t("fieldLockRelease")
+                              : t("fieldLockPin")}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </ManageTable>
+          )}
+        </div>
+        {loadFailed && (
+          <ErrorState
+            message="fieldLocksUnavailable"
+            onRetry={() => void onLoad(loadedID || mediaID)}
+          />
         )}
-      </div>
-      {loadFailed && (
-        <ErrorState
-          message="fieldLocksUnavailable"
-          onRetry={() => void onLoad(loadedID || mediaID)}
-        />
-      )}
-      <ErrorLine message={error} />
-    </ManageSection>
+        <ErrorLine message={error} />
+      </ManageSection>
     </div>
   );
 }

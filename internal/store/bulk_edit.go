@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/beamfall/core/internal/tagwrite"
 )
 
 // Bulk metadata edit with the shared dry-run / batch-undo envelope (ADR-0009
@@ -375,6 +377,15 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	// undo before a file move or a resurrection runs.
 	eligible := items[:0]
 	for _, item := range items {
+		if kind == opKindMove || kind == opKindFileRename || kind == opKindOrganize {
+			var state fileMoveItemState
+			if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
+				return BulkOpBatch{}, err
+			}
+			if err := s.verifyMoveScope(ctx, state.SourceLibraryID, state.TargetLibraryID, filter, live); err != nil {
+				return BulkOpBatch{}, err
+			}
+		}
 		ok, err := undoMediaTargetTx(ctx, tx, item.MediaID, filter, live)
 		if err != nil {
 			return BulkOpBatch{}, err
@@ -387,10 +398,14 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	var createdUndoDirs []string
 	var pathUndoMoves []pathUndoMove
 	var diskMoves []organizeMove
+	var journal tagwrite.Journal
 	fail := func(err error) (BulkOpBatch, error) {
+		if rollbackErr := journal.Finish(false); rollbackErr != nil {
+			err = errors.Join(err, rollbackErr)
+		}
 		for i := len(pathUndoMoves) - 1; i >= 0; i-- {
 			pm := pathUndoMoves[i]
-			_ = executeManagedMove(pm.move, pm.dst, pm.src)
+			err = errors.Join(err, executeManagedMove(pm.move, pm.dst, pm.src))
 		}
 		compErr := compensateFileMoves(err, diskMoves)
 		for i := len(createdUndoDirs) - 1; i >= 0; i-- {
@@ -405,7 +420,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	reverted := 0
 	// Recreate any pruned empty directories before moving files back.
 	if len(pathItems) > 0 {
-		n, dirs, mvComp, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, true, now)
+		n, dirs, mvComp, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, true, now, &journal)
 		createdUndoDirs = append(createdUndoDirs, dirs...)
 		pathUndoMoves = append(pathUndoMoves, mvComp...)
 		if err != nil {
@@ -479,7 +494,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	// moves have vacated any colliding targets.
 	var trashDirsToRemove []string
 	if len(pathItems) > 0 {
-		n, dirs, mvComp, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, false, now)
+		n, dirs, mvComp, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, false, now, &journal)
 		pathUndoMoves = append(pathUndoMoves, mvComp...)
 		if err != nil {
 			return fail(err)
@@ -489,6 +504,9 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return fail(err)
+	}
+	if err := journal.Finish(true); err != nil {
+		slog.Error("clean up committed tag undo", "batch", batchID, "error", err)
 	}
 	for _, td := range trashDirsToRemove {
 		_ = os.RemoveAll(td)
@@ -640,7 +658,7 @@ func visibleMediaTx(ctx context.Context, tx *sql.Tx, id MediaID, filter LibraryF
 // mediaFieldsTx loads a Media's declared field values inside a transaction (the
 // read-side twin of mediaFieldsSQL, used so apply snapshots the values it is
 // about to overwrite within the same transaction).
-func mediaFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID) ([]MediaField, error) {
+func mediaFieldsTx(ctx context.Context, tx rowsQueryer, id MediaID) ([]MediaField, error) {
 	fields := []MediaField{}
 	for _, table := range mediaFieldTables {
 		column := "value"

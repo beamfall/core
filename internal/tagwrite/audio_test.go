@@ -3,6 +3,7 @@ package tagwrite
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -259,8 +260,8 @@ func TestMP4IlstChplPreservationAndChunkOffsetShift(t *testing.T) {
 		Data:     []byte{0xFF, 0xD8, 0xFF, 0xD9},
 	}
 	outMP4, err := WriteMP4(origMP4, map[string][]string{
-		"\xa9nam": {"Audiobook Title"},
-		"\xa9ART": {"Author Name"},
+		"©nam":    {"Audiobook Title"},
+		"©ART":    {"Author Name"},
 		"trkn":    {"3/12"},
 		"disk":    {"1/2"},
 		"tmpo":    {"110"},
@@ -276,8 +277,8 @@ func TestMP4IlstChplPreservationAndChunkOffsetShift(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadMP4: %v", err)
 	}
-	if !slices.Equal(tags["\xa9nam"], []string{"Audiobook Title"}) {
-		t.Fatalf("©nam = %v", tags["\xa9nam"])
+	if !slices.Equal(tags["©nam"], []string{"Audiobook Title"}) {
+		t.Fatalf("©nam = %v", tags["©nam"])
 	}
 	if !slices.Equal(tags["trkn"], []string{"3/12"}) {
 		t.Fatalf("trkn = %v", tags["trkn"])
@@ -293,6 +294,28 @@ func TestMP4IlstChplPreservationAndChunkOffsetShift(t *testing.T) {
 	}
 	if gotCover == nil || !bytes.Equal(gotCover.Data, cover.Data) {
 		t.Fatalf("cover mismatch: %+v", gotCover)
+	}
+
+	// The atoms carry the 0xA9 byte, not UTF-8 "©", and ordinals are integers.
+	numbered, err := WriteMP4(outMP4, map[string][]string{
+		"©nam": {"Renamed"}, "tvsn": {"2"}, "tves": {"5"},
+	}, nil, WriteOptions{})
+	if err != nil {
+		t.Fatalf("WriteMP4 ordinals: %v", err)
+	}
+	for atom, want := range map[string][]byte{
+		"\xa9nam": buildMP4DataBox(1, []byte("Renamed")),
+		"tvsn":    buildMP4DataBox(21, []byte{0, 0, 0, 2}),
+		"tves":    buildMP4DataBox(21, []byte{0, 0, 0, 5}),
+	} {
+		if !bytes.Contains(numbered, buildMP4Box(atom, want)) {
+			t.Fatalf("atom %q not encoded as expected", atom)
+		}
+	}
+	for _, bad := range []map[string][]string{{"tvsn": {"two"}}, {"title": {"x"}}} {
+		if _, err := WriteMP4(outMP4, bad, nil, WriteOptions{}); !errors.Is(err, ErrMutationRefused) {
+			t.Fatalf("WriteMP4(%v) = %v, want refusal", bad, err)
+		}
 	}
 
 	// 2. Verify chpl box survived untouched.
@@ -324,5 +347,23 @@ func TestMP4IlstChplPreservationAndChunkOffsetShift(t *testing.T) {
 	gotCO64 := binary.BigEndian.Uint64(outMP4[co64Idx+12 : co64Idx+20])
 	if gotCO64 != uint64(wantNewOffset) { //nolint:gosec // G115: positive test offset.
 		t.Fatalf("co64 offset = %d, want %d", gotCO64, wantNewOffset)
+	}
+}
+
+func TestWriteID3DateReplacesV23DateFrames(t *testing.T) {
+	old, err := WriteID3([]byte{0xFF, 0xFB, 0x90, 0x00}, ".mp3", map[string][]string{"TDRC": {"2019-05-06"}}, nil, WriteOptions{ID3v23Compat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := WriteID3(old, ".mp3", map[string][]string{"TDRL": {"2026-03-14"}}, nil, WriteOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags, _, _, err := ReadID3(updated, ".mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags["TYER"]) != 0 || len(tags["TDAT"]) != 0 || !slices.Equal(tags["TDRL"], []string{"2026-03-14"}) {
+		t.Fatalf("date frames = %v", tags)
 	}
 }

@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -402,11 +403,11 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 	mediaIDStrs, _ := v.StringList("mediaIDs", "mediaIDs")
 	paths, _ := v.StringList("paths", "paths")
 	fields, _ := v.StringList("fields", "fields")
+	pruneEmptyDirs, hasPruneEmptyDirs := v.Bool("pruneEmptyDirs")
 	if err := v.Err(); err != nil {
 		return FilePlanPreviewInfo{}, err
 	}
 	template := stringVar(req, "template")
-	organizeSubfolders := boolVar(req, "organizeSubfolders")
 	destinationLibraryID := trimmedVariable(req, "destinationLibraryID")
 	destinationFolder := stringVar(req, "destinationFolder")
 	collisionPolicy := trimmedVariable(req, "collisionPolicy")
@@ -460,6 +461,14 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 		Fields:             fields,
 	}
 	if storeKind == store.FilePlanOrganize {
+		// Folder layout is independent of consent to remove empty directories.
+		if !hasPruneEmptyDirs {
+			policy, err := h.store.LibraryFileManagementPolicy(ctx, storeReq.LibraryID, scope.LibraryFilter())
+			if err != nil {
+				return FilePlanPreviewInfo{}, err
+			}
+			pruneEmptyDirs = policy.PruneEmptyDirs
+		}
 		pol := store.OrganizeCollisionPolicy(collisionPolicy)
 		if pol == "" {
 			pol = store.OrganizeCollisionFail
@@ -467,7 +476,7 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 		storeReq.Organize = &store.OrganizeOptions{
 			Template:        template,
 			CollisionPolicy: pol,
-			PruneEmptyDirs:  organizeSubfolders,
+			PruneEmptyDirs:  pruneEmptyDirs,
 		}
 	}
 
@@ -610,6 +619,46 @@ func (h *Handler) filePlanApply(ctx context.Context, scope auth.Scope, req reque
 		SidecarCount: sidecarCount,
 		Reversible:   batch.ID != "",
 	}, nil
+}
+
+// writeTagsOnEdit writes edited catalog fields to disk for libraries whose
+// policy is on-edit. The catalog edit has already committed, so a failed
+// writeback is logged and left for the tag drift audit to report.
+func (h *Handler) writeTagsOnEdit(ctx context.Context, scope auth.Scope, ids []store.MediaID) {
+	filter := scope.LibraryWriteFilter(store.LibraryWriteManager)
+	byLibrary := make(map[store.LibraryID][]store.MediaID)
+	for _, id := range ids {
+		media, err := h.store.Media(ctx, id, filter)
+		if err != nil {
+			slog.WarnContext(ctx, "on-edit tag writeback skipped", "mediaID", id, "error", err)
+			continue
+		}
+		byLibrary[media.LibraryID] = append(byLibrary[media.LibraryID], id)
+	}
+	for libraryID, mediaIDs := range byLibrary {
+		if err := h.writeLibraryTagsOnEdit(ctx, libraryID, mediaIDs, filter); err != nil {
+			slog.WarnContext(ctx, "on-edit tag writeback failed", "libraryID", libraryID, "error", err)
+		}
+	}
+}
+
+func (h *Handler) writeLibraryTagsOnEdit(ctx context.Context, libraryID store.LibraryID, mediaIDs []store.MediaID, filter store.LibraryFilter) error {
+	policy, err := h.store.LibraryFileManagementPolicy(ctx, libraryID, filter)
+	if err != nil || policy.TagWritebackMode != store.TagWritebackOnEdit {
+		return err
+	}
+	spec := h.resolveLibrarySpec(ctx, libraryID)
+	if spec == nil || spec.TagWriteback == nil {
+		return nil
+	}
+	planReq := store.FilePlanRequest{LibraryID: libraryID, Kind: store.FilePlanWriteTags, MediaIDs: mediaIDs}
+	plan, err := h.store.FilePlanPreview(ctx, planReq, spec, filter)
+	if err != nil || len(plan.Actions) == 0 {
+		return err
+	}
+	planReq.ExpectedPlanHash = plan.PlanHash
+	_, _, err = h.store.FilePlanApply(ctx, planReq, spec, filter, time.Now().UTC())
+	return err
 }
 
 func (h *Handler) recentBatches(ctx context.Context, scope auth.Scope, req request) ([]RecentBatchInfo, error) {
@@ -822,6 +871,7 @@ func (h *Handler) parseFilenamesApply(ctx context.Context, scope auth.Scope, req
 	if err != nil {
 		return ParseFilenamesApplyResultInfo{}, err
 	}
+	h.writeTagsOnEdit(ctx, scope, mediaIDs)
 	return ParseFilenamesApplyResultInfo{
 		BatchID:      res.BatchID,
 		UpdatedCount: res.UpdatedCount,

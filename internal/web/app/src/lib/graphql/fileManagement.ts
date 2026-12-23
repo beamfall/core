@@ -3,14 +3,7 @@ import { graphql } from "@/lib/api";
 export type CollisionPolicy = "fail" | "skip" | "suffix" | "trash-existing";
 
 export type FilePlanKind =
-  | "rename"
-  | "organize"
-  | "move"
-  | "tag-writeback"
-  | "tag-readback"
-  | "trash"
-  | "hygiene"
-  | string;
+  "rename" | "organize" | "move" | "tag-writeback" | "tag-readback" | "trash" | "hygiene" | string;
 
 export interface FilePlanTagDiffInfo {
   field: string;
@@ -141,7 +134,6 @@ const FILE_PLAN_PREVIEW_QUERY = `query FilePlanPreview(
   $mediaIDs: [String!],
   $paths: [String!],
   $template: String,
-  $organizeSubfolders: Boolean,
   $destinationLibraryID: String,
   $destinationFolder: String,
   $collisionPolicy: String,
@@ -155,7 +147,6 @@ const FILE_PLAN_PREVIEW_QUERY = `query FilePlanPreview(
     mediaIDs: $mediaIDs,
     paths: $paths,
     template: $template,
-    organizeSubfolders: $organizeSubfolders,
     destinationLibraryID: $destinationLibraryID,
     destinationFolder: $destinationFolder,
     collisionPolicy: $collisionPolicy,
@@ -178,7 +169,6 @@ export async function previewFilePlan(vars: {
   mediaIDs?: string[];
   paths?: string[];
   template?: string;
-  organizeSubfolders?: boolean;
   destinationLibraryID?: string;
   destinationFolder?: string;
   collisionPolicy?: CollisionPolicy;

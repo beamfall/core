@@ -102,6 +102,83 @@ func TestFileUnitResolveCompanionsAndSkipsSymlinksAndCataloged(t *testing.T) {
 	}
 }
 
+func TestFileUnitDedicatedDirectoryMoveTrashAndScope(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(1700260000, 0)
+	filter := LibraryFilter{AllLibraries: true}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := st.Profiles(ctx)
+	if err != nil || len(profiles) == 0 {
+		t.Fatalf("profiles: %v", err)
+	}
+	lib, err := st.CreateLibrary(ctx, "Destination", false, "", profiles[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, path := range map[LibraryID]string{"library-local": root, lib.ID: dest} {
+		if err := st.SetLibraryRoots(ctx, id, []string{path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(root, "Dedicated")
+	file := filepath.Join(dir, "Main.mp4")
+	importFileOnDisk(t, st, "library-local", file, "Main", "dedicated")
+	if err := os.WriteFile(filepath.Join(dir, "poster.jpg"), []byte("poster"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := &sdk.FileManagementSpec{StorageBacked: true, FolderUnitMode: "dedicated-media-dir",
+		CompanionSidecars: []sdk.CompanionSidecarSpec{{Kind: "artwork", MatchMode: "folder-fixed", FixedNames: []string{"poster.jpg"}}}}
+	req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanMove, Paths: []string{file}, DestinationLibrary: lib.ID, DestinationFolder: dest}
+	run := func(want string) string {
+		t.Helper()
+		plan, err := st.FilePlanPreview(ctx, req, spec, filter)
+		if err != nil || len(plan.Actions) != 1 || plan.Actions[0].SourcePath != want {
+			t.Fatalf("expected source %q, got %+v %v", want, plan, err)
+		}
+		req.ExpectedPlanHash = plan.PlanHash
+		batch, _, err := st.FilePlanApply(ctx, req, spec, filter, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return batch.ID
+	}
+	batch := run(dir)
+	if _, err := st.UndoBatch(ctx, batch, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}, now); err == nil {
+		t.Fatal("allowed directory undo from hidden destination")
+	}
+	assertFileContent(t, filepath.Join(dest, "Dedicated", "poster.jpg"), "poster")
+	if _, err := st.UndoBatch(ctx, batch, filter, now); err != nil {
+		t.Fatal(err)
+	}
+	req = FilePlanRequest{LibraryID: "library-local", Kind: FilePlanTrash, Paths: []string{file}}
+	batch = run(dir)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("directory not trashed: %v", err)
+	}
+	if _, err := st.UndoBatch(ctx, batch, filter, now); err != nil {
+		t.Fatal(err)
+	}
+	assertFileContent(t, filepath.Join(dir, "poster.jpg"), "poster")
+	unrelated := filepath.Join(dir, "notes.private")
+	if err := os.WriteFile(unrelated, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	batch = run(file)
+	assertFileContent(t, unrelated, "keep")
+	if _, err := st.UndoBatch(ctx, batch, filter, now); err != nil {
+		t.Fatal(err)
+	}
+	assertFileContent(t, file, "Main bytes")
+}
+
 func TestFileUnitFolderUnitModeDegradesOnSharedFolder(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()

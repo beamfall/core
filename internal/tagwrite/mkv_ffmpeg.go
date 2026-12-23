@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -105,10 +106,13 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 	if err != nil {
 		return nil, err
 	}
-	canonRoot, err := filepath.EvalSymlinks(root.Name())
+	// The external runner reopens paths by name. Never give it a mutable
+	// library path: stage privately and publish through the pinned root.
+	stage, err := os.MkdirTemp("", "beamfall-remux-*")
 	if err != nil {
-		return nil, fmt.Errorf("tagwrite: canonicalize root: %w", err)
+		return nil, err
 	}
+	defer os.RemoveAll(stage)
 
 	if adapter == nil {
 		adapter = &MKVAdapter{}
@@ -122,7 +126,21 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		remuxFn = defaultMKVRemux
 	}
 
-	absSrc := filepath.Join(canonRoot, filepath.FromSlash(clean))
+	ext := path.Ext(clean)
+	absSrc := filepath.Join(stage, "input"+ext)
+	src, err := root.Open(clean)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	input, err := os.OpenFile(absSrc, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- private stage directory
+	if err != nil {
+		return nil, err
+	}
+	_, copyErr := io.Copy(input, src)
+	if err := errors.Join(copyErr, input.Close()); err != nil {
+		return nil, err
+	}
 
 	// Flatten requested metadata updates.
 	flat := make(map[string]string, len(updates))
@@ -131,6 +149,11 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		lk := strings.ToLower(strings.TrimSpace(k))
 		if lk == "" {
 			continue
+		}
+		// FFmpeg reads and writes these Matroska tags under its generic names;
+		// setting the Matroska name too would leave both values in the file.
+		if lk == "part_number" {
+			lk = "track"
 		}
 		probeKeys = append(probeKeys, lk)
 		if len(vals) == 0 {
@@ -156,79 +179,20 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		}
 	}
 
-	// Create sibling temp file inside root with O_CREATE|O_EXCL, 0600, preserving extension so ffmpeg selects the right muxer.
-	dir := path.Dir(clean)
-	base := path.Base(clean)
-	ext := path.Ext(base)
-	tmpBase, err := randomTempName(strings.TrimSuffix(base, ext))
-	if err != nil {
-		return nil, err
-	}
-	tmpName := tmpBase + ext
-	tmpRel := tmpName
-	if dir != "." && dir != "" {
-		tmpRel = path.Join(dir, tmpName)
-	}
-	f, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("tagwrite: create mkv temp: %w", err)
-	}
-	_ = f.Close()
-
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = root.Remove(tmpRel)
-		}
-	}()
-
-	absTmp := filepath.Join(canonRoot, filepath.FromSlash(tmpRel))
+	absTmp := filepath.Join(stage, "output"+ext)
 	if err := remuxFn(ctx, absSrc, absTmp, flat); err != nil {
 		return nil, err
 	}
 
-	// Sync temp file before swap.
-	tf, err := root.OpenFile(tmpRel, os.O_RDONLY, 0)
+	tf, err := os.Open(absTmp) // #nosec G304 -- private stage directory
 	if err != nil {
 		return nil, err
 	}
-	syncErr := tf.Sync()
-	closeErr := tf.Close()
-	if syncErr != nil {
-		return nil, fmt.Errorf("tagwrite: fsync mkv temp: %w", syncErr)
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-
-	if id.Mode != 0 {
-		if err := root.Chmod(tmpRel, id.Mode.Perm()); err != nil {
-			return nil, fmt.Errorf("tagwrite: preserve mode: %w", err)
-		}
-	}
-	if opts.PreserveTimestamps && !id.ModTime.IsZero() {
-		if err := root.Chtimes(tmpRel, id.ModTime, id.ModTime); err != nil {
-			return nil, fmt.Errorf("tagwrite: preserve timestamps: %w", err)
-		}
-	}
-
-	cur, err := StatIdentity(root, clean)
-	if err != nil {
-		return nil, fmt.Errorf("%w: re-stat failed: %v", ErrConcurrentModification, err)
-	}
-	if !fileIdentityMatches(id, cur) {
-		return nil, ErrConcurrentModification
-	}
-
-	if err := root.Rename(tmpRel, clean); err != nil {
-		return nil, fmt.Errorf("tagwrite: atomic rename mkv: %w", err)
-	}
-	cleanup = false
-
-	if err := syncDir(root, dir); err != nil {
-		return nil, fmt.Errorf("tagwrite: sync parent dir: %w", err)
-	}
-	finalInfo, err := root.Stat(clean)
+	defer tf.Close()
+	finalInfo, err := AtomicWriteFunc(root, clean, &id, opts, func(dst *os.File) error {
+		_, err := io.Copy(dst, tf)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

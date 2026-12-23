@@ -311,7 +311,7 @@ func normalizeLibraryRoots(roots []string) ([]string, error) {
 	return normalized, nil
 }
 
-func libraryRootsSQL(ctx context.Context, db *sql.DB, libraryID LibraryID) ([]string, error) {
+func libraryRootsSQL(ctx context.Context, db rowsQueryer, libraryID LibraryID) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT root FROM library_roots WHERE library_id = ? ORDER BY root`, libraryID)
 	if err != nil {
 		return nil, err

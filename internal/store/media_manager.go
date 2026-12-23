@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 const (
@@ -1071,7 +1073,7 @@ func (s *Store) PreviewManagedMediaMove(
 	if err := s.guardLocked(); err != nil {
 		return ManagedMovePlan{}, err
 	}
-	plan, _, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, filter)
+	plan, _, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, filter, nil)
 	return plan, err
 }
 
@@ -1110,7 +1112,7 @@ func (s *Store) ExecuteManagedMediaMove(
 		}
 	}
 
-	plan, internal, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, live)
+	plan, internal, err := s.buildManagedMediaMovePlanLocked(ctx, sourceLibraryID, paths, destinationLibraryID, destinationFolderPath, live, nil)
 	if err != nil {
 		return ManagedMoveResult{}, err
 	}
@@ -1239,6 +1241,7 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 	destinationLibraryID LibraryID,
 	destinationFolderPath string,
 	filter LibraryFilter,
+	spec *sdk.FileManagementSpec,
 ) (ManagedMovePlan, movePlanInternal, error) {
 	if len(paths) == 0 {
 		return ManagedMovePlan{}, movePlanInternal{}, ValidationError("at least one source path is required")
@@ -1346,19 +1349,32 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 			return ManagedMovePlan{}, movePlanInternal{}, ValidationError("folder cannot be moved into itself")
 		}
 		var mediaID MediaID
+		var unit FileUnit
 		if src.Kind == "file" {
 			if id, _, mediaErr := s.mediaForManagedFilePath(ctx, sourceLibraryID, src.Path); mediaErr == nil {
 				mediaID = id
+			}
+			unit, err = s.resolveFileUnitLocked(ctx, s.catalogR, sourceLibraryID, src.Path, spec, nil)
+			if err != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, err
+			}
+			if mediaID != "" && unit.movableDirectory(srcRoot) {
+				if pathWithinRoot(unit.FolderUnitDir, destFolder.Path) {
+					return ManagedMovePlan{}, movePlanInternal{}, ValidationError("folder cannot be moved into itself")
+				}
+				if err := s.rejectNestedLibraryRootLocked(ctx, sourceLibraryID, srcRoot, unit.FolderUnitDir); err != nil {
+					return ManagedMovePlan{}, movePlanInternal{}, err
+				}
+				if err := addPlanned(unit.FolderUnitDir, srcRoot, "folder", ""); err != nil {
+					return ManagedMovePlan{}, movePlanInternal{}, err
+				}
+				continue
 			}
 		}
 		if err := addPlanned(src.Path, srcRoot, src.Kind, string(mediaID)); err != nil {
 			return ManagedMovePlan{}, movePlanInternal{}, err
 		}
 		if src.Kind == "file" {
-			unit, unitErr := s.resolveFileUnitLocked(ctx, s.catalogR, sourceLibraryID, src.Path, nil, nil)
-			if unitErr != nil {
-				return ManagedMovePlan{}, movePlanInternal{}, unitErr
-			}
 			for _, sc := range unit.Companions {
 				if err := addPlanned(sc.Path, srcRoot, "sidecar", string(mediaID)); err != nil {
 					return ManagedMovePlan{}, movePlanInternal{}, err
@@ -1366,7 +1382,7 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 			}
 			// Preserve legacy sidecar discovery (.nfo, -poster, -fanart) when no
 			// plugin FileManagementSpec is registered for this Library.
-			if resolvedSpec, _ := s.resolveLibraryFileSpec(ctx, sourceLibraryID, nil, nil); resolvedSpec == nil {
+			if resolvedSpec, _ := s.resolveLibraryFileSpec(ctx, sourceLibraryID, spec, nil); resolvedSpec == nil {
 				sidecars, scErr := DiscoverCompanionSidecars(src.Path)
 				if scErr != nil {
 					return ManagedMovePlan{}, movePlanInternal{}, scErr
