@@ -11,8 +11,8 @@ import (
 )
 
 // androidAttestAllowedAppsEnv lists comma-separated "<package>=<signing cert
-// SHA-256 hex>" entries the Android attestation verifier accepts. Empty leaves
-// the requesting app unchecked.
+// SHA-256 hex>" entries the Android attestation verifier accepts. An empty list
+// disables new Android registrations.
 const androidAttestAllowedAppsEnv = "BEAMFALL_ANDROID_ATTEST_APPS"
 
 func androidAllowedApplications(logger *slog.Logger) []offlinepack.AndroidApplication {

@@ -28,5 +28,6 @@ func (a offlinePackAuditRecorder) RecordAudit(ctx context.Context, record offlin
 		},
 		Operation: record.Operation + record.PackID,
 		Outcome:   observability.AuditOutcome(record.Outcome),
+		At:        record.At,
 	})
 }

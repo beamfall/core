@@ -1,6 +1,7 @@
 package offlinepack
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -17,7 +18,8 @@ import (
 )
 
 const (
-	keyAuditOperation = "http:GET /api/pack/key/"
+	keyAuditOperation      = "http:GET /api/pack/key/"
+	manifestAuditOperation = "http:GET /api/pack/manifest/"
 	// transferContentPrefix is the only path a transfer mint request may name.
 	transferContentPrefix = "/api/pack/content/"
 	transferGrantPrefix   = "/api/pack/transfer/"
@@ -365,7 +367,7 @@ func (h *HTTPHandlers) RegisterDeviceKey(w http.ResponseWriter, r *http.Request)
 		writeAuthorityError(w, http.StatusForbidden, "device key registration requires an enrolled device session")
 		return
 	}
-	if h.svc == nil || h.svc.attester == nil {
+	if h.svc == nil || h.svc.attester == nil || h.verifiedKeys == nil || h.challenges == nil {
 		writeAuthorityError(w, http.StatusServiceUnavailable, "attestation verifier unavailable")
 		return
 	}
@@ -390,29 +392,32 @@ func (h *HTTPHandlers) RegisterDeviceKey(w http.ResponseWriter, r *http.Request)
 		writeAuthorityError(w, http.StatusBadRequest, "invalid device public key")
 		return
 	}
+	// A registration reference authorizes builds, never a fresh registration.
+	if bytes.Equal(attestation, RegisteredDeviceKeyAttestation) {
+		writeAuthorityError(w, http.StatusForbidden, "fresh device attestation required")
+		return
+	}
 	verifyCtx := WithAttestationSession(r.Context(), string(scope.SessionID))
 	if err := h.svc.attester.VerifyDeviceKey(verifyCtx, string(scope.DeviceID), pubKey, attestation); err != nil {
 		writeAuthorityError(w, http.StatusForbidden, "device attestation rejected")
 		return
 	}
 	verifiedAt := h.now().UTC()
-	if h.verifiedKeys != nil {
-		platform := "unknown"
-		if attestation[0] == 0x30 {
-			platform = "android"
-		} else if (attestation[0] & 0xe0) == 0xa0 {
-			platform = "apple"
-		}
-		if err := h.verifiedKeys.Register(VerifiedDeviceKey{
-			EnrollmentID:        string(scope.DeviceID),
-			PublicKey:           pubKey,
-			DeviceKeyThumbprint: kid,
-			Platform:            platform,
-			VerifiedAt:          verifiedAt,
-		}); err != nil {
-			writeAuthorityError(w, http.StatusInternalServerError, "device key persistence unavailable")
-			return
-		}
+	platform := "unknown"
+	if attestation[0] == 0x30 {
+		platform = "android"
+	} else if (attestation[0] & 0xe0) == 0xa0 {
+		platform = "apple"
+	}
+	if err := h.verifiedKeys.Register(VerifiedDeviceKey{
+		EnrollmentID:        string(scope.DeviceID),
+		PublicKey:           pubKey,
+		DeviceKeyThumbprint: kid,
+		Platform:            platform,
+		VerifiedAt:          verifiedAt,
+	}); err != nil {
+		writeAuthorityError(w, http.StatusInternalServerError, "device key persistence unavailable")
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{
@@ -444,7 +449,7 @@ func (h *HTTPHandlers) Key(w http.ResponseWriter, r *http.Request) {
 		h.writeKeyError(w, r, scope, pack.ID, http.StatusNotFound, "no key material", AuditError)
 		return
 	}
-	if err := h.recordKeyAudit(r.Context(), scope, pack.ID, AuditSuccess); err != nil {
+	if err := h.recordKeyAudit(r.Context(), scope, pack.ID, keyAuditOperation, AuditSuccess); err != nil {
 		http.Error(w, "offline pack key audit unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -471,7 +476,7 @@ func (h *HTTPHandlers) writeKeyError(
 	outcome AuditOutcome,
 ) {
 	if scopeAuthenticated(scope) {
-		if err := h.recordKeyAudit(r.Context(), scope, packID, outcome); err != nil {
+		if err := h.recordKeyAudit(r.Context(), scope, packID, keyAuditOperation, outcome); err != nil {
 			http.Error(w, "offline pack key audit unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -483,6 +488,7 @@ func (h *HTTPHandlers) recordKeyAudit(
 	ctx context.Context,
 	scope auth.Scope,
 	packID store.OfflinePackID,
+	operation string,
 	outcome AuditOutcome,
 ) error {
 	recorder := h.audit
@@ -498,7 +504,7 @@ func (h *HTTPHandlers) recordKeyAudit(
 			APITokenID:    scope.APITokenID,
 			APIKeyID:      scope.APIKeyID,
 		},
-		Operation: keyAuditOperation,
+		Operation: operation,
 		Outcome:   outcome,
 		PackID:    string(packID),
 		At:        h.now(),

@@ -424,13 +424,21 @@ func TestPackRoutesSetCacheControlNoStoreAndSeparateUnauthenticatedKeyNoise(t *t
 	if rec := serveKey(t, handlers, token); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("key = %d cache-control=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
-	if len(audit.records) != 1 || audit.records[0].PackID != string(pack.ID) || !audit.records[0].At.Equal(clock()) {
-		t.Fatalf("key audit = %+v, want PackID=%s At=%v", audit.records, pack.ID, clock())
+	if len(audit.records) != 2 || audit.records[0].Operation != manifestAuditOperation || audit.records[1].Operation != keyAuditOperation {
+		t.Fatalf("manifest and key audits = %+v", audit.records)
+	}
+	for _, record := range audit.records {
+		if record.PackID != string(pack.ID) || !record.At.Equal(clock()) || record.Outcome != AuditSuccess {
+			t.Fatalf("audit = %+v, want PackID=%s At=%v", record, pack.ID, clock())
+		}
 	}
 
 	// Unauthenticated probe on /api/pack/key/ is refused 401 without writing an audit record,
 	// even if the audit sink is failing.
 	handlers.SetAuditRecorder(&recordingAudit{err: os.ErrClosed})
+	if rec := serveManifest(t, handlers, token); rec.Code != http.StatusServiceUnavailable || rec.Body.String() == pack.Manifest {
+		t.Fatalf("manifest audit failure status = %d, want 503 without manifest", rec.Code)
+	}
 	probeReq := httptest.NewRequest(http.MethodGet, "/api/pack/key/"+token, nil)
 	probeRec := httptest.NewRecorder()
 	handlers.Key(probeRec, probeReq)

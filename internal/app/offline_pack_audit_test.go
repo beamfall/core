@@ -1,12 +1,32 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/offlinepack"
 )
+
+func TestOfflinePackAuditEventTimeReachesSink(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	recorder := offlinePackAuditRecorder{recorder: observability.NewAuditLogger(logger)}
+	at := time.Unix(1000, 123).UTC()
+	if err := recorder.RecordAudit(t.Context(), offlinepack.AuditRecord{At: at}); err != nil {
+		t.Fatal(err)
+	}
+	var event struct {
+		Time time.Time `json:"time"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &event); err != nil || !event.Time.Equal(at) {
+		t.Fatalf("audit time = %v, want %v: %v", event.Time, at, err)
+	}
+}
 
 type captureAudit struct{ got []observability.AuditRecord }
 

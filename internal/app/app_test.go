@@ -462,7 +462,7 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	}
 	defer beamfall.Close()
 
-	// 99 = 53 plus the web session renewal, admin sign-in and sign-in security
+	// 120 = 53 plus the web session renewal, admin sign-in and sign-in security
 	// routes (CORE-1106, CORE-1110), the /v1 playback-info and progress
 	// client routes (CORE-1694), the /v1 external-ID lookup (CORE-1698),
 	// the API reference and its OpenAPI document (CORE-1714) and the six
@@ -481,10 +481,11 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	// (CORE-3103), the native admin sign-in route (CORE-2540), the three
 	// Unified Media Manager routes (smart upload plan + folder cover upload/serve)
 	// and the three speculative playback pre-warm routes (playback-prewarm +
-	// console prewarm-config GET/PUT).
+	// console prewarm-config GET/PUT), plus transfer mint/content and
+	// attestation challenge/device key registration (CORE-5053).
 	// This constant is rebase-hidden coupling: git keeps it as common context,
 	// so every lane that adds a route must bump it explicitly.
-	if got, want := len(beamfall.Routes()), 116; got != want {
+	if got, want := len(beamfall.Routes()), 120; got != want {
 		t.Fatalf("len(Routes) = %d, want %d", got, want)
 	}
 	if got := len(beamfall.Surfaces().All()); got < 5 {

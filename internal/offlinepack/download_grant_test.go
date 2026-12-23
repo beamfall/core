@@ -498,6 +498,20 @@ func TestAttestationChallengeAndRegisterDeviceKeyHTTP(t *testing.T) {
 	if replayRec.Code != http.StatusForbidden {
 		t.Fatalf("replay RegisterDeviceKey status=%d, want 403", replayRec.Code)
 	}
+	referenceBody, err := json.Marshal(map[string]string{
+		"publicKey":   base64.RawURLEncoding.EncodeToString(pubKey),
+		"attestation": base64.RawURLEncoding.EncodeToString(RegisteredDeviceKeyAttestation),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	referenceReq := httptest.NewRequest(http.MethodPost, "/api/pack/device-key", bytes.NewReader(referenceBody))
+	authenticateOfflineRequest(referenceReq)
+	referenceRec := httptest.NewRecorder()
+	handler.RegisterDeviceKey(referenceRec, referenceReq)
+	if referenceRec.Code != http.StatusForbidden {
+		t.Fatalf("registered key reference refreshed registration: status=%d, want 403", referenceRec.Code)
+	}
 
 	// 4. Persisted verified key survives reload and authorizes RegisteredDeviceKeyAttestation.
 	reloaded, err := NewVerifiedDeviceKeyRegistry(regPath, regKey)

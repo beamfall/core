@@ -1899,7 +1899,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err := offlinePacks.SweepStaging(); err != nil {
 		logger.Warn("offline pack staging sweep failed", "error", err)
 	}
-	attestChallenges := offlinepack.NewAttestationChallenges(nil)
+	attestChallenges := offlinepack.NewAttestationChallenges(readClock)
 	verifiedKeys, err := offlinepack.NewVerifiedDeviceKeyRegistry(
 		filepath.Join(cfg.DataDir, "verified-device-keys.json"),
 		attestationStatusCacheKey(cfg.DataDir, logger),
@@ -5577,22 +5577,26 @@ func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifie
 	if hook != nil {
 		return hook, nil
 	}
-	status := &offlinepack.AttestationStatusSource{CachePath: cachePath, CacheKey: attestationStatusCacheKey(cacheKeyDir, logger)}
-	android, err := offlinepack.NewAndroidKeyAttestationVerifier(offlinepack.AndroidKeyAttestationOptions{
-		AllowSoftware:       emulatorAttestationAllowed(capabilities.ReleaseVersion, logger),
-		Status:              status.Current,
-		AllowedApplications: androidAllowedApplications(logger),
-		Challenges:          challenges,
-		// Existing Android clients attest with the static enrollment ID until
-		// they adopt POST /api/pack/attestation-challenge.
-		AllowStaticChallenge: true,
-	})
-	if err != nil {
-		return nil, err
+	// Never fall back to replayable enrollment IDs in the server verifier.
+	if challenges == nil {
+		challenges = offlinepack.NewAttestationChallenges(nil)
+	}
+	var android offlinepack.DeviceKeyAttestationVerifier
+	if apps := androidAllowedApplications(logger); len(apps) != 0 {
+		status := &offlinepack.AttestationStatusSource{CachePath: cachePath, CacheKey: attestationStatusCacheKey(cacheKeyDir, logger)}
+		verifier, err := offlinepack.NewAndroidKeyAttestationVerifier(offlinepack.AndroidKeyAttestationOptions{
+			AllowSoftware:       emulatorAttestationAllowed(capabilities.ReleaseVersion, logger),
+			Status:              status.Current,
+			AllowedApplications: apps,
+			Challenges:          challenges,
+		})
+		if err != nil {
+			return nil, err
+		}
+		android = verifier
 	}
 	appleOpts := appleAppAttestOptions(logger)
 	appleOpts.Challenges = challenges
-	appleOpts.AllowStaticChallenge = true
 	apple, err := offlinepack.NewAppleAppAttestVerifier(appleOpts)
 	if err != nil {
 		return nil, err

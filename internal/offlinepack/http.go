@@ -224,12 +224,22 @@ func (s *Service) livePackItems(ctx context.Context, pack store.OfflinePack, sco
 // the dual check. Mount at /api/pack/manifest/.
 func (h *HTTPHandlers) Manifest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	pack, _, _, status, msg := h.authorize(r, "/api/pack/manifest/")
+	pack, scope, _, status, msg := h.authorize(r, "/api/pack/manifest/")
+	// The signed manifest also carries the wrapped key. Audit before writing it.
+	if status == http.StatusOK || scopeAuthenticated(scope) {
+		outcome := AuditSuccess
+		if status != http.StatusOK {
+			outcome = AuditRefused
+		}
+		if err := h.recordKeyAudit(r.Context(), scope, pack.ID, manifestAuditOperation, outcome); err != nil {
+			http.Error(w, "offline pack manifest audit unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	if status != http.StatusOK {
 		http.Error(w, msg, status)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/jose")
 	_, _ = w.Write([]byte(pack.Manifest))
 }
