@@ -189,8 +189,6 @@ export function groupSections(
       items: empty?.size ? group.items.filter((item) => !empty.has(item.id)) : group.items,
     },
   ];
-  // Every card can be a hidden copy; a heading over nothing says nothing.
-  if (empty?.size && whole[0].items.length === 0) return [];
   const sections = group.sections ?? [];
   const covered = sections.reduce((sum, section) => sum + Math.max(0, section.count), 0);
   if (sections.length === 0 || covered !== group.items.length) return whole;
