@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
@@ -105,6 +105,13 @@ function renderConfig() {
       <Config />
     </I18nProvider>,
   );
+}
+
+/** Opens a folded card, as someone using its controls would. */
+async function openCard(title: string) {
+  const heading = await screen.findByRole("heading", { name: title });
+  fireEvent.click(heading);
+  expect(heading.closest("details")).toHaveAttribute("open");
 }
 
 describe("transcoding config", () => {
@@ -289,6 +296,7 @@ describe("pre-play clips", () => {
     }));
     const user = userEvent.setup();
     renderConfig();
+    await openCard("Intro clips");
 
     expect(await screen.findByText("Intro One")).toBeInTheDocument();
     expect(screen.getByText(/Up to 2\./)).toBeInTheDocument();
@@ -316,6 +324,7 @@ describe("pre-play clips", () => {
     vi.mocked(setPrePlayClips).mockRejectedValue(new Error("boom"));
     const user = userEvent.setup();
     renderConfig();
+    await openCard("Intro clips");
 
     expect(await screen.findByText("No intro clips yet.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save clips" }));
@@ -357,6 +366,7 @@ describe("speculative pre-warm", () => {
     vi.mocked(savePrewarmConfig).mockImplementation(async (payload) => payload);
     const user = userEvent.setup();
     renderConfig();
+    await openCard("Faster playback start");
 
     const defaultSelect = await screen.findByRole("combobox", { name: "Default mode" });
     await waitFor(() => expect(defaultSelect).toHaveValue("transcode"));
@@ -406,6 +416,7 @@ describe("speculative pre-warm", () => {
     vi.mocked(savePrewarmConfig).mockRejectedValue(new Error("boom"));
     const user = userEvent.setup();
     renderConfig();
+    await openCard("Faster playback start");
 
     expect(
       await screen.findByText(/BEAMFALL_PREWARM_MODE overrides the default mode \(off\)/),
