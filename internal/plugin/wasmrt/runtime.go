@@ -26,12 +26,13 @@ import (
 )
 
 const (
-	defaultTimeout            = 15 * time.Second
-	defaultMaxMemoryPages     = 1024 // 64 MiB
-	defaultMaxInputBytes      = 1 << 20
-	defaultMaxOutputBytes     = 1 << 20
-	defaultMaxConcurrentCalls = 8
-	maxStderrBytes            = 16 << 10
+	defaultTimeout                     = 15 * time.Second
+	defaultMaxMemoryPages              = 1024 // 64 MiB
+	defaultMaxInputBytes               = 1 << 20
+	defaultMaxOutputBytes              = 1 << 20
+	defaultMaxConcurrentCalls          = 8
+	defaultMaxPerPluginConcurrentCalls = 2
+	maxStderrBytes                     = 16 << 10
 )
 
 var (
@@ -44,6 +45,22 @@ var (
 
 type profileIDContextKey struct{}
 type libraryIDContextKey struct{}
+type extensionCallTimeoutContextKey struct{}
+
+func withExtensionCallTimeout(ctx context.Context, timeout time.Duration) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, extensionCallTimeoutContextKey{}, timeout)
+}
+
+func extensionCallTimeoutFromContext(ctx context.Context) (time.Duration, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	d, ok := ctx.Value(extensionCallTimeoutContextKey{}).(time.Duration)
+	return d, ok
+}
 
 // WithProfileID attaches profileID to ctx so ConfigLookup and catalog hostcalls
 // can resolve profile-scoped overrides and Reveal filters for WASM invocations.
@@ -87,11 +104,12 @@ type ConfigLookup func(ctx context.Context, pluginID sdk.ID, libraryID string) (
 
 // HostOptions configures resource bounds, capability-mediated host seams, and config lookup.
 type HostOptions struct {
-	Timeout            time.Duration
-	MaxMemoryPages     uint32
-	MaxOutputBytes     int
-	MaxInputBytes      int
-	MaxConcurrentCalls int
+	Timeout                   time.Duration
+	MaxMemoryPages            uint32
+	MaxOutputBytes            int
+	MaxInputBytes             int
+	MaxConcurrentCalls        int
+	MaxPerPluginConcurrentCalls int
 	ConfigLookup       ConfigLookup
 	OutboundHTTP       WASMOutboundProxy
 	Secrets            WASMSecretStore
@@ -123,6 +141,7 @@ type Host struct {
 	closed     bool
 	modules    map[sdk.ID]loadedModule
 	stateUsers map[sdk.ID]chan struct{}
+	pluginSems map[sdk.ID]chan struct{}
 }
 
 // NewHost initializes a sandboxed wazero runtime with memory caps, context
@@ -142,6 +161,12 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 	}
 	if opts.MaxConcurrentCalls <= 0 {
 		opts.MaxConcurrentCalls = defaultMaxConcurrentCalls
+	}
+	if opts.MaxPerPluginConcurrentCalls <= 0 {
+		opts.MaxPerPluginConcurrentCalls = defaultMaxPerPluginConcurrentCalls
+	}
+	if opts.MaxPerPluginConcurrentCalls > opts.MaxConcurrentCalls {
+		opts.MaxPerPluginConcurrentCalls = opts.MaxConcurrentCalls
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -166,6 +191,7 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		telemetry:  newTelemetryStore(),
 		modules:    map[sdk.ID]loadedModule{},
 		stateUsers: make(map[sdk.ID]chan struct{}),
+		pluginSems: make(map[sdk.ID]chan struct{}),
 	}, nil
 }
 
@@ -427,8 +453,29 @@ func (h *Host) Invoke(
 	return h.invokeWithOutputLimit(ctx, pluginID, operation, libraryID, payload, out, 0)
 }
 
-// admit coordinates fresh guest instances sharing a plugin's state. Any
-// operation can use the state hostcalls, including a query or an event.
+func (h *Host) pluginSem(id sdk.ID) chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pluginSems == nil {
+		h.pluginSems = make(map[sdk.ID]chan struct{})
+	}
+	psem := h.pluginSems[id]
+	if psem == nil {
+		limit := h.opts.MaxPerPluginConcurrentCalls
+		if limit <= 0 {
+			limit = defaultMaxPerPluginConcurrentCalls
+			if h.opts.MaxConcurrentCalls > 0 && limit > h.opts.MaxConcurrentCalls {
+				limit = h.opts.MaxConcurrentCalls
+			}
+		}
+		psem = make(chan struct{}, limit)
+		h.pluginSems[id] = psem
+	}
+	return psem
+}
+
+// admit coordinates fresh guest instances sharing a plugin's state and enforces
+// both the global concurrency cap and the per-plugin concurrency cap.
 // Acquire a global slot before reserving the plugin: an admitted parent
 // may need to invoke that same child using its own slot.
 func (h *Host) admit(ctx context.Context, id sdk.ID, stateful, nested bool) (func(), error) {
@@ -437,6 +484,7 @@ func (h *Host) admit(ctx context.Context, id sdk.ID, stateful, nested bool) (fun
 			<-h.sem
 		}
 	}
+	psem := h.pluginSem(id)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -448,8 +496,31 @@ func (h *Host) admit(ctx context.Context, id sdk.ID, stateful, nested bool) (fun
 				return nil, ctx.Err()
 			}
 		}
+		select {
+		case psem <- struct{}{}:
+		default:
+			// A busy plugin must not starve other plugins of global execution slots.
+			releaseSlot()
+			select {
+			case psem <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if !nested {
+				select {
+				case h.sem <- struct{}{}:
+				case <-ctx.Done():
+					<-psem
+					return nil, ctx.Err()
+				}
+			}
+		}
+		releaseBoth := func() {
+			<-psem
+			releaseSlot()
+		}
 		if !stateful {
-			return releaseSlot, nil
+			return releaseBoth, nil
 		}
 		h.mu.Lock()
 		busy := h.stateUsers[id]
@@ -462,12 +533,12 @@ func (h *Host) admit(ctx context.Context, id sdk.ID, stateful, nested bool) (fun
 				delete(h.stateUsers, id)
 				close(done)
 				h.mu.Unlock()
-				releaseSlot()
+				releaseBoth()
 			}, nil
 		}
 		h.mu.Unlock()
-		// A busy plugin must not starve other plugins of execution slots.
-		releaseSlot()
+		// A busy stateful plugin must not starve other plugins of execution slots.
+		releaseBoth()
 		select {
 		case <-busy:
 		case <-ctx.Done():
@@ -517,14 +588,18 @@ func (h *Host) invokeWithOutputLimit(
 		libraryID = LibraryIDFromContext(ctx)
 	}
 
-	callCtx, cancel := context.WithTimeout(ctx, h.opts.Timeout)
+	callTimeout := h.opts.Timeout
+	if slotTimeout, ok := extensionCallTimeoutFromContext(ctx); ok && slotTimeout > 0 {
+		callTimeout = slotTimeout
+	}
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 
 	extDepth := extensionDepthFromContext(ctx)
 	release, err := h.admit(callCtx, pluginID, entry.caps["state"], extDepth > 0)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
+			return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, callTimeout)
 		}
 		return err
 	}
@@ -589,7 +664,7 @@ func (h *Host) invokeWithOutputLimit(
 		return fmt.Errorf("%w: %s output > %d bytes", ErrOutputLimitExceeded, pluginID, outLimit)
 	}
 	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
+		return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, callTimeout)
 	}
 	if callCtx.Err() != nil {
 		return callCtx.Err()
@@ -754,7 +829,7 @@ func (h *Host) SurfaceDescriptors(placement, locale string, includeAdmin bool) [
 				SearchPlaceholder: pluginsurface.StripUnsafeMarkup(spec.SearchPlaceholder.Resolve(locale), pluginsurface.MaxLabelRunes),
 				Searchable:        spec.Searchable,
 				AdminOnly:         spec.AdminOnly,
-				Healthy:           true,
+				Healthy:           h.telemetry.isHealthy(id),
 			})
 		}
 	}
@@ -1239,9 +1314,18 @@ func (h *Host) InvokeWASMExtension(ctx context.Context, req WASMExtensionInvokeR
 	}
 
 	if matchedSlot.CallTimeoutSeconds > 0 {
+		hardCeiling := time.Duration(plugin.MaxExtensionTimeoutSeconds) * time.Second
+		if h.opts.Timeout > hardCeiling {
+			hardCeiling = h.opts.Timeout
+		}
+		slotTimeout := time.Duration(matchedSlot.CallTimeoutSeconds) * time.Second
+		if slotTimeout > hardCeiling {
+			slotTimeout = hardCeiling
+		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(matchedSlot.CallTimeoutSeconds)*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, slotTimeout)
 		defer cancel()
+		ctx = withExtensionCallTimeout(ctx, slotTimeout)
 	}
 
 	start := time.Now()

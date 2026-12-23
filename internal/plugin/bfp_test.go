@@ -598,4 +598,49 @@ func TestBFPManifestSkinsAndScheduleEventValidation(t *testing.T) {
 	if len(AllowedBFPEvents()) != 7 {
 		t.Fatalf("AllowedBFPEvents len = %d, want 7", len(AllowedBFPEvents()))
 	}
+
+	// ExtensionPoints and Extends must enforce declared permissions even when Permissions is empty.
+	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"extension", "read-catalog"}, BFPBuildOptions{
+		ExtensionPoints: []ExtensionPointSpec{{
+			ID:                 "enrich-hook",
+			Interface:          "example.enrich.v1",
+			APIFloor:           "1.0.0",
+			APICeiling:         "2.0.0",
+			DisplayName:        L("Enrich Hook"),
+			PermissionCeiling:  []string{"read-catalog"},
+			MaxChildren:        4,
+			MaxPayloadBytes:    4096,
+			CallTimeoutSeconds: 5,
+			MaxConcurrentCalls: 2,
+		}},
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for extensionPoints PermissionCeiling with empty Permissions, got %v", err)
+	}
+	childBundle := inventoryBundle("child-addon")
+	childBundle.Version = "1.0.0"
+	childBundle.SDKFloor = sdk.Version
+	childBundle.SDKCeiling = sdk.Version
+	if _, err := BuildBFPWithOptions(childBundle, fakeWasm, []string{"extension", "read-catalog"}, BFPBuildOptions{
+		Extends: []ExtensionBindingSpec{{
+			ParentPluginID:       "demo-addon",
+			ExtensionPointID:     "enrich-hook",
+			Interface:            "example.enrich.v1",
+			InterfaceVersion:     "1.2.0",
+			RequestedPermissions: []string{"read-catalog"},
+		}},
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for extends RequestedPermissions with empty Permissions, got %v", err)
+	}
+
+	// Permissions must cross-check against declared Capabilities.
+	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"parser"}, BFPBuildOptions{
+		Permissions: []PermissionSpec{{
+			Kind:        "read-catalog",
+			Label:       L("Read catalog"),
+			Description: L("Allows the plugin to read Reveal-filtered catalog metadata. Catalog reads require explicit approval and are audited."),
+			HighRisk:    true,
+		}},
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for read-catalog permission without read-catalog capability, got %v", err)
+	}
 }

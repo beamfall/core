@@ -115,31 +115,49 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 		t.Fatalf("cached bytes mismatch: err=%v", err)
 	}
 
-	// Rollback to v1 must return ErrRevocationRollback and keep v2 cached.
+	// Rollback to v1 must return ErrRevocationRollback and fail closed, while keeping v2 cached.
 	served = v1
 	got, err = consumer.Check(context.Background())
-	if !errors.Is(err, ErrRevocationRollback) || !got.Stale || got.List.Version != 2 {
+	if !errors.Is(err, ErrRevocationRollback) || got.Stale || got.List.Version != 0 {
 		t.Fatalf("rollback Check = %#v, %v", got, err)
 	}
 
-	// Corrupt response keeps v2 cached.
+	// Corrupt response must return ErrRevocationCorrupt and fail closed, while keeping v2 cached.
 	served = corrupt
 	got, err = consumer.Check(context.Background())
-	if !errors.Is(err, ErrRevocationCorrupt) || !got.Stale || got.List.Version != 2 {
+	if !errors.Is(err, ErrRevocationCorrupt) || got.Stale || got.List.Version != 0 {
 		t.Fatalf("corrupt Check = %#v, %v", got, err)
 	}
 
-	// Unavailable (503) falls back to stale v2.
+	// Same-version byte mismatch must fail closed with ErrRevocationCorrupt.
+	v2Mismatch := signedRevocationJSON(t, priv, "reg-1", 2, []string{"author-1", "author-3"})
+	served = v2Mismatch
+	got, err = consumer.Check(context.Background())
+	if !errors.Is(err, ErrRevocationCorrupt) || got.Stale || got.List.Version != 0 {
+		t.Fatalf("same-version mismatch Check = %#v, %v", got, err)
+	}
+
+	// Unavailable (503) within 24h grace falls back to stale v2.
 	status = http.StatusServiceUnavailable
 	got, err = consumer.Check(context.Background())
 	if !errors.Is(err, ErrRevocationUnavailable) || !got.Stale || got.List.Version != 2 {
 		t.Fatalf("unavailable Check = %#v, %v", got, err)
 	}
 
-	// Offline CachedOnly reads cached v2 without hitting the server.
-	ts.Close()
+	// Offline CachedOnly reads cached v2 within 24h grace without hitting the server.
 	cachedGot, err := consumer.CachedOnly()
 	if err != nil || !cachedGot.Stale || cachedGot.List.Version != 2 {
 		t.Fatalf("CachedOnly = %#v, %v", cachedGot, err)
 	}
+
+	// After 24h grace expires, both Check (503) and CachedOnly fail closed.
+	consumer.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	got, err = consumer.Check(context.Background())
+	if !errors.Is(err, ErrRevocationUnavailable) || got.Stale || got.List.Version != 0 {
+		t.Fatalf("expired unavailable Check = %#v, %v", got, err)
+	}
+	if expiredCached, err := consumer.CachedOnly(); !errors.Is(err, ErrRevocationUnavailable) || expiredCached.Stale || expiredCached.List.Version != 0 {
+		t.Fatalf("expired CachedOnly = %#v, %v", expiredCached, err)
+	}
+	ts.Close()
 }

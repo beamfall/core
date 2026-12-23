@@ -88,6 +88,17 @@ var (
 		"playback.stopped",
 		"playback.watched",
 	}
+	permissionToBFPCapability = map[string]string{
+		"declared-outbound":   "outbound",
+		"read-catalog":        "read-catalog",
+		"event-subscribe":     "event",
+		"plugin-secret":       "plugin-secret",
+		"write-metadata":      "write-metadata",
+		"write-collections":   "write-collections",
+		"write-artwork":       "write-artwork",
+		"write-watch-state":   "write-watch-state",
+		"read-playback-state": "read-playback-state",
+	}
 	ErrInvalidBFP    = errors.New("invalid plugin package (.bfp)")
 	ErrTamperedBFP   = errors.New("plugin package checksum verification failed")
 	ErrOversizedBFP  = errors.New("plugin package exceeds size limit")
@@ -212,12 +223,14 @@ func (m BFPManifest) Validate() error {
 		declaredPerms := make(map[string]bool, len(m.Permissions))
 		for _, perm := range m.Permissions {
 			declaredPerms[perm.Kind] = true
+			if reqCap, needsCap := permissionToBFPCapability[perm.Kind]; needsCap && !hasCap[reqCap] {
+				return fmt.Errorf("%w: permission %q requires %q capability", ErrInvalidBFP, perm.Kind, reqCap)
+			}
 		}
-		requireDeclared := len(m.Permissions) > 0
-		if err := validateExtensionPoints(m.PluginID, m.Version, declaredPerms, requireDeclared, m.ExtensionPoints); err != nil {
+		if err := validateExtensionPoints(m.PluginID, m.Version, declaredPerms, true, m.ExtensionPoints); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
 		}
-		if err := validateExtensionBindings(m.PluginID, declaredPerms, requireDeclared, m.Extends); err != nil {
+		if err := validateExtensionBindings(m.PluginID, declaredPerms, true, m.Extends); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
 		}
 		if len(m.Schedules) > 0 {

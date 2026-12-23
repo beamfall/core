@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -661,7 +662,16 @@ func handleHostHTTPRequest(ctx context.Context, inv *invocationContext, payload 
 
 	// Verify outbound origin policy BEFORE resolving secrets so credentials are
 	// never resolved or read for an unapproved destination.
-	if checker, ok := inv.host.opts.OutboundHTTP.(WASMOutboundChecker); ok {
+	hasSecrets := len(in.SecretHeaders) > 0 || len(in.SecretQuery) > 0
+	if hasSecrets {
+		checker, ok := inv.host.opts.OutboundHTTP.(WASMOutboundChecker)
+		if !ok {
+			return nil, errors.New("outbound origin checker is required for secret injection")
+		}
+		if err := checker.CheckOutbound(ctx, string(inv.pluginID), parsedURL.String()); err != nil {
+			return nil, err
+		}
+	} else if checker, ok := inv.host.opts.OutboundHTTP.(WASMOutboundChecker); ok {
 		if err := checker.CheckOutbound(ctx, string(inv.pluginID), parsedURL.String()); err != nil {
 			return nil, err
 		}
@@ -968,6 +978,9 @@ func checkCatalogAccess(inv *invocationContext, requiredCap, op string) error {
 	if inv.host.opts.Catalog == nil {
 		return fmt.Errorf("catalog bridge is not configured for %s", op)
 	}
+	if strings.TrimSpace(inv.profileID) == "" {
+		return fmt.Errorf("%s requires profile scope", op)
+	}
 	return nil
 }
 
@@ -1071,7 +1084,20 @@ func handleHostCatalogWriteMetadata(ctx context.Context, inv *invocationContext,
 		}
 		seenFields[name] = struct{}{}
 		switch f.Type {
-		case "text", "url", "number", "flag":
+		case "text", "number", "flag":
+		case "url":
+			rawURL := strings.TrimSpace(f.Text)
+			if rawURL == "" {
+				return nil, fmt.Errorf("catalog.write_metadata url field %q requires non-empty URL", name)
+			}
+			parsed, err := url.Parse(rawURL)
+			if err != nil || parsed.Host == "" {
+				return nil, fmt.Errorf("catalog.write_metadata url field %q must be a valid http/https URL", name)
+			}
+			scheme := strings.ToLower(parsed.Scheme)
+			if scheme != "http" && scheme != "https" {
+				return nil, fmt.Errorf("catalog.write_metadata url field %q has unsupported scheme %q", name, parsed.Scheme)
+			}
 		case "date":
 			if f.Date == nil || f.Date.IsZero() {
 				return nil, fmt.Errorf("catalog.write_metadata date field %q requires date", name)
@@ -1170,7 +1196,7 @@ func handleHostCatalogSetArtwork(ctx context.Context, inv *invocationContext, pa
 		return nil, errors.New("catalog.set_artwork requires a valid mediaID")
 	}
 	slot := strings.TrimSpace(in.Slot)
-	if slot == "" || len(slot) > 64 || strings.ContainsAny(slot, "\x00\r\n/\\") {
+	if slot == "" || len(slot) > 64 || strings.Contains(slot, "..") || strings.ContainsAny(slot, "\x00\r\n/\\") || !slices.Contains(sdk.ArtworkSlots(), slot) {
 		return nil, errors.New("catalog.set_artwork requires a valid artwork slot")
 	}
 	if strings.TrimSpace(in.ImageBase64) == "" {
@@ -1275,6 +1301,9 @@ func checkPlaybackAccess(inv *invocationContext, requiredCap, op string) error {
 	inv.host.telemetry.recordPlaybackOp(inv.pluginID)
 	if inv.host.opts.Playback == nil {
 		return fmt.Errorf("playback bridge is not configured for %s", op)
+	}
+	if strings.TrimSpace(inv.profileID) == "" {
+		return fmt.Errorf("%s requires profile scope", op)
 	}
 	return nil
 }
