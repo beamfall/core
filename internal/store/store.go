@@ -64,6 +64,13 @@ func ProfileEntryAttemptKey(profile ProfileID, device DeviceID) string {
 	return string(profile) + ":" + string(device)
 }
 
+// ProfileEntryGlobalAttemptKey names the per-Profile throttle lane shared by
+// every Device, so rotating Devices cannot reset a PIN guess budget. The
+// "profile:" prefix cannot collide with a "<profile>:<device>" lane.
+func ProfileEntryGlobalAttemptKey(profile ProfileID) string {
+	return "profile:" + string(profile)
+}
+
 // ValidationError rejects a caller-supplied value or reference: a bad
 // argument, a missing required field, or an unknown row the caller named.
 // The message is stable and safe to surface to clients verbatim — internal

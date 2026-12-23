@@ -449,6 +449,9 @@ func (s *Service) VerifyAuthenticated(ctx context.Context, authenticated Authent
 			return Grant{}, errors.New("playback grant is no longer active")
 		}
 	}
+	if err := s.VerifyCompatDecision(ctx, grant); err != nil {
+		return Grant{}, err
+	}
 	return grant, nil
 }
 

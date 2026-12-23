@@ -1636,6 +1636,10 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if scope.IsScopedKey() {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	if scope.IsPlayerBound() {
 		if !scope.HasClientCapability(playerDisplayCapability) {
 			http.Error(w, "update required", http.StatusForbidden)
@@ -1765,6 +1769,10 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 	scope, err := h.auth.ScopeFromRequest(r.Context(), r)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if scope.IsScopedKey() {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	if scope.IsPlayerBound() {

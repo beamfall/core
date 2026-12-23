@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
@@ -36,8 +38,8 @@ func TestSetRevealPinRefusesManagedProfileWithWeakPIN(t *testing.T) {
 	}
 	h := newTestHandlerWithStore(st)
 	_, errs := post(t, h, `{"query":"mutation SetPin($pin: String!) { setRevealPin(pin: $pin) { revealed } }","variables":{"pin":"1234"}}`, authorizeManager)
-	if len(errs) != 1 || errs[0].Extensions.Code != ErrorCodeForbidden || errs[0].Message != "profile has no reveal path" {
-		t.Fatalf("managed Reveal PIN setup errors = %#v, want FORBIDDEN with no Reveal path", errs)
+	if len(errs) != 1 || errs[0].Extensions.Code != ErrorCodeForbidden || errs[0].Message != "adult profile required" {
+		t.Fatalf("managed Reveal PIN setup errors = %#v, want FORBIDDEN with adult profile required", errs)
 	}
 }
 
@@ -213,5 +215,59 @@ func TestSetRevealPinIsIdempotentOverwrite(t *testing.T) {
 	resp := decode(post(`{"query":"mutation Reveal($pin: String!) { reveal(pin: $pin) { revealed } }","variables":{"pin":"`+pin+`"}}`, authorizeViewer))
 	if len(resp.Errors) != 0 || resp.Data.Reveal == nil || !resp.Data.Reveal.Revealed {
 		t.Fatalf("reveal after idempotent re-send = %#v errors = %#v, want revealed", resp.Data.Reveal, resp.Errors)
+	}
+}
+
+func TestSetRevealPinRequiresAdultProfile(t *testing.T) {
+	st := storetest.Open(t)
+	if err := st.SetSessionProfile(t.Context(), "session-manager", "profile-managed"); err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandlerWithStore(st)
+	_, errs := post(t, h, `{"query":"mutation SetPin($pin: String!) { setRevealPin(pin: $pin) { revealed } }","variables":{"pin":"7391"}}`, authorizeManager)
+	if len(errs) != 1 || errs[0].Extensions.Code != ErrorCodeForbidden {
+		t.Fatalf("managed setRevealPin errors = %#v, want FORBIDDEN", errs)
+	}
+}
+
+func TestRevealPINGlobalProfileThrottleAcrossDevices(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	if err := st.SetProfileRevealPIN(ctx, "profile-default", "7391"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProfileEntryPIN(ctx, "profile-default", "7391"); err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandlerWithStore(st)
+	for i := 0; i < revealBackoff.FreeAttempts; i++ {
+		devID := store.DeviceID("device-throttle-" + string(rune('a'+i)))
+		sessID := store.SessionID("session-throttle-" + string(rune('a'+i)))
+		secret := "secret-" + string(rune('a'+i))
+		if err := st.EnrollDevice(ctx, store.Device{ID: devID, Name: "Phone", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret(secret)}, store.Session{ID: sessID, DeviceID: devID, ProfileID: "profile-default", ExpiresAt: time.Now().UTC().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		auth := func(req *http.Request) {
+			req.Header.Set("X-Beamfall-Session", string(sessID))
+			req.Header.Set("X-Beamfall-Device", string(devID))
+			req.Header.Set("X-Beamfall-Device-Secret", secret)
+		}
+		_, errs := post(t, h, `{"query":"mutation { reveal(pin: \"0000\") { revealed } }"}`, auth)
+		if len(errs) == 0 {
+			t.Fatalf("attempt %d unexpectedly succeeded", i)
+		}
+	}
+	// A brand-new device must now hit the global per-Profile throttle immediately.
+	if err := st.EnrollDevice(ctx, store.Device{ID: "device-throttle-fresh", Name: "Fresh", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret("secret-fresh")}, store.Session{ID: "session-throttle-fresh", DeviceID: "device-throttle-fresh", ProfileID: "profile-default", ExpiresAt: time.Now().UTC().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	authFresh := func(req *http.Request) {
+		req.Header.Set("X-Beamfall-Session", "session-throttle-fresh")
+		req.Header.Set("X-Beamfall-Device", "device-throttle-fresh")
+		req.Header.Set("X-Beamfall-Device-Secret", "secret-fresh")
+	}
+	_, errs := post(t, h, `{"query":"mutation { reveal(pin: \"7391\") { revealed } }"}`, authFresh)
+	if len(errs) != 1 || errs[0].Message != "reveal attempts throttled" {
+		t.Fatalf("fresh device reveal errors = %#v, want reveal attempts throttled", errs)
 	}
 }

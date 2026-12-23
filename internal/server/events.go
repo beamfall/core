@@ -791,8 +791,12 @@ func (s *Server) filterEventForSession(ctx context.Context, event store.OutboxEv
 		// every session, so they are withheld from SSE, fail-closed.
 		return event, false
 	}
-	if event.AggregateType != store.OutboxAggregateMedia {
+	if event.AggregateType == "job" {
+		// Content-free job status signals carry no Media or Profile secrets.
 		return event, true
+	}
+	if event.AggregateType != store.OutboxAggregateMedia {
+		return event, false
 	}
 	if event.Kind == store.MediaEventDeleted {
 		var payload store.MediaDeletedPayload

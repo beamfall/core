@@ -1807,3 +1807,28 @@ func TestRetireKeepsArchiveOwnedByAnotherRow(t *testing.T) {
 		t.Fatalf("another row's archive was removed or changed: %v", err)
 	}
 }
+
+// TestProxyRejectsInvalidatedCompatDecision proves ServeProxy re-checks the
+// compat decision through the shared Stream Token verification.
+func TestProxyRejectsInvalidatedCompatDecision(t *testing.T) {
+	h := newHarness(t)
+	resolver := &invalidatableResolver{id: "decision-1", ok: true}
+	h.tokens.SetCompatDecisionResolver(resolver)
+	token := h.proxyToken(t)
+	resolver.ok, resolver.id = false, ""
+	req := httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+token, nil)
+	rec := httptest.NewRecorder()
+	h.svc.ServeProxy(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401 for an invalidated compat decision", rec.Code)
+	}
+}
+
+type invalidatableResolver struct {
+	id string
+	ok bool
+}
+
+func (r *invalidatableResolver) Resolve(context.Context, string, streamtoken.DecisionWant) (string, bool, error) {
+	return r.id, r.ok, nil
+}

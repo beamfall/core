@@ -3295,10 +3295,10 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		return SessionInfo{}, store.ValidationError("profile not found")
 	}
 	adult := profile.Kind == store.ProfileAdult
-	attemptKey := pinAttemptKey(targetID, scope.DeviceID)
+	attemptKeys := pinAttemptKeys(targetID, scope.DeviceID)
 	now := time.Now().UTC()
 	if adult {
-		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, profileEntryAttemptAction, []string{attemptKey}, now, profileEntryBackoff)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, profileEntryAttemptAction, attemptKeys, now, profileEntryBackoff)
 		if err != nil {
 			return SessionInfo{}, err
 		}
@@ -3313,12 +3313,7 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		h.transcodeTerminator.TerminateSession(scope.SessionID)
 	}
 	if adult && switchErr == nil {
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     profileEntryAttemptAction,
-			Key:        attemptKey,
-			Success:    true,
-		}); recordErr != nil {
+		if recordErr := h.recordPINSuccess(ctx, profileEntryAttemptAction, attemptKeys, now); recordErr != nil {
 			slog.Error("profile entry success attempt append failed", "profile", profileID, "error", recordErr)
 		}
 	}
@@ -4968,6 +4963,22 @@ func pinAttemptKey(profile store.ProfileID, device store.DeviceID) string {
 	return store.ProfileEntryAttemptKey(profile, device)
 }
 
+// pinAttemptKeys is the per-(Profile, Device) lane plus a global per-Profile
+// lane, so many Devices cannot multiply one Profile's PIN guess budget.
+func pinAttemptKeys(profile store.ProfileID, device store.DeviceID) []string {
+	return []string{pinAttemptKey(profile, device), store.ProfileEntryGlobalAttemptKey(profile)}
+}
+
+// recordPINSuccess clears every lane in keys after a correct PIN.
+func (h *Handler) recordPINSuccess(ctx context.Context, action string, keys []string, now time.Time) error {
+	for _, key := range keys {
+		if err := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{OccurredAt: now, Action: action, Key: key, Success: true}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // revealBackoff is the Reveal-PIN lane's exponential-backoff curve (ADR-0012
 // §3): the lockout grows with consecutive failed reveal attempts and resets on
 // a correct PIN. Reveal is the family-safety boundary — a flat counter falls to
@@ -5365,8 +5376,8 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 	}
 	if fields["reveal"] {
 		now := time.Now().UTC()
-		attemptKey := pinAttemptKey(scope.ProfileID, scope.DeviceID)
-		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, revealAttemptAction, []string{attemptKey}, now, revealBackoff)
+		attemptKeys := pinAttemptKeys(scope.ProfileID, scope.DeviceID)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, revealAttemptAction, attemptKeys, now, revealBackoff)
 		if err != nil {
 			return nil, err
 		}
@@ -5387,12 +5398,7 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 			}
 			return nil, clientError("reveal PIN mismatch")
 		}
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     revealAttemptAction,
-			Key:        attemptKey,
-			Success:    true,
-		}); recordErr != nil {
+		if recordErr := h.recordPINSuccess(ctx, revealAttemptAction, attemptKeys, now); recordErr != nil {
 			return nil, recordErr
 		}
 		if err := h.whileScopeProfile(ctx, scope, func() error {

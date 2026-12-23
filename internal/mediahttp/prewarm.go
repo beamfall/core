@@ -58,6 +58,10 @@ func (h *Handler) PlaybackPrewarm(w http.ResponseWriter, r *http.Request) {
 // boundaries identically to /api/playback-info.
 func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, scope auth.Scope, remoteClient bool, canAccess func(store.MediaID) bool) {
 	defer r.Body.Close()
+	if scope.IsScopedKey() {
+		writePrewarmJSONError(w, http.StatusForbidden, "playback prewarm is not available to API keys")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxPrewarmBody)
 
 	var req PlaybackPrewarmRequest
