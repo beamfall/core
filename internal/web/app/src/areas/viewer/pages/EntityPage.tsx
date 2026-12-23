@@ -1037,6 +1037,11 @@ export function EntityPage() {
         <div
           className={`bf-detail bf-entity-detail flex flex-col ${isAlbumHero ? "gap-6" : "gap-8"}`}
         >
+          {isAlbumHero && photo && (
+            <div className="bf-album-background" aria-hidden="true">
+              <img src={artworkBucketURL(photo, "w320")} alt="" />
+            </div>
+          )}
           <DetailHeroLayout
             as="header"
             compact={compactHeader}
@@ -1526,7 +1531,7 @@ function RelatedGroup({
         <span>{title}</span>
         {count !== undefined && <span className="bf-section-count">{count}</span>}
       </h2>
-      <ul className="bf-grid">
+      <ul className="bf-grid bf-related-artwork">
         {items.map((item, index) => (
           <MediaItemCard
             key={`${item.id}-${index}`}

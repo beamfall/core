@@ -1,7 +1,22 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { compatible, memberKey, resolveBinding } from "@/lib/circleDirectory";
-import { grouped, nextPage, usePeerSearch } from "./SharedLibraryPage";
+import {
+  compatible,
+  local,
+  memberKey,
+  mergedLibraries,
+  mergeSuggestions,
+  resolveBinding,
+} from "@/lib/circleDirectory";
+import { mergeContainers } from "../lib/mergedContainers";
+import {
+  grouped,
+  nextPage,
+  playbackOptions,
+  scopedTracks,
+  shelfTargets,
+  usePeerSearch,
+} from "./SharedLibraryPage";
 
 const members = ["A", "B", "C"].map((source, i) => ({
   source,
@@ -48,6 +63,14 @@ describe("shared library bindings", () => {
 it("keeps an independent cursor for a failed peer while other peers load more", () => {
   const first = { items: [], more: true };
   const failed = { items: [], more: false, failed: true };
+  const deep = [
+    { ...failed, number: 1999 },
+    { ...first, number: 2000 },
+  ];
+  expect(nextPage(deep, "retry")).toBe(1999);
+  expect(nextPage(deep, "load")).toBeNull();
+  expect(nextPage(deep.slice(1), "previous")).toBe(1999);
+  expect(nextPage(deep.slice(1), "load")).toBe(2001);
   expect(nextPage([first, failed], "load")).toBeNull();
   expect(nextPage([first, first], "load")).toBe(2);
   expect(nextPage([first, failed], "retry")).toBe(1);
@@ -124,4 +147,245 @@ it("makes a healthy server usable before a slow peer responds", async () => {
     peers.pop();
     vi.unstubAllGlobals();
   }
+});
+it("suggests all compatible library types separately without folding sibling libraries into each other", () => {
+  const groups = ["one", "two", "three", "four", "five", "six", "seven"].flatMap((title, index) =>
+    ["A", "B"].map((source) => ({
+      source,
+      title,
+      id: title,
+      pluginID: index < 2 ? "shared" : "plugin-" + index,
+    })),
+  );
+  const saved = {
+    id: "first",
+    name: "First",
+    plugin: "shared",
+    keys: groups.slice(0, 2).map(memberKey),
+  };
+  expect(mergeSuggestions(groups, [saved]).map((g) => g.map((m) => m.title))).toEqual(
+    ["two", "three", "four", "five", "six", "seven"].map((t) => [t, t]),
+  );
+  expect(mergeSuggestions([groups[0], { ...groups[1], pluginID: "other" }], [])).toEqual([]);
+  expect(mergeSuggestions([...groups.slice(0, 2), { ...groups[0], id: "another" }], [])).toEqual(
+    [],
+  );
+});
+it("keeps ordered items grouped by container and uses numeric sequence ahead of title", () => {
+  const rows = grouped(
+    [
+      ["Z", 1],
+      ["A", 10],
+      ["B", 2],
+    ].map(([title, index]) => ({
+      source: "a",
+      libraryTitle: "set",
+      item: {
+        title: String(title),
+        id: String(index),
+        mediaClass: "audio",
+        index: Number(index),
+        container: { id: "set", title: "Set" },
+      },
+    })),
+  );
+  expect(rows.map(([h]) => h.item.index)).toEqual([1, 2, 10]);
+});
+it("derives stable automatic groups without shadowing saved groups or modifying the profile", () => {
+  const set = members.map((m, i) => ({ ...m, title: i === 0 ? " Mix " : "mix" }));
+  const [group] = mergedLibraries(set, []);
+  expect(group.name).toBe("Mix");
+  expect(mergedLibraries(set.toReversed(), [])[0].id).toBe(group.id);
+  expect(resolveBinding(group, set)).toEqual(set);
+  expect(mergedLibraries(set.slice(0, 1), [])).toEqual([]);
+  const custom = {
+    id: "mine",
+    keys: set.slice(0, 2).map(memberKey),
+    name: "My picks",
+    plugin: "demo",
+  };
+  const saved = [custom];
+  expect(mergedLibraries(set, saved)).toEqual(saved);
+  expect(saved[0].keys).toHaveLength(2);
+});
+
+it("retains distinct video choices on the same server and across players in one card", () => {
+  const hit = (source: string, id: string, durationSeconds: number) => ({
+    source,
+    libraryTitle: "Library",
+    mode: "direct",
+    item: {
+      id,
+      title: "Example",
+      year: 2026,
+      summary: "Same synopsis",
+      mediaClass: "video",
+      libraryID: "lib",
+      durationSeconds,
+    },
+  });
+  const clip = hit("A", "clip", 180),
+    full = hit("A", "feature", 9000),
+    other = hit("B", "other", 9000);
+  expect(grouped([clip, full, other, clip])).toEqual([[full, other, clip]]);
+});
+
+it("pairs sampled copies even with incomplete credits, preserving server rights", () => {
+  for (const mediaClass of ["audio", "video"]) {
+    const pair = members.slice(0, 2).map((m, i) => ({
+      source: m.source,
+      libraryTitle: m.title,
+      mode: i ? "browse" : "direct",
+      item: {
+        id: "media-sample1-0123456789abcdef0",
+        title: "Example",
+        mediaClass,
+        byline: i ? undefined : ["Creator"],
+        durationSeconds: 3600,
+        libraryID: m.id,
+      },
+    }));
+    expect(grouped(pair)).toEqual([pair]);
+  }
+});
+it("requires matching credits for alternate audio and matching series and episode positions for video", () => {
+  const a = {
+    source: "A",
+    libraryTitle: "Example",
+    item: {
+      id: "one",
+      title: "Pilot",
+      year: 2020,
+      durationSeconds: 100,
+      mediaClass: "video",
+      container: { id: "p", title: "Parent" },
+      sequence: 1,
+      index: 1,
+      byline: ["Creator"],
+    },
+  };
+  for (const mediaClass of ["audio", "video"]) {
+    const x = { ...a, item: { ...a.item, mediaClass } },
+      y = { ...a, source: "B", item: { ...x.item, id: "two" } };
+    expect(grouped([x, y])).toHaveLength(1);
+    for (const diff of [
+      { sequence: 2 },
+      { index: 2 },
+      { year: 2021 },
+      { durationSeconds: 101 },
+      { container: { id: "q", title: "Other" } },
+      ...(mediaClass === "audio" ? [{ byline: ["Other"] }, { byline: [] }] : []),
+    ]) {
+      expect(grouped([x, { ...y, item: { ...y.item, ...diff } }])).toHaveLength(2);
+    }
+  }
+});
+
+it("uses each declared feed and never treats a category as an unfiltered shelf", () => {
+  const section = {
+    id: "feed",
+    kind: "shelf",
+    artworkSlot: "poster",
+    title: { en: "Feed" },
+    source: { kind: "recently-added" },
+  };
+  const targets = shelfTargets(
+    [
+      section,
+      {
+        ...section,
+        id: "filter",
+        source: { kind: "all-items", entityFilter: { kind: "group", name: "Example" } },
+      },
+      { ...section, id: "other", source: { kind: "all-items" } },
+    ],
+    members,
+  );
+  expect(targets).toHaveLength(6);
+  expect(targets[0].selection).toMatchObject({ index: "shelf", kind: "recently-added" });
+  expect(targets[5].selection).toMatchObject({
+    index: "categories",
+    kind: "group",
+    value: "Example",
+  });
+});
+it("keeps different series years distinct and preserves both server parents", () => {
+  const entries = members.map((m, i) => ({
+    member: { ...m, source: "Development" },
+    offset: 0,
+    card: { title: i ? "Series" : " SERIES ", year: i === 2 ? 2020 : 1999, id: m.id },
+  }));
+  const groups = mergeContainers(entries, "container");
+  expect(groups).toHaveLength(2);
+  expect(groups.map((g) => g.copies.length)).toEqual([2, 1]);
+});
+
+it("merges ranked and ordinary grid feeds without mixing role indexes into the track results", () => {
+  const spec = {
+    id: "rank",
+    kind: "shelf",
+    title: { en: "Recent" },
+    artworkSlot: "poster",
+    source: { kind: "recently-played" },
+  };
+  const targets = shelfTargets(
+    [
+      spec,
+      { ...spec, id: "all", kind: "grid", source: { kind: "all-items" } },
+      {
+        ...spec,
+        id: "credits",
+        source: { kind: "entity-items", entityKind: "person", creditRole: "writer" },
+      },
+    ],
+    [{ ...members[0], source: local }, ...members.slice(1)],
+  );
+  expect(targets[0].source).toBe(local);
+  expect(targets.map((m) => m.selection.kind)).toEqual([
+    "recently-played",
+    "all-items",
+    "all-items",
+    "all-items",
+  ]);
+});
+
+it("prefers the nearer equal-quality stream while keeping the long grid representative", () => {
+  const item = {
+    id: "short",
+    mediaClass: "video",
+    title: "Sample",
+    year: 2026,
+    durationSeconds: 5400,
+    summary: "Same feature",
+  };
+  const near = { source: local, libraryTitle: "Films", item };
+  const far = {
+    source: "External",
+    libraryTitle: "Films",
+    item: { ...item, id: "long", durationSeconds: 6000 },
+  };
+  const [row] = grouped([near, far]);
+  expect(row).toEqual([far, near]);
+  expect(playbackOptions(row, () => "1080p")).toEqual([near, far]);
+  expect(playbackOptions(row, (hit) => hit.source)).toEqual([far, near]);
+  expect(row[0]).toBe(far);
+});
+
+it("keeps shared audio siblings inside the selected server and library", () => {
+  const track = (id: string, source: string, libraryID = "a") => ({
+    source,
+    libraryTitle: "Album",
+    item: {
+      id,
+      title: id,
+      mediaClass: "audio",
+      libraryID,
+      container: { id: "same", title: "Album" },
+    },
+  });
+  const selected = track("first", "peer"),
+    next = track("next", "peer");
+  expect(
+    scopedTracks([selected, track("next", local), track("next", "peer", "b"), next], [selected]),
+  ).toEqual([[selected], [next]]);
 });

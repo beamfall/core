@@ -4,6 +4,7 @@ import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { MAIN_CONTENT_ID, SkipLink } from "@/components/chrome/SkipLink";
 import { Button } from "@/components/ui/button";
 import { getExpectedProfile, getIdentityEpochSignal } from "@/lib/api";
+import { local } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import { useDocumentTitle } from "@/lib/documentTitle";
 import {
@@ -72,6 +73,7 @@ import {
   playQueueMediaClass,
   previousInPlayQueue,
   readAllPlayQueueItems,
+  snapshotAudioQueue,
 } from "../lib/playQueue";
 import {
   type ContainerSkipEdge,
@@ -171,6 +173,7 @@ import {
 import { applyPlayerVolume } from "../player/playerVolume";
 import { type AudioPlayStart, checkPrematureAudioEnded } from "../player/prematureAudioEnded";
 import { SkippedOverlay } from "../player/SkippedOverlay";
+import { useLocalRun, useSourceQueue } from "../player/SourceQueue";
 import { StillWatchingPrompt } from "../player/StillWatchingPrompt";
 import { cancelFadeAdvance, fadeAdvance, finishFadeAdvance } from "../player/trackFade";
 import { UpNextCard } from "../player/UpNextCard";
@@ -364,6 +367,7 @@ function FeaturePlayer({
   const navigate = useNavigate();
   const location = useLocation();
   const mediaId = entry.mediaId;
+  const sourceRun = useLocalRun(mediaId);
   const { revealed, session, manifest: sessionManifest } = useSession();
   const contextManifest = useManifest();
   const manifest = sessionManifest ?? contextManifest;
@@ -454,8 +458,13 @@ function FeaturePlayer({
   const [localModes, setPlayModes] = useState<PlayModes>(readPlayModes);
   const serverModes = serverQueueRun && queueMatchesProfile ? musicQueue?.modes : undefined;
   const playModes = useMemo<PlayModes>(
-    () => (serverModes ? { ...DEFAULT_PLAY_MODES, repeat: serverModes.repeat } : localModes),
-    [serverModes, localModes],
+    () =>
+      sourceRun?.repeat
+        ? { ...DEFAULT_PLAY_MODES, repeat: sourceRun.repeat.mode }
+        : serverModes
+          ? { ...DEFAULT_PLAY_MODES, repeat: serverModes.repeat }
+          : localModes,
+    [serverModes, localModes, sourceRun?.repeat?.mode],
   );
   const setServerMode = useCallback(
     (change: { shuffle: boolean } | { repeat: RepeatMode }) => {
@@ -769,9 +778,10 @@ function FeaturePlayer({
     () => (navQueue ? withQueueClasses(navQueue, learnedClasses) : undefined),
     [navQueue, learnedClasses],
   );
-  const entryClass = serverQueueRun
-    ? "audio"
-    : classedQueue?.find((item) => item.id === mediaId)?.mediaClass;
+  const entryClass =
+    sourceRun || serverQueueRun
+      ? "audio"
+      : classedQueue?.find((item) => item.id === mediaId)?.mediaClass;
   // Shuffle and repeat all choose the next item, so the server mints that one.
   // They are audio controls: a video queue keeps its own order.
   const reorder = modesReorderQueue && entryClass === "audio";
@@ -1242,6 +1252,49 @@ function FeaturePlayer({
     if (stageMounted) region?.focus({ preventScroll: true });
     else region?.querySelector<HTMLElement>("[data-player-message-action] button")?.focus();
   }, [stageMounted]);
+  const native = useSourceQueue()?.native;
+  useLayoutEffect(() => {
+    if (!native || !docked || !mediaId || entry.fromSources) return;
+    const items = serverQueueRun ? serverItems : orderedCatalog;
+    const listed = items?.some((item) => item.id === mediaId)
+      ? items
+      : [{ id: mediaId, title: media?.title ?? "" }];
+    native.current = {
+      id: mediaId,
+      snapshot:
+        !serverQueueRun && !orderedCatalog && isAudio && !playsAlone && playQueueHolds(mediaId)
+          ? () => snapshotAudioQueue(mediaId)
+          : undefined,
+      copies: listed.map((item) => ({
+        source: local,
+        libraryTitle: "",
+        item: {
+          id: item.id,
+          title: item.title,
+          libraryID:
+            "libraryID" in item && typeof item.libraryID === "string"
+              ? item.libraryID
+              : media?.libraryID,
+          mediaClass: isAudio ? "audio" : "",
+          playsAlone: playsAlone || ("playsAlone" in item && item.playsAlone === true),
+        },
+      })),
+    };
+    return () => {
+      native.current = undefined;
+    };
+  }, [
+    native,
+    docked,
+    mediaId,
+    media,
+    entry.fromSources,
+    serverItems,
+    serverQueueRun,
+    orderedCatalog,
+    isAudio,
+    playsAlone,
+  ]);
   const activePlaying = queueReady && mediaId && stageMounted ? mediaId : null;
   useLayoutEffect(() => {
     setActivePlayingMediaID(activePlaying);
@@ -1412,7 +1465,7 @@ function FeaturePlayer({
   // Plays-alone Media continues into nothing (CORE-3147), even when playback-info
   // issued a successor before the media read said so.
   const reportedNext =
-    (playsAloneRead || isStandaloneMovie) && !serverQueueRun
+    sourceRun || ((playsAloneRead || isStandaloneMovie) && !serverQueueRun)
       ? undefined
       : (state.info?.next ?? undefined);
   const issuedNext =
@@ -1468,8 +1521,11 @@ function FeaturePlayer({
     mediaID: mediaId || "",
     stream: state.stream,
     next: serverQueueRun ? issuedNext : reportedNext,
-    advanceID: nextInQueue?.id ?? issuedNext?.mediaID,
+    advanceID: sourceRun ? undefined : (nextInQueue?.id ?? issuedNext?.mediaID),
+    // Adopting a playing queue invalidates even a decoded native successor.
+    // Disabling the join hands the current track back to the media element.
     enabled:
+      !sourceRun &&
       resolvedPrefs.gaplessPlayback &&
       !trimSilenceActive &&
       playing &&
@@ -2000,7 +2056,7 @@ function FeaturePlayer({
       orderedCatalog,
     ],
   );
-  const playNext = useMemo(() => {
+  const nativeNext = useMemo(() => {
     if (partyLeads) return undefined;
     if (serverQueueRun) {
       return nextInQueue
@@ -2038,6 +2094,7 @@ function FeaturePlayer({
     videoRef,
   ]);
   // The current way to open an item: docking mid-fade changes it (CORE-3352).
+  const playNext = sourceRun ? sourceRun.onNext : nativeNext;
   const openNextRef = useRef({ playNext, goToQueueItem, advanceToNext });
   useLayoutEffect(() => {
     openNextRef.current = { playNext, goToQueueItem, advanceToNext };
@@ -2051,7 +2108,7 @@ function FeaturePlayer({
         : previousInPlayQueue(mediaId),
     [serverQueueRun, queue, mediaId, isStandaloneMovie],
   );
-  const stepPrevious = useMemo(() => {
+  const nativePrevious = useMemo(() => {
     if (serverQueueRun) {
       return previousInQueue ? () => void runQueueAction("previous") : undefined;
     }
@@ -2074,6 +2131,7 @@ function FeaturePlayer({
   ]);
   // For music, Previous restarts the current track to 0:00 once past 3s, and
   // steps to the previous track at <= 3s.
+  const stepPrevious = sourceRun ? sourceRun.onPrevious : nativePrevious;
   const playPrevious = useMemo(() => {
     if (!stepPrevious) return undefined;
     if (!showAudioStage) return stepPrevious;
@@ -2115,10 +2173,16 @@ function FeaturePlayer({
     };
   }, [stepPrevious, showAudioStage, videoRef, mediaId, multipart, restart]);
   // Neighbour titles and the audio Playing next card (CORE-3216).
-  const previousTitle = playPrevious
-    ? previousInQueue?.title || playAllPrevious?.title || undefined
-    : undefined;
-  const nextTitle = playNext ? nextInQueue?.title || issuedNext?.title || undefined : undefined;
+  const previousTitle = sourceRun
+    ? sourceRun.previousTitle
+    : playPrevious
+      ? previousInQueue?.title || playAllPrevious?.title || undefined
+      : undefined;
+  const nextTitle = sourceRun
+    ? sourceRun.nextTitle
+    : playNext
+      ? nextInQueue?.title || issuedNext?.title || undefined
+      : undefined;
   // Repeat one replays this item and an end-of-item sleep timer stops here, so
   // neither is followed by the queue's next title (CORE-3240).
   const announcesNext = !!nextTitle && !sleepEndsItem && playModes.repeat !== "one";
@@ -2131,7 +2195,7 @@ function FeaturePlayer({
   // The card shows the next item's picture and artist from its own media read,
   // through the same scoped (server queue) or plain read as the stage, made
   // when the card appears so a track nobody waits out costs no extra read.
-  const nextID = playNext ? nextInQueue?.id || issuedNext?.mediaID || "" : "";
+  const nextID = !sourceRun && playNext ? nextInQueue?.id || issuedNext?.mediaID || "" : "";
   const prewarmedNextRef = useRef<string | null>(null);
   useEffect(() => {
     const video = videoRef.current;
@@ -2333,12 +2397,14 @@ function FeaturePlayer({
   // the start (CORE-1637); a fresh start keeps progress reporting going.
   // A server queue resolves repeat in its fresh ended read instead; repeat all
   // loops only a card queue known to hold this item alone.
-  const loopItem =
-    !serverQueueRun &&
-    (playModes.repeat === "one" ||
-      (playModes.repeat === "all" &&
-        !skippedIDs.has(mediaId || "") &&
-        (catalogNeighbours.selfOnly || (catalogQueue !== undefined && catalogQueue.length <= 1))));
+  const loopItem = sourceRun
+    ? sourceRun.repeat?.mode === "one" || (sourceRun.repeat?.mode === "all" && !sourceRun.onNext)
+    : !serverQueueRun &&
+      (playModes.repeat === "one" ||
+        (playModes.repeat === "all" &&
+          !skippedIDs.has(mediaId || "") &&
+          (catalogNeighbours.selfOnly ||
+            (catalogQueue !== undefined && catalogQueue.length <= 1))));
   const advancedForRef = useRef<string | null>(null);
   const playStartRef = useRef<AudioPlayStart | null>(null);
   const lastValidAudioTimeRef = useRef<{ mediaID: string; currentTime: number }>({
@@ -2513,6 +2579,14 @@ function FeaturePlayer({
         }
       }
       if (advancedForRef.current === mediaId) return;
+      if (sourceRun) {
+        if (loopItem) restart(0);
+        else if (playNext) {
+          advancedForRef.current = mediaId || null;
+          playNext();
+        }
+        return;
+      }
       if (serverQueueRun) {
         advancedForRef.current = mediaId || null;
         void runQueueAction("ended");
@@ -2547,6 +2621,7 @@ function FeaturePlayer({
     runQueueAction,
     runCatalogAdvance,
     playNext,
+    sourceRun,
     videoRef,
     loopItem,
     playModes.repeat,
@@ -3411,45 +3486,49 @@ function FeaturePlayer({
                 onLyricsOpenChange={setLyricsOpen}
                 onSpeed={listening ? setSpeed : undefined}
                 shuffle={
-                  showAudioStage && (queue?.length ?? 0) >= 2
-                    ? {
-                        on: serverModes ? serverModes.shuffle : localModes.shuffle,
-                        label: serverModes
-                          ? undefined
-                          : effectiveShuffleMode(localModes) === "discovery"
-                            ? t("radioShuffleDiscovery")
-                            : effectiveShuffleMode(localModes) === "smart"
-                              ? t("radioShuffleSmart")
-                              : t("radioShuffleOff"),
-                        onToggle: () =>
-                          serverModes
-                            ? setServerMode({ shuffle: !serverModes.shuffle })
-                            : updatePlayModes((modes) => {
-                                const nextMode = nextShuffleMode(effectiveShuffleMode(modes));
-                                return {
-                                  ...modes,
-                                  shuffle: nextMode !== "off",
-                                  shuffleMode: nextMode,
-                                  seed: Math.floor(Math.random() * 0x7fffffff),
-                                  anchor: mediaId || "",
-                                };
-                              }),
-                      }
-                    : undefined
+                  sourceRun
+                    ? sourceRun.shuffle
+                    : showAudioStage && (queue?.length ?? 0) >= 2
+                      ? {
+                          on: serverModes ? serverModes.shuffle : localModes.shuffle,
+                          label: serverModes
+                            ? undefined
+                            : effectiveShuffleMode(localModes) === "discovery"
+                              ? t("radioShuffleDiscovery")
+                              : effectiveShuffleMode(localModes) === "smart"
+                                ? t("radioShuffleSmart")
+                                : t("radioShuffleOff"),
+                          onToggle: () =>
+                            serverModes
+                              ? setServerMode({ shuffle: !serverModes.shuffle })
+                              : updatePlayModes((modes) => {
+                                  const nextMode = nextShuffleMode(effectiveShuffleMode(modes));
+                                  return {
+                                    ...modes,
+                                    shuffle: nextMode !== "off",
+                                    shuffleMode: nextMode,
+                                    seed: Math.floor(Math.random() * 0x7fffffff),
+                                    anchor: mediaId || "",
+                                  };
+                                }),
+                        }
+                      : undefined
                 }
                 repeat={
-                  showAudioStage
-                    ? {
-                        mode: playModes.repeat,
-                        onCycle: () =>
-                          serverModes
-                            ? setServerMode({ repeat: nextRepeat(serverModes.repeat) })
-                            : updatePlayModes((modes) => ({
-                                ...modes,
-                                repeat: nextRepeat(modes.repeat),
-                              })),
-                      }
-                    : undefined
+                  sourceRun
+                    ? sourceRun.repeat
+                    : showAudioStage
+                      ? {
+                          mode: playModes.repeat,
+                          onCycle: () =>
+                            serverModes
+                              ? setServerMode({ repeat: nextRepeat(serverModes.repeat) })
+                              : updatePlayModes((modes) => ({
+                                  ...modes,
+                                  repeat: nextRepeat(modes.repeat),
+                                })),
+                        }
+                      : undefined
                 }
                 onStop={back}
                 onRemoteStop={stopRemotely}
@@ -3526,6 +3605,9 @@ function FeaturePlayer({
           onNext={playNext}
           nextTitle={nextTitle}
           onPrevious={playPrevious}
+          previousTitle={previousTitle}
+          skipBack={skipBack}
+          skipForward={skipForward}
           onOpen={openFullPlayer}
           onStop={() => onStop?.()}
           onRestart={restart}

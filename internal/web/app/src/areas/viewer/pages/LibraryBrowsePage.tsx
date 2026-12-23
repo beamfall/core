@@ -41,13 +41,13 @@ import { LETTER_RAIL_MIN_ITEMS, useLetterJump } from "../components/useLetterJum
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
 import { VideoClickSelect } from "../components/VideoClickSelect";
 import { ViewerActions } from "../components/ViewerActions";
+import { trimPages } from "../lib/browseWindow";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
 import { isKaraokeLibrary } from "../lib/karaoke";
 import {
   browseFollowsEngagement,
   browseStateParams,
   DEFAULT_BROWSE_STATE,
-  fetchLibraryItems,
   isAudioOnly,
   LIBRARY_BROWSE_PAGE,
   type LibraryBrowseState,
@@ -71,12 +71,14 @@ import {
 import { mediaPath } from "../lib/mediaAddress";
 import { offersCulling } from "../lib/photoCull";
 import { startPlayQueue } from "../lib/playQueue";
+import { readLibraryPage } from "../lib/sourceCatalog";
 import { useTimelineField } from "../lib/timeline";
 import { useLibraryChoice } from "../lib/useLibraryChoice";
 import {
   RequestedSearchParamsProvider,
   useRequestedSearchParams,
 } from "../lib/useRequestedSearchParams";
+import { type VideoOffsets, videoGrid } from "../lib/videoCopies";
 import { navTitleState, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
 import { LibraryViews } from "./LibraryViews";
 
@@ -189,14 +191,15 @@ function LibraryBrowse({
 
   const [total, setTotal] = useState<number | null>(null);
   const [facets, setFacets] = useState<LibraryItemsFacets>(EMPTY_FACETS);
-  const [letters, setLetters] = useState<LibraryItemsLetter[]>([]);
-  const [dates, setDates] = useState<LibraryItemsDate[]>([]);
+  const [rawLetters, setLetters] = useState<LibraryItemsLetter[]>([]);
+  const [rawDates, setDates] = useState<LibraryItemsDate[]>([]);
   const [failed, setFailed] = useState(false);
   const [starting, setStarting] = useState(false);
   const [refetching, setRefetching] = useState(false);
   // Pages arrive out of order as the window moves; the map is keyed by page
   // index and `loadedTick` re-renders when one lands.
   const pagesRef = useRef(new Map<number, SourceItem[]>());
+  const duplicateOffsets = useRef<VideoOffsets | undefined>(undefined);
   const pendingRef = useRef(new Set<number>());
   const pendingResetRef = useRef(false);
   const generationRef = useRef(0);
@@ -207,8 +210,12 @@ function LibraryBrowse({
   const [retryTick, setRetryTick] = useState(0);
   const showInitialSkeleton = useDelayedLoading(total === null && !failed);
 
+  const visiblePages = useRef({ first: 0, last: 0 });
   const applyPage = useCallback((pageIndex: number, page: LibraryItemsPage) => {
+    const { first, last } = visiblePages.current;
+    if (pageIndex !== 0 && (pageIndex < first - 1 || pageIndex > last + 1)) return;
     pagesRef.current.set(pageIndex, page.items);
+    if (pageIndex !== 0) trimPages(pagesRef.current, first, last);
     setAudioOnly((decided) => decided ?? (page.items.length > 0 ? isAudioOnly(page.items) : null));
     setTotal(page.total);
     if (pageIndex === 0) {
@@ -230,7 +237,7 @@ function LibraryBrowse({
       }
       const generation = generationRef.current;
       pendingRef.current.add(pageIndex);
-      fetchLibraryItems({
+      readLibraryPage({
         libraryID,
         state,
         timelineField,
@@ -242,6 +249,7 @@ function LibraryBrowse({
           pendingRef.current.delete(pageIndex);
           if (pendingResetRef.current && pageIndex === 0) {
             pagesRef.current = new Map();
+            duplicateOffsets.current = undefined;
             pendingResetRef.current = false;
             setRefetching(false);
           }
@@ -315,7 +323,7 @@ function LibraryBrowse({
       const generation = generationRef.current;
       const pageIndexes = new Set([...pagesRef.current.keys(), ...pendingRef.current]);
       for (const pageIndex of pageIndexes) {
-        fetchLibraryItems({
+        readLibraryPage({
           libraryID,
           state,
           timelineField,
@@ -338,6 +346,7 @@ function LibraryBrowse({
     }
     generationRef.current += 1;
     pagesRef.current = new Map();
+    duplicateOffsets.current = undefined;
     pendingRef.current = new Set();
     // The first page carries the count, so an empty result can gain an item.
     loadPage(0);
@@ -351,6 +360,7 @@ function LibraryBrowse({
     if (!failed) return;
     generationRef.current += 1;
     pagesRef.current = new Map();
+    duplicateOffsets.current = undefined;
     pendingRef.current = new Set();
     setFailed(false);
     loadPage(0);
@@ -358,7 +368,16 @@ function LibraryBrowse({
     setRefreshTick((tick) => tick + 1);
   }, [recoveryEpoch, failed, loadPage]);
 
-  const itemCount = total ?? 0;
+  const grid = useMemo(
+    () => videoGrid(pagesRef.current, LIBRARY_BROWSE_PAGE, duplicateOffsets.current),
+    [loadedTick],
+  );
+  useEffect(() => {
+    duplicateOffsets.current = grid.offsets;
+  }, [grid]);
+  const letters = useMemo(() => grid.rail(rawLetters), [grid, rawLetters]);
+  const dates = useMemo(() => grid.rail(rawDates), [grid, rawDates]);
+  const itemCount = Math.max(0, (total ?? 0) - grid.removed);
   const listRef = useRef<HTMLUListElement | null>(null);
   // The list and table views draw one item per row.
   const rowColumns = viewMode === "list" || viewMode === "table" ? 1 : undefined;
@@ -377,11 +396,13 @@ function LibraryBrowse({
 
   useEffect(() => {
     if (end <= start) return;
-    const first = Math.floor(start / LIBRARY_BROWSE_PAGE);
-    const last = Math.floor((end - 1) / LIBRARY_BROWSE_PAGE);
+    const first = Math.floor(grid.raw(start) / LIBRARY_BROWSE_PAGE);
+    const last = Math.floor(grid.raw(end - 1) / LIBRARY_BROWSE_PAGE);
+    visiblePages.current = { first, last };
+    trimPages(pagesRef.current, first, last);
     for (let pageIndex = first; pageIndex <= last; pageIndex += 1) loadPage(pageIndex);
     // refreshTick re-runs this after an engagement change emptied the cache.
-  }, [start, end, loadPage, refreshTick]);
+  }, [start, end, loadPage, refreshTick, grid]);
 
   const showLetterRail =
     state.sort === "title" && letters.length > 0 && itemCount > LETTER_RAIL_MIN_ITEMS;
@@ -390,9 +411,7 @@ function LibraryBrowse({
     letters,
     enabled: showLetterRail,
     columns: rowColumns,
-    titleAt: (index) =>
-      pagesRef.current.get(Math.floor(index / LIBRARY_BROWSE_PAGE))?.[index % LIBRARY_BROWSE_PAGE]
-        ?.title,
+    titleAt: (index) => grid.at(index)?.title,
     loadedTick,
     resultKey: `${stateKey}:${retryTick}`,
   });
@@ -472,7 +491,12 @@ function LibraryBrowse({
     let last = pageIndex;
     while (pages.has(last + 1)) last += 1;
     const items: SourceItem[] = [];
-    for (let p = first; p <= last; p += 1) items.push(...(pages.get(p) ?? []));
+    for (let p = first; p <= last; p += 1) {
+      pages.get(p)?.forEach((_, i) => {
+        const card = grid.cards.get(p * LIBRARY_BROWSE_PAGE + i);
+        if (card) items.push(card);
+      });
+    }
     const queue = { all: playQueueOf(items), videos: playQueueOf(items.filter(isVideoItem)) };
     for (let p = first; p <= last; p += 1) runQueues.set(p, queue);
     return queue;
@@ -511,9 +535,8 @@ function LibraryBrowse({
 
   const cells = [];
   for (let index = start; index < end; index += 1) {
-    const pageIndex = Math.floor(index / LIBRARY_BROWSE_PAGE);
-    const page = pagesRef.current.get(pageIndex);
-    const item = page?.[index % LIBRARY_BROWSE_PAGE];
+    const pageIndex = Math.floor(grid.raw(index) / LIBRARY_BROWSE_PAGE);
+    const item = grid.at(index);
     const queues = item && queueForPage(pageIndex);
     cells.push(
       item && queues ? (
@@ -548,7 +571,7 @@ function LibraryBrowse({
                   ? failed
                     ? ""
                     : t("loading")
-                  : t("libraryBrowseCount", { count: total })}
+                  : t("libraryBrowseCount", { count: itemCount })}
               </p>
               <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
                 {gallery && (

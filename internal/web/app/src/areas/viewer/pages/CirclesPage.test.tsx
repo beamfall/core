@@ -2,6 +2,7 @@ import { fireEvent, render, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
+import * as actions from "../actions/SourceActions";
 import { mediaPath } from "../lib/mediaAddress";
 import { CircleCover, chooseRoute, combine, Player } from "./CirclesPage";
 
@@ -82,12 +83,12 @@ it("stops access checks and unloads the stream on a video error", () => {
   const clear = vi.spyOn(window, "clearInterval");
   const interval = vi.spyOn(window, "setInterval");
   try {
-    const { container, unmount } = render(
+    const { unmount } = render(
       <I18nProvider>
         <Player choice={{ source: "Production", item }} close={() => {}} />
       </I18nProvider>,
     );
-    const video = container.querySelector("video")!;
+    const video = document.querySelector("video")!;
     expect(stopDocked).toHaveBeenCalled();
     const check = interval.mock.calls.findIndex(([, ms]) => ms === 55000);
     expect(check).toBeGreaterThanOrEqual(0);
@@ -95,7 +96,7 @@ it("stops access checks and unloads the stream on a video error", () => {
     expect(clear).toHaveBeenCalledWith(interval.mock.results[check].value);
     expect(pause).toHaveBeenCalled();
     expect(load).toHaveBeenCalledTimes(1);
-    expect(container.querySelector("video")).toBeNull();
+    expect(document.querySelector("video")).toBeNull();
     unmount();
     expect(load).toHaveBeenCalledTimes(1);
   } finally {
@@ -187,7 +188,7 @@ it.each(["failed request", "page cache restore"])(
     vi.stubGlobal("fetch", request);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
-    const { container, findByRole, unmount } = render(
+    const { findByRole, unmount } = render(
       <I18nProvider>
         <Player choice={{ source: "Production", item }} close={() => {}} />
       </I18nProvider>,
@@ -199,11 +200,11 @@ it.each(["failed request", "page cache restore"])(
         fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
         play.mockClear();
       } else await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-      await waitFor(() => expect(container.querySelector("video")).toBeNull());
+      await waitFor(() => expect(document.querySelector("video")).toBeNull());
       fireEvent.click(await findByRole("button", { name: "Retry" }));
       await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
       expect(request.mock.calls.at(-2)?.[0]).toBe("/circles/play/" + item.id);
-      expect(container.querySelector("video")?.src).toBe(
+      expect(document.querySelector("video")?.src).toBe(
         "http://127.0.0.1:18800/api/media/direct/recovered",
       );
     } finally {
@@ -213,3 +214,85 @@ it.each(["failed request", "page cache restore"])(
     }
   },
 );
+
+it("plays the selected peer with Beamfall transport and releases it on Back", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ directPath: "/api/media/direct/sample", stopKey: "sample-key" }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 206 }))
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", request);
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const close = vi.fn();
+  const view = render(
+    <I18nProvider>
+      <Player
+        choice={{ source: "Production", item: { ...item, mediaClass: "video" } }}
+        close={close}
+      />
+    </I18nProvider>,
+  );
+  try {
+    await view.findByRole("button", { name: "Fullscreen" }, { timeout: 6000 });
+    const video = document.querySelector<HTMLVideoElement>(".bf-player-stage video")!;
+    expect(video.controls).toBe(false);
+    expect(video.src).toBe("http://127.0.0.1:18800/api/media/direct/sample");
+    play.mockClear();
+    fireEvent.click(view.getByRole("button", { name: "Play" }));
+    expect(play).toHaveBeenCalledOnce();
+    fireEvent.keyDown(document.activeElement!, { key: "m", code: "KeyM" });
+    expect(video.muted).toBe(true);
+    fireEvent.click(view.getByRole("button", { name: "Back" }));
+    expect(close).toHaveBeenCalledOnce();
+    view.unmount();
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        "/circles/stop/" + item.id,
+        expect.objectContaining({ body: JSON.stringify({ key: "sample-key" }) }),
+      ),
+    );
+  } finally {
+    view.unmount();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+}, 12000);
+
+it("does not open a grant or overwrite progress after a failed profile read", async () => {
+  const load = vi.fn().mockRejectedValue(Error("offline"));
+  const update = vi.fn();
+  vi.spyOn(actions, "usePersonal").mockReturnValue({
+    load,
+    update,
+    get: () => ({}),
+    lists: [],
+    failed: () => true,
+    retry: vi.fn(),
+    pending: () => false,
+  });
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const view = render(
+    <I18nProvider>
+      <Player
+        choice={{ source: "Production", item: { ...item, mediaClass: "video" } }}
+        close={() => {}}
+      />
+    </I18nProvider>,
+  );
+  try {
+    await waitFor(() => expect(load).toHaveBeenCalledOnce());
+    expect(request.mock.calls.some(([url]) => String(url).includes("/play/"))).toBe(false);
+    expect(update).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

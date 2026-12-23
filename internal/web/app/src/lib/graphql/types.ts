@@ -152,6 +152,7 @@ export interface SourceItemArtwork {
  * Media; `kind` is a plugin display discriminant, never a schema identifier.
  */
 export interface SourceItem {
+  browseTitleKey?: string;
   id: string;
   kind: string;
   title: string;

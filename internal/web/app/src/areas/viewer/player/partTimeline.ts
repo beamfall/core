@@ -77,3 +77,51 @@ export interface PartPlayback {
   /** Finish the item at its Media-wide end without playing the skipped Parts. */
   finish: () => void;
 }
+
+// Shared direct and relayed grants use the same ordered selectors and
+// media clock. Keep the transport element mounted across file changes.
+export function peerParts(
+  video: HTMLVideoElement,
+  timeline: PartTimeline,
+  signal: AbortSignal,
+  fail: () => void,
+  onEnd: () => void,
+) {
+  let index = -1;
+  let opening: number | undefined;
+  const open = (seconds: number, play: boolean) => {
+    const target = partAt(timeline, seconds);
+    if (index === target.index && opening === undefined) {
+      video.currentTime = target.offset;
+      return;
+    }
+    opening = target.offset;
+    index = target.index;
+    video.src = timeline.parts[index].url;
+    if (play)
+      void video.play().catch((e) => {
+        if (!signal.aborted && e.name !== "AbortError") fail();
+      });
+  };
+  video.addEventListener(
+    "loadedmetadata",
+    () => {
+      if (opening === undefined) return;
+      if (opening > 0) video.currentTime = opening;
+      opening = undefined;
+    },
+    { signal },
+  );
+  const parts: PartPlayback & { advance: () => void } = {
+    videoRef: { current: video },
+    durationSeconds: timeline.durationSeconds,
+    isFinalPart: () => index === timeline.parts.length - 1,
+    position: (offset) =>
+      mediaPosition(timeline, Math.max(0, index), offset ?? opening ?? video.currentTime),
+    seek: (seconds) => open(seconds, !video.paused),
+    advance: () =>
+      parts.isFinalPart() ? onEnd() : open(timeline.parts[index + 1].startSeconds, true),
+    finish: () => open(timeline.durationSeconds, !video.paused),
+  };
+  return parts;
+}

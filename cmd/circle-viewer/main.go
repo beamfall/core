@@ -14,7 +14,9 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -41,29 +43,54 @@ type owner struct {
 	streams    map[string]stream
 	playbackMu sync.Mutex
 }
+type audioPart struct {
+	Ordinal  int      `json:"ordinal"`
+	Selector string   `json:"selector"`
+	Start    *float64 `json:"startSeconds"`
+	Duration *float64 `json:"durationSeconds"`
+}
 type stream struct {
+	Parts    map[string]bool
 	ID, Path string
 	Until    time.Time
 	Session  string
+	Duration int
 }
 type share struct {
 	Plugin string `json:"plugin"`
 	Mode   string `json:"mode"`
 }
 type library struct {
-	Mode   string `json:"mode"`
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Plugin string `json:"pluginID"`
+	Stations bool            `json:"stations,omitempty"`
+	Indexed  bool            `json:"indexed,omitempty"`
+	Sections []browseSection `json:"sections,omitempty"`
+	Mode     string          `json:"mode"`
+	ID       string          `json:"id"`
+	Title    string          `json:"title"`
+	Plugin   string          `json:"pluginID"`
 }
 type item struct {
-	ID      string   `json:"id"`
-	Title   string   `json:"title"`
-	Library string   `json:"libraryID"`
-	Class   string   `json:"mediaClass"`
-	Locked  bool     `json:"locked"`
-	Year    int      `json:"year"`
-	Byline  []string `json:"byline"`
+	BrowseTitleKey string `json:"browseTitleKey,omitempty"`
+	PlaysAlone     bool   `json:"playsAlone,omitempty"`
+	Container      *struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+	} `json:"container,omitempty"`
+	Sequence float64 `json:"sequence,omitempty"`
+	Index    float64 `json:"index,omitempty"`
+
+	HasSpecs      bool     `json:"hasSpecs,omitempty"`
+	ID            string   `json:"id"`
+	Title         string   `json:"title"`
+	Library       string   `json:"libraryID"`
+	Class         string   `json:"mediaClass"`
+	Locked        bool     `json:"locked"`
+	Year          int      `json:"year"`
+	Byline        []string `json:"byline"`
+	Summary       string   `json:"summary,omitempty"`
+	Duration      int      `json:"durationSeconds,omitempty"`
+	Certification string   `json:"certification,omitempty"`
+	Score         *float64 `json:"audienceScore,omitempty"`
 }
 
 func check(e error) {
@@ -78,7 +105,24 @@ func random() string {
 	return hex.EncodeToString(b)
 }
 
+// Enrollment cookies may travel over plaintext only to a literal loopback address.
+func validCoreOrigin(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || raw != u.Scheme+"://"+u.Host {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	return u.Scheme == "http" && err == nil && ip.IsLoopback()
+}
+
 func main() {
+	endpoint := os.Getenv("CORE_URL")
+	if !validCoreOrigin(endpoint) {
+		log.Fatal("CORE_URL must be an HTTPS origin or loopback HTTP origin")
+	}
 	cert, e := tls.LoadX509KeyPair("owner.crt", "owner.key")
 	check(e)
 	peers := x509.NewCertPool()
@@ -89,7 +133,7 @@ func main() {
 	if !peers.AppendCertsFromPEM(guestCert) {
 		log.Fatal("missing peer")
 	}
-	o := &owner{endpoint: os.Getenv("CORE_URL"), guest: os.Getenv("GUEST_PROFILE"), pin: strings.TrimSpace(string(guestPin)), client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, cookies: map[string]string{}, streams: map[string]stream{}}
+	o := &owner{endpoint: endpoint, guest: os.Getenv("GUEST_PROFILE"), pin: strings.TrimSpace(string(guestPin)), client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, cookies: map[string]string{}, streams: map[string]stream{}}
 	if o.guest == "" || len(o.pin) != 64 {
 		log.Fatal("missing binding")
 	}
@@ -326,7 +370,17 @@ func (o *owner) frame(w http.ResponseWriter, r *http.Request) bool {
 	return json.NewEncoder(w).Encode(f) == nil
 }
 func (o *owner) libraries(ctx context.Context) (map[string]library, error) {
-	var m struct{ Libraries []library }
+	return o.catalogLibraries(ctx, false)
+}
+func (o *owner) catalogLibraries(ctx context.Context, directory bool) (map[string]library, error) {
+	var m struct {
+		Libraries  []library
+		Navigation []struct{ View, LibraryID, LayoutID string }
+		Layouts    []struct {
+			ID, Role string
+			Sections []json.RawMessage
+		}
+	}
 	if e := o.json(ctx, "manifest", nil, &m); e != nil {
 		return nil, e
 	}
@@ -339,10 +393,52 @@ func (o *owner) libraries(ctx context.Context) (map[string]library, error) {
 	if e != nil || json.Unmarshal(b, &policy) != nil || policy.Peer != o.pin {
 		return nil, errDenied
 	}
+	var stations map[string]bool
+	loadStations := func() {
+		stations = map[string]bool{}
+		var data struct {
+			Plugins []struct {
+				ID           string
+				Capabilities []string
+			}
+		}
+		if o.query(ctx, "query ViewerPlugins { plugins { id capabilities } }", nil, &data) == nil {
+			for _, plugin := range data.Plugins {
+				for _, c := range plugin.Capabilities {
+					if c == "audio-station" {
+						stations[plugin.ID] = true
+					}
+				}
+			}
+		}
+	}
 	for _, l := range m.Libraries {
 		rule := policy.Libraries[l.ID]
 		if l.Plugin != "" && rule.Plugin == l.Plugin && (rule.Mode == "browse" || rule.Mode == "direct" || rule.Mode == "fallback") {
 			l.Mode = rule.Mode
+			l.Sections = nil
+			l.Indexed = directory
+			l.Stations = false
+			if directory && rule.Mode != "browse" {
+				if stations == nil {
+					loadStations()
+				}
+				l.Stations = stations[l.Plugin]
+			}
+			if directory {
+				for _, n := range m.Navigation {
+					if n.View != "layout" || n.LibraryID != l.ID || n.LayoutID != "layout-"+l.Plugin || n.LayoutID == "layout-home" {
+						continue
+					}
+					for _, layout := range m.Layouts {
+						if layout.ID == n.LayoutID && layout.Role == "" {
+							l.Sections = projectSections(layout.Sections)
+							break
+						}
+					}
+					break
+				}
+			}
 			libs[l.ID] = l
 		}
 	}
@@ -370,7 +466,7 @@ func (o *owner) access(ctx context.Context, id string) string {
 }
 func (o *owner) catalog(w http.ResponseWriter, r *http.Request) bool {
 	ctx := r.Context()
-	libs, e := o.libraries(ctx)
+	libs, e := o.catalogLibraries(ctx, r.URL.Query().Get("library") == "__directory__")
 	if e != nil {
 		return false
 	}
@@ -378,6 +474,9 @@ func (o *owner) catalog(w http.ResponseWriter, r *http.Request) bool {
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	if offset < 0 || offset > 1000000 || len(q.Get("q")) > 300 {
 		return false
+	}
+	if q.Has("index") {
+		return o.catalogIndex(w, r, libs[q.Get("library")], offset)
 	}
 	ids := []string{}
 	for id := range libs {
@@ -389,7 +488,7 @@ func (o *owner) catalog(w http.ResponseWriter, r *http.Request) bool {
 	more := false
 	if len(ids) > 0 {
 		var data struct{ SourceItems []item }
-		if o.query(ctx, "query SourceItems($ids:[String!],$q:String,$offset:Int){sourceItems(kind:\"all-items\",libraryIDs:$ids,query:$q,offset:$offset,limit:37){id title libraryID locked mediaClass byline year}}", map[string]any{"ids": ids, "q": q.Get("q"), "offset": offset}, &data) != nil {
+		if o.query(ctx, "query SourceItems($ids:[String!],$q:String,$offset:Int){sourceItems(kind:\"all-items\",libraryIDs:$ids,query:$q,offset:$offset,limit:37){"+catalogFields+"}}", map[string]any{"ids": ids, "q": q.Get("q"), "offset": offset}, &data) != nil {
 			return false
 		}
 		more = len(data.SourceItems) > 36
@@ -398,6 +497,7 @@ func (o *owner) catalog(w http.ResponseWriter, r *http.Request) bool {
 		}
 		for _, it := range data.SourceItems {
 			if _, ok := libs[it.Library]; ok && !it.Locked && safeID.MatchString(it.ID) && (q.Get("library") == "" || q.Get("library") == it.Library) {
+				it.HasSpecs = it.Class == "video" || it.Class == "audio"
 				items = append(items, it)
 			}
 		}
@@ -416,7 +516,15 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 	}
 	o.playbackMu.Lock()
 	defer o.playbackMu.Unlock()
-	var data struct{ Streams []struct{ Kind, URL string } }
+	var data struct {
+		Parts    []audioPart
+		Streams  []struct{ Kind, URL string }
+		Timeline struct {
+			DurationSeconds int
+			ResumableAudio  bool
+		}
+		MediaClass string
+	}
 	if o.json(r.Context(), "playback-info", map[string]any{"mediaID": id, "capabilityProfile": caps}, &data) != nil {
 		return false
 	}
@@ -435,8 +543,35 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 		} else if !strings.HasPrefix(path, "media/direct/") {
 			continue
 		}
+		var parts map[string]bool
+		multipart := data.MediaClass == "audio" && len(data.Parts) > 1
+		if multipart && kind == "direct" && s.Kind == "direct-play" && data.Parts[0].Start != nil && data.Parts[0].Duration != nil {
+			parts = make(map[string]bool, len(data.Parts))
+			end := 0.0
+			for index, p := range data.Parts {
+				if p.Ordinal != index || p.Start == nil || p.Duration == nil || *p.Duration <= 0 || math.Abs(*p.Start-end) > 0.000001 || !segment.MatchString(p.Selector) || strings.Contains(p.Selector, "/") || parts[p.Selector] {
+					return false
+				}
+				parts[p.Selector] = true
+				end = *p.Start + *p.Duration
+			}
+			data.Timeline.DurationSeconds = int(math.Round(end))
+		}
 		key := random()
-		result := map[string]string{"kind": kind, "directPath": s.URL, "stopKey": key}
+		result := map[string]any{"kind": kind, "directPath": s.URL, "stopKey": key}
+		if parts != nil {
+			result["parts"] = data.Parts
+		} else if multipart {
+			// Core supplies only the primary file when not all parts direct-play.
+			result["primaryOnly"] = true
+		}
+		duration := data.Timeline.DurationSeconds
+		if data.MediaClass == "audio" {
+			result["resumableAudio"] = data.Timeline.ResumableAudio
+		}
+		if duration > 0 {
+			result["durationSeconds"] = duration
+		}
 		if mode == "fallback" {
 			result["url"] = "/circles/stream/" + id + "/" + key + "/" + name
 		} else {
@@ -448,7 +583,7 @@ func (o *owner) play(w http.ResponseWriter, r *http.Request, id string) bool {
 				delete(o.streams, k)
 			}
 		}
-		o.streams[key] = stream{id, path, time.Now().Add(8 * time.Hour), r.Header.Get("X-Circle-Session")}
+		o.streams[key] = stream{ID: id, Path: path, Until: time.Now().Add(8 * time.Hour), Session: r.Header.Get("X-Circle-Session"), Duration: duration, Parts: parts}
 		o.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(result) == nil
@@ -546,7 +681,7 @@ func (o *owner) route(w http.ResponseWriter, r *http.Request) bool {
 		subject := ""
 		// Stopping needs the session lease plus the specific playback handle.
 		// A withdrawn library must not require a fresh play authorization.
-		if op == "play" {
+		if op == "play" || op == "progress" {
 			subject = id
 		}
 		if _, e := o.tokens.VerifyCircle(ctx, r.Header.Get("X-Circle-Lease"), o.binding(session, subject)); e != nil {
@@ -555,6 +690,14 @@ func (o *owner) route(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if r.Method == "POST" && op == "play" {
 		return o.play(w, r, id)
+	}
+	if r.Method == "POST" && op == "progress" {
+		var event checkpoint
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&event) != nil || !o.progress(ctx, session, id, event) {
+			return false
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return true
 	}
 	if r.Method == "POST" && op == "stop" {
 		var body struct{ Key string }
@@ -570,6 +713,8 @@ func (o *owner) route(w http.ResponseWriter, r *http.Request) bool {
 	switch op {
 	case "catalog":
 		return o.catalog(w, r)
+	case "specs":
+		return o.specs(w, r, id)
 	case "art":
 		return o.access(ctx, id) != "" && o.serveBytes(w, r, "", "media/artwork/"+id+"/poster")
 	case "stream":
@@ -581,7 +726,13 @@ func (o *owner) route(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.RawPath != "" || !ok || s.Path == "" || s.Session != session || subject != s.ID || time.Now().After(s.Until) || !segment.MatchString(name) {
 			return false
 		}
-		if strings.HasSuffix(s.Path, "/") {
+		if len(s.Parts) > 0 {
+			selector, found := strings.CutPrefix(name, "file/parts/")
+			if !found || !s.Parts[selector] {
+				return false
+			}
+			s.Path += "/parts/" + selector
+		} else if strings.HasSuffix(s.Path, "/") {
 			s.Path += name
 		} else if name != "file" {
 			return false
@@ -596,4 +747,59 @@ func (o *owner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !o.route(w, r) {
 		http.Error(w, "Circle unavailable", http.StatusForbidden)
 	}
+}
+
+type checkpoint struct {
+	Key              string
+	PositionSeconds  int
+	Finished, Paused bool
+	EventTimeMS      int64
+}
+
+// A catalog lease never grants write access. Recheck current policy even
+// for a previously issued playback handle. Duration comes from the owner.
+func (o *owner) progress(ctx context.Context, session, id string, event checkpoint) bool {
+	o.playbackMu.Lock()
+	defer o.playbackMu.Unlock()
+	o.mu.Lock()
+	s, ok := o.streams[event.Key]
+	o.mu.Unlock()
+	now := time.Now()
+	if !ok || s.ID != id || s.Session != session || !now.Before(s.Until) || s.Duration <= 0 || event.PositionSeconds < 0 || event.PositionSeconds > s.Duration || event.EventTimeMS <= 0 || event.EventTimeMS > now.Add(time.Minute).UnixMilli() {
+		return false
+	}
+	mode := o.access(ctx, id)
+	if mode != "direct" && mode != "fallback" {
+		return false
+	}
+	var result struct{ ReportPlayback struct{ MediaID string } }
+	return o.query(ctx, "mutation ReportPlayback($mediaID: ID!, $positionSeconds: Int!, $durationSeconds: Int!, $finished: Boolean!, $eventTimeMS: Int!, $paused: Boolean) { reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, finished: $finished, eventTimeMS: $eventTimeMS, paused: $paused) { mediaID } }", map[string]any{"mediaID": id, "positionSeconds": event.PositionSeconds, "durationSeconds": s.Duration, "finished": event.Finished, "eventTimeMS": event.EventTimeMS, "paused": event.Paused}, &result) == nil && result.ReportPlayback.MediaID == id
+}
+
+// Read stored inventory, never negotiate a stream or disclose file names,
+// local track IDs, paths, or playback capabilities.
+type sourceVersion struct {
+	Resolution  string `json:"resolution,omitempty"`
+	VideoCodec  string `json:"videoCodec,omitempty"`
+	HDR         string `json:"hdr,omitempty"`
+	AudioTracks []struct {
+		Codec    string `json:"codec"`
+		Channels int    `json:"channels"`
+		Default  bool   `json:"default"`
+	} `json:"audioTracks"`
+}
+
+func (o *owner) specs(w http.ResponseWriter, r *http.Request, id string) bool {
+	ctx := r.Context()
+	if o.access(ctx, id) == "" {
+		return false
+	}
+	var data struct {
+		MediaTracks struct{ Versions []sourceVersion }
+	}
+	if o.query(ctx, "query MediaTracks($mediaID: String!) { mediaTracks(mediaID: $mediaID) { versions { resolution videoCodec hdr audioTracks { codec channels default } } } }", map[string]string{"mediaID": id}, &data) != nil {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	return json.NewEncoder(w).Encode(map[string]any{"id": id, "versions": data.MediaTracks.Versions}) == nil
 }

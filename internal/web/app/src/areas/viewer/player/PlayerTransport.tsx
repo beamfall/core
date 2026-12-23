@@ -104,7 +104,7 @@ import {
   resolvePlayerLookCapabilities,
   usePlayerLook,
 } from "./playerLook";
-import { savePlayerVolume } from "./playerVolume";
+import { savePlayerVolume, setPlayerVolume } from "./playerVolume";
 import { ShortcutHelpOverlay } from "./ShortcutHelpOverlay";
 import { SubtitleStylePanel } from "./SubtitleStylePanel";
 import { TrackMotionSettings } from "./TrackMotionSettings";
@@ -128,7 +128,9 @@ import { useSubtitleStyling } from "./useSubtitleStyling";
 import { useWaveform } from "./useWaveform";
 import { VisualControls } from "./VisualControls";
 import { VisualSettings } from "./VisualSettings";
+import { VolumeSlider } from "./VolumeSlider";
 import { markViewerIntent } from "./viewerIntent";
+import { seekFromControls } from "./viewerSeek";
 import { canVisualize, stepVisual } from "./visualizer/visualChoice";
 import { WaveformBars } from "./WaveformBars";
 
@@ -913,7 +915,7 @@ export function PlayerTransport({
         pauseGapless(video, activeMediaId);
         handBack(video);
       }
-      video.currentTime = targetStreamSeconds;
+      seekFromControls(video, targetStreamSeconds);
       if (gaplessActive && video.paused) {
         const started = video.play();
         if (started && typeof started.catch === "function") void started.catch(() => {});
@@ -926,7 +928,7 @@ export function PlayerTransport({
     (seconds: number) => {
       const video = videoRef.current;
       if (!video) return;
-      if (multipart) return multipart.seek(multipart.position() + seconds);
+      if (multipart) return seekFromControls(video, multipart.position() + seconds, multipart);
       const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
       const baseTime = gaplessActive ? heardTime(video, activeMediaId) : video.currentTime;
       const baseDuration = playbackDurationSeconds(serverDuration, video.duration * songScale);
@@ -944,12 +946,9 @@ export function PlayerTransport({
     (next: number) => {
       const video = videoRef.current;
       if (!video) return;
-      const clamped = Math.max(0, Math.min(1, next));
-      video.volume = clamped;
-      if (clamped > 0) setListenerMuted(video, false);
-      setVolumeState(clamped);
-      setMuted(listenerMuted(video));
-      savePlayerVolume({ muted: listenerMuted(video), volume: clamped });
+      const value = setPlayerVolume(video, next);
+      setVolumeState(value.volume);
+      setMuted(value.muted);
     },
     [videoRef],
   );
@@ -1114,7 +1113,7 @@ export function PlayerTransport({
       const video = videoRef.current;
       if (!video || !Number.isFinite(streamSeconds)) return;
       if (multipart) {
-        multipart.seek(streamSeconds * songScale);
+        seekFromControls(video, streamSeconds * songScale, multipart);
         return;
       }
       const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
@@ -1190,7 +1189,7 @@ export function PlayerTransport({
       // itself marks the viewer's intent for a Watch Party.
       markViewerIntent();
       if (multipart) {
-        multipart.seek(value);
+        seekFromControls(video, value, multipart);
       } else {
         const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
         seekStream(video, value / songScale, gaplessActive);
@@ -1306,7 +1305,7 @@ export function PlayerTransport({
     const video = videoRef.current;
     if (!video || seconds === null) return;
     if (multipart) {
-      multipart.seek(seconds);
+      seekFromControls(video, seconds, multipart);
       return;
     }
     const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
@@ -1493,38 +1492,7 @@ export function PlayerTransport({
       </button>
       <label className="bf-volume-control">
         <span className="sr-only">{t("volume")}</span>
-        <Slider.Root
-          min={0}
-          max={1}
-          step={0.05}
-          value={volumeLevel}
-          onValueChange={setVolume}
-          className="bf-slider-root"
-        >
-          <input
-            aria-hidden="true"
-            tabIndex={-1}
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={volumeLevel}
-            onChange={() => undefined}
-            className="bf-volume-slider"
-          />
-          <Slider.Control className="bf-slider-control">
-            <Slider.Track className="bf-slider-track">
-              <Slider.Indicator className="bf-slider-indicator" />
-            </Slider.Track>
-            <Slider.Thumb
-              className="bf-slider-thumb"
-              getAriaLabel={() => t("volume")}
-              aria-valuetext={t("volumePercent", {
-                volume: Math.round(volumeLevel * 100),
-              })}
-            />
-          </Slider.Control>
-        </Slider.Root>
+        <VolumeSlider volumeLevel={volumeLevel} setVolume={setVolume} />
       </label>
     </div>
   );

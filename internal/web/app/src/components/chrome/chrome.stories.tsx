@@ -19,6 +19,7 @@ import { ModeLensPill } from "./ModeLensPill";
 import { PhoneTabBar } from "./PhoneTabBar";
 import { RouteProgressBar } from "./RouteProgressBar";
 import { SectionMenu } from "./SectionMenu";
+import { ServerSection } from "./ServerSection";
 import { RevealSetting, SettingsMenuIntro } from "./SettingsMenuIntro";
 import { SharedSidebar } from "./SharedSidebar";
 import { SidebarResizer } from "./SidebarResizer";
@@ -414,5 +415,25 @@ export const SharedLibrariesLoading: Story = {
     <aside className="bf-side w-64">
       <SharedSidebar pathname="/circles" onNavigate={() => {}} />
     </aside>
+  ),
+};
+
+export const ServerSections: Story = {
+  render: () => (
+    <div className="w-56">
+      {["Home", "Studio"].map((label) => (
+        <ServerSection key={label} label={label} serverID={"story-" + label} compact={false}>
+          <ul className="bf-side-list">
+            {["Library A", "Library B"].map((name) => (
+              <li key={name}>
+                <Link to="/" className="bf-side-link">
+                  {name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </ServerSection>
+      ))}
+    </div>
   ),
 };

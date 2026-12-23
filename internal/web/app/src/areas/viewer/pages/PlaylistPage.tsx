@@ -246,6 +246,7 @@ export function PlaylistPage() {
                           expectedProfileID={profileID}
                           credits={row?.credits}
                           libraryID={row?.libraryID ?? playlist.libraryID}
+                          playsAlone={row?.playsAlone}
                           href={
                             new URL(
                               `${import.meta.env.BASE_URL}${entryItemPath.slice(1)}`,

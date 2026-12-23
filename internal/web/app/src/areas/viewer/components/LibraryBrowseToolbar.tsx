@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Search, SlidersHorizontal, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Menu, Popover } from "@/components/ui/astryx-primitives";
 import { Button } from "@/components/ui/button";
 import {
@@ -63,7 +63,7 @@ const DIRECTION_LABELS: Record<LibraryDirection, StringKey> = {
   asc: "libraryBrowseAscending",
   desc: "libraryBrowseDescending",
 };
-const WATCH_LABELS: Record<string, StringKey> = {
+export const WATCH_LABELS: Record<string, StringKey> = {
   unwatched: "libraryBrowseWatchUnwatched",
   "in-progress": "libraryBrowseWatchInProgress",
   watched: "libraryBrowseWatchWatched",
@@ -120,6 +120,7 @@ export function LibraryBrowseToolbar({
   onUpdate,
   libraryName,
   timeline,
+  allowedSorts,
   leading,
   trailing,
 }: {
@@ -131,6 +132,8 @@ export function LibraryBrowseToolbar({
   libraryName: string;
   /** Whether the Library has a date to lay a Timeline along (CORE-2985). */
   timeline?: boolean;
+  /** Only offer ordering keys comparable across every source. */
+  allowedSorts?: readonly LibrarySort[];
   /** Placed after the search, such as the view switcher. */
   leading?: ReactNode;
   /** Placed at the end of the row, such as the poster size and display toggle. */
@@ -168,7 +171,7 @@ export function LibraryBrowseToolbar({
   const decades = withSelected(facets.decades, state.decade || undefined);
   const qualities =
     audioOnly && !state.quality ? [] : withSelected(facets.qualities, state.quality);
-  const sorts = LIBRARY_SORTS.filter(
+  const sorts = (allowedSorts ?? LIBRARY_SORTS).filter(
     (sort) =>
       sort === state.sort ||
       (sort === "timeline" ? !!timeline : !audioOnly || !LIBRARY_WATCHING_SORTS.includes(sort)),
@@ -412,21 +415,34 @@ export function BrowseSearch({
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(value);
   const [shown, setShown] = useState(value);
+  const [pending, setPending] = useState<string[]>([]);
   if (shown !== value) {
     setShown(value);
-    // The draft's own commit comes back trimmed; keep what is being typed.
-    if (browseQuery(text) !== value) setText(value);
+    // A route transition can acknowledge an older draft after another keystroke.
+    // Only an external change should replace the current input.
+    const acknowledged = pending.indexOf(value);
+    setPending(acknowledged < 0 ? [] : pending.slice(acknowledged + 1));
+    if (acknowledged < 0 && browseQuery(text) !== value) setText(value);
   }
   // The latest commit, so a pending timer never writes an older browse state.
   const commitRef = useRef(onCommit);
   useEffect(() => {
     commitRef.current = onCommit;
   });
+  const commit = useCallback(
+    (query: string) => {
+      if (query !== value) {
+        setPending((queries) => (queries.at(-1) === query ? queries : [...queries, query]));
+      }
+      commitRef.current(query);
+    },
+    [value],
+  );
   useEffect(() => {
     if (browseQuery(text) === value) return;
-    const timer = setTimeout(() => commitRef.current(browseQuery(text)), BROWSE_SEARCH_DEBOUNCE_MS);
+    const timer = setTimeout(() => commit(browseQuery(text)), BROWSE_SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [text, value]);
+  }, [text, value, commit]);
 
   return (
     <div className="bf-browse-search">
@@ -465,10 +481,10 @@ export function BrowseSearch({
           setText(next);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Enter") commitRef.current(browseQuery(text));
+          if (event.key === "Enter") commit(browseQuery(text));
         }}
         onBlur={() => {
-          if (browseQuery(text) !== value) commitRef.current(browseQuery(text));
+          if (browseQuery(text) !== value) commit(browseQuery(text));
         }}
         className="h-8 pr-8 pl-8"
       />
@@ -479,7 +495,7 @@ export function BrowseSearch({
           aria-label={t("libraryBrowseSearchClear")}
           onClick={() => {
             setText("");
-            commitRef.current("");
+            commit("");
             inputRef.current?.focus();
           }}
         >
@@ -508,7 +524,7 @@ function useSheetLayout(): boolean {
 // screen, a modal bottom sheet on a phone (CORE-1787). Both come from the
 // Base UI primitives, so aria-expanded, Escape, outside clicks and focus
 // return are theirs.
-function BrowseFilters({
+export function BrowseFilters({
   count,
   onClear,
   children,
@@ -580,7 +596,7 @@ function BrowseFilters({
 
 // One menu for the order: the sort field and the direction, each a radio
 // group, behind a button that names both.
-function SortMenu({
+export function SortMenu({
   sorts,
   sort,
   direction,
@@ -652,7 +668,7 @@ function SortMenu({
   );
 }
 
-function BrowseSelect({
+export function BrowseSelect({
   id,
   label,
   value,

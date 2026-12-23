@@ -213,7 +213,7 @@ func TestNestedSchemaSourceItemShape(t *testing.T) {
 	if si.Kind != "object" {
 		t.Fatalf("sourceItems kind = %q, want object", si.Kind)
 	}
-	want := []string{"artwork", "artworkSlots", "audienceScore", "audienceScoreLabel", "audienceScoreVotes", "byline", "certification", "container", "durationSeconds", "engagement", "id", "index", "kind", "libraryID", "locked", "mediaClass", "muted", "placeholderIcon", "playsAlone", "restricted", "selectPlays", "sequence", "stackCount", "subtitle", "summary", "title", "year"}
+	want := []string{"artwork", "artworkSlots", "audienceScore", "audienceScoreLabel", "audienceScoreVotes", "browseTitleKey", "byline", "certification", "container", "durationSeconds", "engagement", "id", "index", "kind", "libraryID", "locked", "mediaClass", "muted", "placeholderIcon", "playsAlone", "restricted", "selectPlays", "sequence", "stackCount", "subtitle", "summary", "title", "year"}
 	if got := childNames(si.Children); !slices.Equal(got, want) {
 		t.Fatalf("sourceItems fields = %v, want %v", got, want)
 	}
@@ -243,6 +243,7 @@ func TestNestedSchemaSourceItemOptionalFields(t *testing.T) {
 		"audienceScore":      true,
 		"audienceScoreLabel": true,
 		"audienceScoreVotes": true,
+		"browseTitleKey":     true,
 		"certification":      true,
 		"container":          true,
 		"id":                 false,

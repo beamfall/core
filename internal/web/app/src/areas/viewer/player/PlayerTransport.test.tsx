@@ -1,3 +1,4 @@
+import { takeViewerSeek } from "./viewerSeek";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -771,6 +772,7 @@ describe("PlayerTransport", () => {
     expect(video.currentTime).toBe(115);
     fireEvent.click(screen.getByRole("button", { name: "Forward 30s" }));
     expect(video.currentTime).toBe(145);
+    expect(takeViewerSeek(video)).toBe(145);
     fireEvent.click(screen.getByRole("button", { name: "Back 15s" }));
     expect(video.currentTime).toBe(130);
   });

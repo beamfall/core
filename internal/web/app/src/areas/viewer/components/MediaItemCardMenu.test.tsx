@@ -133,6 +133,7 @@ function renderMenu(
   continueWatching = false,
   onReveal?: () => void,
   libraryID: string | undefined = "lib-1",
+  playsAlone = false,
 ) {
   render(
     <I18nProvider initialLocale={locale}>
@@ -142,6 +143,7 @@ function renderMenu(
           primaryLabel="Play"
           isMedia
           isAudio={isAudio}
+          playsAlone={playsAlone}
           credits={credits}
           libraryID={libraryID}
           href="https://example.test/watch/t1"
@@ -160,6 +162,12 @@ function renderMenu(
 }
 
 describe("MediaItemCardMenu wording", () => {
+  it("keeps standalone audio out of both queue insertion paths", async () => {
+    renderMenu(true, undefined, "en", undefined, false, undefined, "books", true);
+    expect(await screen.findByRole("menuitem", { name: "Play" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Play next" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Add to queue" })).toBeNull();
+  });
   it.each([
     ["en", "Details"],
     ["fr", "Détails"],

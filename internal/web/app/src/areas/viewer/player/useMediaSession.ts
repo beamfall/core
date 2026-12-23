@@ -14,6 +14,7 @@ import {
   seekGapless,
 } from "./useGaplessAudio";
 import { markViewerIntent } from "./viewerIntent";
+import { seekFromControls } from "./viewerSeek";
 
 // Browser Media Session API integration (ADR-0084 §43). The Media Session is a
 // *surface, not authority*: it MIRRORS the player's transport state to the OS
@@ -170,7 +171,7 @@ export function useMediaSession({
         pauseGapless(video, gaplessID);
         handBack(video);
       }
-      video.currentTime = targetStreamSeconds;
+      seekFromControls(video, targetStreamSeconds);
       if (gaplessID) {
         if (video.paused) {
           const started = video.play();
@@ -212,7 +213,7 @@ export function useMediaSession({
       markViewerIntent();
       resetStillWatching();
       const step = details?.seekOffset ?? skipBack;
-      if (multipart) multipart.seek(multipart.position() - step);
+      if (multipart) seekFromControls(video, multipart.position() - step, multipart);
       else {
         const gaplessID = activeGapless();
         const baseTime = gaplessID ? heardTime(video, gaplessID) : video.currentTime;
@@ -223,7 +224,7 @@ export function useMediaSession({
       markViewerIntent();
       resetStillWatching();
       const step = details?.seekOffset ?? skipForward;
-      if (multipart) multipart.seek(multipart.position() + step);
+      if (multipart) seekFromControls(video, multipart.position() + step, multipart);
       else {
         const gaplessID = activeGapless();
         const baseTime = gaplessID ? heardTime(video, gaplessID) : video.currentTime;
@@ -242,7 +243,7 @@ export function useMediaSession({
       markViewerIntent();
       resetStillWatching();
       if (details?.seekTime == null) return;
-      if (multipart) multipart.seek(details.seekTime);
+      if (multipart) seekFromControls(video, details.seekTime, multipart);
       else {
         const gaplessID = activeGapless();
         seekStream(details.seekTime / scale, gaplessID);
