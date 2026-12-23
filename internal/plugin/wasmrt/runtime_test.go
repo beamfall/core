@@ -1374,6 +1374,52 @@ func TestRevokePluginDuringSync(t *testing.T) {
 	check()
 }
 
+func TestRevokeSignerHaltsSupersededCalls(t *testing.T) {
+	ctx := t.Context()
+	host, err := NewHost(ctx, HostOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close(context.Background()) }()
+	old := plugin.RegistrySigner{RegistryID: "custom", AuthorKeyID: "old"}
+	module := plugin.ActiveWASMModule{
+		Signer:    old,
+		Bundle:    testWASMBundle("swapped"),
+		Manifest:  plugin.BFPManifest{Runtime: plugin.BFPRuntimeWasmWASIV1, ABIVersion: plugin.BFPABIVersion},
+		WasmBytes: []byte{0, 'a', 's', 'm', 1, 0, 0, 0},
+	}
+	sync := func(signer plugin.RegistrySigner) {
+		t.Helper()
+		module.Signer = signer
+		if err := host.SyncModules(ctx, []plugin.ActiveWASMModule{module}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync(old)
+	callCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	id := module.Bundle.ID
+	entry := host.modules[id]
+	if _, ok := host.registerInFlight(id, entry, cancel); !ok {
+		t.Fatal("call not registered")
+	}
+	replacement := plugin.RegistrySigner{RegistryID: "official", AuthorKeyID: "new"}
+	sync(replacement)
+	if err := host.RevokeSigner(old); err != nil {
+		t.Fatal(err)
+	}
+	if callCtx.Err() == nil {
+		t.Fatal("superseded call still running")
+	}
+	if got := host.LoadedIDs(); !slices.Equal(got, []sdk.ID{id}) {
+		t.Fatalf("replacement unloaded: %v", got)
+	}
+	sync(old)
+	if got := host.LoadedIDs(); len(got) != 0 {
+		t.Fatalf("revoked signer reloaded: %v", got)
+	}
+}
+
 func TestRevokePluginLiveHalt(t *testing.T) {
 	ctx := context.Background()
 	wasmBytes := compileSamplePluginWASM(t)

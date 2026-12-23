@@ -116,7 +116,7 @@ func registryCacheLock(path string) *sync.Mutex {
 // AddonManager coordinates registry configuration, offline-aware catalog refresh,
 // artifact download + verification, sideloading, removal, and rollback staging.
 type AddonManager struct {
-	halt      func(string) error
+	halt      func(RegistrySigner) error
 	mu        sync.Mutex
 	dataDir   string
 	inventory *Inventory
@@ -134,12 +134,16 @@ func NewAddonManager(dataDir string, inventory *Inventory, roots PluginTrustRoot
 	}
 }
 
+// An unavailable cache is a transient, non-loadable result. Never persist it
+// over the original standing or treat it as an unsigned install.
+var revocationUnavailable = PluginTrustAssessment{State: PluginUnrecognized, Diagnostic: "revocation_cache_unavailable"}
+
 // WithRegistryTrustVerifier rechecks each registry package with the same
 // source-specific keys and checks policy used at install. Read local config
 // again on staging: operators can add a registry after opening the inventory.
 func WithRegistryTrustVerifier(dataDir string, roots PluginTrustRoots) InventoryOption {
 	mgr := NewAddonManager(dataDir, nil, roots)
-	return WithTrustVerifier(func(entry InventoryEntry) PluginTrustAssessment {
+	verify := WithTrustVerifier(func(entry InventoryEntry) PluginTrustAssessment {
 		if entry.Origin != BundleOriginRegistry {
 			return AssessPluginTrust(entry.Artifact, entry.Envelope, roots, nil)
 		}
@@ -156,12 +160,30 @@ func WithRegistryTrustVerifier(dataDir string, roots PluginTrustRoots) Inventory
 			return trustAssessment(PluginTampered)
 		}
 		var revoked []string
-		if consumer, err := mgr.newRevocationConsumer(src, catalog); err == nil && consumer != nil {
-			status, _ := consumer.CachedOnly()
+		consumer, err := mgr.newRevocationConsumer(src, catalog)
+		if err != nil {
+			return revocationUnavailable
+		}
+		if consumer != nil {
+			status, err := consumer.CachedOnly()
+			if err != nil {
+				return revocationUnavailable
+			}
 			revoked = status.List.RevokedKeyIDs
 		}
 		return AssessPluginTrust(entry.Artifact, entry.Envelope, artifact, revoked)
 	})
+	return func(i *Inventory) {
+		verify(i)
+		i.sourceFor = func(entry InventoryEntry) string {
+			cfg, err := mgr.Config()
+			if err != nil {
+				return ""
+			}
+			src, _ := mgr.entrySource(cfg, entry)
+			return src.ID
+		}
+	}
 }
 
 // Legacy inventories lack source IDs. Match the actual countersigner, never
@@ -185,7 +207,17 @@ func (m *AddonManager) entrySource(cfg RegistryConfig, entry InventoryEntry) (Re
 			continue
 		}
 		_, artifact, err := m.rootsForRegistry(src)
-		if err != nil || AssessPluginTrust(entry.Artifact, entry.Envelope, artifact, nil).State != PluginTrusted {
+		if err != nil {
+			continue
+		}
+		// A pinned countersigner authenticates author_signed even when the
+		// author is unknown. AssessPluginTrust verifies known registry keys
+		// before reporting Unrecognized for an unpinned author.
+		if _, known := artifact.Registries[env.RegistryKeyID]; !known {
+			continue
+		}
+		state := AssessPluginTrust(entry.Artifact, entry.Envelope, artifact, nil).State
+		if state != PluginTrusted && state != PluginUnrecognized {
 			continue
 		}
 		if match.ID != "" {
@@ -197,51 +229,32 @@ func (m *AddonManager) entrySource(cfg RegistryConfig, entry InventoryEntry) (Re
 }
 
 // SetRevocationHandler connects verified registry refreshes to the live host.
-func (m *AddonManager) SetRevocationHandler(halt func(string) error) {
+func (m *AddonManager) SetRevocationHandler(halt func(RegistrySigner) error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.halt = halt
 }
 
-func (m *AddonManager) hasLiveSource(cfg RegistryConfig, id string) bool {
+func (m *AddonManager) hasRevocationHandler() bool {
 	m.mu.Lock()
-	live := m.halt != nil
-	m.mu.Unlock()
-	if !live || m.inventory == nil {
-		return false
-	}
-	for _, entry := range m.inventory.snapshot().Entries {
-		if src, ok := m.entrySource(cfg, entry); ok && src.ID == id {
-			return true
-		}
-	}
-	return false
+	defer m.mu.Unlock()
+	return m.halt != nil
 }
 
-func (m *AddonManager) checkRevocations(ctx context.Context, cfg RegistryConfig, src RegistrySource, c *RevocationConsumer) (RevocationStatus, error) {
+func (m *AddonManager) checkRevocations(ctx context.Context, src RegistrySource, c *RevocationConsumer) (RevocationStatus, error) {
 	status, err := c.Check(ctx)
 	m.mu.Lock()
 	halt := m.halt
 	m.mu.Unlock()
-	if halt == nil || m.inventory == nil || len(status.List.RevokedKeyIDs) == 0 {
+	if halt == nil || len(status.List.RevokedKeyIDs) == 0 {
 		return status, err
 	}
 	// Enforce the verified list before any subsequent download or install
 	// can fail, including when falling back to a stale verified cache.
-	for _, entry := range m.inventory.snapshot().Entries {
-		source, ok := m.entrySource(cfg, entry)
-		if !ok || source.ID != src.ID {
-			continue
-		}
-		var env countersignedArtifact
-		if decodeTrustEnvelope(entry.Envelope, &env) != nil || !containsTrustKeyID(status.List.RevokedKeyIDs, env.AuthorSigned.Manifest.AuthorKeyID) {
-			continue
-		}
-		bundle, decodeErr := decodeInventoryBundle(entry.Artifact)
-		if decodeErr != nil {
-			return status, decodeErr
-		}
-		if haltErr := halt(string(bundle.ID)); haltErr != nil {
+	// The running set can lag the inventory, and old calls can outlive a
+	// swap. Only the host knows which generations are still executing.
+	for _, author := range status.List.RevokedKeyIDs {
+		if haltErr := halt(RegistrySigner{RegistryID: src.ID, AuthorKeyID: author}); haltErr != nil {
 			err = errors.Join(err, haltErr)
 		}
 	}
@@ -692,11 +705,11 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		if cfg.OfflineMode || !refresh {
 			avail, err = consumer.CachedOnly()
 		} else {
-			if m.hasLiveSource(cfg, src.ID) {
+			if m.hasRevocationHandler() {
 				rev, revErr := m.newRevocationConsumer(src, catalogRoots)
 				if revErr == nil && rev != nil {
 					revCtx, stop := context.WithTimeout(ctx, catalogFetchTimeout)
-					_, revErr = m.checkRevocations(revCtx, cfg, src, rev)
+					_, revErr = m.checkRevocations(revCtx, src, rev)
 					stop()
 				}
 				if revErr != nil && !(src.RevocationsURL == "" && revErr == errRevocationNotFound) {
@@ -836,7 +849,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 		return InventoryEntry{}, err
 	}
 	if revConsumer != nil {
-		revStatus, revErr := m.checkRevocations(ctx, cfg, *chosenSrc, revConsumer)
+		revStatus, revErr := m.checkRevocations(ctx, *chosenSrc, revConsumer)
 		if revErr != nil {
 			// Only a bare 404 with no prior cache is optional. A joined cache
 			// error must block installation even for an implicit endpoint.

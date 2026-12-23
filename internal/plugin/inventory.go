@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	sdk "github.com/beamfall/plugin-sdk"
@@ -78,6 +79,7 @@ type inventoryState struct {
 }
 
 type inventoryHistory struct {
+	ForPromotion  string           `json:"for_promotion,omitempty"`
 	SchemaVersion int              `json:"schema_version"`
 	Snapshots     []inventoryState `json:"snapshots"`
 }
@@ -142,6 +144,10 @@ type preflightExcludedEntry struct {
 }
 
 type Inventory struct {
+	// Staging and promotion share one read-modify-write transaction, including
+	// preflight and cleanup. Live revocation never takes this lock.
+	stageMu    sync.Mutex
+	sourceFor  func(InventoryEntry) string
 	activeMu   sync.RWMutex
 	dir        string
 	executable []Bundle
@@ -241,6 +247,8 @@ func (i *Inventory) publish(state inventoryState) {
 }
 
 func (i *Inventory) Stage(req StageBundleRequest) (InventoryEntry, error) {
+	i.stageMu.Lock()
+	defer i.stageMu.Unlock()
 	if IsBFP(req.Artifact) {
 		pkg, err := ParseBFP(req.Artifact)
 		if err != nil {
@@ -283,8 +291,8 @@ func (i *Inventory) Stage(req StageBundleRequest) (InventoryEntry, error) {
 	if !found {
 		target = cloneInventoryState(i.snapshot())
 	}
-	if i.effectiveTrust(entry).State == PluginRevoked {
-		return InventoryEntry{}, fmt.Errorf("%w: revoked author", ErrInventoryTrust)
+	if trust := i.effectiveTrust(entry); trust.State == PluginRevoked || trust == revocationUnavailable {
+		return InventoryEntry{}, fmt.Errorf("%w: %s", ErrInventoryTrust, trust.Diagnostic)
 	}
 	target.dropExcluded(bundle.ID)
 	target.Entries = upsertInventoryEntry(target.Entries, bundle.ID, entry)
@@ -301,6 +309,8 @@ func (i *Inventory) Stage(req StageBundleRequest) (InventoryEntry, error) {
 // returns the prior last-good bundle set plus a warning, so startup can continue.
 // The returned set omits incompatible entries; Incompatible lists them.
 func (i *Inventory) Apply() ([]Bundle, bool, error) {
+	i.stageMu.Lock()
+	defer i.stageMu.Unlock()
 	current, _, err := i.validate(i.active)
 	if err != nil {
 		return nil, false, err
@@ -315,9 +325,23 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 	if staged.PromotionID != "" && staged.PromotionID == i.active.PromotionID {
 		return current, false, os.Remove(i.stagedPath())
 	}
+	// Older servers staged without an ID, so only the contents show that an
+	// interrupted promotion already reached the active set.
+	legacy := staged.PromotionID == ""
+	if legacy && sameEntries(staged.Entries, i.active.Entries) {
+		return current, false, os.Remove(i.stagedPath())
+	}
 	candidate, _, err := i.validate(staged)
 	if err != nil {
 		return current, false, fmt.Errorf("reject staged plugin inventory: %w", err)
+	}
+	// Persist an ID before history or last-good can change so every retry
+	// sees the same promotion.
+	if legacy {
+		staged.PromotionID = rand.Text()
+		if err := saveInventoryState(i.stagedPath(), staged); err != nil {
+			return current, false, fmt.Errorf("identify legacy plugin promotion: %w", err)
+		}
 	}
 	promoted := staged
 	var excludedEntries []preflightExcludedEntry
@@ -335,7 +359,7 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 	}
 	// Commit failed packages and the running set in the same atomic rename.
 	promoted.Excluded = append(staged.Excluded, excludedEntries...)
-	if err := i.pushHistory(i.active); err != nil {
+	if err := i.pushHistory(i.active, staged.PromotionID, legacy); err != nil {
 		return current, false, fmt.Errorf("record plugin inventory history: %w", err)
 	}
 	if err := saveInventoryState(i.activePath(), promoted); err != nil {
@@ -392,6 +416,8 @@ func (i *Inventory) HistoryCount() (int, error) {
 // Compiled-in executable plugins cannot be removed via the dynamic inventory and
 // return ErrInventoryNotFound.
 func (i *Inventory) StageRemove(id ID) error {
+	i.stageMu.Lock()
+	defer i.stageMu.Unlock()
 	target, found, err := readInventoryState(i.stagedPath())
 	if err != nil {
 		return fmt.Errorf("load staged plugin inventory: %w", err)
@@ -426,6 +452,8 @@ func (i *Inventory) StageRemove(id ID) error {
 // StageRollback pops the most recent snapshot from history.json and stages it
 // into staged.json so the next restart/Apply restores it.
 func (i *Inventory) StageRollback() (int, error) {
+	i.stageMu.Lock()
+	defer i.stageMu.Unlock()
 	hist, err := readInventoryHistory(i.historyPath())
 	if err != nil {
 		return 0, fmt.Errorf("load plugin inventory history: %w", err)
@@ -505,10 +533,14 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 			return nil, nil, err
 		}
 		recorded = append(recorded, bundle)
-		if trust.State == PluginRevoked {
+		if trust.State == PluginRevoked || trust == revocationUnavailable {
+			reason := "plugin author key revoked"
+			if trust == revocationUnavailable {
+				reason = "plugin revocation cache could not be verified"
+			}
 			incompatible = append(incompatible, IncompatiblePlugin{
-				Bundle: bundle, Standing: PluginStanding{Provenance: entry.Provenance, TrustState: PluginRevoked},
-				reason: "plugin author key revoked",
+				Bundle: bundle, Standing: PluginStanding{Provenance: entry.Provenance, TrustState: trust.State},
+				reason: reason,
 			})
 			continue
 		}
@@ -627,7 +659,7 @@ func (i *Inventory) checkEntry(entry InventoryEntry) (Bundle, PluginTrustAssessm
 		return Bundle{}, PluginTrustAssessment{}, err
 	}
 	trust := i.effectiveTrust(entry)
-	if trust != entry.Trust && trust.State != PluginRevoked {
+	if trust != entry.Trust && trust.State != PluginRevoked && trust != revocationUnavailable {
 		return Bundle{}, trust, fmt.Errorf("%w: stored trust %q does not match re-verified trust %q", ErrInventoryTrust, entry.Trust.State, trust.State)
 	}
 	return bundle, trust, nil
@@ -691,9 +723,34 @@ func decodeInventoryBundle(raw []byte) (Bundle, error) {
 	return bundle, nil
 }
 
+// RegistrySigner is the authority for an installed module, independent of
+// subsequent replacements with the same plugin ID.
+type RegistrySigner struct {
+	RegistryID  string
+	AuthorKeyID string
+}
+
+func (i *Inventory) signer(entry InventoryEntry) RegistrySigner {
+	var env countersignedArtifact
+	if entry.Origin != BundleOriginRegistry || decodeTrustEnvelope(entry.Envelope, &env) != nil {
+		return RegistrySigner{}
+	}
+	id := entry.RegistryID
+	if id == "" && i.sourceFor != nil {
+		id = i.sourceFor(entry)
+	}
+	return RegistrySigner{RegistryID: id, AuthorKeyID: env.AuthorSigned.Manifest.AuthorKeyID}
+}
+
+func (i *Inventory) blocked(entry InventoryEntry) bool {
+	trust := i.effectiveTrust(entry)
+	return trust.State == PluginRevoked || trust != entry.Trust
+}
+
 // ActiveWASMModule holds one SDK-compatible verified WASI plugin package from
 // the active dynamic inventory.
 type ActiveWASMModule struct {
+	Signer    RegistrySigner
 	Bundle    Bundle
 	Manifest  BFPManifest
 	WasmBytes []byte
@@ -704,7 +761,7 @@ type ActiveWASMModule struct {
 func (i *Inventory) ActiveWASMModules() ([]ActiveWASMModule, error) {
 	modules := make([]ActiveWASMModule, 0)
 	for _, entry := range i.snapshot().Entries {
-		if !IsBFP(entry.Artifact) || i.effectiveTrust(entry).State == PluginRevoked {
+		if !IsBFP(entry.Artifact) || i.blocked(entry) {
 			continue
 		}
 		pkg, err := ParseBFP(entry.Artifact)
@@ -718,6 +775,7 @@ func (i *Inventory) ActiveWASMModules() ([]ActiveWASMModule, error) {
 			continue
 		}
 		modules = append(modules, ActiveWASMModule{
+			Signer:    i.signer(entry),
 			Bundle:    pkg.Bundle,
 			Manifest:  pkg.Manifest,
 			WasmBytes: pkg.WasmBytes,
@@ -732,7 +790,7 @@ func (i *Inventory) ActiveWASMModules() ([]ActiveWASMModule, error) {
 func (i *Inventory) ActiveDeclarativeDigests() (map[ID]string, error) {
 	out := make(map[ID]string)
 	for _, entry := range i.snapshot().Entries {
-		if i.effectiveTrust(entry).State == PluginRevoked {
+		if i.blocked(entry) {
 			continue
 		}
 		bundle, err := decodeInventoryBundle(entry.Artifact)
@@ -901,10 +959,18 @@ func cloneCatalogEntry(entry *catalogindex.Entry) *catalogindex.Entry {
 	return &cloned
 }
 
-func (i *Inventory) pushHistory(prev inventoryState) error {
+func (i *Inventory) pushHistory(prev inventoryState, promotionID string, legacy bool) error {
 	hist, err := readInventoryHistory(i.historyPath())
 	if err != nil {
 		return err
+	}
+	if hist.ForPromotion == promotionID {
+		return nil
+	}
+	hist.ForPromotion = promotionID
+	// An older server may have recorded this snapshot before it stopped.
+	if n := len(hist.Snapshots); legacy && n > 0 && sameEntries(hist.Snapshots[n-1].Entries, prev.Entries) {
+		return saveInventoryHistory(i.historyPath(), hist)
 	}
 	snap := cloneInventoryState(prev)
 	if snap.SchemaVersion == 0 {
@@ -991,7 +1057,7 @@ func (i *Inventory) preflightStagedWASM(staged inventoryState) (inventoryState, 
 	}
 	var excluded []preflightExcludedEntry
 	for _, entry := range staged.Entries {
-		if !IsBFP(entry.Artifact) || i.effectiveTrust(entry).State == PluginRevoked {
+		if !IsBFP(entry.Artifact) || i.blocked(entry) {
 			promoted.Entries = append(promoted.Entries, entry)
 			continue
 		}
@@ -1030,6 +1096,8 @@ func (i *Inventory) preflightStagedWASM(staged inventoryState) (inventoryState, 
 // promotion, it reverts last-good.json to the prior snapshot, quarantines the
 // newly promoted set, and raises a Console health alert.
 func (i *Inventory) BeginBoot() (BootRecoveryResult, error) {
+	i.stageMu.Lock()
+	defer i.stageMu.Unlock()
 	state, err := readBootRecoveryState(i.recoveryPath())
 	if err != nil {
 		return BootRecoveryResult{}, fmt.Errorf("load plugin boot recovery state: %w", err)
@@ -1228,6 +1296,12 @@ func (i *Inventory) markPendingPromotion() error {
 	state.PendingPromo = true
 	state.Consecutive = 0
 	return saveBootRecoveryState(i.recoveryPath(), state)
+}
+
+func sameEntries(a, b []InventoryEntry) bool {
+	return slices.EqualFunc(a, b, func(x, y InventoryEntry) bool {
+		return x.ArtifactSHA256 == y.ArtifactSHA256 && bytes.Equal(x.Envelope, y.Envelope)
+	})
 }
 
 func pluginStrikeKey(id ID, version string) string {

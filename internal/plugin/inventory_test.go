@@ -831,6 +831,112 @@ func TestOpenInventoryTrustReverification(t *testing.T) {
 	}
 }
 
+func TestInventoryStageDuringPreflightIsKept(t *testing.T) {
+	entered, resume := make(chan struct{}), make(chan struct{})
+	inv, err := OpenInventory(t.TempDir(), nil, WithWASMPreflight(func(ActiveWASMModule) error {
+		close(entered)
+		<-resume
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasm := inventoryBundle("slow-wasm")
+	raw, err := BuildBFP(wasm, []byte{0, 'a', 's', 'm', 1, 0, 0, 0}, []string{"parser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, wasm, raw)); err != nil {
+		t.Fatal(err)
+	}
+	applied := make(chan error, 1)
+	go func() {
+		_, _, err := inv.Apply()
+		applied <- err
+	}()
+	<-entered
+	late := inventoryBundle("late")
+	request := sideloadRequest(t, late, inventoryArtifact(t, late))
+	staged := make(chan error, 1)
+	go func() {
+		_, err := inv.Stage(request)
+		staged <- err
+	}()
+	select {
+	case err := <-staged:
+		t.Fatalf("stage finished during promotion: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(resume)
+	if err := <-applied; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-staged; err != nil {
+		t.Fatal(err)
+	}
+	entries, found, err := inv.StagedEntries()
+	if err != nil || !found || len(entries) != 2 {
+		t.Fatalf("staged = %d %v %v", len(entries), found, err)
+	}
+}
+
+func TestInventoryLegacyStagedPromotionDoesNotReplay(t *testing.T) {
+	dir := t.TempDir()
+	inv, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageLegacy := func(id string) inventoryState {
+		t.Helper()
+		bundle := inventoryBundle(id)
+		if _, err := inv.Stage(sideloadRequest(t, bundle, inventoryArtifact(t, bundle))); err != nil {
+			t.Fatal(err)
+		}
+		state, _, err := readInventoryState(inv.stagedPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		state.PromotionID = ""
+		if err := saveInventoryState(inv.stagedPath(), state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	apply := func() bool {
+		t.Helper()
+		_, applied, err := inv.Apply()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return applied
+	}
+	history := func() int {
+		t.Helper()
+		count, err := inv.HistoryCount()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	first := stageLegacy("first")
+	apply()
+	// Stopped after the active rename, before staged.json was removed.
+	if err := saveInventoryState(inv.stagedPath(), first); err != nil {
+		t.Fatal(err)
+	}
+	if apply() || history() != 1 {
+		t.Fatalf("replayed a committed promotion: history %d", history())
+	}
+	// Stopped after recording history, before the active rename.
+	stageLegacy("second")
+	if err := inv.pushHistory(inv.active, "older-server", false); err != nil {
+		t.Fatal(err)
+	}
+	if !apply() || history() != 2 {
+		t.Fatalf("duplicated a history snapshot: history %d", history())
+	}
+}
+
 func TestInventoryWASMPromotionPreflight(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "inv")
 	base := inventoryBundle("compiled")

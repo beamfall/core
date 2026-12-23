@@ -2067,7 +2067,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	addonMgr := plugin.NewAddonManager(cfg.DataDir, inventory, trustRoots)
 	if wasmHost != nil {
-		addonMgr.SetRevocationHandler(wasmHost.RevokePlugin)
+		addonMgr.SetRevocationHandler(wasmHost.RevokeSigner)
 	}
 	graphHandler.SetAddonManager(addonMgr)
 	if wasmHost != nil {

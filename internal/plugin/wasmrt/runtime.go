@@ -106,11 +106,17 @@ type HostOptions struct {
 }
 
 type loadedModule struct {
+	signer       plugin.RegistrySigner
 	compiled     wazero.CompiledModule
 	manifest     plugin.BFPManifest
 	caps         map[string]bool
 	wasmHash     [32]byte
 	manifestHash [32]byte
+}
+
+type runningCall struct {
+	signer plugin.RegistrySigner
+	cancel context.CancelFunc
 }
 
 // Host compiles and executes WASI addon modules in a strict zero-FS,
@@ -124,13 +130,14 @@ type Host struct {
 
 	mu sync.RWMutex
 	// Serialize reconcilers without delaying live revocation behind compilation.
-	reconcile  sync.Mutex
-	revoked    map[sdk.ID]bool
-	closed     bool
-	modules    map[sdk.ID]loadedModule
-	nextInvSeq uint64
-	inFlight   map[sdk.ID]map[uint64]context.CancelFunc
-	stateUsers map[sdk.ID]chan struct{}
+	reconcile      sync.Mutex
+	revoked        map[sdk.ID]bool
+	revokedSigners map[plugin.RegistrySigner]bool
+	closed         bool
+	modules        map[sdk.ID]loadedModule
+	nextInvSeq     uint64
+	inFlight       map[sdk.ID]map[uint64]runningCall
+	stateUsers     map[sdk.ID]chan struct{}
 }
 
 // NewHost initializes a sandboxed wazero runtime with memory caps, context
@@ -168,15 +175,16 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		return nil, fmt.Errorf("instantiate beamfall_host for addon sandbox: %w", err)
 	}
 	return &Host{
-		rt:         rt,
-		opts:       opts,
-		sem:        make(chan struct{}, opts.MaxConcurrentCalls),
-		telemetry:  newTelemetryStore(),
-		breaker:    newCircuitBreakerRegistry(opts.CircuitBreakerThreshold, opts.CircuitBreakerCooldown, nil),
-		modules:    map[sdk.ID]loadedModule{},
-		inFlight:   map[sdk.ID]map[uint64]context.CancelFunc{},
-		stateUsers: make(map[sdk.ID]chan struct{}),
-		revoked:    make(map[sdk.ID]bool),
+		rt:             rt,
+		opts:           opts,
+		sem:            make(chan struct{}, opts.MaxConcurrentCalls),
+		telemetry:      newTelemetryStore(),
+		breaker:        newCircuitBreakerRegistry(opts.CircuitBreakerThreshold, opts.CircuitBreakerCooldown, nil),
+		modules:        map[sdk.ID]loadedModule{},
+		inFlight:       map[sdk.ID]map[uint64]runningCall{},
+		revokedSigners: make(map[plugin.RegistrySigner]bool),
+		stateUsers:     make(map[sdk.ID]chan struct{}),
+		revoked:        make(map[sdk.ID]bool),
 	}, nil
 }
 
@@ -309,6 +317,7 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 		wHash := sha256.Sum256(mod.WasmBytes)
 		mHash := manifestDigest(mod.Manifest)
 		if prev, ok := prevSnapshot[id]; ok && prev.compiled != nil && prev.wasmHash == wHash && prev.manifestHash == mHash {
+			prev.signer = mod.Signer
 			next[id] = prev
 			continue
 		}
@@ -319,6 +328,7 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 		}
 		newlyCompiled = append(newlyCompiled, compiled)
 		next[id] = loadedModule{
+			signer:       mod.Signer,
 			compiled:     compiled,
 			manifest:     mod.Manifest,
 			caps:         caps,
@@ -337,7 +347,7 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 	// Filter at publication and never iterate a published map unlocked.
 	var discarded []wazero.CompiledModule
 	for id, entry := range next {
-		if h.revoked[id] {
+		if h.revoked[id] || h.revokedSigners[entry.signer] {
 			delete(next, id)
 			if entry.compiled != prevSnapshot[id].compiled {
 				discarded = append(discarded, entry.compiled)
@@ -362,7 +372,7 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 	}
 	for id, nextMod := range next {
 		prev, hadPrev := prevSnapshot[id]
-		if !hadPrev || prev.wasmHash != nextMod.wasmHash || prev.manifestHash != nextMod.manifestHash {
+		if !hadPrev || prev.signer != nextMod.signer || prev.wasmHash != nextMod.wasmHash || prev.manifestHash != nextMod.manifestHash {
 			h.breaker.reset(id)
 		}
 	}
@@ -441,10 +451,8 @@ func (h *Host) RevokePlugin(pluginID string) error {
 	delete(h.modules, id)
 	h.mu.Unlock()
 
-	for _, cancel := range cancels {
-		if cancel != nil {
-			cancel()
-		}
+	for _, call := range cancels {
+		call.cancel()
 	}
 	h.breaker.reset(id)
 	if ok && prev.compiled != nil {
@@ -453,23 +461,62 @@ func (h *Host) RevokePlugin(pluginID string) error {
 	return nil
 }
 
-func (h *Host) registerInFlight(pluginID sdk.ID, cancel context.CancelFunc) (uint64, bool) {
+// RevokeSigner cancels all generations still running under this authority,
+// without disabling replacements from another author or registry.
+func (h *Host) RevokeSigner(signer plugin.RegistrySigner) error {
+	if h == nil || signer.RegistryID == "" || signer.AuthorKeyID == "" {
+		return nil
+	}
+	h.mu.Lock()
+	h.revokedSigners[signer] = true
+	var cancels []context.CancelFunc
+	for id, calls := range h.inFlight {
+		for seq, call := range calls {
+			if call.signer == signer {
+				cancels = append(cancels, call.cancel)
+				delete(calls, seq)
+			}
+		}
+		if len(calls) == 0 {
+			delete(h.inFlight, id)
+		}
+	}
+	var retired []wazero.CompiledModule
+	for id, entry := range h.modules {
+		if entry.signer == signer {
+			delete(h.modules, id)
+			h.breaker.reset(id)
+			retired = append(retired, entry.compiled)
+		}
+	}
+	h.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	var errs []error
+	for _, compiled := range retired {
+		errs = append(errs, compiled.Close(context.Background()))
+	}
+	return errors.Join(errs...)
+}
+
+func (h *Host) registerInFlight(pluginID sdk.ID, entry loadedModule, cancel context.CancelFunc) (uint64, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return 0, false
 	}
-	if _, ok := h.modules[pluginID]; !ok {
+	if current, ok := h.modules[pluginID]; !ok || current.compiled != entry.compiled || current.signer != entry.signer {
 		return 0, false
 	}
 	h.nextInvSeq++
 	seq := h.nextInvSeq
 	m := h.inFlight[pluginID]
 	if m == nil {
-		m = make(map[uint64]context.CancelFunc)
+		m = make(map[uint64]runningCall)
 		h.inFlight[pluginID] = m
 	}
-	m[seq] = cancel
+	m[seq] = runningCall{signer: entry.signer, cancel: cancel}
 	return seq, true
 }
 
@@ -667,7 +714,7 @@ func (h *Host) invokeWithOutputLimit(
 	callCtx, cancel := context.WithTimeout(ctx, h.opts.Timeout)
 	defer cancel()
 
-	invSeq, stillLoaded := h.registerInFlight(pluginID, cancel)
+	invSeq, stillLoaded := h.registerInFlight(pluginID, entry, cancel)
 	if !stillLoaded {
 		return fmt.Errorf("%w: %s", ErrModuleNotLoaded, pluginID)
 	}
