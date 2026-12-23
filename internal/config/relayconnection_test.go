@@ -56,7 +56,7 @@ func TestParseRelayConnection(t *testing.T) {
 	encode := func(change func(*RelayConnection)) []byte {
 		c := good
 		change(&c)
-		raw, err := json.Marshal(c)
+		raw, err := json.Marshal(c) //nolint:gosec // fake test secret
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +136,7 @@ func TestSavedRelayConnectionAtStartup(t *testing.T) {
 	}
 	for _, name := range []string{savedRelayTokenFile, savedRelayCAFile, savedRelayFile} {
 		path := filepath.Join(secrets, name)
-		good, err := os.ReadFile(path)
+		good, err := os.ReadFile(path) //nolint:gosec // path inside the test directory
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +157,7 @@ func TestSavedRelayConnectionAtStartup(t *testing.T) {
 			refused("missing")
 		}
 		if name != savedRelayFile { // left damaged for the removal below
-			if err := os.WriteFile(path, good, 0o600); err != nil {
+			if err := os.WriteFile(path, good, 0o600); err != nil { //nolint:gosec // path inside the test directory
 				t.Fatal(err)
 			}
 		}
@@ -196,7 +196,7 @@ func TestRelayConnectionReplaceNeedsConsent(t *testing.T) {
 	if removed, err := RemoveSavedRelay(dir); removed || err != nil {
 		t.Fatalf("remove = %v, %v", removed, err)
 	}
-	if raw, err := os.ReadFile(token); err != nil || string(raw) != "written-by-hand" {
+	if raw, err := os.ReadFile(token); err != nil || string(raw) != "written-by-hand" { //nolint:gosec // path inside the test directory
 		t.Fatalf("hand-written token = %q, %v", raw, err)
 	}
 
