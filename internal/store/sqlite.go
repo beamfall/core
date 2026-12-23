@@ -3466,7 +3466,7 @@ func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time
 		  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
 		  phash = CASE WHEN excluded.phash = '' THEN media_file.phash ELSE excluded.phash END,
 		  -- Refresh the cheap-triple stat (size/mtime) so a later scan can match
-		  -- it; a zero (unrecorded) value never clobbers a stored stat.
+		  -- it. A zero (unrecorded) value never clobbers a stored stat.
 		  size_bytes = CASE WHEN excluded.size_bytes = 0 THEN media_file.size_bytes ELSE excluded.size_bytes END,
 		  mtime_ms = CASE WHEN excluded.mtime_ms = 0 THEN media_file.mtime_ms ELSE excluded.mtime_ms END,
 		  missing_at_ms = NULL,

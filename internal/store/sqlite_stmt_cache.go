@@ -131,8 +131,8 @@ func (c *stmtCache) closeAll() {
 }
 
 // reusableSQL reports whether query is one data statement of moderate length.
-// Any semicolon counts as a script, even in a string literal: the driver
-// parses a script again on each run, so keeping it would gain nothing.
+// Any semicolon counts as a script, even in a comment or string literal: the
+// driver parses a script again on each run, so keeping it would gain nothing.
 func reusableSQL(query string) bool {
 	if len(query) > stmtCacheMaxSQL || strings.Contains(query, ";") {
 		return false
