@@ -88,6 +88,28 @@ describe("PIN setup (CORE-5031)", () => {
     expect(confirm).toHaveFocus();
   });
 
+  it("keeps keyboard focus in the directions fields", async () => {
+    const user = userEvent.setup();
+    render(<PinSetupForm submitLabel="Set PIN" onSave={vi.fn()} onSaved={vi.fn()} />, {
+      wrapper: I18nProvider,
+    });
+    await user.click(screen.getByRole("button", { name: copy.pinSetupDirections }));
+    const first = screen.getAllByRole("button", { name: copy.pinDirectionUp })[0];
+    await user.click(first);
+    await user.click(screen.getAllByRole("button", { name: copy.pinSetupRemoveStep })[0]);
+    expect(first).toHaveFocus();
+
+    // Seven steps, then six others: only submitting can call that a mismatch.
+    await user.keyboard("{ArrowUp}{ArrowDown}{ArrowUp}{ArrowDown}{ArrowUp}{ArrowDown}{ArrowUp}");
+    const second = screen.getAllByRole("button", { name: copy.pinDirectionUp })[1];
+    second.focus();
+    await user.keyboard("{ArrowLeft}{ArrowUp}{ArrowLeft}{ArrowUp}{ArrowLeft}{ArrowUp}");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Set PIN" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(copy.restrictionsPinMismatch);
+    expect(second).toHaveFocus();
+  });
+
   it("keeps both values when the save fails and clears them when it works", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn<(pin: string) => Promise<void>>();
@@ -105,6 +127,7 @@ describe("PIN setup (CORE-5031)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(copy.restrictionsPinNotSaved);
     expect(pin).toHaveValue("1357");
     expect(confirm).toHaveValue("1357");
+    await waitFor(() => expect(pin).toHaveFocus());
 
     await user.click(screen.getByRole("button", { name: "Set PIN" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());

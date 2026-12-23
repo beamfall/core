@@ -112,6 +112,7 @@ export function RestrictionsPin({
                 type="button"
                 variant="outline"
                 onClick={() => {
+                  setError("");
                   setSaved(false);
                   setChanging(true);
                 }}

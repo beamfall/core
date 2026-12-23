@@ -239,9 +239,10 @@ function PinPrompt({
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy || pin === "") return;
+    const entered = pin.trim();
+    if (busy || !entered) return;
     setPin("");
-    onSubmit(pin);
+    onSubmit(entered);
   }
 
   return (
@@ -264,7 +265,7 @@ function PinPrompt({
           inputClassName="h-11 text-lg"
         />
         <div className="flex w-full flex-col gap-2">
-          <PrimaryAction type="submit" disabled={busy || pin === ""}>
+          <PrimaryAction type="submit" disabled={busy || !pin.trim()}>
             {t("whosWatchingContinue")}
           </PrimaryAction>
           <SecondaryAction onClick={onBack} disabled={busy}>

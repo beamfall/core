@@ -70,7 +70,6 @@ export function PinField({
               variant="ghost"
               size="icon-sm"
               className="absolute inset-y-0 right-1 my-auto text-muted-foreground"
-              aria-pressed={visible}
               aria-label={t(visible ? hideLabel : showLabel)}
               disabled={input.disabled}
               onClick={() => setVisible(!visible)}

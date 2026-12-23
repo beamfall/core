@@ -60,9 +60,9 @@ export function LibraryLock({ libraryID }: { libraryID: string }) {
       try {
         setStatus(await fetchEncryptedLibraryStatus(libraryID, signal));
       } catch {
-        // A server without encrypted-library support, or a library outside
-        // this session's scope: there is nothing to show.
-        if (!signal?.aborted) setStatus(null);
+        // On opening: a server without encrypted-library support, or a library
+        // outside this session's scope, so there is nothing to show. After a
+        // refused action, the last status stays so the reason can be read.
       }
     },
     [libraryID],
@@ -89,6 +89,8 @@ export function LibraryLock({ libraryID }: { libraryID: string }) {
     }
   };
 
+  const clearError = () => setError("");
+
   if (!status?.provisioned) return null;
 
   return (
@@ -110,6 +112,7 @@ export function LibraryLock({ libraryID }: { libraryID: string }) {
           status={status}
           busy={busy}
           error={error}
+          onClearError={clearError}
           onUnlock={(kind, secret) =>
             run(() =>
               kind === "pin"
@@ -123,6 +126,7 @@ export function LibraryLock({ libraryID }: { libraryID: string }) {
           libraryID={libraryID}
           status={status}
           busy={busy}
+          onClearError={clearError}
           onEnroll={(pin, passphrase) => run(() => enrollLibraryPin(libraryID, pin, passphrase))}
           onRemove={() => run(() => removeLibraryPin(libraryID))}
           onLock={() => run(() => sealEncryptedLibrary(libraryID))}
@@ -138,12 +142,14 @@ function UnlockForm({
   status,
   busy,
   error,
+  onClearError,
   onUnlock,
 }: {
   libraryID: string;
   status: EncryptedLibraryStatus;
   busy: boolean;
   error: string;
+  onClearError: () => void;
   onUnlock: (kind: "pin" | "passphrase", secret: string) => Promise<boolean>;
 }) {
   const t = useT();
@@ -166,8 +172,8 @@ function UnlockForm({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!secret || busy) return;
-    await onUnlock(pinMode ? "pin" : "passphrase", secret);
     setSecret("");
+    await onUnlock(pinMode ? "pin" : "passphrase", secret);
   };
 
   return (
@@ -176,6 +182,8 @@ function UnlockForm({
         <p className="m-0 text-xs text-muted-foreground">{t("libraryLockPinNeedsPassphrase")}</p>
       )}
       <PinField
+        // A shown PIN must not leave the passphrase shown too.
+        key={pinMode ? "pin" : "passphrase"}
         ref={input}
         id={inputID}
         label={pinMode ? t("libraryLockPinLabel") : t("libraryLockPassphraseLabel")}
@@ -195,7 +203,9 @@ function UnlockForm({
           variant="link"
           size="sm"
           className="h-auto px-0 text-xs"
+          disabled={busy}
           onClick={() => {
+            onClearError();
             setUsePin(!pinMode);
             setSecret("");
           }}
@@ -211,6 +221,7 @@ function PinSettings({
   libraryID,
   status,
   busy,
+  onClearError,
   onEnroll,
   onRemove,
   onLock,
@@ -218,6 +229,7 @@ function PinSettings({
   libraryID: string;
   status: EncryptedLibraryStatus;
   busy: boolean;
+  onClearError: () => void;
   onEnroll: (pin: string, passphrase: string) => Promise<boolean>;
   onRemove: () => Promise<boolean>;
   onLock: () => Promise<boolean>;
@@ -231,12 +243,14 @@ function PinSettings({
   const [refused, setRefused] = useState(false);
   const pinInput = useRef<HTMLInputElement>(null);
   const confirmInput = useRef<HTMLInputElement>(null);
+  const passphraseInput = useRef<HTMLInputElement>(null);
   const invalid = refused && !PIN_PATTERN.test(pin);
   const mismatch =
     PIN_PATTERN.test(pin) && pin !== confirm && (refused || confirm.length >= pin.length);
   const [saved, setSaved] = useState(false);
 
   const close = () => {
+    onClearError();
     setEditing(false);
     setPin("");
     setConfirm("");
@@ -247,6 +261,8 @@ function PinSettings({
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
+    onClearError();
     if (!PIN_PATTERN.test(pin) || pin !== confirm) {
       setRefused(true);
       (PIN_PATTERN.test(pin) ? confirmInput : pinInput).current?.focus();
@@ -255,6 +271,9 @@ function PinSettings({
     if (await onEnroll(pin, passphrase)) {
       close();
       setSaved(true);
+    } else {
+      setPassphrase("");
+      passphraseInput.current?.focus();
     }
   };
 
@@ -287,6 +306,7 @@ function PinSettings({
           />
         </div>
         <PinField
+          ref={passphraseInput}
           id={`pin-passphrase-${libraryID}`}
           label={t("libraryLockCurrentPassphraseLabel")}
           passphrase
@@ -295,7 +315,7 @@ function PinSettings({
           onChange={(event) => setPassphrase(event.target.value)}
         />
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={close}>
+          <Button type="button" variant="ghost" size="sm" onClick={close} disabled={busy}>
             {t("cancel")}
           </Button>
           <Button type="submit" size="sm" disabled={!pin || !confirm || !passphrase || busy}>
@@ -330,7 +350,9 @@ function PinSettings({
           type="button"
           variant="outline"
           size="sm"
+          disabled={busy}
           onClick={() => {
+            onClearError();
             setSaved(false);
             setEditing(true);
           }}
@@ -338,7 +360,15 @@ function PinSettings({
           {status.pinEnrolled ? t("libraryLockChangePin") : t("libraryLockSetPin")}
         </Button>
       )}
-      <Button type="button" size="sm" disabled={busy} onClick={() => void onLock()}>
+      <Button
+        type="button"
+        size="sm"
+        disabled={busy}
+        onClick={() => {
+          setSaved(false);
+          void onLock();
+        }}
+      >
         <Lock className="console-nav-icon" aria-hidden />
         {t("libraryLockLockNow")}
       </Button>

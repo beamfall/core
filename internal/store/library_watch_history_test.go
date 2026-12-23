@@ -257,4 +257,15 @@ func TestWatchHistoryOffSkipsEncryptedLibraryAndChannelPlays(t *testing.T) {
 	if got := storedEvents(t, st, profile); got != events+2 {
 		t.Fatalf("stored events with history on = %d, want %d", got, events+2)
 	}
+	// Another, unencrypted Library's choice says nothing about a sealed one.
+	if err := st.SetLibraryWatchHistory(ctx, "library-archive", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SealEncryptedLibraryDB(ctx, library, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	play(media.ID, false)
+	if got := storedEvents(t, st, profile); got != events+3 {
+		t.Fatalf("stored events after sealing with history on = %d, want %d", got, events+3)
+	}
 }

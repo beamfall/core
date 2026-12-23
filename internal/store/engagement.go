@@ -279,14 +279,14 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 // mediaHistoryOffLocked reports whether the Library holding the Media keeps no
 // watch history (CORE-5034). A Media nobody can place, such as one whose
 // Encrypted Library was sealed while its last report was in flight, may belong
-// to a Library that keeps none, so it reads as off when any Library does. The
-// policy lives in the catalog for an Encrypted Library too; only its Media are
-// in its own plane. The caller holds s.mu.
+// to a Library that keeps none, so it reads as off when any Encrypted Library
+// does. The policy lives in the catalog for an Encrypted Library too; only its
+// Media are in its own plane. The caller holds s.mu.
 func (s *Store) mediaHistoryOffLocked(ctx context.Context, id MediaID) (bool, error) {
 	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
 	if errors.Is(err, errPlaneMediaNotFound) {
 		var off bool
-		err = s.catalogR.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM library WHERE watch_history = 0)").Scan(&off)
+		err = s.catalogR.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM library WHERE encrypted = 1 AND watch_history = 0)").Scan(&off)
 		return off, err
 	}
 	if err != nil {

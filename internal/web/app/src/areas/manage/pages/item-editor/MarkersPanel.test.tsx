@@ -311,6 +311,9 @@ describe("MarkersPanel unsaved edits (CORE-5036)", () => {
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
     await user.click(screen.getByRole("button", { name: "Retag 1" }));
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+    // The same tags in the other mode are a new edit.
+    await user.click(screen.getByRole("button", { name: "Replace" }));
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   });
 });
 

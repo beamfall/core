@@ -1,4 +1,4 @@
-import { type FormEvent, type Ref, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { ErrorLine } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -47,6 +47,7 @@ export function PinSetupForm({
   const busy = saving || disabled;
   const usingDirections = mode === "directions";
   const firstDirection = useRef<HTMLButtonElement>(null);
+  const confirmDirection = useRef<HTMLButtonElement>(null);
   const pinInput = useRef<HTMLInputElement>(null);
   const confirmInput = useRef<HTMLInputElement>(null);
   const value = pin.trim();
@@ -93,6 +94,17 @@ export function PinSetupForm({
     if (usingDirections) firstDirection.current?.focus();
   }, [usingDirections]);
 
+  // Saving disables the fields, which drops focus: a refused save takes it back.
+  useEffect(() => {
+    if (error && !busy) (usingDirections ? firstDirection : pinInput).current?.focus();
+  }, [error, busy, usingDirections]);
+
+  // A new confirmation is judged afresh, not as the one just refused.
+  const editConfirm: typeof setConfirm = (next) => {
+    setMismatchRefused(false);
+    setConfirm(next);
+  };
+
   function clear() {
     setPin("");
     setConfirm("");
@@ -113,7 +125,7 @@ export function PinSetupForm({
     setError("");
     if (value !== confirmation) {
       setMismatchRefused(true);
-      confirmInput.current?.focus();
+      (usingDirections ? confirmDirection : confirmInput).current?.focus();
       return;
     }
     setSaving(true);
@@ -158,8 +170,9 @@ export function PinSetupForm({
             label={t("restrictionsConfirmPin")}
             helpID={mismatch ? `${directionsHelpID} ${mismatchID}` : directionsHelpID}
             value={confirm}
-            setValue={setConfirm}
+            setValue={editConfirm}
             disabled={busy}
+            firstButtonRef={confirmDirection}
           />
         </div>
       ) : (
@@ -185,7 +198,7 @@ export function PinSetupForm({
             aria-invalid={invalidConfirm || undefined}
             aria-describedby={policyHelpID}
             value={confirm}
-            onChange={(event) => setConfirm(event.target.value)}
+            onChange={(event) => editConfirm(event.target.value)}
             disabled={busy}
             shown={shown}
             error={mismatchError}
@@ -238,7 +251,7 @@ function DirectionField({
   value: string;
   setValue: React.Dispatch<React.SetStateAction<string>>;
   disabled: boolean;
-  firstButtonRef?: Ref<HTMLButtonElement>;
+  firstButtonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT();
   return (
@@ -288,7 +301,11 @@ function DirectionField({
           size="icon"
           aria-label={t("pinSetupRemoveStep")}
           disabled={!value}
-          onClick={() => setValue((pin) => pin.slice(0, -1))}
+          onClick={() => {
+            // Removing the last step disables this button.
+            if (value.length === 1) firstButtonRef.current?.focus();
+            setValue((pin) => pin.slice(0, -1));
+          }}
         >
           ⌫
         </Button>

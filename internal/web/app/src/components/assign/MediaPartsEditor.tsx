@@ -263,7 +263,7 @@ export function MediaPartsEditor({ mediaID, onChanged, onDirtyChange }: MediaPar
               type="button"
               variant="link"
               size="sm"
-              disabled={busy}
+              disabled={busy || dirty}
               onClick={() => outcome.batchID && void onUndo(outcome.batchID)}
             >
               {t("assignPartsUndo")}

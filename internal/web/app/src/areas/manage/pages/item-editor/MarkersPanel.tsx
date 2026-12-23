@@ -697,8 +697,12 @@ function BulkSection({
     return pending && !tags.includes(pending) ? [...tags, pending] : tags;
   }, [tags, tagInput]);
   // Tags stay listed after a retag for the next selection, but they are saved by then.
-  const [savedTags, setSavedTags] = useState<string[]>([]);
-  const dirty = effectiveTags.some((tag) => !savedTags.includes(tag));
+  const edit = JSON.stringify([mode, ...effectiveTags]);
+  const [savedEdit, setSavedEdit] = useState("");
+  const dirty = effectiveTags.length > 0 && edit !== savedEdit;
+  useEffect(() => {
+    setSavedEdit((saved) => (saved === edit ? saved : ""));
+  }, [edit]);
   useEffect(() => {
     onDirtyChange(BULK_FORM, dirty);
     return () => onDirtyChange(BULK_FORM, false);
@@ -732,7 +736,7 @@ function BulkSection({
     });
     setBusy(false);
     setApplied(count - failed);
-    if (failed === 0) setSavedTags(nextTags);
+    if (failed === 0) setSavedEdit(edit);
     if (failed > 0) setError(t("markersBulkPartialFailed", { failed, count }));
     onApplied();
   };
