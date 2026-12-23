@@ -550,6 +550,7 @@ func (s *Service) transcodeEncrypted(ctx context.Context, scope auth.Scope, sour
 		StageDir:      absStageDir,
 		StageName:     fmt.Sprintf("%04d", index),
 		MaxBytes:      int64(MaxItemSize),
+		TTL:           encderiv.OfflinePackTTL,
 		ProbeDuration: s.pipeProbe,
 		PollInterval:  s.pipePoll,
 		Revoked: func(ctx context.Context) error {
