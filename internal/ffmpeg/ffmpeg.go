@@ -12,7 +12,6 @@ package ffmpeg
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -533,7 +532,7 @@ func (r *Runner) Probe(ctx context.Context, path string) (Probe, error) {
 	cmd := r.hardenedCommand(ctx, ffprobePath, readConfinement(path).ReadOnly, nil,
 		append(append([]string{
 			"-v", "error",
-			"-print_format", "json",
+			"-print_format", probeJSONFormat,
 			"-show_format",
 			"-show_streams",
 			"-show_chapters",
@@ -567,7 +566,7 @@ func (r *Runner) ProbeMetadataTags(ctx context.Context, path string, keys []stri
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"-v", "error", "-print_format", "json", "-show_entries", "format_tags=" + strings.Join(keys, ",")}
+	args := []string{"-v", "error", "-print_format", probeJSONFormat, "-show_entries", "format_tags=" + strings.Join(keys, ",")}
 	args = append(args, inputProtocolArgs()...)
 	cmd := r.hardenedCommand(ctx, ffprobePath, readConfinement(path).ReadOnly, nil, append(args, "--", path))
 	stdout, stderr, err := r.run(ctx, cmd)
@@ -575,7 +574,7 @@ func (r *Runner) ProbeMetadataTags(ctx context.Context, path string, keys []stri
 		return nil, fmt.Errorf("ffprobe tags: %s: %w", captureDetail(stdout, stderr, nil), err)
 	}
 	var doc probeDocument
-	if err := json.Unmarshal(stdout, &doc); err != nil {
+	if err := unmarshalProbe(stdout, &doc); err != nil {
 		return nil, err
 	}
 	tags := make(map[string]string, len(doc.Format.Tags))
@@ -3966,7 +3965,7 @@ type probeDocument struct {
 
 func parseProbe(data []byte, path string) (Probe, error) {
 	var doc probeDocument
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := unmarshalProbe(data, &doc); err != nil {
 		return Probe{}, fmt.Errorf("parsing ffprobe output: %w", err)
 	}
 	probe := Probe{Container: containerFrom(doc.Format.FormatName, path), embeddedArtworkStream: -1}
