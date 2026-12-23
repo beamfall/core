@@ -23,6 +23,8 @@ A scan SHALL probe an unchanged file again when its Media's title, or a parser f
 the probe, holds U+FFFD, and SHALL apply the new parse under the usual field ownership rules, keeping
 the Media's id. A file whose new parse was imported SHALL NOT be probed again for this reason while its
 content is unchanged. A file that was not reached, or could not be probed, SHALL be tried by a later scan.
+A file an operator pinned as a Part, or a motion Part, SHALL NOT be probed for this reason, since a scan
+leaves its Media as the operator arranged it.
 
 #### Scenario: A damaged artist is repaired by a rescan
 
@@ -33,6 +35,11 @@ content is unchanged. A file that was not reached, or could not be probed, SHALL
 
 - **WHEN** an operator edited the damaged field by hand
 - **THEN** the scan leaves the edited value alone
+
+#### Scenario: Pinned Parts are left alone
+
+- **WHEN** an operator combined files whose Media holds U+FFFD
+- **THEN** later scans neither probe those files for it nor change the Media's text
 
 #### Scenario: An interrupted scan resumes
 

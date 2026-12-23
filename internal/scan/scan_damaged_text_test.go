@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -279,6 +280,132 @@ func TestRescanRetriesDiscardedProbe(t *testing.T) {
 		}
 		if media.Title != step.title || prober.probes != step.probes {
 			t.Errorf("%s: title = %q, probes = %d, want %q and %d", step.name, media.Title, prober.probes, step.title, step.probes)
+		}
+	}
+}
+
+// encodingParser reads "<title>.<label>.mp3" as a labelled Version of title,
+// which its tag overrides.
+type encodingParser struct{}
+
+func (encodingParser) Parse(path string, probe ParseProbe) (ParsedMedia, bool) {
+	title := probe.Tags["artist"]
+	if title == "" {
+		title = "Song"
+	}
+	label := strings.Split(filepath.Base(path), ".")[1]
+	return ParsedMedia{Title: title, Class: "audio", VersionLabel: label}, true
+}
+
+func (encodingParser) ReadsEmbeddedTags() {}
+
+// TestRescanRepairsDamagedVersionTitle: the title comes from the first Version
+// by label, also when the walk reaches that file after another Version.
+func TestRescanRepairsDamagedVersionTitle(t *testing.T) {
+	ctx := context.Background()
+	const bad, good = "Udo J\uFFFDrgens", "Udo Jürgens"
+	root := t.TempDir()
+	prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+	names := []string{"1.MP3.mp3", "2.FLAC.mp3"}
+	for _, name := range names {
+		writeScanFile(t, root, name, []byte(name))
+		prober.artists[name] = bad
+	}
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Encodings", false, "test.encodings", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}, Revealed: true}
+	scan := func() store.Media {
+		t.Helper()
+		clear(prober.probes)
+		result, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.encodings": encodingParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root})
+		if err != nil || len(result.Files) != 2 || result.Files[0].MediaID != result.Files[1].MediaID {
+			t.Fatalf("scan = %+v, err = %v, want two Versions of one Media", result, err)
+		}
+		media, err := st.Media(ctx, result.Files[0].MediaID, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return media
+	}
+	if first := scan(); first.Title != bad {
+		t.Fatalf("first title = %q, want %q", first.Title, bad)
+	}
+	for _, name := range names {
+		prober.artists[name] = good
+	}
+	if repaired := scan(); repaired.Title != good {
+		t.Errorf("repaired title = %q, want %q", repaired.Title, good)
+	}
+	if settled := scan(); settled.Title != good || len(prober.probes) != 0 {
+		t.Errorf("settled title = %q, probes = %v, want %q and none", settled.Title, prober.probes, good)
+	}
+}
+
+// TestRescanLeavesDamagedPinnedParts: Parts an operator combined keep their
+// Media's text and are not probed for it.
+func TestRescanLeavesDamagedPinnedParts(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+	for _, name := range []string{"a.mp3", "b.mp3"} {
+		writeScanFile(t, root, name, []byte(name))
+		prober.artists[name] = "Udo J\uFFFDrgens"
+	}
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Karaoke", false, karaoke.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}, Revealed: true}
+	scan := func() Result {
+		t.Helper()
+		result, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{karaoke.PluginID: karaoke.New()}, nil, nil, Request{LibraryID: library.ID, Root: root})
+		if err != nil || len(result.Files) != 2 {
+			t.Fatalf("scan = %+v, err = %v", result, err)
+		}
+		return result
+	}
+	first := scan()
+	if _, err := st.CombineMedia(ctx, first.Files[0].MediaID, []store.MediaID{first.Files[1].MediaID}, filter, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	clear(prober.probes)
+	if scan(); len(prober.probes) != 0 {
+		t.Errorf("probes = %v, want none", prober.probes)
+	}
+}
+
+// TestRescanRepairsDamagedTextPerRoot: scanning one root of a Library leaves
+// another root's damaged files to that root's own scan.
+func TestRescanRepairsDamagedTextPerRoot(t *testing.T) {
+	ctx := context.Background()
+	roots := []string{t.TempDir(), t.TempDir()}
+	names := []string{"a.mp3", "b.mp3"}
+	prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+	for i, name := range names {
+		writeScanFile(t, roots[i], name, []byte(name))
+		prober.artists[name] = "Udo J\uFFFDrgens"
+	}
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Karaoke", false, karaoke.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, library.ID, roots); err != nil {
+		t.Fatal(err)
+	}
+	for round, want := range []int{1, 1, 0} {
+		for i, name := range names {
+			clear(prober.probes)
+			if _, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{karaoke.PluginID: karaoke.New()}, nil, nil, Request{LibraryID: library.ID, Root: roots[i]}); err != nil {
+				t.Fatal(err)
+			}
+			if prober.probes[name] != want || len(prober.probes) != want {
+				t.Errorf("round %d, root %d: probes = %v, want %d of %s", round, i, prober.probes, want, name)
+			}
 		}
 	}
 }

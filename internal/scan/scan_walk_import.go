@@ -351,6 +351,14 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		if err != nil {
 			return err
 		}
+		if task.damagedText && authoritative && mediaID == stored.MediaID {
+			// An attach writes no title, yet this file may be the first
+			// Version, whose title the Media shows. The import writes it
+			// only then (CORE-5044).
+			if _, _, err := s.st.ImportMediaFile(s.ctx, imported); err != nil {
+				return skipManagedAdmissionInFlight(err, path)
+			}
+		}
 		if err := s.refreshAttachedSidecars(mediaID, path, stored.ContentFingerprint); err != nil {
 			return err
 		}

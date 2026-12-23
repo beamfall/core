@@ -334,7 +334,8 @@ func (s *Store) MarkDamagedTextReread(ctx context.Context, id MediaID, fingerpri
 // MediaHasDamagedText reports whether the Media's title or a probe-dependent
 // parser field holds U+FFFD and its file with these bytes was not read again
 // yet (MarkDamagedTextReread). Probes before CORE-5044 stored U+FFFD in place
-// of each accented letter of a legacy tag.
+// of each accented letter of a legacy tag. It is false for a pinned or motion
+// Part, whose Media a scan does not rewrite (RefreshPinnedPart).
 func (s *Store) MediaHasDamagedText(ctx context.Context, libraryID LibraryID, id MediaID, fingerprint string) (bool, error) {
 	if libraryID == "" || id == "" {
 		return false, errors.New("library ID and media ID are required")
@@ -361,8 +362,12 @@ func (s *Store) MediaHasDamagedText(ctx context.Context, libraryID LibraryID, id
 		    AND NOT EXISTS (
 		      SELECT 1 FROM media_field_provenance r WHERE r.media_id = m.id AND r.field = ?
 		    )
+		    AND NOT EXISTS (
+		      SELECT 1 FROM media_file f
+		      WHERE f.media_id = m.id AND f.content_fingerprint = ? AND (f.part_pinned = 1 OR f.part_role = 'motion')
+		    )
 		)
-	`, id, parserOwnedProbe, damagedTextRereadPrefix+fingerprint).Scan(&damaged)
+	`, id, parserOwnedProbe, damagedTextRereadPrefix+fingerprint, fingerprint).Scan(&damaged)
 	return damaged, err
 }
 
