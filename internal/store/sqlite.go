@@ -1749,6 +1749,11 @@ func (s *Store) sessionSQL(ctx context.Context, id SessionID) (Session, error) {
 }
 
 func readSession(ctx context.Context, q queryRower, id SessionID) (Session, error) {
+	var ignored []byte
+	return readSessionWithHash(ctx, q, id, &ignored)
+}
+
+func readSessionWithHash(ctx context.Context, q queryRower, id SessionID, hash *[]byte) (Session, error) {
 	var rowID SessionID
 	var profileID ProfileID
 	var revealed, profileFixed int
@@ -1757,8 +1762,8 @@ func readSession(ctx context.Context, q queryRower, id SessionID) (Session, erro
 	var adminUntil sql.NullInt64
 	var integrationScopes string
 	err := q.QueryRowContext(ctx,
-		"SELECT id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes, profile_fixed FROM auth_session WHERE id = ?", id,
-	).Scan(&rowID, &deviceID, &profileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes, &profileFixed)
+		"SELECT id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes, profile_fixed, integration_token_hash FROM auth_session WHERE id = ?", id,
+	).Scan(&rowID, &deviceID, &profileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes, &profileFixed, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrSessionNotFound
 	}

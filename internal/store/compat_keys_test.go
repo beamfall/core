@@ -184,7 +184,7 @@ func TestProfileSettingsOptOutRollsBackWhenKeyRevocationFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := Session{
-		ID: "integration-rollback", ProfileID: "profile-default", Kind: SessionKindIntegration,
+		ID: IntegrationSessionID(testIntegrationToken), ProfileID: "profile-default", Kind: SessionKindIntegration,
 		IntegrationScopes: []IntegrationScope{IntegrationScopeRead}, ExpiresAt: time.Now().Add(time.Hour),
 	}
 	policy := AuthBackoff{Window: time.Minute, FreeAttempts: 3, BaseDelay: time.Second, MaxDelay: time.Minute}
@@ -192,7 +192,7 @@ func TestProfileSettingsOptOutRollsBackWhenKeyRevocationFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateIntegrationSession(ctx, session, true, reservation, time.Now); err != nil {
+	if err := st.CreateIntegrationSession(ctx, session, testIntegrationToken, true, reservation, time.Now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.catalogW.ExecContext(ctx, `

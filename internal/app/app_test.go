@@ -732,7 +732,7 @@ func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, profile.ID, "2468"); err != nil {
+	if err := st.SetProfileEntryPIN(ctx, profile.ID, "246813"); err != nil {
 		t.Fatal(err)
 	}
 	enabled := true
@@ -762,7 +762,7 @@ func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
 		return rec.Body.Bytes()
 	}
 	var login struct{ AccessToken string }
-	if err := json.Unmarshal(call(http.MethodPost, "Users/AuthenticateByName", "", `{"Username":"Integration","Pw":"2468"}`, http.StatusOK), &login); err != nil || login.AccessToken == "" {
+	if err := json.Unmarshal(call(http.MethodPost, "Users/AuthenticateByName", "", `{"Username":"Integration","Pw":"246813"}`, http.StatusOK), &login); err != nil || login.AccessToken == "" {
 		t.Fatal("login did not return an integration bearer")
 	}
 	public := call(http.MethodGet, "System/Info/Public", "", "", http.StatusOK)
@@ -770,7 +770,7 @@ func TestAppCompatIdentityAndRefreshSurviveRestart(t *testing.T) {
 	if err := json.Unmarshal(public, &identity); err != nil || identity.ID == "" || identity.ProductName != "Beamfall" || identity.ServerName != cfg.ServerName || identity.Version != capabilities.ReleaseVersion {
 		t.Fatalf("invalid server identity: %s", public)
 	}
-	if err := st.SetSessionRevealed(ctx, store.SessionID(login.AccessToken), true); err != nil {
+	if err := st.SetSessionRevealed(ctx, store.IntegrationSessionID(login.AccessToken), true); err != nil {
 		t.Fatal(err)
 	}
 	call(http.MethodPost, "Library/Refresh", login.AccessToken, "", http.StatusNoContent)
@@ -816,7 +816,7 @@ func TestCompatRefreshQueuesEligibleRoots(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := st.SetProfileEntryPIN(ctx, profile.ID, "2468"); err != nil {
+			if err := st.SetProfileEntryPIN(ctx, profile.ID, "246813"); err != nil {
 				t.Fatal(err)
 			}
 			enabled := true
@@ -888,11 +888,11 @@ func TestCompatRefreshQueuesEligibleRoots(t *testing.T) {
 			handler := newHandler(st, service)
 			tokens := make([]string, 2)
 			for i := range tokens {
-				session, err := service.AuthenticateIntegrationByName(ctx, "Integration", "2468", "127.0.0.1", []store.IntegrationScope{store.IntegrationScopeRefresh})
+				session, err := service.AuthenticateIntegrationByName(ctx, "Integration", "246813", "127.0.0.1", []store.IntegrationScope{store.IntegrationScopeRefresh})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := st.SetSessionRevealed(ctx, store.SessionID(session.Token), true); err != nil {
+				if err := st.SetSessionRevealed(ctx, store.IntegrationSessionID(session.Token), true); err != nil {
 					t.Fatal(err)
 				}
 				tokens[i] = session.Token

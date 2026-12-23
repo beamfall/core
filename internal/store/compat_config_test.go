@@ -121,7 +121,7 @@ func TestProfileIntegrationSignInOptIn(t *testing.T) {
 		t.Fatalf("adult opt-in = %+v, %v", profile, err)
 	}
 	session := Session{
-		ID: "integration-opt-in", ProfileID: "profile-default", Kind: SessionKindIntegration,
+		ID: IntegrationSessionID(testIntegrationToken), ProfileID: "profile-default", Kind: SessionKindIntegration,
 		IntegrationScopes: []IntegrationScope{IntegrationScopeRead}, ExpiresAt: time.Now().Add(time.Hour),
 	}
 	policy := AuthBackoff{Window: time.Minute, FreeAttempts: 3, BaseDelay: time.Second, MaxDelay: time.Minute}
@@ -129,7 +129,7 @@ func TestProfileIntegrationSignInOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateIntegrationSession(ctx, session, true, reservation, time.Now); err != nil {
+	if err := st.CreateIntegrationSession(ctx, session, testIntegrationToken, true, reservation, time.Now); err != nil {
 		t.Fatal(err)
 	}
 	if profile, err := st.SetProfileIntegrationSignIn(ctx, "profile-default", false); err != nil || profile.IntegrationSignIn {

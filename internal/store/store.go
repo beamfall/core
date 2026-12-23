@@ -2257,13 +2257,43 @@ func (s *Store) Session(ctx context.Context, id SessionID) (Session, error) {
 	return s.sessionSQL(ctx, id)
 }
 
+// IntegrationSessionID derives a public handle from a random 256-bit bearer.
+// Domain separation keeps the verifier out of scopes, listings and audits.
+func IntegrationSessionID(token string) SessionID {
+	id := sha256.Sum256([]byte("beamfall/integration-session-id/v1\x00" + token))
+	return SessionID("int_" + hex.EncodeToString(id[:]))
+}
+
+// VerifyIntegrationSession checks the verifier from the same row as the
+// session metadata. The caller still checks expiry and authorization.
+func (s *Store) VerifyIntegrationSession(ctx context.Context, token string) (Session, error) {
+	if len(token) != 64 {
+		return Session{}, ErrSessionNotFound
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return Session{}, err
+	}
+	var stored []byte
+	session, err := readSessionWithHash(ctx, s.catalogR, IntegrationSessionID(token), &stored)
+	if err != nil {
+		return Session{}, err
+	}
+	digest := sha256.Sum256([]byte(token))
+	if session.Kind != SessionKindIntegration || subtle.ConstantTimeCompare(stored, digest[:]) != 1 {
+		return Session{}, ErrSessionNotFound
+	}
+	return session, nil
+}
+
 // CreateIntegrationSession rechecks Profile eligibility, inserts a keyless,
 // non-renewable integration Session, and settles its throttle reservation in
 // one transaction. Bounded admin setup sessions may be created before opt-in;
 // now is read inside that transaction so a setup window that closed while
 // waiting for the writer refuses the insert.
-func (s *Store) CreateIntegrationSession(ctx context.Context, session Session, requireOptIn bool, reservation AuthAttemptReservation, now func() time.Time) error {
-	if session.ID == "" || session.ProfileID == "" {
+func (s *Store) CreateIntegrationSession(ctx context.Context, session Session, token string, requireOptIn bool, reservation AuthAttemptReservation, now func() time.Time) error {
+	if len(token) != 64 || session.ID != IntegrationSessionID(token) || session.ProfileID == "" {
 		return ValidationError("integration session identity is required")
 	}
 	if session.Kind != SessionKindIntegration || session.DeviceID != "" {
@@ -2328,10 +2358,11 @@ func (s *Store) CreateIntegrationSession(ctx context.Context, session Session, r
 		return ValidationError("integration setup window has closed")
 	}
 	var inserted SessionID
+	digest := sha256.Sum256([]byte(token))
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes)
-		VALUES (?, NULL, ?, 0, ?, NULL, ?, ?) RETURNING id`,
-		session.ID, session.ProfileID, timeToMillis(session.ExpiresAt), SessionKindIntegration, scopes).Scan(&inserted); err != nil {
+		INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes, integration_token_hash)
+		VALUES (?, NULL, ?, 0, ?, NULL, ?, ?, ?) RETURNING id`,
+		session.ID, session.ProfileID, timeToMillis(session.ExpiresAt), SessionKindIntegration, scopes, digest[:]).Scan(&inserted); err != nil {
 		return err
 	}
 	for _, row := range reservation.rows {

@@ -282,4 +282,6 @@ package store
 // outside entity queries. The ADR-0011 latency and scale benchmarks passed.
 // CORE-5068 adds 0198_device_oidc_subject_key on device for OIDC unlink
 // revocation, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 189
+// CORE-5068 adds 0199_integration_session_hash, verified by session primary
+// key only during compatibility authentication, outside entity queries.
+const schemaFreezeCatalogMigrations = 190
