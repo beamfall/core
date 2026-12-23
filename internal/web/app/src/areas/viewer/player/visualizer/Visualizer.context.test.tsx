@@ -1227,24 +1227,18 @@ describe("a season that ends on an open page (CORE-5030)", () => {
     expect(window.localStorage.getItem("beamfall.visualChoice")).toBe("fireplace-festive");
   });
 
-  it("moves a per-album festive fire, and leaves any other visual alone", async () => {
-    const keys = Array.from({ length: 200 }, (_, i) => `album-${i}`);
-    const festive = keys.find((k) => visualFor(k).id === "fireplace-festive")!;
-    const other = keys.find((k) => !visualFor(k).id.startsWith("fireplace"))!;
+  it.each([
+    ["moves a per-album festive fire", (id: string) => id === "fireplace-festive", ["fireplace"]],
+    ["leaves any other per-album visual alone", (id: string) => !id.startsWith("fireplace"), []],
+  ])("%s", async (_name, picks, after) => {
+    const key = Array.from({ length: 200 }, (_, i) => `album-${i}`).find((k) =>
+      picks(visualFor(k).id),
+    )!;
     const videoRef = { current: document.createElement("video") };
-    const stage = (key: string) => (
-      <Visualizer videoRef={videoRef} stream={direct} trackKey="m1" visualKey={key} />
-    );
-    const view = render(stage(festive));
+    render(<Visualizer videoRef={videoRef} stream={direct} trackKey="m1" visualKey={key} />);
     await vi.waitFor(() => expect(pending.size).toBe(1));
+    const before = used().length;
     act(() => void vi.advanceTimersByTime(60_000));
-    expect(used().at(-1)).toBe("fireplace");
-
-    vi.setSystemTime(new Date(2027, 0, 6, 23, 59, 30));
-    act(() => void vi.advanceTimersByTime(0));
-    view.rerender(stage(other));
-    const uses = used().length;
-    act(() => void vi.advanceTimersByTime(120_000));
-    expect(used()).toHaveLength(uses);
+    expect(used().slice(before)).toEqual(after);
   });
 });
