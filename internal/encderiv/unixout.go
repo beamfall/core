@@ -211,7 +211,7 @@ func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.
 func unixSocketDir() (string, error) {
 	var lastErr error
 	for _, parent := range []string{os.TempDir(), "/tmp"} {
-		dir, err := os.MkdirTemp(parent, "bfo-")
+		dir, err := os.MkdirTemp(parent, socketDirPrefix+strconv.Itoa(os.Getpid())+"-")
 		if err != nil {
 			lastErr = err
 			continue
@@ -220,6 +220,7 @@ func unixSocketDir() (string, error) {
 			dir = resolved
 		}
 		if len(dir)+1+unixLongestName < sunPathMax {
+			liveSocketDirs.Store(dir, struct{}{})
 			return dir, nil
 		}
 		_ = os.Remove(dir)
@@ -501,10 +502,19 @@ func (o *unixOutput) releaseSlot() { <-o.slots }
 // holds unpublished stays bounded however far the encoder could run ahead.
 // The hold ends when publication catches up or the encoder has exited, and
 // counts as upload progress, so the idle timeout does not fail the upload
-// it deliberately stalled. It reports false once the output stops or the
-// run fails.
+// it deliberately stalled. The hold is bounded by the token's own deadline:
+// a window that never advances fails the run with ErrExpired at the TTL
+// instead of pinning the connection and its staged scratch past it. It
+// reports false once the output stops or the run fails.
 func (o *unixOutput) awaitWindow(k int) bool {
 	held := false
+	var expiry *time.Timer
+	var expired <-chan time.Time
+	defer func() {
+		if expiry != nil {
+			expiry.Stop()
+		}
+	}()
 	for {
 		o.stageMu.Lock()
 		if o.limit == nil || o.stageClosed || k <= o.stored+unixSegmentWindow {
@@ -517,6 +527,15 @@ func (o *unixOutput) awaitWindow(k int) bool {
 		wake := o.advanced
 		o.stageMu.Unlock()
 		held = true
+		if expiry == nil {
+			remaining := o.e.deadline.Sub(o.e.now())
+			if remaining <= 0 {
+				o.e.expire()
+				return false
+			}
+			expiry = time.NewTimer(remaining)
+			expired = expiry.C
+		}
 		select {
 		case <-wake:
 		case <-o.drained:
@@ -525,6 +544,9 @@ func (o *unixOutput) awaitWindow(k int) bool {
 		case <-o.done:
 			return false
 		case <-o.e.Failed():
+			return false
+		case <-expired:
+			o.e.expire()
 			return false
 		}
 	}
@@ -888,6 +910,7 @@ func (o *unixOutput) abort() {
 func (o *unixOutput) close() {
 	o.loops.Wait()
 	_ = os.RemoveAll(o.dir)
+	liveSocketDirs.Delete(o.dir)
 }
 
 // boxCheck passes a media upload through while checking that it is a

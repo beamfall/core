@@ -19,8 +19,24 @@ import (
 const (
 	// StageSuffix names a job's encrypted staging file inside its directory.
 	StageSuffix = ".stage"
-	// DefaultTTL bounds a token's whole life.
+	// DefaultTTL bounds a token's whole life when a caller names no kind of
+	// its own. Every caller should pass the TTL of its kind (below): a token
+	// that outlives its work is a longer window for a leaked URL.
 	DefaultTTL = 12 * time.Hour
+	// Per-kind token lifetimes. Each bounds the slowest honest run of its
+	// kind, not the typical one.
+	//
+	// SubtitleTTL covers one in-memory subtitle extraction.
+	SubtitleTTL = 30 * time.Minute
+	// AssetTTL covers one in-memory asset capture (a poster frame, a trickplay
+	// sheet).
+	AssetTTL = time.Hour
+	// PrecomputeTTL covers one background HLS rendition precompute.
+	PrecomputeTTL = 8 * time.Hour
+	// LiveTTL covers one live encoder run.
+	LiveTTL = 8 * time.Hour
+	// OfflinePackTTL covers one offline-pack item transcode.
+	OfflinePackTTL = 12 * time.Hour
 	// DefaultIdleTimeout ends a token nobody has used for this long.
 	DefaultIdleTimeout = 60 * time.Second
 	// DefaultPollInterval is how often a running job re-checks authorization.
@@ -75,6 +91,12 @@ type Job struct {
 	TTL          time.Duration
 	IdleTimeout  time.Duration
 	PollInterval time.Duration
+	// SkipVerifyStage omits the extra decrypting pass that proves the staging
+	// file still matches the bytes hashed as they streamed. A caller that
+	// never reads Result.SHA256 (it only consumes Open, which authenticates
+	// every chunk and the exact length as it reads) saves one full read of the
+	// staging file. SHA256 then returns nil.
+	SkipVerifyStage bool
 	// Revoked reports a non-nil error once the job is no longer authorized.
 	// It is checked before the job starts, throughout, and once more at the
 	// end; any error revokes.
@@ -129,13 +151,22 @@ type Result struct {
 	index    []byte
 	size     int64
 	sha      [sha256.Size]byte
+	// hashed is false when the job skipped the verification pass, so sha was
+	// never computed.
+	hashed bool
 }
 
 // Size is the final layout's length in bytes.
 func (r *Result) Size() int64 { return r.size }
 
-// SHA256 is the final layout's digest.
-func (r *Result) SHA256() []byte { return append([]byte(nil), r.sha[:]...) }
+// SHA256 is the final layout's digest, or nil when the job set
+// SkipVerifyStage and so never computed it.
+func (r *Result) SHA256() []byte {
+	if !r.hashed {
+		return nil
+	}
+	return append([]byte(nil), r.sha[:]...)
+}
 
 // Open returns the final layout: the stream with its segment index placed
 // before the first fragment. The reader fails if the staging file no longer
@@ -237,16 +268,18 @@ func run(parent context.Context, job *Job, file *os.File, path string, key []byt
 	if job.MaxBytes > 0 && finalLen > job.MaxBytes {
 		return nil, secret, ErrTooLarge
 	}
-	var body [sha256.Size]byte
-	copy(body[:], scan.sum.Sum(nil))
-	sum, err := verifyStage(path, key, scan.insertAt, index, scan.n, body)
-	if err != nil {
-		return nil, secret, err
+	var sum [sha256.Size]byte
+	if !job.SkipVerifyStage {
+		var body [sha256.Size]byte
+		copy(body[:], scan.sum.Sum(nil))
+		if sum, err = verifyStage(path, key, scan.insertAt, index, scan.n, body); err != nil {
+			return nil, secret, err
+		}
 	}
 	if err := job.Revoked(parent); err != nil {
 		return nil, secret, ErrRevoked
 	}
-	return &Result{path: path, key: key, insertAt: scan.insertAt, index: index, size: finalLen, sha: sum}, secret, nil
+	return &Result{path: path, key: key, insertAt: scan.insertAt, index: index, size: finalLen, sha: sum, hashed: !job.SkipVerifyStage}, secret, nil
 }
 
 // probeSource measures the source through the job's own endpoint, so the
@@ -340,6 +373,7 @@ func firstFailure(ctx context.Context, ep *endpoint, encryptErr, transcodeErr er
 // final layout's digest.
 func verifyStage(path string, key []byte, insertAt int64, index []byte, bodyLen int64, bodySum [sha256.Size]byte) ([sha256.Size]byte, error) {
 	var none [sha256.Size]byte
+	verifyStageHook()
 	reader, err := openFinal(path, key, insertAt, index, bodyLen+int64(len(index)))
 	if err != nil {
 		return none, err
@@ -360,6 +394,10 @@ func verifyStage(path string, key []byte, insertAt int64, index []byte, bodyLen 
 }
 
 var errStageMismatch = errors.New("encderiv: staging file does not match the transcoder output")
+
+// verifyStageHook is called as each verification pass starts. Tests use it to
+// prove a job that sets SkipVerifyStage runs none.
+var verifyStageHook = func() {}
 
 // splitHasher hashes the final layout and, separately, the body without the
 // index, so one pass proves both.

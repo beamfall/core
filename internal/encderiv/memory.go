@@ -62,11 +62,17 @@ type memSegment struct {
 	// segments in flight to readers at the time.
 	data []byte
 	mod  time.Time
+	// charged and runBytes are what the upload that made this segment added
+	// to the live upload caps (liveRunUploadBytes, liveSessionUploadBytes); an
+	// eviction hands them back. Zero for a segment Put in directly.
+	charged  int64
+	runBytes *int64
 }
 
 // memSession is one LiveSession's share of the store.
 type memSession struct {
 	dir     string
+	live    *LiveSession
 	used    int64
 	dropped bool
 	spilled bool
@@ -118,7 +124,7 @@ func (s *LiveSession) UseMemory(m *SegmentMemory) error {
 		return errors.New("encderiv: session directory already uses segment memory")
 	}
 	s.memory = m
-	s.mem = &memSession{dir: s.dir}
+	s.mem = &memSession{dir: s.dir, live: s}
 	m.sessions[s.dir] = s.mem
 	return nil
 }
@@ -149,23 +155,27 @@ func (m *SegmentMemory) DropDir(dir string) {
 }
 
 // EvictIf releases the segments held directly in dir whose name drop accepts,
-// and returns how many it released.
+// and returns how many it released. An evicted segment's bytes stop counting
+// against the live upload caps: they no longer exist anywhere.
 func (m *SegmentMemory) EvictIf(dir string, drop func(name string) bool) int {
 	if m == nil {
 		return 0
 	}
 	dir = filepath.Clean(dir)
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	n := 0
+	var evicted []*memSegment
 	for path, seg := range m.files {
 		if filepath.Dir(path) == dir && drop(filepath.Base(path)) {
 			m.removeLocked(path, seg)
-			n++
+			evicted = append(evicted, seg)
 		}
 	}
-	m.stats.Evicted += uint64(n)
-	return n
+	m.stats.Evicted += uint64(len(evicted))
+	m.mu.Unlock()
+	for _, seg := range evicted {
+		seg.refundUploadBudget()
+	}
+	return len(evicted)
 }
 
 // Open returns a reader over the segment held at path.
@@ -213,21 +223,40 @@ func (m *SegmentMemory) List(dir string) []fs.DirEntry {
 }
 
 // Evict releases the segment held at path and reports whether one was held.
-// Readers that already opened it keep their copy.
+// Readers that already opened it keep their copy. The segment's bytes stop
+// counting against the live upload caps.
 func (m *SegmentMemory) Evict(path string) bool {
 	if m == nil {
 		return false
 	}
 	path = filepath.Clean(path)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	seg := m.files[path]
 	if seg == nil {
+		m.mu.Unlock()
 		return false
 	}
 	m.removeLocked(path, seg)
 	m.stats.Evicted++
+	m.mu.Unlock()
+	seg.refundUploadBudget()
 	return true
+}
+
+// refundUploadBudget hands back to the run and session upload caps what the
+// upload that made this segment charged. Only a segment held purely in
+// memory comes here: a spilled upload is a file on disk and keeps its charge.
+// It takes the session's upload lock, so the caller must not hold the
+// store's.
+func (seg *memSegment) refundUploadBudget() {
+	if seg.charged <= 0 || seg.runBytes == nil || seg.owner == nil || seg.owner.live == nil {
+		return
+	}
+	s := seg.owner.live
+	s.uploadMu.Lock()
+	*seg.runBytes = max(0, *seg.runBytes-seg.charged)
+	s.uploadedBytes = max(0, s.uploadedBytes-seg.charged)
+	s.uploadMu.Unlock()
 }
 
 // Put publishes data at path for the session that owns dir, first writer wins:
@@ -257,7 +286,7 @@ func (m *SegmentMemory) Put(dir, path string, data []byte) (bool, error) {
 		m.noteSpillLocked(owner, n, "put")
 		return false, nil
 	}
-	m.publishLocked(owner, path, data)
+	m.publishLocked(owner, path, data, 0, nil)
 	return true, nil
 }
 
@@ -291,8 +320,8 @@ func (m *SegmentMemory) removeLocked(path string, seg *memSegment) {
 	m.releaseLocked(seg.owner, int64(len(seg.data)))
 }
 
-func (m *SegmentMemory) publishLocked(owner *memSession, path string, data []byte) {
-	m.files[path] = &memSegment{owner: owner, data: data, mod: m.now()}
+func (m *SegmentMemory) publishLocked(owner *memSession, path string, data []byte, charged int64, runBytes *int64) {
+	m.files[path] = &memSegment{owner: owner, data: data, mod: m.now(), charged: charged, runBytes: runBytes}
 	m.stats.Stored++
 	m.stats.StoredBytes += int64(len(data))
 	if m.changed != nil {
@@ -368,6 +397,9 @@ type memUpload struct {
 
 	buf      []byte
 	reserved int64
+	// charged and runBytes are what the upload added to the live upload caps.
+	charged  int64
+	runBytes *int64
 	root     *os.Root
 	part     string
 	file     *os.File
@@ -465,7 +497,7 @@ func (u *memUpload) commit() error {
 		u.reserved = 0
 		return ErrLiveSessionClosed
 	}
-	m.publishLocked(u.s.mem, u.path, data)
+	m.publishLocked(u.s.mem, u.path, data, u.charged, u.runBytes)
 	u.buf, u.reserved = nil, 0
 	return nil
 }
@@ -555,7 +587,9 @@ func (s *LiveSession) stageMemory(rel string, body io.Reader, runBytes *int64, a
 	}
 	// The upload budget counts every byte; only spilled bytes are admitted to
 	// disk.
-	err = u.finish(s.encrypt(&liveUploadWriter{dst: u, session: s, runBytes: runBytes, overhead: liveUploadFileOverhead}, body, rel))
+	w := &liveUploadWriter{dst: u, session: s, runBytes: runBytes, overhead: liveUploadFileOverhead}
+	err = u.finish(s.encrypt(w, body, rel))
+	u.charged, u.runBytes = w.charged, runBytes
 	if err == nil && s.isCutoff() {
 		err = ErrLiveSessionClosed
 	}

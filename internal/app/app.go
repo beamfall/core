@@ -1410,7 +1410,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Precomputed renditions of an Unsealed Encrypted Library go through the
 	// same helper (CORE-1963). Set before any job worker runs; the precompute
 	// job closure reads the handler at call time.
-	precomputeHandler.Encrypted = encryptedPrecomputeGenerator{content: appLibEncryptDBCipher{manager: libEncryptManager}, runner: ffmpegRunner}
+	// Sweep the socket directories a crashed server left behind before any
+	// session can start.
+	sweepEncderivOrphans(logger)
+	precomputeHandler.Encrypted = newEncryptedPrecomputeGenerator(logger, appLibEncryptDBCipher{manager: libEncryptManager}, ffmpegRunner)
 	precomputeHandler.Sealed = sealedPredicate
 	precomputeSchedules.setSealed(sealedPredicate)
 	artworkService.SetSealed(sealedPredicate)
