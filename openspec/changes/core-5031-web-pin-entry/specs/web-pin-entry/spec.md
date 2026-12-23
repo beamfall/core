@@ -7,12 +7,12 @@ SHALL offer a control that shows and hides the value. When an entered PIN is ref
 SHALL be announced and linked to the field, the field SHALL be empty, and it SHALL take focus. This
 SHALL hold when the refusal reloads the session.
 
-#### Scenario: Wrong PIN in Manage › Restrictions
+#### Scenario: Wrong Restrictions PIN on the Restrictions page
 
-- **WHEN** a manager submits a wrong Restrictions PIN and the session reloads
+- **WHEN** a person submits a wrong Restrictions PIN and the session reloads
 - **THEN** the page shows the reason at the PIN field, which is empty and focused
 
-#### Scenario: Wrong or throttled PIN when switching Profile in Manage
+#### Scenario: Wrong or throttled PIN when switching Profile
 
 - **WHEN** the server refuses the entry PIN as wrong or throttled
 - **THEN** the PIN prompt for that Profile is open with the reason inside it

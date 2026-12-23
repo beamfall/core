@@ -184,3 +184,34 @@ func TestOfflineReplayFromBeforeAHistoryDeletionIsNotRecorded(t *testing.T) {
 		t.Fatalf("deleted history came back: %+v ok=%v err=%v", progress, ok, err)
 	}
 }
+
+func TestPlaysWithWatchHistoryOffAreTerminalAndSilent(t *testing.T) {
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	obs := &fakeWatchedObserver{}
+	h.SetWatchedObserver(obs)
+	if err := st.SetLibraryWatchHistory(t.Context(), "library-local", false); err != nil {
+		t.Fatal(err)
+	}
+	before := engagementInvalidations(t, st, "profile-default")
+
+	out := replay(t, h, replayBody(t, map[string]any{"eventID": "evt-off", "mediaID": "media-alpha", "positionSeconds": 120, "durationSeconds": 120, "completed": true, "playedAtMS": time.Now().Add(-time.Hour).UnixMilli()}))
+	if out.Rejected != 1 || out.Applied != 0 || out.Duplicates != 0 {
+		t.Fatalf("replay = %+v, want rejected so the client drops the event", out)
+	}
+	if reason := out.Results[0].Reason; reason == nil || *reason != "this Library keeps no watch history" {
+		t.Fatalf("rejected reason = %v", reason)
+	}
+	for _, position := range []int{40, 120} {
+		report := fmt.Sprintf(`{"query":"mutation R($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int){ reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds){ positionSeconds } }","variables":{"mediaID":"media-alpha","positionSeconds":%d,"durationSeconds":120}}`, position)
+		if _, errs := post(t, h, report, authorizeViewer); len(errs) != 0 {
+			t.Fatalf("reportPlayback errors = %#v", errs)
+		}
+	}
+	if obs.count() != 0 {
+		t.Fatalf("watched observer fired %d times, want none", obs.count())
+	}
+	if got := engagementInvalidations(t, st, "profile-default") - before; got != 0 {
+		t.Fatalf("engagement invalidations = %d, want none", got)
+	}
+}

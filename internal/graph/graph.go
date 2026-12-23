@@ -6130,7 +6130,7 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 	}
 	paused := report.Paused != nil && *report.Paused && !finished
 	seq, prevDirty := h.stagePlaybackDirty(scope.ProfileID)
-	progress, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
+	progress, exists, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
 	if err != nil {
 		if !paused {
 			h.clearPlaybackPaused(scope, media.ID)
@@ -6142,7 +6142,7 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 	// write: the readback can match the stale prior while other pages already
 	// display that report's value, so this write must still invalidate them.
 	raced := scope.ProfileID != "" && seq != seqBefore+1
-	changed := raced || !priorExists ||
+	changed := raced || priorExists != exists ||
 		progress.PositionSeconds != priorProgress.PositionSeconds ||
 		progress.DurationSeconds != priorProgress.DurationSeconds ||
 		progress.Watched != priorProgress.Watched

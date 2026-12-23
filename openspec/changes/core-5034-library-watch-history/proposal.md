@@ -14,7 +14,8 @@ others, such as personal recordings, has no way to say so short of deleting hist
   `setLibraryWatchHistory` writes it and records it in Activity.
 - While it is off, plays from that Library leave nothing behind: no history entry, resume position,
   automatic watched mark, play count or scrobble. This holds for online reports, offline replay and
-  plays on a shared Player.
+  plays on a shared Player. The play queue is not history: it keeps its current entry until it is
+  cleared.
 - History already kept is not deleted, and a person can still mark an item watched, rate it or
   favorite it. Live sessions still show what is playing now.
 

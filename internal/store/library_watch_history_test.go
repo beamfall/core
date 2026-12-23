@@ -196,3 +196,54 @@ func TestWatchHistoryOffSkipsPlayerAttribution(t *testing.T) {
 		t.Fatalf("Alice's progress recorded with history off: ok=%v err=%v", ok, err)
 	}
 }
+
+// The Encrypted Library's Media lives in its own database, so the setting is
+// found through the Media's Library rather than beside the Media row.
+func TestWatchHistoryOffSkipsEncryptedLibraryAndChannelPlays(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const library, profile = LibraryID("library-local"), ProfileID("profile-default")
+	if err := st.SetLibraryBacking(ctx, library, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, library, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, encryptedImport(library, "sha256:history-off", "/enc/history-off.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	play := func(id MediaID, channel bool) {
+		t.Helper()
+		if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+			ProfileID: profile, MediaID: id, PositionSeconds: 300, DurationSeconds: 1000, ChannelContext: channel,
+		}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []LibraryID{library, "library-archive"} {
+		if err := st.SetLibraryWatchHistory(ctx, id, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := storedEvents(t, st, profile)
+	play(media.ID, false)
+	play("media-archive", true)
+	if got := storedEvents(t, st, profile); got != events {
+		t.Fatalf("stored events with history off = %d, want %d", got, events)
+	}
+	for _, id := range []LibraryID{library, "library-archive"} {
+		if err := st.SetLibraryWatchHistory(ctx, id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	play(media.ID, false)
+	play("media-archive", true)
+	if got := storedEvents(t, st, profile); got != events+2 {
+		t.Fatalf("stored events with history on = %d, want %d", got, events+2)
+	}
+}
