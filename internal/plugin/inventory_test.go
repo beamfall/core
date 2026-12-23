@@ -735,7 +735,7 @@ func TestInventoryConfiguredRegistryTrustAndInterruptedPromotion(t *testing.T) {
 	req := signedRegistryRequest(t, inventoryBundle("custom-registry"), false)
 	req.RegistryID = "custom"
 	roots := PluginTrustRoots{}
-	option := WithRegistryTrustVerifier(dir, roots, nil)
+	option := WithRegistryTrustVerifier(dir, roots)
 	inv, err := OpenInventory(dir, nil, option)
 	if err != nil {
 		t.Fatal(err)
@@ -800,9 +800,16 @@ func TestOpenInventoryTrustReverification(t *testing.T) {
 		t.Fatalf("OpenInventory with valid roots: %v", err)
 	}
 
-	// Revoking the author key fails closed on reboot.
-	if _, err := OpenInventory(dir, nil, WithTrustRootsVerifier(req.Roots, []string{"author-test"})); !errors.Is(err, ErrInventoryTrust) {
-		t.Fatalf("OpenInventory with revoked author err = %v, want ErrInventoryTrust", err)
+	// A revoked package stays available for removal but cannot execute.
+	revoked, err := OpenInventory(dir, nil, WithTrustRootsVerifier(req.Roots, []string{"author-test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active, _, err := revoked.Apply(); err != nil || len(active) != 0 {
+		t.Fatalf("revoked plugin loaded: %v %v", bundleIDs(active), err)
+	}
+	if err := revoked.StageRemove(bundle.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	// Removing trust roots fails closed on reboot.

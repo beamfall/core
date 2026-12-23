@@ -122,7 +122,10 @@ type Host struct {
 	telemetry *telemetryStore
 	breaker   *circuitBreakerRegistry
 
-	mu         sync.RWMutex
+	mu sync.RWMutex
+	// Serialize reconcilers without delaying live revocation behind compilation.
+	reconcile  sync.Mutex
+	revoked    map[sdk.ID]bool
 	closed     bool
 	modules    map[sdk.ID]loadedModule
 	nextInvSeq uint64
@@ -173,6 +176,7 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		modules:    map[sdk.ID]loadedModule{},
 		inFlight:   map[sdk.ID]map[uint64]context.CancelFunc{},
 		stateUsers: make(map[sdk.ID]chan struct{}),
+		revoked:    make(map[sdk.ID]bool),
 	}, nil
 }
 
@@ -210,6 +214,8 @@ func manifestDigest(manifest plugin.BFPManifest) [32]byte {
 
 // LoadModule verifies manifest metadata and precompiles wasmBytes for pluginID.
 func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.BFPManifest, wasmBytes []byte) error {
+	h.reconcile.Lock()
+	defer h.reconcile.Unlock()
 	caps, err := validateModuleSpec(pluginID, manifest, wasmBytes)
 	if err != nil {
 		return err
@@ -231,6 +237,11 @@ func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.
 	mHash := manifestDigest(manifest)
 
 	h.mu.Lock()
+	if h.revoked[pluginID] {
+		h.mu.Unlock()
+		_ = compiled.Close(context.Background())
+		return fmt.Errorf("%w: revoked plugin %s", ErrModuleNotLoaded, pluginID)
+	}
 	if h.closed {
 		h.mu.Unlock()
 		_ = compiled.Close(context.Background())
@@ -261,6 +272,8 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 	if h == nil {
 		return ErrModuleNotLoaded
 	}
+	h.reconcile.Lock()
+	defer h.reconcile.Unlock()
 	h.mu.RLock()
 	if h.closed {
 		h.mu.RUnlock()
@@ -320,19 +333,26 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 		cleanupNew()
 		return errors.New("WASM runtime host is closed")
 	}
-	old := h.modules
-	h.modules = next
-	h.mu.Unlock()
-
+	// A revoke can race compilation or precede a stale caller's snapshot.
+	// Filter at publication and never iterate a published map unlocked.
+	var discarded []wazero.CompiledModule
+	for id, entry := range next {
+		if h.revoked[id] {
+			delete(next, id)
+			if entry.compiled != prevSnapshot[id].compiled {
+				discarded = append(discarded, entry.compiled)
+			}
+		}
+	}
 	kept := make(map[wazero.CompiledModule]bool, len(next))
 	for _, entry := range next {
 		if entry.compiled != nil {
 			kept[entry.compiled] = true
 		}
 	}
-	for _, entry := range old {
+	for _, entry := range h.modules {
 		if entry.compiled != nil && !kept[entry.compiled] {
-			_ = entry.compiled.Close(context.Background())
+			discarded = append(discarded, entry.compiled)
 		}
 	}
 	for id := range prevSnapshot {
@@ -345,6 +365,11 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 		if !hadPrev || prev.wasmHash != nextMod.wasmHash || prev.manifestHash != nextMod.manifestHash {
 			h.breaker.reset(id)
 		}
+	}
+	h.modules = next
+	h.mu.Unlock()
+	for _, compiled := range discarded {
+		_ = compiled.Close(context.Background())
 	}
 	return nil
 }
@@ -386,6 +411,8 @@ func (h *Host) UnloadModule(ctx context.Context, pluginID sdk.ID) error {
 	if h == nil {
 		return nil
 	}
+	h.reconcile.Lock()
+	defer h.reconcile.Unlock()
 	h.mu.Lock()
 	prev, ok := h.modules[pluginID]
 	delete(h.modules, pluginID)
@@ -399,13 +426,15 @@ func (h *Host) UnloadModule(ctx context.Context, pluginID sdk.ID) error {
 
 // RevokePlugin implements ADR-0241 D5.2 Live Revocation Halt: it immediately
 // cancels all in-flight invocation contexts for pluginID (with no drain) and
-// unloads its compiled module.
+// unloads its compiled module. Only a fresh host after verified restart
+// can admit this ID again.
 func (h *Host) RevokePlugin(pluginID string) error {
 	if h == nil || pluginID == "" {
 		return nil
 	}
 	id := sdk.ID(pluginID)
 	h.mu.Lock()
+	h.revoked[id] = true
 	cancels := h.inFlight[id]
 	delete(h.inFlight, id)
 	prev, ok := h.modules[id]

@@ -386,12 +386,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		_ = st.Close()
 		return nil, fmt.Errorf("load plugin trust roots: %w", err)
 	}
-	revokedAuthorKeyIDs := plugin.CachedRevokedAuthorKeyIDs(cfg.DataDir, trustRoots)
 	jobWake := newJobWake()
 	st.SetJobEnqueueObserver(jobWake.notify)
 	inventory, err := plugin.OpenInventory(filepath.Join(cfg.DataDir, "plugins", "inventory"), executableBundles,
 		ScrobbleCredentialRefOption(hooks.ScrobbleAdapters),
-		plugin.WithRegistryTrustVerifier(cfg.DataDir, trustRoots, revokedAuthorKeyIDs),
+		plugin.WithRegistryTrustVerifier(cfg.DataDir, trustRoots),
 		plugin.WithWASMPreflight(preflightWASMModule),
 		plugin.WithRecoveryAlertHandler(func(alert string, quarantined []plugin.InventoryEntry) {
 			logger.Error("plugin boot crash recovery reverted inventory", "alert", alert, "quarantined", len(quarantined))
@@ -431,7 +430,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, fmt.Errorf("load incompatible plugin inventory: %w", err)
 	}
 	for _, incompatible := range incompatiblePlugins {
-		logger.Warn("stored plugin not loaded: SDK range excludes the embedded plugin SDK",
+		logger.Warn("stored plugin not loaded",
 			"plugin", incompatible.Bundle.ID, "reason", incompatible.Reason())
 	}
 	// Enforce the Console's plugin-activation overrides (migration 0035): the
@@ -2067,6 +2066,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		workerActionRunner.Store(&integrationActionRunnerHolder{runner: integrationMgr})
 	}
 	addonMgr := plugin.NewAddonManager(cfg.DataDir, inventory, trustRoots)
+	if wasmHost != nil {
+		addonMgr.SetRevocationHandler(wasmHost.RevokePlugin)
+	}
 	graphHandler.SetAddonManager(addonMgr)
 	if wasmHost != nil {
 		graphHandler.SetPluginHotReloader(&wasmHotReloader{

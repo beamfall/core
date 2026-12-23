@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 
 	sdk "github.com/beamfall/plugin-sdk"
 	"github.com/beamfall/plugin-sdk/catalogindex"
@@ -141,6 +142,7 @@ type preflightExcludedEntry struct {
 }
 
 type Inventory struct {
+	activeMu   sync.RWMutex
 	dir        string
 	executable []Bundle
 	// executableRefs are credential refs executable-owned plugins claim
@@ -224,6 +226,20 @@ func OpenInventory(dir string, executable []Bundle, opts ...InventoryOption) (*I
 	return inventory, nil
 }
 
+// Published states are immutable. Live revocation can read a snapshot without
+// waiting for a staged package to finish preflight.
+func (i *Inventory) snapshot() inventoryState {
+	i.activeMu.RLock()
+	defer i.activeMu.RUnlock()
+	return i.active
+}
+
+func (i *Inventory) publish(state inventoryState) {
+	i.activeMu.Lock()
+	defer i.activeMu.Unlock()
+	i.active = state
+}
+
 func (i *Inventory) Stage(req StageBundleRequest) (InventoryEntry, error) {
 	if IsBFP(req.Artifact) {
 		pkg, err := ParseBFP(req.Artifact)
@@ -265,7 +281,10 @@ func (i *Inventory) Stage(req StageBundleRequest) (InventoryEntry, error) {
 		return InventoryEntry{}, fmt.Errorf("load staged plugin inventory: %w", err)
 	}
 	if !found {
-		target = cloneInventoryState(i.active)
+		target = cloneInventoryState(i.snapshot())
+	}
+	if i.effectiveTrust(entry).State == PluginRevoked {
+		return InventoryEntry{}, fmt.Errorf("%w: revoked author", ErrInventoryTrust)
 	}
 	target.dropExcluded(bundle.ID)
 	target.Entries = upsertInventoryEntry(target.Entries, bundle.ID, entry)
@@ -322,7 +341,7 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 	if err := saveInventoryState(i.activePath(), promoted); err != nil {
 		return current, false, fmt.Errorf("promote staged plugin inventory: %w", err)
 	}
-	i.active = cloneInventoryState(promoted)
+	i.publish(cloneInventoryState(promoted))
 	if err := i.markPendingPromotion(); err != nil {
 		return candidate, true, fmt.Errorf("record pending plugin promotion: %w", err)
 	}
@@ -339,8 +358,9 @@ func (i *Inventory) Dir() string {
 
 // ActiveEntries returns a cloned slice of active dynamic inventory entries.
 func (i *Inventory) ActiveEntries() []InventoryEntry {
-	out := make([]InventoryEntry, len(i.active.Entries))
-	for idx, entry := range i.active.Entries {
+	entries := i.snapshot().Entries
+	out := make([]InventoryEntry, len(entries))
+	for idx, entry := range entries {
 		cloned := entry
 		cloned.Artifact = append([]byte(nil), entry.Artifact...)
 		cloned.Envelope = append([]byte(nil), entry.Envelope...)
@@ -377,7 +397,7 @@ func (i *Inventory) StageRemove(id ID) error {
 		return fmt.Errorf("load staged plugin inventory: %w", err)
 	}
 	if !found {
-		target = cloneInventoryState(i.active)
+		target = cloneInventoryState(i.snapshot())
 	}
 	filtered := make([]InventoryEntry, 0, len(target.Entries))
 	removed := target.dropExcluded(id)
@@ -434,11 +454,12 @@ func (i *Inventory) StageRollback() (int, error) {
 // because their SDK range excludes the embedded plugin SDK, as well as any
 // staged WASM packages excluded by promotion preflight.
 func (i *Inventory) Incompatible() ([]IncompatiblePlugin, error) {
-	_, incompatible, err := i.validate(i.active)
+	active := i.snapshot()
+	_, incompatible, err := i.validate(active)
 	if err != nil {
 		return nil, err
 	}
-	for _, failed := range incompatibleFromExcludedEntries(i.active.Excluded) {
+	for _, failed := range incompatibleFromExcludedEntries(active.Excluded) {
 		if _, active := i.findActiveEntry(failed.Bundle.ID); !active {
 			incompatible = append(incompatible, failed)
 		}
@@ -447,13 +468,14 @@ func (i *Inventory) Incompatible() ([]IncompatiblePlugin, error) {
 }
 
 func (i *Inventory) ActiveStandings() (map[ID]PluginStanding, error) {
-	standings := make(map[ID]PluginStanding, len(i.active.Entries))
-	for _, entry := range i.active.Entries {
-		bundle, err := validateInventoryEntryWithVerifier(entry, i.trustVerifier)
+	entries := i.snapshot().Entries
+	standings := make(map[ID]PluginStanding, len(entries))
+	for _, entry := range entries {
+		bundle, trust, err := i.checkEntry(entry)
 		if err != nil {
 			return nil, err
 		}
-		standings[bundle.ID] = PluginStanding{Provenance: entry.Provenance, TrustState: entry.Trust.State}
+		standings[bundle.ID] = PluginStanding{Provenance: entry.Provenance, TrustState: trust.State}
 	}
 	return standings, nil
 }
@@ -478,11 +500,18 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 	loadable := make([]Bundle, 0, len(state.Entries))
 	var incompatible []IncompatiblePlugin
 	for _, entry := range state.Entries {
-		bundle, err := validateInventoryEntryWithVerifier(entry, i.trustVerifier)
+		bundle, trust, err := i.checkEntry(entry)
 		if err != nil {
 			return nil, nil, err
 		}
 		recorded = append(recorded, bundle)
+		if trust.State == PluginRevoked {
+			incompatible = append(incompatible, IncompatiblePlugin{
+				Bundle: bundle, Standing: PluginStanding{Provenance: entry.Provenance, TrustState: PluginRevoked},
+				reason: "plugin author key revoked",
+			})
+			continue
+		}
 		if !sdk.CompatibleWithSDK(bundle, sdk.Version) {
 			incompatible = append(incompatible, IncompatiblePlugin{
 				Bundle:   bundle,
@@ -585,11 +614,26 @@ func validateInventoryAdditions(executable, staged []Bundle, entries []Inventory
 	return validateSetupCredentialRefClaims(executable, staged, executableRefs)
 }
 
-func validateInventoryEntry(entry InventoryEntry) (Bundle, error) {
-	return validateInventoryEntryWithVerifier(entry, nil)
+func (i *Inventory) effectiveTrust(entry InventoryEntry) PluginTrustAssessment {
+	if i.trustVerifier != nil && entry.Trust.State != PluginRevoked {
+		return i.trustVerifier(entry)
+	}
+	return entry.Trust
 }
 
-func validateInventoryEntryWithVerifier(entry InventoryEntry, verifier InventoryTrustVerifier) (Bundle, error) {
+func (i *Inventory) checkEntry(entry InventoryEntry) (Bundle, PluginTrustAssessment, error) {
+	bundle, err := validateInventoryEntry(entry)
+	if err != nil {
+		return Bundle{}, PluginTrustAssessment{}, err
+	}
+	trust := i.effectiveTrust(entry)
+	if trust != entry.Trust && trust.State != PluginRevoked {
+		return Bundle{}, trust, fmt.Errorf("%w: stored trust %q does not match re-verified trust %q", ErrInventoryTrust, entry.Trust.State, trust.State)
+	}
+	return bundle, trust, nil
+}
+
+func validateInventoryEntry(entry InventoryEntry) (Bundle, error) {
 	if IsBFP(entry.Artifact) {
 		pkg, err := ParseBFP(entry.Artifact)
 		if err != nil {
@@ -620,12 +664,6 @@ func validateInventoryEntryWithVerifier(entry InventoryEntry, verifier Inventory
 	}
 	if !validInventoryProvenance(entry) {
 		return Bundle{}, fmt.Errorf("plugin inventory provenance %q is invalid for %s origin with %s trust", entry.Provenance, entry.Origin, entry.Trust.State)
-	}
-	if verifier != nil {
-		reassessed := verifier(entry)
-		if reassessed != entry.Trust {
-			return Bundle{}, fmt.Errorf("%w: stored trust %q does not match re-verified trust %q", ErrInventoryTrust, entry.Trust.State, reassessed.State)
-		}
 	}
 	return bundle, nil
 }
@@ -665,8 +703,8 @@ type ActiveWASMModule struct {
 // inventory whose declared Bundle SDK range is compatible with sdk.Version.
 func (i *Inventory) ActiveWASMModules() ([]ActiveWASMModule, error) {
 	modules := make([]ActiveWASMModule, 0)
-	for _, entry := range i.active.Entries {
-		if !IsBFP(entry.Artifact) {
+	for _, entry := range i.snapshot().Entries {
+		if !IsBFP(entry.Artifact) || i.effectiveTrust(entry).State == PluginRevoked {
 			continue
 		}
 		pkg, err := ParseBFP(entry.Artifact)
@@ -693,7 +731,10 @@ func (i *Inventory) ActiveWASMModules() ([]ActiveWASMModule, error) {
 // artifact digest, so a hot reload can report which of them went live.
 func (i *Inventory) ActiveDeclarativeDigests() (map[ID]string, error) {
 	out := make(map[ID]string)
-	for _, entry := range i.active.Entries {
+	for _, entry := range i.snapshot().Entries {
+		if i.effectiveTrust(entry).State == PluginRevoked {
+			continue
+		}
 		bundle, err := decodeInventoryBundle(entry.Artifact)
 		if err != nil {
 			return nil, err
@@ -933,7 +974,7 @@ func incompatibleFromExcludedEntries(entries []preflightExcludedEntry) []Incompa
 }
 
 func (i *Inventory) findActiveEntry(id ID) (InventoryEntry, bool) {
-	for _, entry := range i.active.Entries {
+	for _, entry := range i.snapshot().Entries {
 		bundle, err := decodeInventoryBundle(entry.Artifact)
 		if err == nil && bundle.ID == id {
 			return entry, true
@@ -950,7 +991,7 @@ func (i *Inventory) preflightStagedWASM(staged inventoryState) (inventoryState, 
 	}
 	var excluded []preflightExcludedEntry
 	for _, entry := range staged.Entries {
-		if !IsBFP(entry.Artifact) {
+		if !IsBFP(entry.Artifact) || i.effectiveTrust(entry).State == PluginRevoked {
 			promoted.Entries = append(promoted.Entries, entry)
 			continue
 		}
@@ -1097,7 +1138,7 @@ func (i *Inventory) completePendingRollback(state *bootRecoveryState) (BootRecov
 	if err := saveInventoryHistory(i.historyPath(), hist); err != nil {
 		return BootRecoveryResult{}, fmt.Errorf("update plugin inventory history during crash recovery: %w", err)
 	}
-	i.active = target
+	i.publish(target)
 	state.PromotionID = target.PromotionID
 
 	state.PendingPromo = false

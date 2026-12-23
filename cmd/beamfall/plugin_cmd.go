@@ -126,10 +126,9 @@ func openCLIAddonManagerWithCoreOnly(dataDir string, coreOnly bool) (*plugin.Add
 	if err != nil {
 		return nil, err
 	}
-	revokedAuthorKeyIDs := plugin.CachedRevokedAuthorKeyIDs(cleaned, roots)
 	inv, err := plugin.OpenInventory(invDir, builtins,
 		app.ScrobbleCredentialRefOption(hooks.ScrobbleAdapters),
-		plugin.WithRegistryTrustVerifier(cleaned, roots, revokedAuthorKeyIDs),
+		plugin.WithRegistryTrustVerifier(cleaned, roots),
 	)
 	if err != nil {
 		return nil, err

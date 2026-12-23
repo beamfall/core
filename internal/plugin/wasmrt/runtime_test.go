@@ -27,6 +27,7 @@ import (
 	"github.com/beamfall/core/internal/pluginsurface"
 	sdk "github.com/beamfall/plugin-sdk"
 	"github.com/beamfall/plugin-sdk/catalogindex"
+	"github.com/tetratelabs/wazero"
 )
 
 var (
@@ -1302,6 +1303,75 @@ func TestWASMCapabilitiesWave1AndWave15E2E(t *testing.T) {
 	if _, err := host.MetadataSearch(ctx, "cap-child", MetadataSearchRequest{Query: "X"}); !errors.Is(err, ErrCapabilityDenied) {
 		t.Fatalf("expected ErrCapabilityDenied for child MetadataSearch, got %v", err)
 	}
+}
+
+type pausedCompiler struct {
+	wazero.Runtime
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (p *pausedCompiler) CompileModule(ctx context.Context, wasm []byte) (wazero.CompiledModule, error) {
+	close(p.entered)
+	select {
+	case <-p.resume:
+		return p.Runtime.CompileModule(ctx, wasm)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestRevokePluginDuringSync(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	host, err := NewHost(ctx, HostOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close(context.Background()) }()
+	target := plugin.ActiveWASMModule{
+		Bundle:    testWASMBundle("revoked"),
+		Manifest:  plugin.BFPManifest{Runtime: plugin.BFPRuntimeWasmWASIV1, ABIVersion: plugin.BFPABIVersion},
+		WasmBytes: []byte{0, 'a', 's', 'm', 1, 0, 0, 0},
+	}
+	other := target
+	other.Bundle = testWASMBundle("other")
+	if err := host.SyncModules(ctx, []plugin.ActiveWASMModule{target}); err != nil {
+		t.Fatal(err)
+	}
+	barrier := &pausedCompiler{host.rt, make(chan struct{}), make(chan struct{})}
+	host.rt = barrier
+	done := make(chan error, 1)
+	stale := []plugin.ActiveWASMModule{target, other}
+	go func() { done <- host.SyncModules(ctx, stale) }()
+	select {
+	case <-barrier.entered: // target reused; bystander still compiling
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := host.RevokePlugin(string(target.Bundle.ID)); err != nil {
+		t.Fatal(err)
+	}
+	close(barrier.resume)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	host.rt = barrier.Runtime
+	check := func() {
+		t.Helper()
+		if got := host.LoadedIDs(); !slices.Equal(got, []sdk.ID{other.Bundle.ID}) {
+			t.Fatalf("loaded: %v", got)
+		}
+	}
+	check()
+	if err := host.SyncModules(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := host.LoadModule(ctx, target.Bundle.ID, target.Manifest, target.WasmBytes); !errors.Is(err, ErrModuleNotLoaded) {
+		t.Fatalf("reload revoked: %v", err)
+	}
+	check()
 }
 
 func TestRevokePluginLiveHalt(t *testing.T) {
