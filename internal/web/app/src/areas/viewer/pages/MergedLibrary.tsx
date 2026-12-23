@@ -400,6 +400,7 @@ function useNativeMatches(copies: Hit[], members: Member[], ratings: boolean) {
   }, [scope, attempt]);
   return {
     matches: result?.scope === scope ? result.matches : undefined,
+    pending: copies.length > 0 && result?.scope !== scope,
     retry: result?.scope === scope && !result.matches ? () => retry((n) => n + 1) : undefined,
   };
 }
@@ -812,8 +813,8 @@ export function MergedLibrary({
     ([h]) => !h.item.engagement?.completed && (h.item.engagement?.positionSeconds ?? 0) > 0,
   );
   const showLibrary = tab === "all";
-  // Linked titles are left out until they are matched, so a failed match is not an empty result.
-  const settled = complete && !resolved.retry;
+  // Linked titles are left out until they are matched, so an empty view means nothing before then.
+  const settled = complete && !resolved.pending && !resolved.retry;
   const scoped = members.filter((m) => !source || memberKey(m) === source);
   const groups = new Map<string, CatalogIndex["choices"]>();
   for (const choice of catalog?.choices ?? []) {
@@ -877,8 +878,14 @@ export function MergedLibrary({
           libraryID={localMembers[0]?.id ?? ""}
         />
       )}
-      {resolved.retry && !(songbook && !tab) && (
-        <Button className="self-start" onClick={resolved.retry}>
+      {(resolved.retry || native.retry) && !(songbook && !tab) && (
+        <Button
+          className="self-start"
+          onClick={() => {
+            resolved.retry?.();
+            native.retry?.();
+          }}
+        >
           {t("tryAgain")}
         </Button>
       )}
@@ -1032,7 +1039,6 @@ export function MergedLibrary({
               ]}
             />
           )}
-          {native.retry && <Button onClick={native.retry}>{t("tryAgain")}</Button>}
           {queueActions(items)}
           {indexed ? (
             <>

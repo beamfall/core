@@ -245,6 +245,37 @@ func TestOfflineEngagementStaleEventKeepsUntimedNewerState(t *testing.T) {
 	}
 }
 
+// A Channel play that left a direct position alone does not time it, so an
+// offline direct play between the two still moves it (ADR-0214 B).
+func TestOfflineEngagementChannelGrazeDoesNotHideNewerPlay(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	play := PlaybackProgress{ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: 100, DurationSeconds: 1200}
+	if err := st.UpsertPlaybackProgress(ctx, play, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	playedAt := time.Now()
+	time.Sleep(5 * time.Millisecond)
+	play.PositionSeconds, play.ChannelContext = 50, true
+	if err := st.UpsertPlaybackProgress(ctx, play, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ApplyOfflineEngagementEvent(ctx, offlineEvent("profile-default", "evt-between", 300, false, playedAt)); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustProgress(t, st, "profile-default"); got.PositionSeconds != 300 {
+		t.Fatalf("position = %d, want 300 from the offline play after the direct one", got.PositionSeconds)
+	}
+	older := offlineEvent("profile-default", "evt-before", 30, false, playedAt.Add(-time.Hour))
+	if _, err := st.ApplyOfflineEngagementEvent(ctx, older); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustProgress(t, st, "profile-default"); got.PositionSeconds != 300 {
+		t.Fatalf("position = %d, want 300 kept over an older offline play", got.PositionSeconds)
+	}
+}
+
 // An import moves updated_at_ms without moving the position, so it must not
 // make an offline play that is newer than the position look stale.
 func TestOfflineEngagementImportDoesNotHideNewerPlay(t *testing.T) {

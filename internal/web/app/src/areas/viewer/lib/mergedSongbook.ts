@@ -278,7 +278,7 @@ export function songCatalog(
       total,
       letters,
       failed,
-      fields: previous?.infos[i].fields ?? fields,
+      fields: failed ? [] : (previous?.infos[i].fields ?? fields),
     }));
     const index = indexes(infos);
     if (opening) onFailed(failed);

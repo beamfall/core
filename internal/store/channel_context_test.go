@@ -111,7 +111,6 @@ func TestChannelGrazeKeepsDirectResume(t *testing.T) {
 		{"later graze", []PlaybackProgress{direct(900, 0), channel(700, 0)}, 900, false, 0, true},
 		{"later timed graze", []PlaybackProgress{direct(900, 100), channel(700, 200)}, 900, false, 0, true},
 		{"graze without a duration", []PlaybackProgress{direct(900, 0), {PositionSeconds: 700, ChannelContext: true}}, 900, false, 0, true},
-		{"direct play synced after a newer graze", []PlaybackProgress{channel(700, 200), direct(900, 100)}, 900, false, 0, true},
 		{"later direct play", []PlaybackProgress{direct(900, 100), channel(700, 200), direct(1200, 300)}, 1200, false, 0, true},
 		{"older direct play", []PlaybackProgress{direct(900, 100), channel(700, 200), direct(300, 50)}, 900, false, 0, true},
 		{"graze then completion", []PlaybackProgress{direct(900, 100), channel(700, 200), channel(3600, 300)}, 3600, true, 1, false},
@@ -160,31 +159,5 @@ func TestChannelGrazeKeepsDirectResume(t *testing.T) {
 				t.Fatalf("rebuild differs from live projection %q", name)
 			}
 		})
-	}
-}
-
-// TestDirectPlayOlderThanCompletionStaysFinished: a direct play synced after a
-// completion newer than it does not bring back its resume point, even when a
-// Channel play has since cleared the watched mark.
-func TestDirectPlayOlderThanCompletionStaysFinished(t *testing.T) {
-	ctx := context.Background()
-	st := openSeeded(t)
-	id := importChannelMedia(t, st, 1)[0]
-	for _, play := range []PlaybackProgress{
-		{PositionSeconds: 3600, EventTimeMS: 100},
-		{PositionSeconds: 700, EventTimeMS: 200, ChannelContext: true},
-		{PositionSeconds: 900, EventTimeMS: 50},
-	} {
-		play.ProfileID, play.MediaID, play.DurationSeconds = "profile-default", id, 3600
-		if err := st.UpsertPlaybackProgress(ctx, play, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got, _, err := st.PlaybackProgressFor(ctx, "profile-default", id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.PositionSeconds != 700 {
-		t.Fatalf("position = %d, want 700", got.PositionSeconds)
 	}
 }

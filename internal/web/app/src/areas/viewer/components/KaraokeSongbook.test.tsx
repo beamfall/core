@@ -923,9 +923,16 @@ describe("when hides empty whole pages of a linked library", () => {
   it("opens on what it can read when a library fails on the way", async () => {
     const here = { id: LIBRARY, title: "Songs", source: local, pluginID: "karaoke" };
     const { catalog, failed } = hiding(500, 0, 300, [here]);
-    fetchLibraryItems.mockResolvedValueOnce(page(SONGS)).mockRejectedValue(Error("offline"));
+    const fields = [{ field: "language", values: ["fr"], counts: [3] }];
+    fetchLibraryItems
+      .mockResolvedValueOnce({
+        ...page(SONGS),
+        facets: { fields } as unknown as LibraryItemsPage["facets"],
+      })
+      .mockRejectedValue(Error("offline"));
     const first = await catalog.read(request);
     expect(first.items[0].id).toBe("s300");
+    expect(first.facets.fields).toEqual([]);
     expect(first.reset).toBeUndefined();
     expect(failed).toHaveBeenLastCalledWith([local]);
     // Later pages leave it out too, as when it fails at the start.

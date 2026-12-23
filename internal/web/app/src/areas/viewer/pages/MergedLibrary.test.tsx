@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { MemoryRouter, Route, Routes, useParams, useSearchParams } from "react-router";
@@ -12,6 +12,7 @@ import type { MuteInfo } from "@/lib/graphql/types";
 import * as viewer from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
 import * as actions from "../actions/SourceActions";
+import type { CatalogIndex } from "../lib/catalogIndexes";
 import { covered } from "../lib/sourceCatalog";
 import { useLibraryViewPlan } from "./LibraryViews";
 import { browseRows, MergedLibrary as Grid, useLibrarySelection } from "./MergedLibrary";
@@ -311,6 +312,7 @@ it.each([
   ["the landing page's shelves", "", "", true],
   ["a shelf", "", "?shelf=recent", true],
   ["the full list", "all", "", false],
+  ["a category", "categories", "?bucket=drama", false],
 ] as const)(
   "offers another try when matching linked titles fails on %s",
   async (_, tab, search, shelved) => {
@@ -330,6 +332,7 @@ it.each([
       source: { kind: "recent" },
       artworkSlot: "poster",
     };
+    let fail = (_: Error) => {};
     const spies = [
       vi.spyOn(actions, "usePersonal").mockReturnValue({
         get: () => ({}),
@@ -342,7 +345,14 @@ it.each([
       }),
       vi.spyOn(manage, "fetchCollections").mockResolvedValue([]),
       vi.spyOn(api, "graphql").mockResolvedValue({ m0: card }),
-      vi.spyOn(viewer, "fetchMutes").mockRejectedValueOnce(Error("offline")).mockResolvedValue([]),
+      vi
+        .spyOn(viewer, "fetchMutes")
+        .mockReturnValueOnce(
+          new Promise((_, reject) => {
+            fail = reject;
+          }),
+        )
+        .mockResolvedValue([]),
       vi.spyOn(viewer, "fetchSourceItems").mockResolvedValue([card]),
       vi
         .spyOn(directory, "useDirectory")
@@ -358,6 +368,17 @@ it.each([
               rows={[[linked]]}
               shelves={shelved ? [{ section, rows: [[linked]] }] : undefined}
               tab={tab}
+              catalog={
+                tab === "categories"
+                  ? ({
+                      choices: [],
+                      selected: { key: "drama", name: "Drama" },
+                      pending: false,
+                      failed: [],
+                      retry: () => {},
+                    } as unknown as CatalogIndex)
+                  : undefined
+              }
               mode="poster"
               chooseMode={() => {}}
               busy={false}
@@ -370,6 +391,9 @@ it.each([
           </MemoryRouter>
         </I18nProvider>,
       );
+      // Nor is it an empty result while the match is still on its way.
+      expect(screen.queryByText("No matching titles")).toBeNull();
+      act(() => fail(Error("offline")));
       const again = await screen.findByRole("button", { name: "Try again" });
       expect(screen.queryByRole("link", { name: /^First/ })).toBeNull();
       expect(screen.queryByText("No matching titles")).toBeNull();
@@ -381,6 +405,75 @@ it.each([
     }
   },
 );
+
+it("offers one try again when linked titles and hidden items both fail", async () => {
+  const user = userEvent.setup();
+  const id = "media-sha256-0123456789abcdef";
+  const linked = {
+    ...first,
+    source: "Production",
+    item: { ...first.item, libraryID: "b", id, engagement: undefined },
+  };
+  const card = { ...first.item, id, kind: "media", libraryID: "a" };
+  const owners = members.map((m) => ({ ...m, pluginID: "audiobook" }));
+  const mutes = vi.spyOn(viewer, "fetchMutes").mockRejectedValue(Error("offline"));
+  const spies = [
+    mutes,
+    vi.spyOn(actions, "usePersonal").mockReturnValue({
+      get: () => ({}),
+      lists: [],
+      load: vi.fn(),
+      retry: vi.fn(),
+      update: vi.fn(),
+      pending: () => false,
+      failed: () => false,
+    }),
+    vi.spyOn(manage, "fetchCollections").mockResolvedValue([]),
+    vi.spyOn(api, "graphql").mockResolvedValue({ m0: card }),
+    vi.spyOn(viewer, "fetchSourceItems").mockResolvedValue([card]),
+    vi.spyOn(viewer, "fetchMedia").mockResolvedValue({ ...card, favorited: false }),
+    vi
+      .spyOn(directory, "useDirectory")
+      .mockReturnValue({ members: owners } as ReturnType<typeof directory.useDirectory>),
+  ];
+  try {
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/shared/Production/b/all"]}>
+          <MergedLibrary
+            title="Books"
+            members={[owners[1]]}
+            rows={[[linked]]}
+            tab="all"
+            mode="poster"
+            chooseMode={() => {}}
+            busy={false}
+            complete
+            canPlay={() => true}
+            play={() => {}}
+            itemKey={(h) => h.item.id}
+            footer={null}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await screen.findByRole("button", { name: "Try again" });
+    await user.click(screen.getByRole("combobox", { name: "My library" }));
+    const before = mutes.mock.calls.length;
+    await user.click(await screen.findByRole("option", { name: "Hidden items" }));
+    await waitFor(() => expect(mutes.mock.calls.length).toBeGreaterThan(before));
+    // Both reads have failed by now, and one button covers them.
+    await act(async () => {});
+    mutes.mockResolvedValue([
+      { kind: "media", targetID: id, includeDescendants: false, mutedAt: "now" },
+    ]);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("link", { name: /^First/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+});
 
 it.each(["", "&q=First", "recommended", "&shelf=recent"])(
   "applies native mutes and membership to linked results %s",
