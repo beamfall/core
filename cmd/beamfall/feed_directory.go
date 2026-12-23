@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -363,9 +364,11 @@ func (s *feedDirectorySearcher) FetchResponse(ctx context.Context, rawURL string
 		if err != nil {
 			return feeds.Response{}, err
 		}
+		header := resp.Header.Clone()
+		boundDirectoryRetryAfter(header, s.now())
 		return feeds.Response{
 			StatusCode: resp.StatusCode,
-			Header:     resp.Header,
+			Header:     header,
 			Body:       resp.Body,
 		}, nil
 	}
@@ -377,6 +380,31 @@ func (s *feedDirectorySearcher) FetchResponse(ctx context.Context, rawURL string
 		StatusCode: http.StatusOK,
 		Body:       data,
 	}, nil
+}
+
+// Saturate before converting to a duration. Even a decimal too large for
+// uint64 is a valid delay, while signs and fractional seconds are not.
+func boundDirectoryRetryAfter(header http.Header, now time.Time) {
+	const maxSeconds = 15 * 60
+	values := header.Values("Retry-After")
+	if len(values) != 1 {
+		header.Del("Retry-After")
+		return
+	}
+	raw := strings.Trim(values[0], " \t")
+	seconds := 0
+	if raw != "" && strings.Trim(raw, "0123456789") == "" {
+		for _, digit := range raw {
+			seconds = min(maxSeconds, seconds*10+int(digit-'0'))
+		}
+	} else if at, err := http.ParseTime(raw); err == nil {
+		delay := min(15*time.Minute, max(0, at.Sub(now)))
+		seconds = int((delay + time.Second - 1) / time.Second)
+	} else {
+		header.Del("Retry-After")
+		return
+	}
+	header.Set("Retry-After", strconv.Itoa(seconds))
 }
 
 func (s *feedDirectorySearcher) fetchDocument(ctx context.Context, rawURL string, headers map[string]string) ([]byte, *url.URL, error) {

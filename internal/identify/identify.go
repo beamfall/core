@@ -388,13 +388,40 @@ func (s *Service) appliedTitle(ctx context.Context, mediaID store.MediaID, plugi
 // empty (free-text-only search). The query may be empty when mediaID is set —
 // a fingerprint-driven scraper queries by content identity, not text.
 func (s *Service) Search(ctx context.Context, pluginID, scraperID, query string, mediaID store.MediaID) ([]Candidate, error) {
-	return s.search(ctx, pluginID, scraperID, query, mediaID, 0, s.mediaHints(ctx, mediaID, pluginID))
+	return s.SearchYear(ctx, pluginID, scraperID, query, mediaID, 0)
 }
 
 // SearchYear is Search with a year the operator supplied, filling a
 // SearchTemplate's {year} slot with the same no-results retry without it.
 // A year of zero or less behaves exactly like Search.
 func (s *Service) SearchYear(ctx context.Context, pluginID, scraperID, query string, mediaID store.MediaID, year int) ([]Candidate, error) {
+	// An operator's replacement query must not be shadowed by a stale hint.
+	if mediaID != "" && strings.TrimSpace(query) == "" {
+		_, spec, err := s.spec(pluginID, scraperID)
+		if err != nil {
+			return nil, err
+		}
+		if len(spec.LookupByIDRecordIDPaths) != 0 {
+			parsed, ok, err := s.ParsedMediaFor(ctx, mediaID, pluginID)
+			if err != nil {
+				return nil, err
+			}
+			if ok && sdk.ValidateParseHints(parsed) == nil {
+				id, err := s.resolvedHint(ctx, pluginID, mediaID, spec, parsed.ProviderIDs)
+				if err != nil {
+					return nil, err
+				}
+				if id != "" {
+					candidate, err := s.Lookup(ctx, pluginID, scraperID, id, mediaID)
+					if err != nil {
+						return nil, err
+					}
+					candidate.ID = id
+					return []Candidate{candidate}, nil
+				}
+			}
+		}
+	}
 	return s.search(ctx, pluginID, scraperID, query, mediaID, max(year, 0), s.mediaHints(ctx, mediaID, pluginID))
 }
 

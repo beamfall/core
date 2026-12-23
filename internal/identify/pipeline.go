@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -235,15 +236,16 @@ func skipped(reason string) AutoOutcome {
 //  5. otherwise writes an Unmatched-queue row (the recoverable path) and applies
 //     nothing.
 //
-// A plugin with no registered scorer Skips (keeps the manual-only behaviour
-// ADR-0044 §2 specifies until a scorer ships). fingerprint is the scanned file's
+// A plugin without a scorer never searches automatically. An explicit auto
+// policy can opt into exact identifier resolution. fingerprint is the scanned file's
 // content fingerprint, used only for the pin read; "" skips the pin check.
 func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, pluginID, fingerprint string, parsed ParsedMedia) (AutoOutcome, error) {
 	if mediaID == "" {
 		return AutoOutcome{}, errors.New("identify: media ID is required")
 	}
-	if _, ok := s.scorers[pluginID]; !ok {
-		return skipped(SkipNoScorer), nil // no scorer → manual-only (ADR-0044 §2)
+	_, scored := s.scorers[pluginID]
+	if !scored && len(parsed.ProviderIDs) == 0 {
+		return skipped(SkipNoScorer), nil
 	}
 	if s.queue == nil {
 		return skipped(SkipNotWired), nil // pipeline not wired
@@ -257,6 +259,29 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	bundle, ok := s.bundles.Bundle(plugin.ID(pluginID))
 	if !ok {
 		return skipped(SkipNoBundle), nil
+	}
+	if bundle.IdentificationPolicy == sdk.IdentificationPolicyQueue {
+		return s.QueueManual(ctx, mediaID, pluginID, fingerprint, parsed)
+	}
+	if bundle.IdentificationPolicy == sdk.IdentificationPolicyAuto && len(parsed.ProviderIDs) != 0 && sdk.ValidateParseHints(parsed) == nil {
+		for _, spec := range bundle.Scrapers {
+			if class := impliedClass(spec); class != "" && class != parsed.Class {
+				continue
+			}
+			id, err := s.resolvedHint(ctx, pluginID, mediaID, spec, parsed.ProviderIDs)
+			if err != nil {
+				return AutoOutcome{}, err
+			}
+			if id != "" {
+				outcome, applied, err := s.applyHintIDs(ctx, mediaID, pluginID, fingerprint, spec, parsed, []string{id})
+				if err != nil || applied {
+					return outcome, err
+				}
+			}
+		}
+	}
+	if !scored {
+		return skipped(SkipNoScorer), nil
 	}
 	scraper, ok := s.searchableScraperForClass(pluginID, bundle, parsed.Class, parsed.Hints)
 	if !ok {
@@ -322,6 +347,39 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	return AutoOutcome{Queued: true, ScraperID: scraper.ID, Decision: decision}, nil
 }
 
+type recordResolver interface {
+	ResolveRecordID(context.Context, plugin.ScraperSpec, string, string, scrape.Variables) (string, error)
+}
+
+func (s *Service) resolvedHint(ctx context.Context, pluginID string, mediaID store.MediaID, spec plugin.ScraperSpec, ids map[string]string) (string, error) {
+	resolver, ok := s.engine.(recordResolver)
+	if !ok || len(spec.LookupByIDRecordIDPaths) == 0 || scrape.NamesParent(spec) || (spec.OptionalAuth && !s.credentialAvailable(spec.AuthRef)) {
+		return "", nil
+	}
+	var providers []string
+	for provider, path := range spec.LookupByIDRecordIDPaths {
+		if path != "" && spec.LookupByIDTemplate[provider] != "" && strings.TrimSpace(ids[provider]) != "" {
+			providers = append(providers, provider)
+		}
+	}
+	sort.Strings(providers)
+	for _, provider := range providers {
+		vars, err := s.variables(ctx, mediaID)
+		if err != nil {
+			return "", err
+		}
+		vars.PluginID = pluginID
+		id, err := resolver.ResolveRecordID(ctx, spec, provider, strings.TrimSpace(ids[provider]), vars)
+		if status, ok := scrape.HTTPStatus(err); ok && ctx.Err() == nil && (status == http.StatusNotFound || status == http.StatusGone) {
+			continue
+		}
+		if err != nil || id != "" {
+			return id, err
+		}
+	}
+	return "", nil
+}
+
 func containsFold(values []string, target string) bool {
 	for _, v := range values {
 		if strings.EqualFold(strings.TrimSpace(v), target) {
@@ -336,6 +394,10 @@ func containsFold(values []string, target string) bool {
 // Unresolved hints fall through to search; implausible NFO years need review.
 func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, pluginID, fingerprint string, scraper plugin.ScraperSpec, parsed ParsedMedia) (AutoOutcome, bool, error) {
 	ids := nativeHintIDs(scraper, parsed.ProviderIDs)
+	return s.applyHintIDs(ctx, mediaID, pluginID, fingerprint, scraper, parsed, ids)
+}
+
+func (s *Service) applyHintIDs(ctx context.Context, mediaID store.MediaID, pluginID, fingerprint string, scraper plugin.ScraperSpec, parsed ParsedMedia, ids []string) (AutoOutcome, bool, error) {
 	if len(ids) == 0 {
 		return AutoOutcome{}, false, nil
 	}

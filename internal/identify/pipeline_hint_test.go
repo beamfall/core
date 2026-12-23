@@ -2,14 +2,87 @@ package identify_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
+	"github.com/beamfall/core/internal/store"
 	sdk "github.com/beamfall/plugin-sdk"
 )
+
+type parsedHintSource struct{ fakeTitles }
+
+func (*parsedHintSource) ParsedMedia(context.Context, store.MediaID, string) (identify.ParsedMedia, bool, error) {
+	return hintedParse("603"), true, nil
+}
+
+func TestResolvedProviderHintUsesNativeID(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.RequestURI() {
+		case "/find?external=603":
+			fmt.Fprint(w, `{"items":[{"key":"native"}]}`)
+		case "/movie/native":
+			fmt.Fprint(w, `{"title":"Resolved"}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name                       string
+		policy                     sdk.IdentificationPolicy
+		pinned, auth, manual, want bool
+	}{
+		{name: "explicit", policy: sdk.IdentificationPolicyAuto, want: true},
+		{name: "manual", manual: true, want: true},
+		{name: "no scorer"},
+		{name: "queue", policy: sdk.IdentificationPolicyQueue},
+		{name: "pinned", policy: sdk.IdentificationPolicyAuto, pinned: true},
+		{name: "missing credential", policy: sdk.IdentificationPolicyAuto, auth: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests.Store(0)
+			spec := autoScraper()
+			spec.Kind, spec.Endpoint = "http-json", server.URL
+			spec.LookupByIDTemplate = map[string]string{"tmdb": "/find?external={id}"}
+			spec.LookupByIDRecordIDPaths = map[string]string{"tmdb": "items.0.key"}
+			spec.OptionalAuth, spec.AuthRef = tc.auth, ""
+			if tc.auth {
+				spec.AuthRef = "credential"
+			}
+			bundles := demoBundles(spec)
+			bundle := bundles["demo"]
+			bundle.IdentificationPolicy = tc.policy
+			bundles["demo"] = bundle
+			st := &fakeStore{provenance: &fakeProvenanceStore{}}
+			s := identify.NewService(scrape.New(scrape.WithInsecureLoopback()), bundles, st)
+			s.SetAutoStores(&fakeQueue{}, fakePins{pinned: tc.pinned, found: tc.pinned})
+			s.SetMediaTitles(&parsedHintSource{})
+			if tc.manual {
+				got, err := s.Search(t.Context(), "demo", spec.ID, "", "item")
+				if err != nil || len(got) != 1 || got[0].ID != "native" || st.calls != 0 {
+					t.Fatalf("manual lookup %+v %v writes=%d", got, err, st.calls)
+				}
+			} else {
+				got, err := s.AutoIdentify(t.Context(), "item", "demo", "fp", hintedParse("603"))
+				if err != nil || got.Applied != tc.want || (tc.want && st.provenance.byMedia["item"].candidateID != "native") {
+					t.Fatalf("auto lookup %+v %v provenance=%+v", got, err, st.provenance)
+				}
+			}
+			if (tc.want && requests.Load() != 2) || (!tc.want && requests.Load() != 0) {
+				t.Fatalf("provider requests %d", requests.Load())
+			}
+		})
+	}
+}
 
 // hintEngine resolves lookups from a fixed record set (any other ID is the
 // provider's 404) and counts searches, so a test can prove a hint skipped them.

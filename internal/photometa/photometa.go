@@ -42,7 +42,7 @@ var ErrMalformed = errors.New("photometa: malformed image")
 
 // ErrUnstrippable reports a container or format whose metadata cannot be
 // reliably stripped (for example CR3, RAF, GIF, MKV/WebM/AVI, EOI-less JPEG,
-// non-VP8X WebP with trailing chunks, or a movie with timed telemetry tracks).
+// non-VP8X WebP with trailing chunks, or a clip with timed telemetry tracks).
 // Callers refuse to serve or export it while stripping is on rather than leak
 // unstripped metadata.
 var ErrUnstrippable = errors.New("photometa: unstrippable format")

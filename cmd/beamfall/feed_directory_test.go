@@ -905,6 +905,24 @@ func TestFeedDirectoryReturnsPastedAtomFeedBeforeEntryAlternates(t *testing.T) {
 	}
 }
 
+func TestFeedDirectoryRetryAfterBounds(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	for input, want := range map[string]string{
+		"00042": "42", "0": "0", "900": "900", "901": "900",
+		"9223372036854775808": "900", strings.Repeat("9", 128): "900",
+		now.Add(time.Hour).Format(http.TimeFormat):    "900",
+		now.Add(time.Minute).Format(http.TimeFormat):  "60",
+		now.Add(-time.Minute).Format(http.TimeFormat): "0",
+		"+45": "", "-1": "", "1.2": "", "１２": "", "10000x": "", "bad date": "",
+	} {
+		header := http.Header{"Retry-After": {input}}
+		boundDirectoryRetryAfter(header, now)
+		if got := header.Get("Retry-After"); got != want {
+			t.Errorf("%q: got %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestFeedDirectorySearcherImplementsResponseDoer(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "15")

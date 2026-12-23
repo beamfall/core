@@ -634,22 +634,48 @@ func (e *Engine) LookupByID(ctx context.Context, spec plugin.ScraperSpec, provid
 	if recordIDPath == "" {
 		return e.lookupDocument(ctx, spec, template, id, v, config)
 	}
-	if spec.Kind != "http-json" || spec.LookupTemplate == "" {
-		return Result{}, fmt.Errorf("scrape: scraper %q: an id-lookup record path needs an http-json LookupTemplate", spec.ID)
-	}
-	if err := requireParent(spec, v); err != nil {
-		return Result{}, err
-	}
-	root, err := e.fetchJSONDocument(ctx, spec, template, "{id}", id, v, config, 0)
+	recordID, err := e.resolveRecordID(ctx, spec, template, id, recordIDPath, v, config)
 	if err != nil {
 		return Result{}, err
 	}
-	raw, ok := resolveAlternatives(recordIDPath, func(path string) (any, bool) { return resolveJSONScalar(root, path) })
-	recordID, _ := jsonScalar(raw)
-	if !ok || recordID == "" {
+	if recordID == "" {
 		return Result{}, fmt.Errorf("scrape: scraper %q: %q id %q resolved to no record", spec.ID, provider, id)
 	}
 	return e.lookupDocument(ctx, spec, spec.LookupTemplate, recordID, v, config)
+}
+
+// ResolveRecordID translates a declared external key to the native record
+// used for lookup and subsequent refresh. An empty result means no match.
+func (e *Engine) ResolveRecordID(ctx context.Context, spec plugin.ScraperSpec, provider, id string, v Variables) (string, error) {
+	template := spec.LookupByIDTemplate[provider]
+	path := e.extensions(spec).LookupByIDRecordIDPaths[provider]
+	if template == "" || path == "" {
+		return "", fmt.Errorf("scrape: scraper %q declares no %q record resolver", spec.ID, provider)
+	}
+	config, err := e.configValues(ctx, v)
+	if err != nil {
+		return "", err
+	}
+	return e.resolveRecordID(ctx, spec, template, id, path, v, config)
+}
+
+func (e *Engine) resolveRecordID(ctx context.Context, spec plugin.ScraperSpec, template, id, recordIDPath string, v Variables, config map[string]string) (string, error) {
+	if spec.Kind != "http-json" || spec.LookupTemplate == "" {
+		return "", fmt.Errorf("scrape: scraper %q: an id-lookup record path needs an http-json LookupTemplate", spec.ID)
+	}
+	if err := requireParent(spec, v); err != nil {
+		return "", err
+	}
+	root, err := e.fetchJSONDocument(ctx, spec, template, "{id}", id, v, config, 0)
+	if err != nil {
+		return "", err
+	}
+	raw, ok := resolveAlternatives(recordIDPath, func(path string) (any, bool) { return resolveJSONScalar(root, path) })
+	recordID, _ := jsonScalar(raw)
+	if !ok {
+		return "", nil
+	}
+	return strings.TrimSpace(recordID), nil
 }
 
 // lookupDocument fetches one http-json or http-graphql document from template
