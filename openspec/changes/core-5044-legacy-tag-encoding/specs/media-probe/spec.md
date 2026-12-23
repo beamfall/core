@@ -16,3 +16,25 @@ that partial character.
 
 - **WHEN** a file's title is Windows-1252 and its artist is valid UTF-8
 - **THEN** the probe returns both with their accented characters
+
+### Requirement: A scan repairs stored text damaged by an earlier probe
+
+A scan SHALL probe an unchanged file again when its Media's title, or a parser field that depends on
+the probe, holds U+FFFD, and SHALL apply the new parse under the usual field ownership rules. Once a
+scan has probed every such file of a Library, later scans SHALL NOT repeat the check for that Library.
+Until then, a file that is missing or cannot be probed leaves the check open.
+
+#### Scenario: A damaged artist is repaired by a rescan
+
+- **WHEN** an unchanged file's parser-owned artist holds U+FFFD and the Library is scanned
+- **THEN** the artist holds the text read from the file's tags
+
+#### Scenario: A manual edit is kept
+
+- **WHEN** an operator edited the damaged field by hand
+- **THEN** the scan leaves the edited value alone
+
+#### Scenario: A tag that really holds U+FFFD is read once
+
+- **WHEN** a file's tag still yields U+FFFD after the repair scan
+- **THEN** later scans do not probe the unchanged file again

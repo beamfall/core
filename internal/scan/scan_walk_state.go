@@ -51,6 +51,11 @@ type scanWalkState struct {
 	// durationlessPaths are the unchanged files probed on the fast path
 	// because their Media holds no duration.
 	durationlessPaths map[string]struct{}
+	// damagedTextPaths are the unchanged files probed on the fast path
+	// because their stored tag text holds U+FFFD; damagedTextOpen counts
+	// those this scan has not probed and imported yet (CORE-5044).
+	damagedTextPaths map[string]struct{}
+	damagedTextOpen  int
 	// phashlessPaths are the unchanged image files hashed on the fast path
 	// because their stored perceptual hash is empty (CORE-0308).
 	phashlessPaths map[string]struct{}
@@ -281,7 +286,8 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		_, localBackfill := s.localBackfillPaths[task.path]
 		// Tag-aware parsers need the backfill probe before the title is written.
 		_, stale := s.backfillStale[task.stored.MediaID]
-		if (legacy || durationless || localBackfill || (stale && s.parserReadsTags)) && verified {
+		_, damaged := s.damagedTextPaths[task.path]
+		if (legacy || durationless || damaged || localBackfill || (stale && s.parserReadsTags)) && verified {
 			task.probeFile(ctx, s.prober)
 		}
 		if _, phashless := s.phashlessPaths[task.path]; phashless && verified && imageClassForPath(task.path) {

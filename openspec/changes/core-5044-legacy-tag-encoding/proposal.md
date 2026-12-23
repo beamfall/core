@@ -15,6 +15,9 @@ Windows-1252 bytes. ffprobe replaces every byte that is not valid UTF-8 with U+F
   file can mix both.
 - UTF-8 that a fixed-width field cut inside its last character loses only that partial character.
 
-Out of scope: detecting other legacy encodings (Shift-JIS, GBK, Windows-1251), and repairing values
-already stored. An unchanged file is not probed again, so its stored value stays until the file's
-modification time or content changes.
+- A scan reads the tags of an unchanged file again when its stored title or a tag-derived parser field
+  holds U+FFFD, so values damaged before this change are repaired. Each Library does this once.
+
+Out of scope: detecting other legacy encodings (Shift-JIS, GBK, Windows-1251), and repairing fields
+or entities written by a metadata hydrator (music, podcasts, audiobooks). Those stay as stored until
+the file's content changes.

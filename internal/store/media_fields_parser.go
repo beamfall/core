@@ -304,6 +304,49 @@ func (s *Store) LibraryFilePathsWithLegacyParserFields(ctx context.Context, libr
 	return out, rows.Err()
 }
 
+// LibraryFilePathsWithDamagedText returns the file paths, missing files
+// included, of the Library's Media whose title or probe-dependent parser field
+// holds U+FFFD. Probes before CORE-5044 stored it in place of each accented
+// letter of a legacy tag.
+func (s *Store) LibraryFilePathsWithDamagedText(ctx context.Context, libraryID LibraryID) (map[string]struct{}, error) {
+	if libraryID == "" {
+		return nil, errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, `
+		SELECT f.path
+		FROM media m
+		JOIN media_file f ON f.media_id = m.id
+		WHERE m.library_id = ?
+		  AND (instr(m.title, char(65533)) > 0 OR EXISTS (
+		    SELECT 1 FROM media_field_provenance p
+		    JOIN media_field_text t ON t.media_id = p.media_id AND t.field = p.field
+		    WHERE p.media_id = m.id AND p.parser_owned = ? AND instr(t.value, char(65533)) > 0
+		  ))
+	`, libraryID, parserOwnedProbe)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]struct{}{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		out[path] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
 // parserOwnedFieldsTx returns the Media's parser-owned fields and their
 // markers.
 func parserOwnedFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID) (map[string]int, error) {
