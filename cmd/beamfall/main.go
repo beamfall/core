@@ -74,6 +74,8 @@ func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 		return pluginCommand(ctx, args[1:], stdout)
 	case "plugin-server":
 		return pluginServerCommand(ctx, args[1:], stdout)
+	case "relay":
+		return relayCommand(ctx, args[1:], os.Stdin, stdout)
 	case "release":
 		return releaseCommand(ctx, args[1:], stdout)
 	case "recover-library":
@@ -108,6 +110,7 @@ Commands:
   pairing-code           mint a one-time owner pairing code to sign in a browser
   plugin                 manage dynamic plugin registries and addons
   plugin-server          run a self-hosted signed plugin registry HTTP server
+  relay                  connect this server to a self-hosted relay
   release                release helper commands
   recover-library        recover a quarantined catalog into a new offline copy
   reset-admin-password   set the local admin password while the server is stopped

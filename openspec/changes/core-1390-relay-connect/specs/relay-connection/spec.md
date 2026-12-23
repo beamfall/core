@@ -24,7 +24,8 @@ the secret or accept it as a command-line argument.
 - **THEN** the command changes nothing and asks the operator to stop the server
 
 #### Scenario: Wrong directory or user
-- **WHEN** the data directory holds no Beamfall data or belongs to another user
+- **WHEN** the data directory holds no Beamfall data, or the command runs as root on a data directory
+  that belongs to another user
 - **THEN** the command changes nothing and says so
 
 #### Scenario: Another connection exists

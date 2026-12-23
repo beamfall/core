@@ -377,7 +377,8 @@ type DirectHTTPSConfig struct {
 // relay forwards inbound connections byte-blind (it never terminates TLS).
 type RelayConfig struct {
 	// Endpoint is the relay's carrier address the server dials out to, e.g.
-	// "relay.example.com:7443". Empty disables the relay path. The shared HMAC
+	// "relay.example.com:9443". Empty uses the connection saved by `beamfall
+	// relay connect`, and disables the relay path without one. The shared HMAC
 	// secret the registration's carrier tokens are minted from (same value as
 	// relayd --token-file) is NOT here — it lives in
 	// <DataDir>/secrets/relay-token (0600), resolved at use time.
@@ -919,15 +920,23 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		return Config{}, err
 	}
 	cfg.RemoteAccess = cfg.RemoteAccess.normalize(cfg.DataDir)
-	if cfg.RemoteAccess.Relay.TLSBundle != "" && (cfg.RemoteAccess.Relay.PublicHost == "" || cfg.RemoteAccess.Relay.Endpoint == "") {
-		return Config{}, errors.New("relay TLS bundle requires a relay endpoint and relay public host")
+	// Without an endpoint, PrepareDataDir checks again after it has looked for
+	// a saved relay connection.
+	if cfg.RemoteAccess.Relay.Endpoint != "" {
+		if err := cfg.RemoteAccess.Relay.validateTLSBundle(); err != nil {
+			return Config{}, err
+		}
 	}
 	return cfg, nil
 }
 
-// PrepareDataDir checks the explicit scratch directory and loads or creates
-// the stream token key. Serve calls it while holding the final directory lock.
+// PrepareDataDir checks the explicit scratch directory, applies a saved relay
+// connection, and loads or creates the stream token key. Serve calls it while
+// holding the final directory lock.
 func (cfg *Config) PrepareDataDir() error {
+	if err := cfg.useSavedRelay(); err != nil {
+		return err
+	}
 	if cfg.TranscodeScratchDirExplicit {
 		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
 			return err

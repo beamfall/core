@@ -1,0 +1,295 @@
+package config
+
+import (
+	"bytes"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// A saved relay connection is three owner-only files in <DataDir>/secrets.
+// relay-token is the file the relay client has always read; the connection
+// file is written last and removed first, so it never names a missing secret.
+const (
+	savedRelayFile      = "relay-connection.json"
+	savedRelayCAFile    = "relay-ca.pem"
+	savedRelayTokenFile = "relay-token"
+
+	relayConnectionVersion    = 1
+	relayConnectionCodePrefix = "beamfall-relay-1:"
+	minRelaySecretBytes       = 32
+
+	// MaxRelayConnectionBytes bounds the file or code an operator imports.
+	MaxRelayConnectionBytes = 64 << 10
+)
+
+// ErrRelayConnectionExists reports that saving would replace another
+// connection or a relay token written by hand.
+var ErrRelayConnectionExists = errors.New("this server already has a different relay connection or relay token")
+
+// RelayConnection is what the relay's setup tool hands to one home server.
+type RelayConnection struct {
+	Version  int    `json:"version"`
+	Endpoint string `json:"endpoint"`
+	Hostname string `json:"hostname"`
+	CA       string `json:"ca"`
+	Secret   string `json:"secret"`
+}
+
+// String keeps the secret out of logs and error messages.
+func (c RelayConnection) String() string { return c.Hostname + " via " + c.Endpoint }
+
+// GoString keeps the secret out of %#v output as well.
+func (c RelayConnection) GoString() string { return c.String() }
+
+// SavedRelay is the part of a saved connection that is not secret.
+type SavedRelay struct {
+	Version  int    `json:"version"`
+	Endpoint string `json:"endpoint"`
+	Hostname string `json:"hostname"`
+}
+
+// ParseRelayConnection reads a connection file or its one-line code. Its
+// errors never quote the input, which holds a secret.
+func ParseRelayConnection(raw []byte) (RelayConnection, error) {
+	raw = bytes.TrimSpace(raw)
+	if code, ok := bytes.CutPrefix(raw, []byte(relayConnectionCodePrefix)); ok {
+		decoded, err := base64.RawURLEncoding.DecodeString(string(code))
+		if err != nil {
+			return RelayConnection{}, errors.New("the relay connection code is incomplete or damaged; copy it again")
+		}
+		raw = decoded
+	}
+	var c RelayConnection
+	if err := decodeRelayJSON(raw, &c); err != nil {
+		return RelayConnection{}, errors.New("this is not a relay connection; use the file or code from `beamfall-relay add-server`")
+	}
+	if err := (SavedRelay{c.Version, c.Endpoint, c.Hostname}).validate(); err != nil {
+		return RelayConnection{}, err
+	}
+	if strings.TrimSpace(c.Secret) != c.Secret || len(c.Secret) < minRelaySecretBytes {
+		return RelayConnection{}, fmt.Errorf("the relay connection secret must be at least %d bytes without surrounding spaces", minRelaySecretBytes)
+	}
+	block, _ := pem.Decode([]byte(c.CA))
+	if block == nil || block.Type != "CERTIFICATE" {
+		return RelayConnection{}, errors.New("the relay connection has no certificate authority")
+	}
+	if ca, err := x509.ParseCertificate(block.Bytes); err != nil || !ca.IsCA {
+		return RelayConnection{}, errors.New("the relay connection's certificate is not a certificate authority")
+	}
+	return c, nil
+}
+
+func decodeRelayJSON(raw []byte, into any) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(into); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after the connection")
+	}
+	return nil
+}
+
+func (s SavedRelay) validate() error {
+	if s.Version != relayConnectionVersion {
+		return fmt.Errorf("relay connection version %d is not supported; update Beamfall", s.Version)
+	}
+	host, port, err := net.SplitHostPort(s.Endpoint)
+	if err != nil || host == "" {
+		return errors.New("the relay connection endpoint must be host:port")
+	}
+	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+		return errors.New("the relay connection endpoint must have a port from 1 to 65535")
+	}
+	if err := ValidateRelayHostname(s.Hostname); err != nil {
+		return fmt.Errorf("the relay connection hostname %w", err)
+	}
+	return nil
+}
+
+// ValidateRelayHostname accepts one exact lowercase DNS name, the only form
+// the relay routes by.
+func ValidateRelayHostname(name string) error {
+	labels := strings.Split(name, ".")
+	if _, err := netip.ParseAddr(name); err == nil || len(labels) < 2 || len(name) > 253 {
+		return errors.New("must be a full name such as home.example.com")
+	}
+	for _, label := range labels {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' ||
+			strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+			return errors.New("must be a lowercase DNS name such as home.example.com")
+		}
+	}
+	return nil
+}
+
+// StagedRelay is a complete connection written beside its final place, so it
+// can be tried before it replaces anything.
+type StagedRelay struct {
+	secretsDir string
+	dir        string
+	connection RelayConnection
+}
+
+// StageRelayConnection writes the connection's files in a private directory
+// under <dataDir>/secrets. The caller holds the server lock and calls Discard.
+func StageRelayConnection(dataDir string, c RelayConnection) (*StagedRelay, error) {
+	secretsDir := filepath.Join(dataDir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil { // #nosec G703 -- operator-chosen data directory
+		return nil, fmt.Errorf("create the secrets directory: %w", err)
+	}
+	dir, err := os.MkdirTemp(secretsDir, ".relay-")
+	if err != nil {
+		return nil, fmt.Errorf("prepare the relay connection: %w", err)
+	}
+	staged := &StagedRelay{secretsDir: secretsDir, dir: dir, connection: c}
+	saved, err := json.Marshal(SavedRelay{c.Version, c.Endpoint, c.Hostname})
+	if err == nil {
+		err = errors.Join(
+			writeOwnerOnly(filepath.Join(dir, savedRelayTokenFile), []byte(c.Secret)),
+			writeOwnerOnly(filepath.Join(dir, savedRelayCAFile), []byte(c.CA)),
+			writeOwnerOnly(filepath.Join(dir, savedRelayFile), append(saved, '\n')),
+		)
+	}
+	if err != nil {
+		staged.Discard()
+		return nil, fmt.Errorf("prepare the relay connection: %w", err)
+	}
+	return staged, nil
+}
+
+// Config returns the relay settings and secret directory of the staged copy.
+func (s *StagedRelay) Config() (RelayConfig, string) {
+	return RelayConfig{
+		Endpoint:   s.connection.Endpoint,
+		PublicHost: s.connection.Hostname,
+		CAFile:     filepath.Join(s.dir, savedRelayCAFile),
+		Transport:  RelayTransportAuto,
+	}, s.dir
+}
+
+// Commit moves the staged files into place, the connection file last.
+func (s *StagedRelay) Commit() error {
+	for _, name := range []string{savedRelayTokenFile, savedRelayCAFile, savedRelayFile} {
+		if err := os.Rename(filepath.Join(s.dir, name), filepath.Join(s.secretsDir, name)); err != nil {
+			return fmt.Errorf("save the relay connection: %w", err)
+		}
+	}
+	return nil
+}
+
+// Discard removes whatever is left of the staged copy.
+func (s *StagedRelay) Discard() { _ = os.RemoveAll(s.dir) }
+
+// CheckRelayConnectionReplace returns ErrRelayConnectionExists when saving c
+// would replace a different connection, a damaged one or a hand-written token.
+func CheckRelayConnectionReplace(dataDir string, c RelayConnection) error {
+	saved, found, err := LoadSavedRelay(dataDir)
+	if err != nil || found && (saved.Endpoint != c.Endpoint || saved.Hostname != c.Hostname) {
+		return ErrRelayConnectionExists
+	}
+	for name, want := range map[string]string{savedRelayTokenFile: c.Secret, savedRelayCAFile: c.CA} {
+		current, err := os.ReadFile(filepath.Join(dataDir, "secrets", name)) // #nosec G304 G703 -- fixed name in the operator's data directory
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if string(bytes.TrimSpace(current)) != strings.TrimSpace(want) {
+			return ErrRelayConnectionExists
+		}
+	}
+	return nil
+}
+
+// LoadSavedRelay reads the saved connection without its secret. found is false
+// when there is none.
+func LoadSavedRelay(dataDir string) (saved SavedRelay, found bool, err error) {
+	raw, err := os.ReadFile(filepath.Join(dataDir, "secrets", savedRelayFile)) // #nosec G304 G703 -- fixed name in the operator's data directory
+	if errors.Is(err, os.ErrNotExist) {
+		return SavedRelay{}, false, nil
+	}
+	if err == nil {
+		if err = decodeRelayJSON(raw, &saved); err == nil {
+			err = saved.validate()
+		}
+	}
+	if err != nil {
+		return SavedRelay{}, true, fmt.Errorf("the saved relay connection cannot be used (%w); remove it with `beamfall relay disconnect`", err)
+	}
+	return saved, true, nil
+}
+
+// RemoveSavedRelay removes the saved connection, damaged or not, with its
+// secret and certificate authority. It reports false, and leaves a
+// hand-written relay token alone, when no connection is saved.
+func RemoveSavedRelay(dataDir string) (bool, error) {
+	secretsDir := filepath.Join(dataDir, "secrets")
+	err := os.Remove(filepath.Join(secretsDir, savedRelayFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, name := range []string{savedRelayTokenFile, savedRelayCAFile} {
+		if err := os.Remove(filepath.Join(secretsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+// useSavedRelay fills the relay settings from the saved connection when no
+// endpoint is configured. The secret belongs to the saved hostname, so the
+// endpoint, hostname and certificate authority are used together.
+func (cfg *Config) useSavedRelay() error {
+	relay := &cfg.RemoteAccess.Relay
+	if relay.Endpoint == "" {
+		saved, found, err := LoadSavedRelay(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		if found {
+			if relay.PublicHost != "" && !strings.EqualFold(relay.PublicHost, saved.Hostname) {
+				return fmt.Errorf("the relay public host %q differs from the saved relay connection for %s; remove BEAMFALL_RELAY_PUBLIC_HOST or --relay-public-host", relay.PublicHost, saved.Hostname)
+			}
+			if relay.CAFile != "" {
+				return errors.New("the saved relay connection has its own certificate authority; remove BEAMFALL_RELAY_CA or --relay-ca")
+			}
+			relay.Endpoint = saved.Endpoint
+			relay.PublicHost = saved.Hostname
+			relay.CAFile = filepath.Join(cfg.DataDir, "secrets", savedRelayCAFile)
+		}
+	}
+	return relay.validateTLSBundle()
+}
+
+func (r RelayConfig) validateTLSBundle() error {
+	if r.TLSBundle != "" && (r.PublicHost == "" || r.Endpoint == "") {
+		return errors.New("relay TLS bundle requires a relay endpoint and relay public host")
+	}
+	return nil
+}
+
+func writeOwnerOnly(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 G703 -- fixed name in a new private directory
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Sync(), f.Close())
+}
