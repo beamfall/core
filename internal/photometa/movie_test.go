@@ -113,9 +113,9 @@ func TestStripMovie(t *testing.T) {
 		t.Fatal("stripped movie still contains metadata marker")
 	}
 
-	// Strip (for stills) must continue to leave QuickTime movies unchanged.
-	if v, err := Strip(bytes.NewReader(in), int64(len(in))); v != nil || err != nil {
-		t.Fatalf("Strip(movie) = view:%v err:%v, want (nil, nil)", v != nil, err)
+	// Strip (for stills) must refuse movies with ErrUnstrippable.
+	if v, err := Strip(bytes.NewReader(in), int64(len(in))); v != nil || !errors.Is(err, ErrUnstrippable) {
+		t.Fatalf("Strip(movie) = view:%v err:%v, want ErrUnstrippable", v != nil, err)
 	}
 }
 
@@ -155,11 +155,19 @@ func TestStripMovieLargesizeBox(t *testing.T) {
 	}
 }
 
-func TestStripMovieUnchangedAndMalformed(t *testing.T) {
-	for _, in := range [][]byte{nil, []byte("short"), []byte("motion clip bytes")} {
+func TestStripMovieUnstrippableAndMalformed(t *testing.T) {
+	mkv := []byte{0x1A, 0x45, 0xDF, 0xA3, 0x93, 0x42, 0x82, 0x88}
+	avi := []byte("RIFF\x20\x00\x00\x00AVI LIST")
+	for name, in := range map[string][]byte{
+		"nil":    nil,
+		"short":  []byte("short"),
+		"raw":    []byte("motion clip bytes"),
+		"mkv":    mkv,
+		"avi":    avi,
+	} {
 		v, err := StripMovie(bytes.NewReader(in), int64(len(in)))
-		if v != nil || err != nil {
-			t.Fatalf("%q: got view=%v err=%v, want (nil, nil)", in, v != nil, err)
+		if v != nil || !errors.Is(err, ErrUnstrippable) {
+			t.Fatalf("%s: got view=%v err=%v, want ErrUnstrippable", name, v != nil, err)
 		}
 	}
 
@@ -170,12 +178,84 @@ func TestStripMovieUnchangedAndMalformed(t *testing.T) {
 		"bad moov child":   append(append([]byte{}, ftyp...), isoBox("moov", []byte{0, 0, 0, 99, 'u', 'd', 't', 'a'})...),
 		"bad trak child":   append(append([]byte{}, ftyp...), isoBox("moov", isoBox("trak", []byte{0, 0, 0, 99, 'u', 'd', 't', 'a'}))...),
 		"short uuid":       append(append([]byte{}, ftyp...), isoBox("uuid", []byte("short"))...),
+		"short hdlr":       append(append([]byte{}, ftyp...), isoBox("moov", isoBox("trak", isoBox("mdia", isoBox("hdlr", []byte("short")))))...),
 		"compressed moov":  append(append([]byte{}, ftyp...), isoBox("moov", isoBox("cmov", []byte("zlib udta +37.7749")))...),
 		"classic bad size": append(isoBox("wide", nil), 0, 0, 0x10, 0, 'm', 'o', 'o', 'v'),
 	}
 	for name, in := range cases {
 		if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: err = %v, want ErrMalformed", name, err)
+		}
+	}
+}
+
+func hdlrBox(handler string) []byte {
+	// version+flags (4) + pre_defined (4) + handler_type (4) + reserved (12)
+	b := make([]byte, 24)
+	copy(b[8:12], handler)
+	return isoBox("hdlr", b)
+}
+
+func TestStripMovieNestedUUIDAndFragments(t *testing.T) {
+	styp := isoBox("styp", []byte("msdh\x00\x00\x00\x00msdh"))
+	moovUUID := isoBox("uuid", xmpUUID, []byte("MARKER-MOOV-UUID"))
+	trakUUID := isoBox("uuid", xmpUUID, []byte("MARKER-TRAK-UUID"))
+	otherUUID := isoBox("uuid", bytes.Repeat([]byte{0x42}, 16), []byte("OTHER-UUID-KEEP"))
+	moofUdta := isoBox("udta", []byte("MARKER-MOOF-UDTA"))
+	moofMeta := isoBox("meta", []byte("\x00\x00\x00\x00MARKER-MOOF-META"))
+	moofUUID := isoBox("uuid", xmpUUID, []byte("MARKER-MOOF-UUID"))
+	trafUdta := isoBox("udta", []byte("MARKER-TRAF-UDTA"))
+	trafMeta := isoBox("meta", []byte("\x00\x00\x00\x00MARKER-TRAF-META"))
+	trafUUID := isoBox("uuid", xmpUUID, []byte("MARKER-TRAF-UUID"))
+
+	moov := isoBox("moov",
+		isoBox("mvhd", make([]byte, 20)),
+		moovUUID,
+		isoBox("trak", isoBox("mdia", hdlrBox("vide")), trakUUID),
+		isoBox("trak", isoBox("mdia", hdlrBox("soun"))),
+		isoBox("trak", isoBox("mdia", hdlrBox("auxv"))),
+	)
+	moof := isoBox("moof",
+		moofUdta, moofMeta, moofUUID,
+		isoBox("traf", trafUdta, trafMeta, trafUUID, otherUUID),
+	)
+	mdat := isoBox("mdat", []byte("MDAT-KEEP-FRAMES"))
+
+	var in []byte
+	for _, b := range [][]byte{styp, moov, moof, mdat} {
+		in = append(in, b...)
+	}
+
+	out := readMovieView(t, in)
+	if len(out) != len(in) {
+		t.Fatalf("length changed: %d -> %d", len(in), len(out))
+	}
+	if bytes.Contains(out, []byte("MARKER")) {
+		t.Fatal("stripped fragmented movie still contains metadata marker")
+	}
+	for name, want := range map[string][]byte{
+		"otherUUID": otherUUID,
+		"mdat":      mdat,
+	} {
+		off := bytes.Index(in, want)
+		if !bytes.Equal(out[off:off+len(want)], want) {
+			t.Errorf("%s altered", name)
+		}
+	}
+}
+
+func TestStripMovieRejectsTelemetryTracks(t *testing.T) {
+	ftyp := isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42"))
+	for _, handler := range []string{"gpmd", "camm", "rtmd", "priv", "meta", "tmcd"} {
+		in := append(append([]byte{}, ftyp...),
+			isoBox("moov",
+				isoBox("trak", isoBox("mdia", hdlrBox("vide"))),
+				isoBox("trak", isoBox("mdia", hdlrBox(handler))),
+			)...,
+		)
+		in = append(in, isoBox("mdat", []byte("GPS-IN-MDAT"))...)
+		if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrUnstrippable) {
+			t.Errorf("handler %q: err = %v, want ErrUnstrippable", handler, err)
 		}
 	}
 }

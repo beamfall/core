@@ -35,7 +35,8 @@ func gpsPhotoStore(t *testing.T, jpegBody []byte) *fakeStore {
 	t.Helper()
 	src := t.TempDir()
 	still := writeOriginal(t, src, "photo.jpg", jpegBody, "", 0)
-	motion := writeOriginal(t, src, "photo.mov", []byte("motion "+gpsMarker), "", 1)
+	motion := writeOriginal(t, src, "photo.mov", locatedMovie(), "", 1)
+	motion.PartRole = store.PartRoleMotion
 	return &fakeStore{
 		order: []store.MediaID{"m1"},
 		items: map[store.MediaID]store.ExportItem{
@@ -93,9 +94,9 @@ func TestExportStripsPhotoMetadataWhenSettingOn(t *testing.T) {
 			if got := exportedBytes(t, dest, item.Files[0]); !bytes.Equal(got, stripped) {
 				t.Fatalf("exported still = %x, want stripped %x", got, stripped)
 			}
-			// photometa leaves a video part unchanged; it is still exported.
-			if got := exportedBytes(t, dest, item.Files[1]); !bytes.Contains(got, []byte("motion")) {
-				t.Fatalf("motion part = %q", got)
+			gotMotion := exportedBytes(t, dest, item.Files[1])
+			if !bytes.HasSuffix(gotMotion, []byte("frames")) || bytes.Contains(gotMotion, []byte("+37.7749")) {
+				t.Fatalf("motion part = %q, want frames intact and location stripped", gotMotion)
 			}
 			if len(item.Fields) != 1 || item.Fields[0].Name != "camera-make" {
 				t.Fatalf("fields = %+v, want only camera-make", item.Fields)
@@ -215,5 +216,30 @@ func TestExportStripsMotionPartLocationMetadata(t *testing.T) {
 		if bytes.Contains(got, []byte(marker)) {
 			t.Errorf("exported motion still contains %q", marker)
 		}
+	}
+}
+
+// An unstrippable photo (such as GIF or CR3) fails the export when stripping
+// is on rather than leaking unstripped metadata, and exports unchanged when off.
+func TestExportStripRefusesUnstrippablePhoto(t *testing.T) {
+	gif := []byte("GIF89a " + gpsMarker)
+	st := gpsPhotoStore(t, gif)
+	st.strip = true
+	dest := t.TempDir()
+	if _, err := NewService(st, nil).Export(context.Background(), "lib", dest); err == nil || !strings.Contains(err.Error(), "strip photo metadata") {
+		t.Fatalf("Export of unstrippable photo with strip=true = %v, want strip refusal", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, manifestName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("manifest published after a refused strip: %v", err)
+	}
+
+	st.strip = false
+	destOff := t.TempDir()
+	if _, err := NewService(st, nil).Export(context.Background(), "lib", destOff); err != nil {
+		t.Fatalf("Export with strip=false: %v", err)
+	}
+	got := exportedBytes(t, destOff, itemByID(t, readManifest(t, destOff), "m1").Files[0])
+	if !bytes.Equal(got, gif) {
+		t.Fatalf("exported GIF with strip=false = %q, want %q", got, gif)
 	}
 }

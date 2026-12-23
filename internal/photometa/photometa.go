@@ -23,7 +23,8 @@
 //     trak/meta, top-level udta/meta and the XMP uuid box are renamed "free"
 //     and zeroed in place so no byte offset moves (CORE-4303).
 //
-// Anything else (GIF, BMP, CR3, RAF, unknown bytes) is returned unchanged.
+// Anything else (GIF, BMP, CR3, RAF, MKV/WebM/AVI, unknown bytes) is refused
+// with ErrUnstrippable when stripping is requested.
 package photometa
 
 import (
@@ -39,8 +40,19 @@ import (
 // is on rather than serve it with its metadata.
 var ErrMalformed = errors.New("photometa: malformed image")
 
+// ErrUnstrippable reports a container or format whose metadata cannot be
+// reliably stripped (for example CR3, RAF, GIF, MKV/WebM/AVI, EOI-less JPEG,
+// non-VP8X WebP with trailing chunks, or a movie with timed telemetry tracks).
+// Callers refuse to serve or export it while stripping is on rather than leak
+// unstripped metadata.
+var ErrUnstrippable = errors.New("photometa: unstrippable format")
+
 func malformed(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrMalformed, fmt.Sprintf(format, args...))
+}
+
+func unstrippable(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrUnstrippable, fmt.Sprintf(format, args...))
 }
 
 // piece is one run of the output: size bytes of the source starting at off,
@@ -183,9 +195,9 @@ func zeroRanges(size int64, ranges [][2]int64) *plan {
 }
 
 // Strip inspects the image in src (size bytes) and returns a View with its
-// location and device metadata removed. It returns (nil, nil) when the bytes
-// are not a format it rewrites, so the caller serves them unchanged, and an
-// error wrapping ErrMalformed when a recognised container does not parse.
+// location and device metadata removed. It returns ErrUnstrippable when the
+// bytes are not a format it can reliably strip, and ErrMalformed when a
+// recognised container does not parse.
 func Strip(src io.ReaderAt, size int64) (*View, error) {
 	head := make([]byte, 16)
 	n, err := src.ReadAt(head, 0)
@@ -206,7 +218,7 @@ func Strip(src io.ReaderAt, size int64) (*View, error) {
 	case isTIFF(head):
 		p, err = stripTIFF(src, size)
 	default:
-		return nil, nil
+		return nil, unstrippable("unrecognised image format")
 	}
 	if err != nil {
 		return nil, err
