@@ -5,17 +5,34 @@ import { local, type Member } from "@/lib/circleDirectory";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { KaraokeLibraryView } from "../components/KaraokeLibraryView";
 import { type SongCopy, songCatalog } from "../lib/mergedSongbook";
+import { mutedCopies } from "../lib/nativeMatches";
 import { Player } from "./CirclesPage";
 
-export function MergedSongbook({ members, hostIDs }: { members: Member[]; hostIDs: string[] }) {
+export function MergedSongbook({
+  members,
+  hostIDs,
+  compatible,
+}: {
+  members: Member[];
+  hostIDs: string[];
+  /** Members a linked copy can be matched against here; none when nothing can match. */
+  compatible?: Member[];
+}) {
   const locale = useDisplayLocale(),
     t = useT();
   const [playing, play] = useState<SongCopy>();
   const [failed, setFailed] = useState<string[]>([]);
   const [attempt, retry] = useState(0);
-  const scope = JSON.stringify(members);
+  const scope = JSON.stringify([members, compatible]);
   const catalog = useMemo(
-    () => songCatalog(members, locale, play, setFailed),
+    () =>
+      songCatalog(
+        members,
+        locale,
+        play,
+        setFailed,
+        compatible && ((copies, signal) => mutedCopies(copies, compatible, signal)),
+      ),
     [scope, locale, attempt],
   );
   return (
