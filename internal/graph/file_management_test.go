@@ -188,6 +188,11 @@ func TestFileManagementGraphQLIntegration(t *testing.T) {
 	}
 
 	execGraph(t, handler, authorizeManager,
+		`mutation($libraryID:String!,$tagWritebackMode:String,$pruneEmptyDirs:Boolean){ setFileManagementPolicy(libraryID:$libraryID, tagWritebackMode:$tagWritebackMode, pruneEmptyDirs:$pruneEmptyDirs){ libraryID tagWritebackMode pruneEmptyDirs } }`,
+		map[string]any{"libraryID": "library-local", "tagWritebackMode": "off", "pruneEmptyDirs": false},
+		"setFileManagementPolicy", &pol,
+	)
+	execGraph(t, handler, authorizeManager,
 		`mutation($libraryID:String!,$tagWritebackMode:String,$pruneEmptyDirs:Boolean){ setLibraryFileManagementPolicy(libraryID:$libraryID, tagWritebackMode:$tagWritebackMode, pruneEmptyDirs:$pruneEmptyDirs){ libraryID tagWritebackMode pruneEmptyDirs } }`,
 		map[string]any{"libraryID": "library-local", "tagWritebackMode": "manual-only", "pruneEmptyDirs": true},
 		"setLibraryFileManagementPolicy", &pol,

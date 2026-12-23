@@ -56,7 +56,7 @@ const DEFAULT_TOKENS: FileManagementTokenInfo[] = [
   { token: "??", label: "Fallback" },
 ];
 
-const MASK_TOKENS = ["{title}", "{year}", "{artist}", "{track}", "{season}", "{episode}", "{ignore}"];
+const FALLBACK_MASK_TOKENS = ["{media.title}", "{media.year}", "{media.sortTitle}", "{ignore}"];
 
 function splitExt(name: string): [string, string] {
   const dot = name.lastIndexOf(".");
@@ -73,10 +73,15 @@ function renderSampleTemplate(
   const [, ext] = splitExt(item.fileName || `${item.title}.mkv`);
   let out = template
     .replaceAll("{media.title}", item.title || "Untitled")
+    .replaceAll("{title}", item.title || "Untitled")
     .replaceAll("{media.sortTitle}", item.sortTitle || item.title || "Untitled")
+    .replaceAll("{sortTitle}", item.sortTitle || item.title || "Untitled")
     .replaceAll("{media.year}", item.year > 0 ? String(item.year) : "")
+    .replaceAll("{year}", item.year > 0 ? String(item.year) : "")
     .replaceAll("{media.kind}", item.kind || "media")
-    .replaceAll("{media.mediaClass}", item.mediaClass || "media");
+    .replaceAll("{kind}", item.kind || "media")
+    .replaceAll("{media.mediaClass}", item.mediaClass || "media")
+    .replaceAll("{mediaClass}", item.mediaClass || "media");
 
   // Strip optional brackets whose inner value is empty or whitespace.
   out = out.replace(/\[\s*\(\s*\)\s*\]/g, "").replace(/\[([^\]]*)\]/g, (_, inner: string) => {
@@ -208,10 +213,18 @@ export function TemplateBuilderDrawer({
 
   const sampleItems = useMemo(() => selectedItems.slice(0, 3), [selectedItems]);
 
-  const localParseRows = useMemo(
-    () => (parsePreview ? parsePreview.rows : computeLocalParsePreview(mask, selectedItems)),
-    [parsePreview, mask, selectedItems],
-  );
+  const localParseRows = useMemo(() => {
+    if (parsePreview && parsePreview.mask === mask) {
+      const selectedIDs = new Set(selectedItems.map((i) => i.id));
+      if (
+        parsePreview.rows.length === selectedItems.length &&
+        parsePreview.rows.every((r) => selectedIDs.has(r.mediaID))
+      ) {
+        return parsePreview.rows;
+      }
+    }
+    return computeLocalParsePreview(mask, selectedItems);
+  }, [parsePreview, mask, selectedItems]);
 
   const findReplacePreviews = useMemo(
     () =>
@@ -436,7 +449,10 @@ export function TemplateBuilderDrawer({
               </div>
 
               <div className="flex flex-wrap gap-1">
-                {MASK_TOKENS.map((tok) => (
+                {(fileManagementSpec?.tokens && fileManagementSpec.tokens.length > 0
+                  ? [...fileManagementSpec.tokens.map((t) => t.token).filter((t) => t.startsWith("{")), "{ignore}"]
+                  : FALLBACK_MASK_TOKENS
+                ).map((tok) => (
                   <Button
                     key={tok}
                     type="button"

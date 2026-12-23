@@ -212,6 +212,9 @@ func parseVorbisComment(data []byte) (string, []vorbisKV, error) {
 	pos := 4 + vlen
 	count := int(binary.LittleEndian.Uint32(data[pos : pos+4]))
 	pos += 4
+	if count < 0 || count > (len(data)-pos)/4 {
+		return "", nil, fmt.Errorf("%w: VORBIS_COMMENT count %d exceeds remaining payload", ErrInvalidContainer, count)
+	}
 	comments := make([]vorbisKV, 0, count)
 	for range count {
 		if pos+4 > len(data) {

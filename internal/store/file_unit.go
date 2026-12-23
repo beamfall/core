@@ -53,6 +53,7 @@ type FileUnitCompanion struct {
 	MatchMode       string `json:"matchMode"`
 	RenameWithMedia bool   `json:"renameWithMedia"`
 	RewritePaths    bool   `json:"rewritePaths,omitempty"`
+	SizeBytes       int64  `json:"sizeBytes,omitempty"`
 	// StemSuffix is the trailing part of RelPath after the primary media's stem
 	// (e.g. ".en.forced.srt" or "-poster.jpg") when RenameWithMedia is true.
 	StemSuffix string `json:"stemSuffix,omitempty"`
@@ -86,6 +87,11 @@ func (s *Store) ResolveFileUnit(
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return FileUnit{}, err
+	}
+	if libraryID != "" {
+		if err := s.rejectEncryptedFileManagementTx(ctx, s.catalogR, libraryID); err != nil {
+			return FileUnit{}, err
+		}
 	}
 	return s.resolveFileUnitLocked(ctx, s.catalogR, libraryID, mediaPath, spec, interactiveSidecars)
 }
@@ -165,6 +171,7 @@ func (s *Store) resolveFileUnitLocked(
 	rules := buildMergedCompanionRules(spec, interactiveSidecars)
 	lowerBase := strings.ToLower(base)
 	lowerStem := strings.ToLower(stem)
+	stemRunes := len([]rune(stem))
 	allowFolderFixed := distinctMediaCount <= 1
 
 	for _, entry := range entries {
@@ -185,12 +192,13 @@ func (s *Store) resolveFileUnitLocked(
 			continue
 		}
 
-		matched, ok := matchCompanionEntry(name, lowerBase, lowerStem, len(stem), rules, allowFolderFixed)
+		matched, ok := matchCompanionEntry(name, lowerBase, lowerStem, stemRunes, rules, allowFolderFixed)
 		if !ok {
 			continue
 		}
 		matched.Path = fullPath
 		matched.RelPath = name
+		matched.SizeBytes = info.Size()
 		unit.Companions = append(unit.Companions, matched)
 	}
 
@@ -347,11 +355,15 @@ func matchCompanionEntry(
 	return FileUnitCompanion{}, false
 }
 
-func companionStemSuffix(name string, stemLen int, renameWithMedia bool) string {
-	if !renameWithMedia || stemLen <= 0 || len(name) <= stemLen {
+func companionStemSuffix(name string, stemRunes int, renameWithMedia bool) string {
+	if !renameWithMedia || stemRunes <= 0 {
 		return ""
 	}
-	return name[stemLen:]
+	runes := []rune(name)
+	if len(runes) <= stemRunes {
+		return ""
+	}
+	return string(runes[stemRunes:])
 }
 
 // catalogedMediaInDirSQL returns the set of available cataloged media_file

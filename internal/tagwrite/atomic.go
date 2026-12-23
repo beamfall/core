@@ -24,11 +24,15 @@ type FileIdentity struct {
 	Mode    fs.FileMode
 }
 
-// StatIdentity reads the current FileIdentity of rel inside root.
+// StatIdentity reads the current FileIdentity of rel inside root using Lstat
+// and refuses symlinks and non-regular files.
 func StatIdentity(root *os.Root, rel string) (FileIdentity, error) {
-	info, err := root.Stat(rel)
+	info, err := root.Lstat(rel)
 	if err != nil {
 		return FileIdentity{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return FileIdentity{}, fmt.Errorf("%w: target %q is not a regular file", ErrMutationRefused, rel)
 	}
 	return fileIdentityFromInfo(info), nil
 }

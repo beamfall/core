@@ -36,6 +36,16 @@ func ReadTags(root *os.Root, relPath string) (map[string][]string, string, error
 
 	ext := strings.ToLower(path.Ext(clean))
 	format := strings.TrimPrefix(ext, ".")
+	info, err := root.Lstat(clean)
+	if err != nil {
+		return nil, format, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, format, fmt.Errorf("%w: target %q is not a regular file", ErrMutationRefused, clean)
+	}
+	if info.Size() > maxTagWriteFileBytes {
+		return nil, format, fmt.Errorf("%w: file size %d exceeds max %d bytes", ErrMutationRefused, info.Size(), maxTagWriteFileBytes)
+	}
 	data, err := root.ReadFile(clean)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

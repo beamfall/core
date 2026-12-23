@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/tagwrite"
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 // MediaDiskTagEntry compares one catalog metadata field against the on-disk
@@ -115,24 +116,101 @@ func hashCatalogTagMap(tags map[string][]string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, mediaID MediaID, filePath string) []FilePlanTagDiff {
+func tagwriteFormatFamily(ext string) string {
+	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
+	case "mp3", "wav", "aiff", "aif":
+		return "id3v2"
+	case "flac":
+		return "vorbis"
+	case "mp4", "m4a", "m4b", "m4v", "mov":
+		return "mp4"
+	case "mkv", "mka", "mks", "webm":
+		return "mkv"
+	case "jpg", "jpeg", "png", "webp":
+		return "xmp-embedded"
+	case "xmp":
+		return "xmp-sidecar"
+	case "nfo":
+		return "nfo-sidecar"
+	case "lrc":
+		return "lrc-sidecar"
+	case "json", "abs-json":
+		return "json-sidecar"
+	case "opf":
+		return "opf-sidecar"
+	default:
+		return strings.ToLower(strings.TrimPrefix(ext, "."))
+	}
+}
+
+func mapCatalogTagsForWriteback(catalogTags map[string][]string, filePath string, spec *sdk.FileManagementSpec, onlyFields []string) map[string][]string {
+	filtered := catalogTags
+	if len(onlyFields) > 0 {
+		allow := make(map[string]bool, len(onlyFields))
+		for _, f := range onlyFields {
+			trimF := strings.TrimSpace(f)
+			if trimF != "" {
+				allow[trimF] = true
+				allow[strings.TrimPrefix(trimF, "media.")] = true
+			}
+		}
+		filtered = make(map[string][]string, len(allow))
+		for k, v := range catalogTags {
+			if allow[k] || allow[strings.TrimPrefix(k, "media.")] {
+				filtered[k] = v
+			}
+		}
+	}
+	if spec == nil || spec.TagWriteback == nil || len(spec.TagWriteback.FieldMappings) == 0 {
+		return filtered
+	}
+	family := tagwriteFormatFamily(filepath.Ext(filePath))
+	mapped := make(map[string][]string, len(filtered))
+	for _, fm := range spec.TagWriteback.FieldMappings {
+		if !fm.Writable {
+			continue
+		}
+		targetKey := fm.FormatKeys[family]
+		if targetKey == "" {
+			continue
+		}
+		src := fm.Source
+		vals := filtered[src]
+		if len(vals) == 0 && strings.HasPrefix(src, "media.") {
+			vals = filtered[strings.TrimPrefix(src, "media.")]
+		}
+		if len(vals) > 0 {
+			mapped[targetKey] = append([]string(nil), vals...)
+		}
+	}
+	if len(mapped) == 0 && len(onlyFields) == 0 {
+		return filtered
+	}
+	return mapped
+}
+
+func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, mediaID MediaID, filePath string, spec *sdk.FileManagementSpec, onlyFields []string) []FilePlanTagDiff {
 	catalogTags, err := mediaCatalogTagMapSQL(ctx, q, mediaID)
 	if err != nil || len(catalogTags) == 0 {
 		return nil
 	}
+	writeTags := mapCatalogTagsForWriteback(catalogTags, filePath, spec, onlyFields)
 	diskTags := readDiskTagsForPath(filePath)
 	if diskTags == nil {
 		diskTags = map[string][]string{}
 	}
-	keys := make([]string, 0, len(catalogTags))
-	for k := range catalogTags {
+	keys := make([]string, 0, len(writeTags))
+	for k := range writeTags {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	var diffs []FilePlanTagDiff
 	for _, k := range keys {
-		newVal := strings.Join(catalogTags[k], "; ")
+		newVal := strings.Join(writeTags[k], "; ")
 		oldVal := strings.Join(diskTags[k], "; ")
+		if oldVal == "" {
+			oldVal = strings.Join(diskTags[strings.ToLower(k)], "; ")
+		}
 		if newVal != oldVal {
 			diffs = append(diffs, FilePlanTagDiff{
 				Field:    k,
@@ -154,15 +232,19 @@ func readDiskTagsForPath(filePath string) map[string][]string {
 		return nil
 	}
 	defer root.Close()
+	if pErr := managedParentsAreDirectories(root, filepath.Base(filePath)); pErr != nil {
+		return nil
+	}
 	tags, _, err := tagwrite.ReadTags(root, filepath.Base(filePath))
 	if err != nil {
 		return nil
 	}
-	norm := make(map[string][]string, len(tags))
+	norm := make(map[string][]string, len(tags)*2)
 	for k, v := range tags {
-		lk := strings.ToLower(strings.TrimSpace(k))
-		if lk != "" {
-			norm[lk] = v
+		trimK := strings.TrimSpace(k)
+		if trimK != "" {
+			norm[trimK] = v
+			norm[strings.ToLower(trimK)] = v
 		}
 	}
 	return norm
@@ -192,6 +274,9 @@ func (s *Store) MediaDiskTags(
 	}
 	if !visible {
 		return nil, ValidationError("unknown library")
+	}
+	if err := s.rejectEncryptedFileManagementTx(ctx, s.catalogR, libraryID); err != nil {
+		return nil, err
 	}
 	catalogTags, err := mediaCatalogTagMapSQL(ctx, s.catalogR, mediaID)
 	if err != nil {
@@ -243,7 +328,7 @@ type compiledFilenameMask struct {
 	usesFolder bool
 }
 
-var filenameMaskTokenRE = regexp.MustCompile(`\{([a-zA-Z0-9_.-]+)(?::[^}]*)?\}`)
+var filenameMaskTokenRE = regexp.MustCompile(`\{([a-zA-Z0-9_.-]+)(?::([^}]*))?\}`)
 
 func compileFilenameMask(mask string) (*compiledFilenameMask, error) {
 	trimmed := strings.TrimSpace(mask)
@@ -265,15 +350,20 @@ func compileFilenameMask(mask string) (*compiledFilenameMask, error) {
 			pattern.WriteString(regexp.QuoteMeta(trimmed[last:loc[0]]))
 		}
 		tok := trimmed[loc[2]:loc[3]]
+		fmtSpec := ""
+		if loc[4] >= 0 && loc[5] >= loc[4] {
+			fmtSpec = trimmed[loc[4]:loc[5]]
+		}
 		if seen[tok] {
 			return nil, ValidationError("duplicate token in mask: " + tok)
 		}
 		seen[tok] = true
 		tokens = append(tokens, tok)
-		switch strings.ToLower(tok) {
-		case "year":
+		lowerTok := strings.ToLower(strings.TrimPrefix(tok, "media."))
+		switch {
+		case lowerTok == "year":
 			pattern.WriteString(`(\d{4})`)
-		case "track", "disc", "season", "episode", "sequence", "index":
+		case lowerTok == "sequence" || lowerTok == "index" || (fmtSpec != "" && strings.ContainsAny(fmtSpec, "0123456789")):
 			pattern.WriteString(`(\d+)`)
 		default:
 			if strings.Contains(trimmed, "/") {
@@ -329,7 +419,8 @@ func (m *compiledFilenameMask) matchPath(filePath string, roots []string) (map[s
 }
 
 func filenameTokenToMediaField(tok string) string {
-	switch strings.ToLower(tok) {
+	trimmed := strings.TrimPrefix(tok, "media.")
+	switch strings.ToLower(trimmed) {
 	case "title":
 		return "title"
 	case "sorttitle", "sort_title":
@@ -338,12 +429,12 @@ func filenameTokenToMediaField(tok string) string {
 		return "year"
 	case "summary":
 		return "summary"
-	case "track", "episode", "index":
+	case "index":
 		return "index"
-	case "disc", "season", "sequence":
+	case "sequence":
 		return "sequence"
 	default:
-		return tok
+		return trimmed
 	}
 }
 
@@ -438,7 +529,10 @@ func (s *Store) ParseFilenamesPreview(
 		}
 		existingTags, _ := mediaCatalogTagMapSQL(ctx, s.catalogR, id)
 		lockedSet := map[string]bool{}
-		lRows, lErr := s.catalogR.QueryContext(ctx, `SELECT field FROM media_field_provenance WHERE media_id = ? AND source = ?`, id, MutationSourceOperator)
+		lRows, lErr := s.catalogR.QueryContext(ctx,
+			`SELECT field FROM media_field_provenance WHERE media_id = ? AND source IN (?, ?, ?)`,
+			id, MutationSourceManual, MutationSourceLocal, MutationSourceOperator,
+		)
 		if lErr == nil {
 			for lRows.Next() {
 				var lf string
@@ -535,6 +629,7 @@ func (s *Store) ParseFilenamesApply(
 	}
 	items := make([]batchItemInsert, len(matchedRows))
 	lockedCount := 0
+	pathSeq := 0
 	for i, r := range matchedRows {
 		state, mErr := json.Marshal(bulkEditItemState{Edited: editedNames, Fields: prior[r.MediaID]})
 		if mErr != nil {
@@ -542,37 +637,87 @@ func (s *Store) ParseFilenamesApply(
 		}
 		items[i] = batchItemInsert{Seq: i, MediaID: r.MediaID, PriorState: state}
 
+		var origTitle, origSummary string
+		var origYear int
+		_ = tx.QueryRowContext(ctx, `SELECT COALESCE(title, ''), COALESCE(year, 0), COALESCE(summary, '') FROM media WHERE id = ?`, r.MediaID).Scan(&origTitle, &origYear, &origSummary)
+
 		fields := make([]MediaField, 0, len(r.Fields))
+		coreUpdated := false
 		for _, f := range r.Fields {
-			if f.Locked && !lockOnApply {
+			if f.Locked {
 				continue
 			}
-			mf := MediaField{
-				Name: f.Field,
-				Type: EntityFieldText,
-				Text: f.Value,
-			}
-			if f.Field == "year" || f.Field == "index" || f.Field == "sequence" {
-				if n, pErr := strconv.Atoi(f.Value); pErr == nil {
-					mf.Type = EntityFieldNumber
-					mf.Number = float64(n)
-					mf.Text = ""
+			switch f.Field {
+			case "title":
+				if _, uErr := tx.ExecContext(ctx, `UPDATE media SET title = ? WHERE id = ?`, f.Value, r.MediaID); uErr != nil {
+					return ParseFilenamesApplyResult{}, uErr
 				}
+				coreUpdated = true
+			case "year":
+				if y, pErr := strconv.Atoi(f.Value); pErr == nil {
+					if _, uErr := tx.ExecContext(ctx, `UPDATE media SET year = ? WHERE id = ?`, y, r.MediaID); uErr != nil {
+						return ParseFilenamesApplyResult{}, uErr
+					}
+					coreUpdated = true
+				}
+			case "summary":
+				if _, uErr := tx.ExecContext(ctx, `UPDATE media SET summary = ? WHERE id = ?`, f.Value, r.MediaID); uErr != nil {
+					return ParseFilenamesApplyResult{}, uErr
+				}
+				coreUpdated = true
+			default:
+				mf := MediaField{
+					Name: f.Field,
+					Type: EntityFieldText,
+					Text: f.Value,
+				}
+				if f.Field == "index" || f.Field == "sequence" {
+					if n, pErr := strconv.Atoi(f.Value); pErr == nil {
+						mf.Type = EntityFieldNumber
+						mf.Number = float64(n)
+						mf.Text = ""
+					}
+				}
+				fields = append(fields, mf)
 			}
-			fields = append(fields, mf)
 			if lockOnApply {
 				if _, lErr := tx.ExecContext(ctx, `
 					INSERT OR REPLACE INTO media_field_provenance(media_id, field, source)
 					VALUES (?, ?, ?)
-				`, r.MediaID, f.Field, MutationSourceOperator); lErr != nil {
+				`, r.MediaID, f.Field, MutationSourceManual); lErr != nil {
 					return ParseFilenamesApplyResult{}, lErr
 				}
 				lockedCount++
 			}
 		}
+		if coreUpdated {
+			corePrior, _ := json.Marshal(pathItemCoreMetadataState{
+				LibraryID: libraryID,
+				MediaID:   r.MediaID,
+				Title:     origTitle,
+				Year:      origYear,
+				Summary:   origSummary,
+			})
+			if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "media-core", string(r.MediaID), "", corePrior); err != nil {
+				return ParseFilenamesApplyResult{}, err
+			}
+			pathSeq++
+		}
 		if len(fields) > 0 {
-			if uErr := upsertMediaFieldsBatchTx(ctx, tx, []MediaID{r.MediaID}, fields); uErr != nil {
-				return ParseFilenamesApplyResult{}, uErr
+			fieldNames := make([]string, len(fields))
+			for j, ff := range fields {
+				fieldNames[j] = ff.Name
+			}
+			if err := clearMediaFieldsBatchTx(ctx, tx, []MediaID{r.MediaID}, fieldNames); err != nil {
+				return ParseFilenamesApplyResult{}, err
+			}
+			if err := insertMediaFieldsBatchTx(ctx, tx, []MediaID{r.MediaID}, fields); err != nil {
+				return ParseFilenamesApplyResult{}, err
+			}
+			if !lockOnApply {
+				if err := recordFieldProvenanceBatchTx(ctx, tx, []MediaID{r.MediaID}, fieldNames, MutationSourceScan); err != nil {
+					return ParseFilenamesApplyResult{}, err
+				}
 			}
 		}
 	}
@@ -584,6 +729,15 @@ func (s *Store) ParseFilenamesApply(
 	}
 	if eventErr := s.appendMediaEventsLocked(ctx, MediaEventUpdated, editIDs, nil, now); eventErr != nil {
 		slog.Warn("media outbox events append failed", "kind", MediaEventUpdated, "count", len(editIDs), "error", eventErr)
+	}
+	if err := appendActivitySQL(ctx, s.eventsW, ActivityEntry{
+		OccurredAt: now.UTC(),
+		Action:     ActivityFilePlanApply,
+		LibraryID:  libraryID,
+		TargetType: "op_batch",
+		TargetID:   batchID,
+	}); err != nil {
+		return ParseFilenamesApplyResult{}, err
 	}
 	return ParseFilenamesApplyResult{
 		BatchID:      batchID,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -106,6 +107,9 @@ func (s *Store) OrganizePreviewWithOptions(ctx context.Context, libraryID Librar
 	}
 	if !visible {
 		return []FileChange{}, nil
+	}
+	if err := s.rejectEncryptedFileManagementTx(ctx, s.catalogR, libraryID); err != nil {
+		return nil, err
 	}
 	roots, err := libraryRootsSQL(ctx, s.catalogR, libraryID)
 	if err != nil {
@@ -1304,16 +1308,38 @@ func pruneEmptyDirsAfterMoves(done []organizeMove) []string {
 				dir = filepath.Dir(dir)
 				continue
 			}
-			entries, err := os.ReadDir(dir)
-			if err != nil || len(entries) != 0 {
+			parent := filepath.Dir(dir)
+			base := filepath.Base(dir)
+			if parent == dir || base == "" || base == "." {
 				break
 			}
-			if err := os.Remove(dir); err != nil {
+			parentRoot, oErr := openManagedDir(parent)
+			if oErr != nil {
 				break
 			}
+			if pErr := managedParentsAreDirectories(parentRoot, base); pErr != nil {
+				_ = parentRoot.Close()
+				break
+			}
+			df, dErr := parentRoot.Open(base)
+			if dErr != nil {
+				_ = parentRoot.Close()
+				break
+			}
+			entries, rErr := df.ReadDir(1)
+			_ = df.Close()
+			if (rErr != nil && !errors.Is(rErr, io.EOF)) || len(entries) != 0 {
+				_ = parentRoot.Close()
+				break
+			}
+			if rmErr := parentRoot.Remove(base); rmErr != nil {
+				_ = parentRoot.Close()
+				break
+			}
+			_ = parentRoot.Close()
 			seen[dir] = true
 			removed = append(removed, dir)
-			dir = filepath.Dir(dir)
+			dir = parent
 		}
 	}
 	return removed

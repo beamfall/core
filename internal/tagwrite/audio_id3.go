@@ -503,7 +503,7 @@ func id3FrameKey(ver byte, fr id3Frame) string {
 			return ""
 		}
 		return "UFID:" + string(fr.data[:idx])
-	case "TIT2", "TALB", "TPE1", "TPE2", "TSOP", "TSOA", "TSO2", "TRCK", "TPOS",
+	case "TIT2", "TIT3", "TALB", "TPE1", "TPE2", "TSOP", "TSOA", "TSO2", "TRCK", "TPOS",
 		"TDRC", "TYER", "TDAT", "TCON", "TCOM", "TCMP", "USLT", "TBPM", "POPM",
 		"COMM", "TPUB", "TLAN", "PCST", "TDES", "TGID", "WFED", "TDRL", "MVNM", "MVIN", "APIC":
 		return fr.id
@@ -769,7 +769,7 @@ func encodeID3Frame(ver byte, key string, vals []string) (id3Frame, bool) {
 			payload = append(payload, encodeUTF16LEWithBOM(vals[0])...)
 		}
 		return id3Frame{id: key, data: payload}, true
-	case "TIT2", "TALB", "TPE1", "TPE2", "TSOP", "TSOA", "TSO2", "TRCK", "TPOS",
+	case "TIT2", "TIT3", "TALB", "TPE1", "TPE2", "TSOP", "TSOA", "TSO2", "TRCK", "TPOS",
 		"TDRC", "TYER", "TDAT", "TCON", "TCOM", "TCMP", "TBPM", "TPUB", "TLAN",
 		"TDES", "TGID", "TDRL", "MVNM", "MVIN":
 		var payload []byte

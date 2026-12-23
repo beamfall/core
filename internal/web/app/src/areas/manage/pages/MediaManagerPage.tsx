@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSearchParams } from "react-router";
 import {
   EmptyLine,
   ErrorLine,
@@ -232,13 +233,41 @@ const THREE_PANE_QUERY = "(min-width: 80rem)";
 
 export function MediaManagerPage() {
   const t = useT();
+  const [searchParams] = useSearchParams();
+  const initialFilter = ((): MediaManagerFilter => {
+    const f = searchParams.get("filter");
+    switch (f) {
+      case "unmatched":
+      case "missing-artwork":
+      case "tag-drift":
+      case "non-standard-paths":
+      case "duplicates":
+      case "trash":
+        return f;
+      default:
+        return "all";
+    }
+  })();
+  const initialTool = ((): TemplateDrawerTab | null => {
+    const tool = searchParams.get("tool");
+    switch (tool) {
+      case "tag-to-file":
+      case "file-to-tag":
+      case "find-replace":
+        return tool;
+      case "organize":
+        return "tag-to-file";
+      default:
+        return null;
+    }
+  })();
   const [libraries, setLibraries] = useState<LibraryInfo[]>([]);
   const [libraryID, setLibraryID] = useState("");
   const [tree, setTree] = useState<ManagedFolderNodeInfo | null>(null);
   const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedFolder, setSelectedFolder] = useState("");
   const [includeSubfolders, setIncludeSubfolders] = useState(true);
-  const [filter, setFilter] = useState<MediaManagerFilter>("all");
+  const [filter, setFilter] = useState<MediaManagerFilter>(initialFilter);
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [items, setItems] = useState<MediaManagerItemInfo[]>([]);
@@ -303,8 +332,8 @@ export function MediaManagerPage() {
   const [cullMode, setCullMode] = useState(false);
   const [cullMap, setCullMap] = useState<Record<string, CullState>>({});
   const [cullIndex, setCullIndex] = useState(0);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<TemplateDrawerTab>("tag-to-file");
+  const [drawerOpen, setDrawerOpen] = useState(() => initialTool !== null);
+  const [drawerTab, setDrawerTab] = useState<TemplateDrawerTab>(() => initialTool ?? "tag-to-file");
   const [parsePreview, setParsePreview] = useState<ParseFilenamesPreviewInfo | null>(null);
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [activePlan, setActivePlan] = useState<FilePlanPreviewInfo | null>(null);

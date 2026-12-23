@@ -48,6 +48,8 @@ type TagWriteRequest struct {
 	Options WriteOptions
 	// SidecarFormat optionally overrides format detection (e.g., "nfo", "lrc", "json", "abs-json", "opf", "xmp").
 	SidecarFormat string
+	// NFORoot optionally overrides the XML root element name when creating a new .nfo sidecar (defaults to "item").
+	NFORoot string
 	// MKVRunner optionally overrides the ffmpeg execution adapter for MKV/WebM files.
 	MKVRunner *MKVAdapter
 }

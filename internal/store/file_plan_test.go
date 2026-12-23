@@ -464,3 +464,98 @@ func TestFilePlanRekeyMediaFileFingerprintTx(t *testing.T) {
 		}
 	}
 }
+
+func TestFilePlanWriteTagsUndoExcludedAndRecentBatchesScope(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(1700260000, 0).UTC()
+	filter := LibraryFilter{AllLibraries: true}
+
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetLibraryFileManagementPolicy(ctx, "library-local", FileManagementPolicy{
+		TagWritebackMode: TagWritebackManualOnly,
+	}, filter, now); err != nil {
+		t.Fatal(err)
+	}
+
+	lrcA := filepath.Join(root, "a.lrc")
+	lrcB := filepath.Join(root, "b.lrc")
+	importFileOnDisk(t, st, "library-local", lrcA, "New A", "oshash-a")
+	importFileOnDisk(t, st, "library-local", lrcB, "New B", "oshash-b")
+	if err := os.WriteFile(lrcA, []byte("[ti:Old A]\n[00:01.00]Line A\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lrcB, []byte("[ti:Old B]\n[00:01.00]Line B\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := &sdk.FileManagementSpec{
+		StorageBacked: true,
+		TagWriteback: &sdk.TagWritebackSpec{
+			Formats: []string{"lrc-sidecar"},
+			FieldMappings: []sdk.TagFieldMappingSpec{
+				{Source: "title", FormatKeys: map[string]string{"lrc-sidecar": "ti"}, Writable: true},
+			},
+		},
+	}
+
+	req := FilePlanRequest{LibraryID: "library-local", Kind: FilePlanWriteTags}
+	plan, err := st.FilePlanPreview(ctx, req, spec, filter)
+	if err != nil {
+		t.Fatalf("FilePlanPreview: %v", err)
+	}
+	if len(plan.Actions) != 2 {
+		t.Fatalf("plan actions = %d, want 2", len(plan.Actions))
+	}
+
+	// Exclude b.lrc while keeping ExpectedPlanHash of the full plan.
+	exclIdx := -1
+	for i, act := range plan.Actions {
+		if act.SourcePath == lrcB {
+			exclIdx = i
+			break
+		}
+	}
+	if exclIdx < 0 {
+		t.Fatalf("b.lrc not found in plan actions: %+v", plan.Actions)
+	}
+	req.ExpectedPlanHash = plan.PlanHash
+	req.ExcludedIndices = []int{exclIdx}
+	batch, results, err := st.FilePlanApply(ctx, req, spec, filter, now)
+	if err != nil {
+		t.Fatalf("FilePlanApply: %v", err)
+	}
+	if batch.Affected != 1 || len(results) != 1 {
+		t.Fatalf("batch=%+v results=%+v, want 1 applied", batch, results)
+	}
+	gotA, _ := os.ReadFile(lrcA) //nolint:gosec // G304: test temp path
+	gotB, _ := os.ReadFile(lrcB) //nolint:gosec // G304: test temp path
+	if !strings.Contains(string(gotA), "[ti:New A]") {
+		t.Fatalf("expected a.lrc updated, got %q", string(gotA))
+	}
+	if !strings.Contains(string(gotB), "[ti:Old B]") {
+		t.Fatalf("expected excluded b.lrc unchanged, got %q", string(gotB))
+	}
+
+	// UndoBatch restores a.lrc back to "[ti:Old A]".
+	if _, err := st.UndoBatch(ctx, batch.ID, filter, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UndoBatch: %v", err)
+	}
+	restoredA, _ := os.ReadFile(lrcA) //nolint:gosec // G304: test temp path
+	if !strings.Contains(string(restoredA), "[ti:Old A]") {
+		t.Fatalf("expected a.lrc restored on undo, got %q", string(restoredA))
+	}
+
+	// RecentBatches with empty libraryID must not expose batches outside filter.
+	emptyFilter := LibraryFilter{AllowedIDs: []LibraryID{"nonexistent-lib"}}
+	hidden, err := st.RecentBatches(ctx, "", 10, emptyFilter)
+	if err != nil {
+		t.Fatalf("RecentBatches(emptyFilter): %v", err)
+	}
+	if len(hidden) != 0 {
+		t.Fatalf("expected 0 batches for hidden-library filter, got %+v", hidden)
+	}
+}

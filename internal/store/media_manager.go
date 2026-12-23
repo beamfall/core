@@ -461,7 +461,7 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 		filterMode = "all"
 	}
 	switch filterMode {
-	case "all", "unmatched", "missing-artwork", "trash":
+	case "all", "unmatched", "missing-artwork", "tag-drift", "non-standard-paths", "duplicates", "trash":
 	default:
 		return empty, ValidationError("unknown media manager filter")
 	}
@@ -469,6 +469,27 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 	plane, err := s.catalogPlaneForLibraryLocked(ctx, query.LibraryID)
 	if err != nil {
 		return empty, err
+	}
+	var hygieneFilterIDs map[MediaID]bool
+	if !plane.encrypted && (filterMode == "tag-drift" || filterMode == "non-standard-paths" || filterMode == "duplicates") {
+		hygieneFilterIDs = map[MediaID]bool{}
+		report, hErr := s.auditLibraryDiskHygieneLocked(ctx, plane.reader, query.LibraryID, nil, filter)
+		if hErr == nil {
+			var wantCat DiskHygieneCategory
+			switch filterMode {
+			case "tag-drift":
+				wantCat = HygieneTagDrift
+			case "non-standard-paths":
+				wantCat = HygieneNamingDrift
+			case "duplicates":
+				wantCat = HygieneDuplicates
+			}
+			for _, f := range report.Findings {
+				if f.Category == wantCat && f.MediaID != "" {
+					hygieneFilterIDs[f.MediaID] = true
+				}
+			}
+		}
 	}
 	profile := s.healthProfileLocked(library)
 	identifiedSQL, idArgs := identifiedPredicate(profile)
@@ -542,6 +563,10 @@ func (s *Store) MediaManagerItems(ctx context.Context, filter LibraryFilter, que
 			}
 		case "missing-artwork":
 			if !item.MissingArtwork {
+				continue
+			}
+		case "tag-drift", "non-standard-paths", "duplicates":
+			if !hygieneFilterIDs[item.ID] {
 				continue
 			}
 		}

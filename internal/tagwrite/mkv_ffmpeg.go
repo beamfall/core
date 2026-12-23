@@ -1,7 +1,6 @@
 package tagwrite
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -49,22 +48,40 @@ func BuildMKVRemuxArgs(srcPath, dstPath string, metadata map[string]string) []st
 }
 
 func defaultMKVRemux(ctx context.Context, srcPath, dstPath string, metadata map[string]string) error {
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return fmt.Errorf("tagwrite: ffmpeg not found on PATH: %w", err)
-	}
 	args := BuildMKVRemuxArgs(srcPath, dstPath, metadata)
-	var cmd *exec.Cmd
+	runner := ffmpeg.New()
 	if shim := ffmpeg.DefaultShimPath(); shim != "" {
-		shimArgs := append([]string{"--", ffmpegPath}, args...)
-		cmd = exec.CommandContext(ctx, shim, shimArgs...) //nolint:gosec // G204: pinned shim + LookPath ffmpeg with -protocol_whitelist file.
-	} else {
-		cmd = exec.CommandContext(ctx, ffmpegPath, args...) //nolint:gosec // G204: LookPath ffmpeg with -protocol_whitelist file.
+		runner.SetHardeningShim(shim)
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("tagwrite: ffmpeg mkv remux failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+	if err := runner.RemuxMetadata(ctx, srcPath, dstPath, args); err != nil {
+		return fmt.Errorf("tagwrite: ffmpeg mkv remux failed: %w", err)
+	}
+	return nil
+}
+
+func ensureNonSymlinkParents(root *os.Root, clean string) error {
+	dir := path.Dir(clean)
+	if dir == "." || dir == "" {
+		return nil
+	}
+	parts := strings.Split(dir, "/")
+	cur := ""
+	for _, p := range parts {
+		if p == "" || p == "." {
+			continue
+		}
+		if cur == "" {
+			cur = p
+		} else {
+			cur = path.Join(cur, p)
+		}
+		info, err := root.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: parent %q is not a real directory", ErrMutationRefused, cur)
+		}
 	}
 	return nil
 }
@@ -77,9 +94,20 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		return nil, errors.New("tagwrite: nil os.Root")
 	}
 	clean := path.Clean(strings.ReplaceAll(relPath, "\\", "/"))
+	if clean == "." || clean == "" || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") ||
+		strings.HasPrefix(clean, "-") || strings.Contains(clean, ":") {
+		return nil, fmt.Errorf("%w: unsafe mkv relative path %q", ErrMutationRefused, relPath)
+	}
+	if err := ensureNonSymlinkParents(root, clean); err != nil {
+		return nil, err
+	}
 	id, err := StatIdentity(root, clean)
 	if err != nil {
 		return nil, err
+	}
+	canonRoot, err := filepath.EvalSymlinks(root.Name())
+	if err != nil {
+		return nil, fmt.Errorf("tagwrite: canonicalize root: %w", err)
 	}
 
 	if adapter == nil {
@@ -94,7 +122,7 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		remuxFn = defaultMKVRemux
 	}
 
-	absSrc := filepath.Join(root.Name(), filepath.FromSlash(clean))
+	absSrc := filepath.Join(canonRoot, filepath.FromSlash(clean))
 
 	// Flatten requested metadata updates.
 	flat := make(map[string]string, len(updates))
@@ -117,11 +145,13 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 
 	priorTags := make(map[string][]string)
 	if len(probeKeys) > 0 && adapter.ExecRemux == nil {
-		if probed, err := runner.ProbeMetadataTags(ctx, absSrc, probeKeys); err == nil {
-			for k, v := range probed {
-				if v != "" {
-					priorTags[k] = []string{v}
-				}
+		probed, pErr := runner.ProbeMetadataTags(ctx, absSrc, probeKeys)
+		if pErr != nil && !errors.Is(pErr, exec.ErrNotFound) {
+			return nil, fmt.Errorf("tagwrite: probe mkv metadata: %w", pErr)
+		}
+		for k, v := range probed {
+			if v != "" {
+				priorTags[k] = []string{v}
 			}
 		}
 	}
@@ -152,7 +182,7 @@ func WriteMKVTags(ctx context.Context, root *os.Root, relPath string, updates ma
 		}
 	}()
 
-	absTmp := filepath.Join(root.Name(), filepath.FromSlash(tmpRel))
+	absTmp := filepath.Join(canonRoot, filepath.FromSlash(tmpRel))
 	if err := remuxFn(ctx, absSrc, absTmp, flat); err != nil {
 		return nil, err
 	}

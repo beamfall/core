@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -385,7 +386,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	reverted := 0
 	// Recreate any pruned empty directories before moving files back.
 	if len(pathItems) > 0 {
-		n, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, true, now)
+		n, _, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, true, now)
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
@@ -454,15 +455,20 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 	// Replay non-rmdir path items (renames, moves, trashed files) after media
 	// moves have vacated any colliding targets.
+	var trashDirsToRemove []string
 	if len(pathItems) > 0 {
-		n, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, false, now)
+		n, dirs, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, false, now)
 		if err != nil {
 			return fail(err)
 		}
 		reverted += n
+		trashDirsToRemove = dirs
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return fail(err)
+	}
+	for _, td := range trashDirsToRemove {
+		_ = os.RemoveAll(td)
 	}
 	// Emit the realtime events AFTER the catalog tx committed (cross-DB ordering:
 	// see appendMediaEventLocked), still holding s.mu and past guardLocked, exactly

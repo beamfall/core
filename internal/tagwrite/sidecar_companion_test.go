@@ -40,12 +40,12 @@ func TestNFOSingleAndMultiEpisode(t *testing.T) {
 	}
 
 	// Multi-episode <episodedetails> blocks.
-	multi, err := WriteMultiEpisodeNFO([]NFOBlock{
+	multi, err := WriteMultiBlockNFO([]NFOBlock{
 		{RootTag: "episodedetails", Fields: []NFOField{{Name: "title", Value: "Part 1"}, {Name: "episode", Value: "1"}}},
 		{RootTag: "episodedetails", Fields: []NFOField{{Name: "title", Value: "Part 2"}, {Name: "episode", Value: "2"}}},
 	})
 	if err != nil {
-		t.Fatalf("WriteMultiEpisodeNFO: %v", err)
+		t.Fatalf("WriteMultiBlockNFO: %v", err)
 	}
 	multiBlocks, err := ReadNFO(multi)
 	if err != nil || len(multiBlocks) != 2 {

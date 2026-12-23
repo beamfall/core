@@ -3,7 +3,6 @@ package graph
 import (
 	"context"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -230,22 +229,22 @@ func (h *Handler) mediaManagerItems(ctx context.Context, scope auth.Scope, req r
 		var diskTags []store.MediaDiskTagEntry
 		var sidecars []CompanionSidecarInfo
 		if item.FilePath != "" {
-			if dt, dtErr := h.store.MediaDiskTags(ctx, item.LibraryID, item.ID, item.FilePath, locks, scope.LibraryFilter()); dtErr == nil && len(dt) > 0 {
-				diskTags = dt
+			ext := strings.ToLower(filepath.Ext(item.FilePath))
+			isHeavyVideo := ext == ".mkv" || ext == ".mka" || ext == ".mks" || ext == ".webm" || ext == ".avi"
+			if !isHeavyVideo && item.SizeBytes <= 64<<20 {
+				if dt, dtErr := h.store.MediaDiskTags(ctx, item.LibraryID, item.ID, item.FilePath, locks, scope.LibraryFilter()); dtErr == nil && len(dt) > 0 {
+					diskTags = dt
+				}
 			}
 			if unit, uErr := h.store.ResolveFileUnit(ctx, item.LibraryID, item.FilePath, nil); uErr == nil && len(unit.Companions) > 0 {
 				sidecars = make([]CompanionSidecarInfo, 0, len(unit.Companions))
 				for _, c := range unit.Companions {
-					var sz int64
-					if info, stErr := os.Stat(c.Path); stErr == nil {
-						sz = info.Size()
-					}
 					sidecars = append(sidecars, CompanionSidecarInfo{
 						Ext:       strings.ToLower(filepath.Ext(c.RelPath)),
 						RelPath:   c.RelPath,
 						FileName:  filepath.Base(c.RelPath),
 						Kind:      c.Kind,
-						SizeBytes: sz,
+						SizeBytes: c.SizeBytes,
 						Writable:  c.RewritePaths,
 					})
 				}

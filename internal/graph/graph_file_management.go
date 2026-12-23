@@ -3,7 +3,7 @@ package graph
 import (
 	"context"
 	"fmt"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -298,6 +298,7 @@ func (h *Handler) libraryFileManagementSpec(library store.Library) *FileManageme
 			{ID: string(store.HygieneOrphanSidecars), Label: "Orphan sidecars", Severity: "warn"},
 			{ID: string(store.HygieneEmptyDirs), Label: "Empty folders", Severity: "info"},
 			{ID: string(store.HygieneTagDrift), Label: "Tag drift", Severity: "warn"},
+			{ID: string(store.HygieneNamingDrift), Label: "Non-standard paths", Severity: "info"},
 			{ID: string(store.HygieneDuplicates), Label: "Duplicate files", Severity: "warn"},
 		}
 	}
@@ -382,7 +383,7 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 	v := newVars(req)
 	mediaIDStrs, _ := v.StringList("mediaIDs", "mediaIDs")
 	paths, _ := v.StringList("paths", "paths")
-	_, _ = v.StringList("fields", "fields")
+	fields, _ := v.StringList("fields", "fields")
 	if err := v.Err(); err != nil {
 		return FilePlanPreviewInfo{}, err
 	}
@@ -391,7 +392,7 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 	destinationLibraryID := trimmedVariable(req, "destinationLibraryID")
 	destinationFolder := stringVar(req, "destinationFolder")
 	collisionPolicy := trimmedVariable(req, "collisionPolicy")
-	_ = trimmedVariable(req, "tagDirection")
+	tagDirection := trimmedVariable(req, "tagDirection")
 
 	var mediaIDs []store.MediaID
 	for _, id := range mediaIDStrs {
@@ -419,7 +420,15 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 
 	storeKind := store.FilePlanKind(kind)
 	if kind == "tag-writeback" {
-		storeKind = store.FilePlanWriteTags
+		if tagDirection == "read" {
+			storeKind = store.FilePlanReadTags
+		} else {
+			storeKind = store.FilePlanWriteTags
+		}
+	} else if kind == "tag-readback" {
+		storeKind = store.FilePlanReadTags
+	} else if kind == "rename" && len(renames) == 0 && template != "" {
+		storeKind = store.FilePlanOrganize
 	}
 
 	storeReq := store.FilePlanRequest{
@@ -430,6 +439,7 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 		DestinationLibrary: store.LibraryID(destinationLibraryID),
 		DestinationFolder:  destinationFolder,
 		MediaIDs:           mediaIDs,
+		Fields:             fields,
 	}
 	if storeKind == store.FilePlanOrganize {
 		pol := store.OrganizeCollisionPolicy(collisionPolicy)
@@ -528,53 +538,27 @@ func (h *Handler) filePlanApply(ctx context.Context, scope auth.Scope, req reque
 		return FilePlanApplyResultInfo{}, clientError("planHash not found or expired; re-run filePlanPreview")
 	}
 	storeReq := cached.request
+	if cached.request.Organize != nil {
+		orgCopy := *cached.request.Organize
+		storeReq.Organize = &orgCopy
+	}
 	if store.LibraryID(libraryID) != storeReq.LibraryID {
 		return FilePlanApplyResultInfo{}, clientError("libraryID does not match previewed plan")
 	}
 	storeReq.ExpectedPlanHash = planHash
-	if collisionPolicy != "" && storeReq.Organize != nil {
-		storeReq.Organize.CollisionPolicy = store.OrganizeCollisionPolicy(collisionPolicy)
-		// Recompute plan hash if collision policy changed.
-		if p, pErr := h.store.FilePlanPreview(ctx, storeReq, h.resolveLibrarySpec(ctx, storeReq.LibraryID), scope.LibraryFilter()); pErr == nil {
-			storeReq.ExpectedPlanHash = p.PlanHash
-		}
+	if collisionPolicy != "" && storeReq.Organize != nil && store.OrganizeCollisionPolicy(collisionPolicy) != storeReq.Organize.CollisionPolicy {
+		return FilePlanApplyResultInfo{}, clientError("collisionPolicy changed since preview; re-run filePlanPreview")
 	}
+	var excludedSet map[int]bool
 	if len(excludedIDs) > 0 {
-		excludedSet := map[string]bool{}
+		excludedSet = make(map[int]bool, len(excludedIDs))
 		for _, id := range excludedIDs {
-			excludedSet[id] = true
-		}
-		var keepPaths []string
-		var keepIDs []store.MediaID
-		var keepRenames []store.ManagedPathRename
-		for i, act := range cached.plan.Actions {
-			if excludedSet[fmt.Sprintf("act-%d", i)] {
-				continue
+			if strings.HasPrefix(id, "act-") {
+				if idx, pErr := strconv.Atoi(strings.TrimPrefix(id, "act-")); pErr == nil && idx >= 0 {
+					storeReq.ExcludedIndices = append(storeReq.ExcludedIndices, idx)
+					excludedSet[idx] = true
+				}
 			}
-			if act.SourcePath != "" {
-				keepPaths = append(keepPaths, act.SourcePath)
-			}
-			if act.MediaID != "" {
-				keepIDs = append(keepIDs, act.MediaID)
-			}
-			if act.TargetPath != "" && act.Op == "rename" {
-				keepRenames = append(keepRenames, store.ManagedPathRename{
-					Path: act.SourcePath,
-					Name: filepath.Base(act.TargetPath),
-				})
-			}
-		}
-		if len(storeReq.Paths) > 0 {
-			storeReq.Paths = keepPaths
-		}
-		if len(storeReq.MediaIDs) > 0 {
-			storeReq.MediaIDs = keepIDs
-		}
-		if len(storeReq.Renames) > 0 {
-			storeReq.Renames = keepRenames
-		}
-		if p, pErr := h.store.FilePlanPreview(ctx, storeReq, h.resolveLibrarySpec(ctx, storeReq.LibraryID), scope.LibraryFilter()); pErr == nil {
-			storeReq.ExpectedPlanHash = p.PlanHash
 		}
 	}
 
@@ -585,6 +569,13 @@ func (h *Handler) filePlanApply(ctx context.Context, scope auth.Scope, req reque
 	}
 	applied := 0
 	skipped := 0
+	sidecarCount := 0
+	for i, act := range cached.plan.Actions {
+		if excludedSet[i] {
+			continue
+		}
+		sidecarCount += len(act.Companions)
+	}
 	for _, r := range results {
 		if r.Applied {
 			applied++
@@ -598,6 +589,7 @@ func (h *Handler) filePlanApply(ctx context.Context, scope auth.Scope, req reque
 		Kind:         string(storeReq.Kind),
 		AppliedCount: applied,
 		SkippedCount: skipped,
+		SidecarCount: sidecarCount,
 		Reversible:   batch.ID != "",
 	}, nil
 }
@@ -619,14 +611,19 @@ func (h *Handler) recentBatches(ctx context.Context, scope auth.Scope, req reque
 			s := b.UndoneAt.UTC().Format(time.RFC3339)
 			undoneAt = &s
 		}
+		batchLib := string(b.LibraryID)
+		if batchLib == "" {
+			batchLib = libraryID
+		}
 		out = append(out, RecentBatchInfo{
 			BatchID:    b.ID,
-			LibraryID:  libraryID,
+			LibraryID:  batchLib,
 			Kind:       b.Kind,
 			Affected:   b.ItemCount,
 			CreatedAt:  b.CreatedAt.UTC().Format(time.RFC3339),
 			Reversible: b.CanUndo,
 			UndoneAt:   undoneAt,
+			Summary:    fmt.Sprintf("%s (%d items)", b.Kind, b.ItemCount),
 		})
 	}
 	return out, nil

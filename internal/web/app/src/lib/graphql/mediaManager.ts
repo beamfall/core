@@ -156,6 +156,8 @@ const MEDIA_MANAGER_ITEMS_QUERY = `query MediaManagerItems($libraryID: String!, 
       id libraryID title sortTitle year summary kind mediaClass filePath fileName folderPath sizeBytes artworkURL unmatched missingArtwork trashedAt
       tags { id name parentTagID trashedAt createdAt updatedAt assignmentCount }
       lockedFields
+      diskTags { field catalogValue diskValue source drifted writable locked }
+      sidecars { ext relPath fileName kind sizeBytes writable }
     }
   }
 }`;

@@ -13,6 +13,8 @@ import (
 	"github.com/beamfall/core/internal/photometa"
 )
 
+const maxTagWriteFileBytes int64 = 256 << 20 // 256 MiB in-memory tag-writeback cap
+
 // WriteTags is the unified safe writeback entry point. It enforces safety guards
 // (RAW -> .xmp redirect, .aae/.cdg refusal), captures a PriorTagSnapshot, writes
 // through the format-appropriate pure-Go writer (or MKV ffmpeg fallback), and
@@ -47,6 +49,9 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 	id, statErr := StatIdentity(req.Root, targetPath)
 	switch {
 	case statErr == nil:
+		if id.Size > maxTagWriteFileBytes {
+			return nil, fmt.Errorf("%w: file size %d exceeds max %d bytes", ErrMutationRefused, id.Size, maxTagWriteFileBytes)
+		}
 		expected = &id
 		origBytes, err = req.Root.ReadFile(targetPath)
 		if err != nil {
@@ -154,7 +159,7 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 			}
 			prior.Tags = NFOTags(blocks)
 		}
-		updatedBytes, err = WriteNFO(origBytes, "movie", req.Tags, req.Options)
+		updatedBytes, err = WriteNFO(origBytes, req.NFORoot, req.Tags, req.Options)
 		if err != nil {
 			return nil, err
 		}
