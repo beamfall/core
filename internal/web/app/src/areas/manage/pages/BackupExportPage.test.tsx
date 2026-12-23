@@ -330,12 +330,13 @@ describe("BackupExportPage", () => {
 
     // Manifest is empty until a set is selected.
     expect(screen.getByText(/Select a backup set to see its manifest/)).toBeInTheDocument();
-    const manifest = screen.getByRole("heading", { name: "Manifest detail" }).closest("details");
-    expect(manifest).not.toHaveAttribute("open");
+    const manifest = () =>
+      screen.getByRole("heading", { name: "Manifest detail" }).closest("details");
+    expect(manifest()).not.toHaveAttribute("open");
 
     // Selecting a set opens its manifest.
     await user.click(screen.getByText("beamfall-1f9a"));
-    expect(manifest).toHaveAttribute("open");
+    expect(manifest()).toHaveAttribute("open");
 
     expect(screen.getByText("/backups/beamfall-1f9a/manifest.json")).toBeVisible();
     expect(screen.getByText("Recovery Keys are NOT in this backup")).toBeVisible();

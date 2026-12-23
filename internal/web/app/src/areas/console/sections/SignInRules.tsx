@@ -24,14 +24,18 @@ export function SignInRules() {
 function ViewerAccessConfig() {
   const t = useT();
   const { data, failed, setData } = useAsync(fetchConsoleConfig);
+  const [saveFailed, setSaveFailed] = useState(false);
 
-  async function onToggle(allowed: boolean) {
-    const next = await setConsoleConfig({ viewerPairingCodesDisabled: !allowed });
-    setData(next);
-  }
-
-  async function onAutoJoinToggle(on: boolean) {
-    setData(await setConsoleConfig({ lanViewerAutoJoin: on }));
+  async function save(patch: {
+    viewerPairingCodesDisabled?: boolean;
+    lanViewerAutoJoin?: boolean;
+  }) {
+    setSaveFailed(false);
+    try {
+      setData(await setConsoleConfig(patch));
+    } catch {
+      setSaveFailed(true);
+    }
   }
 
   const state = (on: boolean) => t(on ? "foldOn" : "foldOff");
@@ -40,7 +44,7 @@ function ViewerAccessConfig() {
     <Section
       heading="signInJoinHeading"
       collapsible
-      defaultOpen={failed}
+      defaultOpen={failed || saveFailed}
       status={
         data
           ? t("signInJoinStatus", {
@@ -63,7 +67,7 @@ function ViewerAccessConfig() {
                 aria-label={t("viewerPairingCodesAllowed")}
                 checked={data ? !data.viewerPairingCodesDisabled : false}
                 disabled={!data}
-                onCheckedChange={(v) => void onToggle(v)}
+                onCheckedChange={(v) => void save({ viewerPairingCodesDisabled: !v })}
               />
             }
           />
@@ -76,10 +80,15 @@ function ViewerAccessConfig() {
                 aria-label={t("lanViewerAutoJoin")}
                 checked={data?.lanViewerAutoJoin ?? true}
                 disabled={!data}
-                onCheckedChange={(v) => void onAutoJoinToggle(v)}
+                onCheckedChange={(v) => void save({ lanViewerAutoJoin: v })}
               />
             }
           />
+          {saveFailed ? (
+            <p role="alert" className="text-sm text-destructive">
+              {t("curationSaveFailed")}
+            </p>
+          ) : null}
         </Fieldset>
       )}
     </Section>

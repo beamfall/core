@@ -115,6 +115,23 @@ describe("MarkersPanel", () => {
     });
   });
 
+  it("keeps another marker's unsaved title when one marker is saved", async () => {
+    const user = userEvent.setup();
+    await openPanel();
+    vi.mocked(fetchMarkers).mockClear();
+    vi.mocked(fetchMarkers).mockResolvedValue([{ ...intro, title: "Main titles" }, { ...recap }]);
+
+    await user.type(screen.getByDisplayValue(recap.title as string), " draft");
+    const saved = screen.getByDisplayValue("Opening titles");
+    await user.clear(saved);
+    await user.type(saved, "Main titles");
+    await user.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+    await waitFor(() => expect(fetchMarkers).toHaveBeenCalled());
+    expect(await screen.findByDisplayValue("Main titles")).toBeInTheDocument();
+    expect(screen.getByDisplayValue(`${recap.title} draft`)).toBeInTheDocument();
+  });
+
   // After a ↑/↓ swap the reload hands each row new seconds; the draft must
   // follow, or the next Save would write the pre-swap values back.
   it("resyncs the marker draft to the post-swap seconds", async () => {

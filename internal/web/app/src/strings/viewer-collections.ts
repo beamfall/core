@@ -74,7 +74,7 @@ export const viewerCollectionStrings = {
     viewerCollectionRename: "Renommer",
     viewerCollectionTrash: "Mettre à la corbeille",
     viewerCollectionTrashConfirm:
-      "Mettre « {name} » à la corbeille ? Vous pourrez la restaurer depuis Contenu.",
+      "Mettre « {name} » à la corbeille ? Vous pourrez la restaurer depuis Contenu › Corbeille.",
     viewerCollectionCancel: "Annuler",
     addToCollectionTitle: "Ajouter « {title} » à une collection",
     addToCollectionAdded: "Ajouté à {name}.",
@@ -132,7 +132,7 @@ export const viewerCollectionStrings = {
     viewerCollectionRename: "Umbenennen",
     viewerCollectionTrash: "In den Papierkorb",
     viewerCollectionTrashConfirm:
-      "„{name}“ in den Papierkorb verschieben? Sie können sie unter „Inhalte“ wiederherstellen.",
+      "„{name}“ in den Papierkorb verschieben? Sie können sie unter „Inhalte › Papierkorb“ wiederherstellen.",
     viewerCollectionCancel: "Abbrechen",
     addToCollectionTitle: "„{title}“ zu einer Sammlung hinzufügen",
     addToCollectionAdded: "Zu {name} hinzugefügt.",
@@ -188,7 +188,7 @@ export const viewerCollectionStrings = {
     viewerCollectionRename: "Cambiar nombre",
     viewerCollectionTrash: "Mover a la papelera",
     viewerCollectionTrashConfirm:
-      "¿Mover «{name}» a la papelera? Puedes restaurarla desde Contenido.",
+      "¿Mover «{name}» a la papelera? Puedes restaurarla desde Contenido › Papelera.",
     viewerCollectionCancel: "Cancelar",
     addToCollectionTitle: "Añadir «{title}» a una colección",
     addToCollectionAdded: "Añadido a {name}.",
@@ -244,7 +244,7 @@ export const viewerCollectionStrings = {
     viewerCollectionRename: "Renomear",
     viewerCollectionTrash: "Mover para a lixeira",
     viewerCollectionTrashConfirm:
-      "Mover “{name}” para a lixeira? Você pode restaurá-la em Conteúdo.",
+      "Mover “{name}” para a lixeira? Você pode restaurá-la em Conteúdo › Lixeira.",
     viewerCollectionCancel: "Cancelar",
     addToCollectionTitle: "Adicionar “{title}” a uma coleção",
     addToCollectionAdded: "Adicionado a {name}.",

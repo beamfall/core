@@ -144,7 +144,7 @@ export function BackupExportPage() {
         setSelected={setSelected}
         onStatusChanged={() => setStatusRefresh((n) => n + 1)}
       />
-      <ManifestSection selected={selected} />
+      <ManifestSection key={selected?.directory ?? "none"} selected={selected} />
       <RestoreSection selected={selected} />
       <ExportSection />
     </div>

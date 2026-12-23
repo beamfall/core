@@ -165,4 +165,19 @@ describe("Viewer pairing-code switch", () => {
     await waitFor(() => expect(toggle).not.toBeChecked());
     expect(setConsoleConfig).toHaveBeenCalledWith({ viewerPairingCodesDisabled: true });
   });
+
+  it("says so and keeps the saved state when a switch could not be saved", async () => {
+    vi.mocked(setConsoleConfig).mockRejectedValue(new Error("nope"));
+    const user = userEvent.setup();
+    renderRules();
+
+    const toggle = await screen.findByRole("switch", { name: /Viewer pairing codes/i });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await user.click(toggle);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "That change was not saved. Try again.",
+    );
+    expect(toggle).toBeChecked();
+  });
 });

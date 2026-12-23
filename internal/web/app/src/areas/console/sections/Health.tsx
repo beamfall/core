@@ -469,9 +469,10 @@ export function Health() {
   const { data, loading, failed, refresh } = useAsync(fetchLibraryHealth);
   const rows = data ?? [];
   const libraries = useAsync(fetchLibraries);
-  // Until the Libraries are known, or with no audiobook Library, the
-  // audiobook checks stay out of the page.
-  const hasAudiobooks = libraryPluginIDs(libraries.data)?.has(AUDIOBOOK_PLUGIN_ID) ?? false;
+  // While the Libraries load, or with no audiobook Library, the audiobook
+  // checks stay out of the page. If the Libraries can't be read, show them.
+  const hasAudiobooks =
+    libraries.failed || (libraryPluginIDs(libraries.data)?.has(AUDIOBOOK_PLUGIN_ID) ?? false);
   const [drill, setDrill] = useState<DrillTarget | null>(null);
 
   async function runBulk(field: string, libraryID: string) {

@@ -330,12 +330,14 @@ function MarkerRow({
   const [expanded, setExpanded] = useState(true);
 
   // A reload after a swap hands this row new seconds; the draft must follow or
-  // the next Save would write the pre-swap values back.
+  // the next Save would write the pre-swap values back. A reload that leaves
+  // this Marker as it was (another row's save) keeps the unsaved draft.
+  const stored = JSON.stringify(toDraft(marker));
   useEffect(() => {
-    setDraft(toDraft(marker));
-  }, [marker]);
+    setDraft(JSON.parse(stored) as MarkerInput);
+  }, [stored]);
 
-  const dirty = tagInput.trim() !== "" || JSON.stringify(draft) !== JSON.stringify(toDraft(marker));
+  const dirty = tagInput.trim() !== "" || JSON.stringify(draft) !== stored;
   useEffect(() => {
     onDirtyChange(marker.id, dirty);
     return () => onDirtyChange(marker.id, false);
