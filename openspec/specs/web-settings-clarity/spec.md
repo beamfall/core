@@ -40,45 +40,50 @@ A setting whose useful values form a small known set SHALL be chosen from a drop
 
 ### Requirement: Console and Manage state distinct purposes
 
-The Console menu SHALL open with a line describing it as the place to run the server, and the Manage menu with a line describing it as the place to curate content. Each line SHALL link to the other area.
+The Server menu SHALL open with a line describing it as the place to run the server, and the Content menu with a line describing it as the place to curate content. Each line SHALL link to the other area.
 
 #### Scenario: Purpose lines
 
-- **WHEN** the Console rail is shown
-- **THEN** its top line says it runs the server and links to Manage, and the Manage menu's top line says it curates content and links to the Console
+- **WHEN** the Server rail is shown
+- **THEN** its top line says it runs the server and links to Content, and the Content menu's top line says it curates content and links to Server
 
 ### Requirement: No destination is duplicated or ambiguously named across areas
 
-A destination SHALL NOT appear in both the Console and Manage menus, and two destinations in either menu SHALL NOT share a name for different things. Server backups SHALL live only in the Console, and the old Manage address SHALL redirect there.
+A destination SHALL NOT appear in both the Server and Content menus, and two destinations in either menu SHALL NOT share a name for different things. Library and source setup and server backups SHALL live only in Server, and their old Content addresses SHALL redirect. Switching Profile SHALL live only in the profile menu.
 
 #### Scenario: Backups
 
 - **WHEN** a person opens `/manage/backups`
-- **THEN** they are taken to `/console/backups`, and the Manage menu has no Backups item
+- **THEN** they are taken to `/console/backups`, and the Content menu has no Backups item
 
 #### Scenario: Parental controls name
 
-- **WHEN** the Console rail is shown
-- **THEN** the destination for managed-profile limits is named "Parental controls", not "Schedules", and Manage's session profile page is named "Switch profile"
+- **WHEN** the Server rail is shown
+- **THEN** the destination for managed-profile limits is named "Parental controls", not "Schedules"
+
+#### Scenario: Libraries
+
+- **WHEN** the Server and Content menus are compared
+- **THEN** only Server has Libraries and Sources
 
 ### Requirement: Settings search
 
-The Console rail and the Manage menu SHALL each offer a settings search that lists matching settings and destinations from both areas, matched on their names and help text, each result labelled with its area and page. The search SHALL be operable by keyboard alone and SHALL announce how many results there are.
+The Server rail and the Content menu SHALL each offer a settings search that lists matching settings and destinations from both areas, matched on their names and help text, each result labelled with its area and page. The search SHALL be operable by keyboard alone and SHALL announce how many results there are.
 
 #### Scenario: Finding a setting by what it does
 
-- **WHEN** an operator types "upload" into the Console settings search
-- **THEN** "Remote quality limit" is listed under Console › Remote access
+- **WHEN** an operator types "upload" into the Server settings search
+- **THEN** "Remote quality limit" is listed under Server › Remote access
 
 #### Scenario: Searching across areas
 
-- **WHEN** a person types "trash" into the Manage settings search
-- **THEN** results from Manage › Trash and from the Console are both listed, each labelled with its area
+- **WHEN** a person types "trash" into the Content settings search
+- **THEN** results from Content › Trash and from Server are both listed, each labelled with its area
 
 #### Scenario: Finding the other area's page
 
-- **WHEN** a manager types "backups" into the Manage settings search
-- **THEN** the Console › Backups page is listed, labelled Console
+- **WHEN** a manager types "backups" into the Content settings search
+- **THEN** the Server › Backups page is listed, labelled Server
 
 #### Scenario: Announcing the count
 
@@ -106,5 +111,5 @@ Choosing a settings search result SHALL open its page, reveal the setting (turni
 
 #### Scenario: Page behind an unlock prompt
 
-- **WHEN** a manager without an open Admin Session chooses the Manage "Preview clips" result and the page asks for the password
+- **WHEN** an owner without an open Admin Session chooses the Server "Preview clips" result from Content and the page asks for the password
 - **THEN** nothing is revealed behind the prompt, and once the page unlocks the setting is highlighted and focused
