@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import {
@@ -16,7 +16,8 @@ import {
 } from "@/lib/graphql";
 import type { SearchResultItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import { CurationPage } from "./CurationPage";
+import type { SubjectKind } from "./types";
+import { VersionsPanel } from "./VersionsPanel";
 
 // Radix Select drives PointerEvents that jsdom does not implement; stub the
 // capture probes so the dropdown opens under the test renderer.
@@ -131,17 +132,11 @@ function row(
   };
 }
 
-function LocationProbe() {
-  const location = useLocation();
-  return <output data-testid="location">{location.search}</output>;
-}
-
-function renderPage(entry = "/") {
+function renderPanel(mediaID = "", as: SubjectKind = "media") {
   return render(
-    <MemoryRouter initialEntries={[entry]}>
+    <MemoryRouter>
       <I18nProvider>
-        <CurationPage />
-        <LocationProbe />
+        <VersionsPanel mediaID={mediaID} as={as} />
       </I18nProvider>
     </MemoryRouter>,
   );
@@ -152,44 +147,18 @@ async function search(user: ReturnType<typeof userEvent.setup>, label: string, t
   await user.click(screen.getByRole("button", { name: "Search" }));
 }
 
-describe("CurationPage", () => {
-  it("says what the page is for before anything is open", () => {
-    renderPage();
+describe("VersionsPanel", () => {
+  it("says what the tab is for before anything is open", () => {
+    renderPanel();
     expect(screen.getByText("Find an item or group")).toBeVisible();
     expect(screen.getByText("link extras and alternate editions to an item")).toBeVisible();
-    expect(screen.getByLabelText("Search the catalog")).toBeVisible();
   });
 
-  it("opens a search result and keeps it in the URL", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await search(user, "Search the catalog", "film");
+  it("shows an item's files", async () => {
+    renderPanel("media-1");
 
-    await user.click(await screen.findByRole("button", { name: "Open: The Film" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("?open=media-1&as=media");
-    expect(await screen.findByText("/media/part-1.mkv")).toBeVisible();
-  });
-
-  it("opens a group result as a group", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await search(user, "Search the catalog", "collection");
-
-    await user.click(await screen.findByRole("button", { name: "Open: The Collection" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("?open=entity-1&as=entity");
-    expect(await screen.findByText("Part One")).toBeVisible();
-  });
-
-  it("shows an item's files with a link to edit its details", async () => {
-    renderPage("/?open=media-1&as=media");
-
-    expect(await screen.findByRole("heading", { name: "The Film" })).toBeVisible();
-    expect(screen.getAllByText("1080p")).toHaveLength(2);
+    expect(await screen.findAllByText("1080p")).toHaveLength(2);
     expect(screen.getByText("/media/part-2.mkv")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Edit details" })).toHaveAttribute(
-      "href",
-      "/manage/items/media-1",
-    );
     expect(screen.getByText("No extras are linked to this item.")).toBeVisible();
     expect(fetchMediaRelations).toHaveBeenCalledWith("media-1", "extra-of");
     expect(fetchMediaRelations).toHaveBeenCalledWith("media-1", "edition-of");
@@ -206,7 +175,7 @@ describe("CurationPage", () => {
       ],
       restrictedResultsPresent: false,
     } as Awaited<ReturnType<typeof searchResult>>);
-    renderPage("/?open=media-1&as=media");
+    renderPanel("media-1");
     await screen.findByText("/media/part-1.mkv");
 
     await user.click(screen.getByRole("button", { name: "Add an extra" }));
@@ -225,7 +194,7 @@ describe("CurationPage", () => {
 
   it("reorders a group's items", async () => {
     const user = userEvent.setup();
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
 
     expect(await screen.findByText("Part One")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Move down: Part One" }));
@@ -247,7 +216,7 @@ describe("CurationPage", () => {
       row("media-a", "Part One", null),
       row("media-b", "Part Two", null),
     ]);
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
 
     await user.click(await screen.findByRole("button", { name: "Move down: Part One" }));
     await waitFor(() => expect(upsertEntityRelation).toHaveBeenCalledTimes(1));
@@ -261,7 +230,7 @@ describe("CurationPage", () => {
       row("media-a", "Part One", 0, "contains"),
       row("media-b", "Part Two", 0, "features"),
     ]);
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
 
     expect(await screen.findByRole("button", { name: "Move down: Part One" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Move up: Part Two" })).toBeDisabled();
@@ -272,7 +241,7 @@ describe("CurationPage", () => {
     vi.mocked(fetchEntityRelations)
       .mockResolvedValueOnce(first)
       .mockResolvedValueOnce([row("media-last", "Last Item", 200)]);
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
 
     expect(await screen.findByText("Last Item")).toBeVisible();
     expect(fetchEntityRelations).toHaveBeenCalledWith("entity-1", null, {
@@ -284,7 +253,7 @@ describe("CurationPage", () => {
   it("reloads after a move fails", async () => {
     const user = userEvent.setup();
     vi.mocked(upsertEntityRelation).mockRejectedValueOnce(new Error("boom"));
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
 
     await user.click(await screen.findByRole("button", { name: "Move down: Part One" }));
     expect(await screen.findByText("That change was not saved. Try again.")).toBeVisible();
@@ -296,7 +265,7 @@ describe("CurationPage", () => {
     vi.mocked(fetchEntityRelations)
       .mockResolvedValueOnce([row("media-a", "Part One", 0), row("media-b", "Part Two", 1)])
       .mockRejectedValueOnce(new Error("offline"));
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
 
     await user.click(await screen.findByRole("button", { name: "Move down: Part One" }));
     expect(await screen.findByText("Could not load it. Try again.")).toBeVisible();
@@ -312,7 +281,7 @@ describe("CurationPage", () => {
           finish = () => resolve({ relation: "contains", sourceID: "entity-1", targetID: "x" });
         }),
     );
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
 
     await user.click(await screen.findByRole("button", { name: "Move down: Part One" }));
     expect(screen.getByRole("button", { name: "Move up: Part Two" })).toBeDisabled();
@@ -327,7 +296,7 @@ describe("CurationPage", () => {
       items: [hit("media-c", "Part Three")],
       restrictedResultsPresent: false,
     } as Awaited<ReturnType<typeof searchResult>>);
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
     await screen.findByText("Part One");
 
     await user.click(screen.getByRole("button", { name: "Add an item" }));
@@ -351,7 +320,7 @@ describe("CurationPage", () => {
       items: [hit("media-b", "Part Two")],
       restrictedResultsPresent: false,
     } as Awaited<ReturnType<typeof searchResult>>);
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
     await screen.findByText("Part One");
 
     await user.click(screen.getByRole("button", { name: "Add an item" }));
@@ -370,7 +339,7 @@ describe("CurationPage", () => {
       items: [{ id: "entity-2", title: "Sub Group", kind: "entity" } as SearchResultItem],
       restrictedResultsPresent: false,
     } as Awaited<ReturnType<typeof searchResult>>);
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
     await screen.findByText("Part One");
 
     await user.click(screen.getByRole("button", { name: "Add an item" }));
@@ -393,7 +362,7 @@ describe("CurationPage", () => {
       items: [hit("media-c", "Part Three")],
       restrictedResultsPresent: false,
     } as Awaited<ReturnType<typeof searchResult>>);
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
     await screen.findByText("Part One");
 
     await user.click(screen.getByRole("button", { name: "Add an item" }));
@@ -412,36 +381,36 @@ describe("CurationPage", () => {
       .mockResolvedValueOnce({
         mode: "keyword",
         hasMore: true,
-        items: [hit("media-1", "The Film")],
+        items: [hit("media-2", "The Sequel")],
         restrictedResultsPresent: false,
       } as Awaited<ReturnType<typeof searchResult>>)
       .mockResolvedValueOnce({
         mode: "keyword",
         hasMore: false,
-        items: [hit("media-2", "The Sequel")],
+        items: [hit("media-3", "The Prequel")],
         restrictedResultsPresent: false,
       } as Awaited<ReturnType<typeof searchResult>>);
-    renderPage();
-    await search(user, "Search the catalog", "the");
-    await screen.findByRole("button", { name: "Open: The Film" });
+    renderPanel("media-1");
+    await user.click(await screen.findByRole("button", { name: "Add an extra" }));
+    await search(user, "Add an extra", "the");
+    await screen.findByRole("button", { name: "Link as extra: The Sequel" });
 
     await user.click(screen.getByRole("button", { name: "More results" }));
-    expect(await screen.findByRole("button", { name: "Open: The Sequel" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open: The Film" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Link as extra: The Prequel" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Link as extra: The Sequel" })).toBeVisible();
     expect(vi.mocked(searchResult).mock.calls[1][3]).toEqual({ offset: 1 });
     expect(screen.queryByRole("button", { name: "More results" })).toBeNull();
   });
 
   it("says so when the open item cannot be loaded", async () => {
     vi.mocked(fetchMedia).mockRejectedValue(new Error("boom"));
-    renderPage("/?open=media-1&as=media");
+    renderPanel("media-1");
     expect(await screen.findByText("Could not load it. Try again.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Choose another" })).toBeVisible();
   });
 
   it("says so when an item no longer exists", async () => {
     vi.mocked(fetchMediaFiles).mockRejectedValue(new ApiError("unknown media", 200));
-    renderPage("/?open=media-1&as=media");
+    renderPanel("media-1");
     expect(
       await screen.findByText("That item or group no longer exists, or is hidden from you."),
     ).toBeVisible();
@@ -449,7 +418,7 @@ describe("CurationPage", () => {
 
   it("says so when the server has no such item", async () => {
     vi.mocked(fetchMedia).mockResolvedValue(null);
-    renderPage("/?open=media-1&as=media");
+    renderPanel("media-1");
     expect(
       await screen.findByText("That item or group no longer exists, or is hidden from you."),
     ).toBeVisible();
@@ -457,7 +426,7 @@ describe("CurationPage", () => {
 
   it("says so when a group is hidden from the caller", async () => {
     vi.mocked(fetchEntity).mockRejectedValue(new ApiError("unknown entity", 200));
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
     expect(
       await screen.findByText("That item or group no longer exists, or is hidden from you."),
     ).toBeVisible();
@@ -465,18 +434,18 @@ describe("CurationPage", () => {
 
   it("says so when a group no longer exists", async () => {
     vi.mocked(fetchEntity).mockResolvedValue(null);
-    renderPage("/?open=entity-1&as=entity");
+    renderPanel("entity-1", "entity");
     expect(
       await screen.findByText("That item or group no longer exists, or is hidden from you."),
     ).toBeVisible();
   });
 });
 
-describe("CurationPage recovery", () => {
+describe("VersionsPanel recovery", () => {
   it("offers Try again when the open item fails to load (CORE-0060)", async () => {
     vi.mocked(fetchMedia).mockRejectedValueOnce(new Error("boom"));
     const user = userEvent.setup();
-    renderPage("/?open=media-1&as=media");
+    renderPanel("media-1");
     expect(await screen.findByText("Could not load it. Try again.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() =>

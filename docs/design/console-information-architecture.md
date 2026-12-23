@@ -160,7 +160,7 @@ The keystone landing (§4). Not a group; always first.
 - The destination names above are the design's. The rail shows plain-language labels for some of
   them (CORE-2445): Schedules & Policy is "Parental controls", API Keys is "API keys & tokens",
   retention is "Leaving soon rules", Identification is "Optional features", Updates is "Update
-  notifications" and Server Config is "Playback & sign-in". Navigation has its own page and
+  notifications" and Server Config is "Playback". Navigation has its own page and
   the old Layout address redirects to it (CORE-5036). The top of the Console and Manage menus
   says what each area is for, links to the other, and searches both areas' pages and settings.
 
@@ -233,7 +233,7 @@ for completeness — their internal IA is owned by those registers, not by this 
 | 0064 | File operations & folder browser | Console + Manage | Library → Libraries (browser); Manage for file ops |
 | 0069 | Scraper credentials & outbound endpoints | Console | Library → Identification |
 | 0070 | Plugin activation/config/lifecycle | Console | Library → Plugins |
-| 0071 | Layout & navigation override editor | Console | Library → Layout & Navigation |
+| 0071 | Layout & navigation override editor | Console | Library → Navigation |
 | 0074 | Live sessions dashboard & controls | Console | Monitor → Live Sessions |
 | 0075 | Hardware transcoding config & probe | Console | Monitor → Operations (advanced: probe) |
 | 0076 | Jobs dashboard & resource governor | Console | Monitor → Operations |
@@ -298,7 +298,7 @@ existing small, orthogonal axes and does not create enterprise RBAC.
 | `/console/access` (`/web/console/access`) | Yes | Yes | Yes | Yes | No | Conditional | Profile CRUD, other Profiles' layouts, Library access policy, device revoke/promote, pairing-code issuance, and access schedules are owner/admin actions. Reveal is required when the action names or changes access to restricted Libraries. |
 | `/console/remote` (`/web/console/remote`) | Yes | Yes | Yes | Yes | No | No | Remote URLs, TLS/direct exposure, overlay/self-hosted access, local credential rotation, and remote-enrollment toggles are server administration. Hosted account/device approval stays outside Core. |
 | `/manage` (`/web/manage/*`) | Yes | Yes | No | No | Yes | Conditional | Browser Manager curation requires adult Profile on a MANAGER browser/device. Owner flag and Admin Session are not required for curation. |
-| `/manage/entities` (`/web/manage/entities`) | Yes | Yes | No | No | Yes | Conditional | Entity and Media curation, relation/order editing, dedupe, fix-match, artwork, field locks, and restore flows follow the Manager gate plus Profile/Reveal filtering. |
+| `/manage/items` (`/web/manage/items`) | Yes | Yes | No | No | Yes | Conditional | Entity and Media curation, relation/order editing, dedupe, fix-match, artwork, field locks, and restore flows follow the Manager gate plus Profile/Reveal filtering. |
 | `/manage/bulk` (`/web/manage/bulk`) | Yes | Yes | No | No | Yes | Conditional | Bulk edit/delete/restore is Manager curation. The UI must preview blast radius and route destructive batches through audited server mutations. |
 | Destructive file operations | Yes | Yes | No | No | Yes | Conditional | File/folder create, rename, move, delete-to-Trash, and managed relocation are destructive/file mutations gated by MANAGER Device Role, not Admin Session. If Trash is disabled, irreversible destruction needs explicit human confirmation under invariant #6. |
 | Trash restore/delete | Yes | Yes | No | No | Yes | Conditional | Restore is an audited MANAGER mutation with path-collision handling. Permanent purge is irreversible, must be labeled as such, must require confirmation, and is audited. Console Trash policy configuration follows the Console administration rows. |

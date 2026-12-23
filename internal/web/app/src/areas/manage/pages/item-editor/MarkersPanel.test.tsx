@@ -13,7 +13,7 @@ import {
 } from "@/lib/graphql";
 import type { MarkerInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import { MarkersPage } from "./MarkersPage";
+import { MarkersPanel } from "./MarkersPanel";
 
 vi.mock("@/lib/graphql", () => ({
   searchResult: vi.fn(async () => ({
@@ -70,26 +70,24 @@ beforeEach(() => {
   vi.mocked(restoreMarker).mockReset().mockResolvedValue(trashedMarker);
 });
 
-function renderPage(url = "/") {
+function renderPanel() {
   return render(
     <I18nProvider>
-      <MemoryRouter initialEntries={[url]}>
-        <MarkersPage />
+      <MemoryRouter>
+        <MarkersPanel mediaID="media-7f3a" />
       </MemoryRouter>
     </I18nProvider>,
   );
 }
 
-async function loadMedia(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText("Media item"), "media-7f3a{Enter}");
+async function openPanel() {
+  renderPanel();
   await screen.findByDisplayValue("Opening titles");
 }
 
-describe("MarkersPage", () => {
+describe("MarkersPanel", () => {
   it("loads markers and trashed markers for a media id", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await loadMedia(user);
+    await openPanel();
 
     expect(fetchMarkers).toHaveBeenCalledWith("media-7f3a");
     expect(fetchTrashedMarkers).toHaveBeenCalledWith("media-7f3a");
@@ -99,18 +97,9 @@ describe("MarkersPage", () => {
     expect(screen.getByText("Sponsor read")).toBeVisible();
   });
 
-  it("opens with the item from the media query preselected", async () => {
-    renderPage("/?media=media-7f3a");
-    await screen.findByDisplayValue("Opening titles");
-
-    expect(fetchMarkers).toHaveBeenCalledWith("media-7f3a");
-    expect(fetchMarkers).toHaveBeenCalledTimes(1);
-  });
-
   it("saves a marker's edited title through updateMarker", async () => {
     const user = userEvent.setup();
-    renderPage();
-    await loadMedia(user);
+    await openPanel();
 
     const titleField = screen.getByDisplayValue("Opening titles");
     await user.clear(titleField);
@@ -130,8 +119,7 @@ describe("MarkersPage", () => {
   // follow, or the next Save would write the pre-swap values back.
   it("resyncs the marker draft to the post-swap seconds", async () => {
     const user = userEvent.setup();
-    renderPage();
-    await loadMedia(user);
+    await openPanel();
 
     vi.mocked(fetchMarkers).mockResolvedValue([
       { ...recap, startSeconds: 0, endSeconds: 56 },
@@ -158,8 +146,7 @@ describe("MarkersPage", () => {
 
   it("creates a blank marker on the loaded media item", async () => {
     const user = userEvent.setup();
-    renderPage();
-    await loadMedia(user);
+    await openPanel();
 
     await user.click(screen.getByRole("button", { name: "New marker" }));
 
@@ -173,8 +160,7 @@ describe("MarkersPage", () => {
 
   it("bulk-retags the selected markers in add mode", async () => {
     const user = userEvent.setup();
-    renderPage();
-    await loadMedia(user);
+    await openPanel();
 
     // Select the first marker.
     await user.click(screen.getAllByRole("checkbox")[0]);
@@ -196,8 +182,7 @@ describe("MarkersPage", () => {
 
   it("restores a soft-deleted marker", async () => {
     const user = userEvent.setup();
-    renderPage();
-    await loadMedia(user);
+    await openPanel();
 
     const restoreRow = screen.getByText("Sponsor read").closest("tr")!;
     await user.click(within(restoreRow as HTMLElement).getByRole("button", { name: "Restore" }));
@@ -208,13 +193,12 @@ describe("MarkersPage", () => {
   });
 });
 
-describe("MarkersPage editor guards (CORE-2221)", () => {
+describe("MarkersPanel editor guards (CORE-2221)", () => {
   // The server rejects a Marker with no title, kind or tag, so New must not
   // send a blank draft.
   it("creates a new marker with a placeholder title the server accepts", async () => {
     const user = userEvent.setup();
-    renderPage();
-    await loadMedia(user);
+    await openPanel();
 
     await user.click(screen.getByRole("button", { name: "New marker" }));
 
@@ -228,8 +212,7 @@ describe("MarkersPage editor guards (CORE-2221)", () => {
 
   it("blocks Save and names the problem when a range ends before it starts", async () => {
     const user = userEvent.setup();
-    renderPage();
-    await loadMedia(user);
+    await openPanel();
 
     const introRow = screen.getByDisplayValue("Opening titles").closest(".manage-section")!;
     const row = within(introRow as HTMLElement);
@@ -253,8 +236,7 @@ describe("MarkersPage editor guards (CORE-2221)", () => {
       return intro;
     });
     const user = userEvent.setup();
-    renderPage();
-    await loadMedia(user);
+    await openPanel();
 
     await user.click(screen.getByRole("button", { name: "Select all (2)" }));
     vi.mocked(fetchMarkers).mockResolvedValue([recap]);
@@ -277,8 +259,7 @@ describe("MarkersPage editor guards (CORE-2221)", () => {
       { ...intro, id: "marker-ad", title: "Sponsor", segmentKind: "ad" },
     ]);
     const user = userEvent.setup();
-    renderPage();
-    await user.type(screen.getByLabelText("Media item"), "media-7f3a{Enter}");
+    renderPanel();
     await screen.findByDisplayValue("Sponsor");
 
     const kind = screen.getByRole("combobox", { name: "Kind" });
@@ -289,12 +270,30 @@ describe("MarkersPage editor guards (CORE-2221)", () => {
   });
 });
 
-describe("MarkersPage recovery", () => {
+describe("MarkersPanel unsaved edits (CORE-5036)", () => {
+  it("reports an edited marker until it is put back", async () => {
+    const user = userEvent.setup();
+    const onDirtyChange = vi.fn();
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <MarkersPanel mediaID="media-7f3a" onDirtyChange={onDirtyChange} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    const title = await screen.findByDisplayValue("Opening titles");
+    await user.type(title, "x");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    await user.type(title, "{Backspace}");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe("MarkersPanel recovery", () => {
   it("offers Try again when markers fail to load (CORE-0060)", async () => {
     vi.mocked(fetchMarkers).mockRejectedValueOnce(new Error("down"));
     const user = userEvent.setup();
-    renderPage();
-    await user.type(screen.getByLabelText("Media item"), "media-7f3a{Enter}");
+    renderPanel();
     expect(await screen.findByText("Markers are unavailable right now.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByDisplayValue("Opening titles")).toBeVisible();

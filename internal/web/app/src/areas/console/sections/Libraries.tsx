@@ -26,6 +26,7 @@ import {
   ROOT_PROBLEM_LABEL,
   type RootProblemReason,
 } from "@/components/beamfall/LibraryRootHealth";
+import { SourceHealthNote } from "@/components/beamfall/SourceHealthNote";
 import {
   CollapsibleCard,
   EmptyState,
@@ -508,6 +509,9 @@ function LibraryCard({
           <RescanStatus libraryID={library.id} hasRoots={roots.length > 0} />
         </div>
       )}
+      <div className="px-4 pt-3 empty:hidden">
+        <SourceHealthNote sourceHealth={library.sourceHealth} />
+      </div>
       {/* A library that already has folders opens folded, so a server with many
           libraries lists them in a screen or two (CORE-1123); one still being
           set up, or with a folder the server cannot find, opens on its folders. */}
@@ -886,6 +890,9 @@ function LibrarySettings({ sources }: { sources: boolean }) {
     }
   }
   const empty = !firstLoad && !libs.failed && rows.length === 0;
+  // An empty Libraries page starts with the form; Sources are optional, so
+  // their longer form waits for its button (CORE-5036).
+  const setupOpen = adding || (empty && !sources);
   const skipDetectionByLibrary = new Map(
     (skipDetection.data ?? []).map((info) => [info.libraryID, info.enabled]),
   );
@@ -907,7 +914,7 @@ function LibrarySettings({ sources }: { sources: boolean }) {
             <RefreshCw className="console-nav-icon" aria-hidden />
           </Button>
           {!sources && scannable.length > 0 && <RescanAllButton libraries={scannable} />}
-          {!adding && !empty && (
+          {!setupOpen && (
             <Button size="sm" onClick={() => setShowPicker(true)}>
               <Plus className="console-nav-icon" aria-hidden />
               {t(sources ? "addLibrarySource" : "taskAddLibrary")}
@@ -917,11 +924,11 @@ function LibrarySettings({ sources }: { sources: boolean }) {
       }
     >
       {!sources && <MissingProviderKeys libraries={libs.data} />}
-      {types.failed && !adding && !empty && (
+      {types.failed && !setupOpen && (
         <ErrorState message="libraryTypesFailed" onRetry={() => void types.refresh()} />
       )}
 
-      {(adding || empty) && (
+      {setupOpen && (
         <LibrarySetup
           key={adding ? addHash : group}
           types={types}

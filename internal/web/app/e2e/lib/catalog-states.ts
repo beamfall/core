@@ -231,14 +231,14 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
   "search.empty": routed("viewer", "/web/search?q=zzzznomatch", undefined, async (page) => {
     await expect(page.getByText(/^No results for/)).toBeVisible();
   }),
-  "manage.libraries": routed("manager", "/web/manage/libraries"),
+  "manage.libraries": routed("manager", "/web/manage/folders"),
   "manage.tags": routed("manager", "/web/manage/tags"),
   "promote.code-entry": routed("viewer", "/web/promote"),
   "console.locked": {
     auth: "manager",
     drive: async (page) => {
       await page.goto("/web/console");
-      await expect(page.getByRole("button", { name: "Unlock Console" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Unlock server settings" })).toBeVisible();
     },
   },
   "console.unlocked": routed("console", "/web/console"),
@@ -280,7 +280,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
     drive: async (page) => {
       await page.goto("/web/console");
       await page.getByLabel("Admin password").fill("not-the-admin-password");
-      await page.getByRole("button", { name: "Unlock Console" }).click();
+      await page.getByRole("button", { name: "Unlock server settings" }).click();
       await expect(page.getByRole("alert")).toContainText("The admin password was not accepted.");
     },
   },
@@ -288,8 +288,8 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
   "console.plugins": routed("console", "/web/console/plugins"),
   "console.identification": routed("console", "/web/console/identification"),
   "console.profiles-access": routed("console", "/web/console/access"),
-  "console.layout-editor": routed("console", "/web/manage/navigation"),
-  "console.restrictions": routed("console", "/web/manage/restrictions"),
+  "console.layout-editor": routed("console", "/web/console/navigation"),
+  "console.restrictions": routed("console", "/web/console/restrictions"),
   "console.operations-jobs": routed("console", "/web/console/operations"),
   "console.operations-live-sessions": routed("console", "/web/console/sessions"),
   "console.operations-transcode": routed("console", "/web/console/config"),

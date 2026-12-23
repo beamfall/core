@@ -11,7 +11,6 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Field locks",
     fieldLocksLead:
       "Choose which source wins for each field. A locked field keeps its value through rescans.",
-    fieldLocksMediaLabel: "Item",
     fieldLocksEmpty: "Search for an item to see its field locks.",
     fieldLocksUnavailable: "Could not load field locks.",
     fieldLockLocked: "Locked",
@@ -52,7 +51,6 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Verrous de champs",
     fieldLocksLead:
       "Choisissez la source qui l’emporte pour chaque champ. Un champ verrouillé conserve sa valeur lors des réanalyses.",
-    fieldLocksMediaLabel: "Élément",
     fieldLocksEmpty: "Recherchez un élément pour voir ses verrous de champs.",
     fieldLocksUnavailable: "Impossible de charger les verrous de champs.",
     fieldLockLocked: "Verrouillé",
@@ -93,7 +91,6 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Feldsperren",
     fieldLocksLead:
       "Lege fest, welche Quelle bei jedem Feld Vorrang hat. Ein gesperrtes Feld behält seinen Wert bei erneuten Scans.",
-    fieldLocksMediaLabel: "Element",
     fieldLocksEmpty: "Suche ein Element, um seine Feldsperren zu sehen.",
     fieldLocksUnavailable: "Feldsperren konnten nicht geladen werden.",
     fieldLockLocked: "Gesperrt",
@@ -134,7 +131,6 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Bloqueos de campos",
     fieldLocksLead:
       "Elige qué origen prevalece en cada campo. Un campo bloqueado conserva su valor en los reanálisis.",
-    fieldLocksMediaLabel: "Elemento",
     fieldLocksEmpty: "Busca un elemento para ver sus bloqueos de campos.",
     fieldLocksUnavailable: "No se pudieron cargar los bloqueos de campos.",
     fieldLockLocked: "Bloqueado",
@@ -175,7 +171,6 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Bloqueios de campo",
     fieldLocksLead:
       "Escolha qual origem prevalece em cada campo. Um campo bloqueado mantém seu valor nas novas verificações.",
-    fieldLocksMediaLabel: "Item",
     fieldLocksEmpty: "Busque um item para ver seus bloqueios de campo.",
     fieldLocksUnavailable: "Não foi possível carregar os bloqueios de campo.",
     fieldLockLocked: "Bloqueado",

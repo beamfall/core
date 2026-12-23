@@ -3,7 +3,6 @@ export const collectionMarkerEditorStrings = {
     // Marker editor (WEB-5E / ADR-0033 / ADR-0048 / ADR-0061).
     markersHeading: "Markers",
     markersLead: "Load one item's markers, then edit their times, titles and kinds.",
-    markersMediaID: "Media item",
     markersEdit: "Edit markers",
     markersNew: "New marker",
     markersCount: "{count} markers",
@@ -46,7 +45,6 @@ export const collectionMarkerEditorStrings = {
     markersHeading: "Repères",
     markersLead:
       "Chargez les repères d’un élément, puis modifiez leurs horaires, leurs titres et leurs types.",
-    markersMediaID: "Média",
     markersEdit: "Modifier les marqueurs",
     markersNew: "Nouveau repère",
     markersCount: "{count} repères",
@@ -89,7 +87,6 @@ export const collectionMarkerEditorStrings = {
     markersHeading: "Markierungen",
     markersLead:
       "Lade die Markierungen eines Elements und bearbeite dann ihre Zeiten, Titel und Arten.",
-    markersMediaID: "Medium",
     markersEdit: "Marker bearbeiten",
     markersNew: "Neue Markierung",
     markersCount: "{count} Markierungen",
@@ -131,7 +128,6 @@ export const collectionMarkerEditorStrings = {
   es: {
     markersHeading: "Marcadores",
     markersLead: "Carga los marcadores de un elemento y edita sus tiempos, títulos y tipos.",
-    markersMediaID: "Contenido",
     markersEdit: "Editar marcadores",
     markersNew: "Nuevo marcador",
     markersCount: "{count} marcadores",
@@ -173,7 +169,6 @@ export const collectionMarkerEditorStrings = {
   pt: {
     markersHeading: "Marcadores",
     markersLead: "Carregue os marcadores de um item e edite os horários, títulos e tipos.",
-    markersMediaID: "Mídia",
     markersEdit: "Editar marcadores",
     markersNew: "Novo marcador",
     markersCount: "{count} marcadores",

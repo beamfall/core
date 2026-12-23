@@ -52,7 +52,11 @@ import type {
 } from "@/lib/graphql/types";
 import { useI18n } from "@/lib/i18n";
 import { THEME_DEFAULT_ACCENT } from "@/lib/theme/theme.generated";
-import { formatDateTime } from "../lib/schedule";
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+}
 
 // Navigation/Layout override editor (WEB-5J / ADR-0061 §Layout editor /
 // ADR-0001 / ADR-0035): the manager surface for SERVER-LEVEL Navigation
@@ -444,7 +448,7 @@ function ThemePanel({
         ) : undefined
       }
     >
-      <div className="flex flex-wrap items-end gap-3" data-setting="manage.navigation.accent">
+      <div className="flex flex-wrap items-end gap-3" data-setting="console.navigation.accent">
         {/* A native color picker next to the hex field (CORE-2445), so an
             accent can be chosen without knowing its hex code. */}
         <input
@@ -595,7 +599,7 @@ function SectionsPanel({
       ) : ordered.length === 0 ? (
         <EmptyLine message={t("navOverrideNoSections")} />
       ) : (
-        <div className="space-y-1" data-setting="manage.navigation.sections">
+        <div className="space-y-1" data-setting="console.navigation.sections">
           {ordered.map((section, index) => {
             const isHidden = hidden.has(section.id);
             return (
@@ -820,10 +824,10 @@ function HistoryPanel({
               const changes = restoreChanges(t, displayLocale, nodes, current, entry.data);
               return (
                 <TableRow key={entry.id}>
-                  <TableCell className="manage-cell-num">
+                  <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">
                     {formatDateTime(entry.createdAt)}
                   </TableCell>
-                  <TableCell className="manage-cell-primary">
+                  <TableCell className="font-medium">
                     {summarize(t, entry.data)}
                     {changes.length === 0 && (
                       <span className="ml-2 text-xs text-muted-foreground">

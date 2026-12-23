@@ -36,7 +36,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "Or scan this with the new device's camera:",
     deviceQrLabel: "QR code that opens {url}",
     deviceQrNeedsLan:
-      "To show a QR code for a phone, open this Console at the server's network address instead of localhost.",
+      "To show a QR code for a phone, open this page at the server's network address instead of localhost.",
     remoteEnrollHeading: "Remote enrollment",
     remoteEnrollLead: "Control whether devices can enroll from outside your local network.",
     remoteEnrollToggle: "Allow remote enrollment",
@@ -92,7 +92,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "Ou scannez ceci avec la caméra du nouvel appareil :",
     deviceQrLabel: "Code QR qui ouvre {url}",
     deviceQrNeedsLan:
-      "Pour afficher un code QR pour un téléphone, ouvrez cette console à l’adresse réseau du serveur plutôt que sur localhost.",
+      "Pour afficher un code QR pour un téléphone, ouvrez cette page à l’adresse réseau du serveur plutôt que sur localhost.",
     remoteEnrollHeading: "Enregistrement à distance",
     remoteEnrollLead:
       "Choisissez si des appareils peuvent s’enregistrer depuis l’extérieur de votre réseau local.",
@@ -151,7 +151,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "Oder scanne das mit der Kamera des neuen Geräts:",
     deviceQrLabel: "QR-Code, der {url} öffnet",
     deviceQrNeedsLan:
-      "Um einen QR-Code für ein Smartphone anzuzeigen, öffne diese Console über die Netzwerkadresse des Servers statt über localhost.",
+      "Um einen QR-Code für ein Smartphone anzuzeigen, öffne diese Seite über die Netzwerkadresse des Servers statt über localhost.",
     remoteEnrollHeading: "Registrierung aus der Ferne",
     remoteEnrollLead:
       "Lege fest, ob sich Geräte von außerhalb deines lokalen Netzwerks registrieren dürfen.",
@@ -208,7 +208,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "O escanea esto con la cámara del nuevo dispositivo:",
     deviceQrLabel: "Código QR que abre {url}",
     deviceQrNeedsLan:
-      "Para mostrar un código QR para un teléfono, abre esta Console desde la dirección de red del servidor en lugar de localhost.",
+      "Para mostrar un código QR para un teléfono, abre esta página desde la dirección de red del servidor en lugar de localhost.",
     remoteEnrollHeading: "Registro remoto",
     remoteEnrollLead:
       "Controla si los dispositivos pueden registrarse desde fuera de tu red local.",
@@ -267,7 +267,7 @@ export const profileDevicePairingStrings = {
     deviceQrScan: "Ou escaneie isto com a câmera do novo dispositivo:",
     deviceQrLabel: "Código QR que abre {url}",
     deviceQrNeedsLan:
-      "Para mostrar um código QR para um celular, abra este Console pelo endereço de rede do servidor em vez de localhost.",
+      "Para mostrar um código QR para um celular, abra esta página pelo endereço de rede do servidor em vez de localhost.",
     remoteEnrollHeading: "Cadastro remoto",
     remoteEnrollLead: "Controle se dispositivos podem se cadastrar de fora da sua rede local.",
     remoteEnrollToggle: "Permitir cadastro remoto",

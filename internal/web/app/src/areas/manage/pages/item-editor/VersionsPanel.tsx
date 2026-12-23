@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import {
   EmptyLine,
   ErrorLine,
@@ -39,51 +39,36 @@ import type {
   SearchResultItem,
 } from "@/lib/graphql/types";
 import { useI18n } from "@/lib/i18n";
+import { itemEditorPath } from "./paths";
+import type { ItemPanelProps, SubjectKind } from "./types";
 
-type SubjectType = "media" | "entity";
-
-// Manage › Versions & links (CORE-2913; WEB-5B, ADR-0001/0005/0009/0061). One
-// page for the structure around a catalog subject that no other Manage page
-// edits: a Media item's backing files, its Extras and alternate Editions
-// (mediaFiles / mediaRelations / linkMediaRelation), and the ordered items
-// linked to an Entity (entityRelations / upsertEntityRelation). The subject is
-// found by catalog search and kept in the URL (?open=<id>&as=media|entity) so a
-// reload reopens it. Fields are edited on Item metadata, not here. Every write
-// is manager-gated and reveal-filtered server-side; this surface is only an
-// affordance. Server strings render as React text only (never HTML, ADR-0012
-// §5). "kind" is a plugin display discriminant, never a schema type.
-export function CurationPage() {
+// Versions & links tab (CORE-2913; WEB-5B, ADR-0001/0005/0009/0061). The
+// structure around a catalog subject that no other tab edits: a Media item's
+// backing files, its Extras and alternate Editions (mediaFiles / mediaRelations
+// / linkMediaRelation), and the ordered items linked to an Entity
+// (entityRelations / upsertEntityRelation). Fields are edited on Details, not
+// here. Every write is manager-gated and reveal-filtered server-side; this
+// surface is only an affordance. Server strings render as React text only
+// (never HTML, ADR-0012 §5). "kind" is a plugin display discriminant, never a
+// schema type.
+export function VersionsPanel({ mediaID: id, as }: ItemPanelProps & { as: SubjectKind }) {
   const { t } = useI18n();
-  const [params, setParams] = useSearchParams();
-  const openID = params.get("open")?.trim() ?? "";
-  const openType: SubjectType = params.get("as") === "entity" ? "entity" : "media";
-
-  const open = (item: SearchResultItem) => {
-    setParams({ open: item.id, as: isEntity(item) ? "entity" : "media" });
-  };
-  const close = () => setParams({});
-
-  if (!openID) {
+  if (!id) {
     return (
       <ManageSection title={t("curationFindHeading")} lead={t("curationFindLead")}>
-        <ul className="mb-4 list-disc space-y-1 pl-5 text-sm text-[var(--text-muted)]">
+        <ul className="list-disc space-y-1 pl-5 text-sm text-[var(--text-muted)]">
           <li>{t("curationJobFiles")}</li>
           <li>{t("curationJobLinks")}</li>
           <li>{t("curationJobOrder")}</li>
         </ul>
-        <ItemSearch
-          id="curation-find"
-          label={t("curationSearchLabel")}
-          actionLabel={t("curationOpen")}
-          onPick={open}
-        />
       </ManageSection>
     );
   }
-  return openType === "entity" ? (
-    <EntityView key={openID} id={openID} onClose={close} />
-  ) : (
-    <MediaView key={openID} id={openID} onClose={close} />
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-[var(--text-muted)]">{t("curationLead")}</p>
+      {as === "entity" ? <EntityView key={id} id={id} /> : <MediaView key={id} id={id} />}
+    </div>
   );
 }
 
@@ -246,51 +231,13 @@ function ItemSearch({
   );
 }
 
-// --- Open subject header -------------------------------------------------------
-
-function SubjectHeader({
-  title,
-  kind,
-  editHref,
-  onClose,
-}: {
-  title: string;
-  kind: string;
-  editHref?: string;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <ManageSection>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <h2 className="break-words text-base font-semibold text-[var(--text-primary)]">
-            {title}
-          </h2>
-          <StatusBadge state="cyan">{kind}</StatusBadge>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {editHref && (
-            <Button asChild variant="outline" size="sm">
-              <Link to={editHref}>{t("curationEditDetails")}</Link>
-            </Button>
-          )}
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-            {t("curationChooseAnother")}
-          </Button>
-        </div>
-      </div>
-    </ManageSection>
-  );
-}
+// --- Loading and failure -------------------------------------------------------
 
 function LoadState({
   state,
-  onClose,
   onRetry,
 }: {
   state: "loading" | "missing" | "failed";
-  onClose: () => void;
   onRetry: () => void;
 }) {
   const { t } = useI18n();
@@ -308,9 +255,6 @@ function LoadState({
       ) : (
         <ErrorState message="curationUnavailable" onRetry={onRetry} />
       )}
-      <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onClose}>
-        {t("curationChooseAnother")}
-      </Button>
     </ManageSection>
   );
 }
@@ -318,7 +262,6 @@ function LoadState({
 // --- Media item: files, extras, editions ---------------------------------------
 
 type MediaDetail = {
-  title: string;
   files: MediaFileDetail[];
   extras: MediaRelationDetail[];
   editions: MediaRelationDetail[];
@@ -333,7 +276,7 @@ function isUnknownMedia(err: unknown): boolean {
   );
 }
 
-function MediaView({ id, onClose }: { id: string; onClose: () => void }) {
+function MediaView({ id }: { id: string }) {
   const { t } = useI18n();
   const [detail, setDetail] = useState<MediaDetail | "loading" | "missing" | "failed">("loading");
   const [saveError, setSaveError] = useState("");
@@ -354,8 +297,7 @@ function MediaView({ id, onClose }: { id: string; onClose: () => void }) {
       setDetail("missing");
       return;
     }
-    const title = media.title || id;
-    setDetail({ title, files, extras, editions });
+    setDetail({ files, extras, editions });
   }, [id]);
 
   useEffect(() => {
@@ -368,7 +310,7 @@ function MediaView({ id, onClose }: { id: string; onClose: () => void }) {
   };
 
   if (detail === "loading" || detail === "missing" || detail === "failed") {
-    return <LoadState state={detail} onClose={onClose} onRetry={retry} />;
+    return <LoadState state={detail} onRetry={retry} />;
   }
 
   // The picked item points AT the open one: from = extra/edition, to = this
@@ -393,12 +335,6 @@ function MediaView({ id, onClose }: { id: string; onClose: () => void }) {
 
   return (
     <div className="space-y-4">
-      <SubjectHeader
-        title={detail.title}
-        kind={t("curationKindMedia")}
-        editHref={`/manage/items/${encodeURIComponent(id)}`}
-        onClose={onClose}
-      />
       <ErrorLine message={saveError} />
 
       <ManageSection
@@ -517,7 +453,7 @@ function LinkedMediaSection({
             <li key={row.media.id} className="py-2 text-sm">
               <Link
                 className="manage-cell-primary hover:underline"
-                to={`/manage/curation?open=${encodeURIComponent(row.media.id)}&as=media`}
+                to={itemEditorPath(row.media.id, "versions", "media")}
               >
                 {row.media.title || row.media.id}
               </Link>
@@ -550,7 +486,7 @@ function LinkedMediaSection({
 
 // --- Entity: ordered linked items ----------------------------------------------
 
-type EntityDetail = { title: string; kind: string; rows: EntityRelationDetail[] };
+type EntityDetail = { rows: EntityRelationDetail[] };
 
 function targetID(row: EntityRelationDetail): string {
   return (row.targetKind === "entity" ? row.entity?.id : row.media?.id) ?? "";
@@ -582,7 +518,7 @@ function isUnknownEntity(err: unknown): boolean {
 /** A position past any relation's end; the server places the row last. */
 const APPEND_POSITION = 2_147_483_647;
 
-function EntityView({ id, onClose }: { id: string; onClose: () => void }) {
+function EntityView({ id }: { id: string }) {
   const { t } = useI18n();
   const [detail, setDetail] = useState<EntityDetail | "loading" | "missing" | "failed">("loading");
   const [saveError, setSaveError] = useState("");
@@ -604,7 +540,7 @@ function EntityView({ id, onClose }: { id: string; onClose: () => void }) {
     }
     const rows = await fetchAllEntityRelations(id);
     if (seq !== loadSeq.current) return;
-    setDetail({ title: entity.title || id, kind: entity.kind, rows });
+    setDetail({ rows });
   }, [id]);
 
   useEffect(() => {
@@ -616,8 +552,7 @@ function EntityView({ id, onClose }: { id: string; onClose: () => void }) {
     load().catch((err) => setDetail(isUnknownEntity(err) ? "missing" : "failed"));
   };
 
-  if (typeof detail === "string")
-    return <LoadState state={detail} onClose={onClose} onRetry={retry} />;
+  if (typeof detail === "string") return <LoadState state={detail} onRetry={retry} />;
 
   const rows = detail.rows;
   // Each row's place within its own relation, and each relation's size, in
@@ -694,11 +629,6 @@ function EntityView({ id, onClose }: { id: string; onClose: () => void }) {
 
   return (
     <div className="space-y-4">
-      <SubjectHeader
-        title={detail.title}
-        kind={detail.kind || t("curationKindEntity")}
-        onClose={onClose}
-      />
       <ErrorLine message={saveError} />
       <ManageSection
         title={t("curationMembersHeading")}
@@ -785,14 +715,14 @@ function EntityView({ id, onClose }: { id: string; onClose: () => void }) {
                       {row.targetKind === "media" && row.media ? (
                         <Link
                           className="hover:underline"
-                          to={`/manage/curation?open=${encodeURIComponent(row.media.id)}&as=media`}
+                          to={itemEditorPath(row.media.id, "versions", "media")}
                         >
                           {name}
                         </Link>
                       ) : row.entity ? (
                         <Link
                           className="hover:underline"
-                          to={`/manage/curation?open=${encodeURIComponent(row.entity.id)}&as=entity`}
+                          to={itemEditorPath(row.entity.id, "versions", "entity")}
                         >
                           {name}
                         </Link>

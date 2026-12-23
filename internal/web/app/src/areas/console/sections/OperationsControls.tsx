@@ -201,7 +201,16 @@ function GovernorSettings() {
   const days = (count: number) => t("sessionLengthDays", { count });
 
   return (
-    <Section heading="governorSettingsHeading">
+    <Section
+      heading="governorSettingsHeading"
+      collapsible
+      defaultOpen={config.failed || compactionFailed}
+      status={
+        config.data
+          ? t(lowPower ? "foldWorkersLowPower" : "foldWorkers", { count: workers })
+          : undefined
+      }
+    >
       {config.loading ? (
         <Skeleton className="h-32 w-full" />
       ) : config.failed ? (

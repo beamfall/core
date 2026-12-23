@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchMediaFieldLocks, fetchMediaMetadata } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
-import { FieldLocksPage } from "./FieldLocksPage";
+import { FieldLocksPanel } from "./FieldLocksPanel";
 
 vi.mock("@/lib/graphql", () => ({
   fetchMediaFieldLocks: vi.fn(),
@@ -13,17 +13,9 @@ vi.mock("@/lib/graphql", () => ({
   setMediaFieldLock: vi.fn(),
 }));
 
-vi.mock("@/components/beamfall/EntityPicker", () => ({
-  EntityPicker: ({ id, onChange }: { id: string; onChange: (value: string) => void }) => (
-    <button type="button" id={id} onClick={() => onChange("media-7f3a")}>
-      Pick media
-    </button>
-  ),
-}));
-
 afterEach(cleanup);
 
-describe("FieldLocksPage recovery", () => {
+describe("FieldLocksPanel recovery", () => {
   it("offers Try again when the locks fail to load (CORE-0060)", async () => {
     vi.mocked(fetchMediaFieldLocks)
       .mockRejectedValueOnce(new Error("down"))
@@ -33,11 +25,10 @@ describe("FieldLocksPage recovery", () => {
     render(
       <I18nProvider>
         <MemoryRouter>
-          <FieldLocksPage />
+          <FieldLocksPanel mediaID="media-7f3a" />
         </MemoryRouter>
       </I18nProvider>,
     );
-    await user.click(screen.getByRole("button", { name: "Item" }));
     expect(await screen.findByText("Could not load field locks.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() =>

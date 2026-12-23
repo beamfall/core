@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useParams } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchMedia } from "@/areas/viewer/lib/mediaDetail";
 import {
@@ -19,7 +19,7 @@ import {
 } from "@/lib/graphql";
 import type { FieldLockInfo, MediaMetadataInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import { ItemMetadataPage } from "./ItemMetadataPage";
+import { DetailsPanel } from "./DetailsPanel";
 
 const access = vi.hoisted(() => ({ manager: false }));
 vi.mock("@/lib/session", () => ({
@@ -30,12 +30,6 @@ vi.mock("@/areas/viewer/lib/mediaDetail", () => ({ fetchMedia: vi.fn() }));
 vi.mock("@/lib/graphql", () => ({
   fetchLibraries: vi.fn(),
   fetchMediaFiles: vi.fn(),
-  searchResult: vi.fn(async () => ({
-    mode: "keyword",
-    items: [],
-    hasMore: false,
-    restrictedResultsPresent: false,
-  })),
   bulkEditApply: vi.fn(),
   clearMediaOrdinal: vi.fn(),
   editMediaMetadata: vi.fn(),
@@ -74,13 +68,23 @@ function info(overrides: Partial<MediaMetadataInfo> = {}): MediaMetadataInfo {
   };
 }
 
+function Panel() {
+  const { mediaID = "" } = useParams();
+  return (
+    <>
+      <Link to="/manage/items/media-2">Second item</Link>
+      <DetailsPanel mediaID={mediaID} />
+    </>
+  );
+}
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <I18nProvider>
         <Routes>
-          <Route path="/manage/items" element={<ItemMetadataPage />} />
-          <Route path="/manage/items/:mediaID" element={<ItemMetadataPage />} />
+          <Route path="/manage/items" element={<Panel />} />
+          <Route path="/manage/items/:mediaID" element={<Panel />} />
         </Routes>
       </I18nProvider>
     </MemoryRouter>,
@@ -113,7 +117,7 @@ beforeEach(() => {
   );
 });
 
-describe("ItemMetadataPage", () => {
+describe("DetailsPanel", () => {
   it("focuses the artwork picker after a deep-linked item loads", async () => {
     renderAt("/manage/items/media-1#item-metadata-artwork");
     const heading = await screen.findByRole("heading", { name: "Artwork" }, { timeout: 5_000 });
@@ -190,17 +194,10 @@ describe("ItemMetadataPage", () => {
     expect(screen.queryByRole("tab", { name: "Series" })).not.toBeInTheDocument();
   });
 
-  it("asks for a media ID when none is in the route", () => {
+  it("asks for an item when none is chosen", () => {
     renderAt("/manage/items");
     expect(screen.getByText("Search for an item to edit its details.")).toBeVisible();
     expect(fetchMediaMetadata).not.toHaveBeenCalled();
-  });
-
-  it("opens the item named in the route", async () => {
-    renderAt("/manage/items");
-    await userEvent.type(screen.getByLabelText("Item"), "media-1{Enter}");
-    expect(await screen.findByLabelText("Title")).toHaveValue("Sample Item");
-    expect(fetchMediaMetadata).toHaveBeenCalledWith("media-1");
   });
 
   it("saves only the changed fields and shows them locked", async () => {
@@ -324,6 +321,28 @@ describe("ItemMetadataPage", () => {
     ).toBeVisible();
   });
 
+  it("reports unsaved edits and then the save (CORE-5036)", async () => {
+    const onDirtyChange = vi.fn();
+    const onWritten = vi.fn();
+    vi.mocked(editMediaMetadata).mockResolvedValue(info({ title: "Changed" }));
+    render(
+      <MemoryRouter>
+        <I18nProvider>
+          <DetailsPanel mediaID="media-1" onDirtyChange={onDirtyChange} onWritten={onWritten} />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    const title = await screen.findByLabelText("Title");
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+    await userEvent.clear(title);
+    await userEvent.type(title, "Changed");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+
+    await userEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+    expect(onWritten).toHaveBeenCalled();
+  });
+
   it("shows an error for an unknown item", async () => {
     vi.mocked(fetchMediaMetadata).mockRejectedValue(new Error("unknown media"));
     renderAt("/manage/items/missing");
@@ -370,9 +389,7 @@ describe("ItemMetadataPage", () => {
     );
 
     renderAt("/manage/items/media-1");
-    const mediaInput = screen.getByLabelText("Item");
-    await userEvent.clear(mediaInput);
-    await userEvent.type(mediaInput, "media-2{Enter}");
+    await userEvent.click(screen.getByRole("link", { name: "Second item" }));
 
     expect(await screen.findByLabelText("Title")).toHaveValue("Second Item");
     expect(screen.getByLabelText("Genres")).toHaveValue("Sci-Fi");
@@ -415,9 +432,7 @@ describe("ItemMetadataPage", () => {
     });
 
     renderAt("/manage/items/media-1");
-    const mediaInput = screen.getByLabelText("Item");
-    await userEvent.clear(mediaInput);
-    await userEvent.type(mediaInput, "media-2{Enter}");
+    await userEvent.click(screen.getByRole("link", { name: "Second item" }));
 
     expect(await screen.findByLabelText("Title")).toHaveValue("Second Item");
     rejectFirst(new Error("late failure"));

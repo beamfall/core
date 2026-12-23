@@ -1,7 +1,7 @@
 export const setupLibraryStrings = {
   en: {
     setupLibraryTitle: "Create your first Library",
-    setupLibrarySkip: "Skip, add a Library later in the Console",
+    setupLibrarySkip: "Skip, add a Library later in server settings",
     setupLibraryLead:
       "Pick a folder and say what's in it. Films and TV Shows use the Film & TV plugin.",
     setupLibraryType: "Library type",
@@ -32,7 +32,7 @@ export const setupLibraryStrings = {
   },
   fr: {
     setupLibraryTitle: "Créer votre première bibliothèque",
-    setupLibrarySkip: "Passer, ajouter une bibliothèque plus tard dans la console",
+    setupLibrarySkip: "Passer, ajouter une bibliothèque plus tard dans les réglages du serveur",
     setupLibraryLead:
       "Choisissez un dossier et dites ce qu’il contient. Films et Séries TV utilisent le plugin Films et TV.",
     setupLibraryType: "Type de bibliothèque",
@@ -65,7 +65,7 @@ export const setupLibraryStrings = {
   },
   de: {
     setupLibraryTitle: "Erste Bibliothek erstellen",
-    setupLibrarySkip: "Überspringen, Bibliothek später in der Konsole hinzufügen",
+    setupLibrarySkip: "Überspringen, Bibliothek später in den Servereinstellungen hinzufügen",
     setupLibraryLead:
       "Wähle einen Ordner und sag, was darin liegt. Filme und Serien nutzen das Film-&-TV-Plugin.",
     setupLibraryType: "Bibliothekstyp",
@@ -97,7 +97,7 @@ export const setupLibraryStrings = {
   },
   es: {
     setupLibraryTitle: "Crea tu primera biblioteca",
-    setupLibrarySkip: "Omitir, añadir una biblioteca más tarde en la consola",
+    setupLibrarySkip: "Omitir, añadir una biblioteca más tarde en los ajustes del servidor",
     setupLibraryLead:
       "Elige una carpeta e indica qué contiene. Películas y Series usan el plugin de Cine y TV.",
     setupLibraryType: "Tipo de biblioteca",
@@ -129,7 +129,7 @@ export const setupLibraryStrings = {
   },
   pt: {
     setupLibraryTitle: "Crie sua primeira biblioteca",
-    setupLibrarySkip: "Pular, adicionar uma biblioteca depois no console",
+    setupLibrarySkip: "Pular, adicionar uma biblioteca depois nas configurações do servidor",
     setupLibraryLead:
       "Escolha uma pasta e diga o que há nela. Filmes e Séries usam o plugin Cinema e TV.",
     setupLibraryType: "Tipo de biblioteca",

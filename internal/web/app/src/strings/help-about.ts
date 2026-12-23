@@ -13,8 +13,9 @@ export const helpAboutStrings = {
     aboutReportHeading: "Report a problem",
     aboutReportLead:
       "Describe what happened and when, and attach the server log bundle. Tokens, keys, emails, IP addresses, home folder user names and Library paths are removed before the lines leave the server.",
-    aboutReportConsoleLink: "Download the log bundle from the Console",
-    aboutReportAskAdult: "Ask an adult on this server to download the log bundle from the Console.",
+    aboutReportConsoleLink: "Download the log bundle from server settings",
+    aboutReportAskAdult:
+      "Ask an adult on this server to download the log bundle from server settings.",
     aboutCreditsHeading: "Open-source credits",
     aboutCreditsLead: "Beamfall is built on open-source software and uses data from these sources.",
     aboutCreditsSoftware: "Software",
@@ -33,9 +34,9 @@ export const helpAboutStrings = {
     aboutReportHeading: "Signaler un problème",
     aboutReportLead:
       "Décrivez ce qui s’est passé et quand, et joignez le paquet de journaux du serveur. Les jetons, clés, e-mails, adresses IP, noms d’utilisateur des dossiers personnels et chemins des bibliothèques sont retirés avant que les lignes ne quittent le serveur.",
-    aboutReportConsoleLink: "Télécharger le paquet de journaux depuis la console",
+    aboutReportConsoleLink: "Télécharger le paquet de journaux depuis les réglages du serveur",
     aboutReportAskAdult:
-      "Demandez à un adulte de ce serveur de télécharger le paquet de journaux depuis la console.",
+      "Demandez à un adulte de ce serveur de télécharger le paquet de journaux depuis les réglages du serveur.",
     aboutCreditsHeading: "Crédits open source",
     aboutCreditsLead:
       "Beamfall repose sur des logiciels open source et utilise des données de ces sources.",
@@ -55,9 +56,9 @@ export const helpAboutStrings = {
     aboutReportHeading: "Problem melden",
     aboutReportLead:
       "Beschreibe, was wann passiert ist, und hänge das Server-Logpaket an. Tokens, Schlüssel, E-Mail-Adressen, IP-Adressen, Benutzernamen in Home-Ordnern und Mediathekspfade werden entfernt, bevor die Zeilen den Server verlassen.",
-    aboutReportConsoleLink: "Logpaket in der Konsole herunterladen",
+    aboutReportConsoleLink: "Logpaket in den Servereinstellungen herunterladen",
     aboutReportAskAdult:
-      "Bitte einen Erwachsenen auf diesem Server, das Logpaket in der Konsole herunterzuladen.",
+      "Bitte einen Erwachsenen auf diesem Server, das Logpaket in den Servereinstellungen herunterzuladen.",
     aboutCreditsHeading: "Open-Source-Danksagungen",
     aboutCreditsLead:
       "Beamfall baut auf Open-Source-Software auf und nutzt Daten aus diesen Quellen.",
@@ -77,9 +78,9 @@ export const helpAboutStrings = {
     aboutReportHeading: "Informar de un problema",
     aboutReportLead:
       "Describe qué pasó y cuándo, y adjunta el paquete de registros del servidor. Los tokens, claves, correos, direcciones IP, nombres de usuario de las carpetas personales y rutas de las bibliotecas se eliminan antes de que las líneas salgan del servidor.",
-    aboutReportConsoleLink: "Descargar el paquete de registros desde la consola",
+    aboutReportConsoleLink: "Descargar el paquete de registros desde los ajustes del servidor",
     aboutReportAskAdult:
-      "Pide a un adulto de este servidor que descargue el paquete de registros desde la consola.",
+      "Pide a un adulto de este servidor que descargue el paquete de registros desde los ajustes del servidor.",
     aboutCreditsHeading: "Créditos de código abierto",
     aboutCreditsLead:
       "Beamfall se basa en software de código abierto y usa datos de estas fuentes.",
@@ -99,8 +100,9 @@ export const helpAboutStrings = {
     aboutReportHeading: "Relatar um problema",
     aboutReportLead:
       "Descreva o que aconteceu e quando, e anexe o pacote de logs do servidor. Tokens, chaves, e-mails, endereços IP, nomes de usuário das pastas pessoais e caminhos das bibliotecas são removidos antes que as linhas saiam do servidor.",
-    aboutReportConsoleLink: "Baixar o pacote de logs no Console",
-    aboutReportAskAdult: "Peça a um adulto deste servidor para baixar o pacote de logs no Console.",
+    aboutReportConsoleLink: "Baixar o pacote de logs nas configurações do servidor",
+    aboutReportAskAdult:
+      "Peça a um adulto deste servidor para baixar o pacote de logs nas configurações do servidor.",
     aboutCreditsHeading: "Créditos de código aberto",
     aboutCreditsLead: "O Beamfall é feito com software de código aberto e usa dados destas fontes.",
     aboutCreditsSoftware: "Software",

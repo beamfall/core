@@ -2,7 +2,6 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
-import { formatDateTime } from "../lib/schedule";
 import { SourceHealthNote } from "./SourceHealthNote";
 
 function renderNote(
@@ -33,7 +32,7 @@ describe("SourceHealthNote", () => {
     const iso = "2026-07-01T12:00:00Z";
     renderNote({ state: "notAnswering", lastSuccessAt: iso });
     const status = screen.getByRole("status");
-    expect(status).toHaveTextContent(`Not answering since ${formatDateTime(iso)}`);
+    expect(status).toHaveTextContent(`Not answering since ${new Date(iso).toLocaleString()}`);
     expect(status).toHaveClass("text-xs", "text-muted-foreground");
   });
 

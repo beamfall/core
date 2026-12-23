@@ -59,7 +59,8 @@ describe("PlaybackCache", () => {
     expect(await screen.findByText("Configured")).toBeVisible();
     expect(screen.getByText("128")).toBeVisible();
     expect(screen.getByText("Ready")).toBeVisible();
-    expect(screen.getByText("17.1 GB / 29.8 GB")).toBeVisible();
+    // The fold status and the body both say it; failed copies open the fold.
+    expect(screen.getAllByText("17.1 GB / 29.8 GB")[1]).toBeVisible();
     expect(fetchPlaybackCache).toHaveBeenCalled();
   });
 
@@ -85,7 +86,9 @@ describe("PlaybackCache", () => {
     });
     renderPanel();
 
-    expect(await screen.findByText("Prepared playback copies are not set up.")).toBeVisible();
+    expect(
+      (await screen.findAllByText("Prepared playback copies are not set up."))[0],
+    ).toBeVisible();
     expect(screen.queryByText("Prepare")).toBeNull();
   });
 

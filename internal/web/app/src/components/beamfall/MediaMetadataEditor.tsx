@@ -70,12 +70,29 @@ function versioned(url: string, version: number): string {
   return `${url}${url.includes("?") ? "&" : "?"}edit=${version}`;
 }
 
+function isDirty(
+  info: MediaMetadataInfo,
+  draft: Draft,
+  fields: EntityFieldInfo[],
+  fieldDraft: Record<string, string>,
+): boolean {
+  const saved = draftOf(info);
+  return (
+    (Object.keys(saved) as (keyof Draft)[]).some((name) => draft[name] !== saved[name]) ||
+    fields.some((f) => (fieldDraft[f.name] ?? f.value) !== f.value)
+  );
+}
+
 export interface MediaMetadataEditorProps {
   mediaID: string;
   /** Current artwork URL per slot ("poster", "backdrop", "thumb"), shown beside the candidates. */
   currentArtwork?: Partial<Record<string, string>>;
   /** Called after any change is saved, so the host can reload what it shows. */
   onChanged?: () => void;
+  /** Called after a field is locked or unlocked, which changes no value. */
+  onLocksChanged?: () => void;
+  /** Told whether the form holds edits nobody has saved; false again on unmount. */
+  onDirtyChange?: (dirty: boolean) => void;
   /** Called whenever metadata finishes loading or updates. */
   onInfoLoaded?: (info: MediaMetadataInfo | null) => void;
   /** Explicitly lock the artwork slot via setMediaFieldLock when pinning a candidate. */
@@ -97,6 +114,8 @@ export function MediaMetadataEditor({
   mediaID,
   currentArtwork,
   onChanged,
+  onLocksChanged,
+  onDirtyChange,
   onInfoLoaded,
   lockArtworkOnPin = false,
   detailsActions,
@@ -126,6 +145,11 @@ export function MediaMetadataEditor({
   useEffect(() => {
     if (focusArtwork && artworkReady) artworkHeading.current?.focus();
   }, [focusArtwork, artworkReady]);
+  const dirty = info ? isDirty(info, draft, fields, fieldDraft) : false;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
   const onInfoLoadedRef = useRef(onInfoLoaded);
   onInfoLoadedRef.current = onInfoLoaded;
 
@@ -228,6 +252,7 @@ export function MediaMetadataEditor({
       const next = await setMediaFieldLock(mediaID, field, !locked(field));
       if (loadSeq.current !== seq) return;
       setLocks(next);
+      onLocksChanged?.();
     } catch {
       if (loadSeq.current !== seq) return;
       setError(t("itemMetadataLockFailed"));

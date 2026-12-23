@@ -3,7 +3,7 @@ import { Library } from "lucide-react";
 import { Route, Routes } from "react-router";
 import { expect, userEvent, within } from "storybook/test";
 import { LiveSessions } from "@/areas/console/sections/Dashboard";
-import { LibrariesPage } from "@/areas/manage/pages/LibrariesPage";
+import { FoldersPage } from "@/areas/manage/pages/FoldersPage";
 import { PluginSurfaceRenderer } from "@/areas/viewer/components/PluginSurfaceRenderer";
 import { ViewerActions } from "@/areas/viewer/components/ViewerActions";
 import { BrowsePage } from "@/areas/viewer/pages/BrowsePage";
@@ -41,12 +41,12 @@ export const Home: Story = {
     </RegisterProvider>
   ),
 };
-export const Libraries: Story = {
+export const Folders: Story = {
   globals: { register: "manage" },
   render: () => (
     <div className="manage-area">
-      <IconHeading icon={Library} title="Libraries" />
-      <LibrariesPage renameEnabled={false} />
+      <IconHeading icon={Library} title="Folders" />
+      <FoldersPage renameEnabled={false} />
     </div>
   ),
 };

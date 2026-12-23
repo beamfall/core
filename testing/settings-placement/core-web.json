@@ -260,14 +260,6 @@
       "availability": "shipped"
     },
     {
-      "id": "console.audiobook-health",
-      "surface": "core-web",
-      "category": "library-scanning",
-      "scope": "instance",
-      "storageClass": "server_db",
-      "availability": "shipped"
-    },
-    {
       "id": "console.activity",
       "surface": "core-web",
       "category": "logging",
@@ -316,6 +308,22 @@
       "availability": "shipped"
     },
     {
+      "id": "console.navigation",
+      "surface": "core-web",
+      "category": "library-scanning",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.feeds",
+      "surface": "core-web",
+      "category": "library-scanning",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
       "id": "console.access",
       "surface": "core-web",
       "category": "auth-users-profiles",
@@ -359,6 +367,14 @@
       "id": "console.jellyfin-compat",
       "surface": "core-web",
       "category": "network-remote-access",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.restrictions",
+      "surface": "core-web",
+      "category": "auth-users-profiles",
       "scope": "instance",
       "storageClass": "server_db",
       "availability": "shipped"

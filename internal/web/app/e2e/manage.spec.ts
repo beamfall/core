@@ -35,7 +35,7 @@ import {
 async function gotoManage(page: Page, route: string): Promise<void> {
   await page.goto(`/web/manage/${route}`);
   // The shared manage nav is always present once the area mounts.
-  await expect(page.getByRole("navigation", { name: "Manage" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Content" })).toBeVisible();
 }
 
 // CORE-1197: a Manage page that needs an Admin Session asks for the admin
@@ -282,12 +282,12 @@ test.describe("manage", () => {
   test("the area mounts with the manager role and section nav", async ({ page }) => {
     const errors = collectFatalErrors(page);
     await page.goto("/web/manage");
-    // /manage redirects to /manage/libraries.
-    await expect(page).toHaveURL(/\/manage\/libraries$/);
-    await expect(page.getByRole("navigation", { name: "Manage" })).toBeVisible();
+    // /manage redirects to /manage/folders.
+    await expect(page).toHaveURL(/\/manage\/folders$/);
+    await expect(page.getByRole("navigation", { name: "Content" })).toBeVisible();
     // Non-managers are redirected to "/", so staying here with the route's
     // heading proves this browser resolved to the manager role.
-    await expect(page.getByRole("heading", { level: 1, name: "Libraries" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Folders" })).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -297,9 +297,9 @@ test.describe("manage", () => {
     await page.goto("/web/manage");
 
     await expectReducedMotionActive(page);
-    await expect(page).toHaveURL(/\/manage\/libraries$/);
-    await expect(page.getByRole("navigation", { name: "Manage" })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1, name: "Libraries" })).toBeVisible();
+    await expect(page).toHaveURL(/\/manage\/folders$/);
+    await expect(page.getByRole("navigation", { name: "Content" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Folders" })).toBeVisible();
     await expectReducedMotionDurations(page);
     expect(errors, errors.join("\n")).toEqual([]);
   });
@@ -323,25 +323,24 @@ test.describe("manage", () => {
   // CORE-2913 redesigned Curation as "Versions & links": search for an item, then edit its
   // files, extras and editions, or a group's ordered items. The four golden names predate it and
   // stay because the archived manifest pins them (archived-visual-parity.ts); each now records the
-  // nearest state of the new page: the search picker, the Files list, the Extras list and the
-  // group's link-type Select.
+  // nearest state of the page, now the Versions & links tab of Edit item (CORE-5036): the item
+  // picker, the Files list, the Extras list and the group's link-type Select.
   test("visual parity covers Curation search, linked items and the link-type Select", async ({
     page,
   }, testInfo) => {
     await mockCuration(page);
+    // The old address of the page opens the tab.
     await gotoManage(page, "curation");
+    await expect(page).toHaveURL(/\/manage\/items\?tab=versions$/);
 
-    const search = page.getByLabel("Search the catalog");
+    const search = page.getByRole("combobox", { name: "Item or group" });
     await search.fill("nothing");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(page.getByText("Nothing in the catalog matches that search.")).toBeVisible();
-    coverUiStates(testInfo, "/manage/curation#empty:search");
+    await expect(page.getByText("No items match.")).toBeVisible();
 
     await search.fill("visual");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    const openMedia = page.getByRole("button", { name: "Open: Visual parity media" });
-    await openMedia.focus();
-    await expect(openMedia).toBeFocused();
+    const openMedia = page.getByRole("option", { name: /Visual parity media/ });
+    await expect(openMedia).toBeVisible();
+    await expect(search).toBeFocused();
     await expectVisualParity(
       page,
       testInfo,
@@ -349,13 +348,13 @@ test.describe("manage", () => {
     );
 
     await openMedia.click();
-    await expect(page).toHaveURL(/open=visual-media&as=media/);
+    await expect(page).toHaveURL(/\/manage\/items\/visual-media\/versions$/);
     await expect(page.getByText("/media/visual-parity.mp4")).toBeVisible();
     await expect(page.getByText("No alternate editions are linked to this item.")).toBeVisible();
-    coverUiStates(testInfo, "/manage/curation#empty:editions");
-    const editDetails = page.getByRole("link", { name: "Edit details" });
-    await editDetails.focus();
-    await expect(editDetails).toBeFocused();
+    coverUiStates(testInfo, "/manage/items/:mediaID/:tab?#empty:versions-editions");
+    const versionsTab = page.getByRole("tab", { name: "Versions & links" });
+    await versionsTab.focus();
+    await expect(versionsTab).toBeFocused();
     await expectVisualParity(page, testInfo, "manage-curation-versions-tab-focused-selected");
 
     const addExtra = page.getByRole("button", { name: "Add an extra" });
@@ -365,6 +364,10 @@ test.describe("manage", () => {
     await extraSearch.focus();
     await expect(extraSearch).toBeFocused();
     await expectVisualParity(page, testInfo, "manage-curation-extras-tab-focused-selected");
+    await extraSearch.fill("nothing");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("Nothing in the catalog matches that search.")).toBeVisible();
+    coverUiStates(testInfo, "/manage/items/:mediaID/:tab?#empty:versions-search");
 
     await page.goto("/web/manage/curation?open=visual-group&as=entity");
     await expect(page.getByText("Visual three")).toBeVisible();
@@ -404,7 +407,7 @@ test.describe("manage", () => {
     await cancel.focus();
     await expect(cancel).toBeFocused();
     await expect(alertDialog).toContainText("Visual collection");
-    await expect(page.locator('nav[aria-label="Manage"]')).toBeVisible();
+    await expect(page.locator('nav[aria-label="Content"]')).toBeVisible();
     await expectVisualParity(page, testInfo, "manage-alert-dialog-open-focused", {
       archivedSubject: alertDialog,
     });
@@ -412,23 +415,20 @@ test.describe("manage", () => {
 
   test("Core content-management sections are discoverable locally", async ({ page }) => {
     const errors = collectFatalErrors(page);
-    await gotoManage(page, "libraries");
-    const nav = page.getByRole("navigation", { name: "Manage" });
+    await gotoManage(page, "folders");
+    const nav = page.getByRole("navigation", { name: "Content" });
     for (const label of [
-      "Libraries",
-      "Sources",
+      "Folders",
       "Trash",
       "Subscriptions",
+      "Collections",
       "Unmatched records",
-      "Entity lookup",
-      "Artwork candidates",
-      "Restrictions",
-      "Switch profile",
+      "Edit item",
     ]) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible();
     }
     // Expert tools sit behind the one "Show advanced settings" switch (CORE-1117).
-    const expert = ["Bulk edit & file operations", "Field locks"];
+    const expert = ["Rename", "Bulk edit & file operations"];
     for (const label of expert) {
       await expect(nav.getByRole("link", { name: label })).toHaveCount(0);
     }
@@ -445,38 +445,26 @@ test.describe("manage", () => {
     const errors = collectFatalErrors(page);
     await page.goto("/web/console");
 
-    await expect(page.getByRole("button", { name: "Unlock Console" })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Console" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Unlock server settings" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Server" })).toHaveCount(0);
     await expect(page).toHaveURL(/\/web\/console$/);
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
-  test("libraries renders the library list or empty state", async ({ page }) => {
+  test("folders renders the library list or empty state", async ({ page }) => {
     const errors = collectFatalErrors(page);
-    await gotoManage(page, "libraries");
+    await gotoManage(page, "folders");
     // The section menu's phone toggle repeats the current section's name and is
     // hidden at this width, so these probes look for a visible match.
-    await expect(page.getByText("Libraries").filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText("Folders").filter({ visible: true }).first()).toBeVisible();
     await expect(page.getByText("No file libraries yet.")).toHaveCount(0);
     await unlockManageInPlace(page);
     // CORE-1131 shows each library as a card headed by its title.
     const localLibrary = page.getByRole("heading", { level: 3, name: "Local Library" });
     const emptyState = page.getByText("No file libraries yet.");
     await expect(localLibrary.or(emptyState)).toBeVisible();
-    // The Create Library affordance is a link to the Console's add-library form.
-    const createLibrary = page.getByRole("link", { name: "Create Library" });
-    await expect(createLibrary).toBeVisible();
-    await expect(createLibrary).toHaveAttribute("href", "/web/console/libraries#add-library");
-    expect(errors, errors.join("\n")).toEqual([]);
-  });
-
-  test("sources offers Add source as a link to the Console", async ({ page }) => {
-    const errors = collectFatalErrors(page);
-    await gotoManage(page, "sources");
-    await unlockManageInPlace(page);
-    const addSource = page.getByRole("link", { name: "Add source" });
-    await expect(addSource).toBeVisible();
-    await expect(addSource).toHaveAttribute("href", "/web/console/sources#add-source");
+    // Setting a Library up is a link to the server settings.
+    await expect(page.locator('a[href="/web/console/libraries"]')).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -502,12 +490,13 @@ test.describe("manage", () => {
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
-  test("artwork candidates screen renders", async ({ page }) => {
+  test("artwork tab renders", async ({ page }) => {
     const errors = collectFatalErrors(page);
     await gotoManage(page, "artwork");
-    await expect(
-      page.getByText("Artwork candidates").filter({ visible: true }).first(),
-    ).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Artwork" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -524,7 +513,7 @@ test.describe("manage", () => {
     // the Console's Operations page, and the old Manage URL opens it.
     await page.goto("/web/manage/operations");
     await expect(page).toHaveURL(/\/web\/console\/operations$/);
-    await expect(page.getByRole("navigation", { name: "Manage" })).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Content" })).toHaveCount(0);
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -644,19 +633,19 @@ test.describe("manage", () => {
     const errors = collectFatalErrors(page);
     await gotoManage(page, "field-locks");
     await expect(page.getByText("Field locks").filter({ visible: true }).first()).toBeVisible();
-    await expect(page.getByLabel("Item")).toBeVisible();
+    await expect(page.getByLabel("Item or group")).toBeVisible();
     await expect(page.getByText("Search for an item to see its field locks.")).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
   test("restrictions screen renders", async ({ page }) => {
     const errors = collectFatalErrors(page);
-    await gotoManage(page, "restrictions");
-    await expect(page.getByText("Restrictions").filter({ visible: true }).first()).toBeVisible();
+    await page.goto("/web/settings");
+    await expect(page.getByRole("region", { name: "Restrictions", exact: true })).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
-  // CORE-2463: with no Restrictions PIN the page offers Set PIN instead of an
+  // CORE-2463: with no Restrictions PIN the Settings card offers Set PIN instead of an
   // unlock field; the PIN then unlocks the session, and Change PIN replaces it.
   // The development seed gives its adult Profiles a PIN, so this runs on a new
   // adult Profile of its own (no Restrictions PIN) in a fresh manager browser,
@@ -675,7 +664,7 @@ test.describe("manage", () => {
     const page = await context.newPage();
     try {
       const errors = collectFatalErrors(page);
-      await gotoManage(page, "restrictions");
+      await page.goto("/web/settings");
       const setPin = page.getByRole("button", { name: "Set PIN", exact: true });
       const unlock = page.locator("#reveal-pin");
       await expect(page.getByText(/No Restrictions PIN is set yet/)).toBeVisible();
@@ -695,9 +684,6 @@ test.describe("manage", () => {
       await page.getByLabel("Confirm PIN").fill("8642");
       await page.getByRole("button", { name: "Change PIN", exact: true }).click();
       await expect(page.getByText("PIN saved.", { exact: true })).toBeVisible();
-      await expect(
-        page.getByRole("link", { name: "Choose restricted Libraries in Console › Libraries" }),
-      ).toBeVisible();
 
       await page.getByRole("button", { name: "Lock", exact: true }).click();
       await unlock.fill("8642");
@@ -710,10 +696,18 @@ test.describe("manage", () => {
     }
   });
 
-  test("profile screen renders", async ({ page }) => {
+  test("old addresses of moved pages open their new page", async ({ page }) => {
     const errors = collectFatalErrors(page);
-    await gotoManage(page, "profile");
-    await expect(page.getByText("Switch profile").filter({ visible: true }).first()).toBeVisible();
+    for (const [route, address] of [
+      ["libraries", /\/web\/manage\/folders$/],
+      ["sources", /\/web\/console\/sources$/],
+      ["navigation", /\/web\/console\/navigation$/],
+      ["restrictions", /\/web\/settings$/],
+      ["profile", /\/web\/profiles$/],
+    ] as const) {
+      await page.goto(`/web/manage/${route}`);
+      await expect(page).toHaveURL(address);
+    }
     expect(errors, errors.join("\n")).toEqual([]);
   });
 });
@@ -724,17 +718,15 @@ test.describe("manage locale", () => {
 
   test("non-English browser locale renders Manage catalog strings", async ({ page }, testInfo) => {
     const errors = collectFatalErrors(page);
-    await page.goto("/web/manage/libraries");
+    await page.goto("/web/manage/folders");
     const nav = page.getByRole("navigation", { name: "Gérer" });
     await expect(nav).toBeVisible();
-    await expect(nav.getByRole("link", { name: "Bibliothèques" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Dossiers" })).toBeVisible();
     await unlockManageInPlace(page, {
       title: "Mot de passe administrateur requis",
       submit: "Déverrouiller",
     });
-    const createLibrary = page.getByRole("link", { name: "Créer une bibliothèque" });
-    await expect(createLibrary).toBeVisible();
-    await expect(createLibrary).toHaveAttribute("href", "/web/console/libraries#add-library");
+    await expect(page.locator('a[href="/web/console/libraries"]')).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
     coverUiStates(testInfo, "area:manage@locale:fr-FR");
   });

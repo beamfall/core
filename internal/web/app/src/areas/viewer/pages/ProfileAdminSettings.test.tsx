@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { type SessionState, useSession } from "@/lib/session";
 import { type Locale, STRINGS } from "@/strings";
-import { ProfilePage } from "./ProfilePage";
+import { ProfileAdminSettings } from "./ProfileAdminSettings";
 
 vi.mock("@/lib/session", () => ({ useSession: vi.fn() }));
 
@@ -17,12 +17,11 @@ const session = {
 };
 const refreshSession = vi.fn(async () => {});
 const refreshProfiles = vi.fn(async () => {});
-const switchProfile = vi.fn(async () => {});
 
 function renderPage(locale: Locale = "en") {
   return render(
     <I18nProvider initialLocale={locale}>
-      <ProfilePage onSwitch={switchProfile} error="" />
+      <ProfileAdminSettings />
     </I18nProvider>,
   );
 }
@@ -102,11 +101,10 @@ async function enterPin(
   await user.type(screen.getByLabelText(STRINGS[locale].restrictionsConfirmPin), pin);
 }
 
-describe("Manage profile settings", () => {
+describe("Own profile PIN and subtitle languages", () => {
   beforeEach(() => {
     refreshSession.mockClear();
     refreshProfiles.mockClear();
-    switchProfile.mockClear();
     vi.mocked(useSession).mockReturnValue({
       isManager: true,
       session,
@@ -121,15 +119,15 @@ describe("Manage profile settings", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it("keeps the current profile selected and switches to a managed profile without a PIN", async () => {
-    const user = userEvent.setup();
+  it("asks for nothing until the person opens the settings", async () => {
+    const { fetcher } = server({ active: false });
     renderPage();
-
-    await user.click(screen.getByRole("button", { name: /^Alex/ }));
-    expect(switchProfile).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: /^Jo/ }));
-    expect(switchProfile).toHaveBeenCalledExactlyOnceWith("managed-a", undefined);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open settings" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByText("Admin password needed")).not.toBeInTheDocument();
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("requires an Admin Session before reading or displaying settings", async () => {
@@ -147,7 +145,7 @@ describe("Manage profile settings", () => {
     expect(writes).toEqual([]);
   });
 
-  it("shows the stored PIN status and writes set and change to the selected adult profile", async () => {
+  it("shows the stored PIN status and changes only the current profile's PIN", async () => {
     const user = userEvent.setup();
     const { writes } = server();
     let completeRosterRefresh = () => {};
@@ -160,10 +158,10 @@ describe("Manage profile settings", () => {
 
     expect(await screen.findByRole("button", { name: "Change PIN" })).toBeInTheDocument();
     expect(screen.getByLabelText("New PIN")).toHaveValue("");
-    expect(screen.queryByRole("option", { name: "Jo" })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Profile"), "adult-b");
+    // Another Profile's PIN belongs to the server settings, so there is no picker.
+    expect(screen.queryByLabelText("Profile")).not.toBeInTheDocument();
     await enterPin(user, "1234");
-    expect(screen.getByRole("button", { name: "Set PIN" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Change PIN" })).toBeDisabled();
     expect(screen.getByLabelText("New PIN")).toHaveAccessibleDescription(
       STRINGS.en.pinSetupPolicyHelp,
     );
@@ -173,20 +171,19 @@ describe("Manage profile settings", () => {
     const confirmation = screen.getByLabelText("Confirm PIN");
     await user.clear(confirmation);
     await user.type(confirmation, "7531");
-    await user.click(screen.getByRole("button", { name: "Set PIN" }));
+    await user.click(screen.getByRole("button", { name: "Change PIN" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The two PINs don't match.");
     expect(writes).toEqual([]);
     await user.clear(screen.getByLabelText("New PIN"));
     await user.clear(confirmation);
     await enterPin(user, "Ab42x7");
-    await user.click(screen.getByRole("button", { name: "Set PIN" }));
+    await user.click(screen.getByRole("button", { name: "Change PIN" }));
     await waitFor(() => expect(refreshProfiles).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("button", { name: /^Jo/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
     expect(screen.getByText("PIN saved.")).toBeVisible();
     completeRosterRefresh();
     expect(await screen.findByRole("button", { name: "Change PIN" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Jo/ })).toBeEnabled());
-    expect(screen.getByLabelText("Profile")).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
     expect(screen.getByLabelText("New PIN")).toHaveValue("");
     expect(screen.getByLabelText("Confirm PIN")).toHaveValue("");
     await enterPin(user, "58k2");
@@ -194,8 +191,8 @@ describe("Manage profile settings", () => {
     expect(await screen.findByText("PIN saved.")).toBeInTheDocument();
     expect(refreshProfiles).toHaveBeenCalledTimes(2);
     expect(writes).toEqual([
-      { profileID: "adult-b", entryPIN: "Ab42x7" },
-      { profileID: "adult-b", entryPIN: "58k2" },
+      { profileID: "adult-a", entryPIN: "Ab42x7" },
+      { profileID: "adult-a", entryPIN: "58k2" },
     ]);
   });
 
@@ -205,14 +202,14 @@ describe("Manage profile settings", () => {
     const copy = STRINGS.fr;
     renderPage("fr");
     await user.click(screen.getByRole("button", { name: copy.manageProfileSettingsOpen }));
-    await user.selectOptions(await screen.findByLabelText(copy.profile), "adult-b");
+    await screen.findByRole("button", { name: copy.restrictionsChangePin });
     await enterPin(user, "1357", "fr");
-    await user.click(screen.getByRole("button", { name: copy.restrictionsSetPin }));
+    await user.click(screen.getByRole("button", { name: copy.restrictionsChangePin }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(copy.consoleProfilesUnavailable);
     expect(screen.getByText(copy.restrictionsPinSaved)).toBeVisible();
     expect(screen.queryByText(copy.restrictionsPinNotSaved)).not.toBeInTheDocument();
-    expect(writes).toEqual([{ profileID: "adult-b", entryPIN: "1357" }]);
+    expect(writes).toEqual([{ profileID: "adult-a", entryPIN: "1357" }]);
   });
 
   it("keeps the PIN form available when the subtitle languages read fails", async () => {
@@ -238,8 +235,6 @@ describe("Manage profile settings", () => {
     const label = "Preferred subtitle languages for your current profile";
     const field = await screen.findByRole("textbox", { name: label });
     expect(field).toHaveValue("fr-CA, en");
-    await user.selectOptions(await screen.findByLabelText("Profile"), "adult-b");
-    expect(field).toHaveAccessibleName(label);
     await user.clear(field);
     await user.type(field, "es, fr-CA , ja");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -280,14 +275,10 @@ describe("Manage profile settings", () => {
       expect(writes).toEqual([{ profileID: "adult-a", subtitleLanguages: ["es"] }]);
 
       const done = screen.getByRole("button", { name: "Done" });
-      const otherProfile = screen.getByRole("button", { name: /^Jo/ });
       expect(done).toBeDisabled();
-      expect(otherProfile).toBeDisabled();
       await user.click(done);
-      await user.click(otherProfile);
       expect(field).toBeVisible();
       expect(field).toHaveValue("es");
-      expect(switchProfile).not.toHaveBeenCalled();
 
       finishSave();
       const result = rejectSave
@@ -299,7 +290,6 @@ describe("Manage profile settings", () => {
       );
       expect(field).toHaveValue("es");
       expect(done).toBeEnabled();
-      expect(otherProfile).toBeEnabled();
     },
   );
 

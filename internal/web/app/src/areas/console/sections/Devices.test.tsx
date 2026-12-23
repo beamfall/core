@@ -281,7 +281,7 @@ describe("Devices (ADR-0081 administration)", () => {
     await userEvent.click(screen.getByRole("button", { name: /viewer code/i }));
 
     expect(
-      await screen.findByText(/open this Console at the server's network address/),
+      await screen.findByText(/open this page at the server's network address/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("img", { name: /QR code/ })).toBeNull();
   });
@@ -341,7 +341,7 @@ describe("Devices (ADR-0081 administration)", () => {
     const fold = screen.getByText("1 revoked device").closest("details")!;
     expect(fold).not.toHaveAttribute("open");
     expect(within(fold).getByText("Old Phone")).toBeInTheDocument();
-    expect(screen.getByText("ID …bbb222").closest("details")).toBeNull();
+    expect(fold).not.toContainElement(screen.getByText("ID …bbb222"));
   });
 
   it("persists the remote-enrollment toggle", async () => {

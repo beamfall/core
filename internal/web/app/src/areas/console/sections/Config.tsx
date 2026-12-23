@@ -1,7 +1,13 @@
 import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { FolderPicker } from "@/areas/setup/FolderPicker";
-import { ControlRow, ErrorState, Fieldset, PresetSelect } from "@/components/beamfall/workbench";
+import {
+  CollapsibleCard,
+  ControlRow,
+  ErrorState,
+  Fieldset,
+  PresetSelect,
+} from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -22,7 +28,6 @@ import {
   fetchTranscodeConfig,
   MAX_PRE_PLAY_CLIPS,
   search,
-  setConsoleConfig,
   setPrePlayClips,
   setTranscodeConfig,
 } from "@/lib/graphql";
@@ -410,147 +415,6 @@ function TranscodeConfig() {
   );
 }
 
-// The Viewer pairing-code switch (CORE-0393) and the LAN Viewer auto-join
-// switch (CORE-2067), Normal controls saved on toggle. The section heading
-// already names the group, so the legend is for assistive tech only.
-function ViewerAccessConfig() {
-  const t = useT();
-  const { data, failed, setData } = useAsync(fetchConsoleConfig);
-
-  async function onToggle(allowed: boolean) {
-    const next = await setConsoleConfig({ viewerPairingCodesDisabled: !allowed });
-    setData(next);
-  }
-
-  async function onAutoJoinToggle(on: boolean) {
-    setData(await setConsoleConfig({ lanViewerAutoJoin: on }));
-  }
-
-  if (failed) return <ErrorState message="consoleConfigUnavailable" />;
-
-  return (
-    <Fieldset title="consoleConfigHeading" hideTitle>
-      <ControlRow
-        label="viewerPairingCodesAllowed"
-        setting="console.config.pairingCodes"
-        help="viewerPairingCodesAllowedHelp"
-        control={
-          <Switch
-            aria-label={t("viewerPairingCodesAllowed")}
-            checked={data ? !data.viewerPairingCodesDisabled : false}
-            disabled={!data}
-            onCheckedChange={(v) => void onToggle(v)}
-          />
-        }
-      />
-      <ControlRow
-        label="lanViewerAutoJoin"
-        setting="console.config.lanViewerAutoJoin"
-        help="lanViewerAutoJoinHelp"
-        control={
-          <Switch
-            aria-label={t("lanViewerAutoJoin")}
-            checked={data?.lanViewerAutoJoin ?? true}
-            disabled={!data}
-            onCheckedChange={(v) => void onAutoJoinToggle(v)}
-          />
-        }
-      />
-    </Fieldset>
-  );
-}
-
-// 0 is the server's "never expires" value for both lifetimes.
-const SESSION_DAY_CHOICES = [7, 30, 90, 365, 0];
-const ADMIN_MINUTE_CHOICES = [15, 60, 480, 1440, 10080, 0];
-
-// The saved value always appears as a choice, so a lifetime set through the
-// API to something off the list is shown instead of being silently replaced.
-function withSaved(choices: number[], saved: number): number[] {
-  if (choices.includes(saved)) return choices;
-  const timed = [...choices.filter((choice) => choice !== 0), saved].sort((a, b) => a - b);
-  return [...timed, 0];
-}
-
-// Session lifetimes (CORE-2303): how long a device stays signed in and how
-// long the Console stays unlocked. Saved on change; both offer Never expire.
-function SessionsConfig() {
-  const t = useT();
-  const { data, failed, setData } = useAsync(fetchConsoleConfig);
-  const [saveFailed, setSaveFailed] = useState(false);
-
-  async function save(patch: { sessionLifetimeDays?: number; adminSessionMinutes?: number }) {
-    setSaveFailed(false);
-    try {
-      setData(await setConsoleConfig(patch));
-    } catch {
-      setSaveFailed(true);
-    }
-  }
-
-  function minutesLabel(minutes: number): string {
-    if (minutes % 1440 === 0) return t("sessionLengthDays", { count: minutes / 1440 });
-    if (minutes % 60 === 0) return t("sessionLengthHours", { count: minutes / 60 });
-    return t("sessionLengthMinutes", { count: minutes });
-  }
-
-  if (failed) return <ErrorState message="consoleConfigUnavailable" />;
-
-  const days = data?.sessionLifetimeDays ?? 30;
-  const minutes = data?.adminSessionMinutes ?? 15;
-
-  return (
-    <Fieldset title="sessionsHeading">
-      <ControlRow
-        label="sessionLifetimeLabel"
-        setting="console.config.sessionLifetime"
-        help="sessionLifetimeHelp"
-        control={
-          <NativeSelect
-            aria-label={t("sessionLifetimeLabel")}
-            size="default"
-            value={String(days)}
-            disabled={!data}
-            onChange={(event) => void save({ sessionLifetimeDays: Number(event.target.value) })}
-          >
-            {withSaved(SESSION_DAY_CHOICES, days).map((choice) => (
-              <option key={choice} value={choice}>
-                {choice === 0 ? t("sessionNeverExpire") : t("sessionLengthDays", { count: choice })}
-              </option>
-            ))}
-          </NativeSelect>
-        }
-      />
-      <ControlRow
-        label="adminSessionLengthLabel"
-        setting="console.config.adminSession"
-        help="adminSessionLengthHelp"
-        control={
-          <NativeSelect
-            aria-label={t("adminSessionLengthLabel")}
-            size="default"
-            value={String(minutes)}
-            disabled={!data}
-            onChange={(event) => void save({ adminSessionMinutes: Number(event.target.value) })}
-          >
-            {withSaved(ADMIN_MINUTE_CHOICES, minutes).map((choice) => (
-              <option key={choice} value={choice}>
-                {choice === 0 ? t("sessionNeverExpire") : minutesLabel(choice)}
-              </option>
-            ))}
-          </NativeSelect>
-        }
-      />
-      <p className="text-sm text-muted-foreground">{t("sessionNeverExpireWarning")}</p>
-      {saveFailed ? (
-        <p role="alert" className="text-sm text-destructive">
-          {t("couldNotSaveSessionLength")}
-        </p>
-      ) : null}
-    </Fieldset>
-  );
-}
-
 type Clip = Pick<PrePlayItem, "mediaID" | "title">;
 
 // The Owner's pre-play clips (CORE-1701): local intro clips that play, in this
@@ -600,102 +464,111 @@ function PrePlayClipsConfig() {
     }
   }
 
-  if (failed) return <ErrorState message="prePlayClipsUnavailable" />;
-
   const chosen = new Set(clips.map((clip) => clip.mediaID));
   const full = clips.length >= MAX_PRE_PLAY_CLIPS;
 
   return (
-    <div className="space-y-3">
-      <Fieldset title="prePlayClipsHeading">
-        <p className="console-fieldset-help">
-          {t("prePlayClipsLead", { max: MAX_PRE_PLAY_CLIPS })}
-        </p>
-        {clips.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("prePlayClipsEmpty")}</p>
-        ) : (
-          <ol className="grid gap-2 text-sm">
-            {clips.map((clip, index) => (
-              <li
-                key={clip.mediaID}
-                className="flex items-center justify-between gap-3 rounded border px-3 py-2"
-              >
-                <span className="min-w-0 break-words">{clip.title}</span>
-                <span className="flex shrink-0 gap-1">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    disabled={index === 0}
-                    aria-label={t("prePlayClipsUp", { title: clip.title })}
-                    onClick={() => move(index, -1)}
+    <CollapsibleCard
+      level={3}
+      title={t("prePlayClipsHeading")}
+      lead={data ? t("foldClips", { count: data.items.length }) : undefined}
+      defaultOpen={failed || saveFailed}
+    >
+      {failed ? (
+        <ErrorState message="prePlayClipsUnavailable" />
+      ) : (
+        <div className="space-y-3">
+          <Fieldset title="prePlayClipsHeading" hideTitle>
+            <p className="console-fieldset-help">
+              {t("prePlayClipsLead", { max: MAX_PRE_PLAY_CLIPS })}
+            </p>
+            {clips.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("prePlayClipsEmpty")}</p>
+            ) : (
+              <ol className="grid gap-2 text-sm">
+                {clips.map((clip, index) => (
+                  <li
+                    key={clip.mediaID}
+                    className="flex items-center justify-between gap-3 rounded border px-3 py-2"
                   >
-                    <ArrowUp aria-hidden="true" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    disabled={index === clips.length - 1}
-                    aria-label={t("prePlayClipsDown", { title: clip.title })}
-                    onClick={() => move(index, 1)}
-                  >
-                    <ArrowDown aria-hidden="true" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    aria-label={t("prePlayClipsRemove", { title: clip.title })}
-                    onClick={() => edit(clips.filter((c) => c.mediaID !== clip.mediaID))}
-                  >
-                    <X aria-hidden="true" />
-                  </Button>
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
-        <form onSubmit={onSearch} className="flex gap-2">
-          <Input
-            type="search"
-            aria-label={t("prePlayClipsSearch")}
-            placeholder={t("prePlayClipsSearch")}
-            value={term}
-            onChange={(e) => setTerm(e.target.value)}
-          />
-        </form>
-        {results.length > 0 ? (
-          <ul className="grid gap-2 text-sm">
-            {results
-              .filter((item) => !chosen.has(item.id))
-              .map((item) => (
-                <li key={item.id} className="flex items-center justify-between gap-3">
-                  <span className="min-w-0 break-words">{item.title}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    disabled={full}
-                    aria-label={t("prePlayClipsAdd", { title: item.title })}
-                    onClick={() => edit([...clips, { mediaID: item.id, title: item.title }])}
-                  >
-                    <Plus aria-hidden="true" />
-                  </Button>
-                </li>
-              ))}
-          </ul>
-        ) : null}
-      </Fieldset>
-      <form onSubmit={onSave} className="flex items-center gap-3">
-        <Button type="submit" disabled={!data}>
-          {t("prePlayClipsSave")}
-        </Button>
-        <span role="status" className="text-sm text-muted-foreground">
-          {saved ? t("prePlayClipsSaved") : saveFailed ? t("prePlayClipsSaveFailed") : null}
-        </span>
-      </form>
-    </div>
+                    <span className="min-w-0 break-words">{clip.title}</span>
+                    <span className="flex shrink-0 gap-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        disabled={index === 0}
+                        aria-label={t("prePlayClipsUp", { title: clip.title })}
+                        onClick={() => move(index, -1)}
+                      >
+                        <ArrowUp aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        disabled={index === clips.length - 1}
+                        aria-label={t("prePlayClipsDown", { title: clip.title })}
+                        onClick={() => move(index, 1)}
+                      >
+                        <ArrowDown aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        aria-label={t("prePlayClipsRemove", { title: clip.title })}
+                        onClick={() => edit(clips.filter((c) => c.mediaID !== clip.mediaID))}
+                      >
+                        <X aria-hidden="true" />
+                      </Button>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+            <form onSubmit={onSearch} className="flex gap-2">
+              <Input
+                type="search"
+                aria-label={t("prePlayClipsSearch")}
+                placeholder={t("prePlayClipsSearch")}
+                value={term}
+                onChange={(e) => setTerm(e.target.value)}
+              />
+            </form>
+            {results.length > 0 ? (
+              <ul className="grid gap-2 text-sm">
+                {results
+                  .filter((item) => !chosen.has(item.id))
+                  .map((item) => (
+                    <li key={item.id} className="flex items-center justify-between gap-3">
+                      <span className="min-w-0 break-words">{item.title}</span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        disabled={full}
+                        aria-label={t("prePlayClipsAdd", { title: item.title })}
+                        onClick={() => edit([...clips, { mediaID: item.id, title: item.title }])}
+                      >
+                        <Plus aria-hidden="true" />
+                      </Button>
+                    </li>
+                  ))}
+              </ul>
+            ) : null}
+          </Fieldset>
+          <form onSubmit={onSave} className="flex items-center gap-3">
+            <Button type="submit" disabled={!data}>
+              {t("prePlayClipsSave")}
+            </Button>
+            <span role="status" className="text-sm text-muted-foreground">
+              {saved ? t("prePlayClipsSaved") : saveFailed ? t("prePlayClipsSaveFailed") : null}
+            </span>
+          </form>
+        </div>
+      )}
+    </CollapsibleCard>
   );
 }
 
@@ -703,6 +576,12 @@ function PrePlayClipsConfig() {
 // secrets) is deliberately not editable here, and the background-worker pool
 // lives on Operations alone.
 const PREWARM_INHERIT = "__inherit";
+
+const PREWARM_MODE_LABELS: Record<PrewarmMode, StringKey> = {
+  off: "prewarmModeOff",
+  metadata: "prewarmModeMetadata",
+  transcode: "prewarmModeTranscode",
+};
 
 function canonicalPrewarmPluginID(pluginID: string): string {
   const normalized = pluginID.trim().toLowerCase();
@@ -752,88 +631,90 @@ function SpeculativePrewarmConfig() {
     void updatePolicy(data.mode, nextPluginModes);
   }
 
-  if (failed) {
-    return (
-      <Fieldset title="prewarmConfigHeading" help="prewarmConfigLead">
-        <p className="text-sm text-destructive">{t("prewarmConfigUnavailable")}</p>
-      </Fieldset>
-    );
-  }
-
   return (
-    <Fieldset title="prewarmConfigHeading" help="prewarmConfigLead">
-      <ControlRow
-        label="prewarmDefaultModeLabel"
-        setting="console.playback.prewarmMode"
-        help="prewarmDefaultModeHelp"
-        control={
-          <NativeSelect
-            id="prewarm-default-mode"
-            aria-label={t("prewarmDefaultModeLabel")}
-            size="default"
-            value={data?.mode ?? "transcode"}
-            disabled={!data || saving}
-            onChange={(event) => onGlobalModeChange(event.target.value as PrewarmMode)}
-          >
-            <option value="off">{t("prewarmModeOff")}</option>
-            <option value="metadata">{t("prewarmModeMetadata")}</option>
-            <option value="transcode">{t("prewarmModeTranscode")}</option>
-          </NativeSelect>
-        }
-      />
-      {data?.envOverride ? (
-        <StatusNote>{t("prewarmEnvOverrideNote", { mode: data.envOverride })}</StatusNote>
-      ) : null}
-      {activePlugins.length > 0 ? (
-        <details className="grid gap-2 pt-2">
-          <summary className="cursor-pointer text-dense text-muted-foreground">
-            {t("prewarmPluginOverridesHeading")}
-          </summary>
-          {activePlugins.map((plugin) => {
-            const canonicalID = canonicalPrewarmPluginID(plugin.id);
-            const label = displayString(plugin.displayName, displayLocale) || plugin.id;
-            const currentValue =
-              data?.pluginModes[canonicalID] ?? data?.pluginModes[plugin.id] ?? PREWARM_INHERIT;
-            return (
-              <div key={plugin.id} className="flex items-center justify-between gap-4 py-1">
-                <label htmlFor={`prewarm-plugin-${plugin.id}`} className="text-sm">
-                  {label}
-                </label>
-                <NativeSelect
-                  id={`prewarm-plugin-${plugin.id}`}
-                  aria-label={label}
-                  size="default"
-                  value={currentValue}
-                  disabled={!data || saving}
-                  onChange={(event) => onPluginModeChange(plugin.id, event.target.value)}
-                >
-                  <option value={PREWARM_INHERIT}>{t("prewarmModeInherit")}</option>
-                  <option value="off">{t("prewarmModeOff")}</option>
-                  <option value="metadata">{t("prewarmModeMetadata")}</option>
-                  <option value="transcode">{t("prewarmModeTranscode")}</option>
-                </NativeSelect>
-              </div>
-            );
-          })}
-        </details>
-      ) : null}
-      {saveFailed ? (
-        <p className="text-sm text-destructive">{t("prewarmConfigSaveFailed")}</p>
-      ) : saved ? (
-        <span role="status" className="text-sm text-muted-foreground">
-          {t("prewarmConfigSaved")}
-        </span>
-      ) : null}
-    </Fieldset>
+    <CollapsibleCard
+      level={3}
+      title={t("prewarmConfigHeading")}
+      lead={data ? t(PREWARM_MODE_LABELS[data.mode]) : undefined}
+      defaultOpen={failed || saveFailed}
+    >
+      <p className="mb-3 text-sm text-muted-foreground">{t("prewarmConfigLead")}</p>
+      {failed ? (
+        <p className="text-sm text-destructive">{t("prewarmConfigUnavailable")}</p>
+      ) : (
+        <Fieldset title="prewarmConfigHeading" hideTitle>
+          <ControlRow
+            label="prewarmDefaultModeLabel"
+            setting="console.playback.prewarmMode"
+            help="prewarmDefaultModeHelp"
+            control={
+              <NativeSelect
+                id="prewarm-default-mode"
+                aria-label={t("prewarmDefaultModeLabel")}
+                size="default"
+                value={data?.mode ?? "transcode"}
+                disabled={!data || saving}
+                onChange={(event) => onGlobalModeChange(event.target.value as PrewarmMode)}
+              >
+                <option value="off">{t("prewarmModeOff")}</option>
+                <option value="metadata">{t("prewarmModeMetadata")}</option>
+                <option value="transcode">{t("prewarmModeTranscode")}</option>
+              </NativeSelect>
+            }
+          />
+          {data?.envOverride ? (
+            <StatusNote>{t("prewarmEnvOverrideNote", { mode: data.envOverride })}</StatusNote>
+          ) : null}
+          {activePlugins.length > 0 ? (
+            <details className="grid gap-2 pt-2">
+              <summary className="cursor-pointer text-dense text-muted-foreground">
+                {t("prewarmPluginOverridesHeading")}
+              </summary>
+              {activePlugins.map((plugin) => {
+                const canonicalID = canonicalPrewarmPluginID(plugin.id);
+                const label = displayString(plugin.displayName, displayLocale) || plugin.id;
+                const currentValue =
+                  data?.pluginModes[canonicalID] ?? data?.pluginModes[plugin.id] ?? PREWARM_INHERIT;
+                return (
+                  <div key={plugin.id} className="flex items-center justify-between gap-4 py-1">
+                    <label htmlFor={`prewarm-plugin-${plugin.id}`} className="text-sm">
+                      {label}
+                    </label>
+                    <NativeSelect
+                      id={`prewarm-plugin-${plugin.id}`}
+                      aria-label={label}
+                      size="default"
+                      value={currentValue}
+                      disabled={!data || saving}
+                      onChange={(event) => onPluginModeChange(plugin.id, event.target.value)}
+                    >
+                      <option value={PREWARM_INHERIT}>{t("prewarmModeInherit")}</option>
+                      <option value="off">{t("prewarmModeOff")}</option>
+                      <option value="metadata">{t("prewarmModeMetadata")}</option>
+                      <option value="transcode">{t("prewarmModeTranscode")}</option>
+                    </NativeSelect>
+                  </div>
+                );
+              })}
+            </details>
+          ) : null}
+          {saveFailed ? (
+            <p className="text-sm text-destructive">{t("prewarmConfigSaveFailed")}</p>
+          ) : saved ? (
+            <span role="status" className="text-sm text-muted-foreground">
+              {t("prewarmConfigSaved")}
+            </span>
+          ) : null}
+        </Fieldset>
+      )}
+    </CollapsibleCard>
   );
 }
 
 export function Config() {
   return (
-    <Section heading="navPlaybackSignIn" lead="configPageLead">
+    <Section heading="consolePlaybackHeading" lead="configPageLead">
       <div className="space-y-6">
-        <ViewerAccessConfig />
-        <SessionsConfig />
         <TranscodeConfig />
         <SpeculativePrewarmConfig />
         <PrePlayClipsConfig />

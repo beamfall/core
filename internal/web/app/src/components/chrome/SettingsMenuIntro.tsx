@@ -13,10 +13,13 @@ import { type SettingsArea, type SettingsSearchResult, searchSettings } from "@/
 // A setting result opens its page with `revealSetting` in the route state, and
 // RevealSetting on that page scrolls to it.
 
+/** The areas with a menu. A result can also open the person's own settings. */
+type MenuArea = Exclude<SettingsArea, "settings">;
+
 type RevealState = { revealSetting?: string; revealAdvanced?: boolean; revealOpener?: string };
 
 const OTHER_AREA: Record<
-  SettingsArea,
+  MenuArea,
   { to: string; link: "consoleMenuCrossLink" | "manageMenuCrossLink" }
 > = {
   console: { to: "/manage", link: "consoleMenuCrossLink" },
@@ -40,7 +43,7 @@ export function SettingsMenuIntro({
   area,
   visibleManagePage,
 }: {
-  area: SettingsArea;
+  area: MenuArea;
   visibleManagePage?: (path: string) => boolean;
 }) {
   const t = useT();
@@ -130,7 +133,7 @@ export function SettingsMenuIntro({
                     >
                       <span className="settings-search-result-label">{result.label}</span>
                       <span className="settings-search-result-where">
-                        {result.area !== area && (
+                        {result.area !== area && result.area !== "settings" && (
                           <span className="settings-search-result-area">
                             {t(
                               result.area === "console"

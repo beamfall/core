@@ -2,6 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
+  CollapsibleCard,
   EmptyState,
   ErrorState,
   Fieldset,
@@ -507,18 +508,32 @@ function PluginCard({
       </div>
 
       {keys.length > 0 && (
-        <div className="border-t border-[var(--border-hairline)] px-4 pt-3">
-          <h3 className="m-0 text-sm font-semibold">{t("pluginKeysHeading")}</h3>
-          {missingKey && (
-            <p className="m-0 mt-1 text-dense leading-snug text-muted-foreground">
-              {t("pluginKeysLead")}
-            </p>
-          )}
-          <div className="divide-y divide-[var(--border-hairline)]">
-            {keys.map((key) => (
-              <ProviderKeyRow key={key.authRef} providerKey={key} onCredential={onCredential} />
-            ))}
-          </div>
+        <div className="border-t border-[var(--border-hairline)] px-4 py-1.5">
+          <CollapsibleCard
+            flush
+            level={3}
+            className="is-row"
+            title={t("pluginKeysHeading")}
+            lead={t("foldKeysSet", {
+              set: keys.filter((key) => key.status === "configured").length,
+              total: keys.length,
+            })}
+            defaultOpen={
+              missingKey ||
+              keys.some((key) => key.status === "invalid" || key.status === "unreadable")
+            }
+          >
+            {missingKey && (
+              <p className="m-0 mt-1 text-dense leading-snug text-muted-foreground">
+                {t("pluginKeysLead")}
+              </p>
+            )}
+            <div className="divide-y divide-[var(--border-hairline)]">
+              {keys.map((key) => (
+                <ProviderKeyRow key={key.authRef} providerKey={key} onCredential={onCredential} />
+              ))}
+            </div>
+          </CollapsibleCard>
         </div>
       )}
 

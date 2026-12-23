@@ -336,7 +336,7 @@ test.describe("viewer", () => {
     }
 
     await page.getByRole("button", { name: /Profile menu/ }).click();
-    for (const name of ["Switch profile", "Server console", "Manage libraries"]) {
+    for (const name of ["Switch profile", "Server", "Content"]) {
       const link = page.getByRole("link", { name });
       await expect(link).toBeVisible();
       const box = await link.boundingBox();
@@ -353,16 +353,16 @@ test.describe("viewer", () => {
 
   test("auth boundary: viewer device is redirected away from Manage", async ({ page }) => {
     const errors = collectFatalErrors(page);
-    await page.goto("/web/manage/libraries");
+    await page.goto("/web/manage/folders");
 
     await expect(page).toHaveURL(/\/web\/?$/);
-    await expect(page.getByRole("navigation", { name: "Manage" })).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Content" })).toHaveCount(0);
     // Scoped + exact: the footer also carries a "Beamfall Core corresponding
     // source" link, so a bare accessible-name match is ambiguous.
     await expect(
       page.getByRole("banner").getByRole("link", { name: "Beamfall", exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("link", { name: "Manage" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Content" })).toHaveCount(0);
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -370,8 +370,8 @@ test.describe("viewer", () => {
     const errors = collectFatalErrors(page);
     await page.goto("/web/console");
 
-    await expect(page.getByRole("button", { name: "Unlock Console" })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Console" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Unlock server settings" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Server" })).toHaveCount(0);
     await expect(page).toHaveURL(/\/web\/console$/);
     expect(errors, errors.join("\n")).toEqual([]);
   });

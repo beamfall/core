@@ -85,7 +85,7 @@ Films © Blender Foundation, used under Creative Commons licences:
 | Surface | Status |
 |---|---|
 | **Server** | Linux and macOS, natively or in Docker. On Windows, WSL2 and Docker Desktop are documented but untested. Native Windows is not supported. |
-| **Web app** | Ships with the server at `/web/` and is in this repository. It covers first-run setup, browsing, playback, and the Beamfall Console for administration. It works in any modern browser, can be installed as a Progressive Web App, and casts to Chromecast from Chromium browsers over HTTPS. |
+| **Web app** | Ships with the server at `/web/` and is in this repository. It covers first-run setup, browsing, playback, and the Server and Content areas for administration. It works in any modern browser, can be installed as a Progressive Web App, and casts to Chromecast from Chromium browsers over HTTPS. |
 | **Native apps** | Apps for Mac, iPhone and iPad, Apple TV, and Android are separate products. They are in development and not yet released. They use Core's network API, and Core never needs them to run. |
 
 ## Quick start
@@ -163,7 +163,7 @@ fixture, including when these runtime variables are set.
 | `beamfall scan` | Queue a library scan. |
 | `beamfall backup` / `beamfall restore` | Request a server-side backup; restore one while the server is stopped. |
 | `beamfall token` | Manage local API tokens. |
-| `beamfall export-config` / `apply-config` | Export or apply a Console config document: background workers, plugin activation, and Libraries with their roots. `apply-config` creates missing Libraries and roots and never removes one. |
+| `beamfall export-config` / `apply-config` | Export or apply a server config document: background workers, plugin activation, and Libraries with their roots. `apply-config` creates missing Libraries and roots and never removes one. |
 | `beamfall reset-admin-password` | Set the local admin password while the server is stopped. |
 | `beamfall pairing-code` | Mint a one-time owner pairing code to sign a browser back in. Run it on the server host while the server is stopped, then start the server to redeem it. |
 | `beamfall relay` | Connect to a [self-hosted relay](docs/operations/relay.md), show or remove the connection, or request a certificate for its hostname. Connect and disconnect while the server is stopped. |

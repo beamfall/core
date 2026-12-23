@@ -62,5 +62,5 @@
   "station.reason.shared": "Verbunden über {title}",
   "station.short": "Nur wenige Titel passen, daher ist dieser Sender kurz.",
   "watch_party.participant_fallback": "Teilnehmer",
-  "workflow.capability_disabled": "Dieses Werkzeug ist unter Konsole → Optionale Funktionen deaktiviert."
+  "workflow.capability_disabled": "Dieses Werkzeug ist unter Server → Optionale Funktionen deaktiviert."
 }

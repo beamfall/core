@@ -8,7 +8,8 @@ import type { StringKey } from "@/strings";
 // after an action. settingsIndex.test.ts checks that every anchor here exists
 // in the source.
 
-export type SettingsArea = "console" | "manage";
+/** "settings" is the person's own settings page, /settings (CORE-5036). */
+export type SettingsArea = "console" | "manage" | "settings";
 
 export type SettingEntry = {
   id: string;
@@ -115,6 +116,47 @@ export const SETTINGS_INDEX: SettingsPage[] = [
   },
   {
     area: "console",
+    path: "navigation",
+    page: "navOverrideHeading",
+    settings: [
+      {
+        id: "console.navigation.accent",
+        label: "navOverrideAccentLabel",
+        help: "manageNavAccentHelp",
+      },
+      { id: "console.navigation.sections", label: "navOverrideSectionsHeading" },
+    ],
+  },
+  {
+    area: "console",
+    path: "feeds",
+    page: "feedDefaultsNav",
+    settings: [
+      {
+        id: "console.feeds.viewerFollow",
+        label: "feedsManageViewerFollow",
+        help: "feedsManageViewerFollowHint",
+      },
+      { id: "console.feeds.defaultPolicy", label: "feedsManageDefaultPolicy" },
+      { id: "console.feeds.directoryKey", label: "feedsManageDirectoryHeading" },
+    ],
+  },
+  {
+    area: "console",
+    path: "health",
+    page: "libraryHealthHeading",
+    settings: [
+      // Shown only when a Library holds audiobooks; otherwise the page itself opens.
+      {
+        id: "console.health.audiobooks",
+        label: "bookHealthHeading",
+        help: "bookHealthLead",
+        opener: "console.health.libraries",
+      },
+    ],
+  },
+  {
+    area: "console",
     path: "access",
     page: "consoleAccessGroup",
     settings: [
@@ -133,6 +175,26 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         label: "remoteEnrollToggle",
         help: "accessHelpRemoteEnrollTip",
         advanced: true,
+      },
+      {
+        id: "console.config.pairingCodes",
+        label: "viewerPairingCodesAllowed",
+        help: "viewerPairingCodesAllowedHelp",
+      },
+      {
+        id: "console.config.lanViewerAutoJoin",
+        label: "lanViewerAutoJoin",
+        help: "lanViewerAutoJoinHelp",
+      },
+      {
+        id: "console.config.sessionLifetime",
+        label: "sessionLifetimeLabel",
+        help: "sessionLifetimeHelp",
+      },
+      {
+        id: "console.config.adminSession",
+        label: "adminSessionLengthLabel",
+        help: "adminSessionLengthHelp",
       },
       {
         id: "console.access.signinSecurity",
@@ -294,6 +356,19 @@ export const SETTINGS_INDEX: SettingsPage[] = [
   },
   {
     area: "console",
+    path: "restrictions",
+    page: "navUnlockRestricted",
+    settings: [
+      // Set PIN with none set, the unlock field otherwise, Change PIN once unlocked (CORE-2463).
+      {
+        id: "console.restrictions.pin",
+        label: "restrictionsSetPin",
+        help: "restrictionsSetupStepPin",
+      },
+    ],
+  },
+  {
+    area: "console",
     path: "retention",
     page: "navLeavingSoonRules",
     settings: [
@@ -366,7 +441,7 @@ export const SETTINGS_INDEX: SettingsPage[] = [
   {
     area: "console",
     path: "config",
-    page: "navPlaybackSignIn",
+    page: "consolePlaybackHeading",
     settings: [
       {
         id: "console.playback.hardware",
@@ -406,39 +481,6 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         label: "transcodeTempDir",
         help: "transcodeTempDirTip",
         advanced: true,
-      },
-      {
-        id: "console.config.pairingCodes",
-        label: "viewerPairingCodesAllowed",
-        help: "viewerPairingCodesAllowedHelp",
-      },
-      {
-        id: "console.config.lanViewerAutoJoin",
-        label: "lanViewerAutoJoin",
-        help: "lanViewerAutoJoinHelp",
-      },
-      {
-        id: "console.config.sessionLifetime",
-        label: "sessionLifetimeLabel",
-        help: "sessionLifetimeHelp",
-      },
-      {
-        id: "console.config.adminSession",
-        label: "adminSessionLengthLabel",
-        help: "adminSessionLengthHelp",
-      },
-    ],
-  },
-  {
-    area: "manage",
-    path: "libraries",
-    page: "libraries",
-    settings: [
-      {
-        id: "manage.libraries.previewClips",
-        label: "previewClips",
-        help: "manageLibPreviewClipsHelp",
-        opener: "manage.libraries.list",
       },
     ],
   },
@@ -494,19 +536,6 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         opener: "manage.subscriptions.add",
       },
       {
-        id: "manage.subscriptions.viewerFollow",
-        label: "feedsManageViewerFollow",
-        help: "feedsManageViewerFollowHint",
-      },
-      {
-        id: "manage.subscriptions.defaultPolicy",
-        label: "feedsManageDefaultPolicy",
-      },
-      {
-        id: "manage.subscriptions.directoryKey",
-        label: "feedsManageDirectoryHeading",
-      },
-      {
         id: "manage.subscriptions.seed",
         label: "feedsSeedHeading",
         help: "feedsSeedIntro",
@@ -528,47 +557,21 @@ export const SETTINGS_INDEX: SettingsPage[] = [
     ],
   },
   {
-    area: "manage",
-    path: "navigation",
-    page: "navOverrideHeading",
+    area: "settings",
+    path: "",
+    page: "settingsTitle",
     settings: [
       {
-        id: "manage.navigation.accent",
-        label: "navOverrideAccentLabel",
-        help: "manageNavAccentHelp",
-      },
-      { id: "manage.navigation.sections", label: "navOverrideSectionsHeading" },
-    ],
-  },
-  {
-    area: "manage",
-    path: "restrictions",
-    page: "navUnlockRestricted",
-    settings: [
-      // Set PIN with none set, the unlock field otherwise, Change PIN once unlocked (CORE-2463).
-      {
-        id: "manage.restrictions.pin",
-        label: "restrictionsSetPin",
-        help: "restrictionsSetupStepPin",
-      },
-    ],
-  },
-  {
-    area: "manage",
-    path: "profile",
-    page: "navSwitchProfile",
-    settings: [
-      {
-        id: "manage.profile.entryPin",
+        id: "settings.profile.entryPin",
         label: "manageProfileEntryPin",
         help: "manageProfileEntryPinHelp",
-        opener: "manage.profile.openSettings",
+        opener: "settings.profile.open",
       },
       {
-        id: "manage.profile.subtitleLanguages",
+        id: "settings.profile.subtitleLanguages",
         label: "manageProfileSubtitleLanguages",
         help: "manageProfileSubtitleLanguagesHelp",
-        opener: "manage.profile.openSettings",
+        opener: "settings.profile.open",
       },
     ],
   },
@@ -577,7 +580,6 @@ export const SETTINGS_INDEX: SettingsPage[] = [
 /** Console pages an App Store build leaves out (see console/index.tsx). */
 export const APP_STORE_FIREWALL_PATHS = new Set([
   "identification",
-  "layout",
   "capabilities",
   "migrate",
   // Names Jellyfin and the automation tools that use it (CORE-2683).
@@ -608,51 +610,43 @@ export const MENU_PAGES: SearchablePage[] = [
       ["stalls", "playbackStallsHeading"],
       ["reports", "itemReportsHeading"],
       ["health", "libraryHealthHeading"],
-      ["audiobook-health", "bookHealthHeading"],
       ["activity", "activityLogHeading"],
       ["logs", "serverLogsHeading"],
       ["libraries", "libraries"],
       ["sources", "librarySources", "consoleSourcesLead"],
       ["plugins", "consoleConfigPlugins"],
       ["plugin-store", "pluginStoreHeading"],
+      ["navigation", "navOverrideHeading", "navOverrideLead"],
+      ["feeds", "feedDefaultsNav", "feedDefaultsLead"],
       ["access", "consoleAccessGroup"],
       ["schedules", "navParentalControls"],
       ["remote", "remoteAccessHeading"],
       ["api", "navApiKeys"],
       ["webhooks", "webhooksHeading"],
       ["jellyfin-compat", "navJellyfinCompat"],
+      ["restrictions", "navUnlockRestricted", "restrictionsLead"],
       ["backups", "backupHeading"],
       ["retention", "navLeavingSoonRules"],
       ["identification", "navOptionalFeatures"],
       ["migrate", "jobKindMigration"],
       ["updates", "navUpdateNotifications"],
-      ["config", "navPlaybackSignIn"],
+      ["config", "consolePlaybackHeading"],
     ] as const
   ).map(([path, label, lead]) => ({ area: "console" as const, path, label, lead })),
   ...(
     [
-      ["libraries", "libraries", "manageLibrariesLead"],
-      ["sources", "librarySources", "manageSourcesLead"],
+      ["folders", "libraryFolders", "manageLibrariesLead"],
       ["media-manager", "mediaManagerTitle", "mediaManagerLead"],
-      ["convert", "convert", "convertLead"],
       ["upload", "mediaUpload", "mediaUploadLead"],
       ["rename", "rename", "renameLead"],
       ["trash", "navTrash", "manageTrashLead"],
       ["subscriptions", "subscriptions", "manageSubscriptionsLead"],
-      ["unmatched", "unmatchedHeading", "unmatchedLead"],
       ["collections", "collections", "manageCollectionsLead"],
-      ["bulk", "bulkOpsHeading", "bulkOpsLead"],
-      ["songbook", "songbookHeading", "songbookLead"],
       ["tags", "tagsHeading", "tagsLead"],
-      ["curation", "curationHeading", "curationLead"],
-      ["entities", "manageEntitiesTitle", "manageEntitiesLead"],
-      ["items", "itemMetadataHeading", "itemMetadataLead"],
-      ["artwork", "artworkCandidates", "manageArtworkLead"],
-      ["markers", "markersHeading", "markersLead"],
-      ["field-locks", "fieldLocksHeading", "fieldLocksLead"],
-      ["navigation", "navOverrideHeading", "navOverrideLead"],
-      ["restrictions", "navUnlockRestricted", "restrictionsLead"],
-      ["profile", "navSwitchProfile", "profilesLead"],
+      ["songbook", "songbookHeading", "songbookLead"],
+      ["bulk", "bulkOpsHeading", "bulkOpsLead"],
+      ["unmatched", "unmatchedHeading", "unmatchedLead"],
+      ["items", "itemMetadataHeading", "itemEditorLead"],
     ] as const
   ).map(([path, label, lead]) => ({ area: "manage" as const, path, label, lead })),
 ];

@@ -66,6 +66,11 @@ and the address SHALL name the item and the tab.
 - **WHEN** a manager has unsaved edits in one tab and opens another tab and returns
 - **THEN** the unsaved edits are still there
 
+#### Scenario: Leaving with unsaved edits
+
+- **WHEN** a manager has unsaved edits and picks another item or follows any link away from the item
+- **THEN** the editor asks before it discards them, and "Keep editing" leaves everything as it was
+
 ### Requirement: A page with no working action is not offered
 
 The Content menu and settings search SHALL NOT list Convert while Core has no way to start a

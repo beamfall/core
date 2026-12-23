@@ -9,7 +9,7 @@ import type { SessionInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { type SessionState, useSession } from "@/lib/session";
 import { type Locale, PARTIAL_CATALOGS, STRINGS } from "@/strings";
-import { RestrictionsPage } from "./RestrictionsPage";
+import { RestrictionsPin } from "./RestrictionsPin";
 
 vi.mock("@/lib/session", () => ({ useSession: vi.fn() }));
 vi.mock("@/lib/graphql", () => ({ setRevealPin: vi.fn() }));
@@ -28,17 +28,17 @@ function withSession(revealPinSet: boolean | undefined, revealed: boolean) {
   } as unknown as SessionState);
 }
 
-function renderPage(initialLocale?: Locale) {
+function renderPage(initialLocale?: Locale, librariesLink = false) {
   return render(
     <I18nProvider initialLocale={initialLocale}>
       <MemoryRouter>
-        <RestrictionsPage />
+        <RestrictionsPin setting="test.restrictions.pin" librariesLink={librariesLink} />
       </MemoryRouter>
     </I18nProvider>,
   );
 }
 
-describe("Manage Restrictions setup (CORE-2463)", () => {
+describe("Restrictions PIN setup (CORE-2463)", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     refreshSession.mockResolvedValue(undefined);
@@ -235,13 +235,29 @@ describe("Manage Restrictions setup (CORE-2463)", () => {
     }
   });
 
+  it("links to Library setup only where the host says the reader can open it", () => {
+    withSession(true, true);
+    renderPage();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ])("carries its settings anchor once (PIN set %s, unlocked %s)", (pinSet, revealed) => {
+    withSession(pinSet, revealed);
+    const { container } = renderPage();
+    expect(container.querySelectorAll('[data-setting="test.restrictions.pin"]')).toHaveLength(1);
+  });
+
   it("changes the PIN once unlocked and points to Console Libraries", async () => {
     const user = userEvent.setup();
     vi.mocked(setRevealPin).mockResolvedValue({ revealed: true });
     withSession(true, true);
-    renderPage();
+    renderPage(undefined, true);
 
-    expect(screen.getByRole("link", { name: /Console › Libraries/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Choose restricted Libraries/ })).toHaveAttribute(
       "href",
       "/console/libraries",
     );

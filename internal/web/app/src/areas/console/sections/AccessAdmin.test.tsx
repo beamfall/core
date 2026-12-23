@@ -19,12 +19,17 @@ vi.mock("./SignInSecurity", () => ({
   SignInSecurity: () => <section aria-label="Sign-in security lane" />,
 }));
 
+vi.mock("./SignInRules", () => ({
+  SignInRules: () => <section aria-label="Sign-in rules lane" />,
+}));
+
 describe("AccessAdmin", () => {
   it("keeps profile, device role and sign-in administration together", () => {
     render(<AccessAdmin />);
 
     expect(screen.getByLabelText("Profiles lane")).toBeInTheDocument();
     expect(screen.getByLabelText("Devices lane")).toBeInTheDocument();
+    expect(screen.getByLabelText("Sign-in rules lane")).toBeInTheDocument();
     expect(screen.getByLabelText("Sign-in security lane")).toBeInTheDocument();
     expect(screen.queryByLabelText("Policy access lane")).toBeNull();
   });

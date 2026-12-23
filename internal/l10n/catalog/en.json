@@ -62,5 +62,5 @@
   "station.reason.shared": "Related through {title}",
   "station.short": "Only a few tracks matched, so this station is short.",
   "watch_party.participant_fallback": "Participant",
-  "workflow.capability_disabled": "This workflow is disabled in Console → Optional features."
+  "workflow.capability_disabled": "This workflow is disabled in Server → Optional features."
 }

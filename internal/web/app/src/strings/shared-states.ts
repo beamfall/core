@@ -7,7 +7,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Connected, but the server handshake did not complete. Beamfall will retry it after reloading.",
     adminUnlockHandshakeIncomplete:
-      "Unlocked, but the server handshake did not complete. Reload the page if Console requests fail.",
+      "Unlocked, but the server handshake did not complete. Reload the page if server settings don't load.",
     remove: "Remove",
     couldNotRemoveSubscription: "Could not remove the subscription.",
     pickLibraryFeedRoot: "Pick a library and enter a feed URL.",
@@ -42,7 +42,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Connecté, mais la négociation avec le serveur n’a pas abouti. Beamfall réessaiera après le rechargement.",
     adminUnlockHandshakeIncomplete:
-      "Déverrouillé, mais la négociation avec le serveur n’a pas abouti. Rechargez la page si les requêtes de la console échouent.",
+      "Déverrouillé, mais la négociation avec le serveur n’a pas abouti. Rechargez la page si les réglages du serveur ne se chargent pas.",
     remove: "Supprimer",
     couldNotRemoveSubscription: "Impossible de supprimer l’abonnement.",
     pickLibraryFeedRoot: "Choisissez une bibliothèque et entrez une URL de flux.",
@@ -77,7 +77,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Verbunden, aber der Server-Handshake wurde nicht abgeschlossen. Beamfall versucht es nach dem Neuladen erneut.",
     adminUnlockHandshakeIncomplete:
-      "Entsperrt, aber der Server-Handshake wurde nicht abgeschlossen. Lade die Seite neu, falls Konsolenanfragen fehlschlagen.",
+      "Entsperrt, aber der Server-Handshake wurde nicht abgeschlossen. Lade die Seite neu, falls die Servereinstellungen nicht laden.",
     remove: "Entfernen",
     couldNotRemoveSubscription: "Das Abonnement konnte nicht entfernt werden.",
     pickLibraryFeedRoot: "Wähle eine Bibliothek aus und gib eine Feed-URL ein.",
@@ -112,7 +112,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Conectado, pero la negociación con el servidor no se completó. Beamfall lo reintentará al recargar.",
     adminUnlockHandshakeIncomplete:
-      "Desbloqueado, pero la negociación con el servidor no se completó. Recarga la página si fallan las solicitudes de la consola.",
+      "Desbloqueado, pero la negociación con el servidor no se completó. Recarga la página si no se cargan los ajustes del servidor.",
     remove: "Eliminar",
     couldNotRemoveSubscription: "No se pudo eliminar la suscripción.",
     pickLibraryFeedRoot: "Elige una biblioteca e introduce una URL de feed.",
@@ -147,7 +147,7 @@ export const sharedStateStrings = {
     enrollHandshakeIncomplete:
       "Conectado, mas a negociação com o servidor não foi concluída. O Beamfall tentará novamente após recarregar.",
     adminUnlockHandshakeIncomplete:
-      "Desbloqueado, mas a negociação com o servidor não foi concluída. Recarregue a página se as solicitações do console falharem.",
+      "Desbloqueado, mas a negociação com o servidor não foi concluída. Recarregue a página se as configurações do servidor não carregarem.",
     remove: "Remover",
     couldNotRemoveSubscription: "Não foi possível remover a assinatura.",
     pickLibraryFeedRoot: "Escolha uma biblioteca e insira uma URL de feed.",

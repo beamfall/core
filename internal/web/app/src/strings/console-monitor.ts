@@ -1,4 +1,5 @@
 import { audiobookHealthStrings } from "./audiobook-health";
+import { consoleFoldsStrings } from "./console-folds";
 import { consoleOperationsStrings } from "./console-operations";
 import { consoleOperationsCacheStrings } from "./console-operations-cache";
 import { consoleOperationsJobsStrings } from "./console-operations-jobs";
@@ -13,6 +14,7 @@ export const consoleMonitorStrings = {
   en: {
     ...libraryHealthStrings.en,
     ...audiobookHealthStrings.en,
+    ...consoleFoldsStrings.en,
     ...playbackStallStrings.en,
     ...itemReportStrings.en,
     ...consoleOperationsStrings.en,
@@ -23,6 +25,7 @@ export const consoleMonitorStrings = {
   fr: {
     ...libraryHealthStrings.fr,
     ...audiobookHealthStrings.fr,
+    ...consoleFoldsStrings.fr,
     ...playbackStallStrings.fr,
     ...itemReportStrings.fr,
     ...consoleOperationsStrings.fr,
@@ -33,6 +36,7 @@ export const consoleMonitorStrings = {
   de: {
     ...libraryHealthStrings.de,
     ...audiobookHealthStrings.de,
+    ...consoleFoldsStrings.de,
     ...playbackStallStrings.de,
     ...itemReportStrings.de,
     ...consoleOperationsStrings.de,
@@ -43,6 +47,7 @@ export const consoleMonitorStrings = {
   es: {
     ...libraryHealthStrings.es,
     ...audiobookHealthStrings.es,
+    ...consoleFoldsStrings.es,
     ...playbackStallStrings.es,
     ...itemReportStrings.es,
     ...consoleOperationsStrings.es,
@@ -53,6 +58,7 @@ export const consoleMonitorStrings = {
   pt: {
     ...libraryHealthStrings.pt,
     ...audiobookHealthStrings.pt,
+    ...consoleFoldsStrings.pt,
     ...playbackStallStrings.pt,
     ...itemReportStrings.pt,
     ...consoleOperationsStrings.pt,

@@ -27,6 +27,7 @@ import {
   refreshLibraryMetadata,
   scanLibrary,
   searchFeeds,
+  setLibraryPreviewClips,
   setLibraryRestricted,
   setLibraryRoots,
   setLibraryShowOnHome,
@@ -430,7 +431,7 @@ describe("Console Libraries scan", () => {
     await user.click(await screen.findByRole("button", { name: "Scan" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Unlock the Console, then scan again.",
+      "Unlock server settings, then scan again.",
     );
     expect(screen.queryByRole("status")).toBeNull();
   });
@@ -662,6 +663,23 @@ describe("Console Libraries scan", () => {
     await user.keyboard(" ");
 
     await waitFor(() => expect(setLibraryShowOnHome).toHaveBeenCalledWith("library-1", false));
+    await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
+  });
+
+  it("changes a Library's Preview clips with its switch and reloads the list", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryPreviewClips).mockResolvedValue({ id: "library-1", previewClips: false });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = within(card).getByRole("switch", { name: /Preview clips/ });
+    const before = toggle.getAttribute("aria-checked") === "true";
+    const loads = vi.mocked(fetchLibraries).mock.calls.length;
+
+    toggle.focus();
+    await user.keyboard(" ");
+
+    await waitFor(() => expect(setLibraryPreviewClips).toHaveBeenCalledWith("library-1", !before));
     await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
   });
 
@@ -1002,7 +1020,11 @@ function createInput() {
 
 function renderAddLibraries(section: "libraries" | "sources" | "picker" = "libraries") {
   return render(
-    <MemoryRouter initialEntries={["/console/" + section]}>
+    <MemoryRouter
+      initialEntries={[
+        section === "sources" ? "/console/sources#add-source" : "/console/" + section,
+      ]}
+    >
       <I18nProvider>
         {section === "picker" ? (
           <AddLibrary onCreated={async () => {}} />
@@ -1362,6 +1384,10 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
   it("offers source setup on an empty Sources page even when file libraries exist", async () => {
     vi.mocked(fetchLibraries).mockResolvedValue([files]);
     renderDestination("/console/sources");
+    // The form waits for its button, so the page starts short (CORE-5036).
+    expect(await screen.findByText("No sources yet.")).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Live TV" })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Add source" }));
     expect(await screen.findByRole("radio", { name: "Live TV" })).toBeVisible();
     expect(screen.queryByRole("radio", { name: "Films" })).toBeNull();
     expect(screen.queryByText("Cinema")).toBeNull();
@@ -1388,6 +1414,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     await chooseType(user, /^Live TV/);
     await user.type(screen.getByLabelText("Playlist address"), "https://example.org/draft");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
     expect(await screen.findByRole("radio", { name: "Live TV" })).toBeVisible();
     expect(screen.queryByRole("radio", { name: "Films" })).toBeNull();
     await chooseType(user, /^Live TV/);

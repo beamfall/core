@@ -1,31 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router";
+import { useLocation } from "react-router";
 import { AssignDialog } from "@/components/assign/AssignDialog";
 import { AudiobookTools } from "@/components/assign/AudiobookTools";
 import { formatOrdinal, ordinalLabels } from "@/components/assign/assignOrdinals";
-import { EntityPicker } from "@/components/beamfall/EntityPicker";
 import { MediaMetadataEditor } from "@/components/beamfall/MediaMetadataEditor";
 import { EmptyLine, ErrorLine, ManageSection } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { getIdentityEpochSignal } from "@/lib/api";
 import { clearMediaOrdinal } from "@/lib/graphql";
 import type { MediaMetadataInfo } from "@/lib/graphql/types";
 import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { clearViewerCache } from "@/lib/viewerCache";
+import type { ItemPanelProps } from "./types";
 
-// Per-item metadata editor (CORE-1715): wraps the shared MediaMetadataEditor
-// with the route-based item picker, adult-manager AssignDialog, and operator
-// ordinal readout/clear.
-export function ItemMetadataPage() {
+// Details tab (CORE-1715): wraps the shared MediaMetadataEditor with the
+// adult-manager AssignDialog and the operator ordinal readout/clear.
+export function DetailsPanel({ mediaID, onDirtyChange, onWritten }: ItemPanelProps) {
   const { t } = useI18n();
-  const navigate = useNavigate();
   const { hash } = useLocation();
   const { session, isManager } = useSession();
-  const params = useParams<{ mediaID?: string }>();
-  const mediaID = params.mediaID ?? "";
-  const [idInput, setIdInput] = useState(mediaID);
   const [info, setInfo] = useState<MediaMetadataInfo | null>(null);
   const [assignmentRevision, setAssignmentRevision] = useState(0);
   const [ordinalStatus, setOrdinalStatus] = useState("");
@@ -35,7 +29,6 @@ export function ItemMetadataPage() {
 
   useEffect(() => {
     activeMediaID.current = mediaID;
-    setIdInput(mediaID);
     setInfo(null);
     setOrdinalStatus("");
     setOrdinalError("");
@@ -45,11 +38,6 @@ export function ItemMetadataPage() {
   }, [mediaID]);
 
   const canAssign = isManager && session?.profile === "adult" && info?.mediaID === mediaID;
-
-  const onOpen = (picked: string) => {
-    const id = picked.trim();
-    if (id) navigate(`/manage/items/${encodeURIComponent(id)}`);
-  };
 
   const onInfoLoaded = useCallback((next: MediaMetadataInfo | null) => {
     setInfo((current) => {
@@ -87,40 +75,32 @@ export function ItemMetadataPage() {
   return (
     <div className="space-y-4">
       <ManageSection>
-        <div className="min-w-0 space-y-1">
-          <Label htmlFor="item-metadata-media">{t("fieldLocksMediaLabel")}</Label>
-          <EntityPicker
-            id="item-metadata-media"
-            value={idInput}
-            onChange={(id) => {
-              setIdInput(id);
-              if (id) onOpen(id);
-            }}
+        {!mediaID ? (
+          <EmptyLine message={t("itemMetadataEmpty")} />
+        ) : (
+          <MediaMetadataEditor
+            key={`${mediaID}:${assignmentRevision}`}
+            mediaID={mediaID}
+            focusArtwork={hash === "#item-metadata-artwork"}
+            lockArtworkOnPin
+            onInfoLoaded={onInfoLoaded}
+            onChanged={onWritten}
+            onLocksChanged={onWritten}
+            onDirtyChange={onDirtyChange}
+            detailsActions={
+              canAssign && info ? (
+                <AssignDialog
+                  key={mediaID}
+                  selection={[{ mediaID, title: info.title, year: info.year }]}
+                  onChanged={() => {
+                    setAssignmentRevision((r) => r + 1);
+                    onWritten?.();
+                  }}
+                />
+              ) : undefined
+            }
           />
-        </div>
-
-        <div className="mt-4">
-          {!mediaID ? (
-            <EmptyLine message={t("itemMetadataEmpty")} />
-          ) : (
-            <MediaMetadataEditor
-              key={`${mediaID}:${assignmentRevision}`}
-              mediaID={mediaID}
-              focusArtwork={hash === "#item-metadata-artwork"}
-              lockArtworkOnPin
-              onInfoLoaded={onInfoLoaded}
-              detailsActions={
-                canAssign && info ? (
-                  <AssignDialog
-                    key={mediaID}
-                    selection={[{ mediaID, title: info.title, year: info.year }]}
-                    onChanged={() => setAssignmentRevision((r) => r + 1)}
-                  />
-                ) : undefined
-              }
-            />
-          )}
-        </div>
+        )}
       </ManageSection>
 
       {canAssign && info && (

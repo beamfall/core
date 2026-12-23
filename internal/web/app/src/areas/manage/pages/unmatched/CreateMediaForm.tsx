@@ -22,7 +22,7 @@ import { useT } from "@/lib/i18n";
 const EARLIEST_YEAR = 1888;
 
 /** Core's primary artwork slot (internal/artwork.SlotPoster) — matches the
- * literal already used at ArtworkPage.tsx/artwork.ts for the same slot. */
+ * literal already used at item-editor/ArtworkPanel.tsx/artwork.ts for the same slot. */
 const ARTWORK_SLOT = "poster";
 
 /**

@@ -6,7 +6,7 @@ import { HostGraphs, LiveSessions } from "@/areas/console/sections/Dashboard";
 import { Devices } from "@/areas/console/sections/Devices";
 import { Health } from "@/areas/console/sections/Health";
 import { Plugins } from "@/areas/console/sections/Plugins";
-import { LibrariesPage } from "@/areas/manage/pages/LibrariesPage";
+import { FoldersPage } from "@/areas/manage/pages/FoldersPage";
 import { UnmatchedPage } from "@/areas/manage/pages/UnmatchedPage";
 import { ItemActions } from "@/areas/viewer/actions";
 import { CastRow } from "@/areas/viewer/components/CastRow";
@@ -929,11 +929,11 @@ export const ManageUnmatchedError: Story = {
   ),
 };
 
-export const ManageLibraryManager: Story = {
+export const ManageFolders: Story = {
   render: () => (
     <div className="mx-auto max-w-6xl">
-      <StateBanner area="Manage" label="Library Manager & Source Health" />
-      <LibrariesPage renameEnabled />
+      <StateBanner area="Manage" label="Folders & Source Health" />
+      <FoldersPage renameEnabled />
     </div>
   ),
 };

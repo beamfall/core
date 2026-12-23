@@ -66,7 +66,7 @@ describe("Beamfall Workbench kit", () => {
             <TableCell>Worker</TableCell>
           </TableRow>
         </DataTable>
-        <Fieldset title="consoleConfigHeading">
+        <Fieldset title="consolePlaybackHeading">
           <ControlRow label="consoleConfigBackgroundWorkers" control={<span>2</span>} />
         </Fieldset>
         <EmptyState message="none" />
@@ -76,7 +76,7 @@ describe("Beamfall Workbench kit", () => {
 
     expect(screen.getByText("queued")).toHaveClass("is-amber");
     expect(within(screen.getByRole("table")).getByText("Worker")).toBeVisible();
-    expect(screen.getByText("Server configuration")).toHaveClass("console-fieldset-title");
+    expect(screen.getByText("Playback")).toHaveClass("console-fieldset-title");
     expect(screen.getByText("Background workers")).toHaveClass("console-control-label");
     expect(screen.getByText("None")).toHaveClass("console-empty-line");
     expect(screen.getByRole("alert")).toHaveTextContent("Request failed.");

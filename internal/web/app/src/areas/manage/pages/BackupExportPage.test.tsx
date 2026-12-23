@@ -178,11 +178,12 @@ function renderPage() {
 }
 
 describe("BackupExportPage", () => {
-  it("exposes the offline operator-run restore assistant", () => {
+  it("exposes the offline operator-run restore assistant", async () => {
     const { container } = renderPage();
 
     expect(container.querySelector("#restore")).toBeInTheDocument();
     expect(screen.getByText("Guided restore")).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("heading", { name: "Restore offline instead" }));
     expect(screen.getByText(/beamfall restore --manifest/)).toBeVisible();
     expect(screen.getByText(/won't run while Beamfall is running/)).toBeVisible();
     expect(screen.getByText(/never overwrites a live database: a staged restore/)).toBeVisible();
@@ -328,9 +329,13 @@ describe("BackupExportPage", () => {
     await screen.findByText("beamfall-1f9a");
 
     // Manifest is empty until a set is selected.
-    expect(screen.getByText(/Select a backup set to see its manifest/)).toBeVisible();
+    expect(screen.getByText(/Select a backup set to see its manifest/)).toBeInTheDocument();
+    const manifest = screen.getByRole("heading", { name: "Manifest detail" }).closest("details");
+    expect(manifest).not.toHaveAttribute("open");
 
+    // Selecting a set opens its manifest.
     await user.click(screen.getByText("beamfall-1f9a"));
+    expect(manifest).toHaveAttribute("open");
 
     expect(screen.getByText("/backups/beamfall-1f9a/manifest.json")).toBeVisible();
     expect(screen.getByText("Recovery Keys are NOT in this backup")).toBeVisible();
@@ -722,7 +727,9 @@ describe("BackupExportPage", () => {
         durationMs: 900,
       });
       renderPage();
-      expect(screen.getByText("Select a Backup Set in the history to verify it.")).toBeVisible();
+      expect(
+        screen.getByText("Select a Backup Set in the history to verify it."),
+      ).toBeInTheDocument();
 
       await user.type(screen.getByLabelText("Destination"), "/backups");
       await user.click(screen.getByRole("button", { name: "Load history" }));

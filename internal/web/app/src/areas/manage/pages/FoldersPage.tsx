@@ -1,7 +1,6 @@
-import { ChevronDown, Folder, Plus, Settings2 } from "lucide-react";
+import { ChevronDown, Folder, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { DeleteLibraryButton } from "@/components/beamfall/LibraryDelete";
 import {
   RescanAllButton,
   RescanButton,
@@ -9,12 +8,11 @@ import {
   startRescan,
   useRescanState,
 } from "@/components/beamfall/LibraryRescan";
+import { SourceHealthNote } from "@/components/beamfall/SourceHealthNote";
 import {
   EmptyLine,
   ErrorLine,
   ErrorState,
-  HelpTip,
-  ManageField,
   ManageSection,
   PathPickerField,
   StatusChip,
@@ -31,23 +29,11 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Tree } from "@/components/ui/tree";
-import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { displayString } from "@/lib/display";
 import {
-  createLibrary,
   createManagedFolder,
   deleteManagedPath,
   fetchFolderTree,
@@ -57,8 +43,6 @@ import {
   moveManagedPath,
   renameManagedPath,
   restoreManagedPath,
-  setLibraryPreviewClips,
-  setLibraryRoots,
 } from "@/lib/graphql";
 import type {
   FolderEntryInfo,
@@ -69,9 +53,7 @@ import type {
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { libraryIcon } from "@/lib/libraryIcons";
-import { isRemoteType, type libraryControls, libraryRows, pluginIcon } from "@/lib/libraryTypes";
-import { requestManifestRefresh } from "@/lib/manifestRefresh";
-import { SourceHealthNote } from "./SourceHealthNote";
+import { type libraryControls, libraryRows, pluginIcon } from "@/lib/libraryTypes";
 
 // Human-readable file size for a folder-tree leaf's meta column. Binary units,
 // one significant decimal — matches the manage-folder-tree mockup's `.meta`.
@@ -84,36 +66,22 @@ function formatNodeSize(bytes: number): string {
   return `${text} ${units[exp]}`;
 }
 
-// Typed creation uses the Console wizard so each plugin supplies its setup fields.
-export function LibrariesPage({
-  renameEnabled,
-  sourcesOnly = false,
-}: {
-  renameEnabled: boolean;
-  sourcesOnly?: boolean;
-}) {
+// Works on the files inside each file Library. Setting a Library up, its folders
+// included, belongs to library settings, so saved folders are read-only here.
+export function FoldersPage({ renameEnabled }: { renameEnabled: boolean }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
   const [libraries, setLibraries] = useState<LibraryInfo[]>([]);
   const [plugins, setPlugins] = useState<PluginSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [createError, setCreateError] = useState("");
-  const [newTitle, setNewTitle] = useState("");
   const [typesFailed, setTypesFailed] = useState(false);
   const [types, setTypes] = useState<LibraryTypeInfo[]>([]);
-
-  // Keep only saves made while the newest list request is in flight.
-  const pendingRoots = useRef<Map<string, string[]> | null>(null);
+  const request = useRef(0);
 
   const load = useCallback(async () => {
-    const confirmed = new Map<string, string[]>();
-    pendingRoots.current = confirmed;
+    const current = ++request.current;
     setLoadFailed(false);
-    setError("");
     setLoading(true);
     try {
       const [libs, plugs, declared] = await Promise.all([
@@ -121,75 +89,29 @@ export function LibrariesPage({
         fetchPlugins(),
         fetchLibraryTypes().catch(() => null),
       ]);
-      if (pendingRoots.current !== confirmed) return;
-      // A failed setup catalog must not strand existing libraries or offer
-      // untyped creation. Keep any last successful declarations until retry.
+      if (request.current !== current) return;
+      // The types say which libraries hold files. A failed list must not strand
+      // the libraries, so keep any last successful one until retry.
       setTypesFailed(declared === null);
       if (declared) setTypes(declared);
-      // The snapshot may predate a save confirmed while this load was pending.
-      setLibraries(
-        libs.map((lib) => {
-          const roots = confirmed.get(lib.id);
-          return roots ? { ...lib, roots } : lib;
-        }),
-      );
+      setLibraries(libs);
       setPlugins(plugs);
-    } catch (err) {
-      if (pendingRoots.current === confirmed) setLoadFailed(true);
+    } catch {
+      if (request.current === current) setLoadFailed(true);
     } finally {
-      if (pendingRoots.current === confirmed) {
-        pendingRoots.current = null;
-        setLoading(false);
-      }
+      if (request.current === current) setLoading(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const onTogglePreview = async (lib: LibraryInfo, enabled: boolean) => {
-    setError("");
-    try {
-      const updated = await setLibraryPreviewClips(lib.id, enabled);
-      setLibraries((prev) =>
-        prev.map((l) => (l.id === lib.id ? { ...l, previewClips: updated.previewClips } : l)),
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("couldNotUpdateLibrary"));
-    }
-  };
-
-  // The rescan controls read saved roots from this list, so a save has to land
-  // here: otherwise a library's first folder stays unscannable until reload.
-  const onRootsSaved = useCallback((libraryID: string, roots: string[]) => {
-    pendingRoots.current?.set(libraryID, roots);
-    setLibraries((prev) => prev.map((l) => (l.id === libraryID ? { ...l, roots } : l)));
-  }, []);
-
-  const onCreate = async () => {
-    const title = newTitle.trim();
-    if (!title || creating) return;
-    setCreating(true);
-    setCreateError("");
-    try {
-      await createLibrary(title, null);
-      requestManifestRefresh();
-      setNewTitle("");
-      setCreateOpen(false);
-      await load();
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : t("couldNotCreateLibrary"));
-    } finally {
-      setCreating(false);
-    }
-  };
-
   const { rows, scannable } = libraryRows(
     libraries,
     typesFailed && !types.length ? null : types,
     plugins,
-    sourcesOnly,
+    false,
   );
   const renderRow = ({ library, controls, plugin }: (typeof rows)[number]) => (
     <LibraryRow
@@ -198,9 +120,7 @@ export function LibrariesPage({
       controls={controls}
       pluginLabel={displayString(plugin?.displayName, displayLocale)}
       renameEnabled={renameEnabled}
-      onTogglePreview={onTogglePreview}
-      onRootsSaved={onRootsSaved}
-      onDeleted={() => void load()}
+      defaultOpen={rows.length === 1}
     />
   );
   const listStyle =
@@ -209,97 +129,24 @@ export function LibrariesPage({
   return (
     <ManageSection>
       <div className="flex flex-wrap items-center gap-2 pb-3">
-        {typesFailed ? (
-          <ErrorState message="libraryTypesFailed" onRetry={() => void load()} />
-        ) : sourcesOnly || types.length > 0 ? (
-          types.some((type) => isRemoteType(type) === sourcesOnly) && (
-            <Button asChild size="sm">
-              <Link
-                to={sourcesOnly ? "/console/sources#add-source" : "/console/libraries#add-library"}
-              >
-                <Plus aria-hidden />
-                {t(sourcesOnly ? "addLibrarySource" : "createLibrary")}
-              </Link>
-            </Button>
-          )
-        ) : (
-          <Dialog
-            open={createOpen}
-            onOpenChange={(open) => {
-              if (!creating) {
-                setCreateOpen(open);
-                setCreateError("");
-              }
-            }}
-          >
-            <DialogTrigger asChild>
-              <Button type="button" size="sm" disabled={loading || loadFailed}>
-                <Plus aria-hidden />
-                {t("createLibrary")}
-              </Button>
-            </DialogTrigger>
-            <DialogContent showCloseButton={!creating}>
-              <DialogHeader>
-                <DialogTitle>{t("createLibrary")}</DialogTitle>
-              </DialogHeader>
-              <form
-                className="grid min-w-0 gap-4"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void onCreate();
-                }}
-              >
-                <ManageField id="library-title" label={t("title")}>
-                  <Input
-                    id="library-title"
-                    value={newTitle}
-                    disabled={creating}
-                    autoComplete="off"
-                    spellCheck={false}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                  />
-                </ManageField>
-                <ErrorLine message={createError} />
-                <DialogFooter>
-                  <DialogClose
-                    disabled={creating}
-                    render={<Button type="button" variant="outline" />}
-                  >
-                    {t("cancel")}
-                  </DialogClose>
-                  <Button type="submit" disabled={creating || !newTitle.trim()}>
-                    {creating ? t("createLibraryBusy") : t("createLibrary")}
-                  </Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
-        )}
-        {!sourcesOnly && scannable.length > 0 && <RescanAllButton libraries={scannable} />}
-        {!sourcesOnly && (
-          <Link
-            to="/console/libraries"
-            className="inline-flex min-h-8 items-center gap-2 sm:ms-auto text-dense text-[var(--text-secondary)] hover:underline"
-          >
-            <Settings2 className="size-4 shrink-0" aria-hidden />
-            {t("manageLibConsoleLink")}
-          </Link>
-        )}
+        {typesFailed && <ErrorState message="libraryTypesFailed" onRetry={() => void load()} />}
+        {scannable.length > 0 && <RescanAllButton libraries={scannable} />}
+        <Link
+          to="/console/libraries"
+          className="inline-flex min-h-8 items-center gap-2 text-dense text-[var(--text-secondary)] hover:underline sm:ms-auto"
+        >
+          <Settings2 className="size-4 shrink-0" aria-hidden />
+          {t("manageLibConsoleLink")}
+        </Link>
       </div>
-      <ErrorLine message={error} />
-      <div data-setting="manage.libraries.list">
-        {loading && !libraries.length ? (
-          <Skeleton aria-hidden="true" data-library-skeleton className="my-3 h-48 rounded-xl" />
-        ) : loadFailed ? (
-          <ErrorState message="convertLibrariesUnavailable" onRetry={() => void load()} />
-        ) : rows.length ? (
-          <div className={listStyle}>{rows.map(renderRow)}</div>
-        ) : (
-          <EmptyLine message={t(sourcesOnly ? "manageSourcesEmpty" : "manageFilesEmpty")} />
-        )}
-      </div>
-      {!sourcesOnly && (
-        <p className="pt-3 text-xs text-muted-foreground">{t("manageLibConsoleNote")}</p>
+      {loading && !libraries.length ? (
+        <Skeleton aria-hidden="true" data-library-skeleton className="my-3 h-48 rounded-xl" />
+      ) : loadFailed ? (
+        <ErrorState message="convertLibrariesUnavailable" onRetry={() => void load()} />
+      ) : rows.length ? (
+        <div className={listStyle}>{rows.map(renderRow)}</div>
+      ) : (
+        <EmptyLine message={t("manageFilesEmpty")} />
       )}
     </ManageSection>
   );
@@ -310,24 +157,18 @@ function LibraryRow({
   controls,
   pluginLabel,
   renameEnabled,
-  onTogglePreview,
-  onRootsSaved,
-  onDeleted,
+  defaultOpen,
 }: {
   library: LibraryInfo;
   controls: ReturnType<typeof libraryControls>;
   pluginLabel: string;
   renameEnabled: boolean;
-  onTogglePreview: (lib: LibraryInfo, enabled: boolean) => Promise<void>;
-  onRootsSaved: (libraryID: string, roots: string[]) => void;
-  onDeleted: () => void;
+  defaultOpen: boolean;
 }) {
   const t = useT();
   const savedRootsKey = controls.folders ? (library.roots ?? []).join("\n") : "";
-  const [expanded, setExpanded] = useState(controls.required && !savedRootsKey);
-  const [filesOpen, setFilesOpen] = useState(false);
-  const [rootsText, setRootsText] = useState(savedRootsKey);
-  const [newRoot, setNewRoot] = useState("");
+  // A library with no folder opens to say where to add one.
+  const [expanded, setExpanded] = useState(defaultOpen || (controls.required && !savedRootsKey));
   const [tree, setTree] = useState<FolderEntryInfo | null>(null);
   const [currentBrowsePath, setCurrentBrowsePath] = useState<string | undefined>(undefined);
   const [selectedPath, setSelectedPath] = useState("");
@@ -345,12 +186,10 @@ function LibraryRow({
   const scanBusy = rescanPhase === "starting" || rescanPhase === "scanning";
 
   useEffect(() => {
-    setRootsText(savedRootsKey);
-    // A saved root change invalidates disk targets even while the tools are folded.
+    // A saved root change invalidates disk targets even while the row is folded.
     setTree(null);
     setSelectedPath("");
     setCurrentBrowsePath(undefined);
-    if (!savedRootsKey) setFilesOpen(false);
   }, [savedRootsKey]);
 
   const loadTree = useCallback(async () => {
@@ -371,13 +210,13 @@ function LibraryRow({
   }, [library.id, currentBrowsePath, savedRootsKey]);
 
   useEffect(() => {
-    if (!expanded || !filesOpen) return;
+    if (!expanded) return;
     void loadTree();
     return () => {
       // The next opening or browse path owns its own response.
       treeRequest.current++;
     };
-  }, [expanded, filesOpen, loadTree]);
+  }, [expanded, loadTree]);
 
   const onScan = async () => {
     const path = selectedPath.trim();
@@ -392,41 +231,6 @@ function LibraryRow({
     setCardError("");
     // The tracker drives the status chip below, like a full rescan (CORE-2012).
     if ((await startRescan(library.id, [path])) === "refused") setCardError(t("scanNeedsUnlock"));
-  };
-
-  const rootsList = rootsText
-    .split(/\n+/)
-    .map((v) => v.trim())
-    .filter(Boolean);
-  const rootsDirty = rootsText !== savedRootsKey || Boolean(newRoot.trim());
-
-  const onSaveRoots = async () => {
-    setBusy(true);
-    setCardError("");
-    // A path typed into the picker but not yet staged is saved too, so Save
-    // never silently drops what the field shows (CORE-2077).
-    const nextRoots = [...new Set([...rootsList, newRoot.trim()].filter(Boolean))];
-    try {
-      const updated = await setLibraryRoots(library.id, nextRoots);
-      setRootsText(updated.roots.join("\n"));
-      setNewRoot("");
-      onRootsSaved(library.id, updated.roots);
-    } catch (err) {
-      setCardError(err instanceof Error ? err.message : t("couldNotUpdateRoots"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onAddRoot = () => {
-    const root = newRoot.trim();
-    if (!root || rootsList.includes(root)) return;
-    setRootsText([...rootsList, root].join("\n"));
-    setNewRoot("");
-  };
-
-  const onRemoveRoot = (root: string) => {
-    setRootsText(rootsList.filter((item) => item !== root).join("\n"));
   };
 
   const parentForCreate = selectedKind === "folder" ? selectedPath : dirname(selectedPath);
@@ -520,65 +324,7 @@ function LibraryRow({
   };
 
   const savedRoots = controls.folders ? (library.roots ?? []) : [];
-  const atLimit = controls.max > 0 && rootsList.length >= controls.max;
   const actionRow = "flex min-w-0 gap-2";
-  const rootsEditor = (
-    <div className="space-y-2 pb-1">
-      {rootsList.length > 0 && (
-        <ul className="flex flex-col gap-1">
-          {rootsList.map((root) => (
-            <li
-              key={root}
-              className="flex min-w-0 items-center gap-2 rounded-md border border-[var(--border-hairline)] px-2 py-1"
-            >
-              <span className="min-w-0 flex-1 break-all font-mono text-xs">{root}</span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => onRemoveRoot(root)}
-              >
-                {t("remove")}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {atLimit ? (
-        <Button type="button" size="sm" disabled={busy || !rootsDirty} onClick={onSaveRoots}>
-          {t("save")}
-        </Button>
-      ) : (
-        <PathPickerField
-          id={`roots-${library.id}`}
-          label={t("libraryRoots")}
-          role="libraryRoot"
-          value={newRoot}
-          libraryID={library.id}
-          placeholder={t("rootsPlaceholder")}
-          onChange={setNewRoot}
-          inputClassName="min-w-0 flex-1 basis-48"
-          actions={
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy || !newRoot.trim()}
-                onClick={onAddRoot}
-              >
-                {t("stagePathPickerRoot")}
-              </Button>
-              <Button type="button" size="sm" disabled={busy || !rootsDirty} onClick={onSaveRoots}>
-                {t("save")}
-              </Button>
-            </>
-          }
-        />
-      )}
-    </div>
-  );
   const Icon =
     libraryIcon(library.icon) ?? (library.pluginID ? pluginIcon(library.pluginID) : Folder);
   const panelID = `library-options-${library.id}`;
@@ -607,39 +353,16 @@ function LibraryRow({
                 className="min-w-0 text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]"
                 title={savedRoots.join("\n")}
               >
-                {controls.live
-                  ? t(isBeamfallAppStoreHost() ? "liveSourceHeading" : "liveSourcePlaylist")
-                  : !controls.scan
-                    ? pluginLabel || t("librarySourceAndOptions")
-                    : savedRoots.length === 1
-                      ? savedRoots[0]
-                      : t("libraryFolderCount", { count: savedRoots.length })}
+                {!controls.scan
+                  ? pluginLabel
+                  : savedRoots.length === 1
+                    ? savedRoots[0]
+                    : t("libraryFolderCount", { count: savedRoots.length })}
               </span>
             </span>
           </Button>
         </h3>
         <div className="flex max-w-full flex-wrap items-center gap-x-5 gap-y-2 py-1 max-sm:w-full max-sm:justify-between">
-          {controls.live && !isBeamfallAppStoreHost() && (
-            <Button asChild size="sm" variant="outline">
-              <Link to={`/console/sources#source-${library.id}`}>
-                <Settings2 aria-hidden />
-                {t("liveSourceHeading")}
-              </Link>
-            </Button>
-          )}
-          {controls.clips && (
-            <span className="bf-label-with-tip" data-setting="manage.libraries.previewClips">
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Switch
-                  aria-label={t("previewClips")}
-                  checked={library.previewClips !== false}
-                  onCheckedChange={(checked) => onTogglePreview(library, checked)}
-                />
-                {t("previewClips")}
-              </label>
-              <HelpTip label={t("previewClips")} text="manageLibPreviewClipsHelp" />
-            </span>
-          )}
           {controls.scan && (
             <RescanButton variant="outline" libraryID={library.id} roots={savedRoots} />
           )}
@@ -648,11 +371,6 @@ function LibraryRow({
       <div className="space-y-1 empty:hidden sm:ms-16">
         {controls.scan && <RescanStatus libraryID={library.id} hasRoots={savedRoots.length > 0} />}
         <SourceHealthNote sourceHealth={library.sourceHealth} />
-        {rootsDirty && (
-          <p className="text-xs text-[var(--accent-fg)]" role="status">
-            {t("manageUnsavedChanges")}
-          </p>
-        )}
         <ErrorLine message={cardError} />
       </div>
       <div
@@ -660,19 +378,33 @@ function LibraryRow({
         hidden={!expanded}
         className="my-2 min-w-0 rounded-lg bg-[var(--bg-surface)] p-3 sm:p-4"
       >
-        {controls.folders && rootsEditor}
+        <div className="grid gap-1 pb-3 text-xs">
+          {savedRoots.length > 0 && (
+            <ul aria-label={t("libraryRoots")} className="grid gap-1">
+              {savedRoots.map((root) => (
+                <li key={root} className="break-all font-mono">
+                  {root}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="text-[var(--text-muted)]">
+            {savedRoots.length > 0 && `${t("foldersSetupHint")} `}
+            <Link
+              to={`/console/libraries#folders-${library.id}`}
+              className="underline underline-offset-2"
+            >
+              {t("foldersSetupLink")}
+            </Link>
+          </p>
+        </div>
         {savedRoots.length > 0 && (
-          // Creating, renaming, moving and deleting change files on disk, not
-          // the Library's setup, so they sit closed under their own name.
-          <details
-            className="group mt-3 border-t border-[var(--border-hairline)]"
-            onToggle={(event) => setFilesOpen(event.currentTarget.open)}
+          <section
+            aria-label={t("libraryFileTools")}
+            className="border-t border-[var(--border-hairline)] pt-3"
           >
-            <summary className="cursor-pointer py-2.5 text-dense font-semibold">
-              {t("libraryFileTools")}
-            </summary>
             <p className="pb-3 text-xs text-[var(--text-muted)]">{t("libraryFileToolsHint")}</p>
-            <div className="manage-folder-tools pb-3">
+            <div className="manage-folder-tools">
               {/* Disk operations refresh the folder they started in. Keep that target stable until the refresh completes. */}
               <div className="flex min-w-0 flex-col gap-1.5" inert={busy}>
                 {currentBrowsePath && (
@@ -850,11 +582,8 @@ function LibraryRow({
                 </div>
               </div>
             </div>
-          </details>
+          </section>
         )}
-        <footer className="flex justify-end not-first:mt-2 not-first:border-t not-first:border-[var(--border-hairline)] not-first:pt-3">
-          <DeleteLibraryButton library={library} onDeleted={onDeleted} />
-        </footer>
       </div>
     </article>
   );

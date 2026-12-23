@@ -25,7 +25,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Before an update",
     backupOpsGateHardLabel: "Require a verified backup",
     backupOpsGateHardHelp:
-      "Mark updates as blocked in the Console until a verified Backup Set exists. Beamfall doesn't install updates, so this can't stop an install made outside it. Optional: by default Beamfall only warns.",
+      "Mark updates as blocked in server settings until a verified Backup Set exists. Beamfall doesn't install updates, so this can't stop an install made outside it. Optional: by default Beamfall only warns.",
     backupOpsGateFailed: "The update gate could not be changed.",
     updateBackupGateHeading: "Backup before update",
     updateBackupGateStepBoundary: "Migration boundary not verified",
@@ -78,7 +78,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Avant une mise à jour",
     backupOpsGateHardLabel: "Exiger une sauvegarde vérifiée",
     backupOpsGateHardHelp:
-      "Marque les mises à jour comme bloquées dans la console tant qu’aucun jeu de sauvegarde vérifié n’existe. Beamfall n’installe pas les mises à jour et ne peut donc pas empêcher une installation faite en dehors de lui. Facultatif : par défaut, Beamfall se contente d’avertir.",
+      "Marque les mises à jour comme bloquées dans les réglages du serveur tant qu’aucun jeu de sauvegarde vérifié n’existe. Beamfall n’installe pas les mises à jour et ne peut donc pas empêcher une installation faite en dehors de lui. Facultatif : par défaut, Beamfall se contente d’avertir.",
     backupOpsGateFailed: "Le contrôle des mises à jour n’a pas pu être modifié.",
     updateBackupGateHeading: "Sauvegarde avant la mise à jour",
     updateBackupGateStepBoundary: "Limite de migration non vérifiée",
@@ -131,7 +131,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Vor einem Update",
     backupOpsGateHardLabel: "Geprüftes Backup verlangen",
     backupOpsGateHardHelp:
-      "Markiert Updates in der Konsole als gesperrt, bis ein geprüfter Backup-Satz existiert. Beamfall installiert keine Updates und kann eine Installation außerhalb von Beamfall daher nicht verhindern. Optional: Standardmäßig warnt Beamfall nur.",
+      "Markiert Updates in den Servereinstellungen als gesperrt, bis ein geprüfter Backup-Satz existiert. Beamfall installiert keine Updates und kann eine Installation außerhalb von Beamfall daher nicht verhindern. Optional: Standardmäßig warnt Beamfall nur.",
     backupOpsGateFailed: "Die Update-Sperre konnte nicht geändert werden.",
     updateBackupGateHeading: "Backup vor dem Update",
     updateBackupGateStepBoundary: "Migrationsgrenze nicht geprüft",
@@ -184,7 +184,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Antes de una actualización",
     backupOpsGateHardLabel: "Exigir una copia verificada",
     backupOpsGateHardHelp:
-      "Marca las actualizaciones como bloqueadas en la consola hasta que exista un conjunto de copias verificado. Beamfall no instala actualizaciones, así que no puede impedir una instalación hecha fuera de él. Opcional: por defecto, Beamfall solo avisa.",
+      "Marca las actualizaciones como bloqueadas en los ajustes del servidor hasta que exista un conjunto de copias verificado. Beamfall no instala actualizaciones, así que no puede impedir una instalación hecha fuera de él. Opcional: por defecto, Beamfall solo avisa.",
     backupOpsGateFailed: "No se pudo cambiar el control de actualizaciones.",
     updateBackupGateHeading: "Copia antes de actualizar",
     updateBackupGateStepBoundary: "Límite de migración sin verificar",
@@ -237,7 +237,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Antes de uma atualização",
     backupOpsGateHardLabel: "Exigir um backup verificado",
     backupOpsGateHardHelp:
-      "Marca as atualizações como bloqueadas no console até que exista um conjunto de backup verificado. O Beamfall não instala atualizações, então não pode impedir uma instalação feita fora dele. Opcional: por padrão, o Beamfall apenas avisa.",
+      "Marca as atualizações como bloqueadas nas configurações do servidor até que exista um conjunto de backup verificado. O Beamfall não instala atualizações, então não pode impedir uma instalação feita fora dele. Opcional: por padrão, o Beamfall apenas avisa.",
     backupOpsGateFailed: "Não foi possível alterar o controle de atualizações.",
     updateBackupGateHeading: "Backup antes de atualizar",
     updateBackupGateStepBoundary: "Limite de migração não verificado",

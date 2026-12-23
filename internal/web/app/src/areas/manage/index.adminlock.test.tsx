@@ -84,9 +84,7 @@ function installServer(adminPassword: string) {
       if (operation === "CapabilityStates") {
         return jsonResponse({
           data: {
-            capabilityStates: [
-              { id: "conversion", kind: "workflow", enabled: false, flippable: true },
-            ],
+            capabilityStates: [{ id: "rename", kind: "workflow", enabled: false, flippable: true }],
           },
         });
       }
@@ -123,7 +121,7 @@ afterEach(() => {
 describe("Manage without an Admin Session", () => {
   it("offers the admin unlock in place of the raw refusal and the empty state", async () => {
     installServer("correct horse");
-    renderManage("/manage/libraries");
+    renderManage("/manage/folders");
 
     expect(await screen.findByLabelText("Admin password")).toBeInTheDocument();
     expect(screen.getByText("Admin password needed")).toBeInTheDocument();
@@ -137,7 +135,7 @@ describe("Manage without an Admin Session", () => {
   it("loads the page's data in place once the admin password is accepted", async () => {
     const user = userEvent.setup();
     const { requests } = installServer("correct horse");
-    renderManage("/manage/libraries");
+    renderManage("/manage/folders");
 
     await user.type(await screen.findByLabelText("Admin password"), "wrong");
     await user.click(screen.getByRole("button", { name: "Unlock" }));
@@ -158,20 +156,20 @@ describe("Manage without an Admin Session", () => {
   it("hides a disabled workflow after unlocking without leaving Manage", async () => {
     const user = userEvent.setup();
     const { requests } = installServer("correct horse");
-    renderManage("/manage/libraries");
+    renderManage("/manage/folders");
 
     const advanced = screen.getByRole("switch", { name: "Show advanced settings" });
     await user.click(advanced);
-    expect(screen.getByRole("link", { name: "Convert" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Rename" })).toBeVisible();
 
     await user.type(await screen.findByLabelText("Admin password"), "correct horse");
     await user.click(screen.getByRole("button", { name: "Unlock" }));
 
     await waitFor(() => expect(requests.filter((op) => op === "CapabilityStates")).toHaveLength(2));
     await waitFor(() =>
-      expect(screen.queryByRole("link", { name: "Convert" })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("link", { name: "Rename" })).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole("link", { name: "Rename" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Trash" })).toBeVisible();
     expect(await screen.findByText("Feature Films")).toBeVisible();
     await user.click(advanced);
   });
@@ -247,7 +245,7 @@ describe("Manage without an Admin Session", () => {
     const releaseLibraries = server.hold("Libraries");
     const releasePlugins = server.hold("Plugins");
     const releaseTypes = server.hold("LibraryTypes");
-    renderManage("/manage/libraries");
+    renderManage("/manage/folders");
     await waitFor(() => expect(server.requests).toContain("Libraries"));
 
     await user.click(screen.getByRole("link", { name: "Tags" }));

@@ -6,6 +6,7 @@ import {
   PROFILE_AVATAR_PREF_KEY,
   ProfilePhotoEditor,
 } from "@/components/beamfall/profile";
+import { RestrictionsPin, useRestrictionsLead } from "@/components/beamfall/RestrictionsPin";
 import { CollapsibleCard } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import {
@@ -18,6 +19,7 @@ import {
   syncLocalLaunchExperience,
   useExperienceLens,
 } from "@/components/chrome/experienceLens";
+import { RevealSetting } from "@/components/chrome/SettingsMenuIntro";
 import { InlineAlert, PageContainer, PageHeader, StateView } from "@/components/layout";
 import { buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -74,6 +76,7 @@ import {
   type ViewerPreferences,
 } from "../lib/preferences";
 import { applySpoilerPref } from "../lib/spoilerGuard";
+import { ProfileAdminSettings } from "./ProfileAdminSettings";
 
 // Profile Settings (ADR-0082): the viewer-resident, self-service preference
 // surface owned by the selected Profile. Every preference persists through the
@@ -100,11 +103,13 @@ function languageLabel(value: string, t: ReturnType<typeof useT>): string {
 
 export function ProfileSettingsPage() {
   const t = useT();
-  const { session, profiles, refreshProfiles } = useSession();
+  const { session, profiles, refreshProfiles, isManager } = useSession();
+  const restrictionsLead = useRestrictionsLead();
   const viewerIdentity = useViewerIdentity();
   const profileID = session?.profileID || "";
   const profile = profiles.find((p) => p.id === profileID);
   const managed = session?.profile === "managed";
+  const adult = session?.profile === "adult";
   const {
     schemePreference,
     setSchemePreference,
@@ -256,6 +261,7 @@ export function ProfileSettingsPage() {
   return (
     <AppShell>
       <PageContainer width="narrow">
+        <RevealSetting />
         <PageHeader
           title={t("settingsTitle")}
           subtitle={t("settingsLead")}
@@ -756,6 +762,27 @@ export function ProfileSettingsPage() {
                   {t("settingsRecommendOptInLead")}
                 </span>
               </div>
+            </CollapsibleCard>
+          </section>
+        )}
+
+        {/* The Restrictions PIN and an adult's own server-saved settings (CORE-5036).
+            Restrictions needs a manager device, as its own page does. */}
+        {adult && isManager && (
+          <section aria-label={t("restrictionsTitle")}>
+            <CollapsibleCard title={t("restrictionsTitle")} lead={t(restrictionsLead)} defaultOpen>
+              <RestrictionsPin setting="settings.restrictions.pin" />
+            </CollapsibleCard>
+          </section>
+        )}
+        {adult && (
+          <section aria-label={t("profileAdminSettingsTitle")}>
+            <CollapsibleCard
+              title={t("profileAdminSettingsTitle")}
+              lead={t("profileAdminSettingsLead")}
+              defaultOpen
+            >
+              <ProfileAdminSettings key={profileID} />
             </CollapsibleCard>
           </section>
         )}

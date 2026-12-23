@@ -680,7 +680,23 @@ export function HostGraphs() {
   }
 
   return (
-    <Section heading="hostMetricsHeading" lead="hostMetricsLead">
+    <Section
+      heading="hostMetricsHeading"
+      lead="hostMetricsLead"
+      collapsible
+      defaultOpen={failed && samples.length === 0}
+      status={
+        newest?.cpuKnown && newest.memoryTotalBytes > 0
+          ? t("foldCpuMemory", {
+              cpu: `${Math.round(newest.cpuPercent)}%`,
+              memory: t("hostMetricsOf", {
+                used: formatBytes(newest.memoryUsedBytes),
+                total: formatBytes(newest.memoryTotalBytes),
+              }),
+            })
+          : undefined
+      }
+    >
       {body}
     </Section>
   );

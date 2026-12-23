@@ -1,7 +1,5 @@
 import { X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
-import { EntityPicker } from "@/components/beamfall/EntityPicker";
 import {
   EmptyLine,
   ErrorLine,
@@ -45,10 +43,11 @@ import {
 } from "@/lib/graphql";
 import type { MarkerInfo, MarkerInput } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
-import { formatDateTime } from "../lib/schedule";
+import { formatDateTime } from "../../lib/schedule";
+import type { ItemPanelProps } from "./types";
 
 // Marker editor (WEB-5E / ADR-0033 / ADR-0048 / ADR-0061): the manager surface
-// for content-level Markers on one Media item. Load by Media ID, edit each
+// for content-level Markers on one Media item. Edit each
 // Marker's start/end seconds, title, skip-segment kind, and tags
 // (createMarker / updateMarker), reorder by start time, bulk-retag or
 // bulk-delete the selection, and restore soft-deleted Markers. Delete is soft
@@ -110,12 +109,9 @@ function formatTimecode(seconds: number): string {
   return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
 }
 
-export function MarkersPage() {
+export function MarkersPanel({ mediaID: itemID, onDirtyChange }: ItemPanelProps) {
   const t = useT();
-  const [searchParams] = useSearchParams();
-  // The item detail page links here with the item preselected.
-  const preselected = searchParams.get("media") ?? "";
-  const [mediaInput, setMediaInput] = useState(preselected);
+  // The item whose rows are shown; empty until its load lands, so nothing writes to it before then.
   const [mediaID, setMediaID] = useState("");
   const [markers, setMarkers] = useState<MarkerInfo[]>([]);
   const [trashed, setTrashed] = useState<MarkerInfo[]>([]);
@@ -127,7 +123,8 @@ export function MarkersPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   // Only the newest load may land, so a slow earlier pick cannot replace it.
   const loadSeq = useRef(0);
-  // The Media ID the page is for, set when a load starts; a finished create reloads only if it still matches.
+  // The Media ID the tab is for, set when a load starts; a finished create
+  // reloads only if it still matches.
   const targetRef = useRef("");
 
   const load = useCallback(
@@ -164,24 +161,34 @@ export function MarkersPage() {
     [t],
   );
 
-  // Clearing the picker unloads the page so New cannot target the old item.
-  const unload = () => {
-    loadSeq.current++;
-    targetRef.current = "";
-    setMediaID("");
-    setMarkers([]);
-    setTrashed([]);
-    setSelected(new Set());
-    setLoaded(false);
-    setLoading(false);
-  };
-
-  const preloaded = useRef(false);
+  // No item unloads the panel so New cannot target the old one.
   useEffect(() => {
-    if (preloaded.current || !preselected) return;
-    preloaded.current = true;
-    void load(preselected);
-  }, [load, preselected]);
+    if (itemID) {
+      void load(itemID);
+    } else {
+      targetRef.current = "";
+      setMediaID("");
+      setMarkers([]);
+      setTrashed([]);
+      setSelected(new Set());
+      setLoaded(false);
+      setLoading(false);
+    }
+    return () => {
+      loadSeq.current++;
+    };
+  }, [itemID, load]);
+
+  // The rows holding edits nobody has saved.
+  const dirtyRows = useRef(new Set<string>());
+  const onRowDirty = useCallback(
+    (id: string, dirty: boolean) => {
+      if (dirty) dirtyRows.current.add(id);
+      else dirtyRows.current.delete(id);
+      onDirtyChange?.(dirtyRows.current.size > 0);
+    },
+    [onDirtyChange],
+  );
 
   const reload = useCallback(() => void load(mediaID), [load, mediaID]);
 
@@ -220,6 +227,7 @@ export function MarkersPage() {
   return (
     <div className="space-y-4">
       <ManageSection
+        lead={t("markersLead")}
         actions={
           loaded ? (
             <StatusBadge state="neutral">
@@ -228,19 +236,7 @@ export function MarkersPage() {
           ) : undefined
         }
       >
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-0 grow space-y-1">
-            <Label htmlFor="markers-media-id">{t("markersMediaID")}</Label>
-            <EntityPicker
-              id="markers-media-id"
-              value={mediaInput}
-              onChange={(id) => {
-                setMediaInput(id);
-                if (id) void load(id);
-                else unload();
-              }}
-            />
-          </div>
+        <div className="flex flex-wrap items-end justify-end gap-3">
           <Button type="button" onClick={onCreate} disabled={!mediaID || creating}>
             {creating ? t("loading") : t("markersNew")}
           </Button>
@@ -273,6 +269,7 @@ export function MarkersPage() {
                   onToggleSelected={(on) => toggleSelected(marker.id, on)}
                   onSaved={onSaved}
                   onError={setError}
+                  onDirtyChange={onRowDirty}
                 />
               ))}
             </div>
@@ -312,6 +309,7 @@ function MarkerRow({
   onToggleSelected,
   onSaved,
   onError,
+  onDirtyChange,
 }: {
   marker: MarkerInfo;
   selected: boolean;
@@ -322,6 +320,7 @@ function MarkerRow({
   onToggleSelected: (on: boolean) => void;
   onSaved: () => void;
   onError: (message: string) => void;
+  onDirtyChange: (id: string, dirty: boolean) => void;
 }) {
   const t = useT();
   const [draft, setDraft] = useState<MarkerInput>(() => toDraft(marker));
@@ -335,6 +334,12 @@ function MarkerRow({
   useEffect(() => {
     setDraft(toDraft(marker));
   }, [marker]);
+
+  const dirty = tagInput.trim() !== "" || JSON.stringify(draft) !== JSON.stringify(toDraft(marker));
+  useEffect(() => {
+    onDirtyChange(marker.id, dirty);
+    return () => onDirtyChange(marker.id, false);
+  }, [marker.id, dirty, onDirtyChange]);
 
   const set = (patch: Partial<MarkerInput>) => {
     setSaved(false);
@@ -440,7 +445,7 @@ function MarkerRow({
           aria-label={`${t("markersHeading")} ${marker.title || marker.id}`}
         />
         <span className="manage-mono text-xs text-muted-foreground">{timeSummary}</span>
-        <span className="min-w-0 grow truncate text-sm font-semibold">
+        <span className="min-w-0 grow break-words text-sm font-semibold">
           {marker.title || marker.id}
         </span>
         <StatusBadge state={marker.segmentKind ? "cyan" : "neutral"}>{kindLabel}</StatusBadge>

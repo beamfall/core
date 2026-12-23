@@ -145,13 +145,8 @@ development` server `e2e/global-setup.ts` boots, signed in as the console (owner
 | Manage | `/manage/collections` | development seed |
 | Manage | `/manage/bulk` | development seed |
 | Manage | `/manage/tags` | development seed |
-| Manage | `/manage/curation` | development seed |
-| Manage | `/manage/entities` | development seed |
 | Manage | `/manage/items` | development seed |
-| Manage | `/manage/items/:mediaID` | seeded `media-alpha` |
-| Manage | `/manage/artwork` | development seed |
-| Manage | `/manage/markers` | development seed |
-| Manage | `/manage/field-locks` | development seed |
+| Manage | `/manage/items/:mediaID/:tab?` | seeded `media-alpha` |
 | Manage | `/manage/navigation` | development seed |
 | Manage | `/manage/unmatched` | development seed |
 | Manage | `/manage/restrictions` | development seed |

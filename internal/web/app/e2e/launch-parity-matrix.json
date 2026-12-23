@@ -32,7 +32,7 @@
         },
         {
           "spec": "manage.spec.ts",
-          "test": "libraries renders the library list or empty state"
+          "test": "folders renders the library list or empty state"
         }
       ]
     },
@@ -86,7 +86,7 @@
     {
       "id": "LM-006",
       "task": "Markers",
-      "route": "/web/manage/markers",
+      "route": "/web/manage/items/:mediaID/markers",
       "status": "open",
       "owner": "CORE-0682",
       "evidence": []
@@ -149,7 +149,7 @@
     {
       "id": "LM-012",
       "task": "Layout editor",
-      "route": "/web/console/layout",
+      "route": "/web/console/navigation",
       "status": "open",
       "owner": "CORE-0682",
       "evidence": []
@@ -225,7 +225,7 @@
     {
       "id": "LM-019",
       "task": "Field locks",
-      "route": "/web/manage/field-locks",
+      "route": "/web/manage/items/:mediaID/field-locks",
       "status": "open",
       "owner": "CORE-0682",
       "evidence": [

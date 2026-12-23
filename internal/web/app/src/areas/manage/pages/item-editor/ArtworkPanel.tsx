@@ -1,14 +1,12 @@
-import { useRef, useState } from "react";
-import { Link } from "react-router";
-import { EntityPicker } from "@/components/beamfall/EntityPicker";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { EmptyLine, ErrorLine, ManageSection, StatusBadge } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { isRelativePreviewURL, candidateProvenance as provenance } from "@/lib/artworkCandidate";
 import { fetchArtworkCandidates, pinArtworkCandidate, setMediaFieldLock } from "@/lib/graphql";
 import type { ArtworkCandidate } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
+import type { ItemPanelProps } from "./types";
 
 const SLOTS: { slot: string; lock: string; key: StringKey; landscape: boolean }[] = [
   { slot: "poster", lock: "artworkPoster", key: "artworkSlotPoster", landscape: false },
@@ -16,24 +14,20 @@ const SLOTS: { slot: string; lock: string; key: StringKey; landscape: boolean }[
   { slot: "thumb", lock: "artworkThumb", key: "artworkSlotThumb", landscape: true },
 ];
 
-// Artwork candidates (ADR-0009): the candidate artwork per Media slot. Loaded by
-// Media ID across the three core slots (poster / backdrop / thumb);
-// pinArtworkCandidate marks one as applied. Ported from app.js
-// refreshArtworkSlot / pinArtworkCandidate (the dialog is inlined here as a
-// standalone manage route).
-export function ArtworkPage() {
+// Artwork tab (ADR-0009): the candidate artwork per Media slot, across the
+// three core slots (poster / backdrop / thumb). pinArtworkCandidate marks one
+// as applied and locks the slot, so a metadata refresh keeps the choice.
+export function ArtworkPanel({ mediaID, onWritten }: ItemPanelProps) {
   const t = useT();
-  const [mediaID, setMediaID] = useState("");
-  const [loadedID, setLoadedID] = useState("");
   // undefined = loading, null = unavailable, array = candidates.
   const [slots, setSlots] = useState<Record<string, ArtworkCandidate[] | null | undefined>>({});
   const [pinningID, setPinningID] = useState("");
   const [error, setError] = useState("");
   // Only slots from the newest load may land, so a slow earlier pick cannot
-  // fill the grid under a different Media ID.
+  // fill the grid under a different item.
   const loadSeq = useRef(0);
 
-  const loadSlot = async (id: string, slot: string) => {
+  const loadSlot = useCallback(async (id: string, slot: string) => {
     const seq = loadSeq.current;
     try {
       const candidates = await fetchArtworkCandidates(id, slot);
@@ -42,28 +36,29 @@ export function ArtworkPage() {
       if (seq !== loadSeq.current) return;
       setSlots((prev) => ({ ...prev, [slot]: null }));
     }
-  };
+  }, []);
 
-  const onLoad = async (picked?: string) => {
-    setError("");
-    const id = (picked ?? mediaID).trim();
-    if (!id) return;
+  useEffect(() => {
     loadSeq.current++;
-    setLoadedID(id);
+    setError("");
     setSlots({}); // every slot reads as undefined → "loading" until each lands
-    await Promise.all(SLOTS.map(({ slot }) => loadSlot(id, slot)));
-  };
+    if (mediaID) for (const { slot } of SLOTS) void loadSlot(mediaID, slot);
+    return () => {
+      loadSeq.current++;
+    };
+  }, [mediaID, loadSlot]);
 
   const onPin = async (slot: string, lock: string, candidate: ArtworkCandidate) => {
     setError("");
     setPinningID(candidate.id);
     try {
-      await pinArtworkCandidate(loadedID, slot, candidate.id);
+      await pinArtworkCandidate(mediaID, slot, candidate.id);
       if (typeof setMediaFieldLock === "function") {
-        await setMediaFieldLock(loadedID, lock, true).catch(() => {});
+        await setMediaFieldLock(mediaID, lock, true).catch(() => {});
       }
+      onWritten?.();
       // Re-read the slot so `applied` reflects the server's confirmed state.
-      await loadSlot(loadedID, slot);
+      await loadSlot(mediaID, slot);
     } catch {
       setError(t("couldNotPinArtworkCandidate"));
     } finally {
@@ -72,45 +67,16 @@ export function ArtworkPage() {
   };
 
   return (
-    <ManageSection>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1">
-          <Label htmlFor="artwork-media">{t("fieldLocksMediaLabel")}</Label>
-          <EntityPicker
-            id="artwork-media"
-            value={mediaID}
-            onChange={(id) => {
-              setMediaID(id);
-              if (id) void onLoad(id);
-              else {
-                loadSeq.current++;
-                setLoadedID("");
-                setSlots({});
-                setError("");
-              }
-            }}
-          />
-        </div>
-        {loadedID && (
-          <Button asChild variant="outline" size="sm">
-            <Link to={`/manage/items/${encodeURIComponent(loadedID)}`}>
-              {t("itemMetadataHeading")}
-            </Link>
-          </Button>
-        )}
-      </div>
-
+    <ManageSection lead={t("manageArtworkLead")}>
       <ErrorLine message={error} />
 
-      {!loadedID ? (
-        <div className="mt-4">
-          <EmptyLine message={t("manageSelectMediaPrompt")} />
-        </div>
+      {!mediaID ? (
+        <EmptyLine message={t("manageSelectMediaPrompt")} />
       ) : (
-        <div className="mt-4 space-y-6">
+        <div className="space-y-6">
           {SLOTS.map(({ slot, lock, key, landscape }) => (
             <ArtworkSlot
-              key={`${loadedID}:${slot}`}
+              key={`${mediaID}:${slot}`}
               title={t(key)}
               landscape={landscape}
               candidates={slots[slot]}

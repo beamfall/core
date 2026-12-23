@@ -89,7 +89,12 @@ export function OwnerTasks() {
   const unmatchedCount = unmatchedTotal(health.data) ?? unmatched.data?.length ?? null;
 
   return (
-    <Section heading="ownerTasksHeading" lead="ownerTasksLead">
+    <Section
+      heading="ownerTasksHeading"
+      lead="ownerTasksLead"
+      collapsible
+      defaultOpen={(neededKeys ?? 0) > 0 || scanning}
+    >
       <div className="console-task-list">
         <div className="console-task">
           <RefreshCw className="console-task-icon" aria-hidden />

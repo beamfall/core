@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { FOLLOW_POLICIES, policyLabelKey } from "@/areas/viewer/lib/feeds";
+import { COUNT_PRESETS, FOLLOW_POLICIES, policyLabelKey } from "@/areas/viewer/lib/feeds";
 import { isHttpsURL } from "@/components/beamfall/MetadataAttributionText";
 import {
   ErrorLine,
+  ErrorState,
   ManageField,
-  ManageSection,
   PresetSelect,
   StatusChip,
 } from "@/components/beamfall/workbench";
@@ -28,21 +28,60 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { displayString } from "@/lib/display";
-import { fetchLibraryTypes, setFeedDirectoryCredential, setFeedSettings } from "@/lib/graphql";
+import {
+  fetchFeedSettings,
+  fetchLibraryTypes,
+  setFeedDirectoryCredential,
+  setFeedSettings,
+} from "@/lib/graphql";
 import type {
   FeedSettingsInfo,
   LibrarySetupCredentialInfo,
   LibraryTypeInfo,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
-import { COUNT_PRESETS } from "./EditFeedDialog";
+import { Section } from "../Section";
 
 /** Household feed settings (CORE-2962): whether adults may follow feeds, the
  * downloads a new feed starts with, and the directory credential. The secret
- * is write-only: the page shows only whether one is saved. */
-export function FeedSettingsSection({
+ * is write-only: the page shows only whether one is saved. The feeds
+ * themselves are in the content area, on the Feeds page (CORE-5036). */
+export function FeedDefaults() {
+  const [settings, setSettings] = useState<FeedSettingsInfo | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    setFailed(false);
+    fetchFeedSettings()
+      .then((next) => live && setSettings(next))
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+
+  return (
+    <Section heading="feedDefaultsNav" lead="feedDefaultsLead">
+      {failed ? (
+        <ErrorState
+          message="feedsManageSettingsLoadFailed"
+          onRetry={() => setAttempt((n) => n + 1)}
+        />
+      ) : settings ? (
+        <FeedDefaultsForm settings={settings} onChange={setSettings} />
+      ) : (
+        <Skeleton className="h-40 w-full" />
+      )}
+    </Section>
+  );
+}
+
+function FeedDefaultsForm({
   settings,
   onChange,
 }: {
@@ -66,60 +105,58 @@ export function FeedSettingsSection({
   };
 
   return (
-    <ManageSection title={t("feedsManageSettingsHeading")}>
-      <div className="grid gap-4">
-        <div data-setting="manage.subscriptions.viewerFollow">
-          <label className="flex items-center gap-3 text-sm font-medium">
-            <Switch
-              aria-label={t("feedsManageViewerFollow")}
-              checked={settings.viewerFollowAllowed}
-              disabled={saving}
-              onCheckedChange={(checked) => void patch({ viewerFollowAllowed: checked })}
-            />
-            {t("feedsManageViewerFollow")}
-          </label>
-          <p className="mt-1 text-xs text-muted-foreground">{t("feedsManageViewerFollowHint")}</p>
-        </div>
-        <ManageField
-          id="feed-default-policy"
-          label={t("feedsManageDefaultPolicy")}
-          setting="manage.subscriptions.defaultPolicy"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={settings.defaultDownloadPolicy}
-              disabled={saving}
-              onValueChange={(value) => void patch({ defaultDownloadPolicy: value })}
-            >
-              <SelectTrigger id="feed-default-policy" className="w-full sm:w-56">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {FOLLOW_POLICIES.map((p) => (
-                  <SelectItem key={p} value={p}>
-                    {t(policyLabelKey(p), { count: settings.defaultLatestN })}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {settings.defaultDownloadPolicy === "latest" && (
-              <PresetSelect
-                value={settings.defaultLatestN}
-                presets={COUNT_PRESETS}
-                disabled={saving}
-                onChange={(value) => void patch({ defaultLatestN: value })}
-                aria-label={t("feedsManageDefaultLatestN")}
-                className="min-w-20"
-              />
-            )}
-          </div>
-        </ManageField>
-        <ErrorLine message={error} />
-        {settings.directoryCredentialSupported && (
-          <DirectoryCredential settings={settings} onChange={onChange} />
-        )}
+    <div className="grid gap-4">
+      <div data-setting="console.feeds.viewerFollow">
+        <label className="flex items-center gap-3 text-sm font-medium">
+          <Switch
+            aria-label={t("feedsManageViewerFollow")}
+            checked={settings.viewerFollowAllowed}
+            disabled={saving}
+            onCheckedChange={(checked) => void patch({ viewerFollowAllowed: checked })}
+          />
+          {t("feedsManageViewerFollow")}
+        </label>
+        <p className="mt-1 text-xs text-muted-foreground">{t("feedsManageViewerFollowHint")}</p>
       </div>
-    </ManageSection>
+      <ManageField
+        id="feed-default-policy"
+        label={t("feedsManageDefaultPolicy")}
+        setting="console.feeds.defaultPolicy"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            value={settings.defaultDownloadPolicy}
+            disabled={saving}
+            onValueChange={(value) => void patch({ defaultDownloadPolicy: value })}
+          >
+            <SelectTrigger id="feed-default-policy" className="w-full sm:w-56">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {FOLLOW_POLICIES.map((p) => (
+                <SelectItem key={p} value={p}>
+                  {t(policyLabelKey(p), { count: settings.defaultLatestN })}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {settings.defaultDownloadPolicy === "latest" && (
+            <PresetSelect
+              value={settings.defaultLatestN}
+              presets={COUNT_PRESETS}
+              disabled={saving}
+              onChange={(value) => void patch({ defaultLatestN: value })}
+              aria-label={t("feedsManageDefaultLatestN")}
+              className="min-w-20"
+            />
+          )}
+        </div>
+      </ManageField>
+      <ErrorLine message={error} />
+      {settings.directoryCredentialSupported && (
+        <DirectoryCredential settings={settings} onChange={onChange} />
+      )}
+    </div>
   );
 }
 
@@ -193,7 +230,7 @@ function DirectoryCredential({
   };
 
   return (
-    <div className="grid gap-3 border-t pt-4" data-setting="manage.subscriptions.directoryKey">
+    <div className="grid gap-3 border-t pt-4" data-setting="console.feeds.directoryKey">
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-medium">{t("feedsManageDirectoryHeading")}</h3>

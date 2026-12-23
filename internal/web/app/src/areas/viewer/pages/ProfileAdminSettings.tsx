@@ -2,11 +2,10 @@ import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { AdminGate } from "@/areas/console/AdminGate";
 import { useAsync } from "@/areas/console/useAsync";
 import { PinSetupForm } from "@/components/beamfall/PinSetupForm";
-import { ErrorLine, ManageSection } from "@/components/beamfall/workbench";
+import { ErrorLine } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/ui/select";
 import {
   fetchCurrentSession,
   fetchProfileEntryPins,
@@ -21,37 +20,38 @@ interface SettingsSaveState {
   setSaving: (busy: boolean) => void;
 }
 
-export function ProfileSettings({ saving, setSaving }: SettingsSaveState) {
+// An adult's own entry PIN and subtitle languages (CORE-5036). The server saves
+// both only in an Admin Session, so the password prompt opens in place, and only
+// once the person asks to change them. Another Profile's PIN is set on the
+// Profiles page of the server settings.
+export function ProfileAdminSettings() {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   return (
-    <ManageSection
-      title={t("manageProfileSettings")}
-      actions={
-        <Button
-          variant="outline"
-          size="sm"
-          aria-expanded={open}
-          data-setting="manage.profile.openSettings"
-          disabled={saving}
-          onClick={() => setOpen(!open)}
-        >
-          {t(open ? "consoleProfilesDone" : "manageProfileSettingsOpen")}
-        </Button>
-      }
-    >
+    <div className="space-y-4">
+      <Button
+        variant="outline"
+        size="sm"
+        data-setting="settings.profile.open"
+        aria-expanded={open}
+        disabled={saving}
+        onClick={() => setOpen(!open)}
+      >
+        {t(open ? "consoleProfilesDone" : "manageProfileSettingsOpen")}
+      </Button>
       {open && (
         <AdminGate
           copy={{
             title: "manageLockedTitle",
-            lead: "manageLockedLead",
+            lead: "profileAdminSettingsGate",
             submit: "manageUnlockSubmit",
           }}
         >
           <SettingsForms saving={saving} setSaving={setSaving} />
         </AdminGate>
       )}
-    </ManageSection>
+    </div>
   );
 }
 
@@ -60,17 +60,22 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
   const { session, refreshProfiles } = useSession();
   const { data, loading, failed, refresh } = useAsync(fetchProfileEntryPins);
   const current = useAsync(fetchCurrentSession);
-  const adults = data?.filter(
-    (profile) => profile.kind === "adult" && typeof profile.entryPinSet === "boolean",
-  );
-  const [selectedID, setSelectedID] = useState("");
   // The roster refresh can hide the form after its write succeeds.
   const [pinSaved, setPinSaved] = useState(false);
-  const selected = adults?.find((profile) => profile.id === (selectedID || session?.profileID));
+  const own = data?.find(
+    (profile) =>
+      profile.id === session?.profileID &&
+      profile.kind === "adult" &&
+      typeof profile.entryPinSet === "boolean",
+  );
 
   return (
     <div className="space-y-6">
-      <section className="space-y-3" aria-labelledby="profile-entry-pin-heading">
+      <section
+        className="space-y-3"
+        aria-labelledby="profile-entry-pin-heading"
+        data-setting="settings.profile.entryPin"
+      >
         <h3 id="profile-entry-pin-heading" className="text-sm font-semibold">
           {t("manageProfileEntryPin")}
         </h3>
@@ -84,53 +89,20 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
             </Button>
           </>
         )}
-        {!failed && adults && adults.length > 0 && (
-          <>
-            <div className="space-y-1">
-              <Label htmlFor="entry-pin-profile">{t("profile")}</Label>
-              <NativeSelect
-                id="entry-pin-profile"
-                data-setting="manage.profile.entryPin"
-                size="default"
-                className="block max-w-full"
-                value={selected?.id ?? ""}
-                disabled={saving}
-                onChange={(event) => {
-                  setSelectedID(event.target.value);
-                  setPinSaved(false);
-                }}
-              >
-                {!selected && (
-                  <option value="" disabled>
-                    {t("manageProfileChoose")}
-                  </option>
-                )}
-                {adults.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {profile.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-            {selected && (
-              <EntryPinForm
-                key={selected.id}
-                profileID={selected.id}
-                pinSet={selected.entryPinSet === true}
-                busy={saving}
-                setBusy={setSaving}
-                onSaved={async () => {
-                  setPinSaved(true);
-                  await Promise.all([
-                    refresh(),
-                    refreshProfiles(selected.id).catch(() => undefined),
-                  ]);
-                }}
-              />
-            )}
-          </>
+        {!failed && own && (
+          <EntryPinForm
+            key={own.id}
+            profileID={own.id}
+            pinSet={own.entryPinSet === true}
+            busy={saving}
+            setBusy={setSaving}
+            onSaved={async () => {
+              setPinSaved(true);
+              await Promise.all([refresh(), refreshProfiles(own.id).catch(() => undefined)]);
+            }}
+          />
         )}
-        {!loading && !failed && adults?.length === 0 && (
+        {!loading && !failed && data && !own && (
           <p className="text-sm text-muted-foreground">{t("manageProfileEntryPinUnavailable")}</p>
         )}
         {pinSaved && <p role="status">{t("restrictionsPinSaved")}</p>}
@@ -252,7 +224,7 @@ function SubtitleLanguagesForm({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-2" data-setting="manage.profile.subtitleLanguages">
+    <form onSubmit={submit} className="space-y-2" data-setting="settings.profile.subtitleLanguages">
       <Label htmlFor="profile-subtitle-languages">{t("manageProfileSubtitleLanguages")}</Label>
       <p id="profile-subtitle-languages-help" className="text-sm text-muted-foreground">
         {t("manageProfileSubtitleLanguagesHelp")}

@@ -138,7 +138,7 @@ test.describe("console", () => {
     await page.goto(`/web/console${route ? `/${route}` : ""}`);
     // The Console section nav is only present once the AdminGate is unlocked;
     // its presence proves the Admin Session resolved.
-    await expect(page.getByRole("navigation", { name: "Console" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Server" })).toBeVisible();
   }
 
   test("the library folder browser opens, shows where it is and closes on Escape", async ({
@@ -166,7 +166,7 @@ test.describe("console", () => {
     const errors = collectFatalErrors(page);
     await gotoConsole(page, "");
     // The unlock form must NOT be present (we are past the gate).
-    await expect(page.getByRole("button", { name: "Unlock Console" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Unlock server settings" })).toHaveCount(0);
     // The index route titles itself Overview (its sr-only h1).
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
@@ -181,7 +181,7 @@ test.describe("console", () => {
     for (const route of ["libraries", "health", "activity"]) {
       await gotoConsole(page, route);
       await expect(page.getByRole("switch", { name: "Show advanced settings" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Lock Console" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Lock server settings" })).toBeVisible();
       // Keep the workspace title available to heading navigation without a second visible banner.
       const heading = page.locator(".console-content").getByRole("heading", { level: 1 });
       await expect(heading).toHaveAccessibleName(/\S/);
@@ -210,7 +210,7 @@ test.describe("console", () => {
     await expect(page.getByRole("alert")).toContainText("Could not reach the server.");
     await expect(page.getByLabel("Admin password")).toHaveCount(0);
     await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByRole("navigation", { name: "Console" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Server" })).toBeVisible();
   });
 
   test("accessibility variant: Console supports high contrast", async ({ page }) => {
@@ -227,7 +227,7 @@ test.describe("console", () => {
   test("Beamfall Console exposes local Core management sections", async ({ page }) => {
     const errors = collectFatalErrors(page);
     await gotoConsole(page, "");
-    const nav = page.getByRole("navigation", { name: "Console" });
+    const nav = page.getByRole("navigation", { name: "Server" });
     // The Normal rail (CORE-1117): every first-run and recovery destination, no expert ones.
     const normal = [
       "Overview",
@@ -242,7 +242,7 @@ test.describe("console", () => {
       "Remote access",
       "Backups",
       "Update notifications",
-      "Playback & sign-in",
+      "Playback",
     ];
     const advanced = [
       "Activity",
@@ -351,7 +351,7 @@ test.describe("console", () => {
     } else {
       await expect(managerActions).toHaveText(["Use as a player display", "Demote", "Revoke"]);
     }
-    await expect(alertDialog).toContainText("This can’t be undone from the web Console yet.");
+    await expect(alertDialog).toContainText("This can’t be undone from the web app yet.");
     await expect(page.locator("h2", { hasText: "Profiles" })).toBeVisible();
     await expect(devicesSection).toContainText("Devices");
     await expectVisualParity(page, testInfo, "console-alert-dialog-open-focused", {
@@ -373,7 +373,7 @@ test.describe("console", () => {
     { route: "libraries", heading: "File libraries" },
     { route: "sources", heading: "Playlists and feeds" },
     { route: "plugins", heading: "Plugins" },
-    { route: "config", heading: "Playback & sign-in" },
+    { route: "config", heading: "Playback" },
     { route: "access", heading: "Profiles" },
     { route: "schedules", heading: "Rating limits" },
     { route: "operations", heading: "Job queue" },
@@ -431,7 +431,7 @@ test.describe("console", () => {
     const errors = collectFatalErrors(page);
     await gotoConsole(page, "config");
 
-    await expect(page.getByRole("heading", { level: 2, name: "Playback & sign-in" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Playback" })).toBeVisible();
     // The on/off switch is the Normal control; codec, quality and device are Advanced unless the
     // server already has a value for them (CORE-1117).
     await expect(page.getByText("Hardware transcoding").first()).toBeVisible();
@@ -606,7 +606,7 @@ test.describe("console locale", () => {
   test("non-English browser locale renders Console catalog strings", async ({ page }, testInfo) => {
     const errors = collectFatalErrors(page);
     await page.goto("/web/console");
-    const nav = page.getByRole("navigation", { name: "Console" });
+    const nav = page.getByRole("navigation", { name: "Server" });
     await expect(nav).toBeVisible();
     await expect(nav.getByRole("link", { name: "Bibliothèques", exact: true })).toBeVisible();
     await nav.getByRole("link", { name: "Bibliothèques", exact: true }).click();

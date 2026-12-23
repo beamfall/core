@@ -409,8 +409,8 @@ test.describe("UI state inventory roles", () => {
   test("the owner reaches every area", async ({ page }, testInfo) => {
     await page.goto("/web/");
     await expectOneHeading(page);
-    await gotoScreen(page, "/manage/libraries");
-    await expect(page.getByRole("navigation", { name: "Manage" })).toBeVisible();
+    await gotoScreen(page, "/manage/folders");
+    await expect(page.getByRole("navigation", { name: "Content" })).toBeVisible();
     await gotoScreen(page, "/console");
     await page.goto("/web/promote");
     await expectOneHeading(page);
@@ -446,9 +446,9 @@ test.describe("UI state inventory roles", () => {
   }, testInfo) => {
     const { page, close } = await asRole(browser, await workerDeviceState());
     try {
-      await page.goto("/web/manage/libraries");
+      await page.goto("/web/manage/folders");
       await expect(page).toHaveURL(/\/web\/?$/);
-      await expect(page.getByRole("navigation", { name: "Manage" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Content" })).toHaveCount(0);
       coverUiStates(testInfo, "area:manage@role:viewer-device");
     } finally {
       await close();

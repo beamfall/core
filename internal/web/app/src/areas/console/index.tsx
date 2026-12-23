@@ -14,11 +14,14 @@ import {
   Lock,
   type LucideProps,
   Network,
+  PanelsTopLeft,
   Plug,
   RadioTower,
   Rocket,
+  Rss,
   ScrollText,
   ServerCog,
+  ShieldAlert,
   ShieldCheck,
   Stethoscope,
   Store,
@@ -99,11 +102,6 @@ const ApiCredentials = lazyRoute(() =>
     default: m.ApiCredentials as ComponentType<never>,
   })),
 );
-const AudiobookHealth = lazyRoute(() =>
-  import("./sections/AudiobookHealth").then((m) => ({
-    default: m.AudiobookHealth as ComponentType<never>,
-  })),
-);
 const Capabilities = lazyRoute(() =>
   import("./sections/Capabilities").then((m) => ({
     default: m.Capabilities as ComponentType<never>,
@@ -117,6 +115,11 @@ const Config = lazyRoute(() =>
 const LiveSessions = lazyRoute(() =>
   import("./sections/Dashboard").then((m) => ({
     default: m.LiveSessions as ComponentType<never>,
+  })),
+);
+const FeedDefaults = lazyRoute(() =>
+  import("./sections/FeedDefaults").then((m) => ({
+    default: m.FeedDefaults as ComponentType<never>,
   })),
 );
 const Health = lazyRoute(() =>
@@ -142,6 +145,11 @@ const Libraries = lazyRoute(() =>
 const Sources = lazyRoute(() =>
   import("./sections/Libraries").then((m) => ({
     default: m.Sources as ComponentType<never>,
+  })),
+);
+const NavOverridePage = lazyRoute(() =>
+  import("./sections/NavOverridePage").then((m) => ({
+    default: m.NavOverridePage as ComponentType<never>,
   })),
 );
 const UpdateAwareness = lazyRoute(() =>
@@ -177,6 +185,11 @@ const Plugins = lazyRoute(() =>
 const MigrationWizard = lazyRoute(() =>
   import("./sections/RemoteAccess").then((m) => ({
     default: m.MigrationWizard as ComponentType<never>,
+  })),
+);
+const Restrictions = lazyRoute(() =>
+  import("./sections/Restrictions").then((m) => ({
+    default: m.Restrictions as ComponentType<never>,
   })),
 );
 const Retention = lazyRoute(() =>
@@ -219,7 +232,8 @@ export const CONSOLE_IA_PLACEMENTS = [
   "0064:Library/Libraries",
   "0069:Library/Identification",
   "0070:Library/Plugins",
-  "0071:Library/Layout & Navigation",
+  "0071:Library/Navigation",
+  "0030:Library/Feed defaults",
   "0074:Monitor/Live Sessions",
   "0007:Monitor/Play History",
   "0075:Monitor/Operations",
@@ -235,6 +249,7 @@ export const CONSOLE_IA_PLACEMENTS = [
   "0025:Access/Remote Access",
   "0013:Access/API Keys",
   "0040:Access/API Keys",
+  "0004:Access/Restrictions",
   "0077:Maintain/Backup & Export",
   "0078:Maintain/Trash & Retention",
   "0051:Maintain/Trash & Retention",
@@ -465,13 +480,6 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         placement: "Monitor/Library Health",
       },
       {
-        path: "audiobook-health",
-        label: "bookHealthHeading",
-        icon: Stethoscope,
-        element: <AudiobookHealth />,
-        placement: "Monitor/Library Health",
-      },
-      {
         path: "activity",
         advanced: true,
         label: "activityLogHeading",
@@ -518,6 +526,21 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         icon: Store,
         element: <PluginStore />,
         placement: "Library/Plugins",
+      },
+      {
+        path: "navigation",
+        advanced: true,
+        label: "navOverrideHeading",
+        icon: PanelsTopLeft,
+        element: <NavOverridePage />,
+        placement: "Library/Navigation",
+      },
+      {
+        path: "feeds",
+        label: "feedDefaultsNav",
+        icon: Rss,
+        element: <FeedDefaults />,
+        placement: "Library/Feed defaults",
       },
     ],
   },
@@ -569,6 +592,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         element: <JellyfinCompat />,
         placement: "Access/Jellyfin Compatibility",
       },
+      {
+        path: "restrictions",
+        label: "navUnlockRestricted",
+        icon: ShieldAlert,
+        element: <Restrictions />,
+        placement: "Access/Restrictions",
+      },
     ],
   },
   {
@@ -613,7 +643,7 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
       },
       {
         path: "config",
-        label: "navPlaybackSignIn",
+        label: "consolePlaybackHeading",
         icon: ServerCog,
         element: <Config />,
         placement: "Maintain/Server Config",
@@ -626,10 +656,12 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
 // same purpose, never on another feature's page (CORE-0059).
 export const ROUTE_ALIASES = [
   { path: "capabilities", to: "/console/identification" },
-  // Layout & Navigation was a second rail entry for the same page (CORE-2445).
-  { path: "layout", to: "/console/identification" },
+  // Layout & Navigation became the Navigation page (CORE-5036).
+  { path: "layout", to: "/console/navigation" },
   { path: "operations-controls", to: "/console/operations" },
   { path: "playback-cache", to: "/console/operations" },
+  // Audiobook checks are part of Library health (CORE-5036).
+  { path: "audiobook-health", to: "/console/health" },
 ];
 
 function groupsForHost(appStoreHost: boolean): NavGroup[] {
