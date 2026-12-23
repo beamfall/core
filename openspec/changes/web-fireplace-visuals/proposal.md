@@ -16,10 +16,13 @@ curated list, so they stay out of reach until the release is vendored and the li
   viewer's local date (owner decision 2026-12-23: "only have festive appear around Christmas"; the
   dates are our default). Out of season it leaves the list, stepping, Rotate and One per album, and
   a saved choice shows Fireplace until the next season. Fireplace stays all year.
+- Fix an existing defect that left any visual black: disposing a superseded renderer of the same
+  canvas removed the vertex data the current one draws from. This restores existing behaviour, so
+  the spec does not change.
 - Oscillux HDR output is opt-in and stays off. It has not been reviewed on an HDR display.
 
 ## Impact
 
 - Spec: `web-audio-visualizer`
 - Code: `internal/web/app/vendor/oscillux/`, `visualizer/visuals.ts`,
-  `visualizer/visualChoice.ts`, `NOTICE`
+  `visualizer/visualChoice.ts`, `visualizer/renderer.ts`, `NOTICE`
