@@ -4,6 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { CompanionSidecarInfo, DiskTagEntryInfo } from "@/lib/graphql";
 import { DualTruthInspector } from "./DualTruthInspector";
 
+const SPEC = {
+  storageBacked: true,
+  capabilities: ["manage.files.browse", "manage.files.tags.embedded"],
+  presets: [],
+  tagWriteback: { supported: true },
+};
+
 const DISK_TAGS: DiskTagEntryInfo[] = [
   {
     field: "title",
@@ -45,6 +52,7 @@ describe("DualTruthInspector", () => {
         diskTags={DISK_TAGS}
         sidecars={SIDECARS}
         storageBacked
+        fileManagementSpec={SPEC}
         writebackMode="manual-only"
         onSave={vi.fn()}
         onSyncFromDisk={onSyncFromDisk}
@@ -70,7 +78,12 @@ describe("DualTruthInspector", () => {
     expect(sidecarsSection).toHaveTextContent("CDG");
   });
 
-  it("disables Write buttons when writebackMode is off", () => {
+  it.each([
+    { mode: "off" as const, spec: SPEC },
+    { mode: undefined, spec: SPEC },
+    { mode: "manual-only" as const, spec: { ...SPEC, tagWriteback: undefined } },
+    { mode: "manual-only" as const, spec: { ...SPEC, capabilities: ["manage.files.browse"] } },
+  ])("disables Write without explicit support and policy: %j", ({ mode, spec }) => {
     render(
       <DualTruthInspector
         values={{ title: "Solaris", sortTitle: "Solaris", year: "1972", summary: "" }}
@@ -79,7 +92,8 @@ describe("DualTruthInspector", () => {
         onToggleLock={vi.fn()}
         diskTags={DISK_TAGS}
         storageBacked
-        writebackMode="off"
+        fileManagementSpec={spec}
+        writebackMode={mode}
         onSave={vi.fn()}
         onSyncFromDisk={vi.fn()}
         onSyncToDisk={vi.fn()}
@@ -87,6 +101,7 @@ describe("DualTruthInspector", () => {
     );
 
     expect(screen.getByRole("button", { name: "Write title to disk" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Write all" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Read title from disk" })).toBeEnabled();
   });
 });

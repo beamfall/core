@@ -89,6 +89,18 @@ vi.mock("../lib/smartUploadPlanner", async (importOriginal) => {
   };
 });
 
+const DISK_SPEC = {
+  storageBacked: true,
+  capabilities: [
+    "manage.files.browse",
+    "manage.files.rename",
+    "manage.files.move",
+    "manage.files.organize",
+    "manage.files.trash",
+  ],
+  presets: [],
+};
+
 const SAMPLE_TREE = {
   name: "Films",
   path: "",
@@ -227,6 +239,7 @@ describe("MediaManagerPage", () => {
         showOnHome: true,
         previewClips: false,
         roots: ["/media/films"],
+        fileManagementSpec: DISK_SPEC,
       } as never,
     ]);
     vi.mocked(fetchMediaManagerFolderTree).mockResolvedValue(SAMPLE_TREE);
@@ -496,8 +509,8 @@ describe("MediaManagerPage", () => {
 
   it("keeps the folders of the library on screen when an earlier library answers late", async () => {
     vi.mocked(fetchLibraries).mockResolvedValue([
-      { id: "lib-a", title: "Library A", roots: [] } as never,
-      { id: "lib-b", title: "Library B", roots: [] } as never,
+      { id: "lib-a", title: "Library A", roots: [], fileManagementSpec: DISK_SPEC } as never,
+      { id: "lib-b", title: "Library B", roots: [], fileManagementSpec: DISK_SPEC } as never,
     ]);
     const treeOf = (name: string) => ({
       ...SAMPLE_TREE,
@@ -852,7 +865,11 @@ describe("MediaManagerPage", () => {
         roots: [],
         fileManagementSpec: {
           storageBacked: true,
-          capabilities: ["manage.files.tags.embedded", "manage.files.sidecars"],
+          capabilities: [
+            "manage.files.browse",
+            "manage.files.tags.embedded",
+            "manage.files.sidecars",
+          ],
           tagWriteback: { supported: true },
         },
       } as never,
@@ -889,7 +906,13 @@ describe("MediaManagerPage", () => {
     expect(applyFilePlan).not.toHaveBeenCalled();
   });
 
-  it("hides all filesystem chrome when library.fileManagementSpec.storageBacked is false", async () => {
+  it.each([
+    null,
+    undefined,
+    { storageBacked: true },
+    { storageBacked: true, capabilities: ["move", "rename"] },
+    { storageBacked: false, capabilities: [] },
+  ])("hides filesystem chrome without explicit disk support: %j", async (fileManagementSpec) => {
     vi.mocked(fetchLibraries).mockResolvedValue([
       {
         id: "lib-livetv",
@@ -899,12 +922,8 @@ describe("MediaManagerPage", () => {
         showOnHome: true,
         previewClips: false,
         roots: [],
-        fileManagementSpec: {
-          storageBacked: false,
-          capabilities: [],
-          presets: [],
-        },
-      },
+        fileManagementSpec,
+      } as never,
     ]);
 
     renderPage();
@@ -924,6 +943,20 @@ describe("MediaManagerPage", () => {
     expect(screen.getByRole("tab", { name: /All/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Unmatched/i })).toBeInTheDocument();
     expect(fetchMediaManagerFolderTree).not.toHaveBeenCalled();
+    expect(fetchFileManagementPolicy).not.toHaveBeenCalled();
+    expect(auditLibraryDiskHygiene).not.toHaveBeenCalled();
+    expect(fetchRecentBatches).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to trash Solaris" })).toBeDisabled();
+  });
+
+  it("keeps disk actions unavailable after library discovery fails", async () => {
+    vi.mocked(fetchLibraries).mockRejectedValueOnce(new Error("offline"));
+    renderPage();
+    await screen.findByRole("alert");
+    expect(screen.queryByTestId("open-template-drawer-btn")).not.toBeInTheDocument();
+    expect(fetchMediaManagerFolderTree).not.toHaveBeenCalled();
+    expect(previewFilePlan).not.toHaveBeenCalled();
   });
 
   it("renders UndoHistoryBar, disk-hygiene filter tabs, and supports Keyboard Cull Mode", async () => {

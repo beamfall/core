@@ -57,9 +57,9 @@ export function DualTruthInspector({
   onToggleLock,
   diskTags = [],
   sidecars = [],
-  storageBacked = true,
+  storageBacked: storageAvailable = false,
   fileManagementSpec,
-  writebackMode = "manual-only",
+  writebackMode = "off",
   busy = false,
   onSave,
   onSyncFromDisk,
@@ -70,15 +70,20 @@ export function DualTruthInspector({
     diskByField.set(entry.field, entry);
   }
 
-  const extraDiskTags = diskTags.filter(
-    (entry) => !CORE_FIELDS.some((f) => f.key === entry.field),
-  );
+  const extraDiskTags = diskTags.filter((entry) => !CORE_FIELDS.some((f) => f.key === entry.field));
 
   const hasDrift = diskTags.some((entry) => entry.drifted);
+  const storageBacked =
+    storageAvailable &&
+    fileManagementSpec?.storageBacked === true &&
+    Array.isArray(fileManagementSpec.capabilities) &&
+    fileManagementSpec.capabilities.includes("manage.files.browse");
   const writebackSupported =
     storageBacked &&
-    (fileManagementSpec?.tagWriteback ? fileManagementSpec.tagWriteback.supported : true) &&
-    writebackMode !== "off";
+    fileManagementSpec.tagWriteback?.supported === true &&
+    (fileManagementSpec.capabilities.includes("manage.files.tags.embedded") ||
+      fileManagementSpec.capabilities.includes("manage.files.sidecars")) &&
+    writebackMode === "manual-only";
 
   // Group companion sidecars by normalized extension (e.g. CDG, LRC, NFO, SRT, XMP, FUNSCRIPT).
   const sidecarGroups = new Map<string, CompanionSidecarInfo[]>();
@@ -191,9 +196,7 @@ export function DualTruthInspector({
                 <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5 text-xs">
                   <span className="min-w-0 truncate text-muted-foreground">
                     Disk{diskEntry.source ? ` (${diskEntry.source})` : ""}:{" "}
-                    <span className="font-mono text-foreground">
-                      {diskEntry.diskValue || "—"}
-                    </span>
+                    <span className="font-mono text-foreground">{diskEntry.diskValue || "—"}</span>
                   </span>
                   <div className="flex items-center gap-1">
                     {onSyncFromDisk && (
@@ -250,7 +253,8 @@ export function DualTruthInspector({
                     Catalog: <span className="text-foreground">{entry.catalogValue || "—"}</span>
                   </span>
                   <span>
-                    Disk: <span className="font-mono text-foreground">{entry.diskValue || "—"}</span>
+                    Disk:{" "}
+                    <span className="font-mono text-foreground">{entry.diskValue || "—"}</span>
                   </span>
                 </div>
                 <div className="flex items-center gap-1">

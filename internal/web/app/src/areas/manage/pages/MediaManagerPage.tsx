@@ -349,10 +349,12 @@ export function MediaManagerPage() {
     [libraries, libraryID],
   );
   const fileManagementSpec = currentLibrary?.fileManagementSpec ?? null;
-  const isStorageBacked = fileManagementSpec?.storageBacked !== false;
-
-  const supports = (id: string) =>
-    isStorageBacked && (!fileManagementSpec || fileManagementSpec.capabilities.includes(id));
+  const supports = (id: string, spec = fileManagementSpec) =>
+    spec?.storageBacked === true &&
+    Array.isArray(spec.capabilities) &&
+    spec.capabilities.includes("manage.files.browse") &&
+    spec.capabilities.includes(id);
+  const isStorageBacked = supports("manage.files.browse");
   const canRename = supports("manage.files.rename");
   const canOrganize = supports("manage.files.organize");
   const canMove = supports("manage.files.move");
@@ -412,17 +414,24 @@ export function MediaManagerPage() {
   const flatFolders = useMemo(() => flattenFolders(tree), [tree]);
 
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
       try {
         const libs = await fetchLibraries();
+        if (cancelled) return;
         setLibraries(libs);
         if (libs.length > 0) {
           setLibraryID((current) => current || libs[0].id);
         }
       } catch {
+        if (cancelled) return;
+        setLibraries([]);
         setError(t("convertLibrariesUnavailable"));
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [t]);
 
   // The library on screen: an action may finish after the user has switched to another one.
@@ -517,6 +526,12 @@ export function MediaManagerPage() {
   const loadWorkbenchMetadata = useCallback(async (libID: string, storageBacked: boolean) => {
     if (!libID || libID !== shownLibrary.current) return;
     const request = ++policyRequest.current;
+    if (!storageBacked) {
+      setRecentBatches([]);
+      setHygieneAudit(null);
+      setFilePolicy(null);
+      return;
+    }
     if (typeof fetchRecentBatches === "function") {
       try {
         const batches = await fetchRecentBatches(libID, 10);
@@ -525,12 +540,7 @@ export function MediaManagerPage() {
         if (libID === shownLibrary.current) setRecentBatches([]);
       }
     }
-    if (libID !== shownLibrary.current) return;
-    if (!storageBacked) {
-      setHygieneAudit(null);
-      setFilePolicy(null);
-      return;
-    }
+    if (libID !== shownLibrary.current || request !== policyRequest.current) return;
     if (typeof auditLibraryDiskHygiene === "function") {
       try {
         const audit = await auditLibraryDiskHygiene(libID);
@@ -1337,7 +1347,7 @@ export function MediaManagerPage() {
           </div>
         )}
         <UndoHistoryBar
-          batches={recentBatches}
+          batches={isStorageBacked ? recentBatches : []}
           undoingBatchID={undoingBatchID}
           onUndo={onUndoRecentBatch}
           className="mb-3"
@@ -1348,8 +1358,8 @@ export function MediaManagerPage() {
             data-testid="non-storage-library-banner"
             className="mb-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
           >
-            This library is not filesystem-backed. Folder browsing, uploads, moves, renames, and
-            on-disk hygiene tools are hidden.
+            File management is unavailable for this library. Folder browsing, uploads, moves,
+            renames, and on-disk hygiene tools are hidden.
           </div>
         )}
 
@@ -2268,12 +2278,7 @@ export function MediaManagerPage() {
                 </SelectTrigger>
                 <SelectContent>
                   {libraries
-                    .filter(
-                      (lib) =>
-                        !lib.fileManagementSpec ||
-                        (lib.fileManagementSpec.storageBacked &&
-                          lib.fileManagementSpec.capabilities.includes("manage.files.move")),
-                    )
+                    .filter((lib) => supports("manage.files.move", lib.fileManagementSpec ?? null))
                     .map((lib) => (
                       <SelectItem key={lib.id} value={lib.id}>
                         {lib.title || lib.id}
@@ -2409,7 +2414,7 @@ export function MediaManagerPage() {
 function MediaItemInspector({
   mediaID,
   item,
-  storageBacked = true,
+  storageBacked = false,
   fileManagementSpec,
   writebackMode,
   onSyncFromDisk,
