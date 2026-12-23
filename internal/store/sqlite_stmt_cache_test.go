@@ -691,3 +691,93 @@ func TestStmtCacheReportsCorruption(t *testing.T) {
 		t.Fatalf("kept write after corruption = %v, want refusal", err)
 	}
 }
+
+// TestStmtCacheReportsCorruptionWhilePreparing: corruption met while preparing
+// a statement to keep latches health and refuses later writes.
+func TestStmtCacheReportsCorruptionWhilePreparing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "corrupt.db")
+	seed, err := sql.Open("sqlite", sqliteDSN(path, nil, ""))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := seed.Exec(`CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`); err != nil {
+		_ = seed.Close()
+		t.Fatalf("create: %v", err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	// Smash page 1 past the 100-byte header so sqlite_schema fails in prepare.
+	smashFrom(t, path, 100)
+
+	cases := []struct {
+		name  string
+		query string
+		run   func(*sql.DB, string) error
+	}{
+		{
+			name:  "exec",
+			query: `UPDATE t SET v = ? WHERE id = ?`,
+			run: func(db *sql.DB, q string) error {
+				_, err := db.Exec(q, "w", 1)
+				return err
+			},
+		},
+		{
+			name:  "query",
+			query: `SELECT v FROM t WHERE id = ?`,
+			run: func(db *sql.DB, q string) error {
+				rows, err := db.Query(q, 1)
+				if err == nil {
+					_ = rows.Close()
+				}
+				return err
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			health := newSQLiteHealth(t.TempDir(), nil)
+			db := openMonitoredSQLite(sqliteDSN(path, nil, ""), "catalog", path, true, health)
+			db.SetMaxOpenConns(1)
+			t.Cleanup(func() { _ = db.Close() })
+
+			// Prime the recent filter on the fresh connection so the first run
+			// prepares through stmtCache.acquire instead of m.Conn.
+			conn, err := db.Conn(context.Background())
+			if err != nil {
+				t.Fatalf("conn: %v", err)
+			}
+			var m *monitoredConn
+			if err := conn.Raw(func(dc any) error {
+				m = dc.(*monitoredConn)
+				m.stmts.ranRecently(tc.query)
+				return nil
+			}); err != nil {
+				_ = conn.Close()
+				t.Fatalf("raw: %v", err)
+			}
+			if err := conn.Close(); err != nil {
+				t.Fatalf("release conn: %v", err)
+			}
+			if health.corruption() != nil {
+				t.Fatal("latched before prepare")
+			}
+
+			if err := tc.run(db, tc.query); !isSQLiteCorruption(err) {
+				t.Fatalf("%s prepare on damaged schema = %v, want SQLITE_CORRUPT", tc.name, err)
+			}
+			if m.stmts.entries[tc.query] != nil {
+				t.Fatal("kept a statement whose prepare failed")
+			}
+			if health.corruption() == nil {
+				t.Fatalf("corruption while preparing %s did not latch", tc.name)
+			}
+			var refused *DatabaseCorruptedError
+			if _, err := db.Exec(`UPDATE t SET v = ? WHERE id = 1`, "w"); !errors.As(err, &refused) {
+				t.Fatalf("write after prepare corruption = %v, want refusal", err)
+			}
+		})
+	}
+}

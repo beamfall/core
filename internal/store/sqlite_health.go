@@ -217,8 +217,8 @@ type monitoredConn struct {
 }
 
 func (m *monitoredConn) Close() error {
-	// The connection closes first: it finalizes every statement, so rows still
-	// open on one stop using it before its memory is freed.
+	// Closing the connection finalizes every statement, including those of rows
+	// still open, so closeAll afterwards only frees each statement's SQL buffer.
 	if err := m.Conn.Close(); err != nil {
 		return err
 	}

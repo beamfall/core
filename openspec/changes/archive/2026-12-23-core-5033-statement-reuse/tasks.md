@@ -8,4 +8,4 @@
 - [x] 2.2 Run the `internal/store` and `internal/scan` package tests and strict OpenSpec validation.
 - [x] 2.3 Measure scan, rescan and mixed reads with writers before and after, including memory.
 - [x] 2.4 Complete independent review.
-- [ ] 2.5 Archive the OpenSpec change after landing.
+- [x] 2.5 Archive the OpenSpec change.
