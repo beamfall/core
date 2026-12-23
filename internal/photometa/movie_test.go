@@ -159,11 +159,11 @@ func TestStripMovieUnstrippableAndMalformed(t *testing.T) {
 	mkv := []byte{0x1A, 0x45, 0xDF, 0xA3, 0x93, 0x42, 0x82, 0x88}
 	avi := []byte("RIFF\x20\x00\x00\x00AVI LIST")
 	for name, in := range map[string][]byte{
-		"nil":    nil,
-		"short":  []byte("short"),
-		"raw":    []byte("motion clip bytes"),
-		"mkv":    mkv,
-		"avi":    avi,
+		"nil":   nil,
+		"short": []byte("short"),
+		"raw":   []byte("motion clip bytes"),
+		"mkv":   mkv,
+		"avi":   avi,
 	} {
 		v, err := StripMovie(bytes.NewReader(in), int64(len(in)))
 		if v != nil || !errors.Is(err, ErrUnstrippable) {

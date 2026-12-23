@@ -183,6 +183,12 @@ const MatchSourceSearch = "search"
 // for AutoIdentify and Fix Match ranking to consider the top match unambiguous.
 const DefaultAmbiguityMargin = 0.05
 
+// TooClose reports that a runner-up is within margin of the top score. A lead
+// of exactly margin is enough, despite float rounding (0.95-0.90 < 0.05).
+func TooClose(top, second, margin float64) bool {
+	return top == second || top-second < margin-1e-9
+}
+
 // SetAmbiguityMargin configures the fail-closed ambiguity margin (default 0.05).
 // Negative values clamp to 0 (exact-tie only).
 func (s *Service) SetAmbiguityMargin(margin float64) {
@@ -559,7 +565,7 @@ func (s *Service) bestCandidate(ctx context.Context, pluginID string, scraper pl
 		}
 	}
 	margin := s.AmbiguityMargin()
-	if hasBest && hasSecondBest && (bestDec.Score == secondBestScore || bestDec.Score-secondBestScore < margin) {
+	if hasBest && hasSecondBest && TooClose(bestDec.Score, secondBestScore, margin) {
 		bestDec.AutoApply = false // ambiguous top — defer to manual (fail-closed)
 	}
 	return best, bestDec, hasBest

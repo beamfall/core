@@ -179,6 +179,16 @@ func TestListPathSDKParity(t *testing.T) {
 	}
 }
 
+func TestRootObjectPredicate(t *testing.T) {
+	for _, flag := range []any{true, false, nil} {
+		root := map[string]any{"id": "key", "art": map[string]any{"front": flag}}
+		got, ok := resolveJSONPath(root, "$[art.front=true].id")
+		if ok != (flag == true) || (ok && got != "key") {
+			t.Fatalf("flag %v: %q, %v", flag, got, ok)
+		}
+	}
+}
+
 func TestListPathRejectsMisplacedFilter(t *testing.T) {
 	for _, path := range []string{"items[?x=y].0", "$.items", "items.$", "$[x=y]", "items[?x=y"} {
 		if _, ok := resolveJSONNode(map[string]any{"items": []any{}}, path); ok {

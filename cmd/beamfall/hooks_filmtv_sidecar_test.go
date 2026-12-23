@@ -90,6 +90,23 @@ func TestFilmTVHydrationCarriesFilmSidecar(t *testing.T) {
 	}
 }
 
+func TestFilmTVPartialSidecarKeepsPreviousRelations(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Lantern.mkv")
+	writeSidecarFixture(t, path, "")
+	mapper := newFilmTVHydrationMapper()
+	for _, root := range []string{"movie", "episodedetails"} {
+		writeSidecarFixture(t, filepath.Join(dir, "Lantern.nfo"), "<"+root+"><title>Recovered</title><plot>cut")
+		if parsed := filmtv.LocalNFOHydration(path); !parsed.Partial {
+			t.Fatalf("%s fixture was not marked partial: %+v", root, parsed)
+		}
+		local := mapper.MapSidecar(path)
+		if local == nil || !local.Unreadable || local.Signature != "" || len(local.OwnedRelations) != 0 || len(local.Relations) != 0 {
+			t.Fatalf("%s partial parse could replace local metadata: %+v", root, local)
+		}
+	}
+}
+
 // CORE-0361: container sidecars are not imported. An episode's own sidecar
 // still parses, while its show and season sidecars put no field on the
 // container Entities the plan writes.

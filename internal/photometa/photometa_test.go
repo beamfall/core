@@ -372,37 +372,37 @@ func TestStripTIFFDeepAndSensitiveTags(t *testing.T) {
 		// Let's build IFDs in order with placeholders, then patch pointer values.
 		ifd0Off := 8
 		ifd0Specs := []tiffTagSpec{
-			{0x0100, 4, 1, nil, 1024},                           // ImageWidth (keep)
-			{0x010E, 2, 10, []byte("SENS-DESC\x00"), 0},        // ImageDescription
-			{0x010F, 2, 6, []byte("Canon\x00"), 0},             // Make (keep)
-			{0x0110, 2, 7, []byte("EOS R5\x00"), 0},            // Model (keep)
-			{0x0112, 3, 1, nil, 6},                              // Orientation (keep)
-			{0x0132, 2, 10, []byte("2026:01:01"), 0},            // DateTime
-			{0x013B, 2, 12, []byte("SENS-ARTIST\x00"), 0},      // Artist
-			{0x013C, 2, 10, []byte("SENS-HOST\x00"), 0},        // HostComputer
-			{0x014A, 4, 2, make([]byte, 8), 0},                  // SubIFDs (count=2, patched below)
-			{0x02BC, 1, 12, []byte("SENS-XMP-01\x00"), 0},       // XMP
-			{0x8298, 2, 10, []byte("SENS-COPY\x00"), 0},        // Copyright
-			{0x83BB, 1, 12, []byte("SENS-IPTC-1\x00"), 0},       // IPTC
-			{0x8769, 4, 1, nil, 0},                              // ExifIFD (patched below)
+			{0x0100, 4, 1, nil, 1024},                     // ImageWidth (keep)
+			{0x010E, 2, 10, []byte("SENS-DESC\x00"), 0},   // ImageDescription
+			{0x010F, 2, 6, []byte("Canon\x00"), 0},        // Make (keep)
+			{0x0110, 2, 7, []byte("EOS R5\x00"), 0},       // Model (keep)
+			{0x0112, 3, 1, nil, 6},                        // Orientation (keep)
+			{0x0132, 2, 10, []byte("2026:01:01"), 0},      // DateTime
+			{0x013B, 2, 12, []byte("SENS-ARTIST\x00"), 0}, // Artist
+			{0x013C, 2, 10, []byte("SENS-HOST\x00"), 0},   // HostComputer
+			{0x014A, 4, 2, make([]byte, 8), 0},            // SubIFDs (count=2, patched below)
+			{0x02BC, 1, 12, []byte("SENS-XMP-01\x00"), 0}, // XMP
+			{0x8298, 2, 10, []byte("SENS-COPY\x00"), 0},   // Copyright
+			{0x83BB, 1, 12, []byte("SENS-IPTC-1\x00"), 0}, // IPTC
+			{0x8769, 4, 1, nil, 0},                        // ExifIFD (patched below)
 		}
 		subIFDPtrPos := ifd0Off + 2 + 12*8 + 8
 		exifPtrPos := ifd0Off + 2 + 12*12 + 8
 
 		exifOff := writeIFD(ifd0Off, ifd0Specs)
 		exifSpecs := []tiffTagSpec{
-			{0x9003, 2, 10, []byte("SENS-DTO-1"), 0},          // DateTimeOriginal
-			{0x9004, 2, 10, []byte("SENS-DTD-1"), 0},          // DateTimeDigitized
-			{0x9010, 2, 6, []byte("+02:00"), 0},               // OffsetTime
-			{0x9011, 2, 6, []byte("+03:00"), 0},               // OffsetTimeOriginal
-			{0x9012, 2, 6, []byte("+04:00"), 0},               // OffsetTimeDigitized
-			{0x927C, 7, 14, []byte("SENS-MAKERNOTE"), 0},      // MakerNote
-			{0x9286, 7, 14, []byte("SENS-USERCOMM!"), 0},      // UserComment
-			{0xA001, 3, 1, nil, 1},                            // ColorSpace (keep)
-			{0xA005, 4, 1, nil, 0},                            // InteropIFD (patched below)
-			{0xA430, 2, 11, []byte("SENS-OWNER\x00"), 0},      // CameraOwnerName
-			{0xA431, 2, 12, []byte("SENS-BODYSN\x00"), 0},     // BodySerialNumber
-			{0xA435, 2, 12, []byte("SENS-LENSSN\x00"), 0},     // LensSerialNumber
+			{0x9003, 2, 10, []byte("SENS-DTO-1"), 0},      // DateTimeOriginal
+			{0x9004, 2, 10, []byte("SENS-DTD-1"), 0},      // DateTimeDigitized
+			{0x9010, 2, 6, []byte("+02:00"), 0},           // OffsetTime
+			{0x9011, 2, 6, []byte("+03:00"), 0},           // OffsetTimeOriginal
+			{0x9012, 2, 6, []byte("+04:00"), 0},           // OffsetTimeDigitized
+			{0x927C, 7, 14, []byte("SENS-MAKERNOTE"), 0},  // MakerNote
+			{0x9286, 7, 14, []byte("SENS-USERCOMM!"), 0},  // UserComment
+			{0xA001, 3, 1, nil, 1},                        // ColorSpace (keep)
+			{0xA005, 4, 1, nil, 0},                        // InteropIFD (patched below)
+			{0xA430, 2, 11, []byte("SENS-OWNER\x00"), 0},  // CameraOwnerName
+			{0xA431, 2, 12, []byte("SENS-BODYSN\x00"), 0}, // BodySerialNumber
+			{0xA435, 2, 12, []byte("SENS-LENSSN\x00"), 0}, // LensSerialNumber
 		}
 		interopPtrPos := exifOff + 2 + 12*8 + 8
 
@@ -427,11 +427,11 @@ func TestStripTIFFDeepAndSensitiveTags(t *testing.T) {
 
 		// Patch pointers.
 		subArrOff := le.Uint32(buf[subIFDPtrPos:])
-		le.PutUint32(buf[subArrOff:], uint32(sub0Off))    //nolint:gosec // G115: test offset.
-		le.PutUint32(buf[subArrOff+4:], uint32(sub1Off))  //nolint:gosec // G115: test offset.
-		le.PutUint32(buf[exifPtrPos:], uint32(exifOff))   //nolint:gosec // G115: test offset.
+		le.PutUint32(buf[subArrOff:], uint32(sub0Off))        //nolint:gosec // G115: test offset.
+		le.PutUint32(buf[subArrOff+4:], uint32(sub1Off))      //nolint:gosec // G115: test offset.
+		le.PutUint32(buf[exifPtrPos:], uint32(exifOff))       //nolint:gosec // G115: test offset.
 		le.PutUint32(buf[interopPtrPos:], uint32(interopOff)) //nolint:gosec // G115: test offset.
-		le.PutUint32(buf[gpsPtrPos:], uint32(gpsOff))     //nolint:gosec // G115: test offset.
+		le.PutUint32(buf[gpsPtrPos:], uint32(gpsOff))         //nolint:gosec // G115: test offset.
 		return buf
 	}
 

@@ -104,21 +104,21 @@ type ConfigLookup func(ctx context.Context, pluginID sdk.ID, libraryID string) (
 
 // HostOptions configures resource bounds, capability-mediated host seams, and config lookup.
 type HostOptions struct {
-	Timeout                   time.Duration
-	MaxMemoryPages            uint32
-	MaxOutputBytes            int
-	MaxInputBytes             int
-	MaxConcurrentCalls        int
+	Timeout                     time.Duration
+	MaxMemoryPages              uint32
+	MaxOutputBytes              int
+	MaxInputBytes               int
+	MaxConcurrentCalls          int
 	MaxPerPluginConcurrentCalls int
-	ConfigLookup       ConfigLookup
-	OutboundHTTP       WASMOutboundProxy
-	Secrets            WASMSecretStore
-	State              WASMStateStore
-	ExternalIDLookup   WASMExternalIDLookup
-	Catalog            WASMCatalogBridge
-	Playback           WASMPlaybackBridge
-	Extensions         WASMExtensionBroker
-	Logger             *slog.Logger
+	ConfigLookup                ConfigLookup
+	OutboundHTTP                WASMOutboundProxy
+	Secrets                     WASMSecretStore
+	State                       WASMStateStore
+	ExternalIDLookup            WASMExternalIDLookup
+	Catalog                     WASMCatalogBridge
+	Playback                    WASMPlaybackBridge
+	Extensions                  WASMExtensionBroker
+	Logger                      *slog.Logger
 }
 
 type loadedModule struct {

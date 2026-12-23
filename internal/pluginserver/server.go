@@ -30,11 +30,11 @@ import (
 )
 
 const (
-	defaultCatalogMaxAge        = 5 * time.Minute
-	defaultRevocationMaxAge     = 5 * time.Minute
-	maxMetadataBytes            = 4 << 20   // 4 MiB ceiling for catalog/revocation/signature JSON
-	maxArtifactBytes            = 512 << 20 // 512 MiB ceiling per served plugin artifact
-	maxVerifiedArtifactCache    = 256
+	defaultCatalogMaxAge     = 5 * time.Minute
+	defaultRevocationMaxAge  = 5 * time.Minute
+	maxMetadataBytes         = 4 << 20   // 4 MiB ceiling for catalog/revocation/signature JSON
+	maxArtifactBytes         = 512 << 20 // 512 MiB ceiling per served plugin artifact
+	maxVerifiedArtifactCache = 256
 )
 
 // ServerConfig configures a self-hosted plugin registry HTTP server.
@@ -114,11 +114,11 @@ type Server struct {
 	trustedKeys   map[string]ed25519.PublicKey
 	artifactsRoot *os.Root
 
-	mu             sync.RWMutex
-	current        *serverSnapshot
-	reloadMu       sync.Mutex
-	digestCacheMu  sync.RWMutex
-	digestCache    map[string]verifiedArtifactDigest
+	mu            sync.RWMutex
+	current       *serverSnapshot
+	reloadMu      sync.Mutex
+	digestCacheMu sync.RWMutex
+	digestCache   map[string]verifiedArtifactDigest
 }
 
 // NewServer validates cfg, opens any configured ArtifactsDir via os.OpenRoot,

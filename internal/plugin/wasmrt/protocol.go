@@ -96,7 +96,7 @@ type ParsedTextField struct {
 type ParsedField struct {
 	Name string    `json:"name"`
 	Text string    `json:"text,omitempty"`
-	Date time.Time `json:"date,omitempty"`
+	Date time.Time `json:"date,omitzero"`
 }
 
 // ParseFilenameResponse encodes outputs for OpParseFilename.

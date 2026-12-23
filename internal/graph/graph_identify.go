@@ -751,7 +751,7 @@ func tiedAtTop(decisions []identify.MatchDecision, order []int, candidates []ide
 			continue
 		}
 		secondScore := decisions[idx].Score
-		return topScore == secondScore || topScore-secondScore < margin
+		return identify.TooClose(topScore, secondScore, margin)
 	}
 	return false
 }

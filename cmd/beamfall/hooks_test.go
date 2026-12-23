@@ -128,9 +128,9 @@ func TestProductionHookAdaptersPreservePluginOutputs(t *testing.T) {
 	hydration := mapper.MapHydration(map[string]string{
 		"TITLE": "Track", "ALBUM": "Record", "TRACK": "2/12", "DISC": "1",
 		"DATE": "2024-05-06", "ARTIST": "Artist", "ALBUMARTIST": "Album Artist",
-		"GENRE": "Ambient", "MUSICBRAINZ_TRACKID": "recording-id",
+		"GENRE": "Ambient", "rtng": "1", "MUSICBRAINZ_TRACKID": "33333333-3333-4333-8333-333333333333",
 	}, "/music/track.flac")
-	wantFields := map[string]string{"title": "Track", "album": "Record", "musicbrainz-recording-id": "recording-id"}
+	wantFields := map[string]string{"content-advisory": "explicit", "title": "Track", "album": "Record", "musicbrainz-recording-id": "33333333-3333-4333-8333-333333333333"}
 	for _, field := range hydration.MediaFields {
 		want, ok := wantFields[field.Name]
 		if ok && field.Text == want {
@@ -140,7 +140,7 @@ func TestProductionHookAdaptersPreservePluginOutputs(t *testing.T) {
 	if len(wantFields) != 0 {
 		t.Fatalf("hydration missing media fields: %v", wantFields)
 	}
-	if len(hydration.ExternalIDs) != 1 || hydration.ExternalIDs[0].Scheme != music.SchemeMusicBrainzRecording || hydration.ExternalIDs[0].Value != "recording-id" {
+	if len(hydration.ExternalIDs) != 1 || hydration.ExternalIDs[0].Scheme != music.SchemeMusicBrainzRecording || hydration.ExternalIDs[0].Value != "33333333-3333-4333-8333-333333333333" {
 		t.Fatalf("hydration external IDs = %+v", hydration.ExternalIDs)
 	}
 	if mapper.MarkerField() != music.HydratedField {

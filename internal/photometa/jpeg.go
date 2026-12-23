@@ -149,7 +149,6 @@ func stripJPEG(src io.ReaderAt, size int64) (*plan, error) {
 			scanStart = c.pos
 		}
 	}
-	return nil, unstrippable("jpeg: missing EOI")
 }
 
 func finishJPEG(out []piece, insertAt, orientation int) *plan {
