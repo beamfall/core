@@ -67,9 +67,11 @@ type fileMoveCompanionState struct {
 // fileMoveItemState is the per-item journal snapshot for an organize/move: the
 // path the file (and its companions) occupied before the move, restored on undo.
 type fileMoveItemState struct {
-	OldPath    string                   `json:"oldPath"`
-	NewPath    string                   `json:"newPath"`
-	Companions []fileMoveCompanionState `json:"companions,omitempty"`
+	OldPath         string                   `json:"oldPath"`
+	NewPath         string                   `json:"newPath"`
+	Companions      []fileMoveCompanionState `json:"companions,omitempty"`
+	SourceLibraryID LibraryID                `json:"sourceLibraryId,omitempty"`
+	TargetLibraryID LibraryID                `json:"targetLibraryId,omitempty"`
 }
 
 // mergeItemState is the per-item journal snapshot for a merge: the trashed
@@ -487,6 +489,13 @@ func (s *Store) undoFileMoveItemTx(ctx context.Context, tx *sql.Tx, item opBatch
 		state.OldPath, item.MediaID, state.NewPath)
 	if err != nil {
 		return move, moved, err
+	}
+	if state.SourceLibraryID != "" && state.TargetLibraryID != "" && state.SourceLibraryID != state.TargetLibraryID {
+		if _, lErr := tx.ExecContext(ctx,
+			`UPDATE media SET library_id = ? WHERE id = ?`,
+			state.SourceLibraryID, item.MediaID); lErr != nil {
+			return move, moved, lErr
+		}
 	}
 	if len(renamedRels) > 0 {
 		if err := updateSidecarCaptionRelPathsTx(ctx, tx, state.OldPath, renamedRels); err != nil {

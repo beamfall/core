@@ -3,6 +3,7 @@ package tagwrite
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -327,4 +328,80 @@ func SyncMP3GZip(root *os.Root, zipRel string, opts WriteOptions) (bool, error) 
 		return false, err
 	}
 	return true, nil
+}
+
+// RewriteCompanionPaths rewrites internal media references inside a companion
+// file (.cue, .m3u/.m3u8, UltraStar .txt, or MP3+G .zip) when the primary
+// media file is renamed or moved from oldMediaBase to newMediaBase.
+func RewriteCompanionPaths(_ context.Context, root *os.Root, compRel, oldMediaBase, newMediaBase string, opts WriteOptions) ([]byte, bool, error) {
+	if root == nil {
+		return nil, false, errors.New("tagwrite: nil os.Root")
+	}
+	clean := path.Clean(strings.ReplaceAll(compRel, "\\", "/"))
+	id, err := StatIdentity(root, clean)
+	if err != nil {
+		return nil, false, err
+	}
+	if id.Size > maxTagWriteFileBytes {
+		return nil, false, fmt.Errorf("%w: companion size %d exceeds max %d bytes", ErrMutationRefused, id.Size, maxTagWriteFileBytes)
+	}
+	raw, err := root.ReadFile(clean)
+	if err != nil {
+		return nil, false, err
+	}
+	ext := strings.ToLower(path.Ext(clean))
+	var updated []byte
+	var changed bool
+	switch ext {
+	case ".cue":
+		updated, changed = RewriteCueFilePaths(raw, func(p string) string {
+			if strings.EqualFold(path.Base(p), oldMediaBase) {
+				if dir := path.Dir(p); dir != "." && dir != "" {
+					return path.Join(dir, newMediaBase)
+				}
+				return newMediaBase
+			}
+			return p
+		})
+	case ".m3u", ".m3u8":
+		updated, changed = RewriteM3UPaths(raw, func(p string) string {
+			if strings.EqualFold(path.Base(p), oldMediaBase) {
+				if dir := path.Dir(p); dir != "." && dir != "" {
+					return path.Join(dir, newMediaBase)
+				}
+				return newMediaBase
+			}
+			return p
+		})
+	case ".txt":
+		updates := map[string]string{}
+		upper := strings.ToUpper(string(raw))
+		for _, hdr := range []string{"MP3", "AUDIO", "VIDEO"} {
+			if strings.Contains(upper, "#"+hdr+":"+strings.ToUpper(oldMediaBase)) {
+				updates[hdr] = newMediaBase
+			}
+		}
+		if len(updates) > 0 {
+			updated, err = UpdateUltraStarHeaders(raw, updates, opts)
+			if err != nil {
+				return nil, false, err
+			}
+			changed = !bytes.Equal(raw, updated)
+		}
+	case ".zip":
+		outerStem := strings.TrimSuffix(newMediaBase, path.Ext(newMediaBase))
+		updated, changed, err = SyncMP3GZipBytes(raw, outerStem)
+		if err != nil {
+			return nil, false, err
+		}
+	default:
+		return nil, false, nil
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	if _, err := AtomicWriteFile(root, clean, updated, &id, opts); err != nil {
+		return nil, false, err
+	}
+	return raw, true, nil
 }

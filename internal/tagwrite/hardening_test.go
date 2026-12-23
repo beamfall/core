@@ -128,3 +128,38 @@ func TestExtendedTagKeyRoundTrips(t *testing.T) {
 		t.Fatalf("unexpected XMP tags: %+v", xmpTags)
 	}
 }
+
+func TestRewriteCompanionPathsCueAndM3U(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	cueContent := "TITLE \"Disc 1\"\nFILE \"old-track.flac\" WAVE\n  TRACK 01 AUDIO\n"
+	m3uContent := "#EXTM3U\n#EXTINF:120,Track\nold-track.flac\n"
+	if err := os.WriteFile(filepath.Join(dir, "new-track.cue"), []byte(cueContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new-track.m3u"), []byte(m3uContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, changed, err := RewriteCompanionPaths(ctx, root, "new-track.cue", "old-track.flac", "new-track.flac", WriteOptions{}); err != nil || !changed {
+		t.Fatalf("RewriteCompanionPaths(.cue): changed=%v err=%v", changed, err)
+	}
+	if _, changed, err := RewriteCompanionPaths(ctx, root, "new-track.m3u", "old-track.flac", "new-track.flac", WriteOptions{}); err != nil || !changed {
+		t.Fatalf("RewriteCompanionPaths(.m3u): changed=%v err=%v", changed, err)
+	}
+
+	gotCue, _ := root.ReadFile("new-track.cue")
+	if !bytes.Contains(gotCue, []byte(`FILE "new-track.flac" WAVE`)) {
+		t.Fatalf("unexpected .cue content: %s", string(gotCue))
+	}
+	gotM3U, _ := root.ReadFile("new-track.m3u")
+	if !bytes.Contains(gotM3U, []byte("new-track.flac\n")) {
+		t.Fatalf("unexpected .m3u content: %s", string(gotM3U))
+	}
+}

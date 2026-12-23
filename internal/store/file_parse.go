@@ -189,13 +189,42 @@ func mapCatalogTagsForWriteback(catalogTags map[string][]string, filePath string
 	return mapped
 }
 
+func reverseMapDiskTags(diskTags map[string][]string, filePath string, spec *sdk.FileManagementSpec) map[string][]string {
+	if len(diskTags) == 0 || spec == nil || spec.TagWriteback == nil || len(spec.TagWriteback.FieldMappings) == 0 {
+		return diskTags
+	}
+	family := tagwriteFormatFamily(filepath.Ext(filePath))
+	out := make(map[string][]string, len(diskTags))
+	for k, v := range diskTags {
+		out[k] = v
+	}
+	for _, fm := range spec.TagWriteback.FieldMappings {
+		fmtKey := fm.FormatKeys[family]
+		if fmtKey == "" {
+			continue
+		}
+		vals := diskTags[fmtKey]
+		if len(vals) == 0 {
+			vals = diskTags[strings.ToLower(fmtKey)]
+		}
+		if len(vals) > 0 {
+			src := strings.TrimPrefix(fm.Source, "media.")
+			out[src] = append([]string(nil), vals...)
+			if fm.Source != src {
+				out[fm.Source] = append([]string(nil), vals...)
+			}
+		}
+	}
+	return out
+}
+
 func (s *Store) previewWriteTagDiffsSQL(ctx context.Context, q rowsQueryer, mediaID MediaID, filePath string, spec *sdk.FileManagementSpec, onlyFields []string) []FilePlanTagDiff {
 	catalogTags, err := mediaCatalogTagMapSQL(ctx, q, mediaID)
 	if err != nil || len(catalogTags) == 0 {
 		return nil
 	}
 	writeTags := mapCatalogTagsForWriteback(catalogTags, filePath, spec, onlyFields)
-	diskTags := readDiskTagsForPath(filePath)
+	diskTags := reverseMapDiskTags(readDiskTagsForPath(filePath), filePath, spec)
 	if diskTags == nil {
 		diskTags = map[string][]string{}
 	}
@@ -282,7 +311,8 @@ func (s *Store) MediaDiskTags(
 	if err != nil {
 		return nil, err
 	}
-	diskTags := readDiskTagsForPath(filePath)
+	spec, _ := s.resolveLibraryFileSpec(ctx, libraryID, nil, nil)
+	diskTags := reverseMapDiskTags(readDiskTagsForPath(filePath), filePath, spec)
 	if diskTags == nil {
 		diskTags = map[string][]string{}
 	}

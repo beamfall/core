@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -383,12 +384,31 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		}
 	}
 
+	var createdUndoDirs []string
+	var pathUndoMoves []pathUndoMove
+	var diskMoves []organizeMove
+	fail := func(err error) (BulkOpBatch, error) {
+		for i := len(pathUndoMoves) - 1; i >= 0; i-- {
+			pm := pathUndoMoves[i]
+			_ = executeManagedMove(pm.move, pm.dst, pm.src)
+		}
+		for i := len(createdUndoDirs) - 1; i >= 0; i-- {
+			if pRoot, oErr := openManagedDir(filepath.Dir(createdUndoDirs[i])); oErr == nil {
+				_ = pRoot.Remove(filepath.Base(createdUndoDirs[i]))
+				_ = pRoot.Close()
+			}
+		}
+		return BulkOpBatch{}, compensateFileMoves(err, diskMoves)
+	}
+
 	reverted := 0
 	// Recreate any pruned empty directories before moving files back.
 	if len(pathItems) > 0 {
-		n, _, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, true, now)
+		n, dirs, mvComp, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, true, now)
+		createdUndoDirs = append(createdUndoDirs, dirs...)
+		pathUndoMoves = append(pathUndoMoves, mvComp...)
 		if err != nil {
-			return BulkOpBatch{}, err
+			return fail(err)
 		}
 		reverted += n
 	}
@@ -402,10 +422,6 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		id   MediaID
 	}
 	var events []mediaEvent
-	var diskMoves []organizeMove
-	fail := func(err error) (BulkOpBatch, error) {
-		return BulkOpBatch{}, compensateFileMoves(err, diskMoves)
-	}
 	for _, item := range eligible {
 		libraryID, err := visibleMediaTx(ctx, tx, item.MediaID, live)
 		if err != nil {
@@ -457,7 +473,8 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	// moves have vacated any colliding targets.
 	var trashDirsToRemove []string
 	if len(pathItems) > 0 {
-		n, dirs, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, false, now)
+		n, dirs, mvComp, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, false, now)
+		pathUndoMoves = append(pathUndoMoves, mvComp...)
 		if err != nil {
 			return fail(err)
 		}
