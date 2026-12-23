@@ -26,6 +26,11 @@ describe("plainText", () => {
     expect(plainText("Tom &amp; Jerry&#39;s caf&eacute;")).toBe("Tom & Jerry's café");
   });
 
+  it("keeps white space and unknown references", () => {
+    expect(plainText("One&#10;Two&#32;three")).toBe("One\nTwo three");
+    expect(plainText("Fish &chips; peas")).toBe("Fish &chips; peas");
+  });
+
   it("decodes once, so escaped markup stays visible text", () => {
     expect(plainText("Use &lt;b&gt; and &amp;lt;")).toBe("Use <b> and &lt;");
   });
