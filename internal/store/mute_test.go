@@ -165,18 +165,27 @@ func TestMuteBroadCategoryYieldsToPositiveSignal(t *testing.T) {
 	favorited := muteMediaInLibrary(t, st, "library-local", "cat-fav")
 	watching := muteMediaInLibrary(t, st, "library-local", "cat-cw")
 	plain := muteMediaInLibrary(t, st, "library-local", "cat-plain")
+	grazed := muteMediaInLibrary(t, st, "library-local", "cat-channel")
 	if err := st.UpsertEntity(ctx, widgetEntity("entity-genre", "library-local")); err != nil {
 		t.Fatal(err)
 	}
 	muteRelate(t, st, "entity-genre", favorited)
 	muteRelate(t, st, "entity-genre", watching)
 	muteRelate(t, st, "entity-genre", plain)
+	muteRelate(t, st, "entity-genre", grazed)
 
 	filter := LibraryFilter{AllLibraries: true}
 	if err := st.SetMediaFavorite(ctx, profile, favorited, true, filter); err != nil {
 		t.Fatal(err)
 	}
 	mustReport(t, st, profile, watching, 30, 120, false) // active CW
+	// A Channel's partial play is not continue-watching (ADR-0158 Decision 4).
+	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+		ProfileID: profile, MediaID: grazed,
+		PositionSeconds: 30, DurationSeconds: 120, ChannelContext: true,
+	}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Broad category mute (IncludeDescendants=true) of the genre.
 	if err := st.SetMute(ctx, profile, MuteKindTag, "entity-genre", true, true); err != nil {
@@ -192,6 +201,9 @@ func TestMuteBroadCategoryYieldsToPositiveSignal(t *testing.T) {
 	}
 	if got[plain] {
 		t.Fatalf("plain member must drop under broad mute, got %v", got)
+	}
+	if got[grazed] {
+		t.Fatalf("member only played on a Channel must drop under broad mute, got %v", got)
 	}
 }
 

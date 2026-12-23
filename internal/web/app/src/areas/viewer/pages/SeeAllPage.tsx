@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -46,7 +46,7 @@ import {
   SEEALL_PAGE,
   type SectionFetchContext,
 } from "../lib/sections";
-import type { HomeLibrarySeeAllState, SeeAllContext } from "../lib/seeall";
+import { type HomeLibrarySeeAllState, type SeeAllContext, seeAllFromAddress } from "../lib/seeall";
 import { playQueueOf, sectionQueue } from "../lib/watchQueue";
 import "./media-detail.css";
 
@@ -58,13 +58,21 @@ type PageContext = ResolvedSeeAllContext & { grid?: SectionFetchContext["grid"] 
 // time through the same Section card path as browse (so a result activates
 // identically — Media plays, entities open detail). Load More disappears when a
 // page comes back short (the Source is exhausted). The Source context rides
-// react-router navigation state; a direct visit without it degrades to a Back
-// affordance (the vanilla view is reachable only from a shelf).
+// react-router navigation state; a visit without it (a new tab, a bookmark) finds
+// the Source from the address, and an entity's shelf goes to that entity.
 export function SeeAllPage() {
   const location = useLocation();
   const identity = useViewerIdentity();
   const { manifest } = useSession();
-  const state = location.state as SeeAllContext | HomeLibrarySeeAllState | null;
+  const { sourceId = "" } = useParams();
+  const scope = new URLSearchParams(location.search);
+  const libraryScope = scope.get("library") ?? "";
+  const entityScope = scope.get("entity") ?? "";
+  const linkState = location.state as SeeAllContext | HomeLibrarySeeAllState | null;
+  const state = useMemo<SeeAllContext | HomeLibrarySeeAllState | null>(
+    () => linkState ?? seeAllFromAddress(manifest, sourceId, libraryScope),
+    [linkState, manifest, sourceId, libraryScope],
+  );
   const ctx = useMemo<ResolvedSeeAllContext | null>(() => {
     if (!state) return null;
     if ("section" in state) {
@@ -107,6 +115,9 @@ export function SeeAllPage() {
     () => (ctx?.layoutID ? { ...ctx, grid: { layoutID: ctx.layoutID, ...choices } } : ctx),
     [ctx, choices],
   );
+  if (!linkState && entityScope) {
+    return <Navigate to={`/entity/${encodeURIComponent(entityScope)}`} replace />;
+  }
   const mediaView = manifest?.layouts.find(({ focus }) => focus)?.focus?.mediaView ?? "all";
   return (
     <SeeAllResults

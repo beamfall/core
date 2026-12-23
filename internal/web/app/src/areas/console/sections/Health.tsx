@@ -421,7 +421,7 @@ function HealthDrillPanel({
                             <span className="w-4 shrink-0" />
                           )}
                           <span className="truncate">{survivor?.title || survivor?.mediaID}</span>
-                          <span className="ml-auto shrink-0 text-[11px]">
+                          <span className="ml-auto shrink-0 text-xs">
                             {t("healthDuplicateSurvivor")}
                           </span>
                         </label>

@@ -186,7 +186,7 @@ describe("Viewer Home", () => {
     expect(container.querySelector(".bf-hero")).toBeNull();
 
     fireEvent.click(
-      within(shelf.closest("section") ?? shelf).getByRole("button", { name: "See all" }),
+      within(shelf.closest("section") ?? shelf).getByRole("link", { name: /^See all/ }),
     );
     expect(await screen.findByRole("heading", { name: "Library One" })).toBeVisible();
     expect(screen.getByRole("link", { name: visible.title })).toBeVisible();
@@ -216,7 +216,7 @@ describe("Viewer Home", () => {
 
     vi.mocked(fetchHomeLibraries).mockResolvedValue(visible.slice(0, 1));
     fireEvent.click(
-      within(shelf.closest("section") ?? shelf).getByRole("button", { name: "See all" }),
+      within(shelf.closest("section") ?? shelf).getByRole("link", { name: /^See all/ }),
     );
 
     expect(await screen.findByRole("heading", { name: "Library One" })).toBeVisible();
@@ -238,7 +238,7 @@ describe("Viewer Home", () => {
       const shelf = await screen.findByRole("list", { name: "Library One" });
       expect(within(shelf).getByRole("link", { name: item.title })).toBeVisible();
       fireEvent.click(
-        within(shelf.closest("section") ?? shelf).getByRole("button", { name: "See all" }),
+        within(shelf.closest("section") ?? shelf).getByRole("link", { name: /^See all/ }),
       );
       await screen.findByRole("button", { name: "Load more" });
       expect(screen.getByRole("link", { name: item.title })).toBeVisible();

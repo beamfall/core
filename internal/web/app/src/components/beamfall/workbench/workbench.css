@@ -524,9 +524,10 @@ button.path-browser-crumb:hover {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-inline-start: 4px;
+  width: 24px;
+  height: 24px;
+  margin-block: -2px;
+  margin-inline-start: 2px;
   vertical-align: middle;
   border-radius: 999px;
   color: var(--text-muted);

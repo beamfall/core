@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
+import { MemoryRouter, parsePath, Route, Routes, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Layout, Section, SourceItem } from "@/lib/graphql/types";
 import { fetchHomeLibraries } from "@/lib/graphql/viewer";
@@ -41,10 +41,11 @@ const recent: Section = {
   kind: "shelf",
   source: { kind: "recently-added" },
 };
-let manifest = {
+let manifest: Record<string, unknown> = {
   generatedAt: "t0",
   navigation: [{ id: "home", layoutID: "home", view: "layout" }],
   layouts: [{ id: "home", sections: [recent] }] as Layout[],
+  libraries: [] as unknown[],
 };
 let identity = "revealed";
 const rows = Array.from<unknown, SourceItem>({ length: 120 }, (_, index) => ({
@@ -61,12 +62,16 @@ const context: SeeAllContext = {
 };
 const scopedHome: HomeLibrarySeeAllState = { libraryID: "lib" };
 
-function renderSeeAll(state: SeeAllContext | HomeLibrarySeeAllState) {
+function renderSeeAll(
+  state: SeeAllContext | HomeLibrarySeeAllState | null,
+  address = "/seeall/source",
+) {
   return render(
     <I18nProvider>
-      <MemoryRouter initialEntries={[{ pathname: "/seeall/source", state }]}>
+      <MemoryRouter initialEntries={[{ ...parsePath(address), state }]}>
         <Routes>
           <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
+          <Route path="/entity/:entityId" element={<p>Entity page</p>} />
         </Routes>
       </MemoryRouter>
     </I18nProvider>,
@@ -81,6 +86,48 @@ afterEach(() => {
   vi.mocked(fetchSectionItems).mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("See All opened without navigation state", () => {
+  const library = { id: "lib", title: { en: "Local" }, showOnHome: true };
+  const shared = {
+    generatedAt: "t0",
+    navigation: [
+      { id: "home", layoutID: "home", view: "layout" },
+      { id: "library-lib", layoutID: "hub", libraryID: "lib", view: "layout" },
+    ],
+    layouts: [
+      { id: "home", sections: [recent] },
+      { id: "hub", sections: [{ ...recent, title: { en: "New here" } }] },
+    ] as Layout[],
+    libraries: [library],
+  };
+
+  it.each([
+    ["a Home shelf", "/seeall/recent", "All items", "", true],
+    ["a Library's shelf", "/seeall/recent?library=lib", "New here", "lib", false],
+    ["a Home library shelf", "/seeall/recent%3Alib", "Local", "lib", true],
+  ])("loads %s from its address", async (_name, address, title, libraryID, home) => {
+    manifest = shared;
+    vi.mocked(fetchHomeLibraries).mockResolvedValue([library] as never);
+    vi.mocked(fetchSectionItems).mockResolvedValue(rows.slice(0, 2));
+    renderSeeAll(null, address);
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+    expect(vi.mocked(fetchSectionItems).mock.calls[0]?.[1]).toMatchObject({ libraryID, home });
+  });
+
+  it("shows nothing from a Library the profile cannot see", () => {
+    manifest = shared;
+    renderSeeAll(null, "/seeall/recent?library=hidden");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(fetchSectionItems).not.toHaveBeenCalled();
+  });
+
+  it("goes to the entity whose shelf the address names", async () => {
+    manifest = shared;
+    renderSeeAll(null, "/seeall/recent?entity=show-1");
+    expect(await screen.findByText("Entity page")).toBeInTheDocument();
+  });
 });
 
 describe("See All rendering contract", () => {

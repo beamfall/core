@@ -201,6 +201,13 @@
   white-space: nowrap;
 }
 
+.bf-side-hint {
+  margin: 0 12px 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
 .bf-side-link {
   position: relative;
   display: flex;
@@ -259,7 +266,7 @@
  * set like a glyph so the icon rail can still tell libraries apart. */
 .bf-side-tile {
   --tile: var(--accent);
-  color: color-mix(in oklch, var(--tile) 75%, var(--text));
+  color: color-mix(in oklab, var(--tile) 75%, var(--text));
   font-size: 15px;
   font-weight: 600;
 }
@@ -830,7 +837,7 @@
   background: none;
   color: var(--text-secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 14px;
   text-decoration: none;
@@ -1230,7 +1237,7 @@
   }
   .bf-chip-revealed {
     padding-inline: 6px;
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 
@@ -1409,7 +1416,7 @@
   }
   .bf-header .bf-chip-revealed {
     padding-inline: 3px;
-    font-size: 11px;
+    font-size: 12px;
     white-space: normal;
     overflow-wrap: anywhere;
     max-inline-size: 4.5rem;
@@ -1581,8 +1588,15 @@
   color: var(--text-primary);
 }
 
+[data-register="viewer"] .bf-section-title :is(h2, h3) {
+  letter-spacing: inherit;
+}
+
+/* The negative margin keeps the taller hit area out of the heading's height. */
 [data-register="viewer"] .bf-see-all {
   flex: none;
+  min-height: 28px;
+  margin-block: -4px;
   padding: 0;
   border: 0;
   background: none;
@@ -1603,6 +1617,14 @@
   color: var(--text-primary);
 }
 
+@media (pointer: coarse) {
+  [data-register="viewer"] .bf-see-all {
+    min-width: 44px;
+    min-height: 44px;
+    margin-block: -12px;
+  }
+}
+
 /* Section materializes by fading to content (skeletons fade to content;
  * opacity-only so it survives reduce-motion). */
 [data-register="viewer"] .bf-section {
@@ -1620,7 +1642,10 @@
   display: flex;
   gap: 18px;
   overflow-x: auto;
+  /* Room for the cards' focus rings, taken back outside so cards line up with the heading. */
+  margin-inline: -4px;
   padding: 6px 4px 16px;
+  scroll-padding-inline: 4px;
   scrollbar-width: thin;
   scroll-snap-type: x proximity;
 }
@@ -1630,15 +1655,36 @@
   position: relative;
 }
 
-[data-register="viewer"] .bf-shelf-frame[data-more-next="true"] .bf-shelf {
-  mask-image: linear-gradient(to right, Canvas calc(100% - 48px), transparent);
+/* A framed rail has arrows and an edge fade, so its scrollbar only adds noise. */
+[data-register="viewer"] .bf-shelf-frame .bf-shelf {
+  scrollbar-width: none;
 }
 
-[data-register="viewer"] .bf-shelf-frame[data-more-prev="true"] .bf-shelf {
-  mask-image: linear-gradient(to left, Canvas calc(100% - 48px), transparent);
+/* The fade sits on the inline side that has more, so it mirrors in rtl. */
+[data-register="viewer"] .bf-shelf,
+[data-register="viewer"] .bf-pivots {
+  --bf-fade-start: left;
+  --bf-fade-end: right;
 }
 
-[data-register="viewer"] .bf-shelf-frame[data-more-prev="true"][data-more-next="true"] .bf-shelf {
+[data-register="viewer"] .bf-shelf:dir(rtl),
+[data-register="viewer"] .bf-pivots:dir(rtl) {
+  --bf-fade-start: right;
+  --bf-fade-end: left;
+}
+
+[data-register="viewer"] .bf-shelf-frame[data-more-next="true"] .bf-shelf,
+[data-register="viewer"] .bf-pivots[data-more-next="true"] {
+  mask-image: linear-gradient(to var(--bf-fade-end), Canvas calc(100% - 48px), transparent);
+}
+
+[data-register="viewer"] .bf-shelf-frame[data-more-prev="true"] .bf-shelf,
+[data-register="viewer"] .bf-pivots[data-more-prev="true"] {
+  mask-image: linear-gradient(to var(--bf-fade-start), Canvas calc(100% - 48px), transparent);
+}
+
+[data-register="viewer"] .bf-shelf-frame[data-more-prev="true"][data-more-next="true"] .bf-shelf,
+[data-register="viewer"] .bf-pivots[data-more-prev="true"][data-more-next="true"] {
   mask-image: linear-gradient(
     to right,
     transparent,
@@ -1823,8 +1869,10 @@
   width: 100%;
 }
 
+/* Paint containment would clip the artwork's ring at the card's edge. */
 [data-register="viewer"] .bf-card:focus-visible {
   outline: 2px solid transparent;
+  contain: layout style;
 }
 
 /* Hover lifts the artwork's edge; keyboard focus rings the artwork itself. */
@@ -1837,7 +1885,8 @@
 
 [data-register="viewer"] .bf-card:focus-visible .bf-poster {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 3px;
+  /* With its width, exactly the 4px a shelf leaves beside its first card. */
+  outline-offset: 2px;
 }
 
 /* ArtworkFallback: a surface faintly tinted by the Library accent
@@ -1999,22 +2048,29 @@
   line-height: 16px;
 }
 
-/* Content rating and audience score (CORE-2400): one muted line that clips
- * rather than wraps, so it never pushes the title or crowds a narrow card. */
+/* Content rating and audience score (CORE-2400): one muted line, so card
+ * heights stay even. A score that does not fit wraps out of sight whole. */
 [data-register="viewer"] .bf-card-rating {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  height: 18px;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   font-size: 12px;
-  line-height: 16px;
+  line-height: 18px;
   color: var(--text-muted);
+}
+
+[data-register="viewer"][data-poster-size="small"] :is(.bf-grid, .bf-shelf) .bf-card-rating {
+  gap: 4px;
 }
 
 [data-register="viewer"] .bf-card-cert {
   padding: 0 4px;
+  line-height: 16px;
   border: 1px solid var(--border-hairline-hover);
   border-radius: 3px;
   background: color-mix(in srgb, var(--text-primary) 5%, transparent);
@@ -2044,6 +2100,9 @@
   [data-register="viewer"] .bf-card-sub {
     font-size: 12px;
     line-height: 16px;
+  }
+  [data-register="viewer"] .bf-card-rating {
+    gap: 4px;
   }
 }
 
@@ -3740,7 +3799,8 @@
   align-self: flex-start;
   width: 34px;
   height: calc(100dvh - 84px);
-  max-height: 560px;
+  /* 27 letters at 24px plus the padding. */
+  max-height: 660px;
   border-inline-start: 1px solid var(--border-hairline);
   background: var(--bg-raised);
   touch-action: none;
@@ -3749,7 +3809,7 @@
 
 [data-register="viewer"] .bf-letter-rail ul {
   display: grid;
-  align-content: space-between;
+  grid-auto-rows: minmax(16px, 1fr);
   height: 100%;
   margin: 0;
   padding: 6px 0;
@@ -3759,14 +3819,14 @@
 [data-register="viewer"] .bf-letter-rail button {
   display: block;
   width: 100%;
-  height: 16px;
+  height: 100%;
   padding: 0;
   border: 0;
   border-radius: 4px;
   background: none;
   color: var(--text-muted);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 16px;
   cursor: pointer;
@@ -3982,7 +4042,7 @@
 
 [data-register="viewer"] .bf-date-sheet button small {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -4087,6 +4147,9 @@
   line-height: 18px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+  /* A web address has no spaces to break at. */
+  overflow-wrap: anywhere;
 }
 
 /* ============================================================ *
@@ -4964,7 +5027,7 @@
   background: transparent;
   color: color-mix(in oklab, var(--on-scrim) 78%, var(--on-scrim-muted));
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -5118,7 +5181,7 @@
 
   .bf-time {
     min-width: 38px;
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .bf-primary-controls {
@@ -5765,6 +5828,10 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 }
 
 .settings-menu-crosslink {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 24px;
   font-size: 12px;
   line-height: 17px;
   color: var(--text-secondary);
@@ -5845,7 +5912,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   padding: 0 5px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-control);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--text-secondary);
 }
@@ -5896,10 +5963,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 }
 
 .bf-lens-pill.is-sidebar:not(.is-rail) {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: 0;
   padding: 3px;
   border-radius: 10px;
 }
@@ -5909,11 +5973,12 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   align-items: center;
   justify-content: center;
   gap: 3px;
+  /* Tabs take the width of their own word, so "Photos" is not cut short to match "All". */
   min-width: 0;
   min-height: 46px;
-  padding: 6px 4px;
+  padding: 6px 3px;
   border-radius: calc(10px - 3px);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 14px;
 }
 

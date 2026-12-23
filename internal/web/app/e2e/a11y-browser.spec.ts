@@ -227,7 +227,7 @@ test.describe("ADR-0100 a11y real-browser parity pass", () => {
     await expect(page.locator("h1")).toHaveCount(1);
 
     await page.goto("/web/");
-    await page.getByRole("button", { name: "See all" }).first().click();
+    await page.getByRole("link", { name: "See all" }).first().click();
     await expect(page).toHaveURL(/\/seeall\//);
     await expect(page.locator("h1")).toHaveCount(1);
     await expect(page.locator("h1")).not.toBeEmpty();

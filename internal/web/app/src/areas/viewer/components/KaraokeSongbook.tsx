@@ -18,6 +18,7 @@ import { type PartySession, partyAdd } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
+import { useHideChanges } from "../actions";
 import { karaokeInitial } from "../lib/karaoke";
 import {
   DEFAULT_BROWSE_STATE,
@@ -25,14 +26,16 @@ import {
   LIBRARY_BROWSE_PAGE,
   type LibraryBrowseState,
   type LibraryItemsField,
-  type LibraryItemsLetter,
   limitBrowseQuery,
 } from "../lib/libraryBrowse";
 import { mediaPath } from "../lib/mediaAddress";
 import {
+  resumeAt,
   type SongCatalog,
+  type SongLetter,
   type SongPage,
   type SongStep,
+  songsRemoved,
   SONG_WINDOW_PAGES as WINDOW_PAGES,
 } from "../lib/mergedSongbook";
 import { formatClockTime } from "../lib/transport";
@@ -89,12 +92,27 @@ type LoadedPage = { start: number; page: SongPage };
 interface SongWindow {
   pages: LoadedPage[];
   estimated: boolean;
+  /** The page read last. */
+  latest: SongPage;
 
   /** Offset of the first loaded song in the whole result. */
   start: number;
   items: SourceItem[];
   total: number;
-  letters: LibraryItemsLetter[];
+  letters: SongLetter[];
+}
+
+/** A jump under way. `letters` is the picked letter and those after it, until checked. */
+type Jump = { offset: number; focusItem: boolean; letters?: string[] };
+
+// The library can shrink or grow after the rail read its offsets. The picked
+// letter may have moved, or gone: then the next one left, else the last, stands in.
+function findLetter(letters: SongLetter[], wanted: string[]) {
+  for (const letter of wanted) {
+    const entry = letters.find((e) => e.letter === letter);
+    if (entry) return entry;
+  }
+  return letters.at(-1);
 }
 
 // The app header's height: a row tucked under it is not "showing".
@@ -159,7 +177,7 @@ export function KaraokeSongbook({
     null,
   );
   const loadRef = useRef<AbortController | null>(null);
-  const jumpRef = useRef<{ offset: number; focusItem: boolean } | null>(null);
+  const jumpRef = useRef<Jump | null>(null);
 
   const artistOf = (item: SourceItem) =>
     item.subtitle ? displayString(item.subtitle, displayLocale) : "";
@@ -186,11 +204,16 @@ export function KaraokeSongbook({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const anchor = useRef<{ element: HTMLElement; top: number } | null>(null);
+  const anchor = useRef<{ element: HTMLElement; top: number; reset: boolean } | null>(null);
   useLayoutEffect(() => {
     const saved = anchor.current;
     anchor.current = null;
-    if (!saved?.element.isConnected) return;
+    if (!saved?.element.isConnected) {
+      // A reload can leave out the song that was showing: start from its first one.
+      if (saved?.reset)
+        listRef.current?.querySelector("li[data-offset]")?.scrollIntoView({ block: "start" });
+      return;
+    }
     const delta = saved.element.getBoundingClientRect().top - saved.top;
     if (!delta) return;
     let parent = saved.element.parentElement;
@@ -206,10 +229,11 @@ export function KaraokeSongbook({
     }
     window.scrollBy(0, delta);
   }, [result]);
-  function load(offset: number, mode: "replace" | "append" | "prepend") {
+  function load(offset: number, mode: "replace" | "append" | "prepend", recovering = false) {
     loadRef.current?.abort();
     const controller = new AbortController();
     loadRef.current = controller;
+    if (mode !== "replace") jumpRef.current = null;
     setBusy(true);
     const limit = LIBRARY_BROWSE_PAGE;
     const start = mode === "prepend" ? Math.max(0, offset - limit) : offset;
@@ -219,7 +243,9 @@ export function KaraokeSongbook({
         : mode === "append"
           ? result?.pages.at(-1)?.page.cursor?.after
           : undefined;
-    const step: SongStep | undefined = edge ? { at: edge, back: mode === "prepend" } : undefined;
+    const step: SongStep | undefined = edge
+      ? { at: edge, back: mode === "prepend", from: result?.latest }
+      : undefined;
     const read: SongCatalog["read"] = catalog?.read ?? fetchLibraryItems;
     read(
       {
@@ -236,6 +262,27 @@ export function KaraokeSongbook({
     )
       .then((page) => {
         if (controller.signal.aborted) return;
+        const jump = jumpRef.current;
+        if (mode === "replace" && jump?.letters) {
+          const entry = findLetter(page.letters, jump.letters);
+          const now = entry?.offset ?? 0;
+          // Combined libraries can shift against each other and leave the sum as it was.
+          const before = page.cursor?.before;
+          const moved = !!before && !!entry?.at?.some((n, i) => n !== before[i]);
+          // Check once, so a library that keeps changing cannot hold up the jump.
+          jumpRef.current = { offset: now, focusItem: jump.focusItem };
+          if (now !== offset || moved) {
+            load(now, "replace");
+            return;
+          }
+        }
+        // Songs were removed, so the loaded ones may no longer meet this page.
+        const removed = result && !catalog && mode !== "replace" ? songsRemoved(result, page) : 0;
+        if (removed) {
+          load(resumeAt(offset, removed), "replace", true);
+          return;
+        }
+        const reset = recovering || !!page.reset;
         setFailed(false);
         if (mode === "replace") {
           setFields(page.facets.fields ?? []);
@@ -243,16 +290,18 @@ export function KaraokeSongbook({
         }
         if (
           result &&
-          mode !== "replace" &&
-          (mode === "prepend" || result.pages.length === WINDOW_PAGES)
+          (reset ||
+            mode === "prepend" ||
+            (mode === "append" && result.pages.length === WINDOW_PAGES))
         ) {
           const rows = listRef.current?.querySelectorAll<HTMLElement>("li[data-offset]");
           const element = rows && firstVisibleSong(rows);
-          if (element) anchor.current = { element, top: element.getBoundingClientRect().top };
+          if (element)
+            anchor.current = { element, top: element.getBoundingClientRect().top, reset };
         }
         const loaded = { page, start: page.cursor?.before.reduce((n, v) => n + v, 0) ?? start };
         const pages =
-          !result || mode === "replace"
+          !result || mode === "replace" || reset
             ? [loaded]
             : mode === "append"
               ? [...result.pages, loaded].slice(-WINDOW_PAGES)
@@ -264,24 +313,30 @@ export function KaraokeSongbook({
           letters: page.letters,
           total: page.total,
           estimated: !!page.cursor?.estimated,
+          latest: page,
         });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+        if (controller.signal.aborted) return;
+        jumpRef.current = null;
+        setFailed(true);
       })
       .finally(() => {
         if (loadRef.current === controller) setBusy(false);
       });
   }
 
-  // A new search or order starts the result over from the top.
+  // A combined catalog is replaced when hides change, which starts it over already.
+  const hideChanges = useHideChanges();
+  const hides = catalog ? 0 : hideChanges;
+  // A new search or order starts the result over from the top, as does a changed hide.
   useEffect(() => {
     jumpRef.current = null;
     setResult(null);
     setAdding(null);
     load(0, "replace");
     return () => loadRef.current?.abort();
-  }, [catalog, libraryID, query, sort, filters, retry]);
+  }, [catalog, libraryID, query, sort, filters, retry, hides]);
 
   const tail = result?.pages.at(-1);
   const end = tail
@@ -353,7 +408,20 @@ export function KaraokeSongbook({
 
   function jump(offset: number, focusItem: boolean) {
     if (!result) return;
-    if (!catalog && offset >= result.start && offset < end) {
+    // Offsets from the newest page fit the rows on screen only if the library
+    // held still while they loaded.
+    const index = JSON.stringify([result.total, result.letters]);
+    const steady = result.pages.every(
+      ({ page }) => JSON.stringify([page.total, page.letters]) === index,
+    );
+    if (!catalog && steady && offset >= result.start && offset < end) {
+      if (jumpRef.current) {
+        // This pick replaces the jump still loading.
+        jumpRef.current = null;
+        loadRef.current?.abort();
+        loadRef.current = null;
+        setBusy(false);
+      }
       const row = listRef.current?.querySelector<HTMLElement>(`[data-offset="${offset}"]`);
       row?.scrollIntoView({ block: "start" });
       if (focusItem) row?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
@@ -361,7 +429,8 @@ export function KaraokeSongbook({
     }
     // The current window stays up until the jump lands, so the letter rail
     // keeps its focus.
-    jumpRef.current = { offset, focusItem };
+    const letters = result.letters.filter((e) => e.offset >= offset).map((e) => e.letter);
+    jumpRef.current = { offset, focusItem, letters };
     load(offset, "replace");
   }
 

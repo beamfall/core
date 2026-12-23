@@ -171,13 +171,13 @@ function ArtworkSlot({
                     onError={() => setBroken((prev) => new Set(prev).add(candidate.id))}
                   />
                 ) : (
-                  <span className="px-2 text-center text-[11px] leading-4 text-[var(--text-muted)]">
+                  <span className="px-2 text-center text-xs leading-4 text-[var(--text-muted)]">
                     {t("artworkPreviewUnavailable")}
                   </span>
                 )}
               </div>
               <p
-                className="truncate text-[11px] leading-4 text-[var(--text-muted)]"
+                className="truncate text-xs leading-4 text-[var(--text-muted)]"
                 title={provenance(candidate)}
               >
                 {provenance(candidate) || t("none")}

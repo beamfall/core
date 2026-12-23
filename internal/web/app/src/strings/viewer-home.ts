@@ -1,10 +1,12 @@
 import { homeFocusStrings } from "./home-focus";
+import { homeStudioStrings } from "./home-studio";
 import { viewerExperienceStrings } from "./viewer-experience";
 
 export const viewerHomeStrings = {
   en: {
     ...viewerExperienceStrings.en,
     ...homeFocusStrings.en,
+    ...homeStudioStrings.en,
     homeEdit: "Edit home",
     homeEditHelp:
       "Drag shelves or use the arrows to change their order. Hidden shelves stay off your Home.",
@@ -92,6 +94,7 @@ export const viewerHomeStrings = {
   fr: {
     ...viewerExperienceStrings.fr,
     ...homeFocusStrings.fr,
+    ...homeStudioStrings.fr,
     homeEdit: "Modifier l’accueil",
     homeEditHelp:
       "Faites glisser les rayons ou utilisez les flèches pour changer leur ordre. Les rayons masqués n’apparaissent pas sur votre accueil.",
@@ -179,6 +182,7 @@ export const viewerHomeStrings = {
   de: {
     ...viewerExperienceStrings.de,
     ...homeFocusStrings.de,
+    ...homeStudioStrings.de,
     homeEdit: "Startseite bearbeiten",
     homeEditHelp:
       "Ziehen Sie Regale oder nutzen Sie die Pfeile, um die Reihenfolge zu ändern. Ausgeblendete Regale erscheinen nicht auf Ihrer Startseite.",
@@ -267,6 +271,7 @@ export const viewerHomeStrings = {
   es: {
     ...viewerExperienceStrings.es,
     ...homeFocusStrings.es,
+    ...homeStudioStrings.es,
     homeEdit: "Editar inicio",
     homeEditHelp:
       "Arrastra los estantes o usa las flechas para cambiar su orden. Los estantes ocultos no aparecen en tu inicio.",
@@ -354,6 +359,7 @@ export const viewerHomeStrings = {
   pt: {
     ...viewerExperienceStrings.pt,
     ...homeFocusStrings.pt,
+    ...homeStudioStrings.pt,
     homeEdit: "Editar início",
     homeEditHelp:
       "Arraste as prateleiras ou use as setas para mudar a ordem. Prateleiras ocultas não aparecem no seu início.",

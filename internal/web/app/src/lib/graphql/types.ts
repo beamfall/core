@@ -162,6 +162,8 @@ export interface SourceItem {
   artwork?: SourceItemArtwork;
   /** Visible but blocked by a certification ceiling: it is listed, not playable. */
   locked?: boolean;
+  /** Reached by one of the Profile's Mutes, its own or a container's or tag's (ADR-0054). */
+  muted?: boolean;
   /** The acting Profile's playback state; absent when it has none. */
   engagement?: SourceItemEngagement;
   /**

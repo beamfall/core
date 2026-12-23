@@ -219,7 +219,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
     auth: "viewer",
     drive: async (page) => {
       await home(page);
-      await page.getByRole("button", { name: "See all" }).first().click();
+      await page.getByRole("link", { name: "See all" }).first().click();
       await expect(page).toHaveURL(/\/seeall\//);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     },

@@ -86,7 +86,7 @@ export function RemotePage() {
           ) : sessions === null ? null : sessions.length === 0 ? (
             <StateView kind="empty" className="py-6" description={t("remoteEmpty")} />
           ) : (
-            <ul className="m-0 list-none border-t border-[var(--border-hairline)] p-0">
+            <ul className="m-0 list-none p-0">
               {sessions.map((session) => (
                 <RemoteDevice key={session.sessionID} session={session} send={send} />
               ))}
@@ -188,6 +188,7 @@ function RemoteDevice({
           value={text}
           maxLength={256}
           aria-label={t("remoteMessageLabel", { device })}
+          placeholder={t("remoteMessageLabel", { device })}
           onChange={(event) => setText(event.target.value)}
         />
         <Button type="submit" variant="outline" size="sm" disabled={!text.trim()}>

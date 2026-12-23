@@ -25,6 +25,7 @@ import { useDocumentTitle } from "@/lib/documentTitle";
 import { restoreMedia } from "@/lib/graphql";
 import type { EntityFieldInfo, GenericMediaInfo } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { plainText } from "@/lib/plainText";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { AddToCollectionDialog } from "../components/AddToCollectionDialog";
 import { NotAvailable } from "../components/NotAvailable";
@@ -951,7 +952,7 @@ export function ImageViewerPage() {
                 </div>
               ))}
             </dl>
-            {media?.summary && <p>{media.summary}</p>}
+            {media?.summary && <p className="whitespace-pre-line">{plainText(media.summary)}</p>}
           </aside>
         )}
       </div>

@@ -38,7 +38,7 @@ export function CredentialHelpLink({ providerKey }: { providerKey: ProviderKey }
     <>
       {showHelp && help?.helpURL && (
         <a
-          className="block text-xs underline underline-offset-2"
+          className="flex min-h-[24px] items-center text-xs underline underline-offset-2"
           href={help.helpURL}
           target="_blank"
           rel="noopener noreferrer"
@@ -48,7 +48,7 @@ export function CredentialHelpLink({ providerKey }: { providerKey: ProviderKey }
       )}
       {showSignup && help?.signupURL && (
         <a
-          className="block text-xs underline underline-offset-2"
+          className="flex min-h-[24px] items-center text-xs underline underline-offset-2"
           href={help.signupURL}
           target="_blank"
           rel="noopener noreferrer"

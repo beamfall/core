@@ -377,7 +377,7 @@
 }
 
 .bf-menu-reason {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: color-mix(in oklab, var(--on-scrim) 17%, var(--on-scrim-muted));
 }
@@ -3062,7 +3062,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 }
 
 .bf-neighbour-tip-eyebrow {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -4521,7 +4521,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
   border-radius: 999px;
   background: color-mix(in oklab, var(--accent) 16%, transparent);
   color: var(--accent);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -4717,7 +4717,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
 
 .bf-customizer-group-label {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.04em;
   text-transform: uppercase;

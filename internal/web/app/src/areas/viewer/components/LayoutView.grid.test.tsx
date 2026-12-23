@@ -200,7 +200,7 @@ it("uses the same addressed choice on every See All page and refreshes all loade
   await screen.findByRole("link", { name: "Book 0" });
   await user.click(screen.getByRole("combobox", { name: "Sort by" }));
   await user.click(await screen.findByRole("option", { name: "Recently played" }));
-  await user.click(await screen.findByRole("button", { name: "See all" }));
+  await user.click(await screen.findByRole("link", { name: /^See all/ }));
   await user.click(await screen.findByRole("button", { name: "Load more" }));
   // Wait for the second page to render before invalidating both pages.
   await screen.findByText("Book 0", { selector: 'li[aria-setsize="120"] *' });
@@ -228,7 +228,7 @@ it("replaces both loaded See All pages with page one when a choice changes", asy
   const user = userEvent.setup();
   const layout = { id: "seeall-choice", sections: [configurableGrid] };
   renderLayout(layout);
-  await user.click(await screen.findByRole("button", { name: "See all" }));
+  await user.click(await screen.findByRole("link", { name: /^See all/ }));
   await user.click(await screen.findByRole("button", { name: "Load more" }));
   await waitFor(() => {
     expect(screen.getByRole("link", { name: "Book 0" }).closest("li")).toHaveAttribute(

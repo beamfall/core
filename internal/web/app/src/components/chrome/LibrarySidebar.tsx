@@ -156,7 +156,11 @@ export function LibrarySidebar({
   const visibleLibraryNodes =
     lensMode === "all"
       ? allLibraryNodes
-      : allLibraryNodes.filter((node) => matchesLibrary(node.libraryID ?? ""));
+      : allLibraryNodes.filter(
+          // The open Library stays listed even outside the current mode, so the
+          // sidebar always says where the user is.
+          (node) => node.id === activeNodeId || matchesLibrary(node.libraryID ?? ""),
+        );
   const libraryIDOf = (node: NavigationNode) => node.libraryID ?? "";
   const personalIDOf = (entry: PersonalEntry) => entry.id;
   const personal = applySidebarPrefs(
@@ -676,6 +680,9 @@ export function LibrarySidebar({
               : personal.pinned.length > 0 && (
                   <ul className="bf-side-list">{personal.pinned.map(personalItem)}</ul>
                 )}
+            {!personalDraft && personal.pinned.length === 0 && !(collapsed && !drawer) && (
+              <p className="bf-side-hint">{t("sidebarPersonalEmpty")}</p>
+            )}
             {saveError("personal")}
           </div>
         )}

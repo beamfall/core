@@ -12,7 +12,7 @@ const SIZE_LABELS: Record<PosterSize, { name: StringKey; short: StringKey }> = {
 
 /**
  * Small / medium / large chips for the poster grids (CORE-2468). The choice
- * is one per browser and reaches every viewer grid, not only this Library.
+ * is one per kind of screen (CORE-5010) and reaches every viewer grid, not only this Library.
  */
 export function PosterSizeControl({ className = "" }: { className?: string }) {
   const t = useT();

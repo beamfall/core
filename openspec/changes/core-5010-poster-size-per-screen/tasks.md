@@ -1,0 +1,6 @@
+- [x] Web: read, save and adopt the size per screen, falling back to the single value
+- [x] Web: follow the size when the window crosses a screen width
+- [x] Profile settings: set phone, tablet and desktop from any screen
+- [x] vitest for the fallback, per-screen saves, adoption and the settings group
+- [ ] `make gate` (lander)
+- [ ] `openspec archive core-5010-poster-size-per-screen` after landing

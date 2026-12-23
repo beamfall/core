@@ -650,7 +650,7 @@ describe("EntityMasterDetailBrowse", () => {
         kindDisplayName: { en: "Show" },
         archetype: "container",
         title: "Blue Planet",
-        fields: [{ name: "summary", type: "text", value: "Full Blue Planet overview." }],
+        fields: [{ name: "summary", type: "text", value: "Full Blue Planet &lt;b&gt; overview." }],
       },
     };
     vi.mocked(fetchEntity).mockImplementation(async (id) => showDetails[id] ?? null);
@@ -703,7 +703,9 @@ describe("EntityMasterDetailBrowse", () => {
     await user.click(screen.getByRole("button", { name: "All" }));
     await user.type(screen.getByRole("searchbox", { name: "Filter items" }), "ocean");
     expect(screen.getByText("1 of 6")).toBeInTheDocument();
-    expect(await within(inspector).findByText("Full Blue Planet overview.")).toBeInTheDocument();
+    expect(
+      await within(inspector).findByText("Full Blue Planet <b> overview."),
+    ).toBeInTheDocument();
     expect(within(inspector).getByRole("link", { name: "Open" })).toHaveAttribute(
       "href",
       "/entity/show-2",

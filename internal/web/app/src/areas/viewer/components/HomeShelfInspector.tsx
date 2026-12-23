@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { HOME_FEEDS, HOME_SORTS } from "@/areas/viewer/lib/homeShelfLabels";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
@@ -14,6 +15,7 @@ import type {
 } from "@/lib/graphql/types";
 import { fetchHomeFilterSchema, previewHomeShelf } from "@/lib/graphql/viewer";
 import { useT } from "@/lib/i18n";
+import { plainTextLine } from "@/lib/plainText";
 import { HomeRuleBuilder } from "./HomeRuleBuilder";
 
 interface HomeShelfInspectorProps {
@@ -22,28 +24,6 @@ interface HomeShelfInspectorProps {
   onApply: (updated: HomeShelf) => void;
   onCancel: () => void;
 }
-
-const BUILTIN_OPTIONS = [
-  { value: "continue-watching", label: "Continue Watching" },
-  { value: "next-up", label: "Up Next" },
-  { value: "continue-listening", label: "Continue Listening" },
-  { value: "watchlist", label: "Watchlist" },
-  { value: "recently-added", label: "Recently Added" },
-  { value: "most-played", label: "Your Most-Played" },
-  { value: "favorites", label: "Favorites" },
-  { value: "random", label: "Random Discovery" },
-];
-
-const SORT_OPTIONS = [
-  { value: "added", label: "Date Added" },
-  { value: "title", label: "Title" },
-  { value: "year", label: "Year" },
-  { value: "rating", label: "My Rating" },
-  { value: "playCount", label: "Play Count" },
-  { value: "lastPlayed", label: "Last Played" },
-  { value: "duration", label: "Duration" },
-  { value: "random", label: "Random" },
-];
 
 const CONTROL_CLS = "h-9 rounded-lg px-3 text-sm";
 
@@ -195,7 +175,7 @@ export function HomeShelfInspector({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={draft.title || "Edit shelf"}
+      aria-label={draft.title || t("homeStudioEditShelf")}
       className="fixed inset-0 z-50 flex justify-end bg-background/80 backdrop-blur-xs"
     >
       <div className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl">
@@ -203,9 +183,9 @@ export function HomeShelfInspector({
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-6 py-4">
           <h3
             className="min-w-0 truncate text-lg font-semibold tracking-tight"
-            title={draft.title || "Edit shelf"}
+            title={draft.title || t("homeStudioEditShelf")}
           >
-            {draft.title || "Edit shelf"}
+            {draft.title || t("homeStudioEditShelf")}
           </h3>
           <div className="flex shrink-0 items-center gap-2">
             <Button type="button" variant="outline" size="sm" onClick={onCancel}>
@@ -309,9 +289,9 @@ export function HomeShelfInspector({
                   })
                 }
               >
-                {BUILTIN_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
+                {HOME_FEEDS.map((feed) => (
+                  <option key={feed.kind} value={feed.kind}>
+                    {t(feed.label)}
                   </option>
                 ))}
               </NativeSelect>
@@ -340,7 +320,7 @@ export function HomeShelfInspector({
               >
                 {schema.pinnables.smartCollections.map((sc) => (
                   <option key={sc.id} value={sc.id}>
-                    Smart: {sc.name}
+                    {t("homeStudioSmartName", { name: sc.name })}
                   </option>
                 ))}
                 {schema.pinnables.collections.map((c) => (
@@ -435,9 +415,7 @@ export function HomeShelfInspector({
           {(draft.source.type === "rules" || draft.source.type === "builtin") && (
             <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[var(--text-secondary)]">
-                {draft.source.type === "builtin"
-                  ? "Optional post-filter rules"
-                  : t("homeShelfRules")}
+                {draft.source.type === "builtin" ? t("homeStudioExtraRules") : t("homeShelfRules")}
               </span>
               <HomeRuleBuilder
                 group={draft.source.rules ?? { match: "all", conditions: [] }}
@@ -470,9 +448,9 @@ export function HomeShelfInspector({
                     })
                   }
                 >
-                  {SORT_OPTIONS.map((opt) => (
+                  {HOME_SORTS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                      {t(opt.label)}
                     </option>
                   ))}
                 </NativeSelect>
@@ -672,7 +650,7 @@ export function HomeShelfInspector({
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center px-2 text-center text-[10px] break-words text-[var(--text-muted)]">
+                        <div className="flex h-full w-full items-center justify-center px-2 text-center text-xs break-words text-[var(--text-muted)]">
                           {item.title}
                         </div>
                       )}
@@ -682,10 +660,10 @@ export function HomeShelfInspector({
                     </span>
                     {item.summary && (
                       <span
-                        className="truncate text-[11px] text-[var(--text-muted)]"
-                        title={item.summary}
+                        className="truncate text-xs text-[var(--text-muted)]"
+                        title={plainTextLine(item.summary)}
                       >
-                        {item.summary}
+                        {plainTextLine(item.summary)}
                       </span>
                     )}
                   </div>

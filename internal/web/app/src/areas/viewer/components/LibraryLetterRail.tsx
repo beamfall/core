@@ -19,7 +19,7 @@ const BASE_LETTERS = [LETTER_RAIL_OTHER, ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 const NARROW_QUERY = "(max-width: 359px)";
 const RAIL_LETTER_HEIGHT = 16;
 const RAIL_PADDING = 12;
-const RAIL_MAX_HEIGHT = 560;
+const RAIL_MAX_HEIGHT = 660;
 const RAIL_VIEWPORT_CLEARANCE = 84;
 
 function subscribeViewport(onChange: () => void): () => void {

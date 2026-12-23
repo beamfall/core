@@ -192,7 +192,7 @@ test("a track from a mixed shelf queues only audio items (CORE-1490)", async ({ 
     await page
       .locator("section")
       .filter({ has: page.getByRole("heading", { name: "Recently Added" }) })
-      .getByRole("button", { name: "See all" })
+      .getByRole("link", { name: "See all" })
       .click();
     await expect(page).toHaveURL(/\/seeall\//);
     // The URL changes before the See all route replaces Home, so wait for the

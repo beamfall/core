@@ -3,6 +3,15 @@
 // The themePreset* keys are the preset catalog's name keys (theme.generated.ts nameKey).
 export const appearanceStrings = {
   en: {
+    settingsPosterSizeHeading: "Poster size by screen",
+    settingsPosterSizeLead:
+      "Each screen keeps its own size. The S, M and L buttons in a library set the one you are using.",
+    settingsPosterSizePhone: "Phone",
+    settingsPosterSizeTablet: "Tablet",
+    settingsPosterSizeDesktop: "Desktop",
+    settingsPosterSizeSmall: "Small",
+    settingsPosterSizeMedium: "Medium",
+    settingsPosterSizeLarge: "Large",
     settingsAppearanceHeading: "Appearance",
     settingsAppearanceLead:
       "The color scheme applies to this device. The theme follows your profile to other devices.",
@@ -26,6 +35,15 @@ export const appearanceStrings = {
     themePresetTide: "Tide",
   },
   fr: {
+    settingsPosterSizeHeading: "Taille des affiches par écran",
+    settingsPosterSizeLead:
+      "Chaque type d’écran garde sa propre taille. Les boutons P, M et G d’une bibliothèque règlent celle de l’écran utilisé.",
+    settingsPosterSizePhone: "Téléphone",
+    settingsPosterSizeTablet: "Tablette",
+    settingsPosterSizeDesktop: "Ordinateur",
+    settingsPosterSizeSmall: "Petite",
+    settingsPosterSizeMedium: "Moyenne",
+    settingsPosterSizeLarge: "Grande",
     settingsAppearanceHeading: "Apparence",
     settingsAppearanceLead:
       "Le jeu de couleurs s’applique à cet appareil. Le thème suit votre profil sur vos autres appareils.",
@@ -49,6 +67,15 @@ export const appearanceStrings = {
     themePresetTide: "Marée",
   },
   de: {
+    settingsPosterSizeHeading: "Postergröße je Bildschirm",
+    settingsPosterSizeLead:
+      "Jeder Bildschirm behält seine eigene Größe. Die Schaltflächen K, M und G in einer Bibliothek ändern die des aktuellen Bildschirms.",
+    settingsPosterSizePhone: "Smartphone",
+    settingsPosterSizeTablet: "Tablet",
+    settingsPosterSizeDesktop: "Desktop",
+    settingsPosterSizeSmall: "Klein",
+    settingsPosterSizeMedium: "Mittel",
+    settingsPosterSizeLarge: "Groß",
     settingsAppearanceHeading: "Darstellung",
     settingsAppearanceLead:
       "Das Farbschema gilt für dieses Gerät. Das Design folgt deinem Profil auf andere Geräte.",
@@ -72,6 +99,15 @@ export const appearanceStrings = {
     themePresetTide: "Gezeiten",
   },
   es: {
+    settingsPosterSizeHeading: "Tamaño de carteles por pantalla",
+    settingsPosterSizeLead:
+      "Cada pantalla conserva su propio tamaño. Los botones P, M y G de una biblioteca cambian el de la pantalla que usas.",
+    settingsPosterSizePhone: "Teléfono",
+    settingsPosterSizeTablet: "Tableta",
+    settingsPosterSizeDesktop: "Escritorio",
+    settingsPosterSizeSmall: "Pequeño",
+    settingsPosterSizeMedium: "Mediano",
+    settingsPosterSizeLarge: "Grande",
     settingsAppearanceHeading: "Apariencia",
     settingsAppearanceLead:
       "La combinación de colores se aplica a este dispositivo. El tema sigue a tu perfil en otros dispositivos.",
@@ -95,6 +131,15 @@ export const appearanceStrings = {
     themePresetTide: "Marea",
   },
   pt: {
+    settingsPosterSizeHeading: "Tamanho dos cartazes por tela",
+    settingsPosterSizeLead:
+      "Cada tela mantém seu próprio tamanho. Os botões P, M e G de uma biblioteca mudam o da tela em uso.",
+    settingsPosterSizePhone: "Celular",
+    settingsPosterSizeTablet: "Tablet",
+    settingsPosterSizeDesktop: "Computador",
+    settingsPosterSizeSmall: "Pequeno",
+    settingsPosterSizeMedium: "Médio",
+    settingsPosterSizeLarge: "Grande",
     settingsAppearanceHeading: "Aparência",
     settingsAppearanceLead:
       "O esquema de cores vale para este dispositivo. O tema acompanha seu perfil em outros dispositivos.",

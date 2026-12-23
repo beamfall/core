@@ -5,10 +5,11 @@ import { buttonVariants } from "@/components/ui/button";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { plainTextLine } from "@/lib/plainText";
 import { useViewerIdentity } from "@/lib/session";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
 import { cardByline } from "../lib/cardArt";
-import { cardRating } from "../lib/cardState";
+import { cardRating, viewerSummary } from "../lib/cardState";
 import { cardHeading } from "../lib/cardTitles";
 import { entityLinkState } from "../lib/entityPreview";
 import { mediaPath } from "../lib/mediaAddress";
@@ -71,7 +72,7 @@ export function Hero({
     rating?.text ?? "",
     runtime,
   ].filter(Boolean);
-  const summary = item.summary?.trim() ?? "";
+  const summary = plainTextLine(viewerSummary(item, t)?.trim() ?? "");
   const showSummary =
     !!summary &&
     summary !== lead &&

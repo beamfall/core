@@ -238,9 +238,11 @@ describe("MediaDetailPage", () => {
     await screen.findByRole("heading", { name: media.title });
 
     const assign = screen.queryByRole("button", { name: "Assign…" });
-    const edit = screen.queryByRole("link", { name: "Edit metadata" });
-    const markers = screen.queryByRole("link", { name: "Edit markers" });
     const refresh = screen.queryByRole("button", { name: "Refresh details" });
+    fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+    await screen.findByRole("menuitem", { name: "Add to playlist" });
+    const edit = screen.queryByRole("menuitem", { name: "Edit metadata" });
+    const markers = screen.queryByRole("menuitem", { name: "Edit markers" });
     if (allowed) {
       expect(refresh).toBeEnabled();
       expect(markers).toHaveAttribute("href", "/manage/markers?media=m1");

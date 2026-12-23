@@ -496,7 +496,7 @@ export function LibrarySetup({
                 >
                   <h4
                     id={headingID}
-                    className="m-0 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+                    className="m-0 text-xs font-semibold uppercase tracking-wider text-muted-foreground"
                   >
                     {t(group.heading)}
                   </h4>

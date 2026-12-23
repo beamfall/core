@@ -197,7 +197,7 @@ test.describe("viewer", () => {
     await page
       .locator(".bf-section")
       .filter({ has: shelf })
-      .getByRole("button", { name: "See all" })
+      .getByRole("link", { name: "See all" })
       .click();
     await expect(page).toHaveURL(/\/seeall\//);
     await expect(page.getByRole("heading", { name: "Local Library" })).toBeVisible();
@@ -381,7 +381,7 @@ test.describe("viewer", () => {
     await page.goto("/web/");
     // The home Layout has at least one shelf with a "See all" affordance. Click
     // it through the real shelf path (See-All needs the router nav state).
-    const seeAll = page.getByRole("button", { name: "See all" }).first();
+    const seeAll = page.getByRole("link", { name: "See all" }).first();
     await expect(seeAll).toBeVisible();
     await seeAll.click();
     await expect(page).toHaveURL(/\/seeall\//);
@@ -610,7 +610,7 @@ test.describe("viewer locale", () => {
     await page.goto("/web/");
 
     expect(await page.evaluate(() => navigator.language)).toBe("fr-FR");
-    const seeAll = page.getByRole("button", { name: "Tout voir" }).first();
+    const seeAll = page.getByRole("link", { name: "Tout voir" }).first();
     await expect(seeAll).toBeVisible();
     await seeAll.click();
 

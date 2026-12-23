@@ -41,7 +41,9 @@
   --font-sans: var(--font-ui);
 
   /* The dense step of the type scale (12 meta · 13 dense · 14 control · 15
-   * body · 16 · 20 · 24). `text-dense` replaces scattered text-[13px]. */
+   * body · 16 · 20 · 24). `text-dense` replaces scattered text-[13px]. The
+   * root is 15px, so `text-xs` is 0.8rem to land on the 12px meta step. */
+  --text-xs: 0.8rem;
   --text-dense: 0.8125rem;
   --text-dense--line-height: 1.125rem;
 }
@@ -102,6 +104,11 @@ p {
 
 input[type="radio"],
 input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* No specificity, so a slider over video keeps the colour its own sheet gives it. */
+:where(input[type="range"]) {
   accent-color: var(--accent);
 }
 

@@ -1,6 +1,15 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { type ReactNode, type Ref, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import {
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Link } from "react-router";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -71,7 +80,6 @@ export function SectionView({
   busy?: boolean;
 }) {
   const displayLocale = useDisplayLocale();
-  const navigate = useNavigate();
   const gridRef = useRef<HTMLUListElement | null>(null);
   // A catalog shelf reads in progress first, never in plain title order
   // (CORE-2512); grids and See All keep the server's order.
@@ -156,11 +164,7 @@ export function SectionView({
       <SectionHeading
         title={title}
         level={headingLevel}
-        onSeeAll={
-          seeAll && (section.kind === "shelf" || items.length >= SECTION_GRID_CAP)
-            ? () => navigate(seeAll.href, { state: seeAll.state })
-            : undefined
-        }
+        seeAll={section.kind === "shelf" || items.length >= SECTION_GRID_CAP ? seeAll : undefined}
       />
       {controls}
       <ShelfFrame enabled={section.kind === "shelf"} railRef={gridRef}>
@@ -231,26 +235,35 @@ export function SectionView({
   );
 }
 
+// The See-All link sits beside the heading, not in it, so the heading reads as its
+// title alone. The link is named with that title: a page has one per shelf.
 export function SectionHeading({
   title,
   level: Heading = "h2",
-  onSeeAll,
+  seeAll,
 }: {
   title: string;
   level?: "h2" | "h3";
-  onSeeAll?: () => void;
+  seeAll?: SeeAllTarget;
 }) {
   const t = useT();
+  const id = useId();
   return (
-    <Heading className="bf-section-title">
-      <span>{title}</span>
-      {onSeeAll && (
-        <button type="button" onClick={onSeeAll} className="bf-see-all">
+    <div className="bf-section-title">
+      <Heading id={`${id}-title`}>{title}</Heading>
+      {seeAll && (
+        <Link
+          id={`${id}-all`}
+          to={seeAll.href}
+          state={seeAll.state}
+          aria-labelledby={`${id}-all ${id}-title`}
+          className="bf-see-all"
+        >
           {t("seeAll")}
           <ChevronRight aria-hidden className="size-4" />
-        </button>
+        </Link>
       )}
-    </Heading>
+    </div>
   );
 }
 

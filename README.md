@@ -166,6 +166,7 @@ fixture, including when these runtime variables are set.
 | `beamfall export-config` / `apply-config` | Export or apply a Console config document: background workers, plugin activation, and Libraries with their roots. `apply-config` creates missing Libraries and roots and never removes one. |
 | `beamfall reset-admin-password` | Set the local admin password while the server is stopped. |
 | `beamfall pairing-code` | Mint a one-time owner pairing code to sign a browser back in. Run it on the server host while the server is stopped, then start the server to redeem it. |
+| `beamfall relay` | Connect to a [self-hosted relay](docs/operations/relay.md), show or remove the connection, or request a certificate for its hostname. Connect and disconnect while the server is stopped. |
 | `beamfall mcp` | Run a Model Context Protocol stdio server for AI agents. |
 | `beamfall capabilities` / `version` | Print runtime capabilities or build metadata. |
 

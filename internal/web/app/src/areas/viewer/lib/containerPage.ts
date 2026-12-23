@@ -5,6 +5,7 @@ import type {
   RelatedEntityGroup,
   SourceItem,
 } from "@/lib/graphql/types";
+import { plainText } from "@/lib/plainText";
 import { ancestorItems } from "./containerContext";
 import { resumeProgress } from "./mediaDetail";
 
@@ -83,6 +84,81 @@ export function groupHeading(group: RelatedEntityGroup, locale: string): string 
   );
 }
 
+// Entity poster paths include the ID, but v identifies the image bytes.
+// Neither a missing count nor a shared title alone identifies a duplicate.
+function containerKey(item: SourceItem, omitByline = false): string | undefined {
+  const poster = item.artworkSlots?.poster || item.artwork?.poster;
+  const version = poster?.match(/^\/api\/entity\/artwork\/[^/]+\/poster\?v=([a-z0-9]+)$/)?.[1];
+  const title = item.title.trim().toLowerCase();
+  if (!title || !version) return;
+  return JSON.stringify([title, version, omitByline ? [] : (item.byline ?? [])]);
+}
+
+function hasOrderedMedia(item: SourceItem): boolean {
+  return (item.engagement?.totalCount ?? 0) > 0 || (item.engagement?.remainingCount ?? 0) > 0;
+}
+
+// Ordered counts exclude unordered media. Check actual membership only for
+// plausible shells and leave uncertain or unreadable cards visible.
+export async function confirmedEmptyCopies(
+  groups: readonly RelatedEntityGroup[],
+  readMedia: (id: string) => Promise<SourceItem[]>,
+  readEntity: (id: string) => Promise<EntityInfo | null>,
+  signal?: AbortSignal,
+): Promise<Set<string>> {
+  const candidates = new Set<string>();
+  const populatedByKind = new Map<string, Set<string>>();
+  for (const group of groups) {
+    if (group.archetype !== "container") continue;
+    const populated = populatedByKind.get(group.kind) ?? new Set<string>();
+    populatedByKind.set(group.kind, populated);
+    for (const item of group.items) {
+      if (!hasOrderedMedia(item)) continue;
+      const key = containerKey(item);
+      if (!key) continue;
+      populated.add(key);
+      // A card without linked audio can lack its counterpart's byline.
+      if (item.byline?.length) populated.add(containerKey(item, true) ?? key);
+    }
+  }
+  for (const group of groups) {
+    const populated = populatedByKind.get(group.kind);
+    if (group.archetype !== "container" || !populated?.size) continue;
+    for (const item of group.items) {
+      if (item.year || item.locked || item.mediaClass || item.engagement) continue;
+      const key = containerKey(item);
+      if (key && populated.has(key)) candidates.add(item.id);
+    }
+  }
+  const empty = new Set<string>();
+  // Share one iterator so at most three candidate reads are in flight.
+  const pending = candidates.values();
+  async function checkNext() {
+    for (const id of pending) {
+      if (signal?.aborted) return;
+      try {
+        if ((await readMedia(id)).length || signal?.aborted) continue;
+        const detail = await readEntity(id);
+        if (
+          detail &&
+          !(detail.relatedEntities ?? []).some(
+            (group) =>
+              group.archetype === "container" &&
+              group.direction !== "parent" &&
+              group.items.length > 0,
+          )
+        ) {
+          empty.add(id);
+        }
+      } catch {
+        // Keep this card visible and continue checking the remaining candidates.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, candidates.size) }, checkNext));
+  return empty;
+}
+
 /** One heading's share of a related group: its key, heading, size and cards. */
 export interface RelatedSection {
   key: string;
@@ -98,29 +174,41 @@ export interface RelatedSection {
  * the group's own heading. A group without sections, or with sections that do
  * not cover its items exactly, is one run under the group heading.
  */
-export function groupSections(group: RelatedEntityGroup, locale: string): RelatedSection[] {
+export function groupSections(
+  group: RelatedEntityGroup,
+  locale: string,
+  empty?: ReadonlySet<string>,
+): RelatedSection[] {
+  // The populated copy can sit in another group, leaving no card to head here.
+  if (empty?.size && group.items.every((item) => empty.has(item.id))) return [];
   const heading = groupHeading(group, locale);
   const whole = [
     {
       key: `${group.kind}:${group.direction ?? ""}:${group.items[0]?.id ?? ""}`,
       title: heading,
-      items: group.items,
+      items: empty?.size ? group.items.filter((item) => !empty.has(item.id)) : group.items,
     },
   ];
   const sections = group.sections ?? [];
   const covered = sections.reduce((sum, section) => sum + Math.max(0, section.count), 0);
   if (sections.length === 0 || covered !== group.items.length) return whole;
+  // A shell can lack the section field supplied by its populated copy.
+  // Compare across the group, but slice using the original server counts.
+  const visible = new Set(whole[0].items);
   const out: RelatedSection[] = [];
   let start = 0;
   for (const section of sections) {
     if (section.count <= 0) continue;
-    out.push({
-      key: `${group.kind}:${group.direction ?? ""}:${group.items[start].id}`,
-      title: section.value ? displayString(section.displayName, locale) || section.value : heading,
-      count: section.count,
-      items: group.items.slice(start, start + section.count),
-    });
+    const run = group.items.slice(start, start + section.count);
     start += section.count;
+    const items = run.filter((item) => visible.has(item));
+    if (items.length === 0) continue;
+    out.push({
+      key: `${group.kind}:${group.direction ?? ""}:${items[0].id}`,
+      title: section.value ? displayString(section.displayName, locale) || section.value : heading,
+      count: items.length,
+      items,
+    });
   }
   return out;
 }
@@ -168,17 +256,22 @@ export function rowOrdinals(items: readonly SourceItem[], locale: string): Map<s
       : new Set<string>();
   const out = new Map<string, string>();
   items.forEach((item, index) => {
-    const own = parts[index].filter((part) => part !== item.title && !shared.has(part));
+    const own = parts[index].filter((part) => !namesItem(part, item) && !shared.has(part));
     out.set(item.id, own.join(SUBTITLE_SEPARATOR));
   });
   return out;
+}
+
+/** Whether a subtitle part is the item's title, bare or as "S01E01 · Name". */
+function namesItem(part: string, item: SourceItem): boolean {
+  return item.title === part || item.title.endsWith(SUBTITLE_SEPARATOR + part);
 }
 
 /** The On Deck name of the next child: its subtitle, with the title added only when missing. */
 export function nextUpName(item: SourceItem, locale: string): string {
   const parts = subtitleParts(item, locale);
   if (parts.length === 0) return item.title;
-  if (!parts.includes(item.title)) parts.push(item.title);
+  if (!parts.some((part) => namesItem(part, item))) parts.push(item.title);
   return parts.join(SUBTITLE_SEPARATOR);
 }
 
@@ -189,7 +282,7 @@ export function nextUpName(item: SourceItem, locale: string): string {
  */
 export function nextUpOrdinal(item: SourceItem, locale: string): string {
   return subtitleParts(item, locale)
-    .filter((part) => part !== item.title)
+    .filter((part) => !namesItem(part, item))
     .join(" ");
 }
 
@@ -209,13 +302,13 @@ export function textOverview(
   summary: string,
   fields: readonly EntityFieldInfo[],
 ): { overview: string; fields: EntityFieldInfo[] } {
-  if (summary) return { overview: summary, fields: [...fields] };
+  if (summary) return { overview: plainText(summary), fields: [...fields] };
   const index = fields.findIndex(
     (field) => field.type === TEXT_FIELD_TYPE && field.value.trim().length >= OVERVIEW_MIN_LENGTH,
   );
   if (index < 0) return { overview: "", fields: [...fields] };
   return {
-    overview: fields[index].value.trim(),
+    overview: plainText(fields[index].value.trim()),
     fields: fields.filter((_, i) => i !== index),
   };
 }
@@ -236,6 +329,7 @@ export function similarContainers(
   entity: { id: string; kind: string },
   through: readonly (EntityInfo | null)[],
   limit: number,
+  empty?: ReadonlySet<string>,
 ): SourceItem[] {
   const scores = new Map<string, { item: SourceItem; shared: number; first: number }>();
   let order = 0;
@@ -245,7 +339,7 @@ export function similarContainers(
     for (const group of shared?.relatedEntities ?? []) {
       if (group.kind !== entity.kind) continue;
       for (const item of group.items) {
-        if (item.id === entity.id || reached.has(item.id)) continue;
+        if (item.id === entity.id || empty?.has(item.id) || reached.has(item.id)) continue;
         reached.add(item.id);
         const entry = scores.get(item.id);
         if (entry) entry.shared += 1;
