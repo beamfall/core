@@ -337,7 +337,7 @@ test.describe("viewer", () => {
 
     await page.getByRole("button", { name: /Profile menu/ }).click();
     for (const name of ["Switch profile", "Server", "Content"]) {
-      const link = page.getByRole("link", { name });
+      const link = page.getByRole("link", { name, exact: true });
       await expect(link).toBeVisible();
       const box = await link.boundingBox();
       expect(box).not.toBeNull();
@@ -362,7 +362,7 @@ test.describe("viewer", () => {
     await expect(
       page.getByRole("banner").getByRole("link", { name: "Beamfall", exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("link", { name: "Content" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Content", exact: true })).toHaveCount(0);
     expect(errors, errors.join("\n")).toEqual([]);
   });
 

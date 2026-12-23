@@ -161,8 +161,8 @@ test.describe("UI state inventory in-page states", () => {
     await page.getByRole("combobox", { name: "Target type" }).first().click();
     await expect(page.getByRole("option", { name: "Media" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await page.getByLabel("Target ID", { exact: true }).fill("media-alpha");
-    await page.getByLabel("Target ID", { exact: true }).press("Enter");
+    await page.getByLabel("Item to tag", { exact: true }).fill("media-alpha");
+    await page.getByLabel("Item to tag", { exact: true }).press("Enter");
     await expect(page.getByRole("button", { name: "Unassign Favorites" })).toBeVisible();
     await openSelect("Assign", "Archive");
     await page.getByRole("combobox", { name: "Target type" }).last().click();
