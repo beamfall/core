@@ -41,6 +41,8 @@ async function patchSession(page: Page, patch: Record<string, unknown>): Promise
 // layout that then shifts, so the shot depends on timing.
 async function openAccess(page: Page): Promise<void> {
   await page.goto("/web/console/access");
+  // The device list starts folded.
+  await page.getByRole("heading", { name: "Devices", exact: true }).click();
   await expect(page.getByText("Phone").first()).toBeVisible();
 }
 
@@ -205,7 +207,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
       await routeOperation(page, "Reveal", { errors: [{ message: "incorrect pin" }] });
       await home(page);
       await page.getByRole("button", { name: "Restrictions", exact: true }).click();
-      await page.getByLabel("PIN").fill("0000");
+      await page.getByLabel("PIN", { exact: true }).fill("0000");
       await page.getByRole("dialog").getByRole("button", { name: "Unlock" }).click();
       await expect(page.getByRole("dialog").getByText("That PIN is not right.")).toBeVisible();
     },

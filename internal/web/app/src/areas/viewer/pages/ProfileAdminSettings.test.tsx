@@ -32,12 +32,14 @@ function server({
   rejectSave = false,
   rejectSession = false,
   subtitleSave,
+  rejectSaveAfter = Number.POSITIVE_INFINITY,
 }: {
   active?: boolean;
   rejectRosterRefresh?: boolean;
   rejectSave?: boolean;
   rejectSession?: boolean;
   subtitleSave?: Promise<void>;
+  rejectSaveAfter?: number;
 } = {}) {
   const profiles = [
     { id: "adult-a", name: "Alex", kind: "adult", entryPinSet: true },
@@ -74,7 +76,8 @@ function server({
     if (query.startsWith("mutation UpdateProfile")) {
       writes.push(variables);
       if (query.includes("subtitleLanguages: $subtitleLanguages")) await subtitleSave;
-      if (rejectSave) return Response.json({ errors: [{ message: "Server refusal" }] });
+      if (rejectSave || writes.length > rejectSaveAfter)
+        return Response.json({ errors: [{ message: "Server refusal" }] });
       const profile = profiles.find((p) => p.id === variables.profileID);
       // A person's own track preferences need no Admin Session (ownTrackPreferenceWrite).
       if (!profile || (!active && !query.includes("subtitleLanguages: $subtitleLanguages")))
@@ -200,6 +203,22 @@ describe("Own profile PIN and subtitle languages", () => {
       { profileID: "adult-a", entryPIN: "Ab42x7" },
       { profileID: "adult-a", entryPIN: "58k2" },
     ]);
+  });
+
+  it("drops the saved message when a later PIN change fails", async () => {
+    const user = userEvent.setup();
+    server({ rejectSaveAfter: 1 });
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await screen.findByRole("button", { name: "Change PIN" });
+    await enterPin(user, "1357");
+    await user.click(screen.getByRole("button", { name: "Change PIN" }));
+    expect(await screen.findByText("PIN saved.")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeEnabled());
+    await enterPin(user, "58k2");
+    await user.click(screen.getByRole("button", { name: "Change PIN" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByText("PIN saved.")).not.toBeInTheDocument();
   });
 
   it("shows a confirmed PIN save when the editor roster refresh fails", async () => {

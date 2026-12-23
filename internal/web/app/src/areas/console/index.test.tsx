@@ -9,6 +9,7 @@ import {
   browseServerFolders,
   fetchBackupKeyStatus,
   fetchCapabilityStates,
+  fetchConsoleConfig,
   fetchLibraries,
   fetchLibraryHealth,
   fetchSetupState,
@@ -437,6 +438,53 @@ describe("Console IA conformance", () => {
     );
     expect(screen.getByLabelText("First-run checklist")).toBeVisible();
   });
+
+  it.each([
+    ["stay folded when no Library uses the plugin", "other", false],
+    ["open when a Library's plugin needs a key", "catalog", true],
+  ])(
+    "Common tasks %s, however late the Libraries answer (CORE-5036)",
+    async (_, pluginID, open) => {
+      vi.mocked(fetchConsoleConfig).mockResolvedValueOnce({
+        plugins: [
+          {
+            id: "catalog",
+            active: true,
+            scrapers: [
+              {
+                pluginID: "catalog",
+                scraperID: "catalog-movies",
+                displayName: "Example",
+                authRef: "example-api-key",
+                authStyle: "query",
+                credentialRequired: true,
+                credentialConfigured: false,
+                credentialStatus: "missing",
+              },
+            ],
+          },
+        ],
+      } as never);
+      let answer: (value: never) => void = () => {};
+      vi.mocked(fetchLibraries).mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve as typeof answer;
+        }),
+      );
+      renderConsole("/console");
+
+      const tasks = (await screen.findByRole("heading", { name: "Common tasks" })).closest(
+        "details",
+      );
+      await act(async () => {});
+      expect(tasks).not.toHaveAttribute("open");
+      await act(async () =>
+        answer([{ id: "lib-1", title: "Films", roots: [], pluginID }] as never),
+      );
+      expect(tasks?.open).toBe(open);
+      vi.mocked(fetchLibraries).mockResolvedValue([]);
+    },
+  );
 
   it("uses the Empty state family for an empty attention queue", async () => {
     vi.mocked(fetchSetupState).mockResolvedValueOnce({

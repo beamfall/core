@@ -125,6 +125,7 @@ function EntryPinSettings({ saving, setSaving }: SettingsSaveState) {
           pinSet={own.entryPinSet === true}
           busy={saving}
           setBusy={setSaving}
+          onSaving={() => setPinSaved(false)}
           onSaved={async () => {
             setPinSaved(true);
             await Promise.all([refresh(), refreshProfiles(own.id).catch(() => undefined)]);
@@ -154,12 +155,14 @@ function EntryPinForm({
   pinSet,
   busy,
   setBusy,
+  onSaving,
   onSaved,
 }: {
   profileID: string;
   pinSet: boolean;
   busy: boolean;
   setBusy: (busy: boolean) => void;
+  onSaving: () => void;
   onSaved: () => Promise<void>;
 }) {
   const t = useT();
@@ -172,6 +175,7 @@ function EntryPinForm({
         const signal = scope.current?.signal;
         if (!signal) throw new Error("the form has closed");
         setBusy(true);
+        onSaving();
         try {
           await setProfileEntryPin(profileID, pin, signal, { adminUnlock: false });
           signal.throwIfAborted();

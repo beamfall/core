@@ -421,6 +421,19 @@ describe("Plugins", () => {
     await waitFor(() => expect(within(card).queryByText("Key needed")).not.toBeInTheDocument());
   });
 
+  it("keeps an unused plugin's keys folded while the Libraries are still loading (CORE-5036)", async () => {
+    mockConsoleConfig({ ...config, plugins: [keyedPlugin] });
+    const libraries = deferred<Awaited<ReturnType<typeof fetchLibraries>>>();
+    vi.mocked(fetchLibraries).mockReturnValue(libraries.promise);
+    renderPanel();
+
+    const card = await screen.findByRole("article", { name: "Catalog Metadata" });
+    const keys = within(card).getByRole("heading", { name: /^Provider keys/ });
+    expect(keys.closest("details")).not.toHaveAttribute("open");
+    await act(async () => libraries.resolve([]));
+    expect(keys.closest("details")).not.toHaveAttribute("open");
+  });
+
   it("labels a key the plugin can match without as optional (CORE-2311)", async () => {
     const optional = {
       ...keyedPlugin,

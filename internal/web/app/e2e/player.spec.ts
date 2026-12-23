@@ -280,7 +280,7 @@ test("visual parity covers every migrated player widget state", async ({
     await restrictions.click();
     const sharedDialog = page.getByRole("dialog", { name: "Restrictions" });
     await expect(sharedDialog).toBeVisible();
-    const pin = sharedDialog.getByLabel("PIN");
+    const pin = sharedDialog.getByLabel("PIN", { exact: true });
     await expect(pin).toBeFocused();
     await expectVisualParity(page, testInfo, "shared-dialog-open-focused");
   }

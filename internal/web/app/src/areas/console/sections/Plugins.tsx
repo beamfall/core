@@ -235,7 +235,13 @@ export function Plugins({
     () => (profiles.data ?? []).filter((profile) => !profile.disabled),
     [profiles.data],
   );
-  const libraryPlugins = useMemo(() => libraryPluginIDs(libraries.data), [libraries.data]);
+  // No key counts as needed until the Library read answers or fails, so a slow
+  // answer never opens the key list of a plugin no Library uses.
+  const libraryPlugins = useMemo(
+    () =>
+      libraries.data || libraries.failed ? libraryPluginIDs(libraries.data) : new Set<string>(),
+    [libraries.data, libraries.failed],
+  );
   const librariesByPlugin = useMemo(() => {
     const map = new Map<string, LibrarySummary[]>();
     for (const lib of libraries.data ?? []) {
