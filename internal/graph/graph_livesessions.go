@@ -284,6 +284,9 @@ func (h *Handler) revokeDevice(ctx context.Context, scope auth.Scope, req reques
 		}
 		return RevokeDeviceResult{}, err
 	}
+	if h.offlinePacks != nil {
+		_ = h.offlinePacks.InvalidateDevice(context.WithoutCancel(ctx), store.DeviceID(id))
+	}
 	// Abort the revoked device's in-flight transcodes: terminate the transcodes
 	// of every session belonging to the revoked device. A revoked device with no
 	// live transcode (direct play, or no playback) aborts zero — the event-stream

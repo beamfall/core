@@ -1968,6 +1968,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return jobs.Result{}, photoExport.RunJob(ctx, job.Payload)
 	})
 	packHandlers := offlinepack.NewHTTPHandlers(offlinePacks, authService)
+	packHandlers.SetAuditRecorder(offlinePackAuditRecorder{recorder: observability.NewAuditLogger(logger)})
 	srv.SetPackHandlers(packHandlers.Authority, packHandlers.Manifest, packHandlers.Content, packHandlers.Key, packHandlers.Status)
 	graphHandler.SetOfflinePacks(offlinePacks)
 	srv.SetBuildMetadata("", cfg.SeedProfile, seedProfileVersion(cfg.SeedProfile))

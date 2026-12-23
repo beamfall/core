@@ -169,6 +169,9 @@ type Store interface {
 	OfflinePackDownloadGrantBinding(ctx context.Context, hash [sha256.Size]byte, target store.OfflinePackDownloadTarget, now time.Time) (store.OfflinePackDownloadBinding, error)
 	ConsumeOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, now time.Time) (bool, error)
 	BumpOfflinePackGeneration(ctx context.Context, id store.OfflinePackID, generation store.OfflinePackGeneration, now time.Time) (store.OfflinePack, error)
+	BumpOfflinePackGenerationForDevice(ctx context.Context, id store.DeviceID, now time.Time) ([]store.OfflinePackID, error)
+	BumpOfflinePackGenerationForProfile(ctx context.Context, id store.ProfileID, now time.Time) ([]store.OfflinePackID, error)
+	BumpOfflinePackGenerationAllBackup(ctx context.Context, now time.Time) ([]store.OfflinePackID, error)
 	VisibleMediaBatch(ctx context.Context, ids []store.MediaID, filter store.LibraryFilter) (map[store.MediaID]store.Media, error)
 	PrimaryMediaFile(ctx context.Context, id store.MediaID, filter store.LibraryFilter) (store.MediaFile, error)
 	MediaFilesForMedia(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.MediaFile, error)
@@ -189,6 +192,12 @@ type Store interface {
 	OfflinePackBuildsForProfile(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePackBuild, error)
 	WatchedMediaForProfile(ctx context.Context, profileID store.ProfileID) (map[store.MediaID]bool, error)
 	ProfilesWithReclaimWatched(ctx context.Context) ([]store.ProfileID, error)
+	OfflinePacksOwedInvalidation(ctx context.Context) ([]store.OfflinePackInvalidation, error)
+	PendingOfflinePackRemovals(ctx context.Context) ([]store.OfflinePackID, error)
+	ClearOfflinePackRemovals(ctx context.Context, ids []store.OfflinePackID) error
+	UncatalogedOfflinePackIDs(ctx context.Context, ids []store.OfflinePackID) ([]store.OfflinePackID, error)
+	OfflinePackStorageUsage(ctx context.Context, profileID store.ProfileID, deviceID store.DeviceID) (store.OfflinePackStorageUsage, error)
+	ListJobs(ctx context.Context, statuses ...store.JobStatus) ([]store.Job, error)
 }
 
 type DeviceKeyAttestationVerifier interface {
@@ -248,14 +257,17 @@ type Service struct {
 	attester        DeviceKeyAttestationVerifier
 	packRoot        string
 	buildByteBudget uint64
-	transcode       Transcoder
-	pipeTranscode   PipeTranscoder
-	pipeProbe       PipeDurationProbe
-	qualityKbps     QualityKbps
-	deviceMu        sync.RWMutex
-	devices         map[string]deviceRegistration
-	speedMu         sync.RWMutex
-	buildSpeeds     map[store.OfflinePackID]float64
+	quota           StorageQuota
+	// freeBytes reports the pack volume's free space; nil uses statfs.
+	freeBytes     func(path string) (uint64, error)
+	transcode     Transcoder
+	pipeTranscode PipeTranscoder
+	pipeProbe     PipeDurationProbe
+	qualityKbps   QualityKbps
+	deviceMu      sync.RWMutex
+	devices       map[string]deviceRegistration
+	speedMu       sync.RWMutex
+	buildSpeeds   map[store.OfflinePackID]float64
 
 	downloadGrantMu       sync.Mutex
 	downloadGrantWindow   time.Time
@@ -595,6 +607,25 @@ func WrapRecipientKID(req BuildPackRequest) (string, error) {
 	return kid, err
 }
 
+// ValidatePackWrapBinding reports whether a stored pack is bound to the
+// recipient key and wrap suite req names: the same suite-dispatched KID as
+// WrapRecipientKID and a WrappedCEK that parses as that suite's envelope. A
+// synchronous caller uses it so a hybrid BFKW v2 pack is never handed out as
+// (or checked against) the classical P-256 thumbprint.
+func ValidatePackWrapBinding(req BuildPackRequest, pack store.OfflinePack) error {
+	suite, kid, err := selectWrapRecipient(req)
+	if err != nil {
+		return err
+	}
+	if pack.DeviceKeyThumbprint != kid {
+		return fmt.Errorf("%w: pack is not sealed to the requesting device key", errInvalidOfflinePackBytes)
+	}
+	if err := parseWrappedEnvelopeForSuite(suite, pack.WrappedCEK); err != nil {
+		return fmt.Errorf("%w: pack wrap does not match the requested suite", errInvalidOfflinePackBytes)
+	}
+	return nil
+}
+
 func selectWrapRecipient(req BuildPackRequest) (string, string, error) {
 	if err := ValidateWrapCapability(req.WrapSuite, req.HybridDevicePublicKey); err != nil {
 		return "", "", err
@@ -687,6 +718,9 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err := os.MkdirAll(s.packRoot, 0o700); err != nil {
 		return store.OfflinePack{}, err
 	}
+	if err := s.admitStorage(ctx, scope, sources, quality); err != nil {
+		return store.OfflinePack{}, err
+	}
 	stageDir, err := os.MkdirTemp(s.packRoot, stageDirPrefix+string(packID)+"-*")
 	if err != nil {
 		return store.OfflinePack{}, err
@@ -707,6 +741,19 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	}
 	storageBytesTotal, err := uint64ToInt64(bytesTotal)
 	if err != nil {
+		return store.OfflinePack{}, err
+	}
+	// The transcodes' real sizes are known now: re-admit against the quotas,
+	// and require room for the largest item still to seal (staged bytes are
+	// already on disk and are freed item by item as each one seals).
+	if err := s.checkQuota(ctx, scope, bytesTotal); err != nil {
+		return store.OfflinePack{}, err
+	}
+	var largest uint64
+	for _, source := range sources {
+		largest = max(largest, source.size)
+	}
+	if err := s.checkFreeSpace(largest); err != nil {
 		return store.OfflinePack{}, err
 	}
 
@@ -822,6 +869,9 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 			return store.OfflinePack{}, err
 		}
 		items[i].CiphertextPath = path
+		// Sealed: this item's transcode is no longer needed, so the build's
+		// peak disk use is one staged item beyond the sealed ones.
+		releaseTranscode(&sources[i])
 		progress.step()
 	}
 	scopeTemplate := GrantClaims{
