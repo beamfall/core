@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchClientPrefs } from "@/lib/graphql";
@@ -9,11 +9,11 @@ import { MediaBookmarks } from "./MediaBookmarks";
 
 vi.mock("@/lib/graphql", () => ({ fetchClientPrefs: vi.fn() }));
 
-function mount(playable?: boolean) {
+function mount(playable?: boolean, onPlayAt?: (seconds: number) => void) {
   render(
     <MemoryRouter>
       <I18nProvider initialLocale="en">
-        <MediaBookmarks mediaID="m1" playable={playable} />
+        <MediaBookmarks mediaID="m1" playable={playable} onPlayAt={onPlayAt} />
       </I18nProvider>
     </MemoryRouter>,
   );
@@ -59,4 +59,12 @@ describe("MediaBookmarks", () => {
     await vi.waitFor(() => expect(fetchClientPrefs).toHaveBeenCalled());
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
   });
+});
+
+it("uses the chosen playback source instead of a local watch link", async () => {
+  const play = vi.fn();
+  mount(true, play);
+  fireEvent.click(await screen.findByText("Guest intro"));
+  expect(play).toHaveBeenCalledWith(754);
+  expect(screen.queryByRole("link")).toBeNull();
 });

@@ -19,6 +19,7 @@ import {
   partyStart,
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import type { SongCatalog } from "../lib/mergedSongbook";
 import { PartyPeople, PartyRotation, useSkipUndo } from "../party/HostLive";
 import { anchorTargetMS, stagePath, stageWindowName } from "../party/partySync";
 import { type RunPartyOp, usePartyHost } from "../party/usePartyHost";
@@ -30,12 +31,20 @@ import "./karaoke-library.css";
 // party rail, so a host finds songs, adds them for singers and runs the
 // rotation on one page. The full host page (/party) keeps the stage screens,
 // tempo and key, and the session settings.
-export function KaraokeLibraryView({ libraryID }: { libraryID: string }) {
+export function KaraokeLibraryView({
+  libraryID,
+  hostIDs = [libraryID],
+  catalog,
+}: {
+  libraryID: string;
+  hostIDs?: string[];
+  catalog?: SongCatalog;
+}) {
   const t = useT();
   const { session, loadError, notice, serverNow, run } = usePartyHost();
   return (
     <div className="bf-karaoke bf-show-desk">
-      <KaraokeSongbook libraryID={libraryID} session={session} run={run} />
+      <KaraokeSongbook catalog={catalog} libraryID={libraryID} session={session} run={run} />
       <aside className="bf-karaoke-rail" aria-label={t("karaokeRailLabel")}>
         {notice && (
           <p
@@ -51,7 +60,13 @@ export function KaraokeLibraryView({ libraryID }: { libraryID: string }) {
             {t("partyHostLoadError")}
           </p>
         ) : session === undefined ? null : session === null ? (
-          <PartyStart libraryID={libraryID} run={run} />
+          hostIDs.length ? (
+            <PartyStart libraryIDs={hostIDs} run={run} />
+          ) : (
+            <Link to="/party" className="bf-party-link">
+              {t("karaokeFullControls")}
+            </Link>
+          )
         ) : (
           <>
             <Link to="/party" className="bf-party-link bf-karaoke-full">
@@ -68,7 +83,7 @@ export function KaraokeLibraryView({ libraryID }: { libraryID: string }) {
   );
 }
 
-function PartyStart({ libraryID, run }: { libraryID: string; run: RunPartyOp }) {
+function PartyStart({ libraryIDs, run }: { libraryIDs: string[]; run: RunPartyOp }) {
   const t = useT();
   const [starting, setStarting] = useState(false);
   return (
@@ -80,9 +95,7 @@ function PartyStart({ libraryID, run }: { libraryID: string; run: RunPartyOp }) 
           disabled={starting}
           onClick={async () => {
             setStarting(true);
-            await run(() =>
-              partyStart({ libraryIDs: [libraryID], fairness: "round-robin", autoAdd: false }),
-            );
+            await run(() => partyStart({ libraryIDs, fairness: "round-robin", autoAdd: false }));
             setStarting(false);
           }}
         >

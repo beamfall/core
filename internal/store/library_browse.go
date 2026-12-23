@@ -253,6 +253,15 @@ func (c libraryBrowseCandidate) titleKey() string {
 	return c.item.Title
 }
 
+// Merged library pages need the same title tie-breaker as the issuing store.
+func (q LibraryBrowseQuery) needsBrowseTitleKey() bool {
+	switch q.Sort {
+	case "", LibraryBrowseSortTitle, LibraryBrowseSortYear, LibraryBrowseSortDuration, LibraryBrowseSortAudienceScore, LibraryBrowseSortField:
+		return true
+	}
+	return false
+}
+
 // ValidLibraryBrowseSort reports whether sortKey is a known sort ("" is title).
 func ValidLibraryBrowseSort(sortKey string) bool {
 	switch sortKey {
@@ -452,6 +461,9 @@ func (s *Store) libraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		result.Items = make([]SourceItem, len(page))
 		for i, c := range page {
 			result.Items[i] = c.item
+			if key := strings.ToLower(c.titleKey()); query.needsBrowseTitleKey() && key != strings.ToLower(c.item.Title) {
+				result.Items[i].BrowseTitleKey = key
+			}
 		}
 	}
 	if err := s.annotateLibraryItemsLocked(ctx, reader, filter, query.ProfileID, result.Items); err != nil {

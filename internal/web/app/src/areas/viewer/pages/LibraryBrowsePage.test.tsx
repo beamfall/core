@@ -1,3 +1,4 @@
+import * as virtualGrid from "../components/useVirtualGrid";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,7 +9,7 @@ import { fetchMutes } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { notifyEngagementChanged } from "../actions/engagementSync";
-import { BROWSE_SEARCH_DEBOUNCE_MS } from "../components/LibraryBrowseToolbar";
+import { BROWSE_SEARCH_DEBOUNCE_MS, BrowseSearch } from "../components/LibraryBrowseToolbar";
 import { letterRailOwner } from "../components/LibraryLetterRail";
 import { fetchLibraryItems, type LibraryItemsRequest } from "../lib/libraryBrowse";
 import { LibraryBrowsePage } from "./LibraryBrowsePage";
@@ -37,6 +38,7 @@ vi.mock("@/lib/session", () => ({
     manifest: {
       navigation: [
         { id: "films", view: "layout", layoutID: "l", libraryID: "lib", title: { en: "Films" } },
+        { id: "music", view: "layout", layoutID: "m", libraryID: "lib-m", title: { en: "Music" } },
         { id: "songs", view: "layout", layoutID: "k", libraryID: "lib-k", title: { en: "Songs" } },
         {
           id: "photos",
@@ -48,6 +50,7 @@ vi.mock("@/lib/session", () => ({
       ],
       libraries: [
         { id: "lib", pluginID: "films" },
+        { id: "lib-m", pluginID: "music" },
         { id: "lib-k", pluginID: "karaoke" },
         { id: "lib-p", pluginID: "photos" },
       ],
@@ -179,6 +182,34 @@ describe("Library browse", { timeout: 20_000 }, () => {
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/n/films/all"));
     expect(await screen.findByText("1,200 items")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Remove filter/ })).toBeNull();
+  });
+
+  it("keeps newer input when an earlier search commit arrives late", async () => {
+    const user = userEvent.setup();
+    const commit = vi.fn();
+    const box = (value: string) => (
+      <I18nProvider>
+        <BrowseSearch value={value} label="Search" onCommit={commit} />
+      </I18nProvider>
+    );
+    const { rerender } = render(box(""));
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "n");
+    await waitFor(() => expect(commit).toHaveBeenCalledWith("n"));
+    await user.type(search, "o{Enter}w");
+    expect(commit).toHaveBeenCalledWith("no");
+    rerender(box("n"));
+    expect(search).toHaveValue("now");
+    rerender(box("no"));
+    expect(search).toHaveValue("now");
+    await waitFor(() => expect(commit).toHaveBeenCalledWith("now"));
+    rerender(box("now"));
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    await user.type(search, "x");
+    rerender(box(""));
+    expect(search).toHaveValue("x");
+    rerender(box("external"));
+    expect(search).toHaveValue("external");
   });
 
   it("searches the whole library from the toolbar, debounced, and keeps it in the URL (CORE-2568)", async () => {
@@ -687,6 +718,51 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(screen.getByText("1,200 items")).toBeInTheDocument();
   });
 
+  it("seeks within 300,000 tracks and refetches an evicted page on return", async () => {
+    let start = 0;
+    const viewport = vi
+      .spyOn(virtualGrid, "useVirtualGrid")
+      .mockImplementation(({ itemCount }) => ({
+        startIndex: start,
+        endIndex: Math.min(itemCount, start + 24),
+        topPad: 0,
+        bottomPad: 0,
+      }));
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => ({
+      ...pageFor({ ...request, offset: 0 }),
+      total: 300000,
+      letters: [],
+      items: pageFor({ ...request, offset: 0 }).items.map((item, i) => ({
+        ...item,
+        mediaClass: "audio",
+        id: "track-" + (request.offset + i),
+        title: "Track " + (request.offset + i),
+      })),
+    }));
+    try {
+      const view = () => (
+        <I18nProvider>
+          <MemoryRouter initialEntries={["/n/music/all"]}>
+            <Routes>
+              <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+            </Routes>
+          </MemoryRouter>
+        </I18nProvider>
+      );
+      const ui = render(view());
+      for (const offset of [0, 150000, 299900, 0]) {
+        start = offset;
+        ui.rerender(view());
+        await screen.findByText("Track " + offset);
+        expect(document.querySelectorAll(".bf-card").length).toBeLessThanOrEqual(24);
+      }
+      expect(vi.mocked(fetchLibraryItems).mock.calls.map(([q]) => q.offset)).toEqual([
+        0, 150000, 299900, 0,
+      ]);
+    } finally {
+      viewport.mockRestore();
+    }
+  });
   function renderBrowse(url: string) {
     render(
       <I18nProvider>

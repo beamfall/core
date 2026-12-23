@@ -291,6 +291,13 @@ async function generate(station: StationSeed, seed: string) {
   return data.stationGenerate;
 }
 
+export function previewPreset(libraryID: string, seedID: string, hourOfDay?: number) {
+  return generate(
+    { seedKind: "preset", seedID, rules: { libraryID }, tuning: { hourOfDay } },
+    randomSeed(),
+  );
+}
+
 // --- The active Station, one per browser tab, in memory only ---------------
 
 interface Active {

@@ -3,7 +3,11 @@ import {
   Maximize2,
   Pause,
   Play,
+  RotateCcw,
+  RotateCw,
+  SkipBack,
   SkipForward,
+  Volume1,
   Volume2,
   VolumeX,
   X,
@@ -13,18 +17,23 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type RefObject,
+  useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 import { Link, useInRouterContext } from "react-router";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { registerDockedTransport } from "../lib/dockedTransport";
 import { formatAriaTime, formatClockTime, playbackDurationSeconds } from "../lib/transport";
 import { useRemotePlayerTarget } from "../remote/remoteControl";
 import { listenerMuted, setListenerMuted } from "./listenerMute";
 import { NeighbourTip } from "./NeighbourTip";
 import type { PartPlayback } from "./partTimeline";
-import { savePlayerVolume } from "./playerVolume";
+import { loadPlayerVolume, savePlayerVolume, setPlayerVolume } from "./playerVolume";
 import { fadeBaseVolume } from "./trackFade";
 import {
   handBack,
@@ -35,7 +44,9 @@ import {
   seekGapless,
 } from "./useGaplessAudio";
 import { useWaveform, type WaveformInput } from "./useWaveform";
+import { VolumeSlider } from "./VolumeSlider";
 import { markViewerIntent } from "./viewerIntent";
+import { seekFromControls } from "./viewerSeek";
 import { WaveformBars } from "./WaveformBars";
 
 // The docked mini player (CORE-1633): the audio Media playing while the
@@ -60,6 +71,9 @@ export function MiniPlayer({
   onNext,
   nextTitle,
   onPrevious,
+  previousTitle,
+  skipBack,
+  skipForward,
   onOpen,
   onStop,
   onRestart,
@@ -84,6 +98,9 @@ export function MiniPlayer({
   onNext?: () => void;
   /** The queue's next title, named on Next as the full player does. */
   nextTitle?: string;
+  previousTitle?: string;
+  skipBack?: number;
+  skipForward?: number;
   onPrevious?: () => void;
   onOpen: () => void;
   onStop: () => void;
@@ -98,6 +115,48 @@ export function MiniPlayer({
   const t = useT();
   const [paused, setPaused] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [volumeOpen, openVolume] = useState(false);
+  const volumeGroup = useRef<HTMLDivElement>(null);
+  const volumeButton = useRef<HTMLButtonElement>(null);
+  const touchOpen = useRef(false);
+  const dragging = useRef(false);
+  const volumeID = useId();
+  const level = muted ? 0 : volume;
+  const VolumeIcon = level === 0 ? VolumeX : level < 0.5 ? Volume1 : Volume2;
+  useEffect(() => {
+    if (!volumeOpen) return;
+    function outside(event: Event) {
+      if (!volumeGroup.current?.contains(event.target as Node)) openVolume(false);
+    }
+    function release(event: globalThis.PointerEvent) {
+      if (!dragging.current) return;
+      dragging.current = false;
+      if (
+        event.pointerType === "mouse" &&
+        !volumeGroup.current?.matches(":hover, :has(:focus-visible)")
+      )
+        openVolume(false);
+    }
+    function dismiss(event: globalThis.KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      if (volumeGroup.current?.contains(document.activeElement))
+        volumeButton.current?.focus({ preventScroll: true });
+      openVolume(false);
+    }
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", release, true);
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", dismiss, true);
+    return () => {
+      dragging.current = false;
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("pointercancel", release, true);
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", dismiss, true);
+    };
+  }, [volumeOpen]);
   const [time, setTime] = useState({ current: 0, duration: 0 });
   const [failedArtwork, setFailedArtwork] = useState("");
   // Song seconds a drag on the seek strip is previewing; it seeks on release.
@@ -113,6 +172,7 @@ export function MiniPlayer({
       lastSyncedPaused = nextPaused;
       setPaused(nextPaused);
       setMuted(listenerMuted(video));
+      setVolume(fadeBaseVolume(video));
       const baseDuration = playbackDurationSeconds(durationSeconds, video.duration * songScale);
       setTime({
         current:
@@ -171,7 +231,7 @@ export function MiniPlayer({
     seek: multipart?.seek,
   });
 
-  function togglePlay() {
+  const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
     if (mediaID && isGaplessPlaying(video, mediaID)) {
@@ -187,15 +247,44 @@ export function MiniPlayer({
     }
     if (video.paused) video.play()?.catch(() => {});
     else video.pause();
-  }
+  }, [videoRef, mediaID, multipart, songScale]);
 
+  useLayoutEffect(
+    () => registerDockedTransport({ mediaID, paused, toggle: togglePlay }),
+    [mediaID, paused, togglePlay],
+  );
+
+  function adjustVolume(next: number) {
+    const video = videoRef.current;
+    if (!video) return;
+    const value = setPlayerVolume(video, next);
+    setVolume(value.volume);
+    setMuted(value.muted);
+  }
   function toggleMute() {
     const video = videoRef.current;
     if (!video) return;
+    if (video.volume === 0 && !listenerMuted(video)) {
+      const restored = setPlayerVolume(video, loadPlayerVolume().volume || 0.5);
+      setVolume(restored.volume);
+      setMuted(restored.muted);
+      return;
+    }
     setListenerMuted(video, !listenerMuted(video));
     const nextMuted = listenerMuted(video);
     setMuted(nextMuted);
     savePlayerVolume({ muted: nextMuted, volume: fadeBaseVolume(video) });
+  }
+
+  function skip(seconds: number) {
+    const video = videoRef.current;
+    if (!video) return;
+    const current =
+      multipart?.position() ??
+      (mediaID && isGaplessPlaying(video, mediaID)
+        ? heardTime(video, mediaID)
+        : video.currentTime) * songScale;
+    seekTo((Number.isFinite(current) ? current : time.current) + seconds);
   }
 
   function seekTo(songSeconds: number) {
@@ -204,7 +293,7 @@ export function MiniPlayer({
     const clamped = Math.max(0, Math.min(time.duration, songSeconds));
     // A Watch Party keeps this seek rather than correcting it back (CORE-1677).
     markViewerIntent();
-    if (multipart) multipart.seek(clamped);
+    if (multipart) seekFromControls(video, clamped, multipart);
     else {
       const gaplessActive = Boolean(mediaID && isGaplessPlaying(video, mediaID));
       const targetStreamSeconds = clamped / songScale;
@@ -213,13 +302,13 @@ export function MiniPlayer({
       } else if (gaplessActive) {
         pauseGapless(video, mediaID);
         handBack(video);
-        video.currentTime = targetStreamSeconds;
+        seekFromControls(video, targetStreamSeconds);
         if (video.paused) {
           const started = video.play();
           if (started && typeof started.catch === "function") void started.catch(() => {});
         }
       } else {
-        video.currentTime = targetStreamSeconds;
+        seekFromControls(video, targetStreamSeconds);
       }
     }
     setTime((prev) => ({ ...prev, current: clamped }));
@@ -332,6 +421,38 @@ export function MiniPlayer({
         {formatClockTime(shown)} / {formatClockTime(time.duration)}
       </span>
       <div className="bf-mini-controls">
+        <span className="bf-neighbour">
+          <button
+            type="button"
+            className="bf-mini-button"
+            aria-label={
+              !onPrevious
+                ? t("mediaDetailStartOver")
+                : previousTitle
+                  ? t("previousInQueueNamed", { title: previousTitle })
+                  : t("previousInQueue")
+            }
+            disabled={!onPrevious && !seekable}
+            onClick={onPrevious ?? (() => seekTo(0))}
+          >
+            <SkipBack aria-hidden />
+          </button>
+          {onPrevious && previousTitle && (
+            <NeighbourTip eyebrow={t("previousInQueue")} title={previousTitle} />
+          )}
+        </span>
+        {skipBack != null && (
+          <button
+            type="button"
+            className="bf-mini-button"
+            disabled={!seekable}
+            aria-label={t("seekBackSeconds", { seconds: skipBack })}
+            title={t("seekBackSeconds", { seconds: skipBack })}
+            onClick={() => skip(-skipBack)}
+          >
+            <RotateCcw aria-hidden />
+          </button>
+        )}
         <button
           type="button"
           className="bf-mini-button bf-mini-primary"
@@ -340,6 +461,18 @@ export function MiniPlayer({
         >
           {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
         </button>
+        {skipForward != null && (
+          <button
+            type="button"
+            className="bf-mini-button"
+            disabled={!seekable}
+            aria-label={t("seekForwardSeconds", { seconds: skipForward })}
+            title={t("seekForwardSeconds", { seconds: skipForward })}
+            onClick={() => skip(skipForward)}
+          >
+            <RotateCw aria-hidden />
+          </button>
+        )}{" "}
         <span className="bf-neighbour">
           <button
             type="button"
@@ -352,16 +485,70 @@ export function MiniPlayer({
           </button>
           {onNext && nextTitle && <NeighbourTip eyebrow={t("nextInQueue")} title={nextTitle} />}
         </span>
-        <button
-          type="button"
-          className="bf-mini-button bf-mini-mute"
-          aria-label={muted ? t("unmute") : t("mute")}
-          title={muted ? t("unmute") : t("mute")}
-          aria-pressed={muted}
-          onClick={toggleMute}
+        <div
+          className="bf-mini-volume"
+          ref={volumeGroup}
+          onPointerEnter={(e) => {
+            if (e.pointerType === "mouse") openVolume(true);
+          }}
+          onPointerLeave={(e) => {
+            if (
+              e.pointerType === "mouse" &&
+              !dragging.current &&
+              !e.currentTarget.matches(":has(:focus-visible)")
+            )
+              openVolume(false);
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) openVolume(false);
+          }}
         >
-          {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
-        </button>
+          <button
+            type="button"
+            className="bf-mini-button bf-mini-mute"
+            ref={volumeButton}
+            aria-label={muted ? t("unmute") : t("mute")}
+            title={muted ? t("unmute") : t("mute")}
+            aria-pressed={muted}
+            aria-expanded={volumeOpen}
+            aria-controls={volumeOpen ? volumeID : undefined}
+            onFocus={(e) => {
+              if (e.currentTarget.matches(":focus-visible")) openVolume(true);
+            }}
+            onPointerDown={(e) => {
+              touchOpen.current = e.pointerType === "touch" && !volumeOpen;
+            }}
+            onClick={(e) => {
+              if (e.detail && touchOpen.current) openVolume(true);
+              else toggleMute();
+              touchOpen.current = false;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                e.preventDefault();
+                e.stopPropagation();
+                openVolume(true);
+                adjustVolume(Math.round(level * 20 + (e.key === "ArrowUp" ? 1 : -1)) / 20);
+              }
+            }}
+          >
+            <VolumeIcon aria-hidden />
+          </button>
+          {volumeOpen && (
+            <div
+              id={volumeID}
+              className="bf-mini-volume-popup"
+              onPointerDownCapture={() => {
+                dragging.current = true;
+              }}
+            >
+              <div className="bf-mini-volume-panel">
+                <span aria-hidden>{Math.round(level * 100)}%</span>
+                <VolumeSlider vertical volumeLevel={level} setVolume={adjustVolume} />
+              </div>
+            </div>
+          )}
+        </div>
         <button
           type="button"
           className="bf-mini-button bf-mini-open"

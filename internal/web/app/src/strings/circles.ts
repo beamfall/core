@@ -1,5 +1,12 @@
 export const circlesStrings = {
   en: {
+    circlePlayShown: "Play {count} available tracks",
+    circleWatchlist: "Watchlist",
+    circlePersonal: "My library",
+    circleSpecsUnknown: "Specs unavailable",
+    circleAutomatic: "Automatic · Change the name or sources to customize this library.",
+    circleCustomized: "Custom · Your saved name and sources take priority.",
+    circleRestoreAuto: "Restore automatic grouping ({name})",
     circleTitle: "Circles",
     circleHome: "Home",
     circleMergeHelp:
@@ -38,6 +45,14 @@ export const circlesStrings = {
     circleBindingTooLarge: "This merged library exceeds the profile preference size limit.",
   },
   fr: {
+    circlePlayShown: "Lire les {count} pistes disponibles",
+    circleWatchlist: "Ma liste",
+    circlePersonal: "Ma bibliothèque",
+    circleSpecsUnknown: "Caractéristiques indisponibles",
+    circleAutomatic:
+      "Automatique · Modifiez le nom ou les sources pour personnaliser cette bibliothèque.",
+    circleCustomized: "Personnalisée · Le nom et les sources enregistrés sont prioritaires.",
+    circleRestoreAuto: "Rétablir le regroupement automatique ({name})",
     circleTitle: "Circles",
     circleHome: "Accueil",
     circleMergeHelp:
@@ -82,6 +97,13 @@ export const circlesStrings = {
       "Cette bibliothèque fusionnée dépasse la taille maximale des préférences du profil.",
   },
   de: {
+    circlePlayShown: "{count} verfügbare Titel abspielen",
+    circleWatchlist: "Merkliste",
+    circlePersonal: "Meine Mediathek",
+    circleSpecsUnknown: "Technische Daten nicht verfügbar",
+    circleAutomatic: "Automatisch · Name oder Quellen ändern, um die Bibliothek anzupassen.",
+    circleCustomized: "Angepasst · Gespeicherte Namen und Quellen haben Vorrang.",
+    circleRestoreAuto: "Automatisch gruppieren ({name})",
     circleTitle: "Circles",
     circleHome: "Startseite",
     circleMergeHelp:
@@ -126,6 +148,14 @@ export const circlesStrings = {
       "Diese zusammengeführte Bibliothek überschreitet das Größenlimit für Profileinstellungen.",
   },
   es: {
+    circlePlayShown: "Reproducir {count} pistas disponibles",
+    circleWatchlist: "Mi lista",
+    circlePersonal: "Mi biblioteca",
+    circleSpecsUnknown: "Especificaciones no disponibles",
+    circleAutomatic:
+      "Automática · Cambia el nombre o las fuentes para personalizar esta biblioteca.",
+    circleCustomized: "Personalizada · El nombre y las fuentes guardados tienen prioridad.",
+    circleRestoreAuto: "Restaurar agrupación automática ({name})",
     circleTitle: "Circles",
     circleHome: "Inicio",
     circleMergeHelp:
@@ -170,6 +200,13 @@ export const circlesStrings = {
       "Esta biblioteca combinada supera el límite de tamaño de las preferencias del perfil.",
   },
   pt: {
+    circlePlayShown: "Reproduzir {count} faixas disponíveis",
+    circleWatchlist: "Minha lista",
+    circlePersonal: "Minha biblioteca",
+    circleSpecsUnknown: "Especificações indisponíveis",
+    circleAutomatic: "Automática · Altere o nome ou as fontes para personalizar esta biblioteca.",
+    circleCustomized: "Personalizada · O nome e as fontes guardados têm prioridade.",
+    circleRestoreAuto: "Restaurar agrupamento automático ({name})",
     circleTitle: "Circles",
     circleHome: "Início",
     circleMergeHelp:

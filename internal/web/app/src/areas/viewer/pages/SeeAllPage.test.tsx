@@ -131,6 +131,24 @@ describe("See All opened without navigation state", () => {
 });
 
 describe("See All rendering contract", () => {
+  it("moves the four-page window back without replaying earlier pages", async () => {
+    const offsets: number[] = [];
+    vi.mocked(fetchSectionItems).mockImplementation(async (_section, request) => {
+      const offset = request?.paging?.offset ?? 0;
+      offsets.push(offset);
+      return rows
+        .slice(0, 60)
+        .map((row, i) => ({ ...row, id: "m" + (offset + i), title: "Item " + (offset + i) }));
+    });
+    const user = userEvent.setup();
+    renderSeeAll(context);
+    await screen.findByRole("link", { name: "Item 0" });
+    for (let i = 0; i < 5; i++) await user.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: "Item 120" });
+    await user.click(screen.getByRole("button", { name: "Show earlier results" }));
+    await screen.findByRole("link", { name: "Item 60" });
+    expect(offsets).toEqual([0, 60, 120, 180, 240, 300, 60]);
+  });
   it("windows the accumulated result grid while retaining total set semantics", async () => {
     vi.mocked(fetchSectionItems)
       .mockResolvedValueOnce(rows.slice(0, 60))

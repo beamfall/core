@@ -155,6 +155,15 @@ afterEach(() => {
 const SLOW_FLOW_TIMEOUT = 15_000;
 
 describe("Library views (CORE-2362)", () => {
+  it("uses the same Tracks fallback as linked Music when the index omits the label", async () => {
+    vi.mocked(fetchLibraryEntities).mockImplementation(async (request) => ({
+      ...entitiesPage(request),
+      allLabel: undefined,
+    }));
+    renderAt("/n/tunes/all");
+    const group = await screen.findByRole("group", { name: "Browse by" });
+    expect(within(group).getByRole("button", { name: "Tracks" })).toBeInTheDocument();
+  });
   it("paints a Library opened again from its cached read and reads it afresh behind it (CORE-3064)", async () => {
     vi.mocked(cachedLibraryEntities).mockImplementation((request) => {
       const page = entitiesPage({ ...request, kind: request.kind ?? "maker" });

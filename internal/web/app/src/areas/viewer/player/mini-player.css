@@ -260,7 +260,7 @@ a.bf-mini-artwork:hover img {
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 700px) {
   .bf-mini-player {
     gap: 10px;
     padding-inline: 12px 4px;
@@ -300,4 +300,66 @@ a.bf-mini-artwork:hover img {
   .bf-mini-button:not(:disabled):active {
     transform: scale(0.94);
   }
+}
+
+@media (max-width: 510px) {
+  :root {
+    --bf-mini-height: calc(116px + env(safe-area-inset-bottom, 0px));
+  }
+  .bf-mini-player {
+    flex-wrap: wrap;
+    gap: 0 10px;
+    padding-inline: 8px;
+  }
+  .bf-mini-controls {
+    flex-basis: 100%;
+    justify-content: space-evenly;
+  }
+  .bf-mini-button {
+    width: min(36px, 11.5vw);
+  }
+}
+
+.bf-mini-volume {
+  position: relative;
+}
+.bf-mini-volume-popup {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: 100%;
+  transform: translateX(-50%);
+  /* A continuous hover target between the speaker and its slider. */
+  padding-bottom: 10px;
+}
+.bf-mini-volume-panel {
+  position: relative;
+  width: 52px;
+  height: min(176px, 48vh);
+  padding-top: 10px;
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 16%, transparent);
+  border-radius: 18px;
+  background: color-mix(in oklab, var(--scrim) 97%, transparent);
+  box-shadow: 0 6px 24px color-mix(in oklab, var(--scrim) 32%, transparent);
+  color: var(--on-scrim);
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.bf-mini-volume-panel .bf-slider-control {
+  inset: 38px 0 18px;
+  justify-content: center;
+}
+.bf-mini-volume-panel .bf-slider-track {
+  width: 5px;
+  height: 100%;
+}
+.bf-mini-volume-panel .bf-slider-indicator {
+  position: absolute;
+  inset: auto 0 0;
+  background: var(--on-scrim);
+}
+.bf-mini-volume-panel .bf-slider-thumb {
+  background: var(--on-scrim);
+  box-shadow: 0 1px 6px var(--scrim);
 }

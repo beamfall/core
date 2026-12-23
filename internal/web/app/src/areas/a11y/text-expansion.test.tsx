@@ -254,7 +254,9 @@ const CLIP_UTILITY =
 // image wrappers take `overflow-hidden` to clip the zoomed or cropped image (no text inside). The
 // pane caption takes one `truncate` on the photo title; CSS ellipsis only, and the full title
 // stays in the DOM text node for AT.
-const CLIP_BASELINE = 77;
+// CORE-4726: +1 for the ServerSection toggle. CSS ellipsis leaves the
+// full label in the button's accessible name alongside a decorative icon.
+const CLIP_BASELINE = 78;
 
 function tsSources(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

@@ -1,4 +1,4 @@
-import { Ban, Play } from "lucide-react";
+import { Ban, Pause, Play } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { ActionTooltip } from "@/components/ui/tooltip";
@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { itemTargetFor } from "../actions";
 import { activateLink } from "../lib/activateLink";
+import { useDockedTransport } from "../lib/dockedTransport";
 import { mediaPath } from "../lib/mediaAddress";
 import { mediaLinkState } from "../lib/mediaDetail";
 import {
@@ -36,6 +37,7 @@ export function ContainerTracks({
   currentID,
   sequenced = false,
   headerAction,
+  renderRow,
 }: {
   tracks: readonly TrackRow[];
   /** The section heading; defaults to the list label. */
@@ -46,9 +48,19 @@ export function ContainerTracks({
   sequenced?: boolean;
   /** Optional trailing header control (e.g. inline search). */
   headerAction?: ReactNode;
+  /** A source-specific action must not put a remote ID in the local player queue. */
+  renderRow?: (track: TrackRow) => ReactNode;
 }) {
   const t = useT();
-  const queue = sequenced ? null : audioQueue(tracks.map((track) => track.item));
+  const queue = sequenced || renderRow ? null : audioQueue(tracks.map((track) => track.item));
+  const list = (rows: TrackRow[], label: string) =>
+    renderRow ? (
+      <ol key={label} className="bf-track-list" aria-label={label}>
+        {rows.map(renderRow)}
+      </ol>
+    ) : (
+      <TrackList key={label} rows={rows} queue={queue} label={label} currentID={currentID} />
+    );
   return (
     <section className="bf-section flex flex-col gap-3">
       <div className="bf-tracks-header">
@@ -58,25 +70,33 @@ export function ContainerTracks({
         {headerAction}
       </div>
       {trackGroups(tracks).map(({ group, rows: groupRows }) => {
-        if (group === undefined)
-          return (
-            <TrackList
-              key="all"
-              rows={groupRows}
-              queue={queue}
-              label={t("trackListLabel")}
-              currentID={currentID}
-            />
-          );
+        if (group === undefined) return list(groupRows, t("trackListLabel"));
         const heading = t("trackGroupLabel", { number: group });
         return (
           <div key={group} className="bf-track-group">
             <h3 className="bf-track-group-title">{heading}</h3>
-            <TrackList rows={groupRows} queue={queue} label={heading} currentID={currentID} />
+            {list(groupRows, heading)}
           </div>
         );
       })}
     </section>
+  );
+}
+
+export function TrackCopy({ row, playing = false }: { row: TrackRow; playing?: boolean }) {
+  const t = useT();
+  return (
+    <>
+      <span className="bf-track-number">{row.number}</span>
+      <span className="bf-track-copy">
+        <span className="bf-track-heading">
+          <span className="bf-track-title">{row.item.title}</span>
+          {playing && <span className="bf-track-playing">{t("playingNow")}</span>}
+        </span>
+        {row.artist && <span className="bf-track-artist">{row.artist}</span>}
+      </span>
+      <span className="bf-track-duration">{formatDuration(row.durationSeconds)}</span>
+    </>
   );
 }
 
@@ -103,6 +123,7 @@ export function TrackList({
   const t = useT();
   const navigate = useNavigate();
   const host = usePlayerHost();
+  const transport = useDockedTransport();
   const identity = useViewerIdentity();
   const { isSkipped, toggleAlwaysSkip } = useAlwaysSkipTracks(identity);
 
@@ -110,13 +131,18 @@ export function TrackList({
     <ol className="bf-track-list" aria-label={label}>
       {rows.map((row) => {
         const { item } = row;
+        const active = !item.locked && transport?.mediaID === item.id ? transport : null;
+        const playing = active && !active.paused;
+        const actionLabel = playing
+          ? [t("pause"), item.title].join(" · ")
+          : t("trackPlay", { title: item.title });
         const skipped = isSkipped(item.id);
         const skipTitle = skipped ? t("stopSkipping") : t("alwaysSkip");
         const skipLabel = skipped
           ? t("stopSkippingTrack", { title: item.title })
           : t("alwaysSkipTrack", { title: item.title });
         const rowQueue = queue ?? audioQueue([item]);
-        const duration = formatDuration(row.durationSeconds);
+
         const path = mediaPath("media", item.id);
         const watchPath = mediaPath("watch", item.id);
         const openDetails = () =>
@@ -127,26 +153,29 @@ export function TrackList({
               ...(skipped ? { allowSkipped: true } : {}),
             },
           });
-        const play = () => {
-          const nextState = {
-            ...playState(identity, rowQueue, item),
-            ...(skipped ? { allowSkipped: true } : {}),
-          };
-          if (host?.playDocked) {
-            host.playDocked({
-              mediaId: item.id,
-              state: nextState,
-              search: "",
-              titleSelectionEpoch: Date.now(),
-            });
-            return;
-          }
-          navigate(watchPath, { state: nextState });
-        };
+        const play =
+          active?.toggle ??
+          (() => {
+            const nextState = {
+              ...playState(identity, rowQueue, item),
+              ...(skipped ? { allowSkipped: true } : {}),
+            };
+            if (host?.playDocked) {
+              host.playDocked({
+                mediaId: item.id,
+                state: nextState,
+                search: "",
+                titleSelectionEpoch: Date.now(),
+              });
+              return;
+            }
+            navigate(watchPath, { state: nextState });
+          });
         return (
           <li
             key={item.id}
             className="bf-card-shell bf-track"
+            data-playback={active ? (playing ? "playing" : "paused") : undefined}
             data-current={item.id === currentID ? "" : undefined}
             data-skipped={skipped ? "true" : undefined}
           >
@@ -158,30 +187,29 @@ export function TrackList({
               onPointerEnter={item.locked ? undefined : preloadPlayer}
               onFocus={item.locked ? undefined : preloadPlayer}
             >
-              <span className="bf-track-number">{row.number}</span>
-              <span className="bf-track-copy">
-                <span className="bf-track-title">{item.title}</span>
-                {row.artist && <span className="bf-track-artist">{row.artist}</span>}
-              </span>
-              <span className="bf-track-duration">{duration}</span>
+              <TrackCopy row={row} playing={!!playing} />
             </Link>
             {!item.locked && (
               <div className="bf-child-actions">
-                <ActionTooltip label={t("trackPlay", { title: item.title })}>
+                <ActionTooltip label={actionLabel}>
                   <button
                     type="button"
                     className="bf-row-play bf-track-play-slot"
-                    aria-label={t("trackPlay", { title: item.title })}
+                    aria-label={actionLabel}
                     onClick={play}
                     onPointerEnter={preloadPlayer}
                     onFocus={preloadPlayer}
                   >
-                    <Play aria-hidden="true" fill="currentColor" />
+                    {playing ? (
+                      <Pause aria-hidden="true" fill="currentColor" />
+                    ) : (
+                      <Play aria-hidden="true" fill="currentColor" />
+                    )}
                   </button>
                 </ActionTooltip>
                 <MediaItemCardMenu
                   title={item.title}
-                  primaryLabel={t("play")}
+                  primaryLabel={playing ? t("pause") : t("play")}
                   isMedia
                   isAudio
                   mediaClass={item.mediaClass ?? AUDIO_CLASS}
@@ -189,6 +217,7 @@ export function TrackList({
                   credits={row.credits}
                   containerID={item.container?.id}
                   libraryID={item.libraryID}
+                  playsAlone={item.playsAlone}
                   href={
                     new URL(`${import.meta.env.BASE_URL}${path.slice(1)}`, window.location.origin)
                       .href

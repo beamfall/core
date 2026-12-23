@@ -54,6 +54,7 @@ import {
 import { useLibraryChoice } from "../lib/useLibraryChoice";
 import { navTitleState, newStartID, playQueueOf } from "../lib/watchQueue";
 import { usePlayerHost, type WatchEntry } from "../player/PlayerHost";
+import { useSourceQueue } from "../player/SourceQueue";
 
 const PANE_MODES = [
   { mode: "tree", label: "libraryFoldersPaneTree", Icon: ListTree },
@@ -82,7 +83,7 @@ export function LibraryFolders({
   const t = useT();
   const [searchParams] = useSearchParams();
   const path = folderPath(searchParams);
-  const [page, setPage] = useState<OpenFolderPage | null>(null);
+  const [page, setPage] = useState<(OpenFolderPage & { start: number }) | null>(null);
   const [failed, setFailed] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
@@ -99,13 +100,14 @@ export function LibraryFolders({
   const playing = watching && started?.libraryID === libraryID ? started.entry : null;
   const identity = useViewerIdentity();
   const host = usePlayerHost();
+  const sources = useSourceQueue();
   const engagementEpoch = useEngagementEpoch();
   const paneId = useId();
   const [paneWidth, setPaneWidth] = useState(readFolderPaneWidth);
   const [paneMode, setPaneMode] = useState<FolderPaneMode>(readFolderPaneMode);
   const folderKey = `${libraryID}\n${path}\n${retryTick}`;
   const seenFolderKeyRef = useRef(folderKey);
-  const pageRef = useRef<OpenFolderPage | null>(null);
+  const pageRef = useRef<(OpenFolderPage & { start: number }) | null>(null);
   pageRef.current = page;
   const loadSeqRef = useRef(0);
 
@@ -113,6 +115,7 @@ export function LibraryFolders({
     loadSeqRef.current += 1;
     const sameFolder = seenFolderKeyRef.current === folderKey;
     seenFolderKeyRef.current = folderKey;
+    let start = sameFolder ? (pageRef.current?.start ?? 0) : 0;
     const loadedCount = sameFolder ? (pageRef.current?.items.length ?? 0) : 0;
     if (!sameFolder) {
       pageRef.current = null;
@@ -121,22 +124,30 @@ export function LibraryFolders({
     }
     const controller = new AbortController();
     (async () => {
-      const first = await fetchLibraryFolder(
-        { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: 0 },
+      let first = await fetchLibraryFolder(
+        { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: start },
         controller.signal,
       );
+      // A rescan may remove the last page while it is open.
+      if (start > 0 && start >= first.total && !controller.signal.aborted) {
+        start = 0;
+        first = await fetchLibraryFolder(
+          { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: start },
+          controller.signal,
+        );
+      }
       const items = [...first.items];
-      const target = Math.min(loadedCount, first.total);
+      const target = Math.min(loadedCount, first.total - start);
       while (items.length > 0 && items.length < target && !controller.signal.aborted) {
         const next = await fetchLibraryFolder(
-          { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: items.length },
+          { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: start + items.length },
           controller.signal,
         );
         if (next.items.length === 0) break;
         items.push(...next.items);
       }
       if (!controller.signal.aborted) {
-        setPage({ ...first, items, epoch: engagementEpoch });
+        setPage({ ...first, items, start, epoch: engagementEpoch });
         setFailed(false);
       }
     })().catch(() => {
@@ -145,7 +156,7 @@ export function LibraryFolders({
     return () => controller.abort();
   }, [folderKey, libraryID, path, engagementEpoch]);
 
-  async function loadMore() {
+  async function loadMore(back = false) {
     if (!page) return;
     const loadSeq = loadSeqRef.current;
     setLoadingMore(true);
@@ -154,12 +165,35 @@ export function LibraryFolders({
         libraryID,
         path,
         limit: LIBRARY_FOLDER_PAGE,
-        offset: page.items.length,
+        offset: back
+          ? Math.max(0, page.start - LIBRARY_FOLDER_PAGE)
+          : page.start + page.items.length,
       });
       if (loadSeq !== loadSeqRef.current) return;
+      // The folder may have shrunk between the rendered count and this
+      // click. Keep the current page visible until the first page arrives.
+      if (!next.items.length) {
+        const first = await fetchLibraryFolder({
+          libraryID,
+          path,
+          limit: LIBRARY_FOLDER_PAGE,
+          offset: 0,
+        });
+        if (loadSeq === loadSeqRef.current && first.path === page.path)
+          setPage({ ...first, start: 0, epoch: page.epoch });
+        return;
+      }
       setPage((current) =>
         current && current.path === next.path
-          ? { ...current, total: next.total, items: [...current.items, ...next.items] }
+          ? back
+            ? {
+                ...next,
+                epoch: current.epoch,
+                start: Math.max(0, page.start - LIBRARY_FOLDER_PAGE),
+              }
+            : current.items.length >= LIBRARY_FOLDER_PAGE
+              ? { ...next, epoch: current.epoch, start: page.start + page.items.length }
+              : { ...current, total: next.total, items: [...current.items, ...next.items] }
           : current,
       );
     } catch {
@@ -192,6 +226,7 @@ export function LibraryFolders({
 
   function watchHere(item: SourceItem) {
     // Music docked by the player host would play over the video.
+    sources?.clear();
     host?.stop();
     setEntry({
       mediaId: item.id,
@@ -386,6 +421,15 @@ export function LibraryFolders({
 
                   {items.length > 0 && page && (
                     <>
+                      {page.start > 0 && (
+                        <Button
+                          variant="outline"
+                          disabled={loadingMore}
+                          onClick={() => void loadMore(true)}
+                        >
+                          {t("circleEarlier")}
+                        </Button>
+                      )}
                       {/* The server orders the folder's Media by their ordinals, then file name. */}
                       <ul aria-label={openName} className={libraryViewClass(display)}>
                         {items.map((item, index) => (
@@ -393,7 +437,7 @@ export function LibraryFolders({
                             key={item.id}
                             item={item}
                             queue={clickQueue(item, watching ? "play" : videoClick, queue, videos)}
-                            posInSet={index + 1}
+                            posInSet={page.start + index + 1}
                             setSize={page.total}
                             showYear={showsYear(item, repeated)}
                             playOnActivate={playsOnClick(
@@ -411,7 +455,7 @@ export function LibraryFolders({
                       </ul>
                     </>
                   )}
-                  {page && items.length < page.total && (
+                  {page && page.start + items.length < page.total && (
                     <Button
                       variant="outline"
                       className="self-center"
