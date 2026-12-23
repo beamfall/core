@@ -422,7 +422,7 @@ test.describe("manage", () => {
       "Unmatched records",
       "Entity lookup",
       "Artwork candidates",
-      "Show restricted content",
+      "Restrictions",
       "Switch profile",
     ]) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible();
@@ -644,17 +644,15 @@ test.describe("manage", () => {
     const errors = collectFatalErrors(page);
     await gotoManage(page, "field-locks");
     await expect(page.getByText("Field locks").filter({ visible: true }).first()).toBeVisible();
-    await expect(page.getByLabel("Media ID")).toBeVisible();
-    await expect(page.getByText("Enter a media ID to view its field locks.")).toBeVisible();
+    await expect(page.getByLabel("Item")).toBeVisible();
+    await expect(page.getByText("Search for an item to see its field locks.")).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
   test("restrictions screen renders", async ({ page }) => {
     const errors = collectFatalErrors(page);
     await gotoManage(page, "restrictions");
-    await expect(
-      page.getByText("Show restricted content").filter({ visible: true }).first(),
-    ).toBeVisible();
+    await expect(page.getByText("Restrictions").filter({ visible: true }).first()).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -689,7 +687,7 @@ test.describe("manage", () => {
       await expect(page.getByText("PIN saved.", { exact: true })).toBeVisible();
 
       await unlock.fill("2463");
-      await page.getByRole("button", { name: "Reveal", exact: true }).click();
+      await page.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(page.locator('[data-slot="status-badge"][data-state="revealed"]')).toBeVisible();
 
       await page.getByRole("button", { name: "Change PIN", exact: true }).click();
@@ -701,9 +699,9 @@ test.describe("manage", () => {
         page.getByRole("link", { name: "Choose restricted Libraries in Console › Libraries" }),
       ).toBeVisible();
 
-      await page.getByRole("button", { name: "Relock", exact: true }).click();
+      await page.getByRole("button", { name: "Lock", exact: true }).click();
       await unlock.fill("8642");
-      await page.getByRole("button", { name: "Reveal", exact: true }).click();
+      await page.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(page.locator('[data-slot="status-badge"][data-state="revealed"]')).toBeVisible();
       expect(errors, errors.join("\n")).toEqual([]);
     } finally {

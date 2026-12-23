@@ -375,10 +375,10 @@ test.describe("console", () => {
     { route: "plugins", heading: "Plugins" },
     { route: "config", heading: "Playback & sign-in" },
     { route: "access", heading: "Profiles" },
-    { route: "schedules", heading: "Enforced filters" },
+    { route: "schedules", heading: "Rating limits" },
     { route: "operations", heading: "Job queue" },
     { route: "sessions", heading: "Live sessions" },
-    { route: "updates", heading: "Update awareness" },
+    { route: "updates", heading: "New versions" },
     { route: "migrate", heading: "Migration wizard" },
     { route: "health", heading: "Library health" },
     { route: "remote", heading: "Remote access" },
@@ -408,7 +408,7 @@ test.describe("console", () => {
     await expect(badge).toContainText("Admin session");
 
     await gotoConsole(page, "updates");
-    await expect(h2("Update awareness")).toBeVisible();
+    await expect(h2("New versions")).toBeVisible();
     await gotoConsole(page, "migrate");
     await expect(h2("Migration wizard")).toBeVisible();
 
@@ -416,13 +416,13 @@ test.describe("console", () => {
     await expect(h2("Migration wizard")).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/\/console\/updates$/);
-    await expect(h2("Update awareness")).toBeVisible();
+    await expect(h2("New versions")).toBeVisible();
     await expect(h2("Live sessions")).toHaveCount(0);
     await page.goBack();
     await expect(page).toHaveURL(/\/console\/sessions$/);
     await expect(h2("Live sessions")).toBeVisible();
     await page.goForward();
-    await expect(h2("Update awareness")).toBeVisible();
+    await expect(h2("New versions")).toBeVisible();
     await expect(badge).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
@@ -454,7 +454,7 @@ test.describe("console", () => {
 
     await expect(page.getByRole("heading", { level: 2, name: "Live sessions" })).toBeVisible();
     await expect(page.getByText(/No active sessions|Terminate|Restricted/i).first()).toBeVisible();
-    await expect(page.getByRole("heading", { level: 2, name: "Update awareness" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 2, name: "New versions" })).toHaveCount(0);
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -462,7 +462,7 @@ test.describe("console", () => {
     const errors = collectFatalErrors(page);
     await gotoConsole(page, "updates");
 
-    await expect(page.getByRole("heading", { level: 2, name: "Update awareness" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "New versions" })).toBeVisible();
     await expect(page.getByText("plain GET").first()).toBeVisible();
     await expect(page.getByText(/backup and review migration notes/i)).toHaveCount(0);
     await expect(page.getByRole("switch", { name: "Check for updates" })).toBeVisible();

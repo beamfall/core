@@ -65,6 +65,7 @@ import {
   setLibraryRestricted,
   setLibraryRoots,
   setLibraryShowOnHome,
+  setLibraryWatchHistory,
   setScheduleEnabled,
   setScheduleTrigger,
   setSkipDetectionEnabled,
@@ -393,6 +394,11 @@ function LibraryCard({
     onChanged();
   }
 
+  async function toggleWatchHistory(enabled: boolean) {
+    await setLibraryWatchHistory(library.id, enabled);
+    onChanged();
+  }
+
   // Restricting moves the reveal boundary, so the server needs this session
   // revealed; navigation follows the change at once (CORE-2463).
   const [restrictedError, setRestrictedError] = useState("");
@@ -631,6 +637,13 @@ function LibraryCard({
                   setting="console.libraries.showOnHome"
                   checked={library.showOnHome !== false}
                   onChange={(c) => void toggleShowOnHome(c)}
+                />
+                <SettingRow
+                  label={t("libraryWatchHistory")}
+                  help={t("libraryWatchHistoryHelp")}
+                  setting="console.libraries.watchHistory"
+                  checked={library.watchHistory !== false}
+                  onChange={(c) => void toggleWatchHistory(c)}
                 />
                 {scannable && schedule && (
                   <ScanTimerRows schedule={schedule} onSaved={setSavedSchedule} />

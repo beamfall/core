@@ -30,9 +30,12 @@ type OfflineEngagementEvent struct {
 // the Media from unwatched to watched (a play was counted). Erased is true
 // when the event was ignored because the history it belongs to was erased at
 // or after the instant it was played (CORE-3838); nothing is recorded for it.
+// HistoryOff is true when the Media's Library keeps no watch history (CORE-5034);
+// nothing is recorded then either.
 type OfflineEngagementOutcome struct {
 	Duplicate     bool
 	Erased        bool
+	HistoryOff    bool
 	BecameWatched bool
 }
 
@@ -85,6 +88,14 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	event, err := s.newPlaybackProgressEventLocked(ctx, progress, ev.Completed, ev.Policy, EngagementProvenance{}, playedAt)
 	if err != nil {
 		return OfflineEngagementOutcome{}, err
+	}
+	off, err := s.mediaHistoryOffLocked(ctx, progress.MediaID)
+	if err != nil {
+		return OfflineEngagementOutcome{}, err
+	}
+	if off {
+		// No ledger row either; it would itself be a trace of the play.
+		return OfflineEngagementOutcome{HistoryOff: true}, nil
 	}
 	owner, err := s.historyWriteOwnerRead(ctx, progress.ProfileID)
 	if err != nil {

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -408,9 +408,15 @@ describe("Manage profile settings in the workspace", () => {
       await user.click(screen.getByRole("button", { name: copy.whosWatchingContinue }));
 
       expect(await screen.findByRole("alert")).toHaveTextContent(copy[reason]);
-      expect(screen.getByRole("button", { name: "Sam" })).not.toBe(sam);
+      expect(sam).not.toBeInTheDocument();
       expect(attempts).toEqual([{ profileID: "profile-sam", pin: "0000" }]);
-      await user.click(screen.getByRole("button", { name: "Sam" }));
+      if (reason === "couldNotSwitchProfile") {
+        await user.click(screen.getByRole("button", { name: "Sam" }));
+      } else {
+        // A refused PIN reopens the prompt with the reason beside the field.
+        expect(within(screen.getByRole("dialog")).getByRole("alert")).toBeVisible();
+        expect(screen.getByLabelText(copy.pin, { exact: true })).toHaveFocus();
+      }
       expect(screen.getByLabelText(copy.pin, { exact: true })).toHaveValue("");
     },
   );

@@ -1,6 +1,8 @@
 export const audiobookHealthStrings = {
   en: {
-    bookHealthHeading: "Audiobook Health",
+    bookHealthHeading: "Audiobook health",
+    bookHealthLead:
+      "Audiobooks that need a look: missing covers, no match, or files that may belong together.",
     bookHealthMissingCover: "Missing cover",
     bookHealthRefused: "Scan refusals",
     bookHealthSplit: "Suspected split",
@@ -23,6 +25,8 @@ export const audiobookHealthStrings = {
   },
   fr: {
     bookHealthHeading: "État des livres audio",
+    bookHealthLead:
+      "Livres audio à vérifier : couverture manquante, aucune correspondance ou fichiers qui vont peut-être ensemble.",
     bookHealthMissingCover: "Couverture manquante",
     bookHealthRefused: "Refus d’analyse",
     bookHealthSplit: "Scission possible",
@@ -49,6 +53,8 @@ export const audiobookHealthStrings = {
   },
   de: {
     bookHealthHeading: "Hörbuchstatus",
+    bookHealthLead:
+      "Hörbücher, die du prüfen solltest: fehlende Cover, kein Treffer oder Dateien, die vielleicht zusammengehören.",
     bookHealthMissingCover: "Fehlendes Cover",
     bookHealthRefused: "Beim Scan abgelehnt",
     bookHealthSplit: "Möglicherweise aufgeteilt",
@@ -74,6 +80,8 @@ export const audiobookHealthStrings = {
   },
   es: {
     bookHealthHeading: "Estado de los audiolibros",
+    bookHealthLead:
+      "Audiolibros que conviene revisar: sin portada, sin coincidencia o con archivos que quizá van juntos.",
     bookHealthMissingCover: "Falta la portada",
     bookHealthRefused: "Rechazos del escaneo",
     bookHealthSplit: "Posible división",
@@ -100,6 +108,8 @@ export const audiobookHealthStrings = {
   },
   pt: {
     bookHealthHeading: "Estado dos audiolivros",
+    bookHealthLead:
+      "Audiolivros que precisam de atenção: sem capa, sem correspondência ou com arquivos que talvez pertençam juntos.",
     bookHealthMissingCover: "Capa em falta",
     bookHealthRefused: "Recusas da verificação",
     bookHealthSplit: "Possível divisão",

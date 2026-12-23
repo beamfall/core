@@ -276,6 +276,22 @@ a.console-status-cell:focus-visible {
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
+/* A row that ends in a button, not a chevron: on a phone the button goes under
+   the text instead of squeezing it. 32px is the icon plus the gap. */
+@media (max-width: 639px) {
+  div.console-task {
+    flex-wrap: wrap;
+  }
+
+  div.console-task .console-task-text {
+    flex-basis: calc(100% - 32px);
+  }
+
+  div.console-task .console-task-end {
+    margin-inline-start: 32px;
+  }
+}
+
 a.console-task:hover {
   background: var(--control-bg-hover);
 }

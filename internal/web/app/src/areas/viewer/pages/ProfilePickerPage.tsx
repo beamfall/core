@@ -1,18 +1,12 @@
 import { Lock } from "lucide-react";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { type Location, useLocation, useNavigate } from "react-router";
 import { SignOutButton } from "@/areas/enroll";
 import beamfallLogo from "@/assets/beamfall-logo.png";
 import { CinemaBackdrop } from "@/components/beamfall/CinemaBackdrop";
+import { PinField } from "@/components/beamfall/PinField";
 import { markProfilePicked, ProfileAvatar } from "@/components/beamfall/profile";
-import {
-  FieldInput,
-  FieldLabel,
-  GlassCard,
-  PrimaryAction,
-  SecondaryAction,
-  Wordmark,
-} from "@/components/beamfall/surface";
+import { GlassCard, PrimaryAction, SecondaryAction, Wordmark } from "@/components/beamfall/surface";
 import { MAIN_CONTENT_ID, SkipLink } from "@/components/chrome/SkipLink";
 import { PageContainer } from "@/components/layout";
 import type { ProfileSummary } from "@/lib/graphql";
@@ -236,15 +230,17 @@ function PinPrompt({
 }) {
   const t = useT();
   const [pin, setPin] = useState("");
-  const pinID = useId();
-  const errorID = useId();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => inputRef.current?.focus(), []);
+  // On opening, and again when a PIN is refused, the next key goes in the field.
+  useEffect(() => {
+    if (!busy) inputRef.current?.focus();
+  }, [error, busy]);
 
   function submit(e: FormEvent) {
     e.preventDefault();
     if (busy || pin === "") return;
+    setPin("");
     onSubmit(pin);
   }
 
@@ -258,25 +254,15 @@ function PinPrompt({
           </h1>
           <p className="text-sm text-muted-foreground">{t("whosWatchingPinLead")}</p>
         </div>
-        <div className="w-full space-y-1.5 text-left">
-          <FieldLabel htmlFor={pinID}>{t("pin")}</FieldLabel>
-          <FieldInput
-            ref={inputRef}
-            id={pinID}
-            type="password"
-            autoComplete="off"
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            aria-invalid={error != null}
-            aria-describedby={error ? errorID : undefined}
-            className="text-center text-lg tracking-[0.4em]"
-          />
-          {error && (
-            <p id={errorID} role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-        </div>
+        <PinField
+          ref={inputRef}
+          label={t("pin")}
+          value={pin}
+          onChange={(e) => setPin(e.target.value)}
+          error={error}
+          className="w-full text-left"
+          inputClassName="h-11 text-lg"
+        />
         <div className="flex w-full flex-col gap-2">
           <PrimaryAction type="submit" disabled={busy || pin === ""}>
             {t("whosWatchingContinue")}

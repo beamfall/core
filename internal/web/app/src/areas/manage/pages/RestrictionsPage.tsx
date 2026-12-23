@@ -1,13 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
+import { PinEntryForm } from "@/components/beamfall/PinEntryForm";
 import { PinSetupForm } from "@/components/beamfall/PinSetupForm";
 import { ErrorLine, ManageSection, StatusBadge } from "@/components/beamfall/workbench";
-import { FormField } from "@/components/layout";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { createCarriedError } from "@/lib/carriedError";
 import { setRevealPin } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import { revealErrorKey } from "@/lib/revealError";
 import { useSession } from "@/lib/session";
+
+// Unlocking and locking reload the session, which unmounts this page while the
+// request runs, so a refusal is carried to the instance that remounts.
+const restrictionsFailure = createCarriedError();
 
 // Restrictions (ADR-0004 Reveal contract, ported from index.html
 // restrictions-view): the PIN reveals restricted content for this session.
@@ -25,29 +30,27 @@ export function RestrictionsPage() {
   // A server that predates revealPinSet (CORE-2462) leaves it absent: assume a
   // PIN is set so the page keeps its unlock field.
   const pinSet = session?.revealPinSet !== false;
-  const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [changing, setChanging] = useState(false);
   const [saved, setSaved] = useState(false);
 
-  const onReveal = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const failure = restrictionsFailure.usePending();
+
+  useEffect(() => {
+    if (!failure) return;
+    restrictionsFailure.carry(null);
+    setError(t(failure));
+  }, [failure, t]);
+
+  const onReveal = async (value: string) => {
     setError("");
     setSaved(false);
-    const value = pin;
-    setPin("");
-    if (!value) return;
     setBusy(true);
     try {
-      const ok = await reveal(value);
-      if (!ok) setError(t("pinIncorrect"));
+      if (!(await reveal(value))) restrictionsFailure.carry("pinIncorrect");
     } catch (err) {
-      setError(
-        err instanceof Error && err.message === "reveal attempts throttled"
-          ? t("tooManyAttempts")
-          : t("pinIncorrect"),
-      );
+      restrictionsFailure.carry(revealErrorKey(err));
     } finally {
       setBusy(false);
     }
@@ -59,6 +62,8 @@ export function RestrictionsPage() {
     setSaved(false);
     try {
       await relock();
+    } catch {
+      restrictionsFailure.carry("relockFailed");
     } finally {
       setBusy(false);
     }
@@ -122,32 +127,21 @@ export function RestrictionsPage() {
           {librariesLink}
         </div>
       ) : (
-        <form
-          onSubmit={onReveal}
-          className="flex items-end gap-3"
-          data-setting="manage.restrictions.pin"
-        >
-          <FormField label={t("pin")} htmlFor="reveal-pin">
-            <Input
-              id="reveal-pin"
-              type="password"
-              autoComplete="off"
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              className="w-40"
-            />
-          </FormField>
-          <Button type="submit" disabled={busy}>
-            {t("reveal")}
-          </Button>
-        </form>
+        <div data-setting="manage.restrictions.pin">
+          <PinEntryForm
+            submitLabel={t("reveal")}
+            busy={busy}
+            error={error}
+            onSubmitPin={onReveal}
+          />
+        </div>
       )}
       {saved && (
         <p role="status" className="mt-2 text-sm">
           {t("restrictionsPinSaved")}
         </p>
       )}
-      <ErrorLine message={error} />
+      {(revealed || !pinSet) && <ErrorLine message={error} />}
     </ManageSection>
   );
 }
@@ -168,6 +162,7 @@ function RevealPinForm({
       onSave={(pin) => setRevealPin(pin)}
       onSaved={onSaved}
       onCancel={onCancel}
+      focusOnOpen={onCancel !== undefined}
       saveError={(error) =>
         error instanceof Error && error.message.includes("no reveal path")
           ? t("restrictionsPinNoRevealPath")

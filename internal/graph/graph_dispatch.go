@@ -943,6 +943,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setlibrarybacking":                  newFieldHandler("setLibraryBacking", "setLibraryBacking", fieldMutation, roleSession|roleAdmin, 48),
 	"setlibrarypreviewclips":             newFieldHandler("setLibraryPreviewClips", "setLibraryPreviewClips", fieldMutation, roleSession|roleAdmin, 47),
 	"setlibraryshowonhome":               newFieldHandler("setLibraryShowOnHome", "setLibraryShowOnHome", fieldMutation, roleSession|roleAdmin, 47),
+	"setlibrarywatchhistory":             newFieldHandler("setLibraryWatchHistory", "setLibraryWatchHistory", fieldMutation, roleSession|roleAdmin, 47),
 	"setlibraryrestricted":               newFieldHandler("setLibraryRestricted", "setLibraryRestricted", fieldMutation, roleSession|roleAdmin, 49),
 	"setlibraryroots":                    newFieldHandler("setLibraryRoots", "setLibraryRoots", fieldMutation, roleSession|roleAdmin, 46),
 	"setmediarelation":                   newFieldHandler("setMediaRelation", "setMediaRelation", fieldMutation, roleSession|roleManager, 157),
@@ -2087,6 +2088,12 @@ func dispatchFieldBlock047(dispatch *fieldDispatchContext) response {
 	if fields["setlibraryshowonhome"] {
 		library, err := h.setLibraryShowOnHome(ctx, scope, req)
 		if resp := resolveField(dispatch, "setlibraryshowonhome", library, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["setlibrarywatchhistory"] {
+		library, err := h.setLibraryWatchHistory(ctx, scope, req)
+		if resp := resolveField(dispatch, "setlibrarywatchhistory", library, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

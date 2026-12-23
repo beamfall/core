@@ -349,6 +349,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SetLibraryIcon":                          {},
 	"SetLibraryPreviewClips":                  {},
 	"SetLibraryShowOnHome":                    {},
+	"SetLibraryWatchHistory":                  {},
 	"SetLibraryRoots":                         {},
 	"SetPrePlayClips":                         {},
 	"SetMatchPinned":                          {},

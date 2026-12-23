@@ -1462,8 +1462,9 @@ export function MediaManagerPage() {
                         </div>
                         <div className="break-words text-xs font-medium">{item.title}</div>
                         <div className="break-all text-xs text-muted-foreground">
-                          {item.year > 0 ? `${item.year} · ` : ""}
-                          {item.fileName || item.id}
+                          {[item.year > 0 ? item.year : null, item.fileName]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </div>
                       </Button>
 

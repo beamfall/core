@@ -30,6 +30,7 @@ import {
   setLibraryRestricted,
   setLibraryRoots,
   setLibraryShowOnHome,
+  setLibraryWatchHistory,
   setLiveSourceConfig,
   setScheduleEnabled,
   setScheduleTrigger,
@@ -106,6 +107,7 @@ vi.mock("@/lib/graphql", async () => ({
   searchFeeds: vi.fn(),
   setLibraryPreviewClips: vi.fn(),
   setLibraryShowOnHome: vi.fn(),
+  setLibraryWatchHistory: vi.fn(),
   setLibraryRestricted: vi.fn(),
   setLibraryRoots: vi.fn(),
   setLiveSourceConfig: vi.fn(),
@@ -679,6 +681,43 @@ describe("Console Libraries scan", () => {
 
     const card = await screen.findByRole("article", { name: "Library" });
     expect(within(card).getByRole("switch", { name: /Show on Home/ })).not.toBeChecked();
+  });
+
+  it("stops recording a Library's plays with its Keep watch history switch (CORE-5034)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryWatchHistory).mockResolvedValue({ id: "library-1", watchHistory: false });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    // A Library the server sends without the field keeps history (the default).
+    const toggle = within(card).getByRole("switch", { name: /Keep watch history/ });
+    expect(toggle).toBeChecked();
+    expect(within(card).getByText(/start from the beginning/)).toBeInTheDocument();
+    const loads = vi.mocked(fetchLibraries).mock.calls.length;
+
+    toggle.focus();
+    await user.keyboard(" ");
+
+    await waitFor(() => expect(setLibraryWatchHistory).toHaveBeenCalledWith("library-1", false));
+    await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
+  });
+
+  it("shows a Library that keeps no watch history with its switch off (CORE-5034)", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "library-1",
+        title: "Library",
+        pluginID: null,
+        roots: ["/Volumes/library"],
+        previewClips: true,
+        watchHistory: false,
+        restricted: false,
+      },
+    ]);
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    expect(within(card).getByRole("switch", { name: /Keep watch history/ })).not.toBeChecked();
   });
 
   it("turns sonic analysis on per Library and reloads the toggle (CORE-3113)", async () => {

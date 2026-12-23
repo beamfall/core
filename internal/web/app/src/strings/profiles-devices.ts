@@ -22,7 +22,7 @@ export const profileDeviceStrings = {
     libraryAccessHeading: "Library access",
     libraryAccessUnavailable: "Libraries are unavailable right now.",
     libraryAccessRestricted: "Restricted",
-    libraryAccessRevealRequired: "Reveal required",
+    libraryAccessRevealRequired: "Unlock Restrictions first",
     libraryAccessSave: "Save library access",
     libraryAccessSaveFailed: "Library access was not saved. Try again.",
     libraryAccessRestrictedDropped:
@@ -69,7 +69,7 @@ export const profileDeviceStrings = {
     libraryAccessHeading: "Accès aux bibliothèques",
     libraryAccessUnavailable: "Les bibliothèques sont indisponibles pour le moment.",
     libraryAccessRestricted: "Restreint",
-    libraryAccessRevealRequired: "Révélation requise",
+    libraryAccessRevealRequired: "Déverrouillez d’abord les restrictions",
     libraryAccessSave: "Enregistrer l’accès aux bibliothèques",
     libraryAccessSaveFailed: "L’accès aux bibliothèques n’a pas été enregistré. Réessayez.",
     libraryAccessRestrictedDropped:
@@ -116,7 +116,7 @@ export const profileDeviceStrings = {
     libraryAccessHeading: "Zugriff auf Bibliotheken",
     libraryAccessUnavailable: "Bibliotheken sind gerade nicht verfügbar.",
     libraryAccessRestricted: "Eingeschränkt",
-    libraryAccessRevealRequired: "Anzeigen erforderlich",
+    libraryAccessRevealRequired: "Zuerst Beschränkungen entsperren",
     libraryAccessSave: "Bibliothekszugriff speichern",
     libraryAccessSaveFailed: "Der Bibliothekszugriff wurde nicht gespeichert. Versuche es erneut.",
     libraryAccessRestrictedDropped:
@@ -163,7 +163,7 @@ export const profileDeviceStrings = {
     libraryAccessHeading: "Acceso a bibliotecas",
     libraryAccessUnavailable: "Las bibliotecas no están disponibles ahora mismo.",
     libraryAccessRestricted: "Restringido",
-    libraryAccessRevealRequired: "Requiere revelar",
+    libraryAccessRevealRequired: "Desbloquea antes las restricciones",
     libraryAccessSave: "Guardar acceso a bibliotecas",
     libraryAccessSaveFailed: "No se guardó el acceso a las bibliotecas. Inténtalo de nuevo.",
     libraryAccessRestrictedDropped:
@@ -210,7 +210,7 @@ export const profileDeviceStrings = {
     libraryAccessHeading: "Acesso às bibliotecas",
     libraryAccessUnavailable: "As bibliotecas estão indisponíveis no momento.",
     libraryAccessRestricted: "Restrito",
-    libraryAccessRevealRequired: "Exige revelar",
+    libraryAccessRevealRequired: "Desbloqueie antes as restrições",
     libraryAccessSave: "Salvar acesso às bibliotecas",
     libraryAccessSaveFailed: "O acesso às bibliotecas não foi salvo. Tente novamente.",
     libraryAccessRestrictedDropped:

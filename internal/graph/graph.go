@@ -3640,9 +3640,12 @@ type LibraryInfo struct {
 	PreviewClips bool    `json:"previewClips"`
 	// ShowOnHome reports whether Home shelves include this Library's Media
 	// (sourceItems with home: true); default true.
-	ShowOnHome bool     `json:"showOnHome"`
-	Restricted bool     `json:"restricted"`
-	Roots      []string `json:"roots,omitempty"`
+	ShowOnHome bool `json:"showOnHome"`
+	// WatchHistory reports whether plays of this Library's Media are recorded;
+	// default true (CORE-5034).
+	WatchHistory bool     `json:"watchHistory"`
+	Restricted   bool     `json:"restricted"`
+	Roots        []string `json:"roots,omitempty"`
 	// FamilyScope is the plugin-declared family scope the Library was created
 	// with; "" when unset. Omitted from the wire when empty.
 	FamilyScope string `json:"familyScope,omitempty"`
@@ -3846,6 +3849,7 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 		PluginID:     library.PluginID,
 		PreviewClips: library.PreviewClips,
 		ShowOnHome:   library.ShowOnHome,
+		WatchHistory: library.WatchHistory,
 		Restricted:   library.IsRestricted,
 		Roots:        roots,
 		FamilyScope:  library.FamilyScope,
@@ -4057,6 +4061,46 @@ func (h *Handler) setLibraryShowOnHome(ctx context.Context, scope auth.Scope, re
 		return LibraryInfo{}, err
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityLibraryShowOnHome, "library", libraryID, store.LibraryID(libraryID)); err != nil {
+		return LibraryInfo{}, err
+	}
+	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
+	if err != nil {
+		return LibraryInfo{}, err
+	}
+	for _, library := range libraries {
+		if library.ID == store.LibraryID(libraryID) {
+			return h.libraryInfo(ctx, library)
+		}
+	}
+	return LibraryInfo{}, clientError("unknown library")
+}
+
+// setLibraryWatchHistory sets whether plays of the Library's Media are recorded.
+// History already recorded is kept either way (CORE-5034).
+func (h *Handler) setLibraryWatchHistory(ctx context.Context, scope auth.Scope, req request) (LibraryInfo, error) {
+	libraryID := trimmedVariable(req, "libraryID")
+	if libraryID == "" {
+		return LibraryInfo{}, clientError("libraryID is required")
+	}
+	v := newVars(req)
+	enabled, ok := v.Bool("enabled")
+	if err := v.Err(); err != nil {
+		return LibraryInfo{}, err
+	}
+	if !ok {
+		return LibraryInfo{}, clientError("enabled is required")
+	}
+	visible, err := h.visibleLibrary(ctx, scope, store.LibraryID(libraryID))
+	if err != nil {
+		return LibraryInfo{}, err
+	}
+	if !visible {
+		return LibraryInfo{}, clientError("unknown library")
+	}
+	if err := h.store.SetLibraryWatchHistory(ctx, store.LibraryID(libraryID), enabled); err != nil {
+		return LibraryInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityLibraryWatchHistory, "library", libraryID, store.LibraryID(libraryID)); err != nil {
 		return LibraryInfo{}, err
 	}
 	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
@@ -8582,6 +8626,7 @@ var mutationFields = map[string]bool{
 	"addpathpickerroot":                  true,
 	"setlibrarypreviewclips":             true,
 	"setlibraryshowonhome":               true,
+	"setlibrarywatchhistory":             true,
 	"setlibrarybacking":                  true,
 	"setlibraryrestricted":               true,
 	"setqualitypolicy":                   true,
@@ -8790,6 +8835,7 @@ var adminFields = map[string]bool{
 	"setlibraryroots":        true,
 	"setlibrarypreviewclips": true,
 	"setlibraryshowonhome":   true,
+	"setlibrarywatchhistory": true,
 	"setlibrarybacking":      true,
 	"setlibraryrestricted":   true,
 	"qualitypolicy":          true,

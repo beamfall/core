@@ -447,6 +447,7 @@ export function ManageArea() {
     locationKey: string;
     profileID: string;
     targetID: string;
+    reason?: StringKey;
   } | null>(null);
   useEffect(() => setRegister("manage"), [setRegister]);
 
@@ -483,24 +484,35 @@ export function ManageArea() {
         setPinPrompt({ locationKey, profileID, targetID });
         return;
       }
-      let reason: StringKey = "couldNotSwitchProfile";
-      if (message === "profile PIN attempts throttled") reason = "whosWatchingPinThrottled";
-      if (message === "profile PIN required") reason = "whosWatchingPinWrong";
+      // A refused PIN reopens its prompt with the reason beside the field.
+      if (pin !== undefined && message === "profile PIN required") {
+        setPinPrompt({ locationKey, profileID, targetID, reason: "whosWatchingPinWrong" });
+        return;
+      }
+      if (pin !== undefined && message === "profile PIN attempts throttled") {
+        setPinPrompt({ locationKey, profileID, targetID, reason: "whosWatchingPinThrottled" });
+        return;
+      }
+      const reason =
+        message === "profile PIN attempts throttled"
+          ? "whosWatchingPinThrottled"
+          : "couldNotSwitchProfile";
       setSwitchFailure({ locationKey, profileID, reason });
     }
   }
 
-  const pinPromptTarget =
+  const activePrompt =
     pinPrompt?.locationKey === locationKey && pinPrompt.profileID === profileID
-      ? pinPrompt.targetID
-      : "";
+      ? pinPrompt
+      : undefined;
 
   return (
     <ManageWorkspace
       key={profileID}
       onSwitch={onSwitch}
       switchError={switchError}
-      pinPromptTarget={pinPromptTarget}
+      pinPromptTarget={activePrompt?.targetID ?? ""}
+      pinPromptError={activePrompt?.reason ? t(activePrompt.reason) : ""}
     />
   );
 }
@@ -509,10 +521,12 @@ function ManageWorkspace({
   onSwitch,
   switchError,
   pinPromptTarget,
+  pinPromptError,
 }: {
   onSwitch: (id: string, pin?: string) => Promise<void>;
   switchError: string;
   pinPromptTarget: string;
+  pinPromptError: string;
 }) {
   const { pathname } = useLocation();
   const { session } = useSession();
@@ -529,9 +543,13 @@ function ManageWorkspace({
   const capability = manageWorkflow(route.to);
   const routeTitle = route.text ?? t(route.label);
   const routeLead =
-    route.to === "/manage/restrictions" && session?.revealPinSet === false
-      ? "restrictionsSetupSubtitle"
-      : route.lead;
+    route.to !== "/manage/restrictions"
+      ? route.lead
+      : session?.revealPinSet === false
+        ? "restrictionsSetupSubtitle"
+        : session?.revealed
+          ? "restrictionsUnlockedSubtitle"
+          : route.lead;
   if (capability && capabilitiesLoading) {
     return (
       <AppShell>
@@ -619,6 +637,7 @@ function ManageWorkspace({
                       onSwitch={onSwitch}
                       error={switchError}
                       pinPromptTarget={pinPromptTarget}
+                      pinPromptError={pinPromptError}
                     />
                   }
                 />

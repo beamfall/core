@@ -2,6 +2,7 @@
 export const consoleOverviewAttentionStrings = {
   en: {
     consoleAttentionHealthCount: "{label}: {count, plural, one {# item} other {# items}}",
+    consoleAttentionReview: "Review",
     consoleAttentionJobFailed: "{job} failed",
     consoleAttentionBackupKey: "The backup key is not saved yet",
     consoleOverviewJobsFailed: "{count, plural, one {# failed} other {# failed}}",
@@ -12,6 +13,7 @@ export const consoleOverviewAttentionStrings = {
   },
   fr: {
     consoleAttentionHealthCount: "{label} : {count, plural, one {# élément} other {# éléments}}",
+    consoleAttentionReview: "Vérifier",
     consoleAttentionJobFailed: "Échec : {job}",
     consoleAttentionBackupKey: "La clé de sauvegarde n’est pas encore enregistrée",
     consoleOverviewJobsFailed: "{count, plural, one {# en échec} other {# en échec}}",
@@ -23,6 +25,7 @@ export const consoleOverviewAttentionStrings = {
   },
   de: {
     consoleAttentionHealthCount: "{label}: {count, plural, one {# Eintrag} other {# Einträge}}",
+    consoleAttentionReview: "Prüfen",
     consoleAttentionJobFailed: "{job} fehlgeschlagen",
     consoleAttentionBackupKey: "Der Sicherungsschlüssel ist noch nicht gesichert",
     consoleOverviewJobsFailed: "{count, plural, one {# fehlgeschlagen} other {# fehlgeschlagen}}",
@@ -33,6 +36,7 @@ export const consoleOverviewAttentionStrings = {
   },
   es: {
     consoleAttentionHealthCount: "{label}: {count, plural, one {# elemento} other {# elementos}}",
+    consoleAttentionReview: "Revisar",
     consoleAttentionJobFailed: "Error: {job}",
     consoleAttentionBackupKey: "La clave de copia de seguridad aún no está guardada",
     consoleOverviewJobsFailed: "{count, plural, one {# con error} other {# con error}}",
@@ -44,6 +48,7 @@ export const consoleOverviewAttentionStrings = {
   },
   pt: {
     consoleAttentionHealthCount: "{label}: {count, plural, one {# item} other {# itens}}",
+    consoleAttentionReview: "Revisar",
     consoleAttentionJobFailed: "Falha: {job}",
     consoleAttentionBackupKey: "A chave de backup ainda não foi guardada",
     consoleOverviewJobsFailed: "{count, plural, one {# com falha} other {# com falha}}",

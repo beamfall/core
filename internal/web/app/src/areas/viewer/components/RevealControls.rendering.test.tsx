@@ -32,8 +32,8 @@ describe("Reveal focus transition", () => {
     );
 
     await user.click(screen.getByRole("button", { name: /restrictions/i }));
-    await user.type(screen.getByLabelText(/pin/i), "1234");
-    await user.click(screen.getByRole("button", { name: /^reveal$/i }));
+    await user.type(screen.getByLabelText("PIN"), "1234");
+    await user.click(screen.getByRole("button", { name: /^unlock$/i }));
 
     expect(prepareRenderFocusRestore).toHaveBeenCalledOnce();
     expect(vi.mocked(prepareRenderFocusRestore).mock.invocationCallOrder[0]).toBeLessThan(
@@ -55,7 +55,7 @@ describe("Reveal focus transition", () => {
       </I18nProvider>,
     );
 
-    await user.click(screen.getByRole("button", { name: /relock/i }));
+    await user.click(screen.getByRole("button", { name: "Lock" }));
 
     expect(prepareRenderFocusRestore).toHaveBeenCalledOnce();
     expect(vi.mocked(prepareRenderFocusRestore).mock.invocationCallOrder[0]).toBeLessThan(
@@ -96,6 +96,6 @@ describe("Restrictions PIN presence (CORE-2462)", () => {
 
   it("keeps Relock reachable while revealed", () => {
     renderWith({ revealPinSet: false }, true);
-    expect(screen.getByRole("button", { name: /relock/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lock" })).toBeInTheDocument();
   });
 });

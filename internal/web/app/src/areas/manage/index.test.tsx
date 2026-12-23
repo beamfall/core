@@ -50,6 +50,7 @@ vi.mock("@/lib/graphql", () => ({
   scanLibrary: vi.fn(),
   setLibraryPreviewClips: vi.fn(),
   setLibraryShowOnHome: vi.fn(),
+  setLibraryWatchHistory: vi.fn(),
   setLibraryRoots: vi.fn(),
 }));
 vi.mock("./pages/ArtworkPage", () => ({ ArtworkPage: () => null }));
@@ -88,7 +89,7 @@ const MANAGE_NAV = [
   ["Markers", "/manage/markers"],
   ["Field locks", "/manage/field-locks"],
   ["Navigation", "/manage/navigation"],
-  ["Show restricted content", "/manage/restrictions"],
+  ["Restrictions", "/manage/restrictions"],
   ["Switch profile", "/manage/profile"],
 ] as const;
 
@@ -419,6 +420,16 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
     expect(screen.getByText(lead)).toBeVisible();
   });
 
+  it("does not ask for the PIN again in the Restrictions subtitle while unlocked", () => {
+    Object.assign(sessionState.current.session, { revealPinSet: true, revealed: true });
+    render(manageRouter("/manage/restrictions", []));
+
+    expect(
+      screen.getByText("Restricted content is showing for this session. Lock it when you're done."),
+    ).toBeVisible();
+    expect(screen.queryByText(/Enter this profile's PIN/)).toBeNull();
+  });
+
   it("redirects an unknown Manage path to Libraries in one bounded hop", async () => {
     const paths: string[] = [];
     render(manageRouter("/manage/not-a-route", paths));
@@ -463,7 +474,7 @@ describe("Manage navigation in the Normal view (CORE-1117)", () => {
     render(manageRouter("/manage/libraries", []));
 
     expect(screen.getByRole("link", { name: "Libraries" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Show restricted content" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Restrictions" })).toBeVisible();
     for (const label of ADVANCED_NAV) {
       expect(screen.queryByRole("link", { name: label })).toBeNull();
     }

@@ -99,8 +99,8 @@ describe("identity-epoch failures survive the remount", () => {
     renderWithSession(<RevealControls />);
 
     await user.click(await screen.findByRole("button", { name: /restrictions/i }));
-    await user.type(screen.getByLabelText(/pin/i), "0000");
-    await user.click(screen.getByRole("button", { name: /^reveal$/i }));
+    await user.type(screen.getByLabelText("PIN"), "0000");
+    await user.click(screen.getByRole("button", { name: /^unlock$/i }));
 
     expect(await screen.findByText("That PIN is not right.")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -116,8 +116,8 @@ describe("identity-epoch failures survive the remount", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "A profile without a PIN can't show restricted content.",
     );
-    await user.type(screen.getByLabelText(/pin/i), "0000");
-    await user.click(screen.getByRole("button", { name: /^reveal$/i }));
+    await user.type(screen.getByLabelText("PIN"), "0000");
+    await user.click(screen.getByRole("button", { name: /^unlock$/i }));
 
     expect(
       await screen.findByText("This profile has no PIN, so restricted content stays hidden."),

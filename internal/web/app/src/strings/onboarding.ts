@@ -1,6 +1,6 @@
 export const onboardingStrings = {
   en: {
-    setupChecklistHeading: "Get to first value",
+    setupChecklistHeading: "Set up your server",
     setupChecklistLead:
       "Your path to a first successful browse. Each step opens where you finish it.",
     setupChecklistScan: "Start your first scan",

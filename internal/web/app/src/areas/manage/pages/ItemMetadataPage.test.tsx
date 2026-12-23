@@ -192,13 +192,13 @@ describe("ItemMetadataPage", () => {
 
   it("asks for a media ID when none is in the route", () => {
     renderAt("/manage/items");
-    expect(screen.getByText("Enter a media ID to edit its details.")).toBeVisible();
+    expect(screen.getByText("Search for an item to edit its details.")).toBeVisible();
     expect(fetchMediaMetadata).not.toHaveBeenCalled();
   });
 
   it("opens the item named in the route", async () => {
     renderAt("/manage/items");
-    await userEvent.type(screen.getByLabelText("Media ID"), "media-1{Enter}");
+    await userEvent.type(screen.getByLabelText("Item"), "media-1{Enter}");
     expect(await screen.findByLabelText("Title")).toHaveValue("Sample Item");
     expect(fetchMediaMetadata).toHaveBeenCalledWith("media-1");
   });
@@ -370,7 +370,7 @@ describe("ItemMetadataPage", () => {
     );
 
     renderAt("/manage/items/media-1");
-    const mediaInput = screen.getByLabelText("Media ID");
+    const mediaInput = screen.getByLabelText("Item");
     await userEvent.clear(mediaInput);
     await userEvent.type(mediaInput, "media-2{Enter}");
 
@@ -415,7 +415,7 @@ describe("ItemMetadataPage", () => {
     });
 
     renderAt("/manage/items/media-1");
-    const mediaInput = screen.getByLabelText("Media ID");
+    const mediaInput = screen.getByLabelText("Item");
     await userEvent.clear(mediaInput);
     await userEvent.type(mediaInput, "media-2{Enter}");
 

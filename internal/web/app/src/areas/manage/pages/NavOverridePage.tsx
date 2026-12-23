@@ -371,7 +371,6 @@ function NodesPanel({
               <span className={isHidden ? "text-muted-foreground line-through" : ""}>
                 {labelOverride ?? displayString(node.title, displayLocale)}
               </span>
-              <span className="ml-2 text-xs text-muted-foreground">{node.id}</span>
               {labelOverride && (
                 <span className="ml-2 text-xs text-muted-foreground">
                   ({t("navOverrideRelabeled")})
@@ -575,7 +574,7 @@ function SectionsPanel({
       title={t("navOverrideSectionsHeading")}
       lead={t("manageNavSectionsLead")}
       actions={
-        layouts.length > 0 ? (
+        layouts.length > 1 ? (
           <Select value={layoutID} onValueChange={setLayoutID}>
             <SelectTrigger className="w-full sm:w-48" aria-label={t("navOverrideLayout")}>
               <SelectValue />
@@ -614,7 +613,6 @@ function SectionsPanel({
                   <span className={isHidden ? "text-muted-foreground line-through" : ""}>
                     {displayString(section.title, displayLocale) || section.id}
                   </span>
-                  <span className="ml-2 text-xs text-muted-foreground">{section.id}</span>
                 </span>
                 <span className="ml-auto flex shrink-0 gap-1.5">
                   <Button

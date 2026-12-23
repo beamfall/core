@@ -362,9 +362,10 @@ describe("Viewer pairing-code switch", () => {
 
     const toggle = screen.getByRole("switch", { name: /Viewer pairing codes/i });
     await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).toBeChecked();
     await user.click(toggle);
 
-    await waitFor(() => expect(toggle).toBeChecked());
+    await waitFor(() => expect(toggle).not.toBeChecked());
     expect(setConsoleConfig).toHaveBeenCalledWith({ viewerPairingCodesDisabled: true });
     expect(setTranscodeConfig).not.toHaveBeenCalled();
     expect(screen.getByRole("combobox", { name: "Codec" })).toHaveTextContent(
@@ -481,7 +482,7 @@ describe("speculative pre-warm", () => {
         pluginModes: { movies: "metadata" },
       }),
     );
-    expect(await screen.findByText("Speculative pre-warm settings saved")).toBeInTheDocument();
+    expect(await screen.findByText("Playback start settings saved")).toBeInTheDocument();
 
     // Override music to off.
     await user.selectOptions(musicSelect, "off");
@@ -518,7 +519,7 @@ describe("speculative pre-warm", () => {
 
     await user.selectOptions(screen.getByRole("combobox", { name: "Default mode" }), "metadata");
     expect(
-      await screen.findByText("Could not save speculative pre-warm settings."),
+      await screen.findByText("Could not save the playback start settings."),
     ).toBeInTheDocument();
   });
 });

@@ -186,7 +186,7 @@ describe("Devices (ADR-0081 administration)", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(
       within(dialog).getByRole("heading", {
-        name: /whoever redeems it can manage this server/i,
+        name: /whoever uses it can manage this server/i,
       }),
     ).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: /manager code/i }));

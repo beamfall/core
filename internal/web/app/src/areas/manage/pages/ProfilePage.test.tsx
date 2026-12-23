@@ -318,7 +318,8 @@ describe("Manage profile settings", () => {
         "role",
         "alert",
       );
-      expect(screen.getByLabelText(copy.restrictionsNewPin)).toHaveValue("");
+      // A failed save keeps what was typed, so trying again needs no retyping.
+      expect(screen.getByLabelText(copy.restrictionsNewPin)).toHaveValue("1357");
       expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
       const field = await screen.findByLabelText(copy.manageProfileSubtitleLanguages);

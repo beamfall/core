@@ -1925,6 +1925,11 @@
     "tier": "admin"
   },
   {
+    "field": "setlibrarywatchhistory",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "setmediafieldlock",
     "effect": "write",
     "tier": "session"

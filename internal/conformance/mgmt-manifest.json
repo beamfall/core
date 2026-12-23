@@ -562,6 +562,10 @@
       "effect": "write"
     },
     {
+      "field": "setlibrarywatchhistory",
+      "effect": "write"
+    },
+    {
       "field": "setlivesourceconfig",
       "effect": "write"
     },

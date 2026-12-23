@@ -687,7 +687,9 @@ describe("OperationsControls", () => {
       ),
     ).toHaveLength(1);
     expect(
-      screen.getByText("Prunes disposable events.db rows older than the retention cutoff."),
+      screen.getByText(
+        "Deletes routine server events older than the number of days you keep them.",
+      ),
     ).toBeVisible();
   });
 

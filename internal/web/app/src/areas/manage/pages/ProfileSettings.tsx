@@ -1,6 +1,7 @@
-import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { AdminGate } from "@/areas/console/AdminGate";
 import { useAsync } from "@/areas/console/useAsync";
+import { PinSetupForm } from "@/components/beamfall/PinSetupForm";
 import { ErrorLine, ManageSection } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,15 +14,12 @@ import {
   setProfileSubtitleLanguages,
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
-import { isValidEnrollmentPin } from "@/lib/pinPolicy";
 import { useSession } from "@/lib/session";
 
 interface SettingsSaveState {
   saving: boolean;
   setSaving: (busy: boolean) => void;
 }
-
-type EntryPinResult = "saved" | "failed" | "mismatch" | null;
 
 export function ProfileSettings({ saving, setSaving }: SettingsSaveState) {
   const t = useT();
@@ -67,7 +65,7 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
   );
   const [selectedID, setSelectedID] = useState("");
   // The roster refresh can hide the form after its write succeeds.
-  const [pinResult, setPinResult] = useState<EntryPinResult>(null);
+  const [pinSaved, setPinSaved] = useState(false);
   const selected = adults?.find((profile) => profile.id === (selectedID || session?.profileID));
 
   return (
@@ -99,7 +97,7 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
                 disabled={saving}
                 onChange={(event) => {
                   setSelectedID(event.target.value);
-                  setPinResult(null);
+                  setPinSaved(false);
                 }}
               >
                 {!selected && (
@@ -121,8 +119,8 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
                 pinSet={selected.entryPinSet === true}
                 busy={saving}
                 setBusy={setSaving}
-                setResult={setPinResult}
                 onSaved={async () => {
+                  setPinSaved(true);
                   await Promise.all([
                     refresh(),
                     refreshProfiles(selected.id).catch(() => undefined),
@@ -135,9 +133,7 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
         {!loading && !failed && adults?.length === 0 && (
           <p className="text-sm text-muted-foreground">{t("manageProfileEntryPinUnavailable")}</p>
         )}
-        {pinResult === "saved" && <p role="status">{t("restrictionsPinSaved")}</p>}
-        {pinResult === "failed" && <ErrorLine message={t("restrictionsPinNotSaved")} />}
-        {pinResult === "mismatch" && <ErrorLine message={t("restrictionsPinMismatch")} />}
+        {pinSaved && <p role="status">{t("restrictionsPinSaved")}</p>}
       </section>
       {current.loading && <p className="text-sm text-muted-foreground">{t("loading")}</p>}
       {current.failed && (
@@ -176,95 +172,40 @@ function EntryPinForm({
   pinSet,
   busy,
   setBusy,
-  setResult,
   onSaved,
 }: {
   profileID: string;
   pinSet: boolean;
   busy: boolean;
   setBusy: (busy: boolean) => void;
-  setResult: (result: EntryPinResult) => void;
   onSaved: () => Promise<void>;
 }) {
   const t = useT();
-  const id = useId();
-  const [pin, setPin] = useState("");
-  const [confirmation, setConfirmation] = useState("");
   const scope = useFormScope();
-  const value = pin.trim();
-  const confirmedValue = confirmation.trim();
-  const validPin = isValidEnrollmentPin(value);
-  const validConfirmation = isValidEnrollmentPin(confirmedValue);
-  const invalidPin = value !== "" && !validPin;
-  const invalidConfirmation = confirmedValue !== "" && !validConfirmation;
-  const helpID = `${id}-policy-help`;
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const signal = scope.current?.signal;
-    if (busy || !validPin || !validConfirmation || !signal || signal.aborted) return;
-    if (value !== confirmedValue) {
-      setResult("mismatch");
-      return;
-    }
-    setPin("");
-    setConfirmation("");
-    setResult(null);
-    setBusy(true);
-    try {
-      await setProfileEntryPin(profileID, value, signal, { adminUnlock: false });
-      if (signal.aborted) return;
-      setResult("saved");
-      await onSaved();
-    } catch {
-      if (!signal.aborted) setResult("failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
-    <form onSubmit={submit} className="space-y-2">
-      <fieldset disabled={busy} className="flex flex-wrap items-end gap-3">
-        <div className="w-full space-y-1 sm:w-auto">
-          <Label htmlFor={`${id}-pin`}>{t("restrictionsNewPin")}</Label>
-          <Input
-            id={`${id}-pin`}
-            type="password"
-            autoComplete="new-password"
-            value={pin}
-            onChange={(event) => setPin(event.target.value)}
-            aria-describedby={helpID}
-            aria-invalid={invalidPin || undefined}
-            required
-            className="w-full sm:w-40"
-          />
-        </div>
-        <div className="w-full space-y-1 sm:w-auto">
-          <Label htmlFor={`${id}-confirm`}>{t("restrictionsConfirmPin")}</Label>
-          <Input
-            id={`${id}-confirm`}
-            type="password"
-            autoComplete="new-password"
-            value={confirmation}
-            onChange={(event) => setConfirmation(event.target.value)}
-            aria-describedby={helpID}
-            aria-invalid={invalidConfirmation || undefined}
-            required
-            className="w-full sm:w-40"
-          />
-        </div>
-        <Button type="submit" size="sm" disabled={!validPin || !validConfirmation}>
-          {t(pinSet ? "restrictionsChangePin" : "restrictionsSetPin")}
-        </Button>
-      </fieldset>
-      <p
-        id={helpID}
-        className={`m-0 text-sm ${invalidPin || invalidConfirmation ? "text-destructive" : "text-muted-foreground"}`}
-      >
-        {t("pinSetupPolicyHelp")}
-      </p>
-    </form>
+    <PinSetupForm
+      submitLabel={t(pinSet ? "restrictionsChangePin" : "restrictionsSetPin")}
+      disabled={busy}
+      onSave={async (pin) => {
+        const signal = scope.current?.signal;
+        if (!signal) throw new Error("the form has closed");
+        setBusy(true);
+        try {
+          await setProfileEntryPin(profileID, pin, signal, { adminUnlock: false });
+          signal.throwIfAborted();
+        } catch (err) {
+          setBusy(false);
+          throw err;
+        }
+      }}
+      onSaved={async () => {
+        try {
+          await onSaved();
+        } finally {
+          setBusy(false);
+        }
+      }}
+    />
   );
 }
 

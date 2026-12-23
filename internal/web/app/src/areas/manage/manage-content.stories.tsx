@@ -38,7 +38,7 @@ export const ArtworkCandidatesView: Story = {
   render: () => <ArtworkPage />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const input = canvas.getByLabelText("Media ID");
+    const input = canvas.getByLabelText("Item");
     await userEvent.type(input, "film-meridian{Enter}");
 
     await waitFor(() => {
@@ -111,7 +111,7 @@ export const FieldLocksView: Story = {
   render: () => <FieldLocksPage />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const input = canvas.getByLabelText("Media ID");
+    const input = canvas.getByLabelText("Item");
     await userEvent.type(input, "film-meridian{Enter}");
 
     await waitFor(() => {
@@ -197,7 +197,7 @@ export const TagsView: Story = {
       expect(canvas.getByText("Festival Selection")).toBeInTheDocument();
     });
 
-    const targetInput = canvas.getByLabelText("Target ID");
+    const targetInput = canvas.getByLabelText("Item to tag");
     await userEvent.type(targetInput, "film-meridian{Enter}");
     await waitFor(() => {
       expect(canvas.getByRole("button", { name: /Unassign.*4K HDR10\+/i })).toBeInTheDocument();

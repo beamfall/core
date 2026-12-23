@@ -14,7 +14,7 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Ready",
     consoleOperationsDestination: "Operations",
     consoleNeedsAttentionHeading: "Needs attention",
-    consoleNeedsAttentionLead: "Actionable conditions link to the destination that owns the fix.",
+    consoleNeedsAttentionLead: "Open an item to see what is wrong and fix it.",
     consoleNeedsAttentionEmpty: "Nothing needs attention.",
     consoleOverviewNeedsLibrary: "Create or connect a Library.",
     consoleOverviewNeedsOwner: "Create the owner Profile.",
@@ -52,7 +52,7 @@ export const consoleAccessStrings = {
     adminLock: "Lock Console",
     adminUnlockRejected: "The admin password was not accepted.",
     accessSchedulePickProfile: "Choose a profile",
-    enforcedFiltersPickProfile: "Choose a profile above to set its rating ceilings.",
+    enforcedFiltersPickProfile: "Choose a profile above to set its rating limits.",
   },
   fr: {
     ...jellyfinCompatStrings.fr,
@@ -68,8 +68,7 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Prêt",
     consoleOperationsDestination: "Opérations",
     consoleNeedsAttentionHeading: "À traiter",
-    consoleNeedsAttentionLead:
-      "Les situations à traiter renvoient vers la section qui permet de les corriger.",
+    consoleNeedsAttentionLead: "Ouvrez un élément pour voir le problème et le corriger.",
     consoleNeedsAttentionEmpty: "Rien à traiter.",
     consoleOverviewNeedsLibrary: "Créez ou connectez une bibliothèque.",
     consoleOverviewNeedsOwner: "Créez le profil du propriétaire.",
@@ -107,7 +106,7 @@ export const consoleAccessStrings = {
     adminUnlockRejected: "Le mot de passe administrateur a été refusé.",
     accessSchedulePickProfile: "Choisir un profil",
     enforcedFiltersPickProfile:
-      "Choisissez un profil ci-dessus pour définir ses plafonds de classification.",
+      "Choisissez un profil ci-dessus pour définir ses limites de classification.",
   },
   de: {
     ...jellyfinCompatStrings.de,
@@ -122,8 +121,7 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Bereit",
     consoleOperationsDestination: "Betrieb",
     consoleNeedsAttentionHeading: "Handlungsbedarf",
-    consoleNeedsAttentionLead:
-      "Handlungsbedarf verlinkt auf den Bereich, in dem sich das Problem beheben lässt.",
+    consoleNeedsAttentionLead: "Öffne einen Eintrag, um das Problem zu sehen und zu beheben.",
     consoleNeedsAttentionEmpty: "Es besteht kein Handlungsbedarf.",
     consoleOverviewNeedsLibrary: "Erstelle eine Bibliothek oder verbinde eine.",
     consoleOverviewNeedsOwner: "Erstelle das Profil des Eigentümers.",
@@ -176,8 +174,7 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Listo",
     consoleOperationsDestination: "Operaciones",
     consoleNeedsAttentionHeading: "Requiere atención",
-    consoleNeedsAttentionLead:
-      "Las situaciones que requieren acción enlazan al apartado donde se solucionan.",
+    consoleNeedsAttentionLead: "Abre un elemento para ver el problema y solucionarlo.",
     consoleNeedsAttentionEmpty: "Nada requiere atención.",
     consoleOverviewNeedsLibrary: "Crea o conecta una biblioteca.",
     consoleOverviewNeedsOwner: "Crea el perfil del propietario.",
@@ -230,8 +227,7 @@ export const consoleAccessStrings = {
     consoleOverviewReady: "Pronto",
     consoleOperationsDestination: "Operações",
     consoleNeedsAttentionHeading: "Requer atenção",
-    consoleNeedsAttentionLead:
-      "As condições que exigem ação levam à área onde elas são resolvidas.",
+    consoleNeedsAttentionLead: "Abra um item para ver o problema e corrigi-lo.",
     consoleNeedsAttentionEmpty: "Nada requer atenção.",
     consoleOverviewNeedsLibrary: "Crie ou conecte uma biblioteca.",
     consoleOverviewNeedsOwner: "Crie o perfil do proprietário.",

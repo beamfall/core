@@ -85,10 +85,8 @@ describe("PlaybackCache", () => {
     });
     renderPanel();
 
-    expect(
-      await screen.findByText("The playback rendition cache is not configured."),
-    ).toBeVisible();
-    expect(screen.queryByText("Precompute")).toBeNull();
+    expect(await screen.findByText("Prepared playback copies are not set up.")).toBeVisible();
+    expect(screen.queryByText("Prepare")).toBeNull();
   });
 
   it("renders the unavailable state when the query fails", async () => {
@@ -96,7 +94,7 @@ describe("PlaybackCache", () => {
     renderPanel();
 
     expect(
-      await screen.findByText("The playback rendition cache is unavailable right now."),
+      await screen.findByText("Prepared playback copies are unavailable right now."),
     ).toBeVisible();
   });
 
@@ -105,8 +103,8 @@ describe("PlaybackCache", () => {
     renderPanel();
     await screen.findByText("Configured");
 
-    await user.type(screen.getByLabelText("Media ID"), "media-7f3a{Enter}");
-    await user.click(screen.getByRole("button", { name: "Precompute" }));
+    await user.type(screen.getByLabelText("Title"), "media-7f3a{Enter}");
+    await user.click(screen.getByRole("button", { name: "Prepare" }));
 
     expect(precomputePlaybackRenditions).toHaveBeenCalledWith("media-7f3a");
     await waitFor(() => expect(fetchPlaybackCache).toHaveBeenCalledTimes(2));
@@ -117,10 +115,10 @@ describe("PlaybackCache", () => {
     renderPanel();
     await screen.findByText("Configured");
 
-    await user.click(screen.getByRole("button", { name: "Evict over budget" }));
+    await user.click(screen.getByRole("button", { name: "Free up space" }));
     await user.click(
       await screen.findByRole("button", {
-        name: "Evict over budget",
+        name: "Free up space",
         hidden: false,
       }),
     );

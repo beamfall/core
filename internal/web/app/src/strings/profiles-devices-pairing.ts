@@ -17,11 +17,11 @@ export const profileDevicePairingStrings = {
       "Revoke every other device? This signs out all browsers and devices except this one and invalidates their sessions and stream tokens. This one stays signed in.",
     deviceAddHeading: "Add a device",
     deviceAddLead:
-      "Mint a one-time pairing code, then enter it on the new browser or device to enroll it.",
+      "Create a one-time pairing code, then enter it on the new browser or device to add it.",
     deviceMintViewer: "Viewer code",
     deviceMintManager: "Manager code",
     deviceMintManagerConfirm:
-      "Mint a manager pairing code? Whoever redeems it can manage this server, not just watch. Share it carefully.",
+      "Create a manager pairing code? Whoever uses it can manage this server, not just watch. Share it carefully.",
     deviceMintHint: "Each code works once and expires 10 minutes after it's made.",
     // The minted-code panel (CORE-1607).
     deviceCodeShownFor: "{role} pairing code. Copy it now, then enter it on the new device.",

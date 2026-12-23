@@ -669,7 +669,7 @@ describe("BackupExportPage", () => {
     it("keeps the update gate soft by default", async () => {
       renderPage();
       expect(await screen.findByText("No open backup incidents.")).toBeVisible();
-      const toggle = screen.getByRole("switch", { name: "Hard block" });
+      const toggle = screen.getByRole("switch", { name: "Require a verified backup" });
       expect(toggle).toHaveAttribute("aria-checked", "false");
       expect(toggle).toHaveAttribute("data-upgrade-gate", "soft");
       expect(screen.queryByRole("alert")).toBeNull();
@@ -702,7 +702,7 @@ describe("BackupExportPage", () => {
       const user = userEvent.setup();
       mockSetGate.mockResolvedValue({ ...QUIET_STATUS, upgradeGate: "hard" });
       renderPage();
-      const toggle = await screen.findByRole("switch", { name: "Hard block" });
+      const toggle = await screen.findByRole("switch", { name: "Require a verified backup" });
       await waitFor(() => expect(toggle).toBeEnabled());
       await user.click(toggle);
       expect(mockSetGate).toHaveBeenCalledWith("hard");
@@ -775,7 +775,7 @@ describe("BackupExportPage", () => {
       expect(screen.queryByText("Pass")).toBeNull();
       expect(
         screen.getByText(
-          "The restore drill for beamfall-1f9a failed (restored data failed verification).",
+          "The restore test for beamfall-1f9a failed (restored data failed verification).",
         ),
       ).toBeVisible();
 
@@ -793,7 +793,7 @@ describe("BackupExportPage", () => {
       await user.type(screen.getByLabelText("Backup key for the drill"), "drill-key-words");
       await user.click(screen.getByRole("button", { name: "Verify my backup now" }));
       await waitFor(() => expect(mockBackupStatus).toHaveBeenCalledTimes(2));
-      const drillCard = screen.getByText("Last restore drill").closest('[data-evidence="drill"]');
+      const drillCard = screen.getByText("Last restore test").closest('[data-evidence="drill"]');
       expect(drillCard).not.toBeNull();
       expect(within(drillCard as HTMLElement).getByText("Fail")).toBeVisible();
     });

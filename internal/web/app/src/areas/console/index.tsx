@@ -284,7 +284,9 @@ function Overview() {
   const attentionCount = queue.length + rootProblems.length + failedJobs.length + healthRows.length;
 
   const libraryState =
-    needsLibrary || rootProblems.length > 0 ? "setupChecklistNext" : "consoleOverviewReady";
+    needsLibrary || rootProblems.length > 0 || healthRows.length > 0
+      ? "consoleAttentionReview"
+      : "consoleOverviewReady";
 
   return (
     <div className="space-y-10">
@@ -294,7 +296,7 @@ function Overview() {
           {(
             [
               ["consoleOverviewServer", t("consoleOverviewReady"), false],
-              ["libraries", t(libraryState), libraryState === "setupChecklistNext"],
+              ["libraries", t(libraryState), libraryState === "consoleAttentionReview"],
               [
                 "jobs",
                 failedJobs.length > 0
@@ -372,13 +374,13 @@ function Overview() {
                 <span>
                   {t("consoleAttentionHealthCount", { label: t(row.label), count: row.count })}
                 </span>
-                <StatusChip tone="amber">{t("setupChecklistNext")}</StatusChip>
+                <StatusChip tone="amber">{t("consoleAttentionReview")}</StatusChip>
               </Link>
             ))}
             {queue.map((row) => (
               <Link className="console-triage-row" key={row.label} to={row.to}>
                 <span>{t(row.label)}</span>
-                <StatusChip tone="amber">{t("setupChecklistNext")}</StatusChip>
+                <StatusChip tone="amber">{t("consoleAttentionReview")}</StatusChip>
               </Link>
             ))}
           </div>

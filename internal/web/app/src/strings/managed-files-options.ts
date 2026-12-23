@@ -1,6 +1,9 @@
 export const managedFileOptionsStrings = {
   en: {
     previewClipsHelp: "Short silent previews while browsing.",
+    libraryWatchHistory: "Keep watch history",
+    libraryWatchHistoryHelp:
+      "Record what people play from this library. When off, new plays leave no history and no place to resume, so items start from the beginning. Earlier history stays.",
     showOnHomeHelp:
       "Include this library's rows on Home. It stays in the menu and in search either way.",
     skipDetectionHelp: "Find intros and credits so viewers can skip them.",
@@ -62,6 +65,9 @@ export const managedFileOptionsStrings = {
   },
   fr: {
     previewClipsHelp: "Courts aperçus muets pendant la navigation.",
+    libraryWatchHistory: "Conserver l’historique de visionnement",
+    libraryWatchHistoryHelp:
+      "Enregistre ce qui est lu depuis cette bibliothèque. Si cette option est désactivée, les nouvelles lectures ne laissent ni historique ni point de reprise : les éléments recommencent au début. L’historique antérieur est conservé.",
     showOnHomeHelp:
       "Inclure les rangées de cette bibliothèque sur l’accueil. Elle reste dans le menu et la recherche dans tous les cas.",
     skipDetectionHelp:
@@ -126,6 +132,9 @@ export const managedFileOptionsStrings = {
   },
   de: {
     previewClipsHelp: "Kurze stumme Vorschauen beim Durchsuchen.",
+    libraryWatchHistory: "Wiedergabeverlauf führen",
+    libraryWatchHistoryHelp:
+      "Zeichnet auf, was aus dieser Bibliothek wiedergegeben wird. Wenn ausgeschaltet, hinterlassen neue Wiedergaben weder Verlauf noch Fortsetzungspunkt, Titel beginnen also von vorn. Der bisherige Verlauf bleibt erhalten.",
     showOnHomeHelp:
       "Zeigt die Reihen dieser Bibliothek auf der Startseite. Im Menü und in der Suche bleibt sie in jedem Fall.",
     skipDetectionHelp: "Erkennt Intros und Abspänne, damit Zuschauer sie überspringen können.",
@@ -188,6 +197,9 @@ export const managedFileOptionsStrings = {
   },
   es: {
     previewClipsHelp: "Vistas previas breves y sin sonido mientras exploras.",
+    libraryWatchHistory: "Guardar el historial de reproducción",
+    libraryWatchHistoryHelp:
+      "Registra lo que se reproduce de esta biblioteca. Si está desactivado, las nuevas reproducciones no dejan historial ni punto para continuar, así que los elementos empiezan desde el principio. El historial anterior se conserva.",
     showOnHomeHelp:
       "Incluye las filas de esta biblioteca en Inicio. Sigue en el menú y en la búsqueda en cualquier caso.",
     skipDetectionHelp: "Detecta intros y créditos para que los espectadores puedan saltarlos.",
@@ -250,6 +262,9 @@ export const managedFileOptionsStrings = {
   },
   pt: {
     previewClipsHelp: "Prévias curtas e silenciosas ao navegar.",
+    libraryWatchHistory: "Manter o histórico de reprodução",
+    libraryWatchHistoryHelp:
+      "Registra o que é reproduzido desta biblioteca. Quando desativado, novas reproduções não deixam histórico nem ponto para continuar, então os itens começam do início. O histórico anterior é mantido.",
     showOnHomeHelp:
       "Inclui as linhas desta biblioteca no Início. Ela continua no menu e na busca em qualquer caso.",
     skipDetectionHelp: "Detecta aberturas e créditos para que os espectadores possam pulá-los.",

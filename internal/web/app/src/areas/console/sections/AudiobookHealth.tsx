@@ -95,6 +95,7 @@ export function AudiobookHealth() {
   return (
     <Section
       heading="bookHealthHeading"
+      lead="bookHealthLead"
       actions={
         <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
           {t("libraryHealthRefresh")}

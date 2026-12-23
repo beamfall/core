@@ -227,6 +227,13 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 	if err != nil {
 		return err
 	}
+	if prov.Source == "" {
+		// An import is a deliberate manager action and is still written.
+		off, err := s.mediaHistoryOffLocked(ctx, progress.MediaID)
+		if err != nil || off {
+			return err
+		}
+	}
 	// The owner ID never changes for a Profile, so it is read from the catalog
 	// read pool before the events transaction (catalog before events, and no
 	// wait on the catalog writer).
@@ -267,6 +274,26 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 		return err
 	}
 	return tx.Commit()
+}
+
+// mediaHistoryOffLocked reports whether the Library holding the Media keeps no
+// watch history (CORE-5034). An unknown Media reads as recorded, so the caller's
+// own checks decide. The policy lives in the catalog for an Encrypted Library
+// too; only its Media are in its own plane. The caller holds s.mu.
+func (s *Store) mediaHistoryOffLocked(ctx context.Context, id MediaID) (bool, error) {
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if errors.Is(err, errPlaneMediaNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var kept bool
+	err = s.catalogR.QueryRowContext(ctx, "SELECT watch_history FROM library WHERE id = ?", plane.libraryID).Scan(&kept)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && !kept, err
 }
 
 // newPlaybackProgressEventLocked validates a playback report and builds its progress

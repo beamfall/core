@@ -37,7 +37,7 @@ describe("FieldLocksPage recovery", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    await user.click(screen.getByRole("button", { name: "Media ID" }));
+    await user.click(screen.getByRole("button", { name: "Item" }));
     expect(await screen.findByText("Could not load field locks.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() =>

@@ -319,13 +319,13 @@ test.describe("viewer", () => {
 
     await page.goto("/web/");
     await expect(page.getByRole("banner")).toBeVisible();
-    await expect(page.getByText("Revealed", { exact: true })).toBeVisible();
+    await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
     await expectNoHorizontalDocumentOverflow(page);
 
     for (const locator of [
       page.getByRole("button", { name: "Navigation" }),
       page.getByRole("combobox", { name: "Search" }),
-      page.getByRole("button", { name: "Relock" }),
+      page.getByRole("button", { name: "Lock", exact: true }),
       page.getByRole("link", { name: /Notifications,/ }),
       page.getByRole("button", { name: /Profile menu/ }),
     ]) {

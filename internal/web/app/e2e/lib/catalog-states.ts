@@ -165,7 +165,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
     drive: async (page) => {
       await patchSession(page, { revealed: true, revealPinSet: true });
       await home(page);
-      await expect(page.getByText("Revealed", { exact: true })).toBeVisible();
+      await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
     },
   },
   "browse.managed": {
@@ -206,7 +206,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
       await home(page);
       await page.getByRole("button", { name: "Restrictions", exact: true }).click();
       await page.getByLabel("PIN").fill("0000");
-      await page.getByRole("dialog").getByRole("button", { name: "Reveal" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Unlock" }).click();
       await expect(page.getByRole("dialog").getByText("That PIN is not right.")).toBeVisible();
     },
   },

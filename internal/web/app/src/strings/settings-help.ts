@@ -25,7 +25,7 @@ export const settingsHelpStrings = {
     navUpdateNotifications: "Update notifications",
     navPlaybackSignIn: "Playback & sign-in",
     navTrash: "Trash",
-    navUnlockRestricted: "Show restricted content",
+    navUnlockRestricted: "Restrictions",
     navSwitchProfile: "Switch profile",
     // Playback & sign-in
     configPageLead:
@@ -75,7 +75,7 @@ export const settingsHelpStrings = {
     navUpdateNotifications: "Avis de mise à jour",
     navPlaybackSignIn: "Lecture et connexion",
     navTrash: "Corbeille",
-    navUnlockRestricted: "Afficher le contenu restreint",
+    navUnlockRestricted: "Restrictions",
     navSwitchProfile: "Changer de profil",
     configPageLead:
       "Comment la vidéo est convertie pour les appareils qui ne lisent pas le fichier d’origine, et combien de temps les personnes restent connectées.",
@@ -123,7 +123,7 @@ export const settingsHelpStrings = {
     navUpdateNotifications: "Update-Hinweise",
     navPlaybackSignIn: "Wiedergabe und Anmeldung",
     navTrash: "Papierkorb",
-    navUnlockRestricted: "Eingeschränkte Inhalte zeigen",
+    navUnlockRestricted: "Beschränkungen",
     navSwitchProfile: "Profil wechseln",
     configPageLead:
       "Wie Videos für Geräte umgewandelt werden, die die Originaldatei nicht abspielen können, und wie lange Personen angemeldet bleiben.",
@@ -171,7 +171,7 @@ export const settingsHelpStrings = {
     navUpdateNotifications: "Avisos de actualización",
     navPlaybackSignIn: "Reproducción e inicio de sesión",
     navTrash: "Papelera",
-    navUnlockRestricted: "Mostrar contenido restringido",
+    navUnlockRestricted: "Restricciones",
     navSwitchProfile: "Cambiar de perfil",
     configPageLead:
       "Cómo se convierte el vídeo para los dispositivos que no pueden reproducir el archivo original, y cuánto tiempo siguen conectadas las personas.",
@@ -219,7 +219,7 @@ export const settingsHelpStrings = {
     navUpdateNotifications: "Avisos de atualização",
     navPlaybackSignIn: "Reprodução e login",
     navTrash: "Lixeira",
-    navUnlockRestricted: "Mostrar conteúdo restrito",
+    navUnlockRestricted: "Restrições",
     navSwitchProfile: "Trocar de perfil",
     configPageLead:
       "Como o vídeo é convertido para dispositivos que não reproduzem o arquivo original, e por quanto tempo as pessoas ficam conectadas.",

@@ -196,7 +196,7 @@ describe("AdminGate reason-coded locks", () => {
     expect(await screen.findByText("Console unavailable")).toBeInTheDocument();
     expect(screen.queryByLabelText("Admin password")).toBeNull();
     // The Admin/Reveal distinction is always stated.
-    expect(screen.getByText(/separate from Reveal/i)).toBeInTheDocument();
+    expect(screen.getByText(/Restrictions PIN are separate/i)).toBeInTheDocument();
   });
 
   it("shows the no-session reason with the re-auth form when locked", async () => {

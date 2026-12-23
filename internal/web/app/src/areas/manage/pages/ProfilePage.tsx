@@ -1,17 +1,14 @@
-import { type FormEvent, useId, useRef, useState } from "react";
+import { useState } from "react";
+import { PinEntryForm } from "@/components/beamfall/PinEntryForm";
 import { EmptyLine, ErrorLine, ManageSection, StatusBadge } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { ProfileSettings } from "./ProfileSettings";
@@ -25,11 +22,14 @@ export function ProfilePage({
   onSwitch,
   error,
   pinPromptTarget = "",
+  pinPromptError = "",
 }: {
   onSwitch: (id: string, pin?: string) => Promise<void>;
   error: string;
   /** A Profile whose PIN prompt reopens after a refused switch reloaded the session. */
   pinPromptTarget?: string;
+  /** Why the last PIN for that Profile was refused; shown where the PIN is typed. */
+  pinPromptError?: string;
 }) {
   const t = useT();
   const { profiles, session, isManager } = useSession();
@@ -96,6 +96,7 @@ export function ProfilePage({
       {pinProfile && (
         <ProfileSwitchPin
           name={pinProfile.name}
+          error={pinProfile.id === pinPromptTarget ? pinPromptError : ""}
           onClose={() => setPinProfileID("")}
           onSubmit={(pin) => void switchTo(pinProfile.id, pin)}
         />
@@ -106,52 +107,29 @@ export function ProfilePage({
 
 function ProfileSwitchPin({
   name,
+  error,
   onClose,
   onSubmit,
 }: {
   name: string;
+  error: string;
   onClose: () => void;
   onSubmit: (pin: string) => void;
 }) {
   const t = useT();
-  const id = useId();
-  const input = useRef<HTMLInputElement>(null);
-  const [pin, setPin] = useState("");
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = pin.trim();
-    if (value) onSubmit(value);
-  }
-
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent initialFocus={input} showCloseButton={false}>
+      <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{t("whosWatchingPinTitle", { name })}</DialogTitle>
           <DialogDescription>{t("whosWatchingPinLead")}</DialogDescription>
         </DialogHeader>
-        <form className="space-y-4" onSubmit={submit}>
-          <div className="space-y-1">
-            <Label htmlFor={id}>{t("pin")}</Label>
-            <Input
-              ref={input}
-              id={id}
-              type="password"
-              autoComplete="off"
-              value={pin}
-              onChange={(event) => setPin(event.target.value)}
-            />
-          </div>
-          <DialogFooter>
-            <DialogClose render={<Button type="button" variant="outline" />}>
-              {t("cancel")}
-            </DialogClose>
-            <Button type="submit" disabled={!pin.trim()}>
-              {t("whosWatchingContinue")}
-            </Button>
-          </DialogFooter>
-        </form>
+        <PinEntryForm
+          submitLabel={t("whosWatchingContinue")}
+          error={error}
+          onSubmitPin={onSubmit}
+          onCancel={onClose}
+        />
       </DialogContent>
     </Dialog>
   );

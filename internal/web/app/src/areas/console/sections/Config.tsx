@@ -417,8 +417,8 @@ function ViewerAccessConfig() {
   const t = useT();
   const { data, failed, setData } = useAsync(fetchConsoleConfig);
 
-  async function onToggle(disabled: boolean) {
-    const next = await setConsoleConfig({ viewerPairingCodesDisabled: disabled });
+  async function onToggle(allowed: boolean) {
+    const next = await setConsoleConfig({ viewerPairingCodesDisabled: !allowed });
     setData(next);
   }
 
@@ -431,13 +431,13 @@ function ViewerAccessConfig() {
   return (
     <Fieldset title="consoleConfigHeading" hideTitle>
       <ControlRow
-        label="viewerPairingCodesDisabled"
+        label="viewerPairingCodesAllowed"
         setting="console.config.pairingCodes"
-        help="viewerPairingCodesDisabledHelp"
+        help="viewerPairingCodesAllowedHelp"
         control={
           <Switch
-            aria-label={t("viewerPairingCodesDisabled")}
-            checked={data?.viewerPairingCodesDisabled ?? false}
+            aria-label={t("viewerPairingCodesAllowed")}
+            checked={data ? !data.viewerPairingCodesDisabled : false}
             disabled={!data}
             onCheckedChange={(v) => void onToggle(v)}
           />
@@ -785,10 +785,10 @@ function SpeculativePrewarmConfig() {
         <StatusNote>{t("prewarmEnvOverrideNote", { mode: data.envOverride })}</StatusNote>
       ) : null}
       {activePlugins.length > 0 ? (
-        <div className="grid gap-2 pt-2">
-          <p className="text-xs font-medium text-muted-foreground">
+        <details className="grid gap-2 pt-2">
+          <summary className="cursor-pointer text-dense text-muted-foreground">
             {t("prewarmPluginOverridesHeading")}
-          </p>
+          </summary>
           {activePlugins.map((plugin) => {
             const canonicalID = canonicalPrewarmPluginID(plugin.id);
             const label = displayString(plugin.displayName, displayLocale) || plugin.id;
@@ -815,7 +815,7 @@ function SpeculativePrewarmConfig() {
               </div>
             );
           })}
-        </div>
+        </details>
       ) : null}
       {saveFailed ? (
         <p className="text-sm text-destructive">{t("prewarmConfigSaveFailed")}</p>

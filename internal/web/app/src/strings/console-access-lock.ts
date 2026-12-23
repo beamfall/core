@@ -23,7 +23,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "You switched profiles, so admin access closed. Enter the admin password again to continue.",
     adminRevealDistinction:
-      "Admin access is separate from Reveal: unlocking here won’t show restricted content, and Reveal never unlocks admin tools.",
+      "The admin password and the Restrictions PIN are separate: unlocking here won’t show restricted content, and the PIN never unlocks admin tools.",
     apiKeysHeading: "API keys",
     apiKeysLead: "Create scoped, named keys for third-party tools. Revoke any time.",
     apiKeyNameLabel: "Key name",
@@ -65,7 +65,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "Vous avez changé de profil, l’accès administrateur a donc été fermé. Saisissez à nouveau le mot de passe administrateur pour continuer.",
     adminRevealDistinction:
-      "L’accès administrateur est distinct de la Révélation : déverrouiller ici n’affiche pas le contenu restreint, et la Révélation ne déverrouille jamais les outils d’administration.",
+      "Le mot de passe administrateur et le PIN de restriction sont distincts : déverrouiller ici n’affiche pas le contenu restreint, et le PIN ne déverrouille jamais les outils d’administration.",
     apiKeysHeading: "Clés d’API",
     apiKeysLead:
       "Créez des clés nommées et limitées pour des outils tiers. Révocables à tout moment.",
@@ -107,7 +107,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "Du hast das Profil gewechselt, deshalb wurde der Admin-Zugriff geschlossen. Gib das Admin-Passwort erneut ein, um fortzufahren.",
     adminRevealDistinction:
-      "Der Admin-Zugriff ist von „Anzeigen“ getrennt: Das Entsperren hier zeigt keine eingeschränkten Inhalte, und „Anzeigen“ entsperrt nie die Admin-Werkzeuge.",
+      "Admin-Passwort und Einschränkungs-PIN sind getrennt: Das Entsperren hier zeigt keine eingeschränkten Inhalte, und die PIN entsperrt nie die Admin-Werkzeuge.",
     apiKeysHeading: "API-Schlüssel",
     apiKeysLead:
       "Erstelle benannte, eingeschränkte Schlüssel für Drittanbieter-Tools. Jederzeit widerrufbar.",
@@ -150,7 +150,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "Cambiaste de perfil, así que el acceso de administrador se cerró. Vuelve a introducir la contraseña de administrador para continuar.",
     adminRevealDistinction:
-      "El acceso de administrador es independiente de Revelar: desbloquear aquí no muestra contenido restringido, y Revelar nunca desbloquea las herramientas de administrador.",
+      "La contraseña de administrador y el PIN de restricción son independientes: desbloquear aquí no muestra el contenido restringido, y el PIN nunca desbloquea las herramientas de administración.",
     apiKeysHeading: "Claves de API",
     apiKeysLead:
       "Crea claves con nombre y alcance para herramientas de terceros. Revócalas cuando quieras.",
@@ -192,7 +192,7 @@ export const consoleAccessLockStrings = {
     consoleLockedSwitchedLead:
       "Você trocou de perfil, então o acesso de administrador foi encerrado. Digite a senha de administrador novamente para continuar.",
     adminRevealDistinction:
-      "O acesso de administrador é separado de Revelar: desbloquear aqui não mostra conteúdo restrito, e Revelar nunca desbloqueia as ferramentas de administrador.",
+      "A senha de administrador e o PIN de restrição são separados: desbloquear aqui não mostra conteúdo restrito, e o PIN nunca desbloqueia as ferramentas de administração.",
     apiKeysHeading: "Chaves de API",
     apiKeysLead:
       "Crie chaves nomeadas e com escopo para ferramentas de terceiros. Revogue quando quiser.",

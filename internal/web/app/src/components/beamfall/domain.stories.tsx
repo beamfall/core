@@ -15,6 +15,8 @@ import { LibraryIconPicker } from "./LibraryIconPicker";
 import { RescanAllButton, RescanButton, RescanStatus } from "./LibraryRescan";
 import { MediaMetadataEditor } from "./MediaMetadataEditor";
 import { MetadataAttributionText } from "./MetadataAttributionText";
+import { PinEntryForm } from "./PinEntryForm";
+import { PinField } from "./PinField";
 import { PinSetupForm } from "./PinSetupForm";
 import { AvatarChooser } from "./profile/AvatarChooser";
 import { AVATAR_PICTURES, AVATAR_TONES, avatarToken } from "./profile/avatar";
@@ -405,6 +407,22 @@ export const ProfileAndPinControls: Story = {
             </p>
           )}
         </section>
+      </div>
+    );
+  },
+};
+
+export const PinEntry: Story = {
+  render: () => {
+    const [error, setError] = useState<string | null>(null);
+    return (
+      <div className="max-w-sm space-y-6">
+        <PinEntryForm
+          submitLabel="Unlock"
+          error={error}
+          onSubmitPin={() => setError("That PIN is not right.")}
+        />
+        <PinField id="story-pin" label="New PIN" hint="Use at least 4 characters." />
       </div>
     );
   },

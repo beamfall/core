@@ -83,6 +83,12 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         opener: "console.libraries.list",
       },
       {
+        id: "console.libraries.watchHistory",
+        label: "libraryWatchHistory",
+        help: "libraryWatchHistoryHelp",
+        opener: "console.libraries.list",
+      },
+      {
         id: "console.libraries.skipDetection",
         label: "skipDetectionLabel",
         help: "skipDetectionTip",
@@ -403,8 +409,8 @@ export const SETTINGS_INDEX: SettingsPage[] = [
       },
       {
         id: "console.config.pairingCodes",
-        label: "viewerPairingCodesDisabled",
-        help: "viewerPairingCodesDisabledHelp",
+        label: "viewerPairingCodesAllowed",
+        help: "viewerPairingCodesAllowedHelp",
       },
       {
         id: "console.config.lanViewerAutoJoin",

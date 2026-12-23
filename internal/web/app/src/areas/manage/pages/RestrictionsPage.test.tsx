@@ -52,7 +52,7 @@ describe("Manage Restrictions setup (CORE-2463)", () => {
     expect(screen.getByText(/No Restrictions PIN is set yet/)).toBeInTheDocument();
     expect(screen.getByText(/turn on Restricted for the Library/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set PIN" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Reveal" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unlock" })).not.toBeInTheDocument();
   });
 
   it("refuses two different PINs and sends nothing", async () => {
@@ -220,7 +220,7 @@ describe("Manage Restrictions setup (CORE-2463)", () => {
     withSession(true, false);
     renderPage();
     await user.type(screen.getByLabelText("PIN"), "246824");
-    await user.click(screen.getByRole("button", { name: "Reveal" }));
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
     expect(reveal).toHaveBeenCalledWith(storedPin);
     await expect(reveal.mock.results[0].value).resolves.toBe(true);
   });
@@ -229,7 +229,7 @@ describe("Manage Restrictions setup (CORE-2463)", () => {
     for (const pinSet of [true, undefined]) {
       withSession(pinSet, false);
       const { unmount } = renderPage();
-      expect(screen.getByRole("button", { name: "Reveal" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Unlock" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Set PIN" })).not.toBeInTheDocument();
       unmount();
     }

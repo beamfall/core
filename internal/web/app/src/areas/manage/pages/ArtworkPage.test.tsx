@@ -40,7 +40,7 @@ describe("ArtworkPage", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    await user.type(screen.getByLabelText("Media ID"), "media-1{Enter}");
+    await user.type(screen.getByLabelText("Item"), "media-1{Enter}");
     // Picking loads at once; there is no separate Load button (CORE-4062).
     expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
 

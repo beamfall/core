@@ -3,6 +3,11 @@
 // (CORE-2463), plus direction PIN setup for Restrictions and Profile entry (CORE-2464).
 export const restrictionsSetupStrings = {
   en: {
+    pinShow: "Show PIN",
+    pinHide: "Hide PIN",
+    pinSetupMode: "How to enter the PIN",
+    restrictionsUnlockedSubtitle:
+      "Restricted content is showing for this session. Lock it when you're done.",
     restrictionsSetupSubtitle: "Set a Restrictions PIN to control who can show restricted content.",
     restrictionsSetupLead:
       "No Restrictions PIN is set yet, so nothing is hidden. To hide a Library:",
@@ -45,6 +50,11 @@ export const restrictionsSetupStrings = {
     pinSetupProfileHelp: "Use this PIN when switching to this profile.",
   },
   fr: {
+    pinShow: "Afficher le PIN",
+    pinHide: "Masquer le PIN",
+    pinSetupMode: "Mode de saisie du PIN",
+    restrictionsUnlockedSubtitle:
+      "Le contenu restreint est affiché pour cette session. Verrouillez-le quand vous avez terminé.",
     restrictionsSetupSubtitle:
       "Définissez un code PIN de restriction pour contrôler qui peut afficher le contenu restreint.",
     restrictionsSetupLead:
@@ -90,6 +100,11 @@ export const restrictionsSetupStrings = {
     pinSetupProfileHelp: "Utilisez ce PIN pour passer à ce profil.",
   },
   de: {
+    pinShow: "PIN anzeigen",
+    pinHide: "PIN ausblenden",
+    pinSetupMode: "Eingabeart der PIN",
+    restrictionsUnlockedSubtitle:
+      "Eingeschränkte Inhalte werden in dieser Sitzung angezeigt. Sperre sie, wenn du fertig bist.",
     restrictionsSetupSubtitle:
       "Legen Sie eine Einschränkungs-PIN fest, um zu bestimmen, wer eingeschränkte Inhalte anzeigen kann.",
     restrictionsSetupLead:
@@ -110,9 +125,9 @@ export const restrictionsSetupStrings = {
     libraryRestrictedLabel: "Eingeschränkt",
     libraryRestrictedHelp: "Ausgeblendet, bis jemand mit der Einschränkungs-PIN entsperrt.",
     libraryRestrictedTip:
-      "Eine eingeschränkte Mediathek verschwindet für jedes Profil aus Stöbern, Suche und Startseite, bis die Sitzung mit der Einschränkungs-PIN entsperrt wird (Verwalten › Einschränkungen).",
+      "Eine eingeschränkte Mediathek verschwindet für jedes Profil aus Stöbern, Suche und Startseite, bis die Sitzung mit der Einschränkungs-PIN entsperrt wird (Verwalten › Beschränkungen).",
     libraryRestrictedNeedsUnlock:
-      "Entsperren Sie zuerst mit der Einschränkungs-PIN (Verwalten › Einschränkungen), um dies zu ändern.",
+      "Entsperren Sie zuerst mit der Einschränkungs-PIN (Verwalten › Beschränkungen), um dies zu ändern.",
     libraryRestrictedNotSaved: "Die Änderung wurde nicht gespeichert. Versuchen Sie es erneut.",
     pinSetupKeypad: "Tastatur",
     pinSetupPolicyHelp:
@@ -135,6 +150,11 @@ export const restrictionsSetupStrings = {
     pinSetupProfileHelp: "Verwenden Sie diese PIN, um zu diesem Profil zu wechseln.",
   },
   es: {
+    pinShow: "Mostrar el PIN",
+    pinHide: "Ocultar el PIN",
+    pinSetupMode: "Cómo introducir el PIN",
+    restrictionsUnlockedSubtitle:
+      "El contenido restringido se muestra en esta sesión. Bloquéalo cuando termines.",
     restrictionsSetupSubtitle:
       "Configura un PIN de restricción para controlar quién puede mostrar el contenido restringido.",
     restrictionsSetupLead:
@@ -180,6 +200,11 @@ export const restrictionsSetupStrings = {
     pinSetupProfileHelp: "Usa este PIN para cambiar a este perfil.",
   },
   pt: {
+    pinShow: "Mostrar o PIN",
+    pinHide: "Ocultar o PIN",
+    pinSetupMode: "Como inserir o PIN",
+    restrictionsUnlockedSubtitle:
+      "O conteúdo restrito está visível nesta sessão. Bloqueie quando terminar.",
     restrictionsSetupSubtitle:
       "Defina um PIN de restrição para controlar quem pode mostrar conteúdo restrito.",
     restrictionsSetupLead:

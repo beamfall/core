@@ -109,6 +109,9 @@ type Library struct {
 	// skip this Library. Navigation, the Library's own Sections, search and
 	// every other aggregate feed are unaffected.
 	ShowOnHome bool
+	// WatchHistory is the per-Library watch history policy; default ON. When
+	// false, plays of this Library's Media are not recorded (CORE-5034).
+	WatchHistory bool
 	// FamilyScope is the plugin-declared Library family scope chosen at
 	// creation: opaque plugin data core stores verbatim and
 	// never interprets. Empty means no scope was chosen — the plugin's default
@@ -2740,6 +2743,32 @@ func (s *Store) SetLibraryShowOnHome(ctx context.Context, id LibraryID, enabled 
 	}
 	result, err := s.catalogW.ExecContext(ctx,
 		"UPDATE library SET show_on_home = ? WHERE id = ? AND trashed_at_ms IS NULL", boolToInt(enabled), id)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ValidationError("library not found")
+	}
+	return nil
+}
+
+// SetLibraryWatchHistory sets whether plays of the Library's Media are recorded.
+// Turning it off keeps the history already recorded (CORE-5034).
+func (s *Store) SetLibraryWatchHistory(ctx context.Context, id LibraryID, enabled bool) error {
+	if id == "" {
+		return errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	result, err := s.catalogW.ExecContext(ctx,
+		"UPDATE library SET watch_history = ? WHERE id = ? AND trashed_at_ms IS NULL", boolToInt(enabled), id)
 	if err != nil {
 		return err
 	}
@@ -5710,9 +5739,9 @@ func (s *Store) createLibraryWithRoots(ctx context.Context, title string, restri
 	if err := tx.Commit(); err != nil {
 		return Library{}, err
 	}
-	// PreviewClips, ShowOnHome and AIIndexing echo the schema defaults (ON);
+	// PreviewClips, ShowOnHome, WatchHistory and AIIndexing echo the schema defaults (ON);
 	// FamilyScope echoes the value just written.
-	library := Library{ID: id, Title: title, IsRestricted: restricted, PreviewClips: true, ShowOnHome: true, AIIndexing: true, FamilyScope: familyScope}
+	library := Library{ID: id, Title: title, IsRestricted: restricted, PreviewClips: true, ShowOnHome: true, WatchHistory: true, AIIndexing: true, FamilyScope: familyScope}
 	if pluginID != "" {
 		library.PluginID = &pluginID
 	}
