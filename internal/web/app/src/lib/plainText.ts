@@ -17,14 +17,14 @@ function separator(tag: string): string {
   return CELL.test(tag) ? " " : "";
 }
 
-let decoder: HTMLTextAreaElement | undefined;
+let parser: DOMParser | undefined;
 
-// A textarea parses character references only, never elements, so nothing in
-// the text can load or run.
+// A parsed document is inert, and ENTITY only ever passes one character
+// reference, so nothing in the text can load or run. The leading letter keeps
+// the parser from dropping references to white space.
 function decodeEntity(entity: string): string {
-  decoder ??= document.createElement("textarea");
-  decoder.innerHTML = entity;
-  return decoder.value;
+  parser ??= new DOMParser();
+  return (parser.parseFromString(`x${entity}`, "text/html").body.textContent ?? "").slice(1);
 }
 
 /**
