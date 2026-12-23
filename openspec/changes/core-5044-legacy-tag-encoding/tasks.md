@@ -1,0 +1,3 @@
+- [x] Request unreplaced strings from ffprobe in every tag and chapter reader
+- [x] Decode strings that are not UTF-8 before parsing the JSON
+- [x] Tests: Latin-1, valid UTF-8, mixed and cut tags, through real ffprobe
