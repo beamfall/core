@@ -460,7 +460,7 @@ describe("MediaManagerPage", () => {
     expect(await screen.findByLabelText("Select Solaris")).not.toBeChecked();
   });
 
-  it("returns to the item's new row after a refresh, or to the list if it is gone", async () => {
+  it("goes back to the item's new row after a save, or to the list if the item is gone", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     try {
       renderPage();
@@ -472,18 +472,16 @@ describe("MediaManagerPage", () => {
         return { items: SAMPLE_ITEMS, total: 1 };
       });
       vi.mocked(deleteManagedPath).mockResolvedValue(undefined as never);
-      const refresh = () =>
-        fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
       const before = await row();
       fireEvent.click(before);
-      refresh();
+      fireEvent.click(await screen.findByRole("button", { name: "Save" }));
       await waitFor(() => expect(before).not.toBeInTheDocument());
       const after = await row();
       fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
       expect(after).toHaveFocus();
 
       vi.mocked(fetchMediaManagerItems).mockResolvedValue({ items: [], total: 0 });
-      refresh();
+      fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
       await screen.findByText("No items match this folder and filter.");
       fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
       expect(screen.getByRole("region", { name: "Media Manager" })).toHaveFocus();
