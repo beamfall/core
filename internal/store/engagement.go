@@ -438,6 +438,20 @@ const positionAdvancedPredicate = `
 	OR excluded.event_time_ms IS NULL
 	OR excluded.event_time_ms >= playback_progress.event_time_ms`
 
+// channelGrazePredicate is the ON CONFLICT test for a partial Channel play
+// arriving on a resume point left by direct playback.
+const channelGrazePredicate = `
+	excluded.channel_context = 1 AND excluded.watched = 0
+	AND playback_progress.channel_context = 0 AND playback_progress.watched = 0
+	AND playback_progress.position_seconds > 0`
+
+// progressAdvancedPredicate is positionAdvancedPredicate, except that a Media
+// made resumable by direct playback is not un-resumed by a later partial
+// Channel play (ADR-0214 B).
+const progressAdvancedPredicate = `
+	CASE WHEN ` + channelGrazePredicate + ` THEN 0
+	ELSE (` + positionAdvancedPredicate + `) END`
+
 func optionalInt(set bool, value int) *int {
 	if !set {
 		return nil

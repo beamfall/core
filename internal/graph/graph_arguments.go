@@ -595,7 +595,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"libraryduplicategroups": {
 		{Name: "libraryID", Kind: "string"},
 	},
-	"libraryhealth": {},
+	"libraryhealth":             {},
+	"pluginhealth":              {},
+	"acknowledgepluginrecovery": {},
 	"libraryhealthissues": {
 		{Name: "creditRelation", Kind: "string", Optional: true},
 		{Name: "creditRole", Kind: "string", Optional: true},
@@ -1236,6 +1238,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"setconsoleconfig": {
 		{Name: "adminSessionMinutes", Kind: "number", Optional: true},
 		{Name: "backgroundWorkers", Kind: "number", Optional: true},
+		{Name: "deviceExpiryDays", Kind: "number", Optional: true},
 		{Name: "eventsRetentionDays", Kind: "number", Optional: true},
 		{Name: "libraryIcon", Kind: "string", Optional: true},
 		{Name: "lanViewerAutoJoin", Kind: "boolean", Optional: true},

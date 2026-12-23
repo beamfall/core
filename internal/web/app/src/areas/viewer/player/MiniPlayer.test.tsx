@@ -1,3 +1,4 @@
+import { takeViewerSeek } from "./viewerSeek";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Mic } from "lucide-react";
@@ -141,6 +142,7 @@ describe("MiniPlayer seek strip (CORE-3340)", () => {
     expect(bar).toHaveAttribute("aria-valuemax", "200");
     fireEvent.keyDown(bar, { key: "End" });
     expect(video.currentTime).toBe(200);
+    expect(takeViewerSeek(video)).toBe(200);
     expect(intent).toHaveBeenCalled();
   });
 });
@@ -474,5 +476,90 @@ describe("MiniPlayer mute control", () => {
       fireEvent(video, new Event("volumechange"));
     });
     expect(screen.getByRole("button", { name: "Unmute" })).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+it("steps through the queue and accumulates configured skips in song time", () => {
+  const videoRef = createRef<HTMLVideoElement>();
+  const previous = vi.fn(),
+    next = vi.fn();
+  const { container } = render(
+    <I18nProvider initialLocale="en">
+      <video ref={videoRef} />
+      <MiniPlayer
+        videoRef={videoRef}
+        title="Book"
+        credits={[]}
+        artworkURL=""
+        mediaID="book"
+        songScale={2}
+        durationSeconds={100}
+        skipBack={15}
+        skipForward={30}
+        onPrevious={previous}
+        onNext={next}
+        onOpen={vi.fn()}
+        onStop={vi.fn()}
+      />
+    </I18nProvider>,
+  );
+  const [prev, back, , forward, advance] = container.querySelectorAll(".bf-mini-controls button");
+  fireEvent.click(prev);
+  fireEvent.click(advance);
+  expect(previous).toHaveBeenCalledOnce();
+  expect(next).toHaveBeenCalledOnce();
+  expect(back.getAttribute("aria-label")).toContain("15");
+  expect(forward.getAttribute("aria-label")).toContain("30");
+  fireEvent.click(back);
+  expect(videoRef.current?.currentTime).toBe(0);
+  fireEvent.click(forward);
+  fireEvent.click(forward);
+  expect(videoRef.current?.currentTime).toBe(30);
+  fireEvent.click(back);
+  expect(videoRef.current?.currentTime).toBe(22.5);
+  fireEvent.click(forward);
+  fireEvent.click(forward);
+  expect(videoRef.current?.currentTime).toBe(50);
+});
+
+it("offers Start over for a standalone book without a previous item", () => {
+  const ref = createRef<HTMLVideoElement>();
+  render(<Mini mediaID="book" durationSeconds={100} videoRef={ref} />);
+  ref.current!.currentTime = 63;
+  fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+  expect(ref.current!.currentTime).toBe(0);
+});
+
+describe("mini player volume picker", () => {
+  it("reveals the vertical slider, applies keyboard changes and dismisses on Escape", () => {
+    const ref = createRef<HTMLVideoElement>();
+    render(<Mini mediaID="track" videoRef={ref} />);
+    const speaker = screen.getByRole("button", { name: "Mute" });
+    expect(screen.queryByRole("slider", { name: "Volume" })).toBeNull();
+    fireEvent(
+      speaker,
+      Object.assign(new MouseEvent("pointerover", { bubbles: true }), { pointerType: "mouse" }),
+    );
+    const slider = screen.getByRole("slider", { name: "Volume" });
+    expect(slider).toHaveAttribute("aria-orientation", "vertical");
+    fireEvent.keyDown(slider, { key: "ArrowDown" });
+    expect(ref.current!.volume).toBeCloseTo(0.95);
+    expect(playerVolume.loadPlayerVolume().volume).toBeCloseTo(0.95);
+    fireEvent.keyDown(slider, { key: "Escape" });
+    expect(screen.queryByRole("slider", { name: "Volume" })).toBeNull();
+  });
+  it("opens on a first touch without muting and closes outside", () => {
+    const ref = createRef<HTMLVideoElement>();
+    render(<Mini mediaID="track" videoRef={ref} />);
+    const speaker = screen.getByRole("button", { name: "Mute" });
+    fireEvent(
+      speaker,
+      Object.assign(new MouseEvent("pointerdown", { bubbles: true }), { pointerType: "touch" }),
+    );
+    fireEvent.click(speaker, { detail: 1 });
+    expect(listenerMuted(ref.current!)).toBe(false);
+    expect(screen.getByRole("slider", { name: "Volume" })).toBeVisible();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("slider", { name: "Volume" })).toBeNull();
   });
 });

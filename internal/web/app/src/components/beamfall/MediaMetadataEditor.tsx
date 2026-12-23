@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { uploadMediaArtwork } from "@/lib/api";
+import { isRelativePreviewURL } from "@/lib/artworkCandidate";
 import { displayString } from "@/lib/display";
 import {
   bulkEditApply,
@@ -52,9 +53,14 @@ function draftOf(info: MediaMetadataInfo): Draft {
   };
 }
 
-// Only relative same-origin preview URLs render an <img>, as on ArtworkPage.
-function isRelativePreviewURL(value: string | undefined): value is string {
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//");
+// Current artwork uses a media URL, not the candidates endpoint.
+function isCurrentArtworkURL(value: string | undefined): value is string {
+  if (!value?.startsWith("/") || value.startsWith("//")) return false;
+  try {
+    return new URL(value, location.origin).origin === location.origin;
+  } catch {
+    return false;
+  }
 }
 
 // A changed slot keeps its URL, so a version suffix makes the browser fetch
@@ -572,7 +578,7 @@ export function MediaMetadataEditor({
                 {lockControl(lock, slotLabel)}
               </div>
               <div className="flex flex-wrap items-end gap-3">
-                {isRelativePreviewURL(current) ? (
+                {isCurrentArtworkURL(current) ? (
                   <figure className="m-0 space-y-1">
                     <img
                       src={versioned(current, artworkVersion)}

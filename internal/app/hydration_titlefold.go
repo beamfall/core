@@ -20,6 +20,7 @@ import (
 // activity entry is still owed. *store.Store implements it; a store that does
 // not leaves fold merging off.
 type hydrationFoldStore interface {
+	HasLiveScopeMember(ctx context.Context, libraryID store.LibraryID, parent store.EntityID, relation, kind string) (bool, error)
 	MediaHolderLinks(ctx context.Context, libraryID store.LibraryID, mediaID store.MediaID) ([]store.EntityLink, error)
 	MergeTitleFoldVariants(ctx context.Context, winnerID, loserID store.EntityID, filter store.LibraryFilter, now time.Time) (store.BulkOpBatch, error)
 	UnrecordedTitleFoldMerges(ctx context.Context) ([]store.TitleFoldMerge, error)
@@ -193,8 +194,8 @@ func (a *hydrationAdapter) mergeFoldParents(ctx context.Context, libraryID store
 // (see redirectToEstablishedFoldTitles); ok is false when none is live.
 //
 // For an unscoped kind it is the oldest live Entity of the kind whose title
-// folds equal and whose id is the one hydration derives from that title, so
-// an Entity made some other way is never taken over.
+// folds equal and whose ID matches the display or incoming name, or
+// whose scope membership establishes it as a parent after a rename.
 //
 // For a scoped kind it is the oldest live fold-equal member of the (already
 // settled) scope Entity or of a newer variant of that scope, which
@@ -213,10 +214,22 @@ func (a *hydrationAdapter) establishedFoldEntity(ctx context.Context, libraryID 
 		if err != nil {
 			return store.Entity{}, foldMerge{}, false, err
 		}
-		for _, variant := range variants {
-			if variant.ID == identify.EntityIDForName(libraryID, entity.Kind, variant.Title) {
-				return variant, foldMerge{}, true, nil
+		for i, variant := range variants {
+			known, err := a.knownFoldIdentity(ctx, libraryID, entity, variant)
+			if err != nil {
+				return store.Entity{}, foldMerge{}, false, err
 			}
+			if !known {
+				continue
+			}
+			// Child scopes must follow the chosen ID, not a new hash of
+			// the display title (which can point to the losing parent).
+			ids := make([]store.EntityID, 0, len(variants)-i)
+			for _, sibling := range variants[i:] {
+				ids = append(ids, sibling.ID)
+			}
+			scopes[entity.Kind+"\x00"+variant.Title] = ids
+			return variant, foldMerge{}, true, nil
 		}
 		return store.Entity{}, foldMerge{}, false, nil
 	}
@@ -263,6 +276,26 @@ func (a *hydrationAdapter) establishedFoldEntity(ctx context.Context, libraryID 
 		}
 	}
 	return store.Entity{}, foldMerge{}, false, nil
+}
+
+// Metadata can replace a display title without rekeying its Entity. When
+// neither spelling reproduces the ID, require a live member linked through
+// a declared scope relation before treating the variant as a parent.
+func (a *hydrationAdapter) knownFoldIdentity(ctx context.Context, libraryID store.LibraryID, entity HydrationEntity, variant store.Entity) (bool, error) {
+	if variant.ID == identify.EntityIDForName(libraryID, entity.Kind, variant.Title) ||
+		variant.ID == identify.EntityIDForName(libraryID, entity.Kind, entity.Title) {
+		return true, nil
+	}
+	for kind, relation := range a.entityScopes {
+		if a.scopeKind(kind) != entity.Kind {
+			continue
+		}
+		found, err := a.foldStore.HasLiveScopeMember(ctx, libraryID, variant.ID, relation, kind)
+		if err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
 }
 
 // foldScopeVariants lists the scope Entity a settled scope title names, then

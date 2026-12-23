@@ -42,6 +42,7 @@ vi.mock("@/lib/graphql", () => ({
   fetchFolderTree: vi.fn(),
   fetchLibraries: vi.fn(),
   fetchImporters: vi.fn().mockResolvedValue([]),
+  fetchLibraryTypes: vi.fn().mockResolvedValue([]),
   fetchPlugins: vi.fn(),
   moveManagedPath: vi.fn(),
   renameManagedPath: vi.fn(),
@@ -71,6 +72,7 @@ vi.mock("./pages/UnmatchedPage", () => ({ UnmatchedPage: () => null }));
 
 const MANAGE_NAV = [
   ["Libraries", "/manage/libraries"],
+  ["Sources", "/manage/sources"],
   ["Media Manager", "/manage/media-manager"],
   ["Convert", "/manage/convert"],
   ["Rename", "/manage/rename"],
@@ -177,6 +179,7 @@ describe("Manage identity boundary", () => {
     const view = render(manageNode());
     expect(await screen.findByText("Departed library")).toBeVisible();
 
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
     await user.type(screen.getByLabelText("Title"), "Late create");
     await user.click(screen.getByRole("button", { name: "Create Library" }));
 
@@ -392,6 +395,7 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
     const user = userEvent.setup();
     render(manageRouter("/manage/libraries", []));
 
+    await user.click(await screen.findByRole("button", { name: /^Library\b/ }));
     await user.click(await screen.findByText("Manage files on disk"));
     const file = await screen.findByRole("treeitem", { name: /Clip\.mkv/ });
     await user.click(file);

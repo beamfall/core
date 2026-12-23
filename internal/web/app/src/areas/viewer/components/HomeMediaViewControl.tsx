@@ -5,9 +5,9 @@ import { useT } from "@/lib/i18n";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
 
 const options = [
-  ["listen", "lensModeListen"],
-  ["watch", "lensModeWatch"],
   ["all", "lensModeAll"],
+  ["watch", "lensModeWatch"],
+  ["listen", "lensModeListen"],
 ] as const;
 
 export function HomeMediaViewControl({ view }: { view: HomeMediaView }) {

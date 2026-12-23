@@ -41,7 +41,9 @@
   --font-sans: var(--font-ui);
 
   /* The dense step of the type scale (12 meta · 13 dense · 14 control · 15
-   * body · 16 · 20 · 24). `text-dense` replaces scattered text-[13px]. */
+   * body · 16 · 20 · 24). `text-dense` replaces scattered text-[13px]. The
+   * root is 15px, so `text-xs` is 0.8rem to land on the 12px meta step. */
+  --text-xs: 0.8rem;
   --text-dense: 0.8125rem;
   --text-dense--line-height: 1.125rem;
 }
@@ -102,6 +104,11 @@ p {
 
 input[type="radio"],
 input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* No specificity, so a slider over video keeps the colour its own sheet gives it. */
+:where(input[type="range"]) {
   accent-color: var(--accent);
 }
 
@@ -283,4 +290,148 @@ form.console-card .space-y-1 > [data-slot="select-trigger"] {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* Workspace roles are resolved on each surface so embedded themes follow the host. */
+:root,
+.theme-cinema,
+.bf-media,
+.bf-mini-player {
+  --workspace-radius: max(var(--radius-surface), 1rem);
+  --workspace-selection: color-mix(in oklab, var(--accent) 12%, var(--bg-surface));
+  --workspace-tint: color-mix(in oklab, var(--accent) 6%, var(--bg-surface));
+  --workspace-panel: linear-gradient(114deg, var(--bg-surface) 25%, var(--workspace-tint));
+}
+
+[data-slot="page-header"] :is(.bf-page-title, .bf-lead),
+[data-slot="page-header-actions"],
+[data-slot="page-header-actions"] > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+[data-slot="page-header"] .bf-page-title {
+  text-wrap: balance;
+  letter-spacing: -0.027em;
+  font-weight: 650;
+}
+[data-register="manage"] [data-slot="page-header"] .bf-page-title {
+  font-size: clamp(1.3rem, 2vw, 1.7rem);
+  line-height: 1.2;
+}
+.bf-workspace-heading {
+  isolation: isolate;
+  position: relative;
+  background: var(--workspace-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--workspace-radius);
+  padding: clamp(1rem, 2.1vw, 2rem);
+}
+.bf-workspace-heading > svg {
+  pointer-events: none;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  height: 100%;
+  width: 66%;
+  border-start-end-radius: inherit;
+  border-end-end-radius: inherit;
+  color: var(--accent-fg);
+  z-index: -1;
+}
+.bf-workspace-heading:dir(rtl) > svg {
+  transform: scaleX(-1);
+}
+.bf-workspace-heading [data-slot="page-header"] {
+  padding: 0;
+}
+.bf-workspace-heading [data-slot="page-header"] > div {
+  align-items: center;
+  flex-flow: row wrap;
+}
+.bf-workspace-heading [data-slot="page-header-actions"] {
+  background: var(--bg-surface);
+  padding: 0.25rem;
+  border-radius: var(--radius-control);
+  box-shadow: 0 0 0 1px var(--border-hairline);
+}
+.bf-workspace-heading [data-slot="page-header"] h1.bf-page-title {
+  font-size: clamp(1.55rem, 2.8vw, 2.35rem);
+  line-height: 1.14;
+  margin: 0;
+}
+@media (max-width: 40rem) {
+  .bf-workspace-heading [data-slot="page-header"] > div {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .bf-workspace-heading > svg {
+    width: 48%;
+    height: 3.5rem;
+  }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .bf-workspace-heading > svg {
+    display: none;
+  }
+  .bf-workspace-heading {
+    border-color: var(--border-strong);
+  }
+}
+
+/* Workflow labels and command text come from the server. */
+.bf-workflow {
+  overflow-wrap: anywhere;
+}
+.bf-workflow :is(button:not([role="switch"]), a, [data-slot="badge"]) {
+  max-inline-size: 100%;
+  white-space: normal;
+  block-size: auto;
+}
+.bf-workflow :is(button:not([role="switch"]), a) {
+  min-block-size: 2.25rem;
+  padding-block: 0.375rem;
+}
+
+.bf-workspace-heading[data-compact] {
+  background: none;
+  padding: 0;
+  border: 0;
+}
+.bf-workspace-heading[data-compact] > svg {
+  inset-inline-end: 18%;
+  width: 58%;
+  opacity: 0.4;
+  mask-image: linear-gradient(to right, transparent, var(--text-primary) 60%, transparent);
+}
+@media (max-width: 48rem), (prefers-contrast: more), (forced-colors: active) {
+  .bf-workspace-heading[data-compact] > svg {
+    display: none;
+  }
+}
+.bf-workspace-heading[data-compact] [data-slot="page-header"] > div {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.bf-workspace-heading[data-compact] [data-slot="page-header"] h1.bf-page-title {
+  font-size: clamp(1.45rem, 2vw, 1.85rem);
+}
+.bf-workspace-heading:not([data-compact]) > svg {
+  opacity: 0.26;
+}
+@media (max-width: 40rem) {
+  .bf-workspace-heading:not([data-compact]) > svg {
+    opacity: 0.15;
+    height: 100%;
+    width: 80%;
+  }
+  .bf-workspace-heading [data-slot="page-header-actions"]:has(input[type="search"]) {
+    align-self: stretch;
+  }
+}
+.bf-workspace-heading [data-slot="page-header-actions"]:has(input[type="search"]) {
+  width: min(100%, 20rem);
+  padding: 0;
+  box-shadow: none;
 }

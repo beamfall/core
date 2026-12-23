@@ -14,6 +14,7 @@ import {
   type PartyAutoSkipOutcome,
   partyRewoundIntoSegment,
   sendPartyAutoSkip,
+  type WatchPartyState,
 } from "./watchPartyStore";
 
 // A playing member within this much of the skip target counts as already
@@ -24,6 +25,16 @@ export type PartySeekAutoSkip = (
   video: HTMLVideoElement,
   expiresAt: number,
 ) => Promise<PartyAutoSkipOutcome> | undefined;
+
+type PartyView = Pick<WatchPartyState, "status" | "partyID" | "timeline" | "lead" | "isHost">;
+const NO_PARTY: PartyView = {
+  status: "idle",
+  partyID: "",
+  timeline: null,
+  lead: false,
+  isHost: false,
+};
+const noParty = () => NO_PARTY;
 
 // Auto-skip playback (ADR-0048 Decision 6): while a per-profile
 // autoskip.intro/recap/credits pref is on, the engine seeks straight past a
@@ -51,6 +62,7 @@ export function useAutoSkip({
   autoSkipLead,
   seekToPartySkip,
   partySeekAutoSkip,
+  solo = false,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   attached?: boolean;
@@ -65,6 +77,8 @@ export function useAutoSkip({
   seekToPartySkip?: (video: HTMLVideoElement, streamSeconds: number) => void;
   /** Give party transport the opportunity to skip a segment reached by a scrub. */
   partySeekAutoSkip?: RefObject<PartySeekAutoSkip | null>;
+  /** This player stays out of any party, so its skips are its own. */
+  solo?: boolean;
 }): {
   skipped: AutoSkipSegment | null;
   undo: () => void;
@@ -84,6 +98,9 @@ export function useAutoSkip({
   const songScaleRef = useRef(1);
   songScaleRef.current = songScale > 0 && Number.isFinite(songScale) ? songScale : 1;
 
+  const partyRef = useRef<() => PartyView>(getWatchParty);
+  partyRef.current = solo ? noParty : getWatchParty;
+
   // A new Media re-arms everything.
   useEffect(() => {
     suppressedKeyRef.current = null;
@@ -100,7 +117,7 @@ export function useAutoSkip({
     const video = videoRef.current;
     const segment = undoSegmentRef.current;
     if (!video || !segment) return;
-    const party = getWatchParty();
+    const party = partyRef.current();
     if (party.partyID !== undoPartyRef.current) {
       setSkipped(null);
       return;
@@ -141,7 +158,7 @@ export function useAutoSkip({
         suppressedKeyRef.current = null;
         return;
       }
-      const party = getWatchParty();
+      const party = partyRef.current();
       const key = { partyID: party.partyID, segmentKey: autoSkipSegmentKey(segment) };
       const suppressed = suppressedKeyRef.current;
       if (suppressed?.partyID === key.partyID && suppressed.segmentKey === key.segmentKey) return;
@@ -160,7 +177,7 @@ export function useAutoSkip({
           : sendPartyAutoSkip(mediaID, target, expiresAt);
         if (!request) return;
         return request.then((outcome) => {
-          const latest = getWatchParty();
+          const latest = partyRef.current();
           if (cancelled || videoRef.current !== video || getPartyTransportEpoch() !== epoch)
             return "unconfirmed";
           if (outcome === "applied") {
@@ -198,7 +215,7 @@ export function useAutoSkip({
       seeking = false;
     };
     const onTime = () => {
-      const party = getWatchParty();
+      const party = partyRef.current();
       // The browser can clear video.seeking and fire timeupdate before seeked.
       // Let the party's seeked handler decide whether to skip or send transport.
       if (video.seeking || (seeking && party.status === "active")) return;

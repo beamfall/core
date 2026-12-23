@@ -1,8 +1,9 @@
-import { Pencil } from "lucide-react";
+import { Pencil, Share2 } from "lucide-react";
 import { useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { useExperienceLens } from "@/components/chrome/experienceLens";
+import { WorkspaceHeading } from "@/components/layout/WorkspaceHeading";
 import { Button } from "@/components/ui/button";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { displayString } from "@/lib/display";
@@ -22,11 +23,12 @@ import { PosterSizeControl } from "../components/PosterSizeControl";
 import type { SeeAllTarget } from "../components/SectionView";
 import { SmartStationsShelf } from "../components/SmartStationsShelf";
 import { ViewerActions } from "../components/ViewerActions";
-import { isKaraokeLibrary } from "../lib/karaoke";
+import { libraryPresentation } from "../lib/libraryPresentation";
 import { libraryOffersStations } from "../lib/radio";
 import { type HomeLibrarySeeAllState, seeAllTargetFor } from "../lib/seeall";
 import { LiveTvView } from "../live/LiveTvView";
 import { isLiveLibrary } from "../live/liveGuide";
+import { useRemoteShare } from "../player/useShareLink";
 
 // Browse view, ported from the vanilla renderNavigation / selectEntry /
 // renderLayout (app.js). Resolves a NavigationNode to its Layout and renders it
@@ -38,6 +40,7 @@ import { isLiveLibrary } from "../live/liveGuide";
 // than drawing Home's shelves under another node's address.
 export function BrowsePage() {
   const t = useT();
+  const libraryShare = useRemoteShare(t("brand"));
   const displayLocale = useDisplayLocale();
   const { nodeId } = useParams();
   const { manifest, loading } = useSession();
@@ -73,10 +76,9 @@ export function BrowsePage() {
     return <Navigate to={nodePath(node.id, "", node.libraryID)} replace />;
   }
   const home = node?.id === HOME_NODE_ID;
-  const layout = (manifest?.layouts || []).find((l) => l.id === node?.layoutID) || null;
+  const pluginID = manifest?.libraries?.find((l) => l.id === node?.libraryID)?.pluginID;
+  const { layout, songbook: karaoke } = libraryPresentation(manifest, pluginID, node?.layoutID, t);
   const libraryID = node?.libraryID || "";
-  // A karaoke Library's own address is its Songbook (CORE-3362), not a hub.
-  const karaoke = isKaraokeLibrary(manifest, libraryID);
   // A live Library's own address is its lineup and guide (ADR-0244 D5, CORE-3778).
   const live = !karaoke && isLiveLibrary(manifest, plugins, libraryID);
 
@@ -96,6 +98,7 @@ export function BrowsePage() {
 
   return (
     <AppShell actions={<ViewerActions />}>
+      {libraryShare.node}
       {node && libraryID ? (
         // A Library node leads with its name and the pivots between its views
         // (CORE-2437): these hubs are the Recommended pivot. An empty Library
@@ -107,39 +110,59 @@ export function BrowsePage() {
             libraryID={libraryID}
             heading={displayString(node.title, displayLocale)}
             aside={
-              !karaoke &&
-              !live &&
-              emptyNode !== node.id && <PosterSizeControl className="ml-auto" />
+              <>
+                <ActionTooltip label={t("shareLibraryLink")}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("shareLibraryLink")}
+                    onClick={() => libraryShare.open(nodePath(node.id, "", libraryID))}
+                  >
+                    <Share2 aria-hidden />
+                  </Button>
+                </ActionTooltip>
+                {!karaoke && !live && emptyNode !== node.id && (
+                  <PosterSizeControl className="ml-auto" />
+                )}
+              </>
             }
             pivots={!live && (karaoke || emptyNode !== node.id)}
           />
         </div>
-      ) : (
+      ) : home && !editingHome ? null : (
         <h1 className="sr-only">{node ? displayString(node.title, displayLocale) : t("brand")}</h1>
       )}
       {home && !editingHome && (
         // Each Profile orders and hides its own Home shelves (CORE-1972).
-        <div className="flex flex-wrap items-center justify-end gap-3 pb-4">
-          {!showModePill && (
-            <HomeMediaViewControl
-              key={`media:${manifest?.profileID}`}
-              view={layout?.focus?.mediaView ?? "all"}
-            />
-          )}
-          {layout?.focus && layout.focus.modes.length > 0 && (
-            <HomeFocusSwitcher key={manifest?.profileID} focus={layout.focus} />
-          )}
-          <ActionTooltip label={t("homeEdit")}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("homeEdit")}
-              title={t("homeEdit")}
-              onClick={() => setEditingHome(true)}
-            >
-              <Pencil aria-hidden />
-            </Button>
-          </ActionTooltip>
+        <div className="pb-5">
+          <WorkspaceHeading
+            compact
+            title={displayString(node.title, displayLocale)}
+            actions={
+              <>
+                {!showModePill && (
+                  <HomeMediaViewControl
+                    key={`media:${manifest?.profileID}`}
+                    view={layout?.focus?.mediaView ?? "all"}
+                  />
+                )}
+                {layout?.focus && layout.focus.modes.length > 0 && (
+                  <HomeFocusSwitcher key={manifest?.profileID} focus={layout.focus} />
+                )}
+                <ActionTooltip label={t("homeEdit")}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("homeEdit")}
+                    title={t("homeEdit")}
+                    onClick={() => setEditingHome(true)}
+                  >
+                    <Pencil aria-hidden />
+                  </Button>
+                </ActionTooltip>
+              </>
+            }
+          />
         </div>
       )}
       {home && editingHome ? (

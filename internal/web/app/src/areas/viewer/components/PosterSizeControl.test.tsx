@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   POSTER_SIZE_KEY,
+  posterSizeKey,
   readPosterSize,
   useCardImageSizes,
   usePosterSizeRoot,
@@ -48,7 +49,7 @@ describe("PosterSizeControl (CORE-2468)", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Small posters" }));
 
-    expect(localStorage.getItem(POSTER_SIZE_KEY)).toBe("small");
+    expect(localStorage.getItem(posterSizeKey("desktop"))).toBe("small");
     expect(screen.getByRole("button", { name: "Small posters" })).toHaveAttribute(
       "aria-pressed",
       "true",

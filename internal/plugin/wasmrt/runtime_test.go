@@ -1466,53 +1466,51 @@ func TestNewCapabilityOperationsThroughPackagedBFP(t *testing.T) {
 		t.Fatalf("LoadModule: %v", err)
 	}
 
-	var validateResp struct {
-		Valid bool `json:"valid"`
-	}
-	if err := host.Invoke(ctx, bundle.ID, OpValidateLibrarySetup, "", map[string]any{"library": "movies"}, &validateResp); err != nil || !validateResp.Valid {
-		t.Fatalf("OpValidateLibrarySetup = (%+v, %v), want valid=true", validateResp, err)
+	var validateResp ValidateLibrarySetupResponse
+	if err := host.Invoke(ctx, bundle.ID, OpValidateLibrarySetup, "", ValidateLibrarySetupRequest{TypeID: "movies"}, &validateResp); err != nil || validateResp.Refusals == nil || len(validateResp.Refusals) != 0 {
+		t.Fatalf("OpValidateLibrarySetup = (%+v, %v), want empty refusals", validateResp, err)
 	}
 
-	var applyResp struct {
-		Applied bool `json:"applied"`
-	}
-	if err := host.Invoke(ctx, bundle.ID, OpApplyLibrarySetup, "", map[string]any{"library": "movies"}, &applyResp); err != nil || !applyResp.Applied {
+	var applyResp ApplyLibrarySetupResponse
+	if err := host.Invoke(ctx, bundle.ID, OpApplyLibrarySetup, "", ApplyLibrarySetupRequest{LibraryID: "lib", TypeID: "movies"}, &applyResp); err != nil || !applyResp.Applied {
 		t.Fatalf("OpApplyLibrarySetup = (%+v, %v), want applied=true", applyResp, err)
 	}
 
-	var lineupResp struct {
-		Channels []map[string]any `json:"channels"`
-	}
-	if err := host.Invoke(ctx, bundle.ID, OpLiveLineup, "", map[string]any{}, &lineupResp); err != nil || len(lineupResp.Channels) != 1 {
+	var lineupResp LiveLineupResponse
+	if err := host.Invoke(ctx, bundle.ID, OpLiveLineup, "", LiveLineupRequest{}, &lineupResp); err != nil || len(lineupResp.Sources) != 1 || lineupResp.Sources[0].Key != "ch-1" {
 		t.Fatalf("OpLiveLineup = (%+v, %v), want 1 channel", lineupResp, err)
 	}
 
-	var schedResp struct {
-		Programs []map[string]any `json:"programs"`
-	}
-	if err := host.Invoke(ctx, bundle.ID, OpLiveSchedule, "", map[string]any{"channelId": "ch-1"}, &schedResp); err != nil || len(schedResp.Programs) != 1 {
+	var schedResp LiveScheduleResponse
+	if err := host.Invoke(ctx, bundle.ID, OpLiveSchedule, "", LiveScheduleRequest{From: time.Unix(1700000000, 0), To: time.Unix(1700003600, 0)}, &schedResp); err != nil || len(schedResp.Slots) != 1 || schedResp.Slots[0].SourceKey != lineupResp.Sources[0].Key {
 		t.Fatalf("OpLiveSchedule = (%+v, %v), want 1 program", schedResp, err)
 	}
 
-	var resolveResp struct {
-		StreamURL string `json:"streamUrl"`
-	}
-	if err := host.Invoke(ctx, bundle.ID, OpLiveResolve, "", map[string]any{"channelId": "ch-1"}, &resolveResp); err != nil || resolveResp.StreamURL == "" {
-		t.Fatalf("OpLiveResolve = (%+v, %v), want streamUrl", resolveResp, err)
+	var resolveResp LiveResolveResponse
+	if err := host.Invoke(ctx, bundle.ID, OpLiveResolve, "", LiveResolveRequest{Locator: lineupResp.Sources[0].Locator}, &resolveResp); err != nil || resolveResp.URL == "" {
+		t.Fatalf("OpLiveResolve = (%+v, %v), want URL", resolveResp, err)
 	}
 
-	var scrobbleResp struct {
-		Accepted bool `json:"accepted"`
-	}
-	if err := host.Invoke(ctx, bundle.ID, OpScrobbleSubmit, "", map[string]any{"item": "movie-1"}, &scrobbleResp); err != nil || !scrobbleResp.Accepted {
+	var scrobbleResp ScrobbleSubmitResponse
+	if err := host.Invoke(ctx, bundle.ID, OpScrobbleSubmit, "", ScrobbleSubmitRequest{Event: "play", MediaID: "movie-1"}, &scrobbleResp); err != nil || !scrobbleResp.Accepted {
 		t.Fatalf("OpScrobbleSubmit = (%+v, %v), want accepted=true", scrobbleResp, err)
 	}
 
-	var importResp struct {
-		Imported int `json:"imported"`
+	var importResp ImportItemsResponse
+	if err := host.Invoke(ctx, bundle.ID, OpImportItems, "", ImportItemsRequest{ImporterID: "sample", Limit: 1}, &importResp); err != nil || len(importResp.Items) != 1 || importResp.Items[0].Title != "Sample" {
+		t.Fatalf("OpImportItems = (%+v, %v), want one item", importResp, err)
 	}
-	if err := host.Invoke(ctx, bundle.ID, OpImportItems, "", map[string]any{"count": 1}, &importResp); err != nil || importResp.Imported != 1 {
-		t.Fatalf("OpImportItems = (%+v, %v), want imported=1", importResp, err)
+}
+
+func TestPreflightRejectsUnavailableImport(t *testing.T) {
+	// (module (import "x" "f" (func)))
+	mod := plugin.ActiveWASMModule{
+		Bundle:    testWASMBundle("missing-import"),
+		Manifest:  plugin.BFPManifest{Runtime: plugin.BFPRuntimeWasmWASIV1, ABIVersion: plugin.BFPABIVersion},
+		WasmBytes: []byte{0, 'a', 's', 'm', 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 2, 7, 1, 1, 'x', 1, 'f', 0, 0},
+	}
+	if err := PreflightModule(context.Background(), mod); err == nil || !strings.Contains(err.Error(), "instantiate staged WASM") {
+		t.Fatalf("preflight missing import: %v", err)
 	}
 }
 
@@ -1545,7 +1543,7 @@ func TestSyncModulesResetsChangedAndRemovedBreakersOnly(t *testing.T) {
 	removedMod := buildMod(removedBundle, []string{"action"})
 
 	host, err := NewHost(ctx, HostOptions{
-		Timeout:                 100 * time.Millisecond,
+		Timeout:                 time.Second,
 		CircuitBreakerThreshold: 1,
 		CircuitBreakerCooldown:  time.Minute,
 	})
@@ -1558,6 +1556,11 @@ func TestSyncModulesResetsChangedAndRemovedBreakersOnly(t *testing.T) {
 		t.Fatalf("SyncModules initial: %v", err)
 	}
 
+	short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	if _, err := host.RunAction(short, unchangedBundle.ID, "spin-timeout", nil); !errors.Is(err, ErrExecutionTimeout) || host.breaker.state(unchangedBundle.ID) != circuitClosed {
+		t.Fatalf("caller deadline charged to breaker: %v", err)
+	}
 	// Trip the circuit breaker on all 3 modules via guest execution timeout.
 	for _, id := range []sdk.ID{unchangedBundle.ID, changedBundle.ID, removedBundle.ID} {
 		if _, err := host.RunAction(ctx, id, "spin-timeout", nil); !errors.Is(err, ErrExecutionTimeout) {
@@ -1617,7 +1620,7 @@ func TestHostAndQueueErrorsDoNotOpenCircuitBreaker(t *testing.T) {
 
 	var failConfigLookup bool
 	host, err := NewHost(ctx, HostOptions{
-		Timeout:                 120 * time.Millisecond,
+		Timeout:                 5 * time.Second,
 		MaxConcurrentCalls:      1,
 		MaxInputBytes:           256,
 		CircuitBreakerThreshold: 2,
@@ -1659,13 +1662,10 @@ func TestHostAndQueueErrorsDoNotOpenCircuitBreaker(t *testing.T) {
 	}
 
 	// 3. Semaphore queue timeouts caused by another plugin must not open healthy plugin's breaker.
-	hogDone := make(chan error, 1)
-	go func() {
-		_, callErr := host.RunAction(ctx, hogBundle.ID, "spin-timeout", nil)
-		hogDone <- callErr
-	}()
-	// Give hog a brief moment to acquire the single semaphore slot.
-	time.Sleep(25 * time.Millisecond)
+	release, err := host.admit(ctx, hogBundle.ID, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 3; i++ {
 		qCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 		_, callErr := host.RunAction(qCtx, healthyBundle.ID, "read-env", nil)
@@ -1674,7 +1674,7 @@ func TestHostAndQueueErrorsDoNotOpenCircuitBreaker(t *testing.T) {
 			t.Fatalf("queue wait attempt %d err = %v, want ErrExecutionTimeout", i+1, callErr)
 		}
 	}
-	<-hogDone
+	release()
 
 	// Healthy plugin must still run normally without ErrCircuitOpen.
 	if _, err := host.RunAction(ctx, healthyBundle.ID, "read-env", nil); err != nil {

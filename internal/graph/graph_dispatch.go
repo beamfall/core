@@ -728,6 +728,8 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"libraries":                          newFieldHandler("libraries", "libraries", fieldRead, roleSession|roleAdmin, 45),
 	"libraryduplicategroups":             newFieldHandler("libraryDuplicateGroups", "libraryDuplicateGroups", fieldRead, roleSession|roleAdmin, 74),
 	"libraryhealth":                      newFieldHandler("libraryHealth", "libraryHealth", fieldRead, roleSession|roleAdmin, 74),
+	"pluginhealth":                       newFieldHandler("pluginHealth", "pluginHealth", fieldRead, roleSession|roleAdmin, 74),
+	"acknowledgepluginrecovery":          newFieldHandler("acknowledgePluginRecovery", "acknowledgePluginRecovery", fieldMutation, roleSession|roleAdmin, 74),
 	"libraryhealthissues":                newFieldHandler("libraryHealthIssues", "libraryHealthIssues", fieldRead, roleSession|roleAdmin, 74),
 	"libraryhealthitems":                 newFieldHandler("libraryHealthItems", "libraryHealthItems", fieldRead, roleSession|roleAdmin, 74),
 	"libraryindexstatus":                 newFieldHandler("libraryIndexStatus", "libraryIndexStatus", fieldRead, roleSession|roleAdmin, 77),
@@ -3196,6 +3198,18 @@ func dispatchFieldBlock074(dispatch *fieldDispatchContext) response {
 	// Operator-only Console tool: every field is Admin-Session gated, like
 	// scoped API keys above. Self-contained group; resolvers live in
 	// graph_health.go.
+	if fields["pluginhealth"] {
+		health, err := h.pluginHealth(ctx, scope, false)
+		if resp := resolveField(dispatch, "pluginhealth", health, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["acknowledgepluginrecovery"] {
+		health, err := h.pluginHealth(ctx, scope, true)
+		if resp := resolveField(dispatch, "acknowledgepluginrecovery", health, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
 	if fields["libraryhealth"] || fields["libraryhealthissues"] || fields["libraryhealthitems"] || fields["libraryduplicategroups"] ||
 		fields["bulkrescanunmatched"] || fields["bulktrashbroken"] || fields["bulkmergeduplicates"] ||
 		fields["bulkrescrapescrapefailures"] || fields["bulkfetchmissingartwork"] ||

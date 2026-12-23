@@ -88,11 +88,7 @@ export interface RadioTuning {
 }
 
 export type SmartStationPresetID =
-  | "time-of-day"
-  | "forgotten-favorites"
-  | "deep-cuts"
-  | "heavy-rotation"
-  | "library-neighborhoods";
+  "time-of-day" | "forgotten-favorites" | "deep-cuts" | "heavy-rotation" | "library-neighborhoods";
 
 export interface SmartStationPreset {
   id: SmartStationPresetID;
@@ -293,6 +289,13 @@ async function generate(station: StationSeed, seed: string) {
     vars,
   );
   return data.stationGenerate;
+}
+
+export function previewPreset(libraryID: string, seedID: string, hourOfDay?: number) {
+  return generate(
+    { seedKind: "preset", seedID, rules: { libraryID }, tuning: { hourOfDay } },
+    randomSeed(),
+  );
 }
 
 // --- The active Station, one per browser tab, in memory only ---------------

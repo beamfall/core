@@ -116,6 +116,7 @@ describe("Devices (ADR-0081 administration)", () => {
     renderDevices();
 
     const currentRow = (await screen.findByText("My Browser")).closest("tr")!;
+    expect(screen.queryByRole("combobox", { name: "Revoke inactive devices" })).toBeNull();
     expect(within(currentRow).getByText(/this device/i)).toBeInTheDocument();
     // The current device has NO revoke button (it would lock the operator out).
     expect(within(currentRow).queryByRole("button", { name: /^revoke$/i })).toBeNull();
@@ -371,4 +372,39 @@ describe("Devices (ADR-0081 administration)", () => {
       "/console/remote",
     );
   });
+});
+
+it("persists the selected inactivity period", async () => {
+  const user = userEvent.setup();
+  vi.mocked(fetchConsoleConfig).mockResolvedValue({ ...config, deviceExpiryDays: 0 });
+  vi.mocked(setConsoleConfig).mockResolvedValue({ ...config, deviceExpiryDays: 30 });
+  renderDevices();
+  const trigger = await screen.findByRole("combobox", { name: "Revoke inactive devices" });
+  await user.click(trigger);
+  await user.click(await screen.findByRole("option", { name: "30 days" }));
+  await waitFor(() => expect(setConsoleConfig).toHaveBeenCalledWith({ deviceExpiryDays: 30 }));
+  expect(trigger).toHaveTextContent("30 days");
+});
+
+it("serializes remote enrollment and expiry saves so older responses cannot reset the period", async () => {
+  const user = userEvent.setup();
+  vi.mocked(fetchConsoleConfig).mockResolvedValue({ ...config, deviceExpiryDays: 30 });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(setConsoleConfig).mockImplementationOnce(async () => {
+    await pending;
+    return { ...config, remoteEnrollmentEnabled: false };
+  });
+  renderDevices();
+  const trigger = await screen.findByRole("combobox", { name: "Revoke inactive devices" });
+  const toggle = await screen.findByRole("switch", { name: /allow remote enrollment/i });
+  await user.click(toggle);
+  expect(trigger).toBeDisabled();
+  await user.click(trigger);
+  expect(screen.queryByRole("option", { name: "90 days" })).toBeNull();
+  release();
+  await waitFor(() => expect(trigger).toBeEnabled());
+  expect(trigger).toHaveTextContent("30 days");
 });

@@ -1,7 +1,10 @@
 import {
+  ArrowDownUp,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Eye,
+  EyeOff,
   FolderInput,
   GripVertical,
   Heart,
@@ -28,6 +31,7 @@ import {
 import { Link } from "react-router";
 import { timelineField } from "@/areas/viewer/lib/timeline";
 import { Input } from "@/components/ui/input";
+import { enabled, peers } from "@/lib/circleDirectory";
 import { displayString } from "@/lib/display";
 import type { LibrarySummary, NavigationNode, PluginSurfaceDescriptor } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -41,6 +45,8 @@ import {
   withExperienceModeParam,
 } from "./experienceLens";
 import { ModeLensPill } from "./ModeLensPill";
+import { ServerSection } from "./ServerSection";
+import { type OrderSection, SharedSidebar } from "./SharedSidebar";
 import {
   applySidebarPrefs,
   EMPTY_SIDEBAR_PREFS,
@@ -65,6 +71,7 @@ const PERSONAL_ICONS: Record<PersonalEntry["id"], LucideIcon> = {
   history: History,
 };
 
+type EditGroup = SidebarGroup | `circle:${string}`;
 export type SidebarGroup = "libraries" | "personal";
 
 /** The element ID of a sidebar group (heading, tools and list), for moving focus into it. */
@@ -149,7 +156,11 @@ export function LibrarySidebar({
   const visibleLibraryNodes =
     lensMode === "all"
       ? allLibraryNodes
-      : allLibraryNodes.filter((node) => matchesLibrary(node.libraryID ?? ""));
+      : allLibraryNodes.filter(
+          // The open Library stays listed even outside the current mode, so the
+          // sidebar always says where the user is.
+          (node) => node.id === activeNodeId || matchesLibrary(node.libraryID ?? ""),
+        );
   const libraryIDOf = (node: NavigationNode) => node.libraryID ?? "";
   const personalIDOf = (entry: PersonalEntry) => entry.id;
   const personal = applySidebarPrefs(
@@ -172,24 +183,21 @@ export function LibrarySidebar({
     groupIDs: Set<string>;
   }>({ libraryID: activeLibraryID, groupIDs: new Set() });
   // One group is edited at a time.
-  const [editing, setEditing] = useState<{ group: SidebarGroup; draft: EditDraft } | null>(null);
+  const [editing, setEditing] = useState<{ group: EditGroup; draft: EditDraft } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState<SidebarGroup | null>(null);
+  const [saveFailed, setSaveFailed] = useState<EditGroup | null>(null);
   // A second Done in the same tick sees stale state; the ref does not.
   const savingRef = useRef(false);
-  const editButtonRefs = {
-    libraries: useRef<HTMLButtonElement>(null),
-    personal: useRef<HTMLButtonElement>(null),
-  };
+  const editButtonRefs = useRef(new Map<EditGroup, HTMLButtonElement>());
   // Leaving edit mode hands focus back to the Edit button it came from.
-  const restoreFocus = useRef<SidebarGroup | null>(null);
+  const restoreFocus = useRef<EditGroup | null>(null);
   useEffect(() => {
     const group = restoreFocus.current;
     if (editing || !group) return;
     restoreFocus.current = null;
-    (group === "libraries" ? editButtonRefs.libraries : editButtonRefs.personal).current?.focus();
+    editButtonRefs.current.get(group)?.focus();
   });
-  function leaveEditing(group: SidebarGroup) {
+  function leaveEditing(group: EditGroup) {
     restoreFocus.current = group;
     setEditing(null);
   }
@@ -198,7 +206,11 @@ export function LibrarySidebar({
   // Collapsing to the icon rail (or losing the saver) shows plain navigation;
   // the draft is kept, so expanding again picks the edit up where it was.
   const activeDraft = canEdit && editing?.group === "libraries" ? editing.draft : null;
-  const libraryNodes = activeDraft ? allLibraryNodes : visibleLibraryNodes;
+  const libraryNodes = activeDraft
+    ? allLibraryNodes
+    : visibleLibraryNodes.filter(
+        (n) => !prefs.hiddenLibraries?.libraries?.includes(n.libraryID ?? ""),
+      );
   const { topLevel, unpinned } = resolveSidebarLibraries(libraryNodes, libraryIDOf, prefs);
   const personalDraft =
     canEditAny && showPersonal && editing?.group === "personal" ? editing.draft : null;
@@ -320,12 +332,15 @@ export function LibrarySidebar({
     );
   }
 
-  function editButton(group: SidebarGroup, label: string, start: () => EditDraft) {
+  function editButton(group: EditGroup, label: string, start: () => EditDraft) {
     return (
       <button
-        ref={editButtonRefs[group]}
+        ref={(el) => {
+          if (el) editButtonRefs.current.set(group, el);
+          else editButtonRefs.current.delete(group);
+        }}
         type="button"
-        className="bf-side-tool"
+        className={group === "circle:sections" ? "bf-side-more mt-2 gap-2" : "bf-side-tool"}
         aria-label={label}
         aria-disabled={!prefsReady}
         title={label}
@@ -335,13 +350,20 @@ export function LibrarySidebar({
           setEditing({ group, draft: start() });
         }}
       >
-        <Pencil aria-hidden className="size-3.5" />
+        {group === "circle:sections" ? (
+          <>
+            <ArrowDownUp aria-hidden className="size-3.5" />
+            <span className="bf-side-label">{label}</span>
+          </>
+        ) : (
+          <Pencil aria-hidden className="size-3.5" />
+        )}
       </button>
     );
   }
 
   function editor(
-    group: SidebarGroup,
+    group: EditGroup,
     draft: EditDraft,
     titleOf: (key: string) => string,
     allowGrouping: boolean,
@@ -351,6 +373,8 @@ export function LibrarySidebar({
         draft={draft}
         titleOf={titleOf}
         allowGrouping={allowGrouping}
+        allowPin={!group.startsWith("circle:")}
+        serverVisibility={group === "circle:sections"}
         saving={saving}
         onChange={(next) => setEditing({ group, draft: next })}
         onCancel={() => {
@@ -364,6 +388,32 @@ export function LibrarySidebar({
           try {
             if (group === "libraries") {
               await onSavePrefs(buildLibraryPrefsFromDraft(finalDraft, prefs));
+            } else if (group.startsWith("circle:")) {
+              const order = flattenLibraryOrder(finalDraft.nodes);
+              const next = { ...prefs };
+              if (group === "circle:sections") {
+                const hidden = [...finalDraft.hidden];
+                if (hidden.length) next.hiddenServers = hidden;
+                else delete next.hiddenServers;
+              }
+              const visibilityChanged =
+                finalDraft.concealed &&
+                !sameOrder([...finalDraft.concealed], prefs.hiddenLibraries?.[group] ?? []);
+              if (finalDraft.concealed && visibilityChanged)
+                applyVisibility(next, group, finalDraft.concealed);
+              const moved = !sameOrder(order, finalDraft.startLibraryOrder);
+              if (moved) {
+                const offline = (prefs.sectionOrders?.[group] ?? []).filter(
+                  (key) => !order.includes(key),
+                );
+                next.sectionOrders = { ...prefs.sectionOrders, [group]: [...order, ...offline] };
+              }
+              if (
+                moved ||
+                visibilityChanged ||
+                !sameOrder(next.hiddenServers ?? [], prefs.hiddenServers ?? [])
+              )
+                await onSavePrefs(next);
             } else {
               const order = flattenLibraryOrder(finalDraft.nodes);
               const choice = { order, hidden: [...finalDraft.hidden] };
@@ -388,7 +438,7 @@ export function LibrarySidebar({
     );
   }
 
-  function saveError(group: SidebarGroup) {
+  function saveError(group: EditGroup) {
     return (
       saveFailed === group && (
         <p role="alert" className="bf-side-error">
@@ -433,6 +483,127 @@ export function LibrarySidebar({
     );
   }
 
+  const orderSection: OrderSection = (group, label, entries) => {
+    const hiddenServers = new Set(group === "circle:sections" ? prefs.hiddenServers : []);
+    const { pinned } = applySidebarPrefs(entries, (e) => e.key, {
+      order: prefs.sectionOrders?.[group] ?? [],
+      hidden: [],
+    });
+    const draft = canEditAny && editing?.group === group ? editing.draft : null;
+    const live =
+      draft && draft.startLibraryOrder.every((key) => entries.some((e) => e.key === key));
+    return {
+      editing: !!draft,
+      tool:
+        canEditAny &&
+        !editing &&
+        entries.length > (group === "circle:sections" ? 1 : 0) &&
+        editButton(
+          group,
+          group === "circle:sections" ? label : t("sidebarEdit") + " · " + label,
+          () => ({
+            ...startSimpleDraft(pinned, [], (e) => e.key),
+            hidden: hiddenServers,
+            concealed:
+              group === "circle:sections" ? undefined : new Set(prefs.hiddenLibraries?.[group]),
+          }),
+        ),
+      content: (
+        <>
+          {draft && live ? (
+            editor(group, draft, (key) => entries.find((e) => e.key === key)?.label ?? "", false)
+          ) : draft ? (
+            <button type="button" className="bf-side-action" onClick={() => leaveEditing(group)}>
+              {t("sidebarCancel")}
+            </button>
+          ) : group === "circle:sections" ? (
+            pinned.filter((e) => e.key === "merged" || !hiddenServers.has(e.key)).map((e) => e.node)
+          ) : (
+            <ul className="bf-side-list">
+              {pinned
+                .filter((e) => !prefs.hiddenLibraries?.[group]?.includes(e.key))
+                .map((e) => e.node)}
+            </ul>
+          )}
+          {saveError(group)}
+        </>
+      ),
+    };
+  };
+  const libraryTools =
+    canEdit &&
+    !editing &&
+    editButton("libraries", t("sidebarEdit"), () =>
+      startLibraryDraft(allLibraryNodes, libraryIDOf, prefs),
+    );
+  const libraryBody = (
+    <>
+      {activeDraft ? (
+        editor(
+          "libraries",
+          activeDraft,
+          (libraryID) => {
+            const node = allLibraryNodes.find((n) => n.libraryID === libraryID);
+            return node ? displayString(node.title, displayLocale) : libraryID;
+          },
+          true,
+        )
+      ) : libraryNodes.length === 0 && lensMode !== "all" ? (
+        <div className="px-3 py-2 text-xs text-[var(--text-muted)]">
+          <p className="m-0">{t("lensSidebarEmpty", { mode: modeLabel(activeLens) })}</p>
+          <button
+            type="button"
+            className="mt-1 underline hover:text-[var(--text-primary)]"
+            onClick={() => setLensMode("all")}
+          >
+            {t("lensShowAll")}
+          </button>
+        </div>
+      ) : (
+        <>
+          <ul className="bf-side-list">
+            {collapsed && !drawer
+              ? topLevel.flatMap((node) =>
+                  node.kind === "group"
+                    ? node.items.map((child) => item(child.entry))
+                    : node.kind === "library"
+                      ? [item(node.entry)]
+                      : [
+                          <li key={`divider:${node.id}`} className="bf-side-divider-item">
+                            <hr className="bf-side-divider" />
+                          </li>,
+                        ],
+                )
+              : topLevel.map(renderTopLevelNode)}
+          </ul>
+          {unpinned.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="bf-side-more"
+                aria-expanded={moreOpen}
+                aria-controls={moreOpen ? moreId : undefined}
+                onClick={() => setMoreOpen((open) => !open)}
+              >
+                <span className="bf-side-label">{t("sidebarMore")}</span>
+                {moreOpen ? (
+                  <ChevronUp aria-hidden className="size-4" />
+                ) : (
+                  <ChevronDown aria-hidden className="size-4" />
+                )}
+              </button>
+              {moreOpen && (
+                <ul id={moreId} className="bf-side-list">
+                  {unpinned.map(item)}
+                </ul>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {saveError("libraries")}
+    </>
+  );
   return (
     <aside
       {...aside}
@@ -447,81 +618,44 @@ export function LibrarySidebar({
       <nav aria-label={t("navLabel")}>
         <ModeLensPill variant="sidebar" collapsed={collapsed && !drawer} />
         <ul className="bf-side-list">{aggregates.map(item)}</ul>
-        {allLibraryNodes.length > 0 && (
-          <div id={sidebarGroupId(id, "libraries")}>
-            <div className="bf-side-heading-row">
-              <h2 className="bf-side-heading">{t("libraries")}</h2>
-              {canEdit &&
-                !editing &&
-                editButton("libraries", t("sidebarEdit"), () =>
-                  startLibraryDraft(allLibraryNodes, libraryIDOf, prefs),
-                )}
-            </div>
-            {activeDraft ? (
-              editor(
-                "libraries",
-                activeDraft,
-                (libraryID) => {
-                  const node = allLibraryNodes.find((n) => n.libraryID === libraryID);
-                  return node ? displayString(node.title, displayLocale) : libraryID;
-                },
-                true,
+        {enabled && lensMode === "all" ? (
+          <SharedSidebar
+            hideServerSettings={
+              !!prefs.hiddenServers?.length &&
+              peers.every((peer) => prefs.hiddenServers?.includes("peer:" + peer.serverID))
+            }
+            orderSection={orderSection}
+            compact={collapsed && !drawer}
+            pathname={pathname}
+            onNavigate={onNavigate}
+            localSection={
+              allLibraryNodes.length > 0 && (
+                <div key="local" id={sidebarGroupId(id, "libraries")}>
+                  <ServerSection
+                    serverID="local"
+                    label={t("circleDevelopment")}
+                    compact={collapsed && !drawer}
+                    editing={!!activeDraft}
+                    tools={libraryTools}
+                  >
+                    {libraryBody}
+                  </ServerSection>
+                </div>
               )
-            ) : libraryNodes.length === 0 && lensMode !== "all" ? (
-              <div className="px-3 py-2 text-xs text-[var(--text-muted)]">
-                <p className="m-0">{t("lensSidebarEmpty", { mode: modeLabel(activeLens) })}</p>
-                <button
-                  type="button"
-                  className="mt-1 underline hover:text-[var(--text-primary)]"
-                  onClick={() => setLensMode("all")}
-                >
-                  {t("lensShowAll")}
-                </button>
+            }
+          />
+        ) : (
+          allLibraryNodes.length > 0 && (
+            <div id={sidebarGroupId(id, "libraries")}>
+              <div className="bf-side-heading-row">
+                <h2 className="bf-side-heading">
+                  {t(enabled ? "circleDevelopment" : "libraries")}
+                </h2>
+                {libraryTools}
               </div>
-            ) : (
-              <>
-                <ul className="bf-side-list">
-                  {collapsed && !drawer
-                    ? topLevel.flatMap((node) =>
-                        node.kind === "group"
-                          ? node.items.map((child) => item(child.entry))
-                          : node.kind === "library"
-                            ? [item(node.entry)]
-                            : [
-                                <li key={`divider:${node.id}`} className="bf-side-divider-item">
-                                  <hr className="bf-side-divider" />
-                                </li>,
-                              ],
-                      )
-                    : topLevel.map(renderTopLevelNode)}
-                </ul>
-                {unpinned.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      className="bf-side-more"
-                      aria-expanded={moreOpen}
-                      aria-controls={moreOpen ? moreId : undefined}
-                      onClick={() => setMoreOpen((open) => !open)}
-                    >
-                      <span className="bf-side-label">{t("sidebarMore")}</span>
-                      {moreOpen ? (
-                        <ChevronUp aria-hidden className="size-4" />
-                      ) : (
-                        <ChevronDown aria-hidden className="size-4" />
-                      )}
-                    </button>
-                    {moreOpen && (
-                      <ul id={moreId} className="bf-side-list">
-                        {unpinned.map(item)}
-                      </ul>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-            {saveError("libraries")}
-          </div>
+              {libraryBody}
+            </div>
+          )
         )}
         {showPersonal && (
           <div id={sidebarGroupId(id, "personal")}>
@@ -546,6 +680,9 @@ export function LibrarySidebar({
               : personal.pinned.length > 0 && (
                   <ul className="bf-side-list">{personal.pinned.map(personalItem)}</ul>
                 )}
+            {!personalDraft && personal.pinned.length === 0 && !(collapsed && !drawer) && (
+              <p className="bf-side-hint">{t("sidebarPersonalEmpty")}</p>
+            )}
             {saveError("personal")}
           </div>
         )}
@@ -594,6 +731,7 @@ type EditNode =
 interface EditDraft {
   nodes: EditNode[];
   hidden: Set<string>;
+  concealed?: Set<string>;
   /** The flattened library order the editor opened with; detects no-op moves. */
   startLibraryOrder: string[];
 }
@@ -630,7 +768,10 @@ function startLibraryDraft(
   const hasStructure = groups.length > 0 || layout.some((item) => item.type === "divider");
   if (!hasStructure) {
     const { pinned, unpinned } = applySidebarPrefs(libraryNodes, libraryIDOf, prefs);
-    return startSimpleDraft(pinned, unpinned, libraryIDOf);
+    return {
+      ...startSimpleDraft(pinned, unpinned, libraryIDOf),
+      concealed: new Set(prefs.hiddenLibraries?.libraries),
+    };
   }
 
   const serverIDs = libraryNodes.map(libraryIDOf);
@@ -693,10 +834,18 @@ function startLibraryDraft(
   return {
     nodes,
     hidden,
+    concealed: new Set(prefs.hiddenLibraries?.libraries),
     startLibraryOrder: flattenLibraryOrder(nodes),
   };
 }
 
+function applyVisibility(next: SidebarLibraryPrefs, group: string, ids: Set<string>) {
+  const lists = { ...next.hiddenLibraries };
+  if (ids.size) lists[group] = [...ids];
+  else delete lists[group];
+  if (Object.keys(lists).length) next.hiddenLibraries = lists;
+  else delete next.hiddenLibraries;
+}
 function buildLibraryPrefsFromDraft(
   draft: EditDraft,
   existingPrefs: SidebarLibraryPrefs,
@@ -725,6 +874,10 @@ function buildLibraryPrefsFromDraft(
   }
 
   const next: SidebarLibraryPrefs = { order, hidden };
+  if (existingPrefs.hiddenLibraries) next.hiddenLibraries = existingPrefs.hiddenLibraries;
+  if (draft.concealed) applyVisibility(next, "libraries", draft.concealed);
+  if (existingPrefs.hiddenServers) next.hiddenServers = existingPrefs.hiddenServers;
+  if (existingPrefs.sectionOrders) next.sectionOrders = existingPrefs.sectionOrders;
   if (existingPrefs.personal) next.personal = existingPrefs.personal;
   if (groups.length > 0 || hasDividers) {
     if (groups.length > 0) next.groups = groups;
@@ -768,6 +921,8 @@ function SidebarEditor({
   draft,
   titleOf,
   allowGrouping,
+  allowPin,
+  serverVisibility,
   saving,
   onChange,
   onCancel,
@@ -776,6 +931,8 @@ function SidebarEditor({
   draft: EditDraft;
   titleOf: (libraryID: string) => string;
   allowGrouping: boolean;
+  allowPin: boolean;
+  serverVisibility: boolean;
   saving: boolean;
   onChange: (draft: EditDraft) => void;
   onCancel: () => void;
@@ -897,12 +1054,12 @@ function SidebarEditor({
     );
   }
 
-  function togglePin(libraryID: string) {
+  function toggleVisibility(libraryID: string, field: "hidden" | "concealed" = "hidden") {
     if (saving) return;
-    const hidden = new Set(draft.hidden);
+    const hidden = new Set(draft[field]);
     if (hidden.has(libraryID)) hidden.delete(libraryID);
     else hidden.add(libraryID);
-    onChange({ ...draft, hidden });
+    onChange({ ...draft, [field]: hidden });
   }
 
   function moveLibraryToGroup(
@@ -1098,45 +1255,80 @@ function SidebarEditor({
     currentGroupID: string,
   ) {
     const isPinned = !draft.hidden.has(libraryID);
+    const visible = serverVisibility ? isPinned : !draft.concealed?.has(libraryID);
+    const action =
+      (serverVisibility && libraryID !== "merged") || draft.concealed
+        ? t(visible ? "circleHideServer" : "circleShowServer", { name: title })
+        : null;
     return (
       <>
         <span aria-hidden className="bf-side-grip" title={t("sidebarDragHint")}>
           <GripVertical className="size-4" />
         </span>
-        <span className="bf-side-label">{title}</span>
-        {groupPicker(libraryID, title, currentGroupID)}
-        <button
-          type="button"
-          className="bf-side-tool"
-          aria-pressed={isPinned}
-          aria-label={t("sidebarPin", { name: title })}
-          aria-disabled={saving || undefined}
-          onClick={() => togglePin(libraryID)}
+        <span
+          className={
+            serverVisibility || action
+              ? "bf-side-label whitespace-normal! break-words"
+              : "bf-side-label"
+          }
         >
-          {isPinned ? (
-            <Pin aria-hidden className="size-4" />
-          ) : (
-            <PinOff aria-hidden className="size-4" />
+          {title}
+        </span>
+        <span className={action && allowPin ? "flex flex-col" : "contents"}>
+          {groupPicker(libraryID, title, currentGroupID)}
+          {allowPin && (
+            <button
+              type="button"
+              className="bf-side-tool"
+              aria-pressed={isPinned}
+              aria-label={t("sidebarPin", { name: title })}
+              aria-disabled={saving || undefined}
+              onClick={() => toggleVisibility(libraryID)}
+            >
+              {isPinned ? (
+                <Pin aria-hidden className="size-4" />
+              ) : (
+                <PinOff aria-hidden className="size-4" />
+              )}
+            </button>
           )}
-        </button>
-        <button
-          type="button"
-          className="bf-side-tool"
-          aria-label={t("sidebarMoveUp", { name: title })}
-          aria-disabled={saving || index === 0}
-          onClick={() => onMove(index, index - 1)}
-        >
-          <ChevronUp aria-hidden className="size-4" />
-        </button>
-        <button
-          type="button"
-          className="bf-side-tool"
-          aria-label={t("sidebarMoveDown", { name: title })}
-          aria-disabled={saving || index === siblingCount - 1}
-          onClick={() => onMove(index, index + 1)}
-        >
-          <ChevronDown aria-hidden className="size-4" />
-        </button>
+          {action && (
+            <button
+              type="button"
+              className="bf-side-tool"
+              aria-label={action}
+              title={action}
+              aria-disabled={saving || undefined}
+              onClick={() => toggleVisibility(libraryID, serverVisibility ? "hidden" : "concealed")}
+            >
+              {visible ? (
+                <Eye aria-hidden className="size-4" />
+              ) : (
+                <EyeOff aria-hidden className="size-4" />
+              )}
+            </button>
+          )}
+        </span>
+        <span className={serverVisibility || action ? "flex flex-col" : "contents"}>
+          <button
+            type="button"
+            className="bf-side-tool"
+            aria-label={t("sidebarMoveUp", { name: title })}
+            aria-disabled={saving || index === 0}
+            onClick={() => onMove(index, index - 1)}
+          >
+            <ChevronUp aria-hidden className="size-4" />
+          </button>
+          <button
+            type="button"
+            className="bf-side-tool"
+            aria-label={t("sidebarMoveDown", { name: title })}
+            aria-disabled={saving || index === siblingCount - 1}
+            onClick={() => onMove(index, index + 1)}
+          >
+            <ChevronDown aria-hidden className="size-4" />
+          </button>
+        </span>
       </>
     );
   }

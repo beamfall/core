@@ -143,6 +143,8 @@ var resultTypes = map[string]any{
 	"engagementcounter":             EngagementCounterResult{},
 	"profilesessions":               ProfileSessionInfo{},
 	"libraryhealth":                 LibraryHealthInfo{},
+	"pluginhealth":                  PluginHealthInfo{},
+	"acknowledgepluginrecovery":     PluginHealthInfo{},
 	"trashedlibraries":              TrashedLibraryInfo{},
 	"webhooks":                      WebhookEndpointInfo{},
 	"webhookdeliveries":             WebhookDeliveryInfo{},

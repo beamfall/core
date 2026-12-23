@@ -161,17 +161,14 @@ type Server struct {
 	lookPath func(string) (string, error)
 }
 
-type relayedRequestKey struct{}
-
 // ContextWithRelayedRequest marks requests accepted by the relay-only backend
 // listener. It is process-local; clients cannot spoof it with headers.
 func ContextWithRelayedRequest(ctx context.Context) context.Context {
-	return context.WithValue(ctx, relayedRequestKey{}, true)
+	return auth.WithRelayOrigin(ctx)
 }
 
 func requestFromRelay(r *http.Request) bool {
-	v, _ := r.Context().Value(relayedRequestKey{}).(bool)
-	return v
+	return auth.RelayOrigin(r.Context())
 }
 
 // RequestFromRelay reports the process-local relay marker to separately

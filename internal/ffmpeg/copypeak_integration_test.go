@@ -18,8 +18,17 @@ func TestProbeCopyPeakMatchesRealCopyHLSSegments(t *testing.T) {
 	if err != nil {
 		t.Skip("ffmpeg is unavailable")
 	}
+	for _, container := range []string{"mp4", "mkv"} {
+		t.Run(container, func(t *testing.T) {
+			checkCopyPeakHLS(t, bin, container)
+		})
+	}
+}
+
+func checkCopyPeakHLS(t *testing.T, bin, container string) {
+	t.Helper()
 	dir := t.TempDir()
-	src := filepath.Join(dir, "src.mp4")
+	src := filepath.Join(dir, "src."+container)
 	gen := []string{"-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=14",
 		"-c:v", "libx264", "-g", "50", "-keyint_min", "50", "-sc_threshold", "0", "-bf", "2", "-y", src}
 	if out, err := exec.CommandContext(t.Context(), bin, gen...).CombinedOutput(); err != nil { // #nosec G204 -- resolved ffmpeg and fixed argv.

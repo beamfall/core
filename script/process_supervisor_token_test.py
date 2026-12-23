@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import ctypes
+import errno
 import importlib.util
 import os
 from pathlib import Path
@@ -38,7 +40,7 @@ def token_in_guardian_argv(pid: int, token: str) -> bool:
         # KERN_PROCARGS2 backs process_has_token on Darwin and covers both argv
         # and environment; a raw token followed by NUL catches either channel.
         visible = PROCESS_SUPERVISOR.process_has_token(pid, token.encode("ascii"))
-        if visible is None:
+        if visible is None or visible is PROCESS_SUPERVISOR.PROCARGS_TRANSIENT:
             raise AssertionError("guardian argv/environment inspection was indeterminate")
         # A withheld environment still leaves argv readable in the image.
         return visible is True
@@ -119,6 +121,56 @@ def stop_process(process: subprocess.Popen[bytes]) -> None:
 
 
 class ProcessSupervisorTokenTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires process identities")
+    def test_signal_before_spawn_returns_reaches_the_published_child(self) -> None:
+        # Hold the real Popen return until the child is ready, like a
+        # coordinator publishing its generation while its parent is descheduled.
+        driver = r"""
+import os, runpy, signal, subprocess, sys, time
+from pathlib import Path
+_, supervisor, number, directory, child = sys.argv
+root = Path(directory)
+spawn = subprocess.Popen
+
+def delayed_return(*args, **kwargs):
+    process = spawn(*args, **kwargs)
+    if "--supervised-child" in args[0]:
+        deadline = time.monotonic() + 10
+        while not (root / "ready").exists():
+            if process.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("fixture did not publish readiness")
+            time.sleep(0.01)
+        (root / "injected").touch()
+        os.kill(os.getpid(), int(number))
+    return process
+
+subprocess.Popen = delayed_return
+sys.argv = [supervisor, "SPAWN_TEST", sys.executable, "-c", child, directory]
+runpy.run_path(supervisor, run_name="__main__")
+"""
+        child = r"""
+import os, signal, sys, time
+from pathlib import Path
+root = Path(sys.argv[1])
+def received(signum, frame):
+    (root / "received").write_text(str(signum))
+    raise SystemExit(128 + signum)
+for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, received)
+(root / "ready").touch()
+time.sleep(15)
+raise SystemExit(99)
+"""
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig), tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run(
+                    [sys.executable, "-c", driver, str(SUPERVISOR), str(int(sig)), tmp, child],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertTrue((Path(tmp) / "injected").exists(), result.stderr)
+                self.assertEqual(result.returncode, 128 + sig, result.stderr)
+                self.assertEqual((Path(tmp) / "received").read_text(), str(int(sig)))
+
     def test_supervisor_rejects_nonfinite_timeouts(self) -> None:
         for value in ("nan", "inf", "-inf"):
             with self.subTest(value=value):
@@ -511,6 +563,39 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
             )
         reap_owned.assert_not_called()
 
+    def test_parent_retries_only_uncertain_inventories_before_reaping(self) -> None:
+        supervisor = PROCESS_SUPERVISOR
+        for outcome, expected in (
+            ("clears", True), ("persistent", False), ("owned", False), ("group", False)
+        ):
+            clock = [0.0]
+            def inspect(*_args):
+                if clock[0] < 0.5 or outcome == "persistent":
+                    return [], True
+                if outcome == "owned":
+                    return [(200, 1)], False
+                return [], False
+
+            with self.subTest(outcome=outcome), mock.patch.object(
+                supervisor, "owned_process_ids", side_effect=inspect
+            ), mock.patch.object(
+                supervisor, "group_alive", side_effect=lambda _: outcome == "group" and clock[0] >= 0.5
+            ), mock.patch.object(
+                supervisor.time, "monotonic", side_effect=lambda: clock[0]
+            ), mock.patch.object(
+                supervisor.time, "sleep", side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay)
+            ):
+                self.assertEqual(
+                    supervisor.wait_owned_quiescent(77, "a" * 48, inspection_grace=1.5),
+                    expected,
+                )
+                if expected:
+                    self.assertGreaterEqual(clock[0], 0.65)
+                elif outcome == "persistent":
+                    self.assertLess(clock[0], 2.0)
+                else:
+                    self.assertLess(clock[0], 0.55)
+
     def test_quiescence_requires_stable_absence(self) -> None:
         ownership = iter([False, True, False, False, False, False])
         clock = [100.0]
@@ -634,6 +719,21 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
         signal_group.assert_not_called()
         kill.assert_not_called()
 
+    def test_parent_allows_last_darwin_disarm_retry(self) -> None:
+        guardian = mock.Mock(returncode=0)
+        read_fd, write_fd = os.pipe()
+        try:
+            with mock.patch.object(sys, "platform", "darwin"):
+                self.assertTrue(PROCESS_SUPERVISOR.stop_guardian(
+                    guardian, write_fd, 77, "a" * 48, frozenset()
+                ))
+            self.assertGreaterEqual(
+                guardian.wait.call_args.kwargs["timeout"],
+                1.0 + sum(PROCESS_SUPERVISOR.DISARM_RETRY_DELAYS),
+            )
+        finally:
+            os.close(read_fd)
+
     def test_slow_green_guardian_remains_a_successful_disarm(self) -> None:
         read_fd, write_fd = os.pipe()
         guardian = mock.Mock()
@@ -753,6 +853,107 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
                 PROCESS_SUPERVISOR.owned_process_ids(100, "d" * 48),
                 ([(200, 2)], False),
             )
+
+    def test_darwin_busy_procargs_is_distinct_from_denied_access(self) -> None:
+        library = mock.Mock()
+        library.sysctl.return_value = -1
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(
+            PROCESS_SUPERVISOR, "darwin_libc", return_value=library
+        ):
+            for error, expected in (
+                (errno.EIO, PROCESS_SUPERVISOR.PROCARGS_TRANSIENT),
+                (errno.EACCES, None),
+                (errno.EPERM, None),
+            ):
+                with self.subTest(error=error), mock.patch.object(ctypes, "get_errno", return_value=error):
+                    self.assertIs(PROCESS_SUPERVISOR.process_has_token(100, b"probe"), expected)
+
+    def test_busy_procargs_requires_a_resolved_read_of_the_same_process(self) -> None:
+        busy = PROCESS_SUPERVISOR.PROCARGS_TRANSIENT
+        for outcome, generation, expected in (
+            (True, 1, ([(200, 1)], False)),
+            (False, 1, ([], False)),
+            (True, 2, ([], True)),
+            (False, 2, ([], True)),
+            (None, 1, ([], True)),
+            (busy, 1, ([], True)),
+        ):
+            with self.subTest(outcome=outcome, generation=generation), mock.patch.object(
+                PROCESS_SUPERVISOR, "all_process_ids", return_value=[200]
+            ), mock.patch.object(
+                PROCESS_SUPERVISOR, "process_matches_effective_uid", return_value=True
+            ), mock.patch.object(
+                PROCESS_SUPERVISOR, "process_identity", side_effect=[(200, 1), (200, generation)]
+            ), mock.patch.object(
+                PROCESS_SUPERVISOR, "process_has_token", side_effect=[busy] + [outcome] * 5
+            ) as read, mock.patch.object(PROCESS_SUPERVISOR.time, "sleep"):
+                self.assertEqual(PROCESS_SUPERVISOR.owned_process_ids(None, "a" * 48), expected)
+                self.assertEqual(read.call_count, 6 if outcome is busy else 2)
+
+    def test_busy_exit_needs_retirement_and_a_fresh_inventory(self) -> None:
+        supervisor = PROCESS_SUPERVISOR
+        busy = supervisor.PROCARGS_TRANSIENT
+        hidden = supervisor.ENVIRONMENT_HIDDEN
+        protected = frozenset({(100, 1)})
+        for outcome, retired, anchor, next_pids, expected in (
+            (False, True, (100, 1), [], ([], False)),
+            (False, True, (100, 1), [300], ([(300, 2)], False)),
+            (False, False, (100, 1), [], ([], True)),
+            (hidden, True, (100, 1), [300], ([(300, 2)], False)),
+            (hidden, False, (100, 1), [], ([], True)),
+            # A detached parent could have left a hidden orphan. An absent
+            # or reused session witness must not permit a green rescan.
+            (False, True, None, [300], ([], True)),
+            (hidden, True, (100, 2), [300], ([], True)),
+        ):
+            with self.subTest(outcome=outcome, retired=retired, anchor=anchor), mock.patch.object(
+                supervisor, "all_process_ids", side_effect=[[200, 100], next_pids]
+            ) as scans, mock.patch.object(
+                supervisor, "process_matches_effective_uid", return_value=True
+            ), mock.patch.object(
+                supervisor, "process_identity", side_effect=lambda pid: next(identities[pid])
+            ), mock.patch.object(
+                supervisor, "process_has_token", side_effect=lambda pid, *_: next(reads[pid])
+            ), mock.patch.object(
+                supervisor, "active_subreaper_identity", return_value=None
+            ), mock.patch.object(
+                supervisor, "descends_from_protected_process", return_value=None
+            ), mock.patch.object(
+                supervisor.os, "getsid", return_value=50
+            ), mock.patch.object(
+                supervisor, "pid_retired", return_value=retired
+            ), mock.patch.object(supervisor.time, "sleep"):
+                identities = {
+                    100: iter([(100, 1), anchor]),
+                    200: iter([(200, 1)] * 2 + [None] * 5),
+                    300: iter([(300, 2)]),
+                }
+                reads = {200: iter([busy] + [outcome] * 5), 300: iter([True])}
+                self.assertEqual(supervisor.owned_process_ids(77, "a" * 48, protected), expected)
+                self.assertEqual(scans.call_count, 2 if retired and anchor == (100, 1) else 1)
+
+    def test_confirmation_rechecks_busy_process_after_regular_backoff(self) -> None:
+        supervisor = PROCESS_SUPERVISOR
+        busy = supervisor.PROCARGS_TRANSIENT
+        for outcome, expected in (
+            (False, []),
+            (True, ["owned"]),
+            (busy, ["? ? ? ? <process inventory indeterminate>"]),
+        ):
+            with self.subTest(outcome=outcome), mock.patch.object(
+                supervisor, "all_process_ids", return_value=[200]
+            ), mock.patch.object(
+                supervisor, "process_matches_effective_uid", return_value=True
+            ), mock.patch.object(
+                supervisor, "process_identity", return_value=(200, 1)
+            ), mock.patch.object(
+                supervisor, "process_has_token", side_effect=[busy] * 9 + [outcome]
+            ) as reads, mock.patch.object(
+                supervisor, "process_inventory_row", return_value="owned"
+            ), mock.patch.object(supervisor.time, "sleep"):
+                rows = supervisor.owned_process_inventory(None, "a" * 48, confirmation=True)
+                self.assertEqual(rows, expected)
+                self.assertEqual(reads.call_count, 10)
 
     def test_procargs_image_without_environment_is_hidden(self) -> None:
         def image(argv: list[bytes], env: list[bytes]) -> bytes:
@@ -1011,6 +1212,8 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "requires Linux child subreapers")
     def test_double_fork_setsid_descendant_reparents_to_subreaper(self) -> None:
         probe = f'''\
+import ctypes
+import errno
 import importlib.util
 import os
 import signal
@@ -1060,6 +1263,8 @@ assert module.process_identity(grandchild) is None
     def test_zombie_supervisor_parent_cannot_hide_detached_descendant(self) -> None:
         probe_token = secrets.token_hex(24)
         probe = f'''\
+import ctypes
+import errno
 import importlib.util
 import os
 import signal

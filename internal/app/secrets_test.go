@@ -354,6 +354,7 @@ func TestFirstRunSetupURL(t *testing.T) {
 // TestWriteFirstRunSetupBlock covers CORE-1603: the block is set apart by blank
 // lines and puts the token-free LAN address before the tokened loopback URL.
 func TestWriteFirstRunSetupBlock(t *testing.T) {
+	pinContainer(t, false) // the expected text is the bare-host wording, also when tests run in a container
 	var buf bytes.Buffer
 	writeFirstRunSetupBlock(&buf, "http", "[::]:8800", "tok", []string{"http://192.168.1.20:8800/web/"})
 	want := "\nBeamfall first-run setup\n" +

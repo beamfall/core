@@ -767,19 +767,19 @@ export class CurveConfig {
         return ret;
     }
     /**
-     * r" Envelope fall, curve units.
-     * @returns {number}
-     */
-    get release() {
-        const ret = wasm.curveconfig_release(this.__wbg_ptr);
-        return ret;
-    }
-    /**
      * r" Envelope release start, curve units; 0 = never.
      * @returns {number}
      */
     get releaseAt() {
         const ret = wasm.curveconfig_release_at(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * r" Envelope fall, curve units.
+     * @returns {number}
+     */
+    get release() {
+        const ret = wasm.curveconfig_release(this.__wbg_ptr);
         return ret;
     }
     /**
@@ -845,14 +845,14 @@ export class CurveConfig {
     /**
      * @param {number} value
      */
-    set release(value) {
-        wasm.curveconfig_set_release(this.__wbg_ptr, value);
+    set releaseAt(value) {
+        wasm.curveconfig_set_release_at(this.__wbg_ptr, value);
     }
     /**
      * @param {number} value
      */
-    set releaseAt(value) {
-        wasm.curveconfig_set_release_at(this.__wbg_ptr, value);
+    set release(value) {
+        wasm.curveconfig_set_release(this.__wbg_ptr, value);
     }
     /**
      * @param {number} value
@@ -3982,31 +3982,31 @@ function __wbg_get_imports() {
         __wbg___wbindgen_throw_4c88d8bf264fd984: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
-        __wbg_components_fc7aead267e0cb16: function(arg0) {
+        __wbg_components_c546b5325ba6fed0: function(arg0) {
             const ret = arg0.components;
             return ret;
         },
-        __wbg_get_331e866361abe208: function(arg0, arg1) {
+        __wbg_get_9500cfbe0cdc59f2: function(arg0, arg1) {
             const ret = arg0[arg1 >>> 0];
             return ret;
         },
-        __wbg_length_ebe2835e652f153e: function(arg0) {
+        __wbg_length_a9d96be0a2b98c98: function(arg0) {
             const ret = arg0.length;
             return ret;
         },
-        __wbg_offset_5d639aaeabfb6c33: function(arg0) {
+        __wbg_offset_df1fea44a38df754: function(arg0) {
             const ret = arg0.offset;
             return ret;
         },
-        __wbg_source_90d735d7af4666f7: function(arg0) {
+        __wbg_source_5a362da44feb20b5: function(arg0) {
             const ret = arg0.source;
             return ret;
         },
-        __wbg_source_offset_f92806d7d4625ddd: function(arg0) {
+        __wbg_source_offset_e09dfae639641f9e: function(arg0) {
             const ret = arg0.sourceOffset;
             return ret;
         },
-        __wbg_stride_6c9bd106037e0c01: function(arg0) {
+        __wbg_stride_819d8a291458105a: function(arg0) {
             const ret = arg0.stride;
             return ret;
         },

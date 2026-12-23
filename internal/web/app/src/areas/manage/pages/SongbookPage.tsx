@@ -262,7 +262,7 @@ export function SongbookPage() {
               </Select>
             </div>
           )}
-          <div className="min-w-0 flex-1 space-y-1 sm:max-w-xs">
+          <div className="w-full min-w-0 space-y-1 sm:max-w-xs sm:flex-1">
             <Label htmlFor="songbook-filter">{t("songbookFilter")}</Label>
             <Input
               id="songbook-filter"

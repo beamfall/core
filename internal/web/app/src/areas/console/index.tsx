@@ -15,6 +15,7 @@ import {
   type LucideProps,
   Network,
   Plug,
+  RadioTower,
   Rocket,
   ScrollText,
   ServerCog,
@@ -35,6 +36,7 @@ import { EmptyState, StatusChip } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { SectionMenu } from "@/components/chrome/SectionMenu";
 import { RevealSetting, SettingsMenuIntro } from "@/components/chrome/SettingsMenuIntro";
+import { WorkspaceHeading } from "@/components/layout/WorkspaceHeading";
 import { Button } from "@/components/ui/button";
 import { AdvancedSettingsSwitch, useAdvancedSettings } from "@/lib/advancedSettings";
 import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
@@ -56,7 +58,7 @@ import { healthAttention, libraryFoldersLink } from "./lib/overviewAttention";
 import { PairingRequestsProvider } from "./lib/pairingRequests";
 import { OwnerTasks } from "./OwnerTasks";
 import { PairingPrompt } from "./PairingPrompt";
-import { Section } from "./Section";
+import { ConsolePageTitle, Section } from "./Section";
 import { HostGraphs, LiveSessionCount } from "./sections/Dashboard";
 import { RemoteAccess } from "./sections/RemoteAccess";
 import {
@@ -135,6 +137,11 @@ const JellyfinCompat = lazyRoute(() =>
 const Libraries = lazyRoute(() =>
   import("./sections/Libraries").then((m) => ({
     default: m.Libraries as ComponentType<never>,
+  })),
+);
+const Sources = lazyRoute(() =>
+  import("./sections/Libraries").then((m) => ({
+    default: m.Sources as ComponentType<never>,
   })),
 );
 const UpdateAwareness = lazyRoute(() =>
@@ -490,6 +497,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         placement: "Library/Libraries",
       },
       {
+        path: "sources",
+        label: "librarySources",
+        icon: RadioTower,
+        element: <Sources />,
+        placement: "Library/Sources",
+      },
+      {
         path: "plugins",
         label: "consoleConfigPlugins",
         icon: Plug,
@@ -768,7 +782,7 @@ export function ConsoleArea() {
     >
       <div className="console-area">
         {/* The route's one h1 (also while the AdminGate is locked); each Section title is an h2. */}
-        <h1 className="sr-only">{t(routeTitle ?? "consoleHeading")}</h1>
+        {!adminSession && <h1 className="sr-only">{t(routeTitle ?? "consoleHeading")}</h1>}
         <AdminGate onSessionChange={setAdminSession}>
           {(lock) => (
             <PairingRequestsProvider>
@@ -787,24 +801,31 @@ export function ConsoleArea() {
                   <ConsoleNav groups={groups} />
                 </SectionMenu>
                 <div className="console-content">
-                  <RevealSetting />
-                  <Suspense
-                    fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}
-                  >
-                    <Routes>
-                      {allItems.map((item) => (
-                        <Route key={item.path} path={item.path} element={item.element} />
-                      ))}
-                      {ROUTE_ALIASES.map((route) => (
-                        <Route
-                          key={route.path}
-                          path={route.path}
-                          element={<Navigate to={route.to} replace />}
-                        />
-                      ))}
-                      <Route path="*" element={<Navigate to="/console" replace />} />
-                    </Routes>
-                  </Suspense>
+                  <ConsolePageTitle.Provider value={t(routeTitle ?? "consoleHeading")}>
+                    {adminSession && (
+                      <div className="sr-only md:not-sr-only md:mb-5">
+                        <WorkspaceHeading title={t(routeTitle ?? "consoleHeading")} />
+                      </div>
+                    )}
+                    <RevealSetting />
+                    <Suspense
+                      fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}
+                    >
+                      <Routes>
+                        {allItems.map((item) => (
+                          <Route key={item.path} path={item.path} element={item.element} />
+                        ))}
+                        {ROUTE_ALIASES.map((route) => (
+                          <Route
+                            key={route.path}
+                            path={route.path}
+                            element={<Navigate to={route.to} replace />}
+                          />
+                        ))}
+                        <Route path="*" element={<Navigate to="/console" replace />} />
+                      </Routes>
+                    </Suspense>
+                  </ConsolePageTitle.Provider>
                 </div>
                 <PairingPrompt />
               </div>

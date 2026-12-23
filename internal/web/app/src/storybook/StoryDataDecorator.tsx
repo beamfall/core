@@ -41,6 +41,7 @@ function ensureJsdomGlobals(): void {
     globalThis.IntersectionObserver = class IntersectionObserver {
       readonly root = null;
       readonly rootMargin = "";
+      readonly scrollMargin = "";
       readonly thresholds: readonly number[] = [];
       observe() {}
       unobserve() {}

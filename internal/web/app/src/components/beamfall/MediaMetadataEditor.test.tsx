@@ -157,6 +157,33 @@ describe("MediaMetadataEditor", () => {
     expect(await screen.findByText(/Could not upload this image/)).toBeInTheDocument();
   });
 
+  it("keeps current artwork but rejects a candidate outside the preview endpoint", async () => {
+    vi.mocked(fetchArtworkCandidates).mockImplementation(async (_mediaID, slot) =>
+      slot === "poster"
+        ? [
+            {
+              id: "invalid-preview",
+              slot: "poster",
+              applied: true,
+              previewURL: "/\\elsewhere.example/api/media/artwork-candidate/token/invalid-preview",
+            },
+            {
+              id: "wrong-path",
+              slot: "poster",
+              applied: false,
+              previewURL: "/api/media/other/wrong-path",
+            },
+          ]
+        : [],
+    );
+    renderEditor();
+
+    await screen.findByText("In use");
+    expect(document.querySelector('img[src$="/artwork/poster"]')).not.toBeNull();
+    expect(document.querySelector('img[src$="/invalid-preview"]')).toBeNull();
+    expect(document.querySelector('img[src$="/wrong-path"]')).toBeNull();
+  });
+
   it("drops a candidate preview that fails to load but keeps its applied state", async () => {
     vi.mocked(fetchArtworkCandidates).mockImplementation(async (_mediaID, slot) =>
       slot === "poster"

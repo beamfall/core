@@ -13,6 +13,7 @@ import {
   Music,
   PanelsTopLeft,
   PencilLine,
+  RadioTower,
   Rss,
   Shapes,
   ShieldAlert,
@@ -179,6 +180,7 @@ type NavItem = {
 export const MANAGE_NAV_GROUPS: NavItem[][] = [
   [
     { to: "/manage/libraries", icon: LibraryBig, label: "libraries", lead: "manageLibrariesLead" },
+    { to: "/manage/sources", icon: RadioTower, label: "librarySources", lead: "manageSourcesLead" },
     {
       to: "/manage/media-manager",
       icon: FolderKanban,
@@ -578,6 +580,15 @@ function ManageWorkspace({
                   path="libraries"
                   element={
                     <LibrariesPage renameEnabled={!capabilitiesLoading && enabled("rename")} />
+                  }
+                />
+                <Route
+                  path="sources"
+                  element={
+                    <LibrariesPage
+                      sourcesOnly
+                      renameEnabled={!capabilitiesLoading && enabled("rename")}
+                    />
                   }
                 />
                 <Route path="convert" element={<ConvertPage />} />

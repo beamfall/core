@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
@@ -238,5 +239,42 @@ func TestRemoteAccessSurfacesOrderedEndpoints(t *testing.T) {
 	}
 	if info.Endpoints[0].URL != "http://192.168.1.20:8800" {
 		t.Fatalf("LAN url = %q", info.Endpoints[0].URL)
+	}
+}
+
+// feature:dual-url-endpoints
+func TestConnectionEndpointsRelayPrivacy(t *testing.T) {
+	h := newTestHandler(t)
+	candidates := []RemoteEndpoint{
+		{Kind: "lan", URL: "http://192.168.1.2"},
+		{Kind: "direct", URL: "https://home.example.org"},
+		{Kind: "overlay", URL: "https://100.96.1.2"},
+		{Kind: "unknown", URL: "https://hidden.example.org"},
+		{Kind: "self-hosted-relay", URL: "https://relay.example.org"},
+		{Kind: "hosted", URL: "https://hosted.example.org"},
+	}
+	query := `{"query":"query { connectionEndpoints { version endpoints { kind url } } }"}`
+	relay := func(r *http.Request) {
+		authorizeViewer(r)
+		*r = *r.WithContext(auth.WithRelayOrigin(r.Context()))
+	}
+	h.SetRemoteAccess(stubRemoteAccess{endpoints: candidates})
+	data, errs := post(t, h, query, relay)
+	const want = `{"version":"1.0.0","endpoints":[{"kind":"self-hosted-relay","url":"https://relay.example.org"},{"kind":"hosted","url":"https://hosted.example.org"}]}`
+	if len(errs) != 0 || string(data["connectionEndpoints"]) != want {
+		t.Fatalf("relay discovery = %s, errors = %v", data["connectionEndpoints"], errs)
+	}
+	data, errs = post(t, h, query, func(r *http.Request) {
+		authorizeViewer(r)
+		r.Header.Set("X-Beamfall-Relayed", "true")
+		*r = *r.WithContext(auth.WithRemoteOrigin(r.Context()))
+	})
+	if len(errs) != 0 || !strings.Contains(string(data["connectionEndpoints"]), "home.example.org") {
+		t.Fatalf("direct remote refresh = %s, errors = %v", data["connectionEndpoints"], errs)
+	}
+	h.SetRemoteAccess(stubRemoteAccess{endpoints: candidates[:4]})
+	data, errs = post(t, h, query, relay)
+	if len(errs) != 0 || string(data["connectionEndpoints"]) != `{"version":"1.0.0","endpoints":[]}` {
+		t.Fatalf("relay without candidates = %s, errors = %v", data["connectionEndpoints"], errs)
 	}
 }

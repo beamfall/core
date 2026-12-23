@@ -104,9 +104,18 @@ describe("web console parity with the management manifest", () => {
 // task has one page. A Manage page that duplicates a Console page moves there
 // and its old URL redirects (MOVED_TO_CONSOLE). This list is a ratchet like the
 // gap list above: a duplicate may leave it, and a new one fails until merged.
+// Each entry pairs the shared route path with the shared nav label.
 // Libraries remains: Manage's Libraries page still carries the on-disk file
 // tools (create, rename, move, delete a folder) that the Console page lacks.
-const KNOWN_DUPLICATE_PAGES = ["libraries"];
+// Sources remains as two pages with separate roles: Manage Sources is for file
+// and download work, Console Sources is for provider credentials and playlist
+// setup.
+const KNOWN_DUPLICATE_PAGES = [
+  { path: "libraries", label: "libraries" },
+  { path: "sources", label: "librarySources" },
+];
+const KNOWN_DUPLICATE_PATHS = KNOWN_DUPLICATE_PAGES.map((page) => page.path);
+const KNOWN_DUPLICATE_LABELS = KNOWN_DUPLICATE_PAGES.map((page) => page.label);
 
 describe("one admin area: no task has a page in both Console and Manage", () => {
   const consoleItems = CONSOLE_NAV_GROUPS.flatMap((group) => group.items);
@@ -119,7 +128,7 @@ describe("one admin area: no task has a page in both Console and Manage", () => 
     const shared = manageItems
       .map((item) => managePath(item.to))
       .filter((p) => consolePaths.has(p));
-    expect(sorted(shared)).toEqual(sorted(KNOWN_DUPLICATE_PAGES));
+    expect(sorted(shared)).toEqual(sorted(KNOWN_DUPLICATE_PATHS));
   });
 
   it("names no page the same in both areas", () => {
@@ -127,14 +136,26 @@ describe("one admin area: no task has a page in both Console and Manage", () => 
     const shared = manageItems.flatMap((item) =>
       item.label && consoleLabels.has(item.label) ? [item.label] : [],
     );
-    expect(sorted(shared)).toEqual(sorted(KNOWN_DUPLICATE_PAGES));
+    expect(sorted(shared)).toEqual(sorted(KNOWN_DUPLICATE_LABELS));
   });
 
   it("lists each page once in the settings search", () => {
     const seen = new Map<string, number>();
     for (const page of MENU_PAGES) seen.set(page.label, (seen.get(page.label) ?? 0) + 1);
     const twice = [...seen].flatMap(([label, count]) => (count > 1 ? [label] : []));
-    expect(sorted(twice)).toEqual(sorted(KNOWN_DUPLICATE_PAGES));
+    expect(sorted(twice)).toEqual(sorted(KNOWN_DUPLICATE_LABELS));
+  });
+
+  // Manage Sources covers file/download work; Console Sources covers provider
+  // credentials and playlist setup. Each area lists it once, with its own lead.
+  it("lists sources exactly once per area with a distinct purpose", () => {
+    const entries = MENU_PAGES.filter((page) => page.label === "librarySources")
+      .map(({ area, path, label, lead }) => ({ area, path, label, lead }))
+      .sort((a, b) => String(a.area).localeCompare(String(b.area)));
+    expect(entries).toEqual([
+      { area: "console", path: "sources", label: "librarySources", lead: "consoleSourcesLead" },
+      { area: "manage", path: "sources", label: "librarySources", lead: "manageSourcesLead" },
+    ]);
   });
 
   it("sends each moved Manage URL to a Console page, never back to a Manage page", () => {

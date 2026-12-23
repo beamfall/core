@@ -119,14 +119,82 @@ func TestInfoKeepsLiveSourceUnavailableWithoutTuner(t *testing.T) {
 
 func TestLiveRenditionRemuxesOnlyKnownH264(t *testing.T) {
 	h264 := CapabilityProfile{DirectCodecs: []string{"h264"}}
-	if got := liveRendition(store.Media{Codec: "h264"}, h264); got != livetune.RenditionRemux {
+	if got := liveRendition(store.Media{Codec: "h264"}, h264, quirkOverlay{}); got != livetune.RenditionRemux {
 		t.Fatalf("h264 source = %q, want remux", got)
 	}
-	if got := liveRendition(store.Media{}, h264); got != livetune.RenditionH264 {
+	if got := liveRendition(store.Media{}, h264, quirkOverlay{}); got != livetune.RenditionH264 {
 		t.Fatalf("unknown source codec = %q, want h264 transcode", got)
 	}
-	if got := liveRendition(store.Media{Codec: "h264"}, CapabilityProfile{DirectCodecs: []string{"hevc"}}); got != livetune.RenditionH264 {
+	if got := liveRendition(store.Media{Codec: "h264"}, CapabilityProfile{DirectCodecs: []string{"hevc"}}, quirkOverlay{}); got != livetune.RenditionH264 {
 		t.Fatalf("client without h264 = %q, want h264 transcode", got)
+	}
+}
+
+// CORE-4891: live audio follows the on-demand E-AC-3 target rule.
+func TestLiveRenditionKeepsSurroundForEAC3Clients(t *testing.T) {
+	surround := CapabilityProfile{DirectCodecs: []string{"h264"}, AudioCodecs: []AudioCodecCap{{Codec: "aac", MaxChannels: 2}, {Codec: "eac3", MaxChannels: 6}}}
+	h264Source := store.Media{Codec: "h264"}
+	cases := []struct {
+		name    string
+		media   store.Media
+		profile CapabilityProfile
+		ov      quirkOverlay
+		want    livetune.Rendition
+	}{
+		{"remux surround", h264Source, surround, quirkOverlay{}, livetune.RenditionRemuxSurround},
+		{"transcode surround", store.Media{}, surround, quirkOverlay{}, livetune.RenditionH264Surround},
+		{"uncapped eac3", h264Source, CapabilityProfile{DirectCodecs: []string{"h264"}, AudioCodecs: []AudioCodecCap{{Codec: "E-AC-3"}}}, quirkOverlay{}, livetune.RenditionRemuxSurround},
+		{"stereo-only client", h264Source, CapabilityProfile{DirectCodecs: []string{"h264"}, AudioCodecs: []AudioCodecCap{{Codec: "aac", MaxChannels: 2}}}, quirkOverlay{}, livetune.RenditionRemux},
+		{"eac3 capped at stereo", h264Source, CapabilityProfile{DirectCodecs: []string{"h264"}, AudioCodecs: []AudioCodecCap{{Codec: "eac3", MaxChannels: 2}}}, quirkOverlay{}, livetune.RenditionRemux},
+		{"stereo downstream", h264Source, func() CapabilityProfile { p := surround; p.DownstreamAudio = "stereo"; return p }(), quirkOverlay{}, livetune.RenditionRemux},
+		{"quirk denies eac3", store.Media{}, surround, quirkOverlay{DenyAudioCodecs: []string{"eac3"}}, livetune.RenditionH264},
+		{"quirk caps channels", h264Source, surround, quirkOverlay{MaxAudioChannels: 2}, livetune.RenditionRemux},
+		{"quirk cap of six", h264Source, surround, quirkOverlay{MaxAudioChannels: 6}, livetune.RenditionRemuxSurround},
+	}
+	for _, tc := range cases {
+		if got := liveRendition(tc.media, tc.profile, tc.ov); got != tc.want {
+			t.Errorf("%s: rendition = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestLiveVerdictFollowsVideoHandling(t *testing.T) {
+	for rendition, want := range map[livetune.Rendition]Decision{
+		livetune.RenditionRemux:         DecisionDirectStream,
+		livetune.RenditionRemuxSurround: DecisionDirectStream,
+		livetune.RenditionH264:          DecisionTranscode,
+		livetune.RenditionH264Surround:  DecisionTranscode,
+	} {
+		if got := liveVerdict(rendition); got != want {
+			t.Errorf("liveVerdict(%q) = %q, want %q", rendition, got, want)
+		}
+	}
+}
+
+func TestInfoTunesSurroundRenditionForEAC3Client(t *testing.T) {
+	service, scope := newTestService(t, "session-default")
+	tuner := &fakeLiveTuner{}
+	service.SetLiveTuner(tuner)
+	mediaID, scope := liveTestMedia(t, service, scope)
+
+	profile := CapabilityProfile{Containers: []string{"mp4"}, DirectCodecs: []string{"h264", "aac"}, AudioCodecs: []AudioCodecCap{{Codec: "aac", MaxChannels: 2}, {Codec: "eac3", MaxChannels: 6}}}
+	resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: profile})
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if resp.Decision != DecisionTranscode || len(resp.Streams) != 1 {
+		t.Fatalf("Decision = %q with %d streams, want one transcode stream", resp.Decision, len(resp.Streams))
+	}
+	stream := resp.Streams[0]
+	if stream.URL != livetune.PlaylistPath(stream.Token, livetune.RenditionH264Surround) {
+		t.Fatalf("stream URL = %q, want the surround H.264 playlist", stream.URL)
+	}
+	grant, err := service.tokens.Verify(stream.Token, streamtoken.TargetMediaLive, scope)
+	if err != nil || grant.LiveRendition() != string(livetune.RenditionH264Surround) {
+		t.Fatalf("live token grant = %+v, %v", grant, err)
+	}
+	if len(tuner.calls) != 1 || tuner.calls[0].Rendition != livetune.RenditionH264Surround {
+		t.Fatalf("tune calls = %+v, want one surround tune", tuner.calls)
 	}
 }
 

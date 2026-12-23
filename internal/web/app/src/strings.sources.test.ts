@@ -1,28 +1,59 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import {
+  isComputedPropertyName,
+  isIdentifier,
+  isNoSubstitutionTemplateLiteral,
+  isObjectLiteralExpression,
+  isPropertyAssignment,
+  isStringLiteral,
+  type Node,
+  type SourceFile,
+} from "typescript/ast";
+import { API } from "typescript/sync";
+import { afterAll, describe, expect, it } from "vitest";
+
+// TypeScript 7 has no in-process compiler API: parsing goes through one native API session,
+// shared by every test here and closed after the file.
+let api: API | undefined;
+afterAll(() => {
+  api?.close();
+  api = undefined;
+});
+
+function parseSource<T>(file: string, text: string, read: (source: SourceFile) => T): T {
+  api ??= new API({ cwd: process.cwd() });
+  const retained = api.createSourceFile(file, text);
+  try {
+    return read(retained.sourceFile);
+  } finally {
+    retained.dispose();
+  }
+}
+
+function isStringLiteralLike(node: Node) {
+  return isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node);
+}
 
 function findDuplicateStringKeys(shards: Iterable<readonly [string, string]>): string[] {
   const owners = new Map<string, string>();
   const duplicates: string[] = [];
 
   for (const [file, text] of shards) {
-    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const keys = new Set<string>();
     // A locale object can spread another shard. Only its explicit properties define keys.
-    function visit(node: ts.Node) {
-      if (ts.isPropertyAssignment(node) && ts.isPropertyAssignment(node.parent.parent)) {
+    function visit(node: Node): undefined {
+      if (isPropertyAssignment(node) && isPropertyAssignment(node.parent.parent)) {
         const { name } = node;
-        if (ts.isIdentifier(name) || ts.isStringLiteral(name)) {
+        if (isIdentifier(name) || isStringLiteral(name)) {
           keys.add(name.text);
-        } else if (ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)) {
+        } else if (isComputedPropertyName(name) && isStringLiteralLike(name.expression)) {
           keys.add(name.expression.text);
         }
       }
-      ts.forEachChild(node, visit);
+      node.forEachChild(visit);
     }
-    visit(source);
+    parseSource(file, text, visit);
 
     const shard = basename(file);
     for (const key of keys) {
@@ -54,19 +85,18 @@ function findBritishEnglishSpellings(shards: Iterable<readonly [string, string]>
   const violations: string[] = [];
 
   for (const [file, text] of shards) {
-    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const shard = basename(file);
-    function visit(node: ts.Node) {
+    function visit(source: SourceFile, node: Node): undefined {
       if (
-        ts.isPropertyAssignment(node) &&
-        ((ts.isIdentifier(node.name) && node.name.text === "en") ||
-          (ts.isStringLiteral(node.name) && node.name.text === "en")) &&
-        ts.isObjectLiteralExpression(node.initializer)
+        isPropertyAssignment(node) &&
+        ((isIdentifier(node.name) && node.name.text === "en") ||
+          (isStringLiteral(node.name) && node.name.text === "en")) &&
+        isObjectLiteralExpression(node.initializer)
       ) {
         for (const prop of node.initializer.properties) {
-          if (ts.isPropertyAssignment(prop) && ts.isStringLiteralLike(prop.initializer)) {
+          if (isPropertyAssignment(prop) && isStringLiteralLike(prop.initializer)) {
             const key =
-              ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)
+              isIdentifier(prop.name) || isStringLiteral(prop.name)
                 ? prop.name.text
                 : prop.name.getText(source);
             const value = prop.initializer.text;
@@ -82,9 +112,9 @@ function findBritishEnglishSpellings(shards: Iterable<readonly [string, string]>
         }
         return;
       }
-      ts.forEachChild(node, visit);
+      node.forEachChild((child) => visit(source, child));
     }
-    visit(source);
+    parseSource(file, text, (source) => visit(source, source));
   }
   return violations;
 }

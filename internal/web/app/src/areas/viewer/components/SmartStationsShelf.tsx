@@ -1,12 +1,17 @@
 import { Compass, Radio, Sparkles, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
+import { getIdentityEpochSignal } from "@/lib/api";
+import { local, type Member } from "@/lib/circleDirectory";
 import { useT } from "@/lib/i18n";
+import { personalKey, usePersonal } from "../actions/SourceActions";
+import { readRemote } from "../lib/catalogIndexes";
 import {
   deleteSavedStation,
   fetchSavedStations,
+  previewPreset,
   type RadioRules,
   type RadioSeedKind,
   type RadioSeedRef,
@@ -15,6 +20,8 @@ import {
   SMART_STATION_PRESETS,
   useLibraryOffersStations,
 } from "../lib/radio";
+import { type Copy, copyAllowed } from "../lib/sourceCatalog";
+import { useSourceQueue } from "../player/SourceQueue";
 import { useStartRadio } from "./StartRadio";
 
 function parseJSONObject<T>(raw: string, fallback: T): T {
@@ -31,10 +38,76 @@ function parseJSONObject<T>(raw: string, fallback: T): T {
  * Libraries, plus the Profile's Saved Stations and an optional Multi-Seed Blend
  * / Sonic Adventure (A -> B) launcher.
  */
-export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
+export function SmartStationsShelf({
+  libraryID,
+  members = [],
+}: {
+  libraryID: string;
+  members?: Member[];
+}) {
   const t = useT();
   const radio = useStartRadio();
   const offersStations = useLibraryOffersStations(libraryID);
+  const queue = useSourceQueue();
+  const personal = usePersonal(members[0]?.pluginID);
+  const sources = members.filter((m) =>
+    m.source === local ? offersStations && m.id === libraryID : m.stations && m.mode !== "browse",
+  );
+  const mixed = !!queue && sources.some((m) => m.source !== local);
+  const [request, status] = useState<"pending" | "failed">();
+  const controller = useRef<AbortController | null>(null);
+  const scope = JSON.stringify(sources);
+  useEffect(() => {
+    status(undefined);
+    return () => controller.current?.abort();
+  }, [scope]);
+  async function station(preset: string) {
+    if (!mixed || !queue) return;
+    controller.current?.abort();
+    const abort = new AbortController();
+    controller.current = abort;
+    const epoch = getIdentityEpochSignal();
+    const signal = epoch ? AbortSignal.any([epoch, abort.signal]) : abort.signal;
+    status("pending");
+    try {
+      const hour = preset === "time-of-day" ? new Date().getHours() : undefined;
+      const batches = await Promise.all(
+        sources.map(async (m) => {
+          const items: Copy["item"][] =
+            m.source === local
+              ? (await previewPreset(m.id, preset, hour)).candidates.map((c) => ({
+                  id: c.mediaID,
+                  libraryID: c.libraryID,
+                  title: c.title,
+                  mediaClass: "audio",
+                }))
+              : (
+                  await readRemote(m, "preset", signal, {
+                    value: preset,
+                    ...(hour === undefined ? {} : { hour: String(hour) }),
+                  })
+                ).items;
+          return items
+            .filter(
+              (item) =>
+                item.libraryID === m.id &&
+                item.mediaClass === "audio" &&
+                !item.playsAlone &&
+                item.id,
+            )
+            .map((item) => ({ item, source: m.source, mode: m.mode, libraryTitle: m.title }));
+        }),
+      );
+      signal.throwIfAborted();
+      const tracks = await stationTracks(sources, batches, personal);
+      signal.throwIfAborted();
+      if (!tracks.length) throw Error();
+      queue.start(tracks);
+      status(undefined);
+    } catch {
+      if (!signal.aborted) status("failed");
+    }
+  }
   const [saved, setSaved] = useState<SavedStation[]>([]);
   const [mixerOpen, setMixerOpen] = useState(false);
   const [blendInput, setBlendInput] = useState("");
@@ -58,7 +131,7 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
     void reloadSaved();
   }, [reloadSaved]);
 
-  if (!offersStations || !radio.available) return null;
+  if (!mixed && (!offersStations || !radio.available)) return null;
 
   const startPreset = (presetID: string) => {
     const extraSeeds: RadioSeedRef[] = blendInput
@@ -110,23 +183,25 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
   };
 
   return (
-    <section className="mb-8 flex flex-col gap-4" aria-labelledby="smart-stations-heading">
+    <section className="mb-5 flex flex-col gap-2" aria-labelledby="smart-stations-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="smart-stations-heading" className="text-lg font-semibold">
           {t("radioSmartStationsTitle")}
         </h2>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setMixerOpen((open) => !open)}
-        >
-          <Compass aria-hidden size={14} />
-          {t("radioBlendSeeds")}
-        </Button>
+        {offersStations && radio.available && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setMixerOpen((open) => !open)}
+          >
+            <Compass aria-hidden size={14} />
+            {t("radioBlendSeeds")}
+          </Button>
+        )}
       </div>
-
-      {mixerOpen && (
+      {request === "failed" && <p role="status">{t("itemActionFailed")}</p>}
+      {offersStations && mixerOpen && (
         <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-border bg-card p-3">
           <NativeSelect
             aria-label={t("radioSmartStationsTitle")}
@@ -168,14 +243,14 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="bf-station-picker">
         {SMART_STATION_PRESETS.map((preset) => (
           <Button
             key={preset.id}
             type="button"
             variant="outline"
-            disabled={radio.pending}
-            onClick={() => startPreset(preset.id)}
+            disabled={radio.pending || request === "pending"}
+            onClick={() => (mixed ? void station(preset.id) : startPreset(preset.id))}
             className="h-auto flex-col items-start justify-start gap-1 whitespace-normal rounded-[var(--radius-card)] bg-card p-3 text-left font-normal"
           >
             <span className="flex items-center gap-1.5 font-medium">
@@ -227,4 +302,25 @@ export function SmartStationsShelf({ libraryID }: { libraryID: string }) {
       {radio.element}
     </section>
   );
+}
+
+export async function stationTracks(
+  sources: Member[],
+  batches: Copy[][],
+  personal?: ReturnType<typeof usePersonal>,
+) {
+  await personal?.load(batches.flat().filter((track) => track.source !== local));
+  const admitted: Copy[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < Math.max(0, ...batches.map((batch) => batch.length)); i++) {
+    for (const batch of batches) {
+      const track = batch[i];
+      if (!track || !copyAllowed(track, sources) || personal?.get(track).hidden) continue;
+      const key = personalKey(sources[0].pluginID ?? "", track);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      admitted.push(track);
+    }
+  }
+  return admitted;
 }

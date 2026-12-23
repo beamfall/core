@@ -10,9 +10,11 @@ archives, karaoke) lives in plugins built on
 
 > **Documentation:** keep public docs in `README.md`, `CONTEXT.md`, `CONTRIBUTING.md`, `SECURITY.md`,
 > `docs/` and this file. When this repo is checked out inside the Beamfall multi-repo workspace, also
-> follow that workspace's `DOCUMENTATION-GOVERNANCE.md` before adding, moving, or archiving any doc.
+> follow `../DOCUMENTATION-GOVERNANCE.md` before adding, moving, or archiving any doc.
 
-Use normal repo-local CLI and shell tools.
+Run commands from the Core root unless a section names another directory. Check the
+working tree first and preserve unrelated edits. Before editing, check [Corvint context](#corvint-context)
+and, for behaviour changes, [OpenSpec](#spec-driven-changes-openspec).
 
 ## Layout
 
@@ -28,11 +30,16 @@ Use normal repo-local CLI and shell tools.
 
 ## Build and test
 
-- `go build ./...` and `go test ./...` — Go 1.27 with `GOWORK=off`; no `replace` directives.
+- `go build ./...` and `go test ./...` — use the Go toolchain required by `go.mod` with `GOWORK=off`; no `replace` directives.
 - `make web-build` — builds the embedded web UI (run `npm --prefix internal/web/app ci` first).
 - `make gate` — the full local gate (gofmt, vet, build, tests including architecture, vocabulary and
-  golden checks, plus web lint, build and tests). Some cross-repository steps expect sibling client
-  checkouts and are skipped or waived when they are absent.
+  golden checks, plus web lint, build and tests). Run it from a checkout with the sibling client
+  repos beside it (`../beamfall-web` and the native repos), or set `BEAMFALL_SIBLINGS_ROOT` to a
+  directory that holds them: the feature-coverage ratchet credits web cells from `beamfall-web`, and
+  without it a web surface over its unticketed ceiling fails as a missing sibling checkout. Only
+  core-only CI (the clean-checkout canary) sets `ALLOW_MISSING_NATIVE_REPOS=1`, which skips that
+  ceiling and the native-repo checks, and skips cross-repo wire conformance when no workspace
+  registry is found. It can hide a real unticketed regression, and release mode refuses it.
 
 ## Hard invariants
 
@@ -60,14 +67,29 @@ Use normal repo-local CLI and shell tools.
   and [`internal/web/app/AGENTS.md`](internal/web/app/AGENTS.md) before modifying web UI. Reuse
   Tier 1–3 primitives and verify with the web conformance tests and colour-literal check.
 
+## Focused checks
+
+For prose-only changes, review the diff and verify affected links and commands.
+For backend changes, build the affected target and run focused package tests.
+
 ## Corvint context
 
 Before editing, read `corvint context --path <path>` or `corvint impact <path>...`; before choosing tests,
-run `corvint affected --base <origin/main sha>`; `corvint test --base <sha>` runs that set with the
+run `corvint affected --base <origin/main sha>`. If coverage is incomplete, inspect the
+changed paths, widen the checks and report remaining uncertainty. Inspect selected
+commands before running them.
+
+`corvint test --base <sha>` runs that set with the
 commands declared in `.corvint/test-commands.json`. **Iterate** with `make gate-affected
 [BASE=<sha>]`: that `corvint test` set (a `FALLBACK` prints its reason and runs the full Go suite),
 then `make gate-preflight`; BASE defaults to the merge-base with main. **Verify:** `make gate` (a
 `gate-affected` or narrowed `corvint test` PASS is not a gate PASS).
+
+`.corvint/test-read-scopes.json` lists packages whose tests read nothing in the repo beyond their own
+directory and the paths given, so unrelated changes skip them. A test there that starts reading another
+repo path needs that path declared. Declare a package first, then check it with
+`CORVINT_SRC=<corvint checkout> script/test-read-scopes.sh [package-dir...]`; the confined half needs
+Linux.
 
 ## Spec-driven changes (OpenSpec)
 
@@ -75,8 +97,10 @@ New or changed behaviour needs an OpenSpec change in `openspec/changes/<id>/` co
 code: `proposal.md` (naming the `CORE` ticket), the spec delta and `tasks.md`. A fix that restores
 an existing requirement or ADR cites it instead. Tickets stay the work queue; `tasks.md` is a
 checklist. Existing ADRs and `docs/` stay canonical; do not backfill specs. Run
-`openspec validate --all --strict` before review and `openspec archive <id>` after landing, before
-completing the ticket. Agent commands are generated per checkout with `openspec update`.
+`openspec validate --all --strict` before review. When only the archive and gate tasks are left, run
+`openspec archive <id> --yes`, validate again and commit, before the final review and gate, so the
+archive lands in the same PR. If a change spans several PRs, archive it in the last one. Agent
+commands are generated per checkout with `openspec update`.
 
 ## Contributing and license
 

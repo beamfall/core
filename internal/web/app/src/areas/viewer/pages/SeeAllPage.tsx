@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -46,7 +46,7 @@ import {
   SEEALL_PAGE,
   type SectionFetchContext,
 } from "../lib/sections";
-import type { HomeLibrarySeeAllState, SeeAllContext } from "../lib/seeall";
+import { type HomeLibrarySeeAllState, type SeeAllContext, seeAllFromAddress } from "../lib/seeall";
 import { playQueueOf, sectionQueue } from "../lib/watchQueue";
 import "./media-detail.css";
 
@@ -58,13 +58,21 @@ type PageContext = ResolvedSeeAllContext & { grid?: SectionFetchContext["grid"] 
 // time through the same Section card path as browse (so a result activates
 // identically — Media plays, entities open detail). Load More disappears when a
 // page comes back short (the Source is exhausted). The Source context rides
-// react-router navigation state; a direct visit without it degrades to a Back
-// affordance (the vanilla view is reachable only from a shelf).
+// react-router navigation state; a visit without it (a new tab, a bookmark) finds
+// the Source from the address, and an entity's shelf goes to that entity.
 export function SeeAllPage() {
   const location = useLocation();
   const identity = useViewerIdentity();
   const { manifest } = useSession();
-  const state = location.state as SeeAllContext | HomeLibrarySeeAllState | null;
+  const { sourceId = "" } = useParams();
+  const scope = new URLSearchParams(location.search);
+  const libraryScope = scope.get("library") ?? "";
+  const entityScope = scope.get("entity") ?? "";
+  const linkState = location.state as SeeAllContext | HomeLibrarySeeAllState | null;
+  const state = useMemo<SeeAllContext | HomeLibrarySeeAllState | null>(
+    () => linkState ?? seeAllFromAddress(manifest, sourceId, libraryScope),
+    [linkState, manifest, sourceId, libraryScope],
+  );
   const ctx = useMemo<ResolvedSeeAllContext | null>(() => {
     if (!state) return null;
     if ("section" in state) {
@@ -107,6 +115,9 @@ export function SeeAllPage() {
     () => (ctx?.layoutID ? { ...ctx, grid: { layoutID: ctx.layoutID, ...choices } } : ctx),
     [ctx, choices],
   );
+  if (!linkState && entityScope) {
+    return <Navigate to={`/entity/${encodeURIComponent(entityScope)}`} replace />;
+  }
   const mediaView = manifest?.layouts.find(({ focus }) => focus)?.focus?.mediaView ?? "all";
   return (
     <SeeAllResults
@@ -192,6 +203,8 @@ function SeeAllResults({
   const [refetching, setRefetching] = useState(false);
   const [failed, setFailed] = useState(false);
   const offsetRef = useRef(0);
+  const startRef = useRef(0);
+  const windowSize = SEEALL_PAGE * 4;
   const gridKey = JSON.stringify(ctx?.grid ?? null);
   const prevGridKeyRef = useRef(gridKey);
   const hasLoadedRef = useRef(false);
@@ -237,47 +250,63 @@ function SeeAllResults({
       if (authRejected && ctx?.grid) clearViewerCache();
       setResult({ items: [], mediaView, manifestRevision });
       setLibraryTitle(undefined);
+      startRef.current = 0;
       offsetRef.current = 0;
       setHasMore(false);
     },
     [ctx?.homeLibraryShelf, ctx?.grid, identity, mediaView, manifestRevision],
   );
 
-  const loadPage = useCallback(async () => {
-    if (!ctx) return;
-    const generation = generationRef.current;
-    const signal = getIdentityEpochSignal();
-    setBusy(true);
-    try {
-      const page = await fetchPage(ctx, identity, offsetRef.current, signal);
-      if (generationRef.current !== generation || signal?.aborted) return;
-      if (page) {
-        setResult((prev) => ({
-          items:
-            prev.mediaView === mediaView && prev.manifestRevision === manifestRevision
-              ? [...prev.items, ...page.items]
-              : page.items,
-          mediaView,
-          manifestRevision,
-        }));
-        setLibraryTitle(page.libraryTitle);
-        offsetRef.current += page.items.length;
-        setHasMore(page.items.length >= SEEALL_PAGE);
-      } else {
-        clearResults();
-      }
-      setFailed(false);
-    } catch (error) {
-      if (generationRef.current === generation && !signal?.aborted) {
-        if (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error))) {
-          clearResults(true);
+  const loadPage = useCallback(
+    async (back = false) => {
+      if (!ctx) return;
+      const generation = generationRef.current;
+      const signal = getIdentityEpochSignal();
+      setBusy(true);
+      try {
+        const offset = back ? Math.max(0, startRef.current - SEEALL_PAGE) : offsetRef.current;
+        const page = await fetchPage(ctx, identity, offset, signal);
+        if (generationRef.current !== generation || signal?.aborted) return;
+        if (page) {
+          const trim = !back && page.items.length > 0 && offset - startRef.current >= windowSize;
+          if (back) startRef.current = offset;
+          else if (trim) startRef.current += SEEALL_PAGE;
+          setResult((prev) => ({
+            items:
+              prev.mediaView === mediaView && prev.manifestRevision === manifestRevision
+                ? back
+                  ? [...page.items, ...prev.items].slice(0, windowSize)
+                  : [...prev.items.slice(trim ? SEEALL_PAGE : 0), ...page.items]
+                : page.items,
+            mediaView,
+            manifestRevision,
+          }));
+          setLibraryTitle(page.libraryTitle);
+          if (back) {
+            const oldEnd = offsetRef.current;
+            offsetRef.current = Math.min(oldEnd, offset + windowSize);
+            if (offsetRef.current < oldEnd) setHasMore(true);
+          } else {
+            offsetRef.current += page.items.length;
+            setHasMore(page.items.length >= SEEALL_PAGE);
+          }
+        } else {
+          clearResults();
         }
-        setFailed(true);
+        setFailed(false);
+      } catch (error) {
+        if (generationRef.current === generation && !signal?.aborted) {
+          if (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error))) {
+            clearResults(true);
+          }
+          setFailed(true);
+        }
+      } finally {
+        if (generationRef.current === generation) setBusy(false);
       }
-    } finally {
-      if (generationRef.current === generation) setBusy(false);
-    }
-  }, [ctx, identity, mediaView, manifestRevision, clearResults]);
+    },
+    [ctx, identity, mediaView, manifestRevision, clearResults],
+  );
 
   // Reads the span already shown again and swaps it in whole, so a list that
   // changed underneath (an item left the watchlist) neither keeps the old rows
@@ -286,14 +315,14 @@ function SeeAllResults({
     if (!ctx) return;
     const generation = ++generationRef.current;
     const signal = getIdentityEpochSignal();
-    const want = Math.max(offsetRef.current, SEEALL_PAGE);
+    const want = Math.max(offsetRef.current - startRef.current, SEEALL_PAGE);
     const next: SourceItem[] = [];
     let nextLibraryTitle: HomeLibrary["title"] | undefined;
     let more = true;
     setBusy(true);
     try {
       while (more && next.length < want) {
-        const page = await fetchPage(ctx, identity, next.length, signal);
+        const page = await fetchPage(ctx, identity, startRef.current + next.length, signal);
         if (generationRef.current !== generation || signal?.aborted) return;
         if (!page) {
           clearResults();
@@ -306,7 +335,7 @@ function SeeAllResults({
       }
       setResult({ items: next, mediaView, manifestRevision });
       setLibraryTitle(nextLibraryTitle);
-      offsetRef.current = next.length;
+      offsetRef.current = startRef.current + next.length;
       setHasMore(more);
       setFailed(false);
     } catch (error) {
@@ -328,6 +357,7 @@ function SeeAllResults({
   useEffect(() => {
     if (prevGridKeyRef.current !== gridKey) {
       prevGridKeyRef.current = gridKey;
+      startRef.current = 0;
       offsetRef.current = 0;
       if (hasLoadedRef.current) {
         setRefetching(true);
@@ -393,6 +423,11 @@ function SeeAllResults({
           title={title ? displayString(title, displayLocale) : undefined}
         />
         {controls}
+        {startRef.current > 0 && (
+          <Button variant="outline" disabled={busy} onClick={() => void loadPage(true)}>
+            {t("circleEarlier")}
+          </Button>
+        )}
         {firstPageLoading && (
           <div aria-busy="true" className="bf-grid">
             <span className="sr-only">{t("loading")}</span>
@@ -455,7 +490,7 @@ function SeeAllResults({
         </ul>
         {hasMore && items.length > 0 && (
           <div className="flex justify-center">
-            <Button onClick={loadPage} disabled={busy}>
+            <Button onClick={() => void loadPage()} disabled={busy}>
               {t("loadMore")}
             </Button>
           </div>

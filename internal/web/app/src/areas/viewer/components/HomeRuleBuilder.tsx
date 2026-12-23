@@ -14,33 +14,31 @@ interface HomeRuleBuilderProps {
   onRemoveGroup?: () => void;
 }
 
-const OP_LABELS: Record<string, string> = {
-  is: "is",
-  isNot: "is not",
-  contains: "contains",
-  notContains: "does not contain",
-  beginsWith: "begins with",
-  in: "is any of",
-  notIn: "is none of",
-  gt: ">",
-  gte: "≥",
-  lt: "<",
-  lte: "≤",
-  between: "between",
-  inLast: "in last (days)",
-  notInLast: "not in last (days)",
-  before: "before",
-  after: "after",
-  isTrue: "is true",
-  isFalse: "is false",
-};
+const OP_LABELS = {
+  is: "homeStudioOpIs",
+  isNot: "homeStudioOpIsNot",
+  contains: "homeStudioOpContains",
+  notContains: "homeStudioOpNotContains",
+  beginsWith: "homeStudioOpBeginsWith",
+  in: "homeStudioOpIn",
+  notIn: "homeStudioOpNotIn",
+  between: "homeStudioOpBetween",
+  inLast: "homeStudioOpInLast",
+  notInLast: "homeStudioOpNotInLast",
+  before: "homeStudioOpBefore",
+  after: "homeStudioOpAfter",
+  isTrue: "homeStudioOpIsTrue",
+  isFalse: "homeStudioOpIsFalse",
+} as const;
 
-const GROUP_LABELS: Record<HomeFilterField["group"], string> = {
-  general: "General",
-  activity: "My Activity",
-  metadata: "Metadata",
-  entities: "People & Tags",
-};
+const OP_SYMBOLS: Record<string, string> = { gt: ">", gte: "≥", lt: "<", lte: "≤" };
+
+const GROUP_LABELS = {
+  general: "homeStudioGroupGeneral",
+  activity: "homeStudioGroupActivity",
+  metadata: "homeStudioGroupMetadata",
+  entities: "homeStudioGroupEntities",
+} as const satisfies Record<HomeFilterField["group"], string>;
 
 const INPUT_CLS = "h-8 rounded-lg px-2.5 text-xs md:text-xs";
 
@@ -213,7 +211,7 @@ export function HomeRuleBuilder({
                   className="rounded-lg px-2.5 text-xs"
                 >
                   {groupedFields.map((grp) => (
-                    <optgroup key={grp.group} label={GROUP_LABELS[grp.group]}>
+                    <optgroup key={grp.group} label={t(GROUP_LABELS[grp.group])}>
                       {grp.items.map((f) => (
                         <option key={f.key} value={f.key}>
                           {displayString(f.label, locale) || f.key}
@@ -249,7 +247,9 @@ export function HomeRuleBuilder({
                 >
                   {ops.map((op) => (
                     <option key={op} value={op}>
-                      {OP_LABELS[op] ?? op}
+                      {op in OP_LABELS
+                        ? t(OP_LABELS[op as keyof typeof OP_LABELS])
+                        : (OP_SYMBOLS[op] ?? op)}
                     </option>
                   ))}
                 </NativeSelect>
@@ -286,8 +286,8 @@ export function HomeRuleBuilder({
                   <div className="flex min-w-44 flex-1 flex-col gap-1.5">
                     <Input
                       type="text"
-                      aria-label="Comma-separated values"
-                      placeholder="Sci-Fi, Noir, Thriller"
+                      aria-label={t("homeStudioListValues")}
+                      placeholder={t("homeStudioListExample")}
                       value={
                         Array.isArray(node.value) ? node.value.join(", ") : String(node.value ?? "")
                       }
@@ -316,7 +316,7 @@ export function HomeRuleBuilder({
                                 updateCondition(index, { ...node, value: next });
                               }}
                               className={
-                                "rounded-full px-2.5 py-0.5 text-[10px] font-medium transition-colors " +
+                                "rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors " +
                                 (active
                                   ? "bg-primary/15 text-primary ring-1 ring-primary/40"
                                   : "bg-[var(--control-bg)] text-[var(--text-secondary)] hover:bg-[var(--control-bg-hover)] hover:text-foreground")
@@ -352,7 +352,7 @@ export function HomeRuleBuilder({
                         key={days}
                         type="button"
                         onClick={() => updateCondition(index, { ...node, value: days })}
-                        className="rounded-md bg-[var(--control-bg)] px-2 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--control-bg-hover)] hover:text-foreground"
+                        className="rounded-md bg-[var(--control-bg)] px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--control-bg-hover)] hover:text-foreground"
                       >
                         {days}d
                       </button>

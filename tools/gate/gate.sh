@@ -327,6 +327,26 @@ gate_release_mode() {
   [[ "${GATE_MODE:-}" == "release" || "${GITHUB_WORKFLOW:-}" == "release-gate" ]]
 }
 
+# feature_coverage_ratchet runs the ADR-0121 coverage ratchet. CORE-4787: a
+# core-only checkout (the clean-checkout canary) sets ALLOW_MISSING_NATIVE_REPOS=1;
+# featurecheck then skips the unticketed ceiling of a surface whose sibling root
+# is absent instead of failing it as a missing checkout. Release mode refuses
+# that waiver, as ui-catalog-native-evidence-check does.
+feature_coverage_ratchet() {
+  local args=(-ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding)
+  if [[ "${ALLOW_MISSING_NATIVE_REPOS:-0}" == 1 ]]; then
+    if gate_release_mode; then
+      echo "ERROR: release mode cannot waive missing native repos (ALLOW_MISSING_NATIVE_REPOS=1)" >&2
+      return 1
+    fi
+    args+=(-allow-missing-repos)
+    echo "WARNING: ALLOW_MISSING_NATIVE_REPOS=1: the coverage ratchet skips the unticketed ceiling of any surface whose sibling root is absent" >&2
+  fi
+  # The step log and rerun hint show only this function's name; print the command.
+  echo "+ go run ./cmd/featurecheck ${args[*]}" >&2
+  go run ./cmd/featurecheck "${args[@]}"
+}
+
 validate_gate_mode() {
   case "${GATE_MODE:-}" in
     ""|normal|release) ;;
@@ -468,7 +488,7 @@ gate_metric() {
   fi
   case "$peak_rss_kb" in ''|*[!0-9]*) peak_rss_kb=0 ;; esac
   local dir="${AGENT_EVIDENCE_DIR:-$PWD/.agent-evidence}"
-  if ! mkdir -p "$dir" 2>/dev/null; then
+  if [ ! -d "$dir" ] && ! mkdir -p "$dir" 2>/dev/null; then
     if [[ "$refused_skip" -eq 1 ]]; then
       echo "ERROR: mandatory release step skipped without writable evidence: $step" >&2
       return 1
@@ -741,18 +761,22 @@ gate_group_wrapper() {
 # performance, and fuzzing, whose value is the fresh run.
 
 # <step> -> the input class its pass is bound to; non-zero = never reused.
-#   tree          worktree content, built web bundle, installed web
-#                 dependencies and Playwright browsers
+#   tree          worktree content, built web bundle and installed web dependencies
+#   tree+browser  as tree, plus the Playwright browser directory and inventory
 #   tree+base     as tree, plus the diff base and head trees
 #   source        worktree content only
 #   source+index  worktree content plus what is staged in the index
 gate_step_reuse_policy() {
   case "$1" in
+    # The Go steps can embed or inspect the web bundle. The web build runs
+    # static checks, tsc and Vite, and Vitest uses jsdom. None launches a
+    # browser. Only the E2E smoke depends on Playwright's browser inventory.
     "go build"|"linux crossbuild"|"go vet"|\
     "go test -tags beamfall_appstore conformance capabilities graph"|\
     "go test + line-coverage ratchet"|"race-prove"|\
-    "web app build"|"web app typecheck + tests"|"web UI E2E smoke (pre-gate)")
+    "web app build"|"web app typecheck + tests")
       printf 'tree\n' ;;
+    "web UI E2E smoke (pre-gate)") printf 'tree+browser\n' ;;
     # race-short picks its packages from the diff against the merge base, so the
     # base's content is an input as well.
     "race-short") printf 'tree+base\n' ;;
@@ -835,6 +859,7 @@ gate_step_reuse_index() {  # content address of every entry staged in the index
 }
 
 gate_step_reuse_dirhash() {  # <dir> -> content hash of an ignored directory, or "absent"
+  [ -d "$1" ] || { printf 'absent\n'; return 0; }
   python3 - "$1" <<'PY'
 import hashlib, os, sys
 root = sys.argv[1]
@@ -894,14 +919,10 @@ gate_step_reuse_material() {  # <step> <command> <policy> -> everything the key 
   case "$policy" in
     source) ;;
     source+index) index="$(gate_step_reuse_index)" || return 1 ;;
-    *)
-      # The web E2E step launches a browser from this directory; when it cannot
-      # be established, that browser is an input the key cannot cover.
-      if browsers="$(gate_step_reuse_browsers_dir)"; then
-        browsers="$browsers: $(ls "$browsers" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')"
-      else
-        [ "$name" != "web UI E2E smoke (pre-gate)" ] || return 1
-        browsers="unknown"
+    tree|tree+base|tree+browser)
+      if [ "$policy" = "tree+browser" ]; then
+        browsers="$(gate_step_reuse_browsers_dir)" || return 1
+        browsers="$browsers: $(ls "$browsers" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" || return 1
       fi
       if [ "$policy" = "tree+base" ]; then
         # Diff-scoped steps select work from base..head commits, not from the
@@ -918,6 +939,7 @@ gate_step_reuse_material() {  # <step> <command> <policy> -> everything the key 
       if [ -f internal/web/app/node_modules/.package-lock.json ]; then
         lock="$(git hash-object internal/web/app/node_modules/.package-lock.json 2>/dev/null)" || return 1
       fi ;;
+    *) return 1 ;;
   esac
   if gate_step_reuse_mode_bound "$name"; then
     lane="$(gate_evidence_kind)"
@@ -952,6 +974,7 @@ gate_step_reuse_key() {  # stdin: material -> sha256
 
 gate_step_reuse_lookup() {  # <record> <key> -> "run=<id> kind=<lane> age_s=<n> saved_s=<n>"; non-zero = run the step
   local max_age
+  [ -f "$1" ] || return 1
   max_age="$(gate_step_reuse_max_age)" || return 1
   python3 - "$1" "$2" "$max_age" <<'PY'
 import sys
@@ -982,8 +1005,8 @@ print(f"run={run_id} kind={kind} age_s={age} saved_s={saved}")
 PY
 }
 
-gate_step_reuse_record() {  # <step> <command> <policy> <material before the step> <elapsed_ns>
-  local name="$1" rerun="$2" policy="$3" before="$4" elapsed_ns="$5" dir material key tmp max_age
+gate_step_reuse_record() {  # <step> <command> <policy> <material before the step> <elapsed_ns> <key before the step>
+  local name="$1" rerun="$2" policy="$3" before="$4" elapsed_ns="$5" key="$6" dir material tmp max_age
   dir="$(gate_step_reuse_dir)" || return 0
   if ! max_age="$(gate_step_reuse_max_age)"; then
     echo "NOREUSE $name (GATE_STEP_REUSE_MAX_AGE_S is not a whole number of seconds; pass not recorded for reuse)"
@@ -995,14 +1018,18 @@ gate_step_reuse_record() {  # <step> <command> <policy> <material before the ste
   # against the bundle the step left behind, so a later run reuses it only
   # while that same bundle is still in place.
   material="$(gate_step_reuse_material "$name" "$rerun" "$policy")" || return 0
-  if [ "$(printf '%s\n' "$material" | grep -v '^built=')" != "$(printf '%s\n' "$before" | grep -v '^built=')" ]; then
-    echo "NOREUSE $name (inputs changed while the step ran; pass not recorded for reuse): $(
-      diff <(printf '%s\n' "$before") <(printf '%s\n' "$material") | sed -n 's/^> \([^=]*\)=.*/\1/p' |
-        grep -v '^built$' | LC_ALL=C sort -u | tr '\n' ' ')"
-    return 0
+  # Only byte-identical snapshots already have the final key. A bundle
+  # change still needs both the non-output comparison and a fresh digest.
+  if [ "$material" != "$before" ]; then
+    if [ "$(printf '%s\n' "$material" | grep -v '^built=')" != "$(printf '%s\n' "$before" | grep -v '^built=')" ]; then
+      echo "NOREUSE $name (inputs changed while the step ran; pass not recorded for reuse): $(
+        diff <(printf '%s\n' "$before") <(printf '%s\n' "$material") | sed -n 's/^> \([^=]*\)=.*/\1/p' |
+          grep -v '^built$' | LC_ALL=C sort -u | tr '\n' ' ')"
+      return 0
+    fi
+    key="$(printf '%s\n' "$material" | gate_step_reuse_key)" || return 0
   fi
-  key="$(printf '%s\n' "$material" | gate_step_reuse_key)" || return 0
-  mkdir -p "$dir" 2>/dev/null || return 0
+  [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null || return 0
   find "$dir" -type f -mtime +"$(( (max_age + 86399) / 86400 ))" -delete 2>/dev/null || true
   tmp="$(mktemp "$dir/.tmp.XXXXXX" 2>/dev/null)" || return 0
   {
@@ -1125,7 +1152,7 @@ run_step() {
   if [[ "$status" -eq 0 ]]; then
     echo "PASS $name elapsed_s=$elapsed_s"
     rm -f "$log"
-    [ -z "$reuse_key" ] || gate_step_reuse_record "$name" "$rerun" "$reuse_policy" "$reuse_material" "$elapsed_ns"
+    [ -z "$reuse_key" ] || gate_step_reuse_record "$name" "$rerun" "$reuse_policy" "$reuse_material" "$elapsed_ns" "$reuse_key"
     return 0
   fi
   echo "FAIL $name elapsed_s=$elapsed_s" >&2
@@ -1225,31 +1252,39 @@ wait_parallel() {
 run_support_orchestration_tests() {
   (
     unset GATE_PREFLIGHT
-    script/check-quarantine_test.sh &&
-    script/l10n-add-locale_test.sh &&
-    python3 script/check_contract_registry_test.py &&
-    script/client-drm-eme-check_test.sh &&
-    python3 script/source_artifact_test.py &&
-    python3 script/test_commands_test.py &&
-    script/gate-affected_test.sh &&
-    script/clean-checkout-canary_test.sh &&
-    script/release-gate-evidence_test.sh &&
-    script/compat-matrix-check_test.sh &&
-    script/release-workflow-test.sh &&
-    script/nightly-freshness_test.sh &&
-    script/crossrepo-conformance_pin_test.sh &&
-    python3 script/gate_capacity_test.py &&
-    python3 script/gate_disk_space_test.py &&
-    python3 script/gate_slot_test.py &&
-    python3 tools/gate/gate_latest_test.py &&
-    tools/gate/web_runner_test.sh &&
-    tools/gate/design-token-drift_test.sh &&
-    script/ui_catalog_test.sh &&
-    tools/gate/race_short_cache_test.sh &&
-    tools/gate/gate_rerun_test.sh &&
-    tools/gate/gate_step_reuse_test.sh &&
-    tools/gate/gate_cleanup_test.sh &&
-    tools/gate/race_prove_test.sh
+    # Keep coordinator fixtures serial. Stagger the two internally parallel
+    # reuse and host suites, then leave short jobs to fill the last gaps.
+    python3 tools/gate/support_tests_test.py &&
+    python3 tools/gate/support_tests.py \
+      --coordinator \
+        'python3 tools/gate/gate_latest_test.py' \
+        'python3 script/gate_capacity_test.py' \
+        'python3 script/gate_slot_test.py' \
+        'tools/gate/gate_cleanup_test.sh' \
+        'tools/gate/gate_rerun_test.sh' \
+      --independent \
+        'tools/gate/gate_step_reuse_test.sh' \
+        'script/nightly-freshness_test.sh' \
+        'script/gate_host_test.sh' \
+        'python3 script/check_contract_registry_test.py' \
+        'script/crossrepo-conformance_pin_test.sh' \
+        'tools/gate/race_short_cache_test.sh' \
+        'script/ui_catalog_test.sh' \
+        'script/client-drm-eme-check_test.sh' \
+        'script/compat-matrix-check_test.sh' \
+        'script/release-gate-evidence_test.sh' \
+        'script/clean-checkout-canary_test.sh' \
+        'tools/gate/race_prove_test.sh' \
+        'script/gate-affected_test.sh' \
+        'python3 script/gate_disk_space_test.py' \
+        'tools/gate/web_runner_test.sh' \
+        'script/check-quarantine_test.sh' \
+        'script/l10n-add-locale_test.sh' \
+        'python3 script/source_artifact_test.py' \
+        'script/release-workflow-test.sh' \
+        'tools/gate/design-token-drift_test.sh' \
+        'python3 script/test_read_scopes_test.py' \
+        'python3 script/test_commands_test.py'
   )
 }
 
@@ -1558,10 +1593,26 @@ macos_host() {
   [ "$(uname -s 2>/dev/null)" = Darwin ]
 }
 
+# run_compose_step NAME CMD...: a step that renders Docker Compose files. `make gate-linux`
+# (GATE_LINUX=1) on a host without Compose, such as the Docker-less gate host, hands it to the Mac
+# with a SKIP line that script/gate-host.sh runs there; every other gate still requires Compose.
+run_compose_step() {
+  local name="$1"
+  shift
+  if [[ "${GATE_LINUX:-0}" == "1" ]] && ! docker compose version >/dev/null 2>&1; then
+    gate_metric "$name" skip 0 0 "scope:compose:no-compose"
+    echo "SKIP $name elapsed_s=0 (needs a macOS host: no Docker Compose here to render the public stack; a routed gate runs it on the Mac, a bare gate-linux leaves it unrun)"
+  else
+    run_step "$name" "$@"
+  fi
+}
+
 run_macos_step() {
   local name="$1" scope="$2"
   shift 2
-  if macos_host || gate_release_mode; then
+  # Out of scope it skips as on macOS, so a routed gate (script/gate-host.sh) hands the Mac only
+  # a smoke the change can reach.
+  if macos_host || gate_release_mode || ! scope_matches "$scope"; then
     run_scoped_step "$name" "$scope" "$@"
   else
     gate_metric "$name" skip 0 0 "scope:$scope:not-macos"
@@ -1618,6 +1669,10 @@ preflight_scoped_step() { run_scoped_step "$@"; }
 
 run_gate_preflight_steps() {
   preflight_step "tone-map Docker precondition" tonemap_docker_precondition
+  # CORE-1318: a cheap check that used to surface only after a ~25 min gate.
+  # Consumer-pin freshness also runs in preflight now, from gate-entry.sh.
+  # CORE-4736: ordered as in run_outer_checks, before the web smoke.
+  preflight_step "feature-coverage ratchet" feature_coverage_ratchet
   preflight_step "release workflow pins check" make release-workflow-pins-check
   preflight_step "contract registry check" python3 script/check-contract-registry.py
   preflight_step "quarantine manifest" script/check-quarantine.sh
@@ -1639,9 +1694,6 @@ run_gate_preflight_steps() {
   preflight_step "gofmt" bash -c 'unformatted=$(gofmt -l cmd internal tools 2>/dev/null || true); if [[ -n "$unformatted" ]]; then echo "gofmt needed:" >&2; echo "$unformatted" >&2; exit 1; fi'
   preflight_step "golangci-lint (staticcheck + gosec)" make lint
   preflight_step "client DRM/EME invariant" script/client-drm-eme-check.sh
-  # CORE-1318: a cheap check that used to surface only after a ~25 min gate.
-  # Consumer-pin freshness also runs in preflight now, from gate-entry.sh.
-  preflight_step "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding
   preflight_step "scenario ledger" go run ./cmd/scenariocheck -strict
   preflight_step "E2E smoke (io-ops ledger)" go run ./cmd/ioe2e check
   preflight_step "egress silent-gap linter" go run ./cmd/ioe2e egress-lint
@@ -1692,6 +1744,17 @@ run_outer_checks() {
   # CORE-2049: instant precondition first, so a missing Docker daemon fails in
   # seconds instead of after the multi-minute smoke.
   run_step "tone-map Docker precondition" tonemap_docker_precondition
+  # ADR-0121 Pillar A: the feature-coverage ratchet is the per-target
+  # anti-regression floor committed in testing/feature-coverage-ratchet.json.
+  # Per-area strictness fails closed on any missing cell in a named area. API,
+  # ingest, legal, and onboarding are 100% today, so locking them costs nothing
+  # and is strictly stronger than the ratchet's aggregate per-target count: one
+  # proven cell cannot be silently traded for a newly proven cell. Adding an area
+  # requires that area to be at 100%, or the gate goes red.
+  # CORE-4736: the ratchet reads sibling client checkouts (../beamfall-web and
+  # others), so a missing sibling fails here in seconds instead of after the
+  # smoke. Same command and strictness as before; it only runs earlier.
+  run_step "feature-coverage ratchet" feature_coverage_ratchet
   run_macos_step "web UI E2E smoke (pre-gate)" webe2e make web-ui-e2e-smoke
   run_step "release workflow pins check" make release-workflow-pins-check
   full_gate_only_step "vulnerability check" make vuln-check
@@ -1747,6 +1810,9 @@ run_step "linux crossbuild" tools/gate/linux-crossbuild.sh
 
 run_step "gofmt" bash -c 'unformatted=$(gofmt -l cmd internal tools 2>/dev/null || true); if [[ -n "$unformatted" ]]; then echo "gofmt needed:" >&2; echo "$unformatted" >&2; exit 1; fi'
 run_step "web app build" run_web_app verify:build
+# Run the web unit tests before the long Go steps, so a failure shows up in
+# minutes instead of at the end of the gate (CORE-5002).
+run_scoped_step "web app typecheck + tests" web run_web_app test
 
 # GATE-COMPILE-BUDGET-1: lint has a hard five-minute deadline, so let its cold
 # type-analysis graph finish first. Besides preventing the other compiler jobs
@@ -1767,17 +1833,9 @@ start_parallel_step pid_go_vet "go vet" go vet ./...
 wait_parallel "$pid_go_build"
 start_parallel_step pid_client_drm "client DRM/EME invariant" script/client-drm-eme-check.sh
 
-# ADR-0121 Pillar A: the feature-coverage ratchet is the per-target
-# anti-regression floor committed in testing/feature-coverage-ratchet.json.
-# Per-area strictness fails closed on any missing cell in a named area. API,
-# ingest, legal, and onboarding are 100% today, so locking them costs nothing
-# and is strictly stronger than the ratchet's aggregate per-target count: one
-# proven cell cannot be silently traded for a newly proven cell. Adding an area
-# requires that area to be at 100%, or the gate goes red.
-start_parallel_step pid_feature_coverage "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding
 wait_parallel "$pid_capability_manifest"
 start_parallel_step pid_scenario_ledger "scenario ledger" go run ./cmd/scenariocheck -strict
-wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_feature_coverage" "$pid_scenario_ledger"
+wait_parallel "$pid_go_vet" "$pid_client_drm" "$pid_scenario_ledger"
 
 # ADR-0121 §4: per-package line-coverage floor — fails if any package drops
 # below its committed floor in testing/coverage-floor.json. Seeded 3pp below
@@ -1795,6 +1853,9 @@ run_step "go test + line-coverage ratchet" go run ./cmd/covratchet -floor testin
 # coverage still exercises the deterministic budget classification above.
 run_step "playback transcode latency budgets" env BEAMFALL_PERF=1 BEAMFALL_PERF_LOAD_WORKERS=1 GOMAXPROCS=2 go test ./internal/playback -run '^Test(TranscodeLatencyBudgetsOnReferenceClip|InjectedPlaybackLatencyRegressionReds)$' -v -count=1 -timeout 45s
 run_docker_step "pinned FFmpeg tone-map conformance" tonemap make ffmpeg-tonemap-conforming
+# CORE-4769: the Live TV Dev fixtures compile only under beamfall_dev_live, so
+# the coverage pass above never runs their tests.
+run_step "Live TV Dev tagged tests" go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
 
 # The script-scoped orchestration suites are process-heavy. Keep them in the
 # serial tail: overlapping roadmap fixtures with race-short previously made
@@ -1926,15 +1987,10 @@ run_step "backup restore drill scope gate selftest" tools/gate/backup-restore-dr
 # It is a script so the same single-line command registers in the preflight lane.
 run_step "backup restore drill (PR-scoped)" tools/gate/backup-restore-drill-pr.sh
 
-run_step "internet-exposure gate" tools/gate/internet-exposure.sh
+run_compose_step "internet-exposure gate" tools/gate/internet-exposure.sh
 run_step "openspec validate gate" tools/gate/openspec-validate.sh
 
 run_scoped_step "design token drift gate" web node tools/gate/design-token-drift.mjs
-
-# The canonical React app (internal/web/app, ADR-0007) is the post-cutover web
-# surface served at /web/. Static verification and the production build ran
-# above before Go embedded app-dist; web-scoped changes still run unit tests.
-run_scoped_step "web app typecheck + tests" web run_web_app test
 
 GATE_EXIT_OK=1
 echo "gate: green"

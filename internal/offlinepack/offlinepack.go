@@ -587,6 +587,14 @@ func (s *Service) resolveTargetMedia(ctx context.Context, scope auth.Scope, req 
 	return resolvedTargetMedia{ids: resolved.MediaIDs, visible: visible, filter: filter}, nil
 }
 
+// WrapRecipientKID is the device key thumbprint a pack built for req is
+// bound to: the P-256 KID for the v1 suite and the hybrid KID for the v2
+// suite (CORE-4781).
+func WrapRecipientKID(req BuildPackRequest) (string, error) {
+	_, kid, err := selectWrapRecipient(req)
+	return kid, err
+}
+
 func selectWrapRecipient(req BuildPackRequest) (string, string, error) {
 	if err := ValidateWrapCapability(req.WrapSuite, req.HybridDevicePublicKey); err != nil {
 		return "", "", err

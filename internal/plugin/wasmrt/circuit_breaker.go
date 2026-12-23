@@ -143,11 +143,13 @@ func (r *circuitBreakerRegistry) recordSuccess(pluginID sdk.ID, token admissionT
 	if !ok || b.epoch != token.epoch {
 		return
 	}
+	if b.state != circuitClosed {
+		b.epoch = r.allocEpochLocked()
+	}
 	b.state = circuitClosed
 	b.consecutiveFailures = 0
 	b.openedAt = time.Time{}
 	b.probeInFlight = false
-	b.epoch = r.allocEpochLocked()
 }
 
 func (r *circuitBreakerRegistry) recordFailure(pluginID sdk.ID, token admissionToken) {

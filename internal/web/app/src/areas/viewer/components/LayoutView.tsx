@@ -19,6 +19,7 @@ import { FeedFollowPanel } from "./feeds/FeedFollowPanel";
 import { Hero } from "./Hero";
 import { HomeRecentShelves, useHomeArtwork, useHomeRecent } from "./HomeRecent";
 import { HydratedSection, type SectionHydrationState, SectionSkeleton } from "./HydratedSection";
+import { libraryKind } from "./LibraryStage";
 import type { SeeAllTarget } from "./SectionView";
 
 const HOME_ARTWORK_FOCUS_WAIT_MS = 1000;
@@ -193,6 +194,26 @@ export function LayoutView({
   );
   const stateFor = (section: Section) =>
     section === homeRecent ? recentFeed.state : hydrationStates[section.id];
+  const kind =
+    !home && !entityID && libraryID
+      ? libraryKind(manifest?.libraries?.find((l) => l.id === libraryID)?.pluginID)
+      : undefined;
+  // Wait for preceding shelves to settle so a late response cannot replace
+  // the spotlight while somebody is using it.
+  const firstCandidate = kind
+    ? hydratable.find((section) => {
+        const state = stateFor(section);
+        return state !== "empty" && state !== "failed";
+      })
+    : undefined;
+  const leadSection =
+    firstCandidate &&
+    stateFor(firstCandidate) === "visible" &&
+    hydratable.every(
+      (s) => s.kind !== "hero" || stateFor(s) === "empty" || stateFor(s) === "failed",
+    )
+      ? firstCandidate
+      : undefined;
   const allHydrated = hydratable.every((section) => {
     const state = stateFor(section);
     return state !== undefined && state !== "loading";
@@ -452,6 +473,8 @@ export function LayoutView({
               <HydratedSection
                 key={`${section.id}:${attempt}:${mediaView}`}
                 section={section}
+                libraryStyle={kind}
+                spotlight={section === leadSection}
                 gridLayoutID={addressedLayoutID}
                 heroLayoutID={!home && libraryID && section.kind === "hero" ? layout.id : undefined}
                 libraryID={libraryID}

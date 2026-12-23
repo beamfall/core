@@ -416,6 +416,7 @@ test.describe("manage", () => {
     const nav = page.getByRole("navigation", { name: "Manage" });
     for (const label of [
       "Libraries",
+      "Sources",
       "Trash",
       "Subscriptions",
       "Unmatched records",
@@ -456,14 +457,26 @@ test.describe("manage", () => {
     // The section menu's phone toggle repeats the current section's name and is
     // hidden at this width, so these probes look for a visible match.
     await expect(page.getByText("Libraries").filter({ visible: true }).first()).toBeVisible();
-    await expect(page.getByText("Nothing to show in this library yet.")).toHaveCount(0);
+    await expect(page.getByText("No file libraries yet.")).toHaveCount(0);
     await unlockManageInPlace(page);
     // CORE-1131 shows each library as a card headed by its title.
     const localLibrary = page.getByRole("heading", { level: 3, name: "Local Library" });
-    const emptyState = page.getByText("Nothing to show in this library yet.");
+    const emptyState = page.getByText("No file libraries yet.");
     await expect(localLibrary.or(emptyState)).toBeVisible();
-    // The Create Library affordance is reachable.
-    await expect(page.getByRole("button", { name: "Create Library" })).toBeVisible();
+    // The Create Library affordance is a link to the Console's add-library form.
+    const createLibrary = page.getByRole("link", { name: "Create Library" });
+    await expect(createLibrary).toBeVisible();
+    await expect(createLibrary).toHaveAttribute("href", "/web/console/libraries#add-library");
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("sources offers Add source as a link to the Console", async ({ page }) => {
+    const errors = collectFatalErrors(page);
+    await gotoManage(page, "sources");
+    await unlockManageInPlace(page);
+    const addSource = page.getByRole("link", { name: "Add source" });
+    await expect(addSource).toBeVisible();
+    await expect(addSource).toHaveAttribute("href", "/web/console/sources#add-source");
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -721,7 +734,9 @@ test.describe("manage locale", () => {
       title: "Mot de passe administrateur requis",
       submit: "Déverrouiller",
     });
-    await expect(page.getByRole("button", { name: "Créer une bibliothèque" })).toBeVisible();
+    const createLibrary = page.getByRole("link", { name: "Créer une bibliothèque" });
+    await expect(createLibrary).toBeVisible();
+    await expect(createLibrary).toHaveAttribute("href", "/web/console/libraries#add-library");
     expect(errors, errors.join("\n")).toEqual([]);
     coverUiStates(testInfo, "area:manage@locale:fr-FR");
   });

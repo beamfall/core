@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
+import { MemoryRouter, parsePath, Route, Routes, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Layout, Section, SourceItem } from "@/lib/graphql/types";
 import { fetchHomeLibraries } from "@/lib/graphql/viewer";
@@ -41,10 +41,11 @@ const recent: Section = {
   kind: "shelf",
   source: { kind: "recently-added" },
 };
-let manifest = {
+let manifest: Record<string, unknown> = {
   generatedAt: "t0",
   navigation: [{ id: "home", layoutID: "home", view: "layout" }],
   layouts: [{ id: "home", sections: [recent] }] as Layout[],
+  libraries: [] as unknown[],
 };
 let identity = "revealed";
 const rows = Array.from<unknown, SourceItem>({ length: 120 }, (_, index) => ({
@@ -61,12 +62,16 @@ const context: SeeAllContext = {
 };
 const scopedHome: HomeLibrarySeeAllState = { libraryID: "lib" };
 
-function renderSeeAll(state: SeeAllContext | HomeLibrarySeeAllState) {
+function renderSeeAll(
+  state: SeeAllContext | HomeLibrarySeeAllState | null,
+  address = "/seeall/source",
+) {
   return render(
     <I18nProvider>
-      <MemoryRouter initialEntries={[{ pathname: "/seeall/source", state }]}>
+      <MemoryRouter initialEntries={[{ ...parsePath(address), state }]}>
         <Routes>
           <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
+          <Route path="/entity/:entityId" element={<p>Entity page</p>} />
         </Routes>
       </MemoryRouter>
     </I18nProvider>,
@@ -83,7 +88,71 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("See All opened without navigation state", () => {
+  const library = { id: "lib", title: { en: "Local" }, showOnHome: true };
+  const shared = {
+    generatedAt: "t0",
+    navigation: [
+      { id: "home", layoutID: "home", view: "layout" },
+      { id: "library-lib", layoutID: "hub", libraryID: "lib", view: "layout" },
+    ],
+    layouts: [
+      { id: "home", sections: [recent] },
+      { id: "hub", sections: [{ ...recent, title: { en: "New here" } }] },
+    ] as Layout[],
+    libraries: [library],
+  };
+
+  it.each([
+    ["a Home shelf", "/seeall/recent", "All items", "", true],
+    ["a Library's shelf", "/seeall/recent?library=lib", "New here", "lib", false],
+    ["a Home library shelf", "/seeall/recent%3Alib", "Local", "lib", true],
+  ])("loads %s from its address", async (_name, address, title, libraryID, home) => {
+    manifest = shared;
+    vi.mocked(fetchHomeLibraries).mockResolvedValue([library] as never);
+    vi.mocked(fetchSectionItems).mockResolvedValue(rows.slice(0, 2));
+    renderSeeAll(null, address);
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+    expect(vi.mocked(fetchSectionItems).mock.calls[0]?.[1]).toMatchObject({ libraryID, home });
+  });
+
+  it("shows nothing from a Library the profile cannot see", () => {
+    manifest = shared;
+    renderSeeAll(null, "/seeall/recent?library=hidden");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(fetchSectionItems).not.toHaveBeenCalled();
+  });
+
+  it("goes to the entity whose shelf the address names", async () => {
+    manifest = shared;
+    renderSeeAll(null, "/seeall/recent?entity=show-1");
+    expect(await screen.findByText("Entity page")).toBeInTheDocument();
+  });
+});
+
 describe("See All rendering contract", () => {
+  it("moves the four-page window back without replaying earlier pages", async () => {
+    // Six pages of cards and role queries over them take longer than the default
+    // 1 s wait and 5 s test limit on a loaded gate host. A timed-out run also
+    // keeps clicking into the next test's mock.
+    const slow = { timeout: 10_000 };
+    const offsets: number[] = [];
+    vi.mocked(fetchSectionItems).mockImplementation(async (_section, request) => {
+      const offset = request?.paging?.offset ?? 0;
+      offsets.push(offset);
+      return rows
+        .slice(0, 60)
+        .map((row, i) => ({ ...row, id: "m" + (offset + i), title: "Item " + (offset + i) }));
+    });
+    const user = userEvent.setup();
+    renderSeeAll(context);
+    await screen.findByRole("link", { name: "Item 0" }, slow);
+    for (let i = 0; i < 5; i++) await user.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: "Item 120" }, slow);
+    await user.click(screen.getByRole("button", { name: "Show earlier results" }));
+    await screen.findByRole("link", { name: "Item 60" }, slow);
+    expect(offsets).toEqual([0, 60, 120, 180, 240, 300, 60]);
+  }, 40_000);
   it("windows the accumulated result grid while retaining total set semantics", async () => {
     vi.mocked(fetchSectionItems)
       .mockResolvedValueOnce(rows.slice(0, 60))

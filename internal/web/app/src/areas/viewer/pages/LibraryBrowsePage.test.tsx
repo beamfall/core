@@ -1,13 +1,15 @@
+import * as virtualGrid from "../components/useVirtualGrid";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Suspense, use } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchMutes } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { notifyEngagementChanged } from "../actions/engagementSync";
-import { BROWSE_SEARCH_DEBOUNCE_MS } from "../components/LibraryBrowseToolbar";
+import { BROWSE_SEARCH_DEBOUNCE_MS, BrowseSearch } from "../components/LibraryBrowseToolbar";
 import { letterRailOwner } from "../components/LibraryLetterRail";
 import { fetchLibraryItems, type LibraryItemsRequest } from "../lib/libraryBrowse";
 import { LibraryBrowsePage } from "./LibraryBrowsePage";
@@ -23,14 +25,20 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
     fetchClientPrefs: vi.fn(async () => []),
     fetchMutes: vi.fn(async () => []),
     setClientPref: vi.fn(async () => undefined),
+    // Photo culling reads each photo's rating.
+    fetchItemState: vi.fn(async () => ({ rating: 0 })),
   };
 });
+// The signed-in session; only the culling cases bind a Profile.
+const sessionState = vi.hoisted(() => ({ session: undefined as unknown }));
 vi.mock("@/lib/session", () => ({
   useSession: () => ({
+    session: sessionState.session,
     loading: false,
     manifest: {
       navigation: [
         { id: "films", view: "layout", layoutID: "l", libraryID: "lib", title: { en: "Films" } },
+        { id: "music", view: "layout", layoutID: "m", libraryID: "lib-m", title: { en: "Music" } },
         { id: "songs", view: "layout", layoutID: "k", libraryID: "lib-k", title: { en: "Songs" } },
         {
           id: "photos",
@@ -42,6 +50,7 @@ vi.mock("@/lib/session", () => ({
       ],
       libraries: [
         { id: "lib", pluginID: "films" },
+        { id: "lib-m", pluginID: "music" },
         { id: "lib-k", pluginID: "karaoke" },
         { id: "lib-p", pluginID: "photos" },
       ],
@@ -108,6 +117,7 @@ afterEach(() => {
   cleanup();
   vi.mocked(fetchLibraryItems).mockReset();
   window.localStorage.clear();
+  sessionState.session = undefined;
 });
 
 // Each case drives many user events; a loaded gate host can take well past the
@@ -174,6 +184,34 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(screen.queryByRole("button", { name: /Remove filter/ })).toBeNull();
   });
 
+  it("keeps newer input when an earlier search commit arrives late", async () => {
+    const user = userEvent.setup();
+    const commit = vi.fn();
+    const box = (value: string) => (
+      <I18nProvider>
+        <BrowseSearch value={value} label="Search" onCommit={commit} />
+      </I18nProvider>
+    );
+    const { rerender } = render(box(""));
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "n");
+    await waitFor(() => expect(commit).toHaveBeenCalledWith("n"));
+    await user.type(search, "o{Enter}w");
+    expect(commit).toHaveBeenCalledWith("no");
+    rerender(box("n"));
+    expect(search).toHaveValue("now");
+    rerender(box("no"));
+    expect(search).toHaveValue("now");
+    await waitFor(() => expect(commit).toHaveBeenCalledWith("now"));
+    rerender(box("now"));
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    await user.type(search, "x");
+    rerender(box(""));
+    expect(search).toHaveValue("x");
+    rerender(box("external"));
+    expect(search).toHaveValue("external");
+  });
+
   it("searches the whole library from the toolbar, debounced, and keeps it in the URL (CORE-2568)", async () => {
     vi.mocked(fetchLibraryItems).mockImplementation(async (request) => {
       const page = pageFor(request);
@@ -228,6 +266,105 @@ describe("Library browse", { timeout: 20_000 }, () => {
     // No draft is left pending to land after the debounce.
     await new Promise((resolve) => setTimeout(resolve, BROWSE_SEARCH_DEBOUNCE_MS + 100));
     expect(screen.getByTestId("where")).toHaveTextContent(/^\/n\/films\/all$/);
+  });
+
+  // Each search or filter on a slow page: a sibling that suspends holds the
+  // router's transition open until `finish`, as a long render does.
+  async function renderSlowBrowse(url: string) {
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => pageFor(request));
+    const start = url.slice(url.indexOf("?"));
+    const holds = new Map<string, { promise: Promise<void>; finish: () => void }>();
+    let slow = true;
+    const holdFor = (search: string) => {
+      let hold = holds.get(search);
+      if (!hold) {
+        let finish = () => {};
+        const promise = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        hold = { promise, finish };
+        holds.set(search, hold);
+      }
+      return hold;
+    };
+    function Slow() {
+      const { search } = useLocation();
+      if (slow && search !== start) use(holdFor(search).promise);
+      return null;
+    }
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={[url]}>
+          <Suspense>
+            <Routes>
+              <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+            </Routes>
+            <Where />
+            <Slow />
+          </Suspense>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await screen.findByRole("link", { name: "Item 0" });
+    return {
+      search: screen.getByRole("searchbox", { name: "Search Films" }),
+      where: () => screen.getByTestId("where").textContent,
+      pause: () =>
+        act(() => new Promise((resolve) => setTimeout(resolve, BROWSE_SEARCH_DEBOUNCE_MS + 50))),
+      finish: () =>
+        act(async () => {
+          slow = false;
+          for (const hold of holds.values()) hold.finish();
+        }),
+    };
+  }
+
+  it("keeps what is typed while an earlier search is still applying (CORE-2568)", async () => {
+    const page = await renderSlowBrowse("/n/films/all?watch=unwatched");
+    fireEvent.change(page.search, { target: { value: "n" } });
+    await page.pause();
+    expect(page.where()).toBe("/n/films/all?watch=unwatched");
+    fireEvent.blur(page.search);
+    fireEvent.change(page.search, { target: { value: "no" } });
+    await page.finish();
+    expect(page.search).toHaveValue("no");
+    await page.pause();
+    expect(page.where()).toBe("/n/films/all?q=no&watch=unwatched");
+  });
+
+  it("keeps a search when a filter changes before it has applied (CORE-2568)", async () => {
+    const page = await renderSlowBrowse("/n/films/all?watch=unwatched");
+    fireEvent.change(page.search, { target: { value: "sun" } });
+    fireEvent.blur(page.search);
+    fireEvent.click(screen.getByRole("button", { name: /^Remove filter/ }));
+    await waitFor(() => expect(page.search).toHaveValue("sun"));
+    await page.finish();
+    await page.pause();
+    expect(page.search).toHaveValue("sun");
+    expect(page.where()).toBe("/n/films/all?q=sun");
+  });
+
+  it("keeps a search and a view chosen together (CORE-2568)", async () => {
+    const page = await renderSlowBrowse("/n/films/all?watch=unwatched");
+    fireEvent.change(page.search, { target: { value: "sun" } });
+    fireEvent.blur(page.search);
+    fireEvent.click(await screen.findByRole("button", { name: "Folders" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Remove filter/ }));
+    await page.finish();
+    expect(page.where()).toBe("/n/films/all?q=sun&view=folders");
+  });
+
+  it("lets Clear all win over searches that have not applied (CORE-2568)", async () => {
+    const page = await renderSlowBrowse("/n/films/all?watch=unwatched&decade=1990");
+    fireEvent.change(page.search, { target: { value: "moon" } });
+    fireEvent.blur(page.search);
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    await waitFor(() => expect(page.search).toHaveValue(""));
+    await page.pause();
+    await page.finish();
+    await page.pause();
+    expect(page.search).toHaveValue("");
+    expect(page.where()).toBe("/n/films/all");
   });
 
   it("accepts up to 200 Unicode code points in the browse search (CORE-2582)", async () => {
@@ -581,6 +718,51 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(screen.getByText("1,200 items")).toBeInTheDocument();
   });
 
+  it("seeks within 300,000 tracks and refetches an evicted page on return", async () => {
+    let start = 0;
+    const viewport = vi
+      .spyOn(virtualGrid, "useVirtualGrid")
+      .mockImplementation(({ itemCount }) => ({
+        startIndex: start,
+        endIndex: Math.min(itemCount, start + 24),
+        topPad: 0,
+        bottomPad: 0,
+      }));
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => ({
+      ...pageFor({ ...request, offset: 0 }),
+      total: 300000,
+      letters: [],
+      items: pageFor({ ...request, offset: 0 }).items.map((item, i) => ({
+        ...item,
+        mediaClass: "audio",
+        id: "track-" + (request.offset + i),
+        title: "Track " + (request.offset + i),
+      })),
+    }));
+    try {
+      const view = () => (
+        <I18nProvider>
+          <MemoryRouter initialEntries={["/n/music/all"]}>
+            <Routes>
+              <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+            </Routes>
+          </MemoryRouter>
+        </I18nProvider>
+      );
+      const ui = render(view());
+      for (const offset of [0, 150000, 299900, 0]) {
+        start = offset;
+        ui.rerender(view());
+        await screen.findByText("Track " + offset);
+        expect(document.querySelectorAll(".bf-card").length).toBeLessThanOrEqual(24);
+      }
+      expect(vi.mocked(fetchLibraryItems).mock.calls.map(([q]) => q.offset)).toEqual([
+        0, 150000, 299900, 0,
+      ]);
+    } finally {
+      viewport.mockRestore();
+    }
+  });
   function renderBrowse(url: string) {
     render(
       <I18nProvider>
@@ -945,6 +1127,49 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(await screen.findByRole("menuitemradio", { name: "Timeline" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("navigation", { name: "Jump to letter" })).toBeNull();
+  });
+
+  it("keeps the culling grid on screen while a new search loads (CORE-4759)", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => {
+      const query = request.state.query ?? "";
+      if (query) await held;
+      const total = query ? 1 : 3;
+      const items = Array.from<unknown, SourceItem>({ length: total }, (_, i) => ({
+        id: `photo-${i}`,
+        kind: "media",
+        title: `Photo ${i}`,
+        mediaClass: "image",
+      })).slice(request.offset, request.offset + request.limit);
+      return { ...pageFor(request), total, items, letters: [], dates: [] };
+    });
+    sessionState.session = { profileID: "p", revealed: false };
+    const user = userEvent.setup();
+    renderBrowse("/n/photos/all");
+    await user.click(await screen.findByRole("button", { name: "Cull" }));
+    const shown = () =>
+      [...document.querySelectorAll("[data-cull-context] [data-media-id]")].map((card) =>
+        card.getAttribute("data-media-id"),
+      );
+    await waitFor(() => expect(shown()).toEqual(["photo-0", "photo-1", "photo-2"]));
+    const culling = document.querySelector("[data-cull-context]");
+
+    await user.type(screen.getByRole("searchbox", { name: "Search Photos" }), "dune");
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetchLibraryItems).mock.calls.some(([request]) => request.state.query === "dune"),
+      ).toBe(true),
+    );
+    // The previous photos stay, marked busy, in the same culling view while the read runs.
+    expect(document.querySelector("[data-cull-context]")).toBe(culling);
+    expect(shown()).toEqual(["photo-0", "photo-1", "photo-2"]);
+    expect(culling?.closest('[aria-busy="true"]')).not.toBeNull();
+
+    await act(async () => release());
+    await waitFor(() => expect(shown()).toEqual(["photo-0"]));
+    expect(document.querySelector("[data-cull-context]")).toBe(culling);
+    expect(culling?.closest('[aria-busy="true"]')).toBeNull();
   });
 
   it("offers no Timeline sort in a Library without a date to lay out", async () => {

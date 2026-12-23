@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The clean-checkout canary exports ALLOW_MISSING_NATIVE_REPOS=1 for the whole gate;
+# the cases below set the waiver explicitly, so start strict (CORE-4787).
+unset ALLOW_MISSING_NATIVE_REPOS
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHECK="$ROOT/script/client-drm-eme-check.sh"

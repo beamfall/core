@@ -140,7 +140,9 @@ describe("ADR-0100 web a11y conformance — Viewer (browse)", () => {
     // Heading uses the manifest display-string's fr entry…
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Reprendre la lecture");
     // …and the keyed control label resolves through the fr catalog.
-    expect(screen.getByRole("button", { name: STRINGS.fr.seeAll })).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: `${STRINGS.fr.seeAll} Reprendre la lecture` }),
+    ).toBeVisible();
   });
 
   it("guarantees an initial focus when the Reveal dialog opens (behavior 2)", async () => {

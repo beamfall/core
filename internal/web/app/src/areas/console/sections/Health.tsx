@@ -14,9 +14,11 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
+  acknowledgePluginRecovery,
   fetchDuplicateGroups,
   fetchHealthDrilldown,
   fetchLibraryHealth,
+  fetchPluginRecovery,
   runHealthBulkOp,
   runHealthBulkOpSelected,
 } from "@/lib/graphql";
@@ -220,7 +222,7 @@ function CountCell({
     return (
       <button
         type="button"
-        className="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onClick}
         aria-label={label ? `${label}: ${count}` : String(count)}
       >
@@ -421,7 +423,7 @@ function HealthDrillPanel({
                             <span className="w-4 shrink-0" />
                           )}
                           <span className="truncate">{survivor?.title || survivor?.mediaID}</span>
-                          <span className="ml-auto shrink-0 text-[11px]">
+                          <span className="ml-auto shrink-0 text-xs">
                             {t("healthDuplicateSurvivor")}
                           </span>
                         </label>
@@ -464,6 +466,21 @@ function HealthDrillPanel({
 export function Health() {
   const t = useT();
   const { data, loading, failed, refresh } = useAsync(fetchLibraryHealth);
+  const recovery = useAsync(fetchPluginRecovery);
+  const [dismissing, setDismissing] = useState(false);
+  const [dismissFailed, setDismissFailed] = useState(false);
+
+  async function dismissRecovery() {
+    setDismissing(true);
+    setDismissFailed(false);
+    try {
+      await recovery.replace(acknowledgePluginRecovery);
+    } catch {
+      setDismissFailed(true);
+    } finally {
+      setDismissing(false);
+    }
+  }
   const rows = data ?? [];
   const [drill, setDrill] = useState<DrillTarget | null>(null);
 
@@ -523,13 +540,37 @@ export function Health() {
       actions={
         <>
           <HelpTip label={t("libraryHealthHeading")} text="healthColumnsTip" />
-          <Button variant="outline" size="sm" onClick={() => void refresh()}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={dismissing}
+            onClick={() => {
+              void refresh();
+              void recovery.refresh();
+            }}
+          >
             <RefreshCw className="console-nav-icon" aria-hidden />
             {t("libraryHealthRefresh")}
           </Button>
         </>
       }
     >
+      {recovery.data && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          {t("pluginRecoveryAlert")}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={dismissing || recovery.loading}
+            onClick={() => void dismissRecovery()}
+          >
+            {t("dismiss")}
+          </Button>
+        </div>
+      )}
+      {(recovery.failed || (recovery.data && dismissFailed)) && (
+        <ErrorState message="requestFailed" />
+      )}
       {loading ? (
         <Skeleton className="h-48 w-full" />
       ) : failed ? (

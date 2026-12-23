@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -911,8 +939,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     p.y = -p.y;
     float px = 2.0 / max(u.resolution.y, 1.0);
     float detail = osDetail(u);
-    // all seven layers at every level, so level 0 keeps the composition; the
-    // ladder trims octaves instead
+    // Preserve all seven layers at every tier. Only the noise octaves scale.
     int nl = 7;
     NbPal P = nbPalLoad(u);
     int oct = osSteps(3.0, 5.0, detail);
@@ -937,19 +964,20 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // ionisation wave: every bar it leaves the core, slowing as it spreads
     float bp = saturate(u.beatPhase);
     float b4 = (mod(u.beatCount, 4.0) + bp) * 0.25;
-    // each beat the rims swell and settle on a smooth bell (accents only, never
-    // the whole frame; a sharp kick flare sets large areas flashing)
-    float kick = (0.5 - 0.5 * cos(6.2831853 * bp)) * (0.2 + 0.3 * u.bass);
+    float cBeat = osCalmBeat(u);
+    // each beat the rims and core lift gently and recolour toward the core accent
+    float kick = cBeat * (0.4 + 0.6 * u.bassImpact);
     float waveR = 0.04 + 1.5 * (1.0 - (1.0 - b4) * (1.0 - b4));
-    float waveA = (1.0 - b4) * (1.0 - b4) * smoothstep(0.0, 0.25, b4) * (0.45 + 0.25 * u.bass);
+    float waveA = (1.0 - b4) * (1.0 - b4) * smoothstep(0.0, 0.25, b4) * (0.32 + 0.36 * u.bass) + 0.35 * kick;
     float waveW = 0.05 + 0.12 * b4;
 
-    float bassLift = 0.97 + 0.06 * u.bass;
+    float bassLift = 0.97 + 0.06 * u.bass + 0.30 * cBeat;
     vec3 hot = nbPal(P, 0.70);
     vec3 white = peakWhite(hot, 0.75);
     vec3 cyan = nbPal(P, 0.97);
     vec3 warm = nbPal(P, 0.66);
 
+    float starScale = min(1.0, (2.0 / 270.0) / max(px, 1e-4));
     // deep background, the ionised cyan glow round the core, the core itself
     vec3 col = P.c0 * 0.006 + nbPal(P, 0.08) * 0.035 * exp(-r * 1.2);
     col += white * (3.0 * exp(-r * r * 300.0) + 0.35 * exp(-r * 12.0)) * bassLift;
@@ -960,7 +988,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec2 d = pc - hk * vec2(0.16, 0.11) * (0.4 + float(k) * 0.08);
         float tw = 0.8 + 0.2 * sin(t * (1.3 + float(k) * 0.37) + float(k));
         vec3 sc = mix(white, vec3(1.3, 1.7, 2.4), hash11(float(k) + 3.0));
-        col += sc * nbSpikes(d, px, 0.025 + 0.015 * hash11(float(k))) * 0.3 * tw * bassLift;
+        col += sc * nbSpikes(d, px, 0.025 + 0.015 * hash11(float(k))) * 0.3 * tw * bassLift * starScale;
     }
 
     // gas layers, far to near; each layer keeps its identity as it moves forward
@@ -979,49 +1007,53 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec2 lp = lr * (pc * dist * 1.25) + seed;
         vec2 wq = vec2(vnoise(lp * 0.6 + 3.1), vnoise(lp * 0.6 + 8.3)) - 0.5;
         lp += wq * swirl * 0.9;
-        vec2 g = nbFbm(lp, oct);
         // broad voids keep deep black space between the clouds
         float voids = smoothstep(0.38, 0.68, vnoise(lp * 0.22 + 5.7));
-        // fine ridged filaments threading the gas; they also fray the cloud edges
-        float fil = 1.0 - abs(vnoise(lp * 3.6 + wq * 2.0) * 2.0 - 1.0);
-        fil = fil * fil * fil;
-        float ero = vnoise(lp * 8.5 - wq * 3.0) - 0.5;
-        float gx = g.x + ero * (0.05 + 0.06 * z) + fil * 0.035;
-        // light from the core: the broad density falling toward the core means
-        // a face turned to it (lit), rising means a face turned away (shadow)
-        float g2 = nbFbm3(lp + lr * toC * 0.16);
-        float edge = g.y - g2;
-        float facing = saturate(0.45 + edge * 7.0);
-        float lit = exp(-r * (1.5 + 1.8 * z)) * (1.0 - 0.5 * z);
-        // the wave front is bent by the gas it runs through, so it reads as a
-        // ragged shock rather than a circle
-        float wd = (r - waveR + (g.x - 0.5) * 0.5 + (fil - 0.3) * 0.06) / waveW;
-        float wave = exp(-wd * wd) * waveA;
-        lit = lit / (1.0 + 0.7 * lit);
-        float midE = bandAt(u, 0.15 + 0.6 * hash11(id + 1.0));
-        float far = 1.0 - 0.75 * z;
+        // Both gas and dust are zero here. Stars still shine through.
+        if (voids > 0.0) {
+            vec2 g = nbFbm(lp, oct);
+            // fine ridged filaments threading the gas; they also fray the cloud edges
+            float fil = 1.0 - abs(vnoise(lp * 3.6 + wq * 2.0) * 2.0 - 1.0);
+            fil = fil * fil * fil;
+            float ero = vnoise(lp * 8.5 - wq * 3.0) - 0.5;
+            float gx = g.x + ero * (0.05 + 0.06 * z) + fil * 0.035;
+            // light from the core: the broad density falling toward the core means
+            // a face turned to it (lit), rising means a face turned away (shadow)
+            float g2 = nbFbm3(lp + lr * toC * 0.16);
+            float edge = g.y - g2;
+            float facing = saturate(0.45 + edge * 7.0);
+            float lit = exp(-r * (1.5 + 1.8 * z)) * (1.0 - 0.5 * z);
+            // the wave front is bent by the gas it runs through, so it reads as a
+            // ragged shock rather than a circle
+            float wd = (r - waveR + (g.x - 0.5) * 0.5 + (fil - 0.3) * 0.06) / waveW;
+            float wave = exp(-wd * wd) * waveA;
+            lit = lit / (1.0 + 0.7 * lit);
+            float midE = bandAt(u, 0.15 + 0.6 * hash11(id + 1.0));
+            float far = 1.0 - 0.75 * z;
 
-        // 1. glowing gas: broad, soft and translucent, added over what lies behind.
-        // Violet and magenta far out, warm where a face turns to the core, cyan
-        // where the gas is ionised close to it.
-        float glow = smoothstep(0.36, 0.78, g.x) * voids * (0.55 + 0.9 * fil);
-        float ion = exp(-r * 3.0) * (1.0 - 0.6 * z);
-        vec3 gas = mix(nbPal(P, 0.08 + 0.2 * hash11(id) + 0.1 * rush), warm, 0.55 * smoothstep(0.15, 0.7, lit * facing));
-        gas = mix(gas, cyan, saturate(ion * 1.5));
-        vec3 em = gas * glow * (0.025 + 0.9 * lit * (0.3 + 0.9 * facing) + 0.15 * wave * fil) * far;
+            // 1. glowing gas: broad, soft and translucent, added over what lies behind.
+            // Violet and magenta far out, warm where a face turns to the core, cyan
+            // where the gas is ionised close to it.
+            float glow = smoothstep(0.36, 0.78, g.x) * voids * (0.55 + 0.9 * fil);
+            float ion = exp(-r * 3.0) * (1.0 - 0.6 * z);
+            vec3 gas = mix(nbPal(P, 0.08 + 0.2 * hash11(id) + 0.1 * rush), warm, 0.55 * smoothstep(0.15, 0.7, lit * facing));
+            gas = mix(gas, cyan, saturate(ion * 1.5));
+            gas = mix(gas, atLuma(warm, max(luma(gas), 1e-4)), 0.35 * cBeat);
+            vec3 em = gas * glow * (0.025 + 0.9 * lit * (0.3 + 0.9 * facing) + 0.15 * wave * fil) * far;
 
-        // 2. dust: crisp, frayed and dark, it swallows the light behind it; its
-        // edge facing the core burns with an ionisation rim
-        float dust = smoothstep(0.507, 0.537, gx) * voids;
-        float dustA = dust * fade * densAmt * mix(0.35, 0.96, z);
-        // a thin burning front at the dust edge that fades into the dust behind it
-        float rim = smoothstep(0.0, 0.05, edge) * smoothstep(0.483, 0.505, gx) * exp(-max(gx - 0.505, 0.0) * 60.0) * voids;
-        vec3 rimCol = mix(hash11(id + 4.0) < 0.5 ? cyan : warm, white, 0.25 * lit + 0.4 * wave);
-        em += rimCol * rim * (0.05 + 3.2 * lit + 0.4 * wave) * (1.3 + 0.25 * midE + 0.2 * kick) * (0.5 + 0.9 * fil);
-        em += nbPal(P, 0.1) * dust * (0.006 + 0.05 * facing * lit);   // faint lit face of the dust
-        col = col * (1.0 - dustA) + em * fade * emit;
-        float alpha = dustA;
-        nearDust = max(nearDust, alpha * z);
+            // 2. dust: crisp, frayed and dark, it swallows the light behind it; its
+            // edge facing the core burns with an ionisation rim
+            float dust = smoothstep(0.507, 0.537, gx) * voids;
+            float dustA = dust * fade * densAmt * mix(0.35, 0.96, z);
+            // a thin burning front at the dust edge that fades into the dust behind it
+            float rim = smoothstep(0.0, 0.05, edge) * smoothstep(0.483, 0.505, gx) * exp(-max(gx - 0.505, 0.0) * 60.0) * voids;
+            vec3 rimCol = mix(hash11(id + 4.0) < 0.5 ? cyan : warm, white, 0.25 * lit + 0.4 * wave);
+            em += rimCol * rim * (0.05 + 3.2 * lit + 0.4 * wave) * (1.3 + 0.25 * midE + 0.65 * kick) * (0.5 + 0.9 * fil);
+            em += nbPal(P, 0.1) * dust * (0.006 + 0.05 * facing * lit);   // faint lit face of the dust
+            col = col * (1.0 - dustA) + em * fade * emit;
+            float alpha = dustA;
+            nearDust = max(nearDust, alpha * z);
+        }
 
         // stars on this layer, a few with diffraction spikes; they stretch
         // away from the core as the push surges
@@ -1035,14 +1067,15 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             vec2 d = pc - q;
             float ql = length(q);
             vec2 qd = q / max(ql, 1e-3);
-            float stretch = 1.0 + 4.0 * rush * z * z * min(ql, 1.2);
+            float stretch = 1.0 + 3.8 * osBeatGate(u) * rush * z * z * min(ql, 1.2);
             float dr = dot(d, qd);
             d -= qd * dr * (1.0 - 1.0 / stretch);
             float big = step(0.972, h.x);
             float tw = 0.75 + 0.25 * sin(t * (2.0 + 3.0 * h.y) + h.y * 30.0);
             float br = (0.25 + 1.2 * h.y) * fade * (0.6 + 1.4 * z) * tw * (1.0 + 1.5 * u.treble * big) / sqrt(stretch);
             vec3 sc = mix(P.c4, vec3(1.0, 0.92, 0.85), 0.6);
-            float shape = big > 0.5 ? nbSpikes(d, px, 0.05 + 0.08 * z) : 2.0 * exp(-dot(d, d) / (px * px * 1.5));
+            float shape = big > 0.5 ? nbSpikes(d, px, 0.05 + 0.08 * z) * starScale
+                                    : 2.0 * exp(-dot(d, d) / (px * px * 1.5)) * starScale * starScale;
             // fade the glare out before the cell border so it never shows a seam
             vec2 cf = fract(sg);
             float win = smoothstep(0.0, 0.22, min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y)));
@@ -1055,7 +1088,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float a = atan2_(pc.y, pc.x) / 6.2831853;
     float spec = bandAtWrapped(u, a + 0.5);
     float sh = vnoise(toC * 5.0 + vec2(t * 0.04, 0.0)) * 0.6 + vnoise(toC * 17.0 - vec2(0.0, t * 0.06)) * 0.4;
-    float shafts = smoothstep(0.55, 0.95, sh) * (0.3 + 1.4 * spec);
+    float shafts = smoothstep(0.55, 0.95, sh) * (0.3 + 1.4 * spec + 0.55 * u.beat);
     col += mix(warm, white, 0.4) * shafts * exp(-r * 2.6) * 0.12 * (1.0 - 0.85 * nearDust) * emit;
 
     return col; // LINEAR HDR — post chain tonemaps

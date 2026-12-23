@@ -162,7 +162,7 @@ func main() {
 		})
 	case "validate_library_setup":
 		writeOK(map[string]any{
-			"valid": true,
+			"refusals": []any{},
 		})
 	case "apply_library_setup":
 		writeOK(map[string]any{
@@ -170,19 +170,19 @@ func main() {
 		})
 	case "live_lineup":
 		writeOK(map[string]any{
-			"channels": []map[string]any{
-				{"id": "ch-1", "number": "1", "name": "Channel One"},
+			"sources": []map[string]any{
+				{"key": "ch-1", "number": "1", "title": "Channel One", "locator": "ch-1"},
 			},
 		})
 	case "live_schedule":
 		writeOK(map[string]any{
-			"programs": []map[string]any{
-				{"channelId": "ch-1", "title": "News", "startUnix": 1700000000, "endUnix": 1700003600},
+			"slots": []map[string]any{
+				{"sourceKey": "ch-1", "title": "News", "start": "2023-11-14T22:13:20Z", "end": "2023-11-14T23:13:20Z"},
 			},
 		})
 	case "live_resolve":
 		writeOK(map[string]any{
-			"streamUrl": "https://example.invalid/live/ch-1.m3u8",
+			"url": "https://example.invalid/live/ch-1.m3u8",
 		})
 	case "scrobble_submit":
 		writeOK(map[string]any{
@@ -190,7 +190,7 @@ func main() {
 		})
 	case "import_items":
 		writeOK(map[string]any{
-			"imported": 1,
+			"items": []map[string]any{{"title": "Sample"}},
 		})
 	default:
 		writeErr("unsupported operation: " + req.Operation)

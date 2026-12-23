@@ -1828,6 +1828,11 @@
         "optional": true
       },
       {
+        "name": "browseTitleKey",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "byline",
         "kind": "list",
         "optional": true,
@@ -3933,6 +3938,10 @@
       },
       {
         "name": "backgroundWorkers",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceExpiryDays",
         "kind": "scalar"
       },
       {
@@ -10024,6 +10033,11 @@
                     "optional": true
                   },
                   {
+                    "name": "browseTitleKey",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
                     "name": "byline",
                     "kind": "list",
                     "optional": true,
@@ -10240,6 +10254,11 @@
                 },
                 {
                   "name": "audienceScoreVotes",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "browseTitleKey",
                   "kind": "scalar",
                   "optional": true
                 },
@@ -10551,6 +10570,11 @@
                   "optional": true
                 },
                 {
+                  "name": "browseTitleKey",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
                   "name": "byline",
                   "kind": "list",
                   "optional": true,
@@ -10767,6 +10791,11 @@
               },
               {
                 "name": "audienceScoreVotes",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "browseTitleKey",
                 "kind": "scalar",
                 "optional": true
               },
@@ -16645,6 +16674,11 @@
               "optional": true
             },
             {
+              "name": "browseTitleKey",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "byline",
               "kind": "list",
               "optional": true,
@@ -16925,6 +16959,11 @@
           },
           {
             "name": "audienceScoreVotes",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "browseTitleKey",
             "kind": "scalar",
             "optional": true
           },
@@ -17407,6 +17446,11 @@
               "optional": true
             },
             {
+              "name": "browseTitleKey",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "byline",
               "kind": "list",
               "optional": true,
@@ -17623,6 +17667,11 @@
           },
           {
             "name": "audienceScoreVotes",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "browseTitleKey",
             "kind": "scalar",
             "optional": true
           },
@@ -18410,6 +18459,11 @@
               "optional": true
             },
             {
+              "name": "browseTitleKey",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "byline",
               "kind": "list",
               "optional": true,
@@ -18626,6 +18680,11 @@
           },
           {
             "name": "audienceScoreVotes",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "browseTitleKey",
             "kind": "scalar",
             "optional": true
           },
@@ -24022,6 +24081,11 @@
       },
       {
         "name": "audienceScoreVotes",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "browseTitleKey",
         "kind": "scalar",
         "optional": true
       },
@@ -54447,6 +54511,10 @@
               "kind": "scalar"
             },
             {
+              "name": "updateAvailable",
+              "kind": "scalar"
+            },
+            {
               "name": "version",
               "kind": "scalar"
             }
@@ -54500,6 +54568,10 @@
           },
           {
             "name": "stale",
+            "kind": "scalar"
+          },
+          {
+            "name": "updateAvailable",
             "kind": "scalar"
           },
           {
@@ -56738,6 +56810,11 @@
               "optional": true
             },
             {
+              "name": "browseTitleKey",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "byline",
               "kind": "list",
               "optional": true,
@@ -56954,6 +57031,11 @@
           },
           {
             "name": "audienceScoreVotes",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "browseTitleKey",
             "kind": "scalar",
             "optional": true
           },
@@ -57697,6 +57779,11 @@
         "optional": true
       },
       {
+        "name": "browseTitleKey",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "byline",
         "kind": "list",
         "optional": true,
@@ -57993,6 +58080,11 @@
         "optional": true
       },
       {
+        "name": "browseTitleKey",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "byline",
         "kind": "list",
         "optional": true,
@@ -58212,6 +58304,11 @@
       },
       {
         "name": "audienceScoreVotes",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "browseTitleKey",
         "kind": "scalar",
         "optional": true
       },
@@ -58563,6 +58660,11 @@
       },
       {
         "name": "audienceScoreVotes",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "browseTitleKey",
         "kind": "scalar",
         "optional": true
       },
@@ -59355,6 +59457,11 @@
       },
       {
         "name": "audienceScoreVotes",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "browseTitleKey",
         "kind": "scalar",
         "optional": true
       },
@@ -66764,6 +66871,11 @@
         "optional": true
       },
       {
+        "name": "browseTitleKey",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "byline",
         "kind": "list",
         "optional": true,
@@ -66990,6 +67102,11 @@
       },
       {
         "name": "audienceScoreVotes",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "browseTitleKey",
         "kind": "scalar",
         "optional": true
       },
@@ -67297,6 +67414,11 @@
               "optional": true
             },
             {
+              "name": "browseTitleKey",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "byline",
               "kind": "list",
               "optional": true,
@@ -67540,6 +67662,11 @@
           },
           {
             "name": "audienceScoreVotes",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "browseTitleKey",
             "kind": "scalar",
             "optional": true
           },
@@ -68464,6 +68591,10 @@
       },
       {
         "name": "backgroundWorkers",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceExpiryDays",
         "kind": "scalar"
       },
       {
@@ -73980,6 +74111,10 @@
         "kind": "scalar"
       },
       {
+        "name": "deviceExpiryDays",
+        "kind": "scalar"
+      },
+      {
         "name": "eventsRetentionDays",
         "kind": "scalar"
       },
@@ -77109,6 +77244,10 @@
       },
       {
         "name": "backgroundWorkers",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceExpiryDays",
         "kind": "scalar"
       },
       {
@@ -82298,6 +82437,11 @@
         "optional": true
       },
       {
+        "name": "browseTitleKey",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "byline",
         "kind": "list",
         "optional": true,
@@ -82837,6 +82981,11 @@
       },
       {
         "name": "audienceScoreVotes",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "browseTitleKey",
         "kind": "scalar",
         "optional": true
       },
@@ -83563,6 +83712,11 @@
       },
       {
         "name": "audienceScoreVotes",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "browseTitleKey",
         "kind": "scalar",
         "optional": true
       },
@@ -84933,6 +85087,10 @@
       },
       {
         "name": "backgroundWorkers",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceExpiryDays",
         "kind": "scalar"
       },
       {

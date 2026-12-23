@@ -577,9 +577,9 @@ type hlsSession struct {
 	// process does not emit replaces it). See emitsRungLocked.
 	currentRung string
 	pairRung    string
-	// pairOff stops pairing for the rest of the session once a paired
-	// process's second rung failed an upload: the next encoder runs one rung.
-	pairOff bool
+	// pairOff disables pairing after a failed pair upload.
+	pairOff  bool
+	onDemand bool
 	// deliveredRung is the rendition whose media the viewer was last served,
 	// from a running encoder or from segments already on disk. Unlike
 	// currentRung it outlives the encoder: a finished encode is still what the
@@ -756,6 +756,7 @@ func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 		primedSampleRate = h.primed.sampleRate
 	}
 	rendition := ffmpeg.Rendition{
+		PreferThroughput: h.onDemand,
 		Height:           rung.Height,
 		VideoCodec:       rung.Codec,
 		VideoKbps:        rung.VideoKbps,
@@ -867,10 +868,11 @@ type Sessions struct {
 	// prior instance already used.
 	bootNonce string
 
-	mu       sync.Mutex
-	sessions map[SessionKey]*hlsSession
-	nextID   int
-	cap      int
+	mu          sync.Mutex
+	sessions    map[SessionKey]*hlsSession
+	nextID      int
+	cap         int
+	hlsOnDemand bool
 	// processCap and egressBudgetBPS bound every charged session (zero =
 	// unbounded); see capacity_limits.go.
 	processCap      int
@@ -1119,6 +1121,12 @@ const initRequest = -1
 // preempts generation). Optional; nil means no reporting.
 func (s *Sessions) SetGovernor(g *governor.Governor) {
 	s.governor = g
+}
+
+// WithHLSOnDemand keeps the adaptive ladder but encodes only the requested
+// rendition. Switching to an uncached quality may replace the encoder.
+func WithHLSOnDemand(enabled bool) SessionsOption {
+	return func(s *Sessions) { s.hlsOnDemand = enabled }
 }
 
 // SetTranscodeCap sets the per-server concurrent-transcode cap (ADR-0010 §6
@@ -2073,6 +2081,29 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 
 	s.mu.Unlock()
 	policy, hevcAllowed := s.sessionEncodePolicy(existing)
+	if secure != nil {
+		caps.softwareOnly()
+	}
+	for _, slot := range []*string{&caps.HD1080Codec, &caps.HD720Codec} {
+		switch *slot {
+		case "hevc":
+			if !hevcAllowed {
+				*slot = ""
+			}
+		case "av1":
+			var allowed bool
+			if policy != nil {
+				allowed = s.transcoder.(encodePolicySource).SupportsTranscodeCodecUnder(*policy, "av1")
+			} else {
+				allowed = s.SupportsTranscodeCodec("av1")
+			}
+			if !allowed {
+				*slot = ""
+			}
+		default:
+			*slot = ""
+		}
+	}
 	now := s.now()
 	s.mu.Lock()
 	if !binding.validLocked() {
@@ -2271,6 +2302,8 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		binding.session = session
 		session.cutoffCtx, session.cancelCutoff = context.WithCancel(context.Background())
 	}
+	// Set this on the published instance after promotion of a new reservation.
+	session.onDemand = s.hlsOnDemand
 	session.admitted, session.profile, session.library = true, binding.profile, library
 	session.loadProfile = binding.loadProfile
 	if sourceGeneration != "" {
@@ -2562,6 +2595,11 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 	session := start.session
 	rungDir := filepath.Join(session.dir, rung.ID)
 	s.mu.Unlock()
+	// A hardware failure can latch software for this session. libx264
+	// cannot resume an existing HEVC or AV1 bitstream under its old init.
+	if (rung.Codec == "hevc" || rung.Codec == "av1") && session.forceSoftware.Load() {
+		return nil, errNoLegalVideoRung
+	}
 	if session.secure != nil {
 		return s.startEncryptedRung(ctx, start, rung, segment)
 	}
@@ -2603,9 +2641,9 @@ func (session *hlsSession) emitsRungLocked(id string) bool {
 // is the zero Rung when the session cannot pair: a copied or audio-only rung,
 // a keyframe timeline, a composed picture, an audio adjustment, an encrypted
 // session, a segment length that differs, a one-rung ladder, or a session
-// whose earlier pair upload failed (pairOff).
+// with pairing disabled by policy or an earlier upload failure (pairOff).
 func (session *hlsSession) pairForLocked(rung Rung) Rung {
-	if session.pairOff || session.secure != nil || session.composed != nil || session.timeline != nil || !session.adjust.IsZero() || !pairableRung(rung) {
+	if session.onDemand || session.pairOff || session.secure != nil || session.composed != nil || session.timeline != nil || !session.adjust.IsZero() || !pairableRung(rung) {
 		return Rung{}
 	}
 	i := slices.IndexFunc(session.rungs, func(r Rung) bool { return r.ID == rung.ID })

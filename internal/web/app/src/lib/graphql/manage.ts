@@ -101,7 +101,7 @@ import type {
 // --- Libraries ------------------------------------------------------------
 
 const LIBRARIES_QUERY =
-  "query Libraries { libraries { id title pluginID previewClips showOnHome restricted roots icon iconChoice defaultIcon sourceHealth { state lastSuccessAt } } }";
+  "query Libraries { libraries { id title pluginID mediaClasses capabilities previewClips showOnHome restricted roots icon iconChoice defaultIcon sourceHealth { state lastSuccessAt } } }";
 
 /** Libraries — the manageable Library list with roots + preview-clip toggle. */
 export async function fetchLibraries(signal?: AbortSignal): Promise<LibraryInfo[]> {
@@ -2001,6 +2001,24 @@ export async function fetchLibraryHealthIssues(
     signal,
   );
   return data.libraryHealthIssues;
+}
+
+export async function fetchPluginRecovery(signal?: AbortSignal): Promise<boolean> {
+  const data = await graphql<{ pluginHealth: { recoveryAlert: string } }>(
+    "query PluginHealth { pluginHealth { recoveryAlert } }",
+    {},
+    signal,
+  );
+  return Boolean(data.pluginHealth.recoveryAlert);
+}
+
+export async function acknowledgePluginRecovery(signal?: AbortSignal): Promise<boolean> {
+  const data = await graphql<{ acknowledgePluginRecovery: { recoveryAlert: string } }>(
+    "mutation AcknowledgePluginRecovery { acknowledgePluginRecovery { recoveryAlert } }",
+    {},
+    signal,
+  );
+  return Boolean(data.acknowledgePluginRecovery.recoveryAlert);
 }
 
 const LIBRARY_HEALTH_QUERY = "query LibraryHealth { libraryHealth { libraryID title counts } }";

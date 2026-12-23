@@ -3,13 +3,16 @@ import {
   Check,
   Eye,
   EyeOff,
+  FilePenLine,
   Flag,
   Link2,
   ListPlus,
   MoreHorizontal,
   PencilLine,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { Menu } from "@/components/ui/astryx-primitives";
 import { buttonVariants } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
@@ -125,6 +128,24 @@ export function MediaDetailMoreMenu({
                 <Menu.Item className="bf-card-menu-item" onClick={() => setEditOpen(true)}>
                   <PencilLine aria-hidden="true" size={15} />
                   {t("itemMetadataEditDetails")}
+                </Menu.Item>
+              )}
+              {canEdit && (
+                <Menu.Item
+                  className="bf-card-menu-item"
+                  render={<Link to={`/manage/items/${encodeURIComponent(mediaID)}`} />}
+                >
+                  <FilePenLine aria-hidden="true" size={15} />
+                  {t("assignEditMetadata")}
+                </Menu.Item>
+              )}
+              {canEdit && (
+                <Menu.Item
+                  className="bf-card-menu-item"
+                  render={<Link to={`/manage/markers?media=${encodeURIComponent(mediaID)}`} />}
+                >
+                  <SlidersHorizontal aria-hidden="true" size={15} />
+                  {t("markersEdit")}
                 </Menu.Item>
               )}
               <Menu.Item className="bf-card-menu-item" onClick={() => setReportOpen(true)}>

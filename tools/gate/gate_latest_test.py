@@ -18,6 +18,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Make-propagated settings a caller may inherit (`make gate GOFLAGS=...`).
+MAKE_INHERITED_ENV = ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL")
 RUNNER = ROOT / "tools/gate/gate_latest.py"
 CAPACITY = ROOT / "script/gate-capacity.py"
 PROCESS_SUPERVISOR = ROOT / "script/test-process-supervisor.py"
@@ -76,6 +79,8 @@ if mode == "release":
     release = Path(auxiliary)
     (release.parent / f"{release.name}.ready").touch()
     while not release.exists():
+        if not release.parent.exists():
+            raise SystemExit("fixture removed before release")
         time.sleep(0.02)
 elif mode == "stubborn":
     append(auxiliary, str(os.getpid()))
@@ -115,10 +120,15 @@ elif mode == "cache":
     # sentinels must coexist in it), not isolated per-run caches.
     if len(set(cache_paths)) != 1 or len(list(cache.glob("*.sentinel"))) != 2:
         raise SystemExit(94)
-elif mode == "outer-checks":
+elif mode in ("outer-checks", "outer-pending"):
     for check in ("web-pre", "pins", "vuln", "contracts", "web-post"):
         append(events, f"check {os.environ['GATE_RUN_ID']} {check}")
-        time.sleep(float(delay))
+        if mode == "outer-pending":
+            # Keep the first check in flight until the coordinator supersedes
+            # it. A slow replacement can outlast any simulated check duration.
+            while Path(events).exists():
+                time.sleep(1)
+            raise SystemExit("fixture removed before supersession")
 
 time.sleep(float(delay))
 append(events, f"end {label}")
@@ -190,9 +200,49 @@ os.execvpe(
 '''
 
 
-class GateLatestTest(unittest.TestCase):
+def capacity_repository(test: unittest.TestCase, directory: Path) -> Path:
+    # Real gate-capacity checks both the worktree and its temporary volume.
+    # Only those fixtures need a build-sized volume when TMPDIR is a RAM disk.
+    parent = os.environ.get("GATE_TEST_CAPACITY_TMPDIR")
+    if parent:
+        temporary = tempfile.TemporaryDirectory(dir=parent)
+        test.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name).resolve()
+    return directory / "repository"
+
+
+class CoordinatorCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.template_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.template_dir.cleanup)
+
+    def init_fixture_repository(self, repository: Path) -> Path:
+        # Each worker runs one case at a time. Only publish a fully committed
+        # fixture, and never run a command in it after publication.
+        template = Path(self.template_dir.name) / "template"
+        if not template.exists():
+            with tempfile.TemporaryDirectory(dir=self.template_dir.name) as staging:
+                source = Path(staging) / "repository"
+                self.prepare_repository(source)
+                source.rename(template)
+        # Include .git without hard links or alternates. Even two repositories
+        # in the same case must have independent refs, objects and locks.
+        return shutil.copytree(template, repository, symlinks=True)
+
+    def run(self, result=None):
+        try:
+            return super().run(result)
+        except KeyboardInterrupt:
+            # unittest propagates Ctrl-C before it runs registered cleanups.
+            self.doCleanups()
+            raise
+
+
+class GateLatestTest(CoordinatorCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
         self.fixture = self.directory / "fixture.py"
         self.fixture.write_text(FIXTURE, encoding="utf-8")
@@ -204,7 +254,14 @@ class GateLatestTest(unittest.TestCase):
         self.supervisor_timeout_probe.write_text(
             SUPERVISOR_TIMEOUT_PROBE, encoding="utf-8"
         )
-        self.repository = self.init_fixture_repository(self.directory / "repository")
+        repository = self.directory / "repository"
+        if self._testMethodName in {
+            "test_capacity_wrapper_reuses_coordinator_lock",
+            "test_coordinator_adopts_ancestor_capacity_instead_of_waiting",
+            "test_capacity_handoff_signals_do_not_exec_or_raise_timeouts",
+        }:
+            repository = capacity_repository(self, self.directory)
+        self.repository = self.init_fixture_repository(repository)
         self.runner = self.repository / "tools/gate/gate_latest.py"
         self.events = self.directory / "events"
         self.active = self.directory / "active.lock"
@@ -214,9 +271,6 @@ class GateLatestTest(unittest.TestCase):
         # GOCACHE explicitly, mirroring the real default-GOCACHE reuse.
         self.gocache_dir = self.directory / "gocache"
 
-    def tearDown(self) -> None:
-        self.temporary.cleanup()
-
     def git(self, repository: Path, *args: str) -> str:
         return subprocess.run(
             ["git", "-C", str(repository), *args],
@@ -225,7 +279,7 @@ class GateLatestTest(unittest.TestCase):
             text=True,
         ).stdout.strip()
 
-    def init_fixture_repository(self, repository: Path) -> Path:
+    def prepare_repository(self, repository: Path) -> None:
         repository.mkdir()
         self.git(repository, "init", "-q", "-b", "main")
         self.git(repository, "config", "user.email", "gate-test@example.invalid")
@@ -235,7 +289,6 @@ class GateLatestTest(unittest.TestCase):
         shutil.copy2(RUNNER, runner)
         self.git(repository, "add", "tools/gate/gate_latest.py")
         self.git(repository, "commit", "-q", "-m", "fixture")
-        return repository
 
     def linked_worktree(self, name: str) -> Path:
         worktree = self.directory / name
@@ -280,6 +333,8 @@ class GateLatestTest(unittest.TestCase):
     ) -> tuple[list[str], dict[str, str]]:
         environment = os.environ.copy()
         environment["GATE_LATEST_STATE_DIR"] = str(state)
+        if self.repository.parent != self.directory:
+            environment["TMPDIR"] = str(self.repository.parent)
         environment["GATE_CANCEL_GRACE_SECONDS"] = "0.15"
         environment["GATE_PROCESS_SUPERVISOR"] = str(PROCESS_SUPERVISOR)
         environment.pop("GOCACHE", None)
@@ -610,10 +665,67 @@ class GateLatestTest(unittest.TestCase):
         for label in ("first", "second", "third"):
             self.assert_default_cache_persists(label)
 
+    def test_routed_gate_skips_capacity_but_keeps_latest_wins(self) -> None:
+        """CORE-4852: a gate routed to a Linux host does not wait for the Mac's
+        repository capacity, and a newer gate of the worktree still cancels it."""
+        common_dir = Path(
+            self.git(self.repository, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        ).resolve()
+        capacity = (common_dir / "beamfall-gate.capacity.lock").open("a+b")
+        self.addCleanup(capacity.close)
+        fcntl.flock(capacity, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        state = self.directory / "routed-state"
+        routed_command, routed_environment = self.invocation(state, "exit", "routed", 60, 0)
+        routed_environment["GATE_LATEST_ROUTED"] = "1"
+        routed = subprocess.Popen(routed_command, env=routed_environment)
+        self.addCleanup(self.cleanup_invocation, routed)
+        self.wait_for(lambda: self.event_seen("start routed"), "routed gate waited for capacity")
+
+        local_command, local_environment = self.invocation(state, "exit", "local", 0, 0)
+        local = subprocess.Popen(local_command, env=local_environment)
+        self.addCleanup(self.cleanup_invocation, local)
+        self.assertEqual(routed.wait(timeout=10), 75)
+        self.assertFalse(self.event_seen("start local"), "local gate ran without capacity")
+        fcntl.flock(capacity, fcntl.LOCK_UN)
+        self.assertEqual(local.wait(timeout=30), 0)
+        self.assertTrue(self.event_seen("start local"))
+
+    def test_routed_gate_skips_machine_slot(self) -> None:
+        """CORE-4852: a routed gate holds its host's slot, not the Mac's: it
+        starts while another gate holds the machine slot."""
+        slot_script = self.repository / "script/gate-slot.py"
+        slot_script.parent.mkdir()
+        shutil.copy2(Path(__file__).resolve().parents[2] / "script/gate-slot.py", slot_script)
+        slot_environment = os.environ.copy()
+        for name in ("BEAMFALL_GATE_SLOT_HELD", "BEAMFALL_GATE_SLOT_NOWAIT"):
+            slot_environment.pop(name, None)
+        slot_environment["BEAMFALL_GATE_SLOT_DIR"] = str(self.directory / "slot")
+        held = self.directory / "slot-held"
+        holder = subprocess.Popen(
+            [sys.executable, str(slot_script), "enqueue", "--",
+             sys.executable, "-c",
+             f"import pathlib, time; pathlib.Path({str(held)!r}).touch(); time.sleep(60)"],
+            env=slot_environment,
+        )
+        self.addCleanup(lambda: (holder.terminate(), holder.wait(timeout=10)))
+        self.wait_for(held.exists, "the slot holder did not start")
+
+        command, environment = self.invocation(self.directory / "slot-state", "exit", "routed", 0, 0)
+        environment.update(
+            {k: v for k, v in slot_environment.items() if k == "BEAMFALL_GATE_SLOT_DIR"},
+            GATE_LATEST_ROUTED="1",
+        )
+        for name in ("BEAMFALL_GATE_SLOT_HELD", "BEAMFALL_GATE_SLOT_NOWAIT"):
+            environment.pop(name, None)
+        self.assertEqual(subprocess.run(command, env=environment, timeout=30).returncode, 0)
+        self.assertTrue(self.event_seen("start routed"))
+        self.assertIsNone(holder.poll(), "the slot holder ended early")
+
     def test_outer_checks_execute_once_for_winning_generation(self) -> None:
         state = self.directory / "outer-state"
         old_command, old_environment = self.invocation(
-            state, "outer-checks", "outer-old", 0.15, 0
+            state, "outer-pending", "outer-old", 0, 0
         )
         old = subprocess.Popen(old_command, env=old_environment)
         self.addCleanup(self.cleanup_invocation, old)
@@ -628,6 +740,7 @@ class GateLatestTest(unittest.TestCase):
         winner = subprocess.run(new_command, env=new_environment, check=False, timeout=8)
         self.assertEqual(winner.returncode, 0)
         self.assertEqual(old.wait(timeout=5), 75)
+        self.assertFalse(self.event_seen("end outer-old"))
         winning_checks = [
             line
             for line in self.events.read_text(encoding="utf-8").splitlines()
@@ -1161,6 +1274,86 @@ class GateLatestTest(unittest.TestCase):
             self.assertTrue(cache.is_absolute())
             self.assertTrue(cache.exists())
 
+    def test_lint_shares_analysis_across_checkouts_and_keeps_both_passes(self) -> None:
+        binary_dir = self.directory / "bin"
+        binary_dir.mkdir()
+        capture = self.directory / "lint-runs"
+        linter = binary_dir / "golangci-lint"
+        linter.write_text(
+            '#!/bin/sh\n'
+            'printf "%s|%s|%s|%s\\n" "$GOOS" "$GOLANGCI_LINT_CACHE" "$(go env GOFLAGS)" "$*" >> "$LINT_CAPTURE"\n'
+            '[ "$GOOS" != "$FAIL_OS" ]\n',
+            encoding="utf-8",
+        )
+        linter.chmod(0o755)
+        cache = self.directory / "user cache"
+        env = dict(
+            os.environ,
+            GOENV="off",
+            XDG_CACHE_HOME=str(cache),
+            LINT_CAPTURE=str(capture),
+            PATH=f"{binary_dir}{os.pathsep}{os.environ['PATH']}",
+        )
+        # Make settings (e.g. `make gate GOFLAGS=...`) re-export through MAKEFLAGS.
+        for name in ("GOFLAGS", "GOLANGCI_LINT_CACHE", *MAKE_INHERITED_ENV):
+            env.pop(name, None)
+
+        def run(name, host="darwin", fail="", **extra):
+            checkout = self.directory / name
+            (checkout / "tools/gate").mkdir(parents=True)
+            for path in ("Makefile", "tools/gate/targets.mk"):
+                shutil.copyfile(ROOT / path, checkout / path)
+            capture.write_text("", encoding="utf-8")
+            result = subprocess.run(
+                ["make", "-s", "lint"],
+                cwd=checkout,
+                capture_output=True,
+                text=True,
+                env=dict(env, GOOS=host, FAIL_OS=fail, TMPDIR=str(checkout), **extra),
+                timeout=5,
+            )
+            self.assertEqual(result.returncode != 0, bool(fail), result.stderr)
+            return capture.read_text(encoding="utf-8").splitlines()
+
+        def expected(target, path, flags="-trimpath"):
+            return f"{target}|{path}|{flags}|run --allow-serial-runners ./..."
+
+        base = cache / "beamfall/golangci-lint"
+        native = expected("darwin", base)
+        linux = expected("linux", f"{base}-linux")
+        self.assertEqual(run("first"), [native, linux])
+        self.assertEqual(run("second checkout"), [native, linux])
+        self.assertEqual(run("native failure", fail="darwin"), [native])
+        self.assertEqual(run("linux failure", fail="linux"), [native, linux])
+        override = self.directory / "explicit cache"
+        self.assertEqual(
+            run("override", GOLANGCI_LINT_CACHE=str(override)),
+            [expected("darwin", override), expected("linux", f"{override}-linux")],
+        )
+        self.assertEqual(run("linux only", host="linux"), [expected("linux", base)])
+
+        flags = "-tags=example -trimpath=false"
+        custom = [expected("darwin", base, flags), expected("linux", f"{base}-linux", flags)]
+        self.assertEqual(run("caller flags", GOFLAGS=flags), custom)
+        config = self.directory / "goenv"
+        config.write_text(f"GOFLAGS={flags}\n", encoding="utf-8")
+        self.assertEqual(run("configured flags", GOENV=str(config)), custom)
+
+        home = self.directory / "home"
+        default = home / ("Library/Caches" if os.uname().sysname == "Darwin" else ".cache")
+        default /= "beamfall/golangci-lint"
+        self.assertEqual(
+            run("home", HOME=str(home), XDG_CACHE_HOME=""),
+            [expected("darwin", default), expected("linux", f"{default}-linux")],
+        )
+
+        # A cache parent that is a file cannot hold analysis. Use local scratch.
+        fallback = self.directory / "fallback/beamfall-golangci-lint-fallback"
+        self.assertEqual(
+            run("fallback", XDG_CACHE_HOME=str(linter)),
+            [expected("darwin", fallback), expected("linux", f"{fallback}-linux")],
+        )
+
     def test_lint_inherits_caller_cache(self) -> None:
         binary_dir = self.directory / "bin"
         binary_dir.mkdir()
@@ -1172,9 +1365,12 @@ class GateLatestTest(unittest.TestCase):
         )
         fake_lint.chmod(0o755)
         environment = os.environ.copy()
+        for name in MAKE_INHERITED_ENV:
+            environment.pop(name, None)
         environment["PATH"] = f"{binary_dir}{os.pathsep}{environment['PATH']}"
         environment["GOCACHE"] = str(self.directory / "lint cache")
         environment["LINT_CAPTURE"] = str(capture)
+        environment["XDG_CACHE_HOME"] = str(self.directory / "user cache")
         completed = subprocess.run(
             ["make", "-s", "lint"],
             cwd=ROOT,
@@ -1204,6 +1400,7 @@ fi
 if [ -n "${FAKE_GATE_RELEASE:-}" ]; then
   : >"$FAKE_GATE_RELEASE.ready"
   while [ ! -e "$FAKE_GATE_RELEASE" ]; do
+    [ -e "$FAKE_GATE_RELEASE.ready" ] || exit 1
     sleep 0.02
   done
 fi
@@ -1229,7 +1426,7 @@ CANONICAL_ROUTING_ENV = (
 )
 
 
-class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
+class EvidenceWrappedCanonicalGateTest(CoordinatorCase):
     """GATECAP-NESTED-REENTRY-1 (CORE-0392): the real evidence-wrapper ->
     make gate -> gate-entry -> fixture guard -> coordinator routing, with only
     the gate body faked."""
@@ -1237,13 +1434,21 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name)
-        self.repository = self.directory / "repository"
+        self.repository = (
+            self.directory / "repository"
+            if self._testMethodName == "test_preflight_announces_wait_for_another_worktrees_preflight"
+            else capacity_repository(self, self.directory)
+        )
         self.events = self.directory / "events"
         self.pids = self.directory / "pids"
         self.release = self.directory / "release"
         # Registered first so it runs after every per-process cleanup.
         self.addCleanup(self.temporary.cleanup)
-        self.init_fixture_repository()
+        self.init_fixture_repository(self.repository)
+        self.assertEqual(
+            (self.repository / "Makefile").read_text(encoding="utf-8"),
+            self.fixture_makefile(),
+        )
 
     def canonical_recipe(self, target: str) -> str:
         lines = (ROOT / "Makefile").read_text(encoding="utf-8").splitlines()
@@ -1255,8 +1460,20 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
                 return recipe
         self.fail(f"Makefile has no {target} target")
 
-    def init_fixture_repository(self) -> None:
-        repository = self.repository
+    def fixture_makefile(self) -> str:
+        # Use the canonical recipes byte-for-byte, minus prerequisites that
+        # need the full repository. Check the copied recipes for every case.
+        prerequisites = (
+            "seeded-red-canary-controls relay-vector-freshness-prove "
+            "relay-vector-freshness sibling-freshness"
+        )
+        return (
+            f"gate:\n{self.canonical_recipe('gate')}\n"
+            f"gate-preflight:\n{self.canonical_recipe('gate-preflight')}\n"
+            f"{prerequisites}:\n\t@:\n"
+        )
+
+    def prepare_repository(self, repository: Path) -> None:
         (repository / "tools/gate").mkdir(parents=True)
         (repository / "script").mkdir()
         for relative in (
@@ -1264,6 +1481,7 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
             "tools/gate/gate_latest.py",
             "script/gate-capacity.py",
             "script/gate-fixture-guard.py",
+            "script/gate-host.sh",
             "script/run-with-evidence.sh",
             "script/test-process-supervisor.py",
         ):
@@ -1279,18 +1497,7 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
             "script/consumer-pin-freshness.py",
         ):
             (repository / relative).write_text("", encoding="utf-8")
-        prerequisites = (
-            "seeded-red-canary-controls relay-vector-freshness-prove "
-            "relay-vector-freshness"
-        )
-        # The canonical recipes byte-for-byte, minus prerequisites that need
-        # the full repository.
-        (repository / "Makefile").write_text(
-            f"gate:\n{self.canonical_recipe('gate')}\n"
-            f"gate-preflight:\n{self.canonical_recipe('gate-preflight')}\n"
-            f"{prerequisites}:\n\t@:\n",
-            encoding="utf-8",
-        )
+        (repository / "Makefile").write_text(self.fixture_makefile(), encoding="utf-8")
         (repository / ".gitignore").write_text(".agent-evidence/\n", encoding="utf-8")
         for args in (
             ("init", "-q", "-b", "main"),
@@ -1309,6 +1516,8 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         environment = os.environ.copy()
         for name in CANONICAL_ROUTING_ENV:
             environment.pop(name, None)
+        if self.repository.parent != self.directory:
+            environment["TMPDIR"] = str(self.repository.parent)
         environment["GATE_CANCEL_GRACE_SECONDS"] = "0.15"
         environment["GATE_LATEST_GOCACHE_DIR"] = str(self.directory / "gocache")
         environment["AGENT_EVIDENCE_DIR"] = str(self.directory / "evidence")
@@ -1442,7 +1651,10 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
                 "--",
                 "sh",
                 "-c",
-                'touch "$1"; while [ ! -e "$2" ]; do sleep 0.02; done',
+                # Cancellation can remove the fixture between spawn and
+                # addCleanup. Never wait for a release file after that.
+                'touch "$1" || exit 1; '
+                'while [ ! -e "$2" ]; do [ -e "$1" ] || exit 1; sleep 0.02; done',
                 "sh",
                 str(started),
                 str(release),
@@ -1452,7 +1664,9 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         )
         self.addCleanup(self.cleanup_process, holder)
         self.addCleanup(release.touch)
-        self.wait_for(started.exists, "external capacity holder did not start")
+        self.wait_for(
+            started.exists, "external capacity holder did not start", watch=holder
+        )
         return holder, release
 
     def test_evidence_wrapped_gate_starts_once_and_completes(self) -> None:
@@ -1656,5 +1870,74 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         self.assert_no_body_survives()
 
 
+def run_all() -> int:
+    # Each interpreter owns its repositories, locks and child processes.
+    # The capacity handoff matrix alone takes about as long as half of the
+    # evidence suite. Pair it with the nested and stalled coordinator cases.
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    evidence, transitions, remaining = [], [], []
+    for group in suite:
+        for test in group:
+            name = test.id().removeprefix("__main__.")
+            if name.startswith((
+                "GateLatestTest.test_capacity_handoff_signals_",
+                "GateLatestTest.test_canonical_wrapper_reaps_nested_session_",
+                "EvidenceWrappedCanonicalGateTest.test_interruption_with_stalled_coordinator_",
+            )):
+                transitions.append(name)
+            elif isinstance(test, EvidenceWrappedCanonicalGateTest):
+                evidence.append(name)
+            else:
+                remaining.append(name)
+    lanes = (evidence, transitions, remaining)
+    if not suite.countTestCases() or sum(map(len, lanes)) != suite.countTestCases():
+        raise SystemExit("gate_latest_test: incomplete test discovery")
+
+    # Record cancellation even during Popen, before we can register its PID.
+    cancelled = 0
+
+    def interrupt(signum, _frame):
+        nonlocal cancelled
+        cancelled = signum
+
+    for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, interrupt)
+    workers = []
+    try:
+        for names in lanes:
+            if names and not cancelled:
+                workers.append(subprocess.Popen(
+                    [sys.executable, __file__, "--worker", *names]
+                ))
+        while not cancelled and any(p.poll() is None for p in workers):
+            time.sleep(0.05)
+    finally:
+        for worker in workers:
+            if worker.poll() is None:
+                worker.send_signal(signal.SIGINT)
+        for worker in workers:
+            worker.wait()
+    if cancelled:
+        return 128 + cancelled
+    return 0 if all(p.returncode == 0 for p in workers) else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:2] == ["--worker"]:
+        def cancel_worker(_signum, _frame):
+            # A terminal signal can also reach us through the parent.
+            for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+                signal.signal(sig, signal.SIG_IGN)
+            raise KeyboardInterrupt
+
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            signal.signal(sig, cancel_worker)
+        program = unittest.main(argv=[__file__, *sys.argv[2:]], exit=False)
+        if program.result.testsRun != len(sys.argv) - 2:
+            raise SystemExit("gate_latest_test: incomplete test run")
+        sys.exit(0 if program.result.wasSuccessful() else 1)
+    # Focused invocations, including a nested supervisor test, stay serial.
+    elif len(sys.argv) > 1:
+        unittest.main()
+    else:
+        sys.exit(run_all())

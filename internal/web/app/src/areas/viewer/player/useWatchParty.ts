@@ -120,6 +120,7 @@ export function useWatchParty({
   onFollow,
   songScale = 1,
   partySeekAutoSkip,
+  solo = false,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   /** Whether the <video> is mounted (it is not while an error replaces the stage). */
@@ -132,8 +133,21 @@ export function useWatchParty({
   /** Original media seconds per stream second, after any applied tempo. */
   songScale?: number;
   partySeekAutoSkip?: RefObject<PartySeekAutoSkip | null>;
+  /** This player stays out of any party: it neither follows, drives nor joins one. */
+  solo?: boolean;
 }): WatchPartyView {
-  const party = useWatchPartyState();
+  const shared = useWatchPartyState();
+  const party: WatchPartyState = solo
+    ? {
+        ...shared,
+        status: "idle",
+        partyID: "",
+        isHost: false,
+        lead: false,
+        leadOffer: null,
+        timeline: null,
+      }
+    : shared;
   const [driftMS, setDriftMS] = useState<number | null>(null);
   const [playback, setPlayback] = useState<WatchPartyPlayback>("off");
   const [needsTap, setNeedsTap] = useState(false);
@@ -524,17 +538,17 @@ export function useWatchParty({
 
   // After a reload, a follower screen rejoins the lead party it was following.
   useEffect(() => {
-    void resumeFollowedParty();
-  }, []);
+    if (!solo) void resumeFollowedParty();
+  }, [solo]);
 
   // On the home network, listen for a lead party on another screen of this
   // Profile, and follow it unasked when this player is on the title it plays.
   // A party this screen left or could not join is only offered.
   const home = useHomeNetwork();
   useEffect(() => {
-    if (!home) return;
+    if (!home || solo) return;
     return watchForLeadParty();
-  }, [home]);
+  }, [home, solo]);
   const offer = party.leadOffer;
   useEffect(() => {
     if (!offer || offer.declined || !mediaId || offer.item !== mediaId) return;

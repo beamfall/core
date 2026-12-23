@@ -127,6 +127,7 @@ type Host struct {
 	modules    map[sdk.ID]loadedModule
 	nextInvSeq uint64
 	inFlight   map[sdk.ID]map[uint64]context.CancelFunc
+	stateUsers map[sdk.ID]chan struct{}
 }
 
 // NewHost initializes a sandboxed wazero runtime with memory caps, context
@@ -164,13 +165,14 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		return nil, fmt.Errorf("instantiate beamfall_host for addon sandbox: %w", err)
 	}
 	return &Host{
-		rt:        rt,
-		opts:      opts,
-		sem:       make(chan struct{}, opts.MaxConcurrentCalls),
-		telemetry: newTelemetryStore(),
-		breaker:   newCircuitBreakerRegistry(opts.CircuitBreakerThreshold, opts.CircuitBreakerCooldown, nil),
-		modules:   map[sdk.ID]loadedModule{},
-		inFlight:  map[sdk.ID]map[uint64]context.CancelFunc{},
+		rt:         rt,
+		opts:       opts,
+		sem:        make(chan struct{}, opts.MaxConcurrentCalls),
+		telemetry:  newTelemetryStore(),
+		breaker:    newCircuitBreakerRegistry(opts.CircuitBreakerThreshold, opts.CircuitBreakerCooldown, nil),
+		modules:    map[sdk.ID]loadedModule{},
+		inFlight:   map[sdk.ID]map[uint64]context.CancelFunc{},
+		stateUsers: make(map[sdk.ID]chan struct{}),
 	}, nil
 }
 
@@ -365,7 +367,18 @@ func PreflightModule(ctx context.Context, mod plugin.ActiveWASMModule) error {
 		return err
 	}
 	defer func() { _ = host.Close(context.Background()) }()
-	return host.LoadModule(preflightCtx, mod.Bundle.ID, mod.Manifest, mod.WasmBytes)
+	if err := host.LoadModule(preflightCtx, mod.Bundle.ID, mod.Manifest, mod.WasmBytes); err != nil {
+		return err
+	}
+	// Link imports and execute the Wasm start section. Don't invoke the WASI
+	// command (_start): it requires a real operation and may have side effects.
+	entry := host.modules[mod.Bundle.ID]
+	instance, err := host.rt.InstantiateModule(preflightCtx, entry.compiled,
+		wazero.NewModuleConfig().WithName("").WithStartFunctions())
+	if err != nil {
+		return fmt.Errorf("instantiate staged WASM: %w", err)
+	}
+	return instance.Close(preflightCtx)
 }
 
 // UnloadModule removes a compiled WASM module and releases its compiled code.
@@ -524,6 +537,55 @@ func (h *Host) Invoke(
 	return h.invokeWithOutputLimit(ctx, pluginID, operation, libraryID, payload, out, 0)
 }
 
+// admit coordinates fresh guest instances sharing a plugin's state. Any
+// operation can use the state hostcalls, including a query or an event.
+// Acquire a global slot before reserving the plugin: an admitted parent
+// may need to invoke that same child using its own slot.
+func (h *Host) admit(ctx context.Context, id sdk.ID, stateful, nested bool) (func(), error) {
+	releaseSlot := func() {
+		if !nested {
+			<-h.sem
+		}
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !nested {
+			select {
+			case h.sem <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if !stateful {
+			return releaseSlot, nil
+		}
+		h.mu.Lock()
+		busy := h.stateUsers[id]
+		if busy == nil {
+			done := make(chan struct{})
+			h.stateUsers[id] = done
+			h.mu.Unlock()
+			return func() {
+				h.mu.Lock()
+				delete(h.stateUsers, id)
+				close(done)
+				h.mu.Unlock()
+				releaseSlot()
+			}, nil
+		}
+		h.mu.Unlock()
+		// A busy plugin must not starve other plugins of execution slots.
+		releaseSlot()
+		select {
+		case <-busy:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 func (h *Host) invokeWithOutputLimit(
 	ctx context.Context,
 	pluginID sdk.ID,
@@ -566,7 +628,7 @@ func (h *Host) invokeWithOutputLimit(
 	}
 	pluginExecuted := false
 	defer func() {
-		h.breaker.recordResult(pluginID, token, pluginExecuted, invokeErr)
+		h.breaker.recordResult(pluginID, token, pluginExecuted && ctx.Err() == nil, invokeErr)
 	}()
 
 	if libraryID == "" {
@@ -585,17 +647,14 @@ func (h *Host) invokeWithOutputLimit(
 	// Top-level invocations acquire from h.sem; nested depth-1 child extension
 	// invocations already run inside an admitted parent invocation slot.
 	extDepth := extensionDepthFromContext(ctx)
-	if extDepth == 0 {
-		select {
-		case h.sem <- struct{}{}:
-			defer func() { <-h.sem }()
-		case <-callCtx.Done():
-			if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-				return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
-			}
-			return callCtx.Err()
+	release, err := h.admit(callCtx, pluginID, entry.caps["state"], extDepth > 0)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
 		}
+		return err
 	}
+	defer release()
 
 	var configVals map[string]string
 	if h.opts.ConfigLookup != nil {

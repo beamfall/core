@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -925,7 +953,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float bp = saturate(u.beatPhase);
     float beats = mod(u.beatCount, 512.0) + bp;
     float lev = saturate(u.level);
-    float bass = 0.0;
+    float bass = u.bassImpact;
 
     // palette read once at fixed stops, blended locally
     vec3 cA = ltPalStill(0.02, u);
@@ -978,11 +1006,25 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 refl = vec3(0.0);  // the same lines in the reflection
     vec3 flare = vec3(0.0); // fixture lenses
     vec3 hazeE = vec3(0.0); // light the fixtures pour into the smoke
+    float cBeat = osCalmBeat(u);
     float k0 = floor(z / LT_SP);
-    int nSheets = osSteps(6.0, 12.0, detail);
+    // Take derivatives before per-ray culling. Project them onto each
+    // plane and its angular coordinate for anti-aliased fans and reflections.
+    vec3 hx = dFdx(h), hy = dFdy(h);
+    vec3 rx = dFdx(h2), ry = dFdy(h2);
+    vec3 dx = dFdx(rd), dy = dFdy(rd);
+    // A lens-to-wall chord is shorter than 6.2, with slope under
+    // 0.87. Keep the whole direct beam, with room for its halo, and
+    // retain nearby lenses. Fade the distant reflection before the cutoff.
+    // Fade relative to the eye, not the moving fixture index. At each
+    // four-unit wrap a retained lens has exactly the same weight.
+    float farZ = max(h.z + 6.0, z + 9.5);
+    int nSheets = osSteps(5.0, 10.0, detail);
     for (int k = 0; k < 12; k++) {
         if (k >= nSheets) break;
         float seg = k0 + float(k);
+        if (seg * LT_SP > farZ) break;
+        float fadeFar = 1.0 - smoothstep(farZ - 1.5, farZ, seg * LT_SP);
         float sid = mod(seg, 64.0);
         float hs = hash11(sid * 7.31 + 0.17);
         float hs2 = hash11(sid * 3.17 + 5.3);
@@ -994,6 +1036,29 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec2 tg = vec2(-rad.y, rad.x);
         float hsd = LT_R * tan(3.14159265 / sides);
         vec3 E = vec3(rad * (LT_R - 0.03) + tg * (hs2 - 0.5) * hsd * 1.1, seg * LT_SP + 1.5 * hs2);
+
+        // light level: one spectrum band per fixture, and a chase down the
+        // shaft that hits the next fixture on every beat
+        float bl = bandAt(u, fract(0.08 + hs * 0.8));
+        float chase = (mod(seg - fixture, 4.0) < 0.5 ? 1.0 : 0.0) * (0.32 * cBeat);
+        float lvl = 0.35 + 0.25 * lev + 0.12 * bl + chase + 0.17 * cBeat;
+        // the rig re-patches every eight beats: sheets turn to beam fans
+        float fanM = mix(step(0.55, hash11(sid * 1.3 + pk * 7.7)), step(0.55, hash11(sid * 1.3 + (pk + 1.0) * 7.7)), pBlend);
+        vec3 sc0 = mix(ltWarm(hue + 0.13 * hs, cA, cB, cC), cool, fanM);
+        vec3 sc = mix(sc0, atLuma(mix(cool, cB, fanM), max(luma(sc0), 1e-4)), 0.4 * cBeat);
+
+        hazeE += sc * fadeFar * lvl * exp(-abs(E.z - z - 6.0) * 0.12);
+
+        // ---- the fixture lens: a hot core and a thin anamorphic streak ----
+        float tE = dot(E - ro, rd);
+        vec3 dv = (ro + rd * tE - E) / max(tE, 0.5);
+        float fx = dot(dv, cr);
+        float fy = dot(dv, cu);
+        float r2 = fx * fx + fy * fy;
+        float spot = exp(-r2 * 14000.0) * 1.3 + exp(-sqrt(r2) * 70.0) * 0.1
+                   + exp(-abs(fy) * 1100.0 - abs(fx) * 9.0) * 0.22;
+        flare += fadeFar * peakWhite(sc, 0.35) * spot * step(0.5, tE) * smoothstep(1.0, 3.5, tE) * (0.3 + 0.5 * lvl) * exp(-tE * fogK * 0.6);
+
         float tilt = 0.6 * sin(tt * (0.07 + 0.03 * hs) + hs * 6.2831853);
         float yaw = 0.45 * sin(tt * (0.06 + 0.03 * hs2) + hs2 * 6.2831853);
         vec3 N = normalize(vec3(rad * sin(tilt) + tg * sin(yaw), cos(tilt)));
@@ -1004,55 +1069,52 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 D = D0 * cos(sw) + P0 * sin(sw);
         vec3 P = cross(N, D);
         float open = 0.5 + 0.4 * (0.5 + 0.5 * sin(tt * 0.07 + hs * 5.0)) + 0.2 * rush;
-        // the rig re-patches every eight beats: sheets turn to beam fans
-        float fanM = mix(step(0.55, hash11(sid * 1.3 + pk * 7.7)), step(0.55, hash11(sid * 1.3 + (pk + 1.0) * 7.7)), pBlend);
         float nb = 7.0 + 2.0 * floor(hs2 * 4.0);
-
-        // light level: one spectrum band per fixture, and a chase down the
-        // shaft that hits the next fixture on every beat
-        float bl = bandAt(u, fract(0.08 + hs * 0.8));
-        float chase = (mod(seg - fixture, 4.0) < 0.5 ? 1.0 : 0.0) * sin(3.14159265 * bp) * sin(3.14159265 * bp) * (0.03 + 0.02 * lev);
-        float lvl = 0.35 + 0.25 * lev + 0.05 * bl + chase;
-        vec3 sc = mix(ltWarm(hue + 0.13 * hs, cA, cB, cC), cool, fanM);
 
         // ---- the plane in the haze ----
         float den = dot(rd, N);
         float dens = den >= 0.0 ? max(den, 1e-4) : min(den, -1e-4);
         float tk = dot(E - ro, N) / dens;
-        vec3 X = ro + rd * tk;
-        vec3 v = X - E;
-        float yv = dot(v, D);
-        float xv = dot(v, P);
-        float L = length(vec2(xv, yv));
-        float ang = atan2_(xv, yv);
-        float j = (ang + open) / (2.0 * open) * nb;
-        float jw = fwidth(j);
-        float near = smoothstep(1.5, 8.0 + 9.0 * rush, tk);
-        float vis = smoothstep(open, open - 0.07, abs(ang)) * smoothstep(0.0, 0.2, L)
-                  * near * step(0.2, tk) * step(tk, t);
-        if (vis > 0.001) {
-            // liquid-sky smoke drifting through the sheet
-            // (domain-warped, with ridged strands curling through the body)
-            vec2 sq = X.xy * 1.2 + vec2(X.z * 0.3 + smokeT, -smokeT * 0.6);
-            vec2 wq = sq + 1.7 * vec2(vnoise(sq * 0.6 + vec2(sid, 0.0)), vnoise(sq * 0.6 + vec2(3.1, sid))) - 0.85;
-            float n1 = vnoise(wq);
-            float n2 = vnoise(wq * 2.4 + vec2(-smokeT * 1.3, 1.7));
-            float body = smoothstep(0.25, 0.85, n1 * 0.65 + n2 * 0.35);
-            float strand = pow(1.0 - abs(2.0 * n2 - 1.0), 6.0);
-            float wisp = saturate(body * (0.75 * body + 0.8 * strand));
-            float aden = max(abs(den), 0.07);
-            float sheet = (0.02 + 0.9 * wisp * wisp) * 0.5 / sqrt(den * den + 0.012);
-            // discrete beams of a fan, kept to a pixel when far
-            float bw = (0.012 + 0.003 * L) / max(aden, 0.15);
-            float jsp = max(2.0 * open / nb * L, 1e-3);   // world spacing between beams here
-            float beams = (ltLine(j, bw / jsp, jw) * 1.6 + exp(-abs(fract(j) - 0.5) * jsp * aden * 9.0) * 0.12) * (0.35 + 1.1 * wisp);
-            float falloff = 1.0 / (1.0 + 0.15 * L) + 1.2 * exp(-L * 5.0);
-            air += sc * mix(sheet, beams, fanM) * vis * falloff * lvl * exp(-tk * fogK);
+        if (tk >= 0.2 && tk <= t) {
+            vec3 X = ro + rd * tk;
+            vec3 v = X - E;
+            float yv = dot(v, D);
+            float xv = dot(v, P);
+            float L = length(vec2(xv, yv));
+            float ang = atan2_(xv, yv);
+            float j = (ang + open) / (2.0 * open) * nb;
+            vec3 grad = (yv * P - xv * D) * (nb / (2.0 * open * max(L * L, 1e-6)));
+            grad = (grad - N * (dot(rd, grad) / dens)) * tk;
+            float jw = abs(dot(grad, dx)) + abs(dot(grad, dy));
+            float near = smoothstep(1.5, 8.0 + 9.0 * rush, tk);
+            float vis = smoothstep(open, open - 0.07, abs(ang)) * smoothstep(0.0, 0.2, L)
+                      * near;
+            if (vis > 0.001) {
+                // liquid-sky smoke drifting through the sheet
+                // (domain-warped, with ridged strands curling through the body)
+                vec2 sq = X.xy * 1.2 + vec2(X.z * 0.3 + smokeT, -smokeT * 0.6);
+                vec2 wq = sq + 1.7 * vec2(vnoise(sq * 0.6 + vec2(sid, 0.0)), vnoise(sq * 0.6 + vec2(3.1, sid))) - 0.85;
+                float n1 = vnoise(wq);
+                float n2 = vnoise(wq * 2.4 + vec2(-smokeT * 1.3, 1.7));
+                float body = smoothstep(0.25, 0.85, n1 * 0.65 + n2 * 0.35);
+                float strand = pow(1.0 - abs(2.0 * n2 - 1.0), 6.0);
+                float wisp = saturate(body * (0.75 * body + 0.8 * strand));
+                float aden = max(abs(den), 0.07);
+                float sheet = (0.02 + 0.9 * wisp * wisp) * 0.5 / sqrt(den * den + 0.012);
+                // discrete beams of a fan, kept to a pixel when far
+                float bw = (0.012 + 0.003 * L) / max(aden, 0.15);
+                float jsp = max(2.0 * open / nb * L, 1e-3);   // world spacing between beams here
+                float beams = (ltLine(j, bw / jsp, jw) * 1.6 + exp(-abs(fract(j) - 0.5) * jsp * aden * 9.0) * 0.12) * (0.35 + 1.1 * wisp);
+                float falloff = 1.0 / (1.0 + 0.15 * L) + 1.2 * exp(-L * 5.0);
+                air += sc * mix(sheet, beams, fanM) * vis * falloff * lvl * exp(-tk * fogK);
+            }
         }
-        hazeE += sc * lvl * exp(-abs(E.z - z - 6.0) * 0.12);
-
         // ---- the line it scribes on the glass, and on the mirrored glass ----
         float dw = dot(h - E, N);
+        float dr = dot(h2 - E, N);
+        float wd = abs(dot(N, hx)) + abs(dot(N, hy));
+        float wr = abs(dot(N, rx)) + abs(dot(N, ry));
+        if (abs(dw) > 1.3 + wd && abs(dr) > 1.8 + wr) continue;
         vec3 vw = h - E - N * dw;
         float angW = atan2_(dot(vw, P), dot(vw, D));
         float maskW = smoothstep(open + 0.02, open - 0.05, abs(angW));
@@ -1060,27 +1122,19 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float lw = 0.012 + min(0.12 * mb * abs(N.z), 0.04);
         float LW = length(vw);
         float dotW = min((lw * 1.5) / max(2.0 * open / nb * LW, 1e-3), 0.25);
-        float dots = mix(1.0, ltLine(jW, dotW, fwidth(jW)) * 0.6 / max(dotW, 0.05) + 0.06, fanM);
+        vec3 gradW = (dot(vw, D) * P - dot(vw, P) * D) * (nb / (2.0 * open * max(dot(vw, vw), 1e-6)));
+        float jwWall = abs(dot(gradW, hx)) + abs(dot(gradW, hy));
+        float dots = mix(1.0, ltLine(jW, dotW, jwWall) * 0.6 / max(dotW, 0.05) + 0.06, fanM);
         float keep = 0.012 / lw;
-        float line = ltBar(dw, lw, fwidth(dw)) * keep;
+        float line = ltBar(dw, lw, wd) * keep;
         float nearW = smoothstep(0.8, 5.0 + 6.0 * rush, t);
         wall += sc * (line * 2.4 * dots + exp(-abs(dw) * 7.0) * 0.05) * maskW * lvl * nearW;
 
-        float dr = dot(h2 - E, N);
         vec3 vr = h2 - E - N * dr;
         float angR = atan2_(dot(vr, P), dot(vr, D));
         float maskR = smoothstep(open + 0.02, open - 0.1, abs(angR));
-        refl += sc * (ltBar(dr, lw * 2.5, fwidth(dr)) * keep * 1.6 + exp(-abs(dr) * 5.0) * 0.04) * maskR * lvl;
+        refl += sc * fadeFar * (ltBar(dr, lw * 2.5, wr) * keep * 1.6 + exp(-abs(dr) * 5.0) * 0.04) * maskR * lvl;
 
-        // ---- the fixture lens: a hot core and a thin anamorphic streak ----
-        float tE = dot(E - ro, rd);
-        vec3 dv = (ro + rd * tE - E) / max(tE, 0.5);
-        float fx = dot(dv, cr);
-        float fy = dot(dv, cu);
-        float r2 = fx * fx + fy * fy;
-        float spot = exp(-r2 * 14000.0) * 1.3 + exp(-sqrt(r2) * 70.0) * 0.1
-                   + exp(-abs(fy) * 1100.0 - abs(fx) * 9.0) * 0.22;
-        flare += peakWhite(sc, 0.35) * spot * step(0.5, tE) * smoothstep(1.0, 3.5, tE) * (0.3 + 0.5 * lvl) * exp(-tE * fogK * 0.6);
     }
 
     // black glass: a dim engraved panel grid lit by the haze, then the lines
@@ -1102,7 +1156,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float corner = mod(hit.y + (s > 0.0 ? 1.0 : 0.0), sides);
     float rb = bandAt(u, fract(corner * 0.13 + 0.1));
     float pulse = 0.75 + 0.25 * sin(h.z * 0.7 - tt * 0.4 + corner * 1.7);
-    col += cool * (rail * 0.3 + exp(-ec * 14.0) * 0.03) * railGlow * (0.6 + 0.3 * lev + 0.06 * rb) * pulse;
+    float cBeatOut = osCalmBeat(u);
+    col += cool * (rail * 0.3 + exp(-ec * 14.0) * 0.03) * railGlow * (0.6 + 0.3 * lev + 0.12 * rb + 0.25 * cBeatOut) * pulse;
+    float front = exp(-sq((t - 3.0 - 10.0 * bp) * 0.27));
+    col += cool * railGlow * cBeatOut * (0.006 + 0.014 * front) * exp(-abs(ec) * 6.0);
 
     // depth haze toward a deep throat
     col *= exp(-t * fogK);
@@ -1116,7 +1173,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec2 qs = ro.xy + rd.xy * ts;
         float dwS = max(ltInside(qs, sides), 0.0);
         float smS = vnoise(qs * 2.2 + vec2(smokeT, beats));
-        float fade = sin(3.14159265 * bp) * (0.04 + 0.04 * lev + bass) * smoothstep(0.8, 4.0, ts);
+        float fade = exp(-bp * 3.0) * (0.04 + 0.04 * lev + 0.14 * bass + 0.18 * cBeatOut) * smoothstep(0.8, 4.0, ts);
         col += mix(cB, cA, 0.62) * (exp(-dwS * 20.0) * 2.2 + exp(-dwS * 3.0) * 0.25 * smS) * fade * exp(-ts * fogK);
     }
 
@@ -1144,15 +1201,17 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 pb = em + Db * sb;
         float tb = max(dot(pb - ro, rd), 0.0);
         float d = length(ro + rd * tb - pb);
-        float wcore = max(0.008, px * tb);
-        float core = exp(-d * d / (wcore * wcore)) * (0.008 / wcore);
-        float smB = 0.3 + 1.3 * vnoise(pb.xy * 2.0 + vec2(pb.z * 0.35 - smokeT * 2.0, fb * 5.0));
-        float halo = (exp(-d * 7.0) * 0.06 + exp(-d * 34.0) * 0.3) * smB;
-        float dash = smoothstep(0.6, 1.0, sin(sb * 0.8 + tt * 0.8 + fb * 2.0));
         float bandL = bandAt(u, fract(0.55 + fb * 0.11));
         vec3 bc = mix(cool, cE + 0.3 * cD, 0.25 * fb / 3.0);
-        float vis = step(tb, t + 0.05) * exp(-tb * fogK * 0.7);
-        col += (peakWhite(bc, 0.15) * core * 1.1 + bc * halo * 0.7) * (0.5 + 0.3 * lev + 0.05 * bandL + dash * (0.08 + 0.04 * lev)) * vis;
+        if (tb <= t + 0.05 && d < 1.65) {
+            float wcore = max(0.008, px * tb);
+            float core = exp(-d * d / (wcore * wcore)) * (0.008 / wcore);
+            float smB = 0.3 + 1.3 * vnoise(pb.xy * 2.0 + vec2(pb.z * 0.35 - smokeT * 2.0, fb * 5.0));
+            float halo = (exp(-d * 7.0) * 0.06 + exp(-d * 34.0) * 0.3) * smB;
+            float dash = smoothstep(0.6, 1.0, sin(sb * 0.8 + tt * 0.8 + fb * 2.0));
+            float vis = exp(-tb * fogK * 0.7);
+            col += (peakWhite(bc, 0.15) * core * 1.1 + bc * halo * 0.7) * (0.5 + 0.3 * lev + 0.05 * bandL + dash * (0.08 + 0.04 * lev)) * vis;
+        }
         float tTip = max(dot(tip - ro, rd), 0.0);
         vec3 dvt = (ro + rd * tTip - tip) / max(tTip, 0.5);
         float fxt = dot(dvt, cr);

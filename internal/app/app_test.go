@@ -1601,7 +1601,8 @@ func TestAppRegistersScanJobHandler(t *testing.T) {
 	}
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
-	beamfall, err := New(context.Background(), cfg, nil, nil)
+	var outcomes []bool
+	beamfall, err := New(context.Background(), cfg, nil, nil, Hooks{HostScanResult: func(ok bool) { outcomes = append(outcomes, ok) }})
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)
 	}
@@ -1628,6 +1629,9 @@ func TestAppRegistersScanJobHandler(t *testing.T) {
 		t.Fatalf("RunOne returned error: %v", err)
 	}
 
+	if len(outcomes) != 1 || !outcomes[0] {
+		t.Fatalf("scan outcomes %v", outcomes)
+	}
 	items, err := beamfall.store.SourceItems(context.Background(), store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}, store.SourceQuery{Kind: "recently-added"})
 	if err != nil {
 		t.Fatal(err)
@@ -4625,4 +4629,38 @@ func TestManagedSubtitleMaintenanceSweepKeepsPlaintextAwaitingSeal(t *testing.T)
 	if _, err := os.Stat(member); err != nil {
 		t.Fatalf("sweep deleted the plaintext member awaiting its seal: %v", err)
 	}
+}
+
+func TestOpenOriginFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "approval")
+	if err := os.WriteFile(path, []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, size, err := openOriginFile(dir, "approval", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if size != 2 {
+		t.Fatalf("size = %d", size)
+	}
+	reject := func(name string, limit int64) {
+		t.Helper()
+		if f, _, err := openOriginFile(dir, name, limit); err == nil {
+			_ = f.Close()
+			t.Fatalf("accepted %s with limit %d", name, limit)
+		}
+	}
+	reject("approval", 1)
+	if err := os.Symlink(path, filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	reject("alias", 2)
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	reject("approval", 2)
 }

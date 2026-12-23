@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -741,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -837,10 +865,10 @@ vec3 feedbackTrail(vec3 col, vec2 uv, float decay, float zoom, float rotAmt) {
 // param0 = Thickness (LED size) ; param1 = Trail Length (how far the sheet
 // reaches back) ; param2 = Trace Stack (how many rows fly)
 
-// The palette read: the visual's own palette (5) with no beat or spectral
+// The palette read: the visual's own palette (25) with no beat or spectral
 // nudge and no palette tour, so the host's vivid tour never swells the light;
 // a host's manifest palette still replaces it. The fog tint is rebuilt on it.
-vec3 wvPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 5, u); }
+vec3 wvPalSteady(float t, VisualUniforms u) { return osPalCalm(t, 25, u); }
 vec3 wvPalSteadyFog(float t, VisualUniforms u) {
     vec3 c = wvPalSteady(t, u);
     return mix(vec3(luma(c) * 0.62), c, 0.42);
@@ -1015,7 +1043,8 @@ vec3 wvDrones(WvShow S, WvPalette P, VisualUniforms u, vec3 ro, vec3 rd, float p
             acc += c * I * (exp(-a2 / (sg * sg)) * 1.6 + exp(-a2 * 0.03) * 0.045);
         }
     }
-    return acc;
+    // Roll off overlapping lights together to keep the hue of the swarm.
+    return 0.52 * acc / (1.0 + 0.86 * luma(acc));
 }
 
 // The far shore: a low skyline in sodium light under its own glow, seen from
@@ -1074,7 +1103,7 @@ vec3 wvSky(vec3 rd, vec3 ro, vec3 C, vec3 airCol, float air) {
 }
 
 vec3 osBody(vec2 uv, VisualUniforms u) {
-    vec2 p = centered(uv, u.resolution);
+    vec2 p = centered(uv, u.resolution) * mix(1.0, 1.22, smoothstep(1.0, 1.9, u.resolution.y / u.resolution.x));
     p.y = -p.y;
     float detail = osDetail(u);
     float t = mod(u.time, 600.0);
@@ -1089,7 +1118,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float hgt = 2.2 + 1.6 * (0.5 + 0.5 * sin(ph * 0.47 + 2.0));
     vec3 ro = vec3(rad * sin(azc), hgt, -rad * cos(azc));
     vec3 ta = vec3(2.5 * sin(ph * 0.51 + 0.3), WV_HC * 0.55 + 1.2 * sin(ph * 0.37), 0.0);
-    float fov = 1.25;
+    float fov = mix(0.81, 1.13, smoothstep(0.54, 1.57, u.resolution.x / u.resolution.y));
     // only a slight roll, so the shore line barely tilts across the frame
     vec3 rd = osCamera(ro, ta, osBank(u, 0.02), fov, p);
 
@@ -1103,7 +1132,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float lowm = (S.b0.z + S.b0.w) * 0.5;
     float midb = (S.b1.x + S.b1.y) * 0.5;
     float treb = (S.b1.z + S.b1.w) * 0.5;
-    float lift = 1.0 + 0.05 * saturate(u.level);
+    float cBeat = osCalmBeat(u);
+    float lift = 1.0 + 0.05 * saturate(u.level) + 0.20 * cBeat;
     float lv = saturate(u.level);
     bass = mix(lv, bass, 0.1);
     lowm = mix(lv, lowm, 0.1);
@@ -1115,7 +1145,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     S.ph = vec4(0.9, 1.6, 2.5, 3.7) * 0.12 * t + vec4(0.0, 1.3, 2.9, 4.4);
     float bp = fract(u.beatPhase);
     S.kick = bp * 22.0;
-    S.kickA = 0.01 * exp(-2.2 * bp);
+    S.kickA = (0.032 + 0.31 * cBeat + 0.09 * u.onset) * exp(-2.2 * bp);
     float seg = floor(u.beatCount / 16.0);
     S.fA = int(mod(seg, 3.0));
     S.fB = int(mod(seg + 1.0, 3.0));
@@ -1137,8 +1167,8 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // it row by row with the morph) and drifts slowly
     float hue0 = fract(0.008 * t + 0.15 * seg);
     vec4 look = vec4(mix(0.25, 1.08, energy), hue0, bp * 26.0,
-                     (1.5 + 0.15 * surge + 0.15 * u.level) * mix(0.9, 1.2, u.param0));
-    float sweepA = exp(-1.6 * bp) * 0.1;
+                     (1.5 + 0.15 * surge + 0.15 * u.level + 0.30 * cBeat) * mix(0.9, 1.2, u.param0));
+    float sweepA = exp(-1.6 * bp) * (0.15 + 0.65 * cBeat);
     float size = 0.07 * mix(0.6, 1.7, u.param0);
     vec3 C = vec3(0.0, WV_HC, 0.0);
     // the air glow fills the sky and the lake, so its hue glides with the
@@ -1191,7 +1221,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec2 g = vec2(cos(q.x * 2.1 + q.y * 0.7 + t * 0.18) * ra.x, cos(q.y * 6.3 - q.x * 0.5 + t * 0.21) * ra.y)
                + vec2(cos(q.x * 5.3 - q.y * 2.1 - t * 0.28) * ra.z, cos(q.y * 13.1 + q.x * 0.9 + t * 0.33) * ra.w) * 0.3;
 
-        float fade = exp(-tw * 0.012);
+        float fade = exp(-tw * (0.012 + 0.004 * u.level));
         vec3 n = normalize(vec3(g.x * rip * 0.35, 1.0, g.y * rip * 3.0));
         vec3 rr = reflect(rd, n);
         rr.y = max(rr.y, 0.002);

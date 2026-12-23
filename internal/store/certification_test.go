@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -256,5 +257,92 @@ func TestCertificationGrantSetAboveSQLiteVariableLimit(t *testing.T) {
 	assertItemSet(t, "search", found, ids, "low", "high")
 	if _, err := st.TrashedMediaList(ctx, filter); err != nil {
 		t.Fatalf("trash list failed with a large grant set: %v", err)
+	}
+}
+
+func TestCertificationFilterPredicateEquivalence(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	_, filmIDs := seedCertifiedLibrary(t, st, "filmtv", false, "", "low", "mid", "high")
+	_, otherIDs := seedCertifiedLibrary(t, st, "other", false, "", "low", "high")
+
+	queryWith := func(query string, args ...any) []MediaID {
+		t.Helper()
+		rows, err := st.catalogR.QueryContext(ctx, query, args...)
+		if err != nil {
+			t.Fatalf("query %q: %v", query, err)
+		}
+		defer rows.Close()
+		var out []MediaID
+		for rows.Next() {
+			var id MediaID
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, id)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	cases := []struct {
+		name         string
+		constraints  []CertificationConstraint
+		playbackGate bool
+		granted      []MediaID
+	}{
+		{name: "empty"},
+		{
+			name:        "allowed-only",
+			constraints: []CertificationConstraint{{PluginID: "filmtv", Allowed: []string{"low", "mid"}}},
+		},
+		{
+			name:        "empty-allowed-blocks-rated-and-unrated",
+			constraints: []CertificationConstraint{{PluginID: "filmtv", Allowed: nil, AllowUnrated: false}},
+		},
+		{
+			name:        "allow-unrated",
+			constraints: []CertificationConstraint{{PluginID: "filmtv", Allowed: []string{"low"}, AllowUnrated: true}},
+		},
+		{
+			name:         "locked-browse",
+			constraints:  []CertificationConstraint{{PluginID: "filmtv", Allowed: []string{"low"}, Locked: true}},
+			playbackGate: false,
+		},
+		{
+			name:         "locked-playback-gate",
+			constraints:  []CertificationConstraint{{PluginID: "filmtv", Allowed: []string{"low"}, Locked: true}},
+			playbackGate: true,
+		},
+		{
+			name:        "granted-escape-hatch",
+			constraints: []CertificationConstraint{{PluginID: "filmtv", Allowed: []string{"low"}}},
+			granted:     []MediaID{filmIDs["high"], filmIDs[""]},
+		},
+		{
+			name: "multiple-plugins",
+			constraints: []CertificationConstraint{
+				{PluginID: "filmtv", Allowed: []string{"low"}, AllowUnrated: true},
+				{PluginID: "other", Allowed: []string{"low", "high"}, AllowUnrated: false},
+			},
+			granted: []MediaID{otherIDs[""]},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clause, sqlArgs := certificationFilterSQL(tc.constraints, tc.playbackGate, tc.granted)
+			want := queryWith(`SELECT m.id FROM media m WHERE m.trashed_at_ms IS NULL`+clause, sqlArgs...)
+
+			certJSON, grantedJSON := certificationFilterArgs(tc.constraints, tc.playbackGate, tc.granted)
+			got := queryWith(`SELECT m.id FROM media m WHERE m.trashed_at_ms IS NULL`+certificationFilterPredicate, certJSON, grantedJSON)
+
+			if !slices.Equal(got, want) {
+				t.Fatalf("predicate mismatch:\n got: %v\nwant: %v", got, want)
+			}
+		})
 	}
 }

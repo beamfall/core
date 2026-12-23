@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 )
 
@@ -48,23 +49,27 @@ func (s *Store) PurgePluginData(ctx context.Context, libraries []LibraryID, kind
 		group.libraries = append(group.libraries, libraryID)
 	}
 
-	kindPlaceholders := make([]string, len(kinds))
-	kindArgs := make([]any, 0, len(kinds))
-	for i, k := range kinds {
-		kindPlaceholders[i] = "?"
-		kindArgs = append(kindArgs, k)
+	var kindsJSON string
+	if len(kinds) > 0 {
+		encodedKinds, err := json.Marshal(kinds)
+		if err != nil {
+			return 0, err
+		}
+		kindsJSON = string(encodedKinds)
 	}
 
 	var totalPurged int64
 	for _, writer := range planeOrder {
 		group := byPlane[writer]
-		libPlaceholders := make([]string, len(group.libraries))
-		libArgs := make([]any, 0, len(group.libraries))
+		libIDs := make([]string, len(group.libraries))
 		for i, libraryID := range group.libraries {
-			libPlaceholders[i] = "?"
-			libArgs = append(libArgs, string(libraryID))
+			libIDs[i] = string(libraryID)
 		}
-		libIn := strings.Join(libPlaceholders, ",")
+		encodedLibs, err := json.Marshal(libIDs)
+		if err != nil {
+			return 0, err
+		}
+		libsJSON := string(encodedLibs)
 
 		tx, err := writer.BeginTx(ctx, nil)
 		if err != nil {
@@ -72,29 +77,27 @@ func (s *Store) PurgePluginData(ctx context.Context, libraries []LibraryID, kind
 		}
 		var purged int64
 		if len(kinds) > 0 {
-			args := make([]any, 0, len(libArgs)+len(kindArgs))
-			args = append(args, libArgs...)
-			args = append(args, kindArgs...)
-			// #nosec G202 -- placeholders are static "?" strings for bound library and entity kind params.
 			res, execErr := tx.ExecContext(ctx,
-				"DELETE FROM entity WHERE library_id IN ("+libIn+") AND kind IN ("+strings.Join(kindPlaceholders, ",")+")",
-				args...)
+				"DELETE FROM entity WHERE library_id IN (SELECT value FROM json_each(?)) AND kind IN (SELECT value FROM json_each(?))",
+				libsJSON, kindsJSON)
 			if execErr != nil {
 				_ = tx.Rollback()
 				return 0, execErr
 			}
 			purged, _ = res.RowsAffected()
 		}
-		mediaScopeQuery := " IN (SELECT id FROM media WHERE library_id IN (" + libIn + "))"
 		for _, table := range mediaFieldTables {
-			// #nosec G202 -- table comes from fixed mediaFieldTables and placeholders are static "?" strings.
-			if _, execErr := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE media_id"+mediaScopeQuery, libArgs...); execErr != nil {
+			// #nosec G202 -- table comes from fixed mediaFieldTables.
+			if _, execErr := tx.ExecContext(ctx,
+				"DELETE FROM "+table+" WHERE media_id IN (SELECT id FROM media WHERE library_id IN (SELECT value FROM json_each(?)))",
+				libsJSON); execErr != nil {
 				_ = tx.Rollback()
 				return 0, execErr
 			}
 		}
-		// #nosec G202 -- placeholders are static "?" strings.
-		if _, execErr := tx.ExecContext(ctx, "DELETE FROM media_field_provenance WHERE media_id"+mediaScopeQuery, libArgs...); execErr != nil {
+		if _, execErr := tx.ExecContext(ctx,
+			"DELETE FROM media_field_provenance WHERE media_id IN (SELECT id FROM media WHERE library_id IN (SELECT value FROM json_each(?)))",
+			libsJSON); execErr != nil {
 			_ = tx.Rollback()
 			return 0, execErr
 		}

@@ -129,6 +129,17 @@ require_current_registry() {
     || fail "workspace contract registry is not origin/main: $root/$WORKSPACE_CONTRACT_REGISTRY differs from that checkout's origin/main (behind, ahead or locally edited). Gate from a fresh layout (script/fresh-siblings.sh in the workspace, with this checkout inside it) or set BEAMFALL_WORKSPACE_ROOT"
 }
 
+# CORE-4787: a core-only checkout (the clean-checkout canary) has no private
+# workspace, so it cannot hold the registry. ALLOW_MISSING_NATIVE_REPOS=1 waives
+# that one absence, as it waives absent sibling checkouts elsewhere in the gate;
+# release mode refuses the waiver, and a registry that is found is still checked.
+waive_missing_workspace() {
+  [[ "${ALLOW_MISSING_NATIVE_REPOS:-0}" == 1 ]] || return 1
+  if [[ "${GATE_MODE:-}" == release || "${GITHUB_WORKFLOW:-}" == release-gate ]]; then
+    fail "release mode cannot waive a missing workspace registry (ALLOW_MISSING_NATIVE_REPOS=1)"
+  fi
+}
+
 resolve_workspace_registry() {
   local root="${BEAMFALL_WORKSPACE_ROOT:-}" common
   if [[ -z "$root" ]]; then
@@ -143,6 +154,9 @@ resolve_workspace_registry() {
       root="$(find_manifest_above "$common")" || root=""
     fi
   fi
+  if [[ -z "$root" ]] && waive_missing_workspace; then
+    return 3
+  fi
   [[ -n "$root" ]] \
     || fail "workspace contract registry unresolved: set BEAMFALL_WORKSPACE_ROOT to the workspace checkout holding $WORKSPACE_CONTRACT_REGISTRY (no $WORKSPACE_MANIFEST above $ROOT)"
   [[ -f "$root/$WORKSPACE_CONTRACT_REGISTRY" ]] \
@@ -151,7 +165,13 @@ resolve_workspace_registry() {
   printf '%s\n' "$root/$WORKSPACE_CONTRACT_REGISTRY"
 }
 
-WORKSPACE_REGISTRY="$(resolve_workspace_registry)"
+registry_status=0
+WORKSPACE_REGISTRY="$(resolve_workspace_registry)" || registry_status=$?
+if [[ "$registry_status" -eq 3 ]]; then
+  printf 'SKIP crossrepo-conformance: no workspace registry above %s; ALLOW_MISSING_NATIVE_REPOS=1 waives the private workspace checkout in a core-only gate\n' "$ROOT"
+  exit 0
+fi
+[[ "$registry_status" -eq 0 ]] || exit "$registry_status"
 printf 'REGISTRY workspace path=%s\n' "$WORKSPACE_REGISTRY"
 
 source_ref() {

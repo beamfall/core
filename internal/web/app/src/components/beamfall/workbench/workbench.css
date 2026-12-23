@@ -524,9 +524,10 @@ button.path-browser-crumb:hover {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-inline-start: 4px;
+  width: 24px;
+  height: 24px;
+  margin-block: -2px;
+  margin-inline-start: 2px;
   vertical-align: middle;
   border-radius: 999px;
   color: var(--text-muted);
@@ -603,4 +604,28 @@ button.path-browser-crumb:hover {
   .bf-help-tip-popup {
     border-color: var(--border-strong);
   }
+}
+
+/* Preserve the dense data register, with a clear row anchor for keyboard navigation. */
+:is(.manage-table, .console-table) tbody tr:focus-within {
+  background-color: var(--workspace-selection);
+}
+@media (pointer: coarse) {
+  :is(.manage-nav-link, .console-nav-link) {
+    min-block-size: 44px;
+  }
+}
+
+[data-slot="workspace-intro"] {
+  padding: clamp(0.875rem, 1.6vw, 1.375rem);
+  border-radius: var(--workspace-radius);
+  background: var(--workspace-panel);
+  border: 1px solid var(--border-hairline);
+  overflow-wrap: anywhere;
+}
+.icon-heading .icon-heading-title {
+  font-size: clamp(1.25rem, 2vw, 1.65rem);
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: -0.024em;
 }

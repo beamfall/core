@@ -183,3 +183,19 @@ describe("buildCastLoad", () => {
     );
   });
 });
+
+it.each([
+  "https://other.example/api/media/direct/token",
+  "https://user@relay.example/api/media/direct/token",
+  "/api/graphql",
+  "//other.example/live",
+])("refuses unsafe receiver stream or caption URL %s", (url) => {
+  const options = { origin: "https://relay.example", title: "Sample" };
+  expect(buildCastLoad({ streams: [{ url, kind: "direct-play" }] }, options)).toBe("no-route");
+  expect(
+    buildCastLoad(
+      { ...info, captionTracks: [{ url: url + ".vtt", format: "srt", language: "en", id: "bad" }] },
+      options,
+    ),
+  ).toBe("no-route");
+});

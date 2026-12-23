@@ -81,6 +81,7 @@ import {
 } from "./streamTracks";
 import { fadeBaseVolume } from "./trackFade";
 import { heardDuration, heardTime, isGaplessPlaying } from "./useGaplessAudio";
+import { clearViewerSeek, takeViewerSeek } from "./viewerSeek";
 import { getLeadPauseIntent, getWatchParty, partyNowMS } from "./watchPartyStore";
 import { expectedPositionMS } from "./watchPartySync";
 
@@ -864,7 +865,7 @@ export function usePlayer(
         profile?: string | null;
       } = {},
     ) => {
-      if (!video || !mediaID) return;
+      if (!video || !mediaID || video.error) return;
       const gaplessActive = isGaplessPlaying(video, mediaID);
       const effectiveVideoDuration = gaplessActive
         ? Math.max(
@@ -877,8 +878,14 @@ export function usePlayer(
       if (!queue?.active || queue.retiring) return;
       const multipart = multipartRef.current;
       const closing = kind === "stop" || kind === "unload";
+      const target = closing ? takeViewerSeek(video) : undefined;
+      const requested =
+        target !== undefined && presentedPositionRef.current !== null
+          ? (multipart?.position(target) ?? target * songScaleRef.current)
+          : undefined;
       const remaining = video.duration - video.currentTime;
       const nearFinalPartEnd =
+        target === undefined &&
         (kind === "pause" || closing) &&
         multipart?.isFinalPart() &&
         !video.seeking &&
@@ -887,12 +894,13 @@ export function usePlayer(
         remaining >= 0 &&
         remaining <= 30 &&
         playedWithin(video, 30);
-      if (closing && !nearFinalPartEnd) return;
+      if (closing && !nearFinalPartEnd && requested === undefined) return;
       if (queue.finalQueued && kind !== "end" && kind !== "unload") return;
 
       notePresentedPosition(video);
       const position =
         endPosition ??
+        requested ??
         (gaplessActive
           ? heardTime(video, mediaID) * songScaleRef.current
           : presentedPositionRef.current);
@@ -2088,7 +2096,8 @@ export function usePlayer(
 
     return () => {
       const keepPlay = retryFromRef.current?.mediaID === mediaID;
-      if (!keepPlay && multipartRef.current) reportProgress("stop", { video: boundVideo });
+      if (!keepPlay && !identity?.aborted) reportProgress("stop", { video: boundVideo });
+      if (boundVideo) clearViewerSeek(boundVideo);
       alive = false;
       negotiation.abort();
       switchRef.current = null;
@@ -2206,7 +2215,8 @@ export function usePlayer(
       if (video === activeVideo()) reportProgress();
     };
     const onSeeked = () => {
-      if (video !== activeVideo()) return;
+      if (video !== activeVideo() || video.seeking) return;
+      clearViewerSeek(video);
       const elemPos =
         Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : 0;
       audioPlayStartRef.current =
@@ -2255,6 +2265,7 @@ export function usePlayer(
     };
     const onPlaying = () => {
       if (video !== activeVideo()) return;
+      notePresentedPosition(video);
       recordAudioPlayStart(false);
       syncPlayed();
     };

@@ -152,6 +152,7 @@ export interface SourceItemArtwork {
  * Media; `kind` is a plugin display discriminant, never a schema identifier.
  */
 export interface SourceItem {
+  browseTitleKey?: string;
   id: string;
   kind: string;
   title: string;
@@ -161,6 +162,8 @@ export interface SourceItem {
   artwork?: SourceItemArtwork;
   /** Visible but blocked by a certification ceiling: it is listed, not playable. */
   locked?: boolean;
+  /** Reached by one of the Profile's Mutes, its own or a container's or tag's (ADR-0054). */
+  muted?: boolean;
   /** The acting Profile's playback state; absent when it has none. */
   engagement?: SourceItemEngagement;
   /**
@@ -865,14 +868,7 @@ export interface CreateLibraryResult {
 
 /** A library setup field type (ADR-0248); each has one generic renderer. */
 export type LibrarySetupFieldType =
-  | "text"
-  | "url"
-  | "url-list"
-  | "text-list"
-  | "select"
-  | "toggle"
-  | "secret"
-  | "header-list";
+  "text" | "url" | "url-list" | "text-list" | "select" | "toggle" | "secret" | "header-list";
 
 /** A setup field declared as an API credential (graph.LibrarySetupCredentialInfo). */
 export interface LibrarySetupCredentialInfo {
@@ -1729,10 +1725,7 @@ export interface FolderEntryInfo {
 }
 
 export type PathPickerRole =
-  | "libraryRoot"
-  | "incomingFolder"
-  | "downloadDestination"
-  | "backupDestination";
+  "libraryRoot" | "incomingFolder" | "downloadDestination" | "backupDestination";
 
 export interface PathPickerRootInfo {
   name: string;
@@ -2012,6 +2005,7 @@ export interface ConsoleConfigInfo {
    * them; optional so older fixtures compile.
    */
   sessionLifetimeDays?: number;
+  deviceExpiryDays?: number;
   adminSessionMinutes?: number;
   /**
    * Serve photos without location and device metadata (CORE-3805). Default
@@ -2088,6 +2082,7 @@ export interface PluginCatalogEntryInfo {
   official?: boolean;
   installed: boolean;
   installedVersion?: string;
+  updateAvailable?: boolean;
   staged: boolean;
   stale: boolean;
 }
@@ -3013,13 +3008,7 @@ export type HomeShelfStyle = "shelf" | "grid" | "list";
 export type HomeArtworkSlot = "auto" | "poster" | "landscape" | "square";
 export type HomeRandomSeedMode = "" | "session" | "hourly" | "daily";
 export type HomeShelfSourceType =
-  | "builtin"
-  | "rules"
-  | "playlist"
-  | "collection"
-  | "saved-filter"
-  | "library"
-  | "entity";
+  "builtin" | "rules" | "playlist" | "collection" | "saved-filter" | "library" | "entity";
 
 export interface SmartRuleNode {
   field?: string;

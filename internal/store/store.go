@@ -720,6 +720,12 @@ type ImportMediaFile struct {
 	// codec and frame size stay as they are instead of taking this import's
 	// path-derived placeholders. New files still take the placeholders.
 	KeepProbeFacts bool
+	// KeepParsedTitle preserves the title of an unchanged tagged file when
+	// this pass only has a filename fallback.
+	KeepParsedTitle bool
+	// TagHydrationMarker identifies a successful, authoritative tag parse.
+	// Replacing the bytes reopens hydration in the file import transaction.
+	TagHydrationMarker string
 	// VideoWidthHint/VideoHeightHint carry the probed frame size; 0 when the
 	// probe was unavailable (re-scans without FFmpeg keep the stored values).
 	VideoWidthHint  int
@@ -996,7 +1002,9 @@ type EntityFilter struct {
 // false. The graph layer additionally suppresses the field on the wire unless
 // the scope is Revealed — the absence is the privacy enforcement.
 type SourceItem struct {
-	ID MediaID
+	// BrowseTitleKey overrides the lowercased display title when merging sorted library pages.
+	BrowseTitleKey string
+	ID             MediaID
 	// rollUpMembers are the matched Media a rolled-up container item stands
 	// for (ContainerRollUp), so passive-rail mute filtering judges the
 	// container by its members exactly as the unrolled rail would.
@@ -1295,6 +1303,7 @@ type Store struct {
 	encryptedDBRoot            string
 	encryptedDBWorkingRoot     string
 	encryptedDBLifecycleEnable bool
+	encryptedDBStopping        bool
 	encryptedDBs               map[LibraryID]*encryptedLibraryDB
 	pendingSourceEnds          map[pendingSourceEnd]float64
 	// encDerivativeReconciler is the app-injected seam (nil by default) invoked
@@ -4097,7 +4106,7 @@ func (s *Store) MovedMediaFileByIdentity(ctx context.Context, libraryID LibraryI
 // taking its bytes. A missing row comes back live. It reports false, changing
 // nothing, when the row is gone, its Media is trashed, another live file holds
 // to, or another live file has since taken the row's slot (CORE-0701).
-func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, fingerprint, from, to string, identity FileIdentity, seenAt time.Time) (bool, error) {
+func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, fingerprint, from, to string, identity FileIdentity, seenAt time.Time, refreshTags bool) (bool, error) {
 	if libraryID == "" {
 		return false, errors.New("library ID is required")
 	}
@@ -4113,9 +4122,12 @@ func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, f
 	if err != nil {
 		return false, err
 	}
+	// Invalidate the stat fast path in the same write as a tag-aware move.
+	// If interrupted before import, the next scan must parse the new path.
 	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE media_file
 		SET path = ?, missing_at_ms = NULL, last_seen_at_ms = ?,
+		    mtime_ms = CASE WHEN ? THEN 0 ELSE mtime_ms END,
 		    stat_device = ?, stat_inode = ?, stat_ctime_ns = ?
 		WHERE content_fingerprint = ? AND path = ? AND provisional = 0
 		  AND media_id IN (SELECT id FROM media WHERE library_id = ? AND trashed_at_ms IS NULL)
@@ -4127,7 +4139,7 @@ func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, f
 		      AND (live.part_ordinal = media_file.part_ordinal
 		        OR (live.part_role = 'motion' AND media_file.part_role = 'motion'))
 		  ))
-	`, to, timeToMillis(seenAt), identity.Device, identity.Inode, identity.CtimeNS,
+	`, to, timeToMillis(seenAt), refreshTags, identity.Device, identity.Inode, identity.CtimeNS,
 		fingerprint, from, libraryID, to)
 	if err != nil {
 		return false, err
@@ -4444,8 +4456,17 @@ func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID Library
 		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy WHERE path = ?`, p.path); err != nil {
 			return err
 		}
-		// The copy has its own inode, so the recorded identity is cleared and
-		// the next scan matches on size and mtime.
+		// Keep the copy's stat but reopen path-derived tag hydration.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_field_int
+		    WHERE media_id = (SELECT media_id FROM media_file WHERE content_fingerprint = ?)
+		      AND EXISTS (SELECT 1 FROM media_field_provenance p
+		        WHERE p.media_id = media_field_int.media_id AND p.field = ? || media_field_int.field AND p.source = ?)
+		      AND NOT EXISTS (SELECT 1 FROM media_field_provenance p
+		        WHERE p.media_id = media_field_int.media_id AND p.field = media_field_int.field
+		          AND p.source IN (?, ?, ?))`, p.fingerprint, tagMarkerPrefix, MutationSourceScan,
+			MutationSourceManual, MutationSourceLocal, MutationSourceOperator); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE media_file
 			SET path = ?, size_bytes = ?, mtime_ms = ?, last_seen_at_ms = ?,
@@ -4517,6 +4538,40 @@ func (s *Store) MarkMediaFileMissing(ctx context.Context, libraryID LibraryID, p
 		return err
 	}
 	return tx.Commit()
+}
+
+// LiveFingerprintPath returns the current primary path for these bytes
+// within one library. A move across filesystems cannot use inode identity.
+func (s *Store) LiveFingerprintPath(ctx context.Context, libraryID LibraryID, fingerprint string) (string, error) {
+	return s.fingerprintPath(ctx, libraryID, fingerprint, false)
+}
+
+// RecoverableFingerprintPath includes missing files. Even a renamed
+// restore can recover its original Media ID from the fingerprint alone.
+func (s *Store) RecoverableFingerprintPath(ctx context.Context, libraryID LibraryID, fingerprint string) (string, error) {
+	return s.fingerprintPath(ctx, libraryID, fingerprint, true)
+}
+
+func (s *Store) fingerprintPath(ctx context.Context, libraryID LibraryID, fingerprint string, includeMissing bool) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return "", err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return "", err
+	}
+	var path string
+	err = plane.reader.QueryRowContext(ctx, `SELECT f.path FROM media_file f JOIN media m ON m.id=f.media_id
+        WHERE f.content_fingerprint=? AND (f.missing_at_ms IS NULL OR (? AND NOT EXISTS (
+            SELECT 1 FROM media_file live WHERE live.media_id = f.media_id AND live.missing_at_ms IS NULL
+              AND live.version_label = f.version_label AND live.part_ordinal = f.part_ordinal)))
+          AND m.library_id=? AND m.trashed_at_ms IS NULL`, fingerprint, includeMissing, libraryID).Scan(&path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return path, err
 }
 
 // KeepMediaFilesPresentUnder refreshes last_seen for the live files of a
@@ -4722,8 +4777,13 @@ func (s *Store) importMediaFileLocked(ctx context.Context, imported ImportMediaF
 	if plane.encrypted {
 		return media, file, nil
 	}
+	s.emitImportLocked(ctx, imported.LibraryID, media.ID, created, displaced, now)
+	return media, file, nil
+}
+
+func (s *Store) emitImportLocked(ctx context.Context, library LibraryID, media MediaID, created bool, displaced []MediaID, now time.Time) {
 	for _, id := range displaced {
-		if eventErr := s.appendMediaEventLocked(ctx, MediaEventDeleted, id, mediaDeletedPayload(imported.LibraryID), now); eventErr != nil {
+		if eventErr := s.appendMediaEventLocked(ctx, MediaEventDeleted, id, mediaDeletedPayload(library), now); eventErr != nil {
 			slog.Warn("media outbox event append failed", "kind", MediaEventDeleted, "media", id, "error", eventErr)
 		}
 	}
@@ -4735,10 +4795,9 @@ func (s *Store) importMediaFileLocked(ctx context.Context, imported ImportMediaF
 	if created {
 		kind = MediaEventCreated
 	}
-	if eventErr := s.appendMediaEventLocked(ctx, kind, media.ID, nil, now); eventErr != nil {
-		slog.Warn("media outbox event append failed", "kind", kind, "media", media.ID, "error", eventErr)
+	if eventErr := s.appendMediaEventLocked(ctx, kind, media, nil, now); eventErr != nil {
+		slog.Warn("media outbox event append failed", "kind", kind, "media", media, "error", eventErr)
 	}
-	return media, file, nil
 }
 
 // ImportMediaFileParts upserts one logical Media backed by many ordered Parts

@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -45,6 +46,7 @@ type StageConfirmation struct {
 }
 
 type StageBundleRequest struct {
+	RegistryID          string
 	Artifact            []byte
 	Envelope            []byte
 	Roots               PluginTrustRoots
@@ -55,6 +57,7 @@ type StageBundleRequest struct {
 }
 
 type InventoryEntry struct {
+	RegistryID     string                `json:"registry_id,omitempty"`
 	Artifact       []byte                `json:"artifact"`
 	Envelope       []byte                `json:"envelope,omitempty"`
 	ArtifactSHA256 string                `json:"artifact_sha256"`
@@ -65,8 +68,12 @@ type InventoryEntry struct {
 }
 
 type inventoryState struct {
-	SchemaVersion int              `json:"schema_version"`
-	Entries       []InventoryEntry `json:"entries"`
+	// The promotion ID survives preflight substitutions and identifies an
+	// already-committed staged file after an interrupted cleanup.
+	PromotionID   string                   `json:"promotion_id,omitempty"`
+	Excluded      []preflightExcludedEntry `json:"excluded,omitempty"`
+	SchemaVersion int                      `json:"schema_version"`
+	Entries       []InventoryEntry         `json:"entries"`
 }
 
 type inventoryHistory struct {
@@ -118,6 +125,7 @@ type bootRecoveryRollback struct {
 }
 
 type bootRecoveryState struct {
+	PromotionID     string                `json:"promotion_id,omitempty"`
 	SchemaVersion   int                   `json:"schema_version"`
 	PendingPromo    bool                  `json:"pending_promo,omitempty"`
 	Consecutive     int                   `json:"consecutive,omitempty"`
@@ -132,11 +140,6 @@ type preflightExcludedEntry struct {
 	Reason string         `json:"reason"`
 }
 
-type preflightExcludedState struct {
-	SchemaVersion int                      `json:"schema_version"`
-	Entries       []preflightExcludedEntry `json:"entries,omitempty"`
-}
-
 type Inventory struct {
 	dir        string
 	executable []Bundle
@@ -146,7 +149,6 @@ type Inventory struct {
 	trustVerifier        InventoryTrustVerifier
 	wasmPreflight        WASMPreflightFunc
 	recoveryAlertHandler RecoveryAlertHandler
-	preflightExcluded    []IncompatiblePlugin
 	active               inventoryState
 }
 
@@ -219,11 +221,6 @@ func OpenInventory(dir string, executable []Bundle, opts ...InventoryOption) (*I
 	if _, _, err := inventory.validate(state); err != nil {
 		return nil, fmt.Errorf("validate last-good plugin inventory: %w", err)
 	}
-	excluded, err := inventory.loadPreflightExcluded()
-	if err != nil {
-		return nil, fmt.Errorf("load preflight-excluded plugin inventory: %w", err)
-	}
-	inventory.preflightExcluded = excluded
 	return inventory, nil
 }
 
@@ -254,6 +251,7 @@ func (i *Inventory) Stage(req StageBundleRequest) (InventoryEntry, error) {
 		return InventoryEntry{}, err
 	}
 	entry := InventoryEntry{
+		RegistryID:     req.RegistryID,
 		Artifact:       append([]byte(nil), req.Artifact...),
 		Envelope:       append([]byte(nil), req.Envelope...),
 		ArtifactSHA256: digestHex,
@@ -269,11 +267,12 @@ func (i *Inventory) Stage(req StageBundleRequest) (InventoryEntry, error) {
 	if !found {
 		target = cloneInventoryState(i.active)
 	}
+	target.dropExcluded(bundle.ID)
 	target.Entries = upsertInventoryEntry(target.Entries, bundle.ID, entry)
 	if _, _, err := i.validate(target); err != nil {
 		return InventoryEntry{}, err
 	}
-	if err := saveInventoryState(i.stagedPath(), target); err != nil {
+	if err := i.saveStaged(target); err != nil {
 		return InventoryEntry{}, fmt.Errorf("stage plugin inventory: %w", err)
 	}
 	return entry, nil
@@ -294,6 +293,9 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 	if !found {
 		return current, false, nil
 	}
+	if staged.PromotionID != "" && staged.PromotionID == i.active.PromotionID {
+		return current, false, os.Remove(i.stagedPath())
+	}
 	candidate, _, err := i.validate(staged)
 	if err != nil {
 		return current, false, fmt.Errorf("reject staged plugin inventory: %w", err)
@@ -312,17 +314,15 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 			}
 		}
 	}
+	// Commit failed packages and the running set in the same atomic rename.
+	promoted.Excluded = append(staged.Excluded, excludedEntries...)
 	if err := i.pushHistory(i.active); err != nil {
 		return current, false, fmt.Errorf("record plugin inventory history: %w", err)
 	}
 	if err := saveInventoryState(i.activePath(), promoted); err != nil {
 		return current, false, fmt.Errorf("promote staged plugin inventory: %w", err)
 	}
-	if err := i.savePreflightExcluded(excludedEntries); err != nil {
-		return current, false, fmt.Errorf("persist preflight-excluded plugin inventory: %w", err)
-	}
 	i.active = cloneInventoryState(promoted)
-	i.preflightExcluded = incompatibleFromExcludedEntries(excludedEntries)
 	if err := i.markPendingPromotion(); err != nil {
 		return candidate, true, fmt.Errorf("record pending plugin promotion: %w", err)
 	}
@@ -380,7 +380,7 @@ func (i *Inventory) StageRemove(id ID) error {
 		target = cloneInventoryState(i.active)
 	}
 	filtered := make([]InventoryEntry, 0, len(target.Entries))
-	removed := false
+	removed := target.dropExcluded(id)
 	canonicalTarget := CanonicalID(id)
 	for _, entry := range target.Entries {
 		bundle, err := decodeInventoryBundle(entry.Artifact)
@@ -397,7 +397,7 @@ func (i *Inventory) StageRemove(id ID) error {
 	if _, _, err := i.validate(target); err != nil {
 		return err
 	}
-	if err := saveInventoryState(i.stagedPath(), target); err != nil {
+	if err := i.saveStaged(target); err != nil {
 		return fmt.Errorf("stage plugin removal: %w", err)
 	}
 	return nil
@@ -421,7 +421,7 @@ func (i *Inventory) StageRollback() (int, error) {
 	if _, _, err := i.validate(prev); err != nil {
 		return 0, fmt.Errorf("validate rollback snapshot: %w", err)
 	}
-	if err := saveInventoryState(i.stagedPath(), prev); err != nil {
+	if err := i.saveStaged(prev); err != nil {
 		return 0, fmt.Errorf("stage plugin rollback: %w", err)
 	}
 	if err := saveInventoryHistory(i.historyPath(), hist); err != nil {
@@ -438,8 +438,10 @@ func (i *Inventory) Incompatible() ([]IncompatiblePlugin, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(i.preflightExcluded) > 0 {
-		incompatible = append(incompatible, i.preflightExcluded...)
+	for _, failed := range incompatibleFromExcludedEntries(i.active.Excluded) {
+		if _, active := i.findActiveEntry(failed.Bundle.ID); !active {
+			incompatible = append(incompatible, failed)
+		}
 	}
 	return incompatible, nil
 }
@@ -463,6 +465,11 @@ func (i *Inventory) ActiveStandings() (map[ID]PluginStanding, error) {
 // integrity failure: it is returned as incompatible so a plugin-sdk bump never
 // stops startup or blocks a compatible staged replacement.
 func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlugin, error) {
+	for _, failed := range state.Excluded {
+		if _, err := validateInventoryEntry(failed.Entry); err != nil {
+			return nil, nil, err
+		}
+	}
 	if state.SchemaVersion != inventorySchemaVersion {
 		return nil, nil, fmt.Errorf("plugin inventory schema %d, want %d", state.SchemaVersion, inventorySchemaVersion)
 	}
@@ -487,7 +494,7 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 	}
 	// Incompatible entries still hold their plugin ID and kind names: they are
 	// part of the recorded inventory and come back once replaced.
-	if err := validateInventoryAdditions(executable, recorded, i.executableRefs); err != nil {
+	if err := validateInventoryAdditions(executable, recorded, state.Entries, i.executableRefs); err != nil {
 		return nil, nil, err
 	}
 	// The executable-owned set is compiled in, so an SDK mismatch there is a
@@ -504,37 +511,76 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 	return bundles, incompatible, nil
 }
 
-// validateInventoryAdditions enforces the SDK's cross-bundle rules over the
-// bundles the inventory ADDS: staged bundles are validated as a set, and each
-// one must not take a plugin ID or an entity-kind name the executable-owned set
-// already owns (kind names are a global namespace). The executable-owned set is
-// deliberately not re-validated as a set: it is fixed at the composition root,
-// Core has always admitted it as-is, and inventory contents cannot change it.
-// executableRefs are the executable-owned plugins' credential ref claims made
-// outside their bundles (WithExecutableCredentialRefs).
-func validateInventoryAdditions(executable, staged []Bundle, executableRefs map[ID][]string) error {
-	if err := sdk.ValidateBundles(staged); err != nil {
+// validateInventoryAdditions preserves the executable set as composed. Only
+// independent first-party registry bundles may share a kind, and
+// only with one another. An extension and its parent must always reach the
+// SDK together, even if the claimed parent declares no extension points.
+func validateInventoryAdditions(executable, staged []Bundle, entries []InventoryEntry, executableRefs map[ID][]string) error {
+	type kindShape struct {
+		archetype, ordering string
+		orphanGC            bool
+	}
+	type owner struct {
+		id     ID
+		shape  kindShape
+		shared bool
+	}
+	seen := make(map[ID]bool)
+	kinds := make(map[string]owner)
+	// Store indexes are keyed by bare (kind, field), even across plugins.
+	// Retain every claim: a third owner may repeat a field the second omits.
+	type fieldKey struct{ kind, name string }
+	type fieldShape struct {
+		fieldType string
+		sensitive bool
+	}
+	fields := make(map[fieldKey]fieldShape)
+	for _, b := range executable {
+		seen[b.ID] = true
+		for _, k := range b.EntityKinds {
+			kinds[k.Name] = owner{id: b.ID}
+		}
+	}
+	parents := make(map[ID]bool)
+	for _, b := range staged {
+		if b.Extends != nil {
+			parents[b.Extends.ParentPluginID] = true
+		}
+	}
+	// Every artifact has already passed per-bundle validation. Keep all
+	// graph participants and ordinary bundles under SDK set validation.
+	var strict []Bundle
+	for i, b := range staged {
+		if seen[b.ID] {
+			return fmt.Errorf("plugin %s: duplicate plugin ID across bundles", b.ID)
+		}
+		seen[b.ID] = true
+		e := entries[i]
+		// Ownership survives SDK changes. Stage checks compatibility for
+		// new artifacts and validate omits incompatible owners at load time.
+		shared := e.Origin == BundleOriginRegistry && e.Trust.State == PluginTrusted && e.Provenance == ProvenanceFirstParty &&
+			b.Extends == nil && len(b.ExtensionPoints) == 0 && !parents[b.ID]
+		if !shared {
+			strict = append(strict, b)
+		}
+		for _, k := range b.EntityKinds {
+			shape := kindShape{k.Archetype, k.OrderingSourceField, k.OrphanPolicy == "gc"}
+			if prev, ok := kinds[k.Name]; ok && (!prev.shared || !shared || prev.shape != shape) {
+				return fmt.Errorf("entity kind %q is declared by both plugin %s and plugin %s; kind names are a global namespace", k.Name, prev.id, b.ID)
+			}
+			kinds[k.Name] = owner{id: b.ID, shape: shape, shared: shared}
+			for _, f := range k.Fields {
+				key := fieldKey{k.Name, f.Name}
+				shape := fieldShape{f.Type, f.Sensitive}
+				if prev, ok := fields[key]; ok && prev != shape {
+					return fmt.Errorf("plugin %s: shared field %s.%s must agree on type and sensitivity", b.ID, k.Name, f.Name)
+				}
+				fields[key] = shape
+			}
+		}
+	}
+	if err := sdk.ValidateBundles(strict); err != nil {
 		return err
-	}
-	executableIDs := make(map[ID]bool, len(executable))
-	kindOwner := map[string]ID{}
-	for _, bundle := range executable {
-		executableIDs[bundle.ID] = true
-		for _, kind := range bundle.EntityKinds {
-			if _, taken := kindOwner[kind.Name]; !taken {
-				kindOwner[kind.Name] = bundle.ID
-			}
-		}
-	}
-	for _, bundle := range staged {
-		if executableIDs[bundle.ID] {
-			return fmt.Errorf("plugin %s: duplicate plugin ID across bundles", bundle.ID)
-		}
-		for _, kind := range bundle.EntityKinds {
-			if owner, taken := kindOwner[kind.Name]; taken {
-				return fmt.Errorf("entity kind %q is declared by both plugin %s and plugin %s; kind names are a global namespace", kind.Name, owner, bundle.ID)
-			}
-		}
 	}
 	return validateSetupCredentialRefClaims(executable, staged, executableRefs)
 }
@@ -781,8 +827,28 @@ func upsertInventoryEntry(entries []InventoryEntry, id ID, replacement Inventory
 	return append(out, replacement)
 }
 
+func (i *Inventory) saveStaged(state inventoryState) error {
+	state.PromotionID = rand.Text()
+	return saveInventoryState(i.stagedPath(), state)
+}
+
+func (s *inventoryState) dropExcluded(id ID) bool {
+	kept := s.Excluded[:0]
+	for _, item := range s.Excluded {
+		b, err := decodeInventoryBundle(item.Entry.Artifact)
+		if err != nil || CanonicalID(b.ID) != CanonicalID(id) {
+			kept = append(kept, item)
+		}
+	}
+	removed := len(kept) != len(s.Excluded)
+	s.Excluded = kept
+	return removed
+}
+
 func cloneInventoryState(state inventoryState) inventoryState {
-	return inventoryState{SchemaVersion: state.SchemaVersion, Entries: append([]InventoryEntry(nil), state.Entries...)}
+	state.Entries = append([]InventoryEntry(nil), state.Entries...)
+	state.Excluded = append([]preflightExcludedEntry(nil), state.Excluded...)
+	return state
 }
 
 func cloneCatalogEntry(entry *catalogindex.Entry) *catalogindex.Entry {
@@ -846,58 +912,6 @@ func (i *Inventory) activePath() string   { return filepath.Join(i.dir, "last-go
 func (i *Inventory) stagedPath() string   { return filepath.Join(i.dir, "staged.json") }
 func (i *Inventory) historyPath() string  { return filepath.Join(i.dir, "history.json") }
 func (i *Inventory) recoveryPath() string { return filepath.Join(i.dir, "boot-recovery.json") }
-func (i *Inventory) preflightExcludedPath() string {
-	return filepath.Join(i.dir, "preflight-excluded.json")
-}
-
-func (i *Inventory) loadPreflightExcluded() ([]IncompatiblePlugin, error) {
-	raw, err := os.ReadFile(i.preflightExcludedPath()) // #nosec G304 -- path is composed only by this package from its own inventory directory and fixed filename preflight-excluded.json.
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var state preflightExcludedState
-	if err := decoder.Decode(&state); err != nil {
-		return nil, err
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, errors.New("plugin preflight-excluded state has trailing JSON")
-	}
-	if state.SchemaVersion != inventorySchemaVersion {
-		return nil, fmt.Errorf("plugin preflight-excluded schema %d, want %d", state.SchemaVersion, inventorySchemaVersion)
-	}
-	valid := make([]preflightExcludedEntry, 0, len(state.Entries))
-	for _, item := range state.Entries {
-		if _, err := validateInventoryEntryWithVerifier(item.Entry, nil); err != nil {
-			return nil, err
-		}
-		valid = append(valid, item)
-	}
-	return incompatibleFromExcludedEntries(valid), nil
-}
-
-func (i *Inventory) savePreflightExcluded(entries []preflightExcludedEntry) error {
-	if len(entries) == 0 {
-		err := os.Remove(i.preflightExcludedPath())
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	state := preflightExcludedState{
-		SchemaVersion: inventorySchemaVersion,
-		Entries:       entries,
-	}
-	raw, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeStateFile(i.preflightExcludedPath(), raw)
-}
 
 func incompatibleFromExcludedEntries(entries []preflightExcludedEntry) []IncompatiblePlugin {
 	if len(entries) == 0 {
@@ -930,6 +944,7 @@ func (i *Inventory) findActiveEntry(id ID) (InventoryEntry, bool) {
 
 func (i *Inventory) preflightStagedWASM(staged inventoryState) (inventoryState, []preflightExcludedEntry, error) {
 	promoted := inventoryState{
+		PromotionID:   staged.PromotionID,
 		SchemaVersion: staged.SchemaVersion,
 		Entries:       make([]InventoryEntry, 0, len(staged.Entries)),
 	}
@@ -980,6 +995,13 @@ func (i *Inventory) BeginBoot() (BootRecoveryResult, error) {
 	}
 	if state.PendingRollback != nil {
 		return i.completePendingRollback(&state)
+	}
+	// The active rename may have completed just before a crash prevented
+	// recording the promotion. Recover it before counting this boot.
+	if i.active.PromotionID != "" && state.PromotionID != i.active.PromotionID {
+		state.PromotionID = i.active.PromotionID
+		state.PendingPromo = true
+		state.Consecutive = 0
 	}
 	if !state.PendingPromo {
 		return BootRecoveryResult{
@@ -1057,6 +1079,14 @@ func (i *Inventory) completePendingRollback(state *bootRecoveryState) (BootRecov
 	if target.SchemaVersion == 0 {
 		target.SchemaVersion = inventorySchemaVersion
 	}
+	// Never resurrect a quarantined promotion via a leftover staged file.
+	if staged, found, err := readInventoryState(i.stagedPath()); err != nil {
+		return BootRecoveryResult{}, err
+	} else if found && staged.PromotionID != "" && staged.PromotionID == state.PromotionID {
+		if err := os.Remove(i.stagedPath()); err != nil {
+			return BootRecoveryResult{}, err
+		}
+	}
 	if err := saveInventoryState(i.activePath(), target); err != nil {
 		return BootRecoveryResult{}, fmt.Errorf("revert plugin inventory to last-good: %w", err)
 	}
@@ -1068,6 +1098,7 @@ func (i *Inventory) completePendingRollback(state *bootRecoveryState) (BootRecov
 		return BootRecoveryResult{}, fmt.Errorf("update plugin inventory history during crash recovery: %w", err)
 	}
 	i.active = target
+	state.PromotionID = target.PromotionID
 
 	state.PendingPromo = false
 	state.Consecutive = 0
@@ -1152,6 +1183,7 @@ func (i *Inventory) markPendingPromotion() error {
 		return err
 	}
 	state.SchemaVersion = inventorySchemaVersion
+	state.PromotionID = i.active.PromotionID
 	state.PendingPromo = true
 	state.Consecutive = 0
 	return saveBootRecoveryState(i.recoveryPath(), state)

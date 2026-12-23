@@ -5,6 +5,7 @@ const EXCLUDED_VITE_PLUGINS = new Set([
   "beamfall-brand-splash",
   "beamfall-pack-locale-catalogs",
   "beamfall-sw",
+  "beamfall-dev-signin",
 ]);
 
 function flattenPlugins(plugins: unknown[]): unknown[] {

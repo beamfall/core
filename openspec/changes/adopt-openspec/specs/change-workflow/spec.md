@@ -53,12 +53,18 @@ authentication mechanics, or release evidence.
 ### Requirement: Validation and archive
 
 A change SHALL pass `openspec validate --strict` before review and SHALL be archived, with its
-spec delta applied to `openspec/specs/`, before its ticket is completed.
+spec delta applied to `openspec/specs/`, in the pull request that finishes its implementation.
 
-#### Scenario: Change lands
+#### Scenario: Implementation is finished
 
-- **WHEN** the implementation of a change has merged
-- **THEN** the change is moved to `openspec/changes/archive/` and its ticket is completed afterwards
+- **WHEN** the pull request that finishes a change is ready for its final review and gate
+- **THEN** it already moves the change to `openspec/changes/archive/`, and the ticket is completed
+  after it merges
+
+#### Scenario: Change spans several pull requests
+
+- **WHEN** a change is implemented in more than one pull request
+- **THEN** only the last one archives it
 
 #### Scenario: Validation fails
 

@@ -397,6 +397,53 @@ func TestT3StartWaiterRetriesAfterStarterDeadline(t *testing.T) {
 	}
 }
 
+// CORE-2722: reap can publish EOF while a far seek owns the start slot.
+// Its waiter must retry its own earlier segment instead of inheriting EOF.
+func TestEarlierSegmentSurvivesFarSeekSourceEnd(t *testing.T) {
+	s := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
+	key := SessionKey{SessionID: "early-waiter"}
+	if _, err := filePath720(s, key, masterPlaylistName); err != nil {
+		t.Fatal(err)
+	}
+	h := registeredSession(t, s, key)
+	rung, ok := h.rung("720p")
+	if !ok {
+		t.Fatal("missing 720p rung")
+	}
+
+	_, reap := scratchLatch(t)
+	s.mu.Lock()
+	h.predecessorWait = []<-chan struct{}{reap.ch}
+	s.mu.Unlock()
+	request := func(segment int) <-chan error {
+		ctx := &observedStartWait{Context: t.Context(), entered: make(chan struct{})}
+		done := make(chan error, 1)
+		go func() {
+			path := filepath.Join(h.dir, rung.ID, fmt.Sprintf("seg%05d.m4s", segment))
+			_, err := s.ensureRung(ctx, key, h, rung, segment, path, false)
+			done <- err
+		}()
+		waitScratchSignal(t, ctx.entered)
+		return done
+	}
+	far := request(12)
+	early := request(0)
+	s.mu.Lock()
+	h.noteSourceEndLocked(h.segmentStart(rung, 10))
+	s.mu.Unlock()
+	reap.open()
+
+	if err := waitScratchResult(t, far); !errors.Is(err, ErrSourceEnded) {
+		t.Fatalf("far seek = %v, want source end", err)
+	}
+	if err := waitScratchResult(t, early); err != nil {
+		t.Fatalf("earlier segment: %v", err)
+	}
+	if _, err := filePath720(s, key, "720p/seg00000.m4s"); err != nil {
+		t.Fatalf("serve earlier segment: %v", err)
+	}
+}
+
 type childlessArtifactTranscoder struct {
 	fakeTranscoder
 	started chan struct{}

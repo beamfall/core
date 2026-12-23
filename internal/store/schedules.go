@@ -132,6 +132,15 @@ func (s *Store) SetLibraryRoots(ctx context.Context, libraryID LibraryID, roots 
 	if err := libraryExistsTx(ctx, tx, libraryID); err != nil {
 		return err
 	}
+	if len(normalized) > 0 {
+		var bound bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM origin_library WHERE library_id=?)", libraryID).Scan(&bound); err != nil {
+			return err
+		}
+		if bound {
+			return ValidationError("a satellite library cannot have local roots")
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM library_roots WHERE library_id = ?`, libraryID); err != nil {
 		return err
 	}

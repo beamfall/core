@@ -9,8 +9,11 @@ export GATE_MODE=normal GITHUB_WORKFLOW=
 unset RACE_SHORT_ORDINARY_TIMEOUT RACE_SHORT_ORDINARY_P
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/gate-scope.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
+TMP="$(cd "$TMP" && pwd)"
+# Keep child scratch under the parent cleanup even on worker cancellation.
+export TMPDIR="$TMP" GOTMPDIR="$TMP"
 fail() { echo "gate_scope_test FAIL: $*" >&2; exit 1; }
 
 # Extract the functions under test from gate.sh verbatim.
@@ -25,12 +28,16 @@ awk '/^docker_daemon_available\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS
 awk '/^run_docker_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^macos_host\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^run_macos_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
+awk '/^run_compose_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^tonemap_docker_precondition\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
+awk '/^feature_coverage_ratchet\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 grep -q 'gate_release_mode()' "$FUNCS" && grep -q 'changed_paths()' "$FUNCS" \
   && grep -q 'configure_race_short_scope()' "$FUNCS" && grep -q 'scope_matches()' "$FUNCS" \
   && grep -q 'run_scoped_step()' "$FUNCS" && grep -q 'run_docker_step()' "$FUNCS" \
   && grep -q 'macos_host()' "$FUNCS" && grep -q 'run_macos_step()' "$FUNCS" \
+  && grep -q 'run_compose_step()' "$FUNCS" \
   && grep -q 'docker_daemon_available()' "$FUNCS" && grep -q 'tonemap_docker_precondition()' "$FUNCS" \
+  && grep -q 'feature_coverage_ratchet()' "$FUNCS" \
   || { echo "gate_scope_test: could not extract functions from gate.sh" >&2; exit 1; }
 grep -Fq 'run_scoped_step "support script tests" script ' "$ROOT/tools/gate/gate.sh" \
   && grep -Fq 'python3 script/check_contract_registry_test.py' "$ROOT/tools/gate/gate.sh" \
@@ -46,6 +53,30 @@ grep -Fq 'run_docker_step "pinned FFmpeg tone-map conformance" tonemap make ffmp
 smoke_steps="$(grep -Ec '^[[:space:]]*run[a-z_]*step .*make web-ui-e2e-smoke([[:space:]]|$)' "$ROOT/tools/gate/gate.sh" || true)"
 [[ "$smoke_steps" == "1" ]] \
   || { echo "gate_scope_test: gate.sh must run web-ui-e2e-smoke exactly once (found $smoke_steps)" >&2; exit 1; }
+
+# CORE-4736: the feature-coverage ratchet reads sibling checkouts, so it must run
+# before the multi-minute smoke and diagnose a missing sibling first.
+ratchet_line="$(grep -n '^[[:space:]]*run_step "feature-coverage ratchet"' "$ROOT/tools/gate/gate.sh" | head -1 | cut -d: -f1)"
+smoke_line="$(grep -n '^[[:space:]]*run_macos_step "web UI E2E smoke (pre-gate)"' "$ROOT/tools/gate/gate.sh" | head -1 | cut -d: -f1)"
+[[ -n "$ratchet_line" && -n "$smoke_line" && "$ratchet_line" -lt "$smoke_line" ]] \
+  || { echo "gate_scope_test: the feature-coverage ratchet must run before the web UI E2E smoke (ratchet=${ratchet_line:-none} smoke=${smoke_line:-none})" >&2; exit 1; }
+
+# CORE-4787: ALLOW_MISSING_NATIVE_REPOS=1 passes -allow-missing-repos to the
+# ratchet outside release mode, never otherwise, and release mode refuses it.
+ratchet_args() {  # <ALLOW_MISSING_NATIVE_REPOS> <GATE_MODE> -> featurecheck argv, or exit status
+  (
+    # shellcheck source=/dev/null
+    source "$FUNCS"
+    go() { shift 2; printf '%s\n' "$*"; }
+    ALLOW_MISSING_NATIVE_REPOS="$1" GATE_MODE="$2" GITHUB_WORKFLOW= feature_coverage_ratchet 2>/dev/null
+  ) || echo "status=$?"
+}
+[[ "$(ratchet_args 1 normal)" == *" -allow-missing-repos" ]] \
+  || fail "ALLOW_MISSING_NATIVE_REPOS=1 must pass -allow-missing-repos to the ratchet"
+[[ "$(ratchet_args 0 normal)" != *allow-missing-repos* ]] \
+  || fail "the ratchet must stay strict without ALLOW_MISSING_NATIVE_REPOS=1"
+[[ "$(ratchet_args 1 release)" == "status=1" ]] \
+  || fail "release mode must refuse ALLOW_MISSING_NATIVE_REPOS=1 for the ratchet"
 
 # --- GATE-PREFLIGHT-1: the cheap fail-fast lane ------------------------------
 #
@@ -109,6 +140,7 @@ patterns = (
     re.compile(r'^run_scoped_step "([^"$]+)" \S+ (.+)$'),
     re.compile(r'^run_docker_step "([^"$]+)" \S+ (.+)$'),
     re.compile(r'^run_macos_step "([^"$]+)" \S+ (.+)$'),
+    re.compile(r'^run_compose_step "([^"$]+)" (.+)$'),
     re.compile(r'^start_parallel_step \S+ "([^"$]+)" (.+)$'),
 )
 inventory = []
@@ -138,6 +170,7 @@ excluded = {
     "go test + line-coverage ratchet",
     "playback transcode latency budgets",
     "pinned FFmpeg tone-map conformance",
+    "Live TV Dev tagged tests",
     "race-prove",
     "race-short",
     "certification demo server test",
@@ -321,9 +354,13 @@ if [ "\${1:-}" = test ]; then
   if [ "\${RACE_TEST_EXECUTE:-0}" != 1 ]; then
     exit 0
   fi
-  if [ "\${2:-}\${4:-}" = "-race-list" ] && [ -n "\${RACE_TEST_PHANTOM:-}" ]; then
-    "$REAL_GO" "\$@" || exit \$?
-    printf '%s\n' "\$RACE_TEST_PHANTOM"
+  # Reuse the gate's compiled dependencies, never a cached test result.
+  # Record the exact discovery command above before forcing a fresh listing.
+  if [ "\${2:-}\${4:-}" = "-race-list" ]; then
+    "$REAL_GO" test -count=1 "\${@:2}" || exit \$?
+    if [ -n "\${RACE_TEST_PHANTOM:-}" ]; then
+      printf '%s\n' "\$RACE_TEST_PHANTOM"
+    fi
     exit 0
   fi
   # A promoted shard can be killed before go test reports its package, and
@@ -359,8 +396,7 @@ chmod +x "$RACE_SHIM/go"
 
 RACE_TEST_LOG="$TMP/race-test.log"
 RACE_EVIDENCE="$TMP/race-evidence"
-GOCACHE="$TMP/go-cache"
-export GOCACHE RACE_TEST_LOG
+export RACE_TEST_LOG
 : >"$RACE_TEST_LOG"
 ( cd "$RACE_REPO" && PATH="$RACE_SHIM:$PATH" AGENT_EVIDENCE_DIR="$RACE_EVIDENCE" \
     GATE_DIFF_BASE="$RACE_BASE" GATE_DIFF_HEAD=HEAD script/race-test.sh short ) \
@@ -404,6 +440,13 @@ RACE_GRAPH_BASE="$(git -C "$RACE_REPO" rev-parse HEAD)"
 printf '\n// changed graph\n' >>"$RACE_REPO/internal/graph/graph.go"
 git -C "$RACE_REPO" add internal/graph/graph.go
 git -C "$RACE_REPO" -c user.name=t -c user.email=t@e.com commit -qm change-graph
+
+promoted_cases() {
+set +m
+trap 'exit 143' TERM
+RACE_REPO="$TMP/promoted-repo"
+RACE_TEST_LOG="$TMP/promoted.log"
+RACE_EVIDENCE="$TMP/promoted-evidence"
 : >"$RACE_TEST_LOG"
 ( cd "$RACE_REPO" && PATH="$RACE_SHIM:$PATH" AGENT_EVIDENCE_DIR="$RACE_EVIDENCE" \
     GATE_DIFF_BASE="$RACE_GRAPH_BASE" GATE_DIFF_HEAD=HEAD RACE_TEST_EXECUTE=1 \
@@ -515,6 +558,12 @@ if [ "$(wc -l <"$RACE_TEST_LOG" | tr -d ' ')" -ne 1 ] \
   fail "race-short did not execute graph with the exact unsharded promoted arguments"
 fi
 
+: >"$TMP/promoted.ok"
+}
+
+remaining_cases() {
+set +m
+trap 'exit 143' TERM
 # A changed non-Go file consumed through go:embed also invalidates diff scope.
 printf 'changed\n' >"$RACE_REPO/internal/embedder/asset.txt"
 git -C "$RACE_REPO" add internal/embedder/asset.txt
@@ -825,7 +874,9 @@ run_dispatch() {  # run_dispatch <logfile> <outfile> [env assignments...]
   local log="$1" out="$2"
   shift 2
   : >"$log"
-  env -u GATE_PREFLIGHT BEAMFALL_GATE_CAPACITY_HELD=1 GATE_PROCESS_SUPERVISED=1 \
+  # GATE_LINUX comes from `make gate-linux`; it would turn the compose step into a SKIP
+  # on a host without Compose, so the stubbed full gate would never record it.
+  env -u GATE_PREFLIGHT -u GATE_LINUX BEAMFALL_GATE_CAPACITY_HELD=1 GATE_PROCESS_SUPERVISED=1 \
     BEAMFALL_GATE_FIXTURE_GUARDED=1 \
     AGENT_EVIDENCE_DIR="$TMP/dispatch-evidence" GATE_DISPATCH_LOG="$log" \
     "$@" "$DISPATCH_GATE" >"$out" 2>&1
@@ -1078,7 +1129,17 @@ smoke_step="web UI E2E smoke (pre-gate)"
   || fail "web smoke must run on macOS for a web change"
 grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e' <<<"$(smoke_dispatch yes docs/note.md)" \
   || fail "web smoke on macOS must keep its webe2e scope skip for an unrelated change"
-for candidate in "" docs/note.md internal/web/app/src/main.tsx Makefile; do
+# Off macOS a change the smoke cannot reach keeps the ordinary scope skip (CORE-4852: a routed
+# gate then runs no smoke on the Mac); the rest skip as macOS-only.
+for candidate in "" docs/note.md; do
+  output="$(smoke_dispatch no "$candidate")"
+  grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e' <<<"$output" \
+    || fail "web smoke off macOS must keep its webe2e scope skip: ${candidate:-<no diff>}"
+  grep -Fqx "SKIP $smoke_step elapsed_s=0 (no webe2e changes)" <<<"$output" \
+    || fail "web smoke off macOS out of scope did not print the scope SKIP: ${candidate:-<no diff>}"
+  if grep -q '^RUN' <<<"$output"; then fail "web smoke ran off macOS: ${candidate:-<no diff>}"; fi
+done
+for candidate in internal/web/app/src/main.tsx Makefile; do
   output="$(smoke_dispatch no "$candidate")"
   grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e:not-macos' <<<"$output" \
     || fail "web smoke off macOS did not record scope SKIP evidence: ${candidate:-<no diff>}"
@@ -1191,12 +1252,6 @@ fi
 # (Colima mounts /private/tmp files as empty directories) and leave no scratch
 # directory in the worktree.
 (
-  wt_base="$TMP"
-  if [ -d /private/tmp ] && [ -w /private/tmp ]; then
-    wt_base=/private/tmp
-  fi
-  wt="$(mktemp -d "$wt_base/beamfall-tonemap-wt.XXXXXX")"
-  trap 'rm -rf "$wt"' EXIT
   mkdir -p "$wt/tools/gate"
   cp "$ROOT/tools/gate/ffmpeg-tonemap-conforming.sh" "$wt/tools/gate/ffmpeg-tonemap-conforming.sh"
   : >"$wt/Dockerfile"
@@ -1432,4 +1487,44 @@ git -C "$REPO" update-ref refs/heads/moving-head "$head"
   GATE_BASE_SHA="$base" GATE_HEAD_SHA="$head" scope_matches web
 ) || fail "revision diff failure must fail open"
 
+: >"$TMP/remaining.ok"
+}
+
+# Freeze the graph commit before the other worker changes the embed input,
+# module and refs. Copy .git too so neither worker can move the other's HEAD.
+cp -R "$RACE_REPO" "$TMP/promoted-repo"
+# The tone-map probe needs a real /private/tmp worktree on macOS. Its
+# worker cannot run an EXIT trap when the process group is killed.
+wt_base="$TMP"
+if [ -d /private/tmp ] && [ -w /private/tmp ]; then
+  wt_base=/private/tmp
+fi
+wt="$(mktemp -d "$wt_base/beamfall-tonemap-wt.XXXXXX")"
+trap 'rm -rf "$TMP" "$wt"' EXIT
+
+cancel_cases() {
+  trap '' HUP INT TERM
+  # race-test.sh owns additional process groups. Let its TERM/EXIT traps
+  # retire them before the parent removes the repositories and scratch.
+  kill -TERM %1 2>/dev/null || true
+  kill -TERM %2 2>/dev/null || true
+  wait
+  for pid in "$promoted_pid" "$remaining_pid"; do
+    [ -n "$pid" ] || continue
+    while kill -0 -- "-$pid" 2>/dev/null; do sleep 0.05; done
+  done
+  exit 1
+}
+promoted_pid=
+remaining_pid=
+trap cancel_cases HUP INT TERM
+# Give each worker a process group. Run outside conditionals to keep errexit
+# active and require end markers even if Bash 3.2 exits zero on a shell abort.
+set -m
+promoted_cases & promoted_pid=$!
+remaining_cases & remaining_pid=$!
+rc=0
+wait "$promoted_pid" || rc=1
+wait "$remaining_pid" || rc=1
+[ "$rc" = 0 ] && [ -f "$TMP/promoted.ok" ] && [ -f "$TMP/remaining.ok" ] || exit 1
 echo "gate_scope_test: OK"

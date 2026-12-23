@@ -173,6 +173,11 @@ func TestAudioCopyRestartsLandOnPlaylistTimes(t *testing.T) {
 				t.Fatal(err)
 			}
 			init := filepath.Join(filepath.Dir(path), initSegmentName)
+			// The media request can finish before the separate init upload.
+			// Wait on disk so the probe cannot start a different encoder.
+			if err := waitForFile(t.Context(), init); err != nil {
+				t.Fatalf("%s segment %d: waiting for initialization: %v", name, segment, err)
+			}
 			// Segment 0 starts at 0 in the playlist, but its video can only
 			// start at the source's first keyframe; later segments start at
 			// their keyframe on both.

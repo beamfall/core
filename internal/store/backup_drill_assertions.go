@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -112,6 +113,11 @@ func compareWithSnapshot(ctx context.Context, restored *sql.DB, snapshotPath str
 	if err != nil {
 		return 0, err
 	}
+	if _, ok := want["auth_session"]; ok {
+		if err := checkRestoredSessions(ctx, snapshot, restored); err != nil {
+			return 0, err
+		}
+	}
 	names := make([]string, 0, len(want))
 	for name := range want {
 		names = append(names, name)
@@ -138,6 +144,38 @@ func compareWithSnapshot(ctx context.Context, restored *sql.DB, snapshotPath str
 		}
 	}
 	return len(names), nil
+}
+
+// Compare equal-version catalogs only. The ordinary checksum covers
+// session identities, durable bindings and the row count.
+func checkRestoredSessions(ctx context.Context, snapshot, restored *sql.DB) error {
+	old, err := snapshot.QueryContext(ctx, "SELECT reveal_generation FROM auth_session ORDER BY id")
+	if err != nil {
+		return err
+	}
+	defer old.Close()
+	fresh, err := restored.QueryContext(ctx, "SELECT reveal_generation, revealed = 0 AND admin_until_ms IS NULL FROM auth_session ORDER BY id")
+	if err != nil {
+		return err
+	}
+	defer fresh.Close()
+	for fresh.Next() {
+		var before, after []byte
+		var locked bool
+		if !old.Next() {
+			return errors.Join(old.Err(), errors.New("table auth_session has additional rows"))
+		}
+		if err := old.Scan(&before); err != nil {
+			return err
+		}
+		if err := fresh.Scan(&after, &locked); err != nil {
+			return err
+		}
+		if !locked || len(after) != 32 || bytes.Equal(before, after) {
+			return errors.New("table auth_session temporary authorization was not reset")
+		}
+	}
+	return errors.Join(old.Err(), fresh.Err())
 }
 
 // restoreClearedTables are emptied by a restore before it publishes: a
@@ -209,6 +247,17 @@ func checksumTable(ctx context.Context, db *sql.DB, table string) (tableChecksum
 		}
 		if len(columns) == 0 {
 			return tableChecksum{}, nil
+		}
+		// Check temporary authority separately. Retain every other column,
+		// including any future durable session attributes, in the checksum.
+		if table == "auth_session" {
+			keep := columns[:0]
+			for _, name := range columns {
+				if name != "admin_until_ms" && name != "revealed" && name != "reveal_generation" {
+					keep = append(keep, name)
+				}
+			}
+			columns = keep
 		}
 		quoted := make([]string, len(columns))
 		for i, column := range columns {

@@ -25,6 +25,7 @@ export {
   unhideItem,
   useHiddenItems,
   useHiddenKey,
+  useHideChanges,
   useHideWatched,
   useItemHide,
 } from "./hiddenItems";

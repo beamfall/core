@@ -114,12 +114,13 @@ type SessionInfo struct {
 
 // SourceItem is one rendered item returned by a Section Source.
 type SourceItem struct {
-	ID           string            `json:"id"`
-	LibraryID    string            `json:"libraryID,omitempty"`
-	Kind         string            `json:"kind"`
-	Title        string            `json:"title"`
-	Summary      string            `json:"summary,omitempty"`
-	ArtworkSlots map[string]string `json:"artworkSlots,omitempty"`
+	BrowseTitleKey string            `json:"browseTitleKey,omitempty"`
+	ID             string            `json:"id"`
+	LibraryID      string            `json:"libraryID,omitempty"`
+	Kind           string            `json:"kind"`
+	Title          string            `json:"title"`
+	Summary        string            `json:"summary,omitempty"`
+	ArtworkSlots   map[string]string `json:"artworkSlots,omitempty"`
 	// Artwork is present only when the item really has stored artwork —
 	// clients render the fallback frame on absence instead of probing
 	// by-convention URLs for 404s.
@@ -7848,6 +7849,21 @@ func (h *Handler) setClientPref(ctx context.Context, scope auth.Scope, req reque
 	key := stringVar(req, "key")
 	value := stringVar(req, "value")
 	now := time.Now().UTC()
+	// This operation key deliberately lacks a namespace separator. Older
+	// servers reject it instead of storing a batch as a regular preference.
+	if key == "circles-library-v1" {
+		var update struct {
+			Expected map[string]string `json:"expected"`
+			Changes  map[string]string `json:"changes"`
+		}
+		if err := json.Unmarshal([]byte(value), &update); err != nil {
+			return ClientPrefInfo{}, clientError("invalid library binding update")
+		}
+		if err := h.store.SaveCircleBindings(ctx, scope.ProfileID, update.Expected, update.Changes, now); err != nil {
+			return ClientPrefInfo{}, err
+		}
+		return ClientPrefInfo{Key: key, UpdatedAt: now.Format(time.RFC3339)}, nil
+	}
 	if err := h.store.SetClientPref(ctx, scope.ProfileID, key, value, now); err != nil {
 		return ClientPrefInfo{}, err
 	}
@@ -8303,6 +8319,7 @@ var queryFields = map[string]bool{
 	"engagementcounter":      true, // ADULT-1 (ADR-0027 D1): own per-Profile engagement counter (count + history)
 	"profilesessions":        true,
 	"libraryhealth":          true,
+	"pluginhealth":           true,
 	"trashedlibraries":       true, // CORE-1201: deleted Libraries that can still be restored
 	"webhooks":               true, // CORE-1697: console-managed outbound notification endpoints
 	"webhookdeliveries":      true, // CORE-1697: webhook delivery log
@@ -8582,6 +8599,7 @@ var mutationFields = map[string]bool{
 	"revealbackupkey":                    true, // CORE-2032: reveal the backup key to save
 	"acknowledgebackupkey":               true, // CORE-2032: confirm the backup key is saved
 	"acknowledgebackupbanner":            true, // CORE-0778: dismiss a backup failure banner
+	"acknowledgepluginrecovery":          true,
 	"setbackupupgradegate":               true, // CORE-0778: soft or hard update gate
 	"verifybackupnow":                    true, // CORE-0778: run the restore drill
 	"scanlibrary":                        true,
@@ -8950,6 +8968,8 @@ var adminFields = map[string]bool{
 	"scanestimate": true,
 	// Library Health Dashboard (ADR-0042 §2.1 — Admin Session)
 	"libraryhealth":                      true,
+	"pluginhealth":                       true,
+	"acknowledgepluginrecovery":          true,
 	"libraryhealthissues":                true,
 	"libraryhealthitems":                 true,
 	"libraryduplicategroups":             true,

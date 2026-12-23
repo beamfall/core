@@ -10,10 +10,10 @@ export const libraryTrashStrings = {
   en: {
     recentlyDeleted: "Recently deleted",
     recentlyDeletedLead:
-      "Deleted libraries wait here until the removal date shown on each one, then are removed for good. A library that holds the only copy of its media stays until you restore it. Restoring brings back its media, watch history and settings exactly as they were.",
+      "If automatic cleanup is enabled, Beamfall can permanently remove each library once its retention period ends on the date shown. A library that holds the only copy of its media stays until you restore it. Restoring brings back its media, watch history and settings exactly as they were.",
     deletedLibraryWhen: "Deleted {date}",
     deletedLibraryItems: "Media items: {count, number}",
-    deletedLibraryPurgeAfter: "Removed for good on {date}",
+    deletedLibraryPurgeAfter: "Eligible for automatic removal from {date}",
     deletedLibraryKept: "Kept until you restore it",
     restoreLibraryNamed: "Restore {library}",
     restoreLibraryBusy: "Restoring…",
@@ -55,10 +55,10 @@ export const libraryTrashStrings = {
   fr: {
     recentlyDeleted: "Supprimées récemment",
     recentlyDeletedLead:
-      "Les bibliothèques supprimées restent ici pendant 30 jours, puis sont retirées définitivement. Une bibliothèque qui détient la seule copie de ses médias reste jusqu’à sa restauration. La restauration rétablit ses médias, son historique de lecture et ses réglages tels qu’ils étaient.",
+      "Si le nettoyage automatique est activé, Beamfall peut supprimer définitivement chaque bibliothèque à la fin de sa période de conservation, à la date indiquée. Une bibliothèque qui détient la seule copie de ses médias reste jusqu’à sa restauration. La restauration rétablit ses médias, son historique de lecture et ses réglages tels qu’ils étaient.",
     deletedLibraryWhen: "Supprimée le {date}",
     deletedLibraryItems: "Éléments multimédias : {count, number}",
-    deletedLibraryPurgeAfter: "Suppression définitive le {date}",
+    deletedLibraryPurgeAfter: "Suppression automatique possible à partir du {date}",
     deletedLibraryKept: "Conservée jusqu’à sa restauration",
     restoreLibraryNamed: "Restaurer {library}",
     restoreLibraryBusy: "Restauration…",
@@ -101,10 +101,10 @@ export const libraryTrashStrings = {
   de: {
     recentlyDeleted: "Zuletzt gelöscht",
     recentlyDeletedLead:
-      "Gelöschte Bibliotheken bleiben 30 Tage hier und werden dann endgültig entfernt. Eine Bibliothek, die die einzige Kopie ihrer Medien enthält, bleibt, bis du sie wiederherstellst. Beim Wiederherstellen kehren Medien, Wiedergabeverlauf und Einstellungen genau so zurück, wie sie waren.",
+      "Wenn die automatische Bereinigung aktiviert ist, kann Beamfall jede Bibliothek nach Ablauf der Aufbewahrungsfrist ab dem angegebenen Datum endgültig entfernen. Eine Bibliothek, die die einzige Kopie ihrer Medien enthält, bleibt, bis du sie wiederherstellst. Beim Wiederherstellen kehren Medien, Wiedergabeverlauf und Einstellungen genau so zurück, wie sie waren.",
     deletedLibraryWhen: "Gelöscht am {date}",
     deletedLibraryItems: "Medienelemente: {count, number}",
-    deletedLibraryPurgeAfter: "Wird am {date} endgültig entfernt",
+    deletedLibraryPurgeAfter: "Automatische Löschung ab {date} möglich",
     deletedLibraryKept: "Bleibt erhalten, bis sie wiederhergestellt wird",
     restoreLibraryNamed: "{library} wiederherstellen",
     restoreLibraryBusy: "Wird wiederhergestellt…",
@@ -150,10 +150,10 @@ export const libraryTrashStrings = {
   es: {
     recentlyDeleted: "Eliminadas recientemente",
     recentlyDeletedLead:
-      "Las bibliotecas eliminadas permanecen aquí durante 30 días y después se quitan definitivamente. Una biblioteca que guarda la única copia de su contenido se queda hasta que la restaures. Al restaurarla vuelven su contenido, su historial de reproducción y sus ajustes tal como estaban.",
+      "Si la limpieza automática está activada, Beamfall puede eliminar definitivamente cada biblioteca cuando termine su periodo de conservación en la fecha indicada. Una biblioteca que guarda la única copia de su contenido se queda hasta que la restaures. Al restaurarla vuelven su contenido, su historial de reproducción y sus ajustes tal como estaban.",
     deletedLibraryWhen: "Eliminada el {date}",
     deletedLibraryItems: "Elementos multimedia: {count, number}",
-    deletedLibraryPurgeAfter: "Se eliminará definitivamente el {date}",
+    deletedLibraryPurgeAfter: "Eliminación automática posible a partir del {date}",
     deletedLibraryKept: "Se conserva hasta que la restaures",
     restoreLibraryNamed: "Restaurar {library}",
     restoreLibraryBusy: "Restaurando…",
@@ -196,10 +196,10 @@ export const libraryTrashStrings = {
   pt: {
     recentlyDeleted: "Excluídas recentemente",
     recentlyDeletedLead:
-      "As bibliotecas excluídas ficam aqui por 30 dias e depois são removidas de vez. Uma biblioteca que guarda a única cópia da sua mídia fica até você restaurá-la. Restaurar traz de volta a mídia, o histórico de reprodução e os ajustes exatamente como estavam.",
+      "Se a limpeza automática estiver ativada, o Beamfall poderá remover cada biblioteca de vez quando o período de retenção terminar na data indicada. Uma biblioteca que guarda a única cópia da sua mídia fica até você restaurá-la. Restaurar traz de volta a mídia, o histórico de reprodução e os ajustes exatamente como estavam.",
     deletedLibraryWhen: "Excluída em {date}",
     deletedLibraryItems: "Itens de mídia: {count, number}",
-    deletedLibraryPurgeAfter: "Será removida definitivamente em {date}",
+    deletedLibraryPurgeAfter: "Remoção automática possível a partir de {date}",
     deletedLibraryKept: "Mantida até você restaurá-la",
     restoreLibraryNamed: "Restaurar {library}",
     restoreLibraryBusy: "Restaurando…",

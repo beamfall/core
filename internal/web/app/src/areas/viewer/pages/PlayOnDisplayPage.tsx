@@ -1,6 +1,6 @@
 import { Pause, Play, Square, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { InlineAlert, PageContainer, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -13,9 +13,7 @@ import { displayErrorText, displayPresenceText } from "../remote/PlayOnButton";
 import "../remote/remote.css";
 
 type Lookup =
-  | { kind: "loading" }
-  | { kind: "missing" }
-  | { kind: "found"; display: PlayerDisplayInfo };
+  { kind: "loading" } | { kind: "missing" } | { kind: "found"; display: PlayerDisplayInfo };
 
 const REVALIDATE_MS = 15_000;
 
@@ -119,7 +117,13 @@ export function PlayOnDisplayPage() {
               {t("playerDisplayLoading")}
             </p>
           ) : lookup.kind === "missing" ? (
-            <InlineAlert tone="danger">{t("playerDisplayNotAvailable")}</InlineAlert>
+            // The same way out in every missing case, so it says nothing about why.
+            <div className="flex flex-col items-start gap-4">
+              <InlineAlert tone="danger">{t("playerDisplayNotAvailable")}</InlineAlert>
+              <Button variant="outline" size="sm" asChild>
+                <Link to="/">{t("tabHome")}</Link>
+              </Button>
+            </div>
           ) : (
             <DisplayCard display={lookup.display} send={send} />
           )}

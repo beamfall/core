@@ -32,9 +32,7 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write # create the GitHub Release and upload artifacts
-  actions: read # fetch the exact green release-gate evidence for this commit
+permissions: {}
 
 jobs:
   build:
@@ -128,6 +126,8 @@ jobs:
   # Never run the web dependency tree on the runner holding the signing keys.
   attest:
     needs: build
+    permissions:
+      contents: write # publish the signed release artifacts
     runs-on: ubuntu-latest
     outputs:
       release_pin: ${{ steps.prepare.outputs.release_pin }}
@@ -187,7 +187,7 @@ jobs:
           script/source-artifact-check.sh script/dist
 
       - name: publish release artifacts
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: |
             script/dist/*.tar.gz

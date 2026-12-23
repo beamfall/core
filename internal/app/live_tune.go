@@ -37,6 +37,11 @@ type liveOriginOpener struct {
 }
 
 func (o liveOriginOpener) OpenLive(ctx context.Context, origin plugin.LiveOrigin) (io.ReadCloser, error) {
+	if len(origin.Headers) == 0 {
+		if stream, ok, err := developmentOrigin(ctx, origin.URL); ok {
+			return stream.Body, err
+		}
+	}
 	headers := make([]scrape.LiveOriginHeader, len(origin.Headers))
 	for i, h := range origin.Headers {
 		headers[i] = scrape.LiveOriginHeader{Name: h.Name, Value: h.Value}

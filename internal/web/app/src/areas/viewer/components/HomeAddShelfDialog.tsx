@@ -1,4 +1,5 @@
 import { Sparkles, X } from "lucide-react";
+import { HOME_FEEDS } from "@/areas/viewer/lib/homeShelfLabels";
 import { Button } from "@/components/ui/button";
 import type { HomeFilterSchemaInfo, HomeShelf } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -13,23 +14,13 @@ function makeShelfID(): string {
   return "hs_" + Math.random().toString(16).slice(2, 14);
 }
 
-const BUILTIN_FEEDS = [
-  { kind: "continue-watching", title: "Continue Watching" },
-  { kind: "next-up", title: "Up Next" },
-  { kind: "continue-listening", title: "Continue Listening" },
-  { kind: "watchlist", title: "Watchlist" },
-  { kind: "recently-added", title: "Recently Added" },
-  { kind: "most-played", title: "Your Most-Played" },
-  { kind: "favorites", title: "Favorites" },
-];
-
 export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShelfDialogProps) {
   const t = useT();
 
   function addSplitRecentlyAdded() {
     const shelves: HomeShelf[] = schema.libraries.map((lib) => ({
       id: makeShelfID(),
-      title: `Recently Added — ${lib.title}`,
+      title: t("homeStudioRecentIn", { library: lib.title }),
       hidden: false,
       hideWhenEmpty: true,
       display: { style: "shelf", artworkSlot: "auto", limit: 20 },
@@ -46,7 +37,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
     onAddShelves([
       {
         id: makeShelfID(),
-        title: "Unwatched & Highly Rated",
+        title: t("homePresetUnwatchedGems"),
         hidden: false,
         hideWhenEmpty: true,
         display: { style: "shelf", artworkSlot: "auto", limit: 20 },
@@ -69,7 +60,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
     onAddShelves([
       {
         id: makeShelfID(),
-        title: "Rediscover Favorites",
+        title: t("homePresetFavorites"),
         hidden: false,
         hideWhenEmpty: true,
         display: { style: "shelf", artworkSlot: "auto", limit: 20 },
@@ -89,7 +80,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
     onAddShelves([
       {
         id: makeShelfID(),
-        title: "Daily Discovery",
+        title: t("homePresetDailyRandom"),
         hidden: false,
         hideWhenEmpty: true,
         display: { style: "grid", artworkSlot: "auto", limit: 12 },
@@ -110,7 +101,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
       [
         {
           id: makeShelfID(),
-          title: "Custom Smart Shelf",
+          title: t("homeSmartShelfTitle"),
           hidden: false,
           hideWhenEmpty: true,
           display: { style: "shelf", artworkSlot: "auto", limit: 20 },
@@ -135,7 +126,13 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
       <div className="flex max-h-[85vh] w-full max-w-2xl flex-col gap-5 overflow-y-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-2xl">
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-semibold tracking-tight">{t("homeAddShelf")}</h3>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("homeStudioClose")}
+            onClick={onClose}
+          >
             <X className="size-4" aria-hidden />
           </Button>
         </div>
@@ -200,7 +197,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
             {t("homeBuiltinTitle")}
           </h4>
           <div className="flex flex-wrap gap-2">
-            {BUILTIN_FEEDS.map((feed) => (
+            {HOME_FEEDS.filter((feed) => feed.kind !== "random").map((feed) => (
               <Button
                 key={feed.kind}
                 type="button"
@@ -210,7 +207,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
                   onAddShelves([
                     {
                       id: makeShelfID(),
-                      title: feed.title,
+                      title: t(feed.label),
                       hidden: false,
                       hideWhenEmpty: true,
                       display: { style: "shelf", artworkSlot: "auto", limit: 20 },
@@ -219,7 +216,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
                   ])
                 }
               >
-                {feed.title}
+                {t(feed.label)}
               </Button>
             ))}
           </div>
@@ -248,7 +245,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
                       [
                         {
                           id: makeShelfID(),
-                          title: "Pinned Category",
+                          title: t("homeStudioPinnedCategory"),
                           hidden: false,
                           hideWhenEmpty: true,
                           display: { style: "shelf", artworkSlot: "auto", limit: 20 },
@@ -263,7 +260,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
                     );
                   }}
                 >
-                  Pin by Tag / Category…
+                  {t("homeStudioPinCategory")}
                 </Button>
               )}
               {schema.pinnables.smartCollections.map((sc) => (
@@ -289,7 +286,7 @@ export function HomeAddShelfDialog({ schema, onAddShelves, onClose }: HomeAddShe
                     ])
                   }
                 >
-                  Smart: {sc.name}
+                  {t("homeStudioSmartName", { name: sc.name })}
                 </Button>
               ))}
               {schema.pinnables.collections.map((c) => (

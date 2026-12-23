@@ -435,6 +435,23 @@ describe("LibrarySidebar Your stuff group (CORE-2827)", () => {
     expect(screen.getByRole("link", { name: "Playlists" })).toHaveAttribute("aria-current", "page");
   });
 
+  it("says where the lists are when every entry is unpinned", () => {
+    const hint = "Nothing pinned. Your lists are still in the profile menu.";
+    const prefs = {
+      order: [],
+      hidden: [],
+      personal: { order: [], hidden: ["playlists", "favorites", "history"] },
+    };
+    renderSidebar({ prefs });
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    cleanup();
+    renderSidebar({ prefs, collapsed: true });
+    expect(screen.queryByText(hint)).toBeNull();
+    cleanup();
+    renderSidebar({});
+    expect(screen.queryByText(hint)).toBeNull();
+  });
+
   it("applies a stored choice and leaves the library choice alone", () => {
     renderSidebar({
       prefs: {

@@ -24,10 +24,13 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
+type probedFieldMapper interface{ RefreshProbedFields() }
+
 // hydrationStore is the write slice used by compiled hydration contributions.
 type hydrationStore interface {
 	InsertMediaFieldsIfAbsent(ctx context.Context, id store.MediaID, fields []store.MediaField) error
 	UpsertMediaFieldsWithSource(ctx context.Context, id store.MediaID, fields []store.MediaField, source store.MutationSource) error
+	ReplaceProbedMediaFields(ctx context.Context, id store.MediaID, fields []store.MediaField, missing []string) error
 	UpsertScannedMediaTag(ctx context.Context, id store.MediaID, name, value string) error
 	MediaFields(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.MediaField, error)
 	MediaFieldLocks(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.MediaFieldLock, error)
@@ -304,6 +307,10 @@ func (a *hydrationAdapter) writePlan(ctx context.Context, input scanpkg.Metadata
 	var locked map[string]bool
 	if replacing {
 		if locked, err = a.lockedFields(ctx, input.MediaID); err != nil {
+			if _, refresh := a.mapper.(probedFieldMapper); refresh {
+				// Absent-only writes would still mark an incomplete refresh done.
+				return fmt.Errorf("read locks for tag refresh: %w", err)
+			}
 			// Fail closed for the locks: without them a replace could clobber a
 			// locked field, so only absent fields are written and the recorded
 			// fingerprint stays, leaving the replace to a later scan.
@@ -394,9 +401,17 @@ func (a *hydrationAdapter) recordFingerprint(ctx context.Context, mediaID store.
 
 // decideWrite asks an opted-in mapper how to land this hydration, from the
 // hydration key recorded at the last hydration and the current one.
-// A mapper without a fingerprint field always gets the absent-only write.
+// Mappers without a fingerprint field default to absent-only writes.
+// A mapper that only supplies fields can opt into refreshing them on a
+// successful probe. The replace path respects locks and source precedence.
 func (a *hydrationAdapter) decideWrite(ctx context.Context, input scanpkg.MetadataHydrationInput, key string) (HydrationWrite, error) {
 	if a.rehydrator == nil {
+		if _, ok := a.mapper.(probedFieldMapper); ok {
+			if !input.MetadataProbed {
+				return HydrationWriteSkip, nil
+			}
+			return HydrationWriteReplace, nil
+		}
 		return HydrationWriteFresh, nil
 	}
 	if declaredType, ok := a.declaredMediaFields[a.fingerprintField]; a.fingerprintField == "" || !ok || declaredType != string(store.EntityFieldText) {
@@ -634,6 +649,22 @@ func (a *hydrationAdapter) writeMediaFields(ctx context.Context, mediaID store.M
 	if write != HydrationWriteReplace {
 		return a.store.InsertMediaFieldsIfAbsent(ctx, mediaID, fields)
 	}
+	// Probed replacements and removals check provenance in the same
+	// transaction as the completion marker. An earlier lock snapshot
+	// could suppress a field unlocked before this write.
+	if _, refresh := a.mapper.(probedFieldMapper); refresh && a.rehydrator == nil {
+		var missing []string
+		for _, name := range a.capability.MediaFields {
+			if slices.ContainsFunc(fields, func(f store.MediaField) bool { return f.Name == name }) {
+				continue
+			}
+			if _, declared := a.mediaFieldType(name); !declared {
+				return fmt.Errorf("hydration media field %q is not declared", name)
+			}
+			missing = append(missing, name)
+		}
+		return a.store.ReplaceProbedMediaFields(ctx, mediaID, fields, missing)
+	}
 	kept := fields[:0]
 	for _, field := range fields {
 		if !locked[field.Name] {
@@ -833,7 +864,11 @@ func (a *hydrationAdapter) scopedEntityID(ctx context.Context, libraryID store.L
 	if err != nil || !exists {
 		return scoped, err
 	}
-	scope := identify.EntityIDForName(libraryID, a.declaredRelationSpecs[mapped.Kind+"\x00"+relation].ToKind, mapped.Scope)
+	parent := HydrationEntity{Kind: a.scopeKind(mapped.Kind), Title: mapped.Scope}
+	scope, err := a.entityID(ctx, libraryID, parent, resolved)
+	if err != nil {
+		return "", err
+	}
 	for _, target := range targets {
 		if target != scope {
 			return scoped, nil

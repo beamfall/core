@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -741,6 +759,16 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
 }
 
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
+}
+
 // The library's palette roles, reading osPalVisual.
 vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
@@ -813,240 +841,43 @@ vec3 feedbackTrail(vec3 col, vec2 uv, float decay, float zoom, float rotAmt) {
     return suppressGreenCast(max(suppressGreenCast(col), p * k));
 }
 // SPDX-License-Identifier: AGPL-3.0-only
-// Ink.
-// Luminous ink in dark water, shot macro. The feedback buffer is the fluid:
-// each frame it is carried along a velocity field, sharpened against the
-// blur of resampling, and fed fresh dye. The field is multi-scale curl noise
-// plus the analytic vortex pairs of rising plumes, whose wide cores roll
-// slowly: every beat a warm charge eases in slowly from the floor and
-// mushrooms upward, a small soft crown of dye opens once a beat, and two pens draw a second, cool ink in thin wisps which
-// the turbulence frays. The dye and the flow follow the music's smoothed
-// level, never a kick or an onset, so ink fades in rather than popping;
-// the water swirls slowly, the pens draw at a gentle pace and the soft
-// caustic light drifts slowly. Thin, old ink cools and darkens as it
-// spreads, dense fresh ink glows, and soft light shafts fall through the
-// water behind it all. No camera: the motion is the fluid.
-// param0 = Flow ; param1 = Ink Budget ; param2 = Buoyancy
-
-// Value noise with its analytic gradient.
-float inkNoise(vec2 p, out vec2 g) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 w = f * f * (3.0 - 2.0 * f);
-    vec2 dw = 6.0 * f * (1.0 - f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    float k = a - b - c + d;
-    g = dw * vec2(b - a + k * w.y, c - a + k * w.x);
-    return a + (b - a) * w.x + (c - a) * w.y + k * w.x * w.y;
-}
-
-// Curl of a few noise octaves: divergence-free swirl.
-vec2 inkCurl(vec2 p, int oct, float fine) {
-    vec2 v = vec2(0.0);
-    float amp = 1.0;
-    for (int i = 0; i < 4; i++) {
-        if (i >= oct) break;
-        vec2 g;
-        inkNoise(p, g);
-        v += vec2(g.y, -g.x) * amp;
-        p = p * 2.07 + vec2(17.3, 9.1);
-        amp *= i == 0 ? 0.55 * fine : 0.5;
-    }
-    return v;
-}
-
-// Sunlight through the surface, a function of position and time only: a
-// warped network of caustic ridges that is brightest near the top and fades
-// with depth. The picture is ink * light + motes, and the next frame divides
-// the light back out (and subtracts the motes) before advecting, so the
-// light plays over the ink without ever being stored in it. Every rate is a
-// whole number of turns per 600 s, so the time wrap is seamless.
-float inkLight(vec2 uv, vec2 asp, float t) {
-    const float W = 0.010471976;                  // 2pi / 600
-    float c = 0.0;
-    for (int L = 0; L < 2; L++) {
-        float fl = float(L);
-        vec2 q = rot2(0.6 + 0.9 * fl) * (uv * asp * (5.5 + 3.0 * fl)) + fl * 7.3;
-        for (int n = 0; n < 3; n++) {
-            float fn = float(n) + fl * 3.0;
-            q += 0.85 * vec2(sin(q.y * 1.3 + t * W * (5.0 + 1.0 * fn) + fn * 1.7),
-                            sin(q.x * 1.1 - t * W * (4.0 + 1.0 * fn) + fn * 2.3));
-        }
-        float v = sin(q.x * 2.1) * sin(q.y * 1.9);
-        float ridge = 1.0 - abs(v);
-        float r2 = ridge * ridge;
-        r2 *= r2;
-        r2 *= r2;                                  // ridge^8: thin bright lines
-        c += r2 * (1.0 - 0.4 * fl);
-    }
-    float depth = 1.0 - smoothstep(-0.15, 1.1, uv.y);
-    // broad sun patches so the light also moves at large scale
-    float sun = 0.5 + 0.5 * sin(uv.x * asp.x * 2.3 + t * W * 5.0) * sin(uv.y * 1.7 - t * W * 4.0 + 1.0);
-    return 0.3 + depth * (0.16 * sun + 0.4 * c * (0.35 + 0.65 * sun));
-}
-
-// Out-of-focus motes drifting in front of the ink, also time-only: big soft
-// discs with a brighter rim, as a macro lens renders specks off the focal plane.
-vec3 inkMotes(vec2 uv, vec2 asp, float t, vec3 tintA, vec3 tintB) {
-    const float W = 0.010471976;
-    vec3 acc = vec3(0.0);
-    for (int i = 0; i < 5; i++) {
-        float fi = float(i);
-        vec2 c = vec2(0.5 + 0.48 * sin(t * W * (5.0 + fi * 2.0) + fi * 2.4),
-                      0.5 + 0.46 * sin(t * W * (4.0 + fi * 3.0) + fi * 1.3 + 0.7));
-        float r = 0.05 + 0.025 * fi;
-        float d = length((uv - c) * asp) / r;
-        float disc = 1.0 - smoothstep(0.82, 1.0, d);
-        float rim = smoothstep(0.55, 0.95, d) * disc;
-        float pulse = 0.8 + 0.2 * sin(t * W * (8.0 + 1.0 * fi) + fi);
-        acc += mix(tintA, tintB, fract(fi * 0.618)) * (disc * 0.012 + rim * 0.02) * pulse;
-    }
-    return acc;
-}
-
-// Velocity of a point vortex of strength s at c (aspect-corrected space).
-vec2 inkVortex(vec2 d, float s, float core) {
-    return s * vec2(-d.y, d.x) / (dot(d, d) + core * core);
-}
-
+// Ink. Two opposed plumes roll into mushroom caps. Advection changes only
+// the suspended dye, so a long passage cannot accumulate the water light.
 vec3 osBody(vec2 uv, VisualUniforms u) {
-    float aspect = u.resolution.x / max(u.resolution.y, 1.0);
-    vec2 asp = vec2(aspect, 1.0);
-    float detail = osDetail(u);
-    float t = mod(u.time, 600.0);
-    float flow = mix(0.45, 1.70, u.param0);
-    float budget = mix(0.55, 1.90, u.param1) * 0.8;
-    float buoy = mix(0.25, 1.30, u.param2);
-    float step60 = clamp(u.dt * 60.0, 0.25, 3.0);
-    if (u.dt <= 0.0) step60 = 1.0;
-    float beats = u.beatCount + saturate(u.beatPhase);
-    float bc = floor(u.beatCount);
-
-    // ---- velocity field (uv units per 60 Hz frame, y down) ----
-    vec2 q = uv * asp * 2.8;
-    q = rot2(0.07 * sin(t * 0.05)) * q + vec2(0.0, t * 0.025);
-    int oct = osSteps(2.0, 4.0, detail);
-    vec2 vel = inkCurl(q, oct, 0.9) * (0.00045 + 0.0002 * u.level) * flow;
-
-    // fresh dye is grainy, so the flow stretches it into filaments
-    float grain = 0.45 + 0.55 * smoothstep(0.2, 0.9, vnoise(rot2(0.6) * uv * asp * 17.0 + vec2(t * 0.2, 0.0)));
-
-    // warm water rises: a slow buoyant drift carries old ink upward
-    vel.y -= (0.0005 + 0.0002 * u.level) * buoy;
-
-    // kick plumes: a vortex pair per plume, rising from the floor
-    vec3 warmA = palVisual(0.22 + 0.08 * u.spectralCentroid, u);
-    vec3 warmB = palVisual(0.97, u);
+    vec2 p = centered(uv, u.resolution);
+    float t = u.time * (0.11 + 0.18 * u.param0);
+    float hit = osCalmBeat(u);
+    float charge = saturate(u.onset) * osBeatGate(u);
+    float flow = fbm(1.8 * p + vec2(0.12 * t, t));
+    vec2 curl = vec2(sin(p.y * 4.0 + t) + 2.0 * flow - 1.0, -0.8 - u.param2);
+    vec2 src = uv - curl * vec2(u.resolution.y / u.resolution.x, 1.0) * min(u.dt, 0.08) * 0.052;
+    // A narrow backlight catches the suspended ink on impact. Keep the
+    // fast change in the water, separate from the slowly advected pigment.
+    float light = exp(-sq(p.y * 1.24) - sq((abs(p.x) - 0.96) * 1.41));
+    vec3 water = vec3(0.002, 0.009, 0.022) + vec3(0.002, 0.004, 0.008) * (light * hit);
+    vec3 old = max(PREV(clamp(src, vec2(0.0), vec2(1.0))).rgb - water, vec3(0.0));
     vec3 dye = vec3(0.0);
-    for (int j = 0; j < 3; j++) {
-        float born = bc - float(j);
-        float hb = hash21(vec2(mod(born, 512.0), 3.7));
-        float age = beats - born;
-        float hero = mod(born, 8.0) < 0.5 ? 1.0 : 0.0;
-        float x0 = mix(0.18 + 0.64 * hb, 0.38 + 0.24 * hb, hero);
-        float y0 = 1.05 - age * 0.16 * (0.6 + 0.6 * buoy);
-        vec2 c = vec2(x0 + 0.03 * sin(age * 1.3 + hb * 6.0), y0);
-        float life = smoothstep(0.0, 0.6, age) * (1.0 - smoothstep(2.0, 3.0, age));
-        float s = 0.0006 * life * (0.6 + 0.3 * u.level) * buoy * flow * (1.0 + 0.2 * hero);
-        float R = (0.06 + 0.03 * age) * (1.0 + 0.6 * hero);
-        vec2 d = (uv - c) * asp;
-        // wide vortex cores: the pair rolls the dye into a mushroom without
-        // spinning bright and dark sheets past a point several times a second
-        vel += (inkVortex(d - vec2(R, 0.0), s, 0.08) - inkVortex(d + vec2(R, 0.0), s, 0.08)) / asp;
-        // the youngest plume carries the kick's dye up from the floor
-        float g = exp(-dot(d, d) / (0.006 * (1.0 + 1.2 * hero)));
-        // the charge is shaded as a lit billow: a hot crown toward the light
-        // above, a deeper body below, so the advected sheets keep their form
-        float lit = 0.55 + 0.75 * saturate(0.5 - d.y * 9.0 - d.x * 3.0) + 0.35 * exp(-dot(d + vec2(0.012, 0.03), d + vec2(0.012, 0.03)) / 0.0008);
-        vec3 pc = mix(mix(warmB, warmA, hb), palVisual(0.985, u), hero * 0.6);
-        dye += pc * g * lit * (1.0 + 0.2 * hero) * 0.8 * (0.045 + 0.045 * u.level)
-             * smoothstep(0.0, 0.8, age) * (1.0 - smoothstep(0.9, 1.8, age)) * budget * 0.7 * grain;
+    for (int i = 0; i < 2; ++i) {
+        float k = float(i);
+        float side = 2.0 * k - 1.0;
+        vec2 q = p - vec2(side * (0.32 + 0.12 * sin(t + k)), 0.12 - k * 0.34);
+        q.x += 0.14 * sin(4.2 * q.y + t + k * 4.0);
+        q.y += 0.10 * sin(t * 1.4 + k) - 0.035 * u.param2 * u.level;
+        q += (flow - 0.5) * vec2(0.29, 0.52);
+        float r = length(q * vec2(0.8, 1.1));
+        q = rot2(side * (1.3 + 0.015 * charge) * exp(-sq(2.3 * r))) * q;
+        float swirl = fbm(q * 4.1 + vec2(k * 7.0, t * 0.76));
+        float edge = r - (0.23 + 0.055 * k + 0.14 * swirl + 0.002 * hit);
+        float cap = exp(-sq(edge * 8.0)) * smoothstep(-0.29, 0.04, q.y);
+        float stem = exp(-sq(q.x * 6.0)) * (1.0 - smoothstep(-0.55, 0.23, q.y));
+        vec3 hue = osPalTour(i == 0 ? 0.965 : 0.70 + 0.021 * u.spectralCentroid, 2, u);
+        float silk = 0.28 + 0.72 * sq(sin(7.0 * swirl + 9.0 * edge));
+        dye += hue * (0.21 * exp(-sq(2.2 * r)) + (cap + 0.48 * stem) * silk)
+               * (0.22 + 0.31 * u.param1 + 0.11 * u.mid + 0.010 * hit);
     }
-
-    // crowns: once a beat, dye blooms open where it lands
-    float k = u.beatCount;
-    float kAge = fract(beats);
-    for (int j = 0; j < 2; j++) {
-        float fj = float(j);
-        vec2 h = hash22(vec2(mod(floor(k), 997.0) * 0.371 + fj * 13.7, fj * 5.13 + 2.7));
-        vec2 c = vec2(0.14 + 0.72 * h.x, 0.18 + 0.5 * h.y);
-        vec2 d = (uv - c) * asp;
-        float r2 = dot(d, d);
-        vel += d / asp / (r2 + 0.004) * 0.00002 * smoothstep(0.0, 0.2, kAge) * exp(-kAge * 3.0) * flow;
-        // a burst lands as a crown: a thin expanding ring of dye with a
-        // small dense core, which the outward flow then frays
-        float rr = sqrt(r2);
-        float rx = (rr - 0.012 - 0.06 * kAge) / (0.006 + 0.004 * u.flux);
-        float g = exp(-rx * rx) * (0.6 + 0.4 * grain) + 0.25 * exp(-r2 / 0.0007);
-        // the first burst takes the palette's far end, the accent opposite the
-        // cool pens (red-coral on the default palette)
-        vec3 dc = j == 0 ? palVisual(0.975 + 0.02 * h.y, u)
-                         : palVisual(0.05 + 0.2 * u.spectralCentroid + h.y * 0.08, u);
-        dye += dc * g * smoothstep(0.0, 0.5, kAge) * (1.0 - kAge) * (0.015 + 0.02 * u.level) * budget * 0.35 * grain;
-    }
-
-    // treble pens: a second, cool ink in thin drawn wisps
-    vec3 cool = palVisual(0.74 + 0.06 * u.spectralCentroid, u);
-    for (int j = 0; j < 2; j++) {
-        float fj = float(j);
-        vec2 pen = vec2(0.5 + 0.36 * sin(t * 0.1 + fj * 3.1) + 0.08 * sin(t * 0.25 + fj),
-                        0.48 + 0.28 * sin(t * 0.08 + fj * 1.9 + 1.0));
-        vec2 d = (uv - pen) * asp;
-        float g = exp(-dot(d, d) / 0.00022);
-        float tr = 0.02 + 0.03 * u.level + 0.005 * u.treble;
-        dye += mix(cool, vec3(0.9, 1.0, 1.0), 0.1) * g * tr * budget * 1.3;
-    }
-
-    // ---- advect: sample upstream ----
-    // stay inside the frame, so the light divided out is the light stored there
-    vec2 hp = 0.5 / max(u.resolution, vec2(1.0));
-    vec2 su = clamp(uv - vel * step60, hp, 1.0 - hp);
-    float tPrev = mod(u.time - max(u.dt, 0.0), 600.0);
-    vec3 moteA = palVisual(0.7, u), moteB = palVisual(0.2, u);
-    float lightP = inkLight(su, asp, tPrev);
-    vec3 motesP = inkMotes(su, asp, tPrev, moteA, moteB);
-    vec3 prev = max(PREV(su).rgb - motesP, vec3(0.0)) / lightP;
-    // anti-diffusion: bilinear resampling blurs the ink a little every
-    // frame; a small, clamped unsharp step keeps filaments knife-crisp
-    if (detail > 0.3) {
-        vec2 px = 1.5 / max(u.resolution, vec2(1.0));
-        vec3 nb = 0.25 * (PREV(su + vec2(px.x, 0.0)).rgb + PREV(su - vec2(px.x, 0.0)).rgb
-                        + PREV(su + vec2(0.0, px.y)).rgb + PREV(su - vec2(0.0, px.y)).rgb);
-        nb = max(nb - motesP, vec3(0.0)) / lightP;
-        vec3 sharp = clamp(prev - nb, -0.3 * prev, 0.3 * prev);
-        prev = max(prev + sharp * 0.14 * min(step60, 1.5), vec3(0.0));
-    }
-
-    // ---- decay: thin ink cools and darkens, dense ink is guarded from
-    // stacking into white ----
-    float pl = luma(prev);
-    vec3 tintKeep = mix(vec3(1.0), normalize(palVisual(0.5, u) + 0.05) * 1.7, 0.012);
-    float keep = 0.99 - 0.12 * smoothstep(0.3, 1.0, pl);
-    vec3 kv = min(tintKeep * keep, vec3(0.995));
-    kv = pow(kv, vec3(step60));
-    prev = max(prev * kv - 0.0011 * step60, vec3(0.0));
-
-    vec3 col = prev + dye * step60;
-    // a hot rim where fresh dye meets the water
-    float dl = luma(dye);
-    col += dye * dl * 0.12;
-
-    // ---- the water behind: never accumulates, only shows where ink is thin
-    vec2 wp = uv * asp;
-    float sh = vnoise(vec2((wp.x + wp.y * 0.35) * 7.0 + t * 0.06, t * 0.05));
-    sh = sh * sh * sh * (1.0 - uv.y) * (1.0 - uv.y);
-    vec3 deep = palVisual(0.5, u);
-    vec3 water = deep * (0.010 + 0.012 * (1.0 - uv.y)) + palRoleFog(0.55, u) * sh * 0.08 * (0.8 + 0.1 * u.level);
-    // light the ink, keep the water behind mostly out of the caustics, and
-    // float the motes in front; the next frame removes the light and motes
-    float light = inkLight(uv, asp, t);
-    col = max(col * light, water * (0.55 + 0.25 * light));
-    return col + inkMotes(uv, asp, t, moteA, moteB); // LINEAR HDR fluid state
+    return water + max(dye, old * exp(-2.2 * max(u.dt, 0.0)));
 }
 
-// Reds stay off saturated red through the vivid present (common.glsl).
 vec3 visual(vec2 uv, VisualUniforms u) { return osOffRed(osBody(uv, u)); }
 
 in vec2 vUV;

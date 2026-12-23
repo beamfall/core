@@ -58,7 +58,7 @@ func run(out *os.File) error {
 	names := append([]string(nil), goldenNames...)
 	sort.Strings(names)
 	for _, name := range names {
-		content, err := os.ReadFile(filepath.Join(goldenDir, name))
+		content, err := os.ReadFile(filepath.Join(goldenDir, name)) //nolint:gosec // fixed golden file names in the repository's golden directory
 		if err != nil {
 			return err
 		}

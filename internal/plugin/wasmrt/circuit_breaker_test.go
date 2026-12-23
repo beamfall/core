@@ -10,6 +10,18 @@ import (
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
+func TestConcurrentFailuresAfterSuccess(t *testing.T) {
+	cb := newCircuitBreakerRegistry(2, time.Minute, nil)
+	const id = "overlap"
+	a, b, c := cb.allow(id), cb.allow(id), cb.allow(id)
+	cb.recordResult(id, a, true, nil)
+	cb.recordResult(id, b, true, ErrExecutionTimeout)
+	cb.recordResult(id, c, true, ErrExecutionTimeout)
+	if cb.state(id) != circuitOpen {
+		t.Fatal("concurrent failures ignored")
+	}
+}
+
 func TestCircuitBreakerTransitions(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	cb := newCircuitBreakerRegistry(3, 10*time.Second, func() time.Time { return now })

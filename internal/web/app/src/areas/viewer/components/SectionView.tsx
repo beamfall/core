@@ -1,6 +1,15 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { type ReactNode, type Ref, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import {
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Link } from "react-router";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -32,6 +41,8 @@ export interface SeeAllTarget {
 export function SectionView({
   section,
   items: served,
+  libraryStyle,
+  spotlight,
   seeAll,
   navigationID,
   playOnActivate = section.kind === "list",
@@ -47,6 +58,8 @@ export function SectionView({
 }: {
   section: Section;
   items: SourceItem[];
+  libraryStyle?: import("./LibraryStage").LibraryKind;
+  spotlight?: boolean;
   /** When set (shelves), renders the See-All affordance to this target. */
   seeAll?: SeeAllTarget;
   navigationID?: string;
@@ -67,7 +80,6 @@ export function SectionView({
   busy?: boolean;
 }) {
   const displayLocale = useDisplayLocale();
-  const navigate = useNavigate();
   const gridRef = useRef<HTMLUListElement | null>(null);
   // A catalog shelf reads in progress first, never in plain title order
   // (CORE-2512); grids and See All keep the server's order.
@@ -101,17 +113,58 @@ export function SectionView({
   const queue = useMemo(() => sectionQueue(sourceKind, items), [sourceKind, items]);
   const repeated = useMemo(() => repeatedTitles(items), [items]);
   const title = displayString(section.title, displayLocale);
+  const [selected, setSelected] = useState("");
+  const picks = useMemo(() => {
+    const choices: SourceItem[] = [];
+    if (spotlight && libraryStyle) {
+      for (const item of items) {
+        if (!item.locked && (item.kind === "media" || item.kind === "entity")) choices.push(item);
+        if (choices.length === 8) break;
+      }
+    }
+    return choices;
+  }, [spotlight, libraryStyle, items]);
+  const chosen = picks.findIndex((item) => item.id === selected);
+  useEffect(() => {
+    if (!busy && selected && chosen < 0) setSelected("");
+  }, [busy, selected, chosen]);
+  const listening =
+    libraryStyle === "music" || libraryStyle === "audiobook" || libraryStyle === "podcasts";
+  const resume =
+    listening || libraryStyle === "filmtv"
+      ? picks.findIndex(
+          (item) => !item.engagement?.completed && (item.engagement?.positionSeconds ?? 0) > 0,
+        )
+      : -1;
+  const index = chosen >= 0 ? chosen : Math.max(resume, 0);
+  const pick = picks[index];
 
   return (
     <section ref={sectionRef} className="bf-section flex flex-col gap-3">
+      {pick && libraryStyle && (
+        <ul className="mb-3 list-none" aria-label={title}>
+          <MediaItemCard
+            item={pick}
+            queue={queue ?? playQueueOf([pick])}
+            priority
+            stage={{
+              focus: navigationID
+                ? { navigation: navigationID, section: `spotlight:${section.id}`, item: pick.id }
+                : undefined,
+              kind: libraryStyle,
+              label: title,
+              index,
+              total: picks.length,
+              move: (offset) =>
+                setSelected(picks[(index + offset + picks.length) % picks.length].id),
+            }}
+          />
+        </ul>
+      )}
       <SectionHeading
         title={title}
         level={headingLevel}
-        onSeeAll={
-          seeAll && (section.kind === "shelf" || items.length >= SECTION_GRID_CAP)
-            ? () => navigate(seeAll.href, { state: seeAll.state })
-            : undefined
-        }
+        seeAll={section.kind === "shelf" || items.length >= SECTION_GRID_CAP ? seeAll : undefined}
       />
       {controls}
       <ShelfFrame enabled={section.kind === "shelf"} railRef={gridRef}>
@@ -135,6 +188,11 @@ export function SectionView({
               <MediaItemCard
                 key={`${item.id}-${index}`}
                 item={item}
+                display={
+                  (libraryStyle === "archive" || libraryStyle === "photos") && !isGrid
+                    ? "thumbnail"
+                    : undefined
+                }
                 posInSet={index + 1}
                 setSize={items.length}
                 queue={queue ?? playQueueOf([item])}
@@ -177,26 +235,35 @@ export function SectionView({
   );
 }
 
+// The See-All link sits beside the heading, not in it, so the heading reads as its
+// title alone. The link is named with that title: a page has one per shelf.
 export function SectionHeading({
   title,
   level: Heading = "h2",
-  onSeeAll,
+  seeAll,
 }: {
   title: string;
   level?: "h2" | "h3";
-  onSeeAll?: () => void;
+  seeAll?: SeeAllTarget;
 }) {
   const t = useT();
+  const id = useId();
   return (
-    <Heading className="bf-section-title">
-      <span>{title}</span>
-      {onSeeAll && (
-        <button type="button" onClick={onSeeAll} className="bf-see-all">
+    <div className="bf-section-title">
+      <Heading id={`${id}-title`}>{title}</Heading>
+      {seeAll && (
+        <Link
+          id={`${id}-all`}
+          to={seeAll.href}
+          state={seeAll.state}
+          aria-labelledby={`${id}-all ${id}-title`}
+          className="bf-see-all"
+        >
           {t("seeAll")}
           <ChevronRight aria-hidden className="size-4" />
-        </button>
+        </Link>
       )}
-    </Heading>
+    </div>
   );
 }
 
@@ -204,7 +271,7 @@ export function SectionHeading({
 // edge, so each overflowing side fades out and offers a button that scrolls by
 // nearly one rail width. Pointer affordance only; keyboard users already move
 // through the cards, so the buttons stay out of the tab order.
-function ShelfFrame({
+export function ShelfFrame({
   enabled,
   railRef,
   children,

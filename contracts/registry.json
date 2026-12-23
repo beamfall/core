@@ -27,9 +27,9 @@
     {
       "boundary": "client-core-wire",
       "producer": "beamfall",
-      "artifact": "internal/conformance/wire-contract-v3.51.0.json",
-      "version": "3.51.0",
-      "activeArtifactVersion": "3.51.0",
+      "artifact": "internal/conformance/wire-contract-v3.56.0.json",
+      "version": "3.56.0",
+      "activeArtifactVersion": "3.56.0",
       "license": "AGPL",
       "consumers": ["beamfall-web", "beamfall-apple", "beamfall-android", "beamfall-windows"],
       "conformanceTest": "internal/conformance/wire_contract_test.go",
@@ -191,6 +191,18 @@
       "license": "AGPL",
       "consumers": ["beamfall-apple", "beamfall-android"],
       "conformanceTest": "internal/conformance/offlinepack_wrap_vectors_test.go (freshness, W01-W28 coverage, tuple uniqueness with W14-only reuse, reference verification, and registry-pin RED proof)",
+      "knownDrift": []
+    },
+    {
+      "boundary": "offline-pack-hybrid-wrap-vectors",
+      "producer": "beamfall",
+      "artifact": "internal/conformance/testdata/offlinepack-wrap/v2.0.0/vectors.json",
+      "artifactSHA256": "ae653b639458255f19e746064e8127ede5290476933c30af19af0931660a1bf8",
+      "version": "2.0.0",
+      "activeArtifactVersion": "2.0.0",
+      "license": "AGPL",
+      "consumers": ["beamfall-apple", "beamfall-android-ui"],
+      "conformanceTest": "internal/conformance/offlinepack_hybrid_wrap_vectors_test.go (CORE-4781: regenerates H01-H14 from internal/offlinepack/testdata/hybrid_wrap_v2.json, replays each vector with split ML-KEM-768 and P-256 keys, and checks the registry pin)",
       "knownDrift": []
     },
     {

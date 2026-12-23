@@ -140,6 +140,24 @@ export function hiddenKeyMoved(
   return moved;
 }
 
+/**
+ * Counts hides changed here or on another client, for a list that starts over
+ * when one does. Other engagement changes leave it alone.
+ */
+export function useHideChanges(): number {
+  const epoch = useEngagementEpoch();
+  const hiddenKey = useHiddenKey();
+  const seenEpoch = useRef(epoch);
+  const seenHiddenKey = useRef<string | null>(null);
+  const [changes, setChanges] = useState(0);
+  useEffect(() => {
+    if (hiddenKeyMoved(seenHiddenKey, hiddenKey, seenEpoch.current !== epoch))
+      setChanges((n) => n + 1);
+    seenEpoch.current = epoch;
+  }, [hiddenKey, epoch]);
+  return changes;
+}
+
 export interface ItemHide {
   /** Null until the Profile's hidden list has loaded. */
   hidden: boolean | null;

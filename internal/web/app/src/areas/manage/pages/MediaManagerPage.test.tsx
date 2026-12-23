@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +25,7 @@ import {
   restoreMedia,
   setFolderMetadata,
   setMediaFieldLock,
+  trashMedia,
   uploadFolderArtwork,
 } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
@@ -303,6 +304,325 @@ describe("MediaManagerPage", () => {
     const restoreBtn = await screen.findByRole("button", { name: "Restore" });
     await user.click(restoreBtn);
     await waitFor(() => expect(restoreMedia).toHaveBeenCalledWith("m-1"));
+  });
+
+  // Rows repeat so a full page stays cheap to render: files 0 to 4 fill the first
+  // 120, then 120 to 124 follow. The request ranges are what these tests check.
+  const page = (from: number, count: number) =>
+    Array.from({ length: count }, (_, index) => {
+      const at = from + index;
+      const file = at < 120 ? at % 5 : at;
+      return { ...SAMPLE_ITEMS[0], id: `media-page-${file}`, title: `File ${file}` };
+    });
+
+  it("loads the files past the first page", async () => {
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ offset }) =>
+      offset ? { items: page(120, 5), total: 125 } : { items: page(0, 120), total: 125 },
+    );
+    render(
+      <MemoryRouter>
+        <I18nProvider>
+          <MediaManagerPage />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("5 of 125 items")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("10 of 125 items")).toBeInTheDocument();
+    expect(screen.getByText("File 124")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  });
+
+  it("says when a later page fails, and keeps every loaded file on a refresh", async () => {
+    let fail = true;
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ offset = 0, limit = 120 }) => {
+      if (offset > 0 && fail) throw new Error("offline");
+      return { items: page(offset, Math.min(limit, 125 - offset)), total: 125 };
+    });
+    vi.mocked(trashMedia).mockResolvedValue(undefined);
+    renderPage();
+    expect(await screen.findByText("5 of 125 items")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Could not load more items. Try again.")).toBeInTheDocument();
+    expect(screen.getByText("File 4")).toBeInTheDocument();
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("10 of 125 items")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load more items. Try again.")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await waitFor(() =>
+      expect(fetchMediaManagerItems).toHaveBeenLastCalledWith(
+        expect.objectContaining({ offset: 0, limit: 125 }),
+      ),
+    );
+    expect(await screen.findByText("File 124")).toBeInTheDocument();
+  });
+
+  it("refreshes a list longer than one server answer in several requests", async () => {
+    // Five distinct files stand in for 510 rows: the request ranges are what matter here.
+    const row = (index: number) => ({
+      ...SAMPLE_ITEMS[0],
+      id: `media-page-${index % 5}`,
+      title: `File ${index % 5}`,
+    });
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ offset = 0, limit = 120 }) => {
+      // The first "Load more" answer carries the rest, to reach the end in one step.
+      const count = offset === 120 ? 390 : Math.min(limit, 510 - offset);
+      return { items: Array.from({ length: count }, (_, i) => row(offset + i)), total: 510 };
+    });
+    vi.mocked(trashMedia).mockResolvedValue(undefined);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument(),
+    );
+    vi.mocked(fetchMediaManagerItems).mockClear();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalledTimes(2));
+    expect(fetchMediaManagerItems).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ offset: 0, limit: 500 }),
+    );
+    expect(fetchMediaManagerItems).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ offset: 500, limit: 10 }),
+    );
+    expect(await screen.findByText("File 4")).toBeInTheDocument();
+  });
+
+  const FILTERED = {
+    ...SAMPLE_ITEMS[0],
+    id: "m-2",
+    title: "Stalker",
+    filePath: "/media/Stalker.mkv",
+  };
+
+  it("selects nothing while the next list is still loading", async () => {
+    vi.mocked(fetchMediaManagerItems).mockImplementation(({ filter }) =>
+      filter === "unmatched"
+        ? new Promise(() => {})
+        : Promise.resolve({ items: SAMPLE_ITEMS, total: 1 }),
+    );
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+    const selectAll = screen.getByRole("button", { name: "Select all" });
+    fireEvent.click(selectAll);
+    expect(screen.getByText(/^1 selected/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Unmatched/ }));
+    await waitFor(() => expect(screen.queryByText("Solaris")).not.toBeInTheDocument());
+    expect(selectAll).toBeDisabled();
+    fireEvent.click(selectAll);
+    expect(screen.queryByText(/selected$/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the folders of the library on screen when an earlier library answers late", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      { id: "lib-a", title: "Library A", roots: [] } as never,
+      { id: "lib-b", title: "Library B", roots: [] } as never,
+    ]);
+    const treeOf = (name: string) => ({
+      ...SAMPLE_TREE,
+      children: [{ ...SAMPLE_TREE.children[0], name, path: `/${name}`, children: [] }],
+    });
+    let answerFirst = () => {};
+    vi.mocked(fetchMediaManagerFolderTree).mockImplementation((id) =>
+      id === "lib-b"
+        ? Promise.resolve(treeOf("InB") as never)
+        : new Promise((resolve) => {
+            answerFirst = () => resolve(treeOf("InA") as never);
+          }),
+    );
+    renderPage();
+    await waitFor(() =>
+      expect(fetchMediaManagerFolderTree).toHaveBeenCalledWith("lib-a", undefined, 4),
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Library" }));
+    await user.click(await screen.findByRole("option", { name: "Library B" }));
+    expect(await screen.findByTestId("folder-node-InB")).toBeInTheDocument();
+    await act(async () => answerFirst());
+    expect(screen.getByTestId("folder-node-InB")).toBeInTheDocument();
+    expect(screen.queryByTestId("folder-node-InA")).not.toBeInTheDocument();
+  });
+
+  it("stays in the folder opened while a rename was saving", async () => {
+    let finishRename = () => {};
+    vi.mocked(renameManagedPath).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishRename = () => resolve({ path: "/media/films/Renamed" } as never);
+        }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Inbox" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename folder Inbox" }));
+    fireEvent.change(screen.getByDisplayValue("Inbox"), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename folder Archive" }));
+    vi.mocked(fetchMediaManagerItems).mockClear();
+    await act(async () => finishRename());
+    expect(screen.getByDisplayValue("Archive")).toBeInTheDocument();
+    await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalled());
+    for (const [query] of vi.mocked(fetchMediaManagerItems).mock.calls) {
+      expect(query.folderPath).toBe("/media/films/Archive");
+    }
+  });
+
+  it("keeps a rename form opened for another file while the first one saved", async () => {
+    let finishRename = () => {};
+    vi.mocked(renameManagedPath).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishRename = () => resolve({ path: "/media/films/A.mkv" } as never);
+        }),
+    );
+    const files = ["one", "two"].map((name) => ({
+      ...SAMPLE_ITEMS[0],
+      id: name,
+      title: name,
+      fileName: `${name}.mkv`,
+      filePath: `/media/films/${name}.mkv`,
+    }));
+    vi.mocked(fetchMediaManagerItems).mockResolvedValue({ items: files, total: 2 } as never);
+    renderPage();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Rename" }))[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    fireEvent.change(screen.getByDisplayValue("two.mkv"), { target: { value: "Typed" } });
+    await act(async () => finishRename());
+    expect(screen.getByDisplayValue("Typed")).toBeInTheDocument();
+  });
+
+  it("stays in the folder opened while a new folder was saving", async () => {
+    let finishCreate = () => {};
+    vi.mocked(createManagedFolder).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishCreate = () => resolve({ path: "/media/films/Inbox/New" } as never);
+        }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "New folder Inbox" }));
+    fireEvent.change(screen.getByPlaceholderText("Folder name"), { target: { value: "New" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("button", { name: "New folder Archive" }));
+    fireEvent.change(screen.getByPlaceholderText("Folder name"), { target: { value: "Typed" } });
+    await waitFor(() =>
+      expect(vi.mocked(fetchMediaManagerItems).mock.lastCall?.[0].folderPath).toBe(
+        "/media/films/Archive",
+      ),
+    );
+    await act(async () => finishCreate());
+    expect(vi.mocked(fetchMediaManagerItems).mock.lastCall?.[0].folderPath).toBe(
+      "/media/films/Archive",
+    );
+    expect(screen.getByPlaceholderText("Folder name")).toHaveValue("Typed");
+  });
+
+  it("drops a slower answer for an earlier filter", async () => {
+    let answerFirst = (_: { items: typeof SAMPLE_ITEMS; total: number }) => {};
+    vi.mocked(fetchMediaManagerItems).mockImplementation(({ filter }) =>
+      filter === "unmatched"
+        ? Promise.resolve({ items: [FILTERED], total: 1 })
+        : new Promise((resolve) => {
+            answerFirst = resolve;
+          }),
+    );
+    renderPage();
+    await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("tab", { name: /Unmatched/ }));
+    expect(await screen.findByText("Stalker")).toBeInTheDocument();
+    await act(async () => answerFirst({ items: SAMPLE_ITEMS, total: 1 }));
+    expect(screen.getByText("Stalker")).toBeInTheDocument();
+    expect(screen.queryByText("Solaris")).not.toBeInTheDocument();
+  });
+
+  it("refreshes the list on screen when the view changed during an action", async () => {
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ filter }) => ({
+      items: filter === "unmatched" ? [FILTERED] : SAMPLE_ITEMS,
+      total: 1,
+    }));
+    let finishTrash = () => {};
+    vi.mocked(deleteManagedPath).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishTrash = () => resolve(undefined as never);
+        }),
+    );
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    fireEvent.click(screen.getByRole("tab", { name: /Unmatched/ }));
+    expect(await screen.findByText("Stalker")).toBeInTheDocument();
+    vi.mocked(fetchMediaManagerItems).mockClear();
+    await act(async () => finishTrash());
+    await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalled());
+    for (const [request] of vi.mocked(fetchMediaManagerItems).mock.calls)
+      expect(request.filter).toBe("unmatched");
+    expect(await screen.findByText("Stalker")).toBeInTheDocument();
+    expect(screen.queryByText("Solaris")).not.toBeInTheDocument();
+  });
+
+  it("selects only files on screen, and starts a new view with none", async () => {
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ filter }) => ({
+      items: filter === "unmatched" ? [FILTERED] : SAMPLE_ITEMS,
+      total: 1,
+    }));
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Select Solaris"));
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Unmatched/ }));
+    expect(await screen.findByText("Stalker")).toBeInTheDocument();
+    expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Move selected" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /^All/ }));
+    expect(await screen.findByLabelText("Select Solaris")).not.toBeChecked();
+  });
+
+  it("goes back to the item's new row after a save, or to the list if the item is gone", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    try {
+      renderPage();
+      const row = async () =>
+        (await screen.findByText("Solaris")).closest("button") as HTMLButtonElement;
+      // Slow enough that the loading message replaces the rows, as on a real server.
+      vi.mocked(fetchMediaManagerItems).mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { items: SAMPLE_ITEMS, total: 1 };
+      });
+      vi.mocked(deleteManagedPath).mockResolvedValue(undefined as never);
+      const before = await row();
+      fireEvent.click(before);
+      fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+      await waitFor(() => expect(before).not.toBeInTheDocument());
+      const after = await row();
+      fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+      expect(after).toHaveFocus();
+
+      vi.mocked(fetchMediaManagerItems).mockResolvedValue({ items: [], total: 0 });
+      fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+      await screen.findByText("No items match this folder and filter.");
+      fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+      expect(screen.getByRole("region", { name: "Media Manager" })).toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("says when the list could not be loaded", async () => {
+    vi.mocked(fetchMediaManagerItems).mockRejectedValue(new Error("offline"));
+    renderPage();
+    expect(await screen.findByText("Could not load these items. Try again.")).toBeInTheDocument();
+    expect(screen.queryByText("No items match this folder and filter.")).not.toBeInTheDocument();
+    vi.mocked(fetchMediaManagerItems).mockResolvedValue({ items: SAMPLE_ITEMS, total: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
   });
 
   it("supports multi-select dry-run move with companion sidecars and smart upload", async () => {

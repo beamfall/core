@@ -155,7 +155,9 @@ describe("ADR-0034 text-expansion gate — Viewer (browse)", () => {
     const expandedTitle = expandDisplayString("Continue Watching") as string;
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(expandedTitle);
     // Keyed-catalog path (i18n.tsx) — the See-all control resolves the expanded de value in full.
-    expect(screen.getByRole("button", { name: STRINGS.de.seeAll })).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: `${STRINGS.de.seeAll} ${expandedTitle}` }),
+    ).toBeVisible();
   });
 });
 
@@ -248,7 +250,13 @@ const CLIP_UTILITY =
 // 2026-12-13 (stack 24): +3 -> 74. UnmatchedPage's bulk-progress bar takes `overflow-hidden`
 // to round its fill (no text inside). ThemeStudioPage takes two `truncate` spans on the theme
 // name in a `min-w-0` flex row; CSS ellipsis only, and the full name stays in the DOM text node.
-const CLIP_BASELINE = 74;
+// 2026-12-18 (CORE-4759, photo culling): +3 -> 77. PhotoCullView's compare pane and grid card
+// image wrappers take `overflow-hidden` to clip the zoomed or cropped image (no text inside). The
+// pane caption takes one `truncate` on the photo title; CSS ellipsis only, and the full title
+// stays in the DOM text node for AT.
+// CORE-4726: +1 for the ServerSection toggle. CSS ellipsis leaves the
+// full label in the button's accessible name alongside a decorative icon.
+const CLIP_BASELINE = 78;
 
 function tsSources(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

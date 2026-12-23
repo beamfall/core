@@ -730,6 +730,55 @@ func TestInventoryRequireStageConfirmationNonTrustedStates(t *testing.T) {
 	}
 }
 
+func TestInventoryConfiguredRegistryTrustAndInterruptedPromotion(t *testing.T) {
+	dir := t.TempDir()
+	req := signedRegistryRequest(t, inventoryBundle("custom-registry"), false)
+	req.RegistryID = "custom"
+	roots := PluginTrustRoots{}
+	option := WithRegistryTrustVerifier(dir, roots, nil)
+	inv, err := OpenInventory(dir, nil, option)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewAddonManager(dir, inv, roots)
+	src := RegistrySource{ID: req.RegistryID, Enabled: true, BaseURL: "https://registry.example.org", ChecksVersion: "checks-test",
+		PublicKeys: map[string]string{"registry-test": base64.RawURLEncoding.EncodeToString(req.Roots.Registries["registry-test"].PublicKey)},
+		AuthorKeys: map[string]string{"author-test": base64.RawURLEncoding.EncodeToString(req.Roots.Authors["author-test"])},
+	}
+	if _, err := mgr.SaveConfig(RegistryConfig{Registries: []RegistrySource{src}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inv.Stage(req); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := os.ReadFile(inv.stagedPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, applied, err := inv.Apply(); err != nil || !applied {
+		t.Fatalf("promotion: %v %v", applied, err)
+	}
+	if err := os.WriteFile(inv.stagedPath(), staged, 0600); err != nil {
+		t.Fatal(err)
+	}
+	boot, err := OpenInventory(dir, nil, option)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := boot.BeginBoot(); err != nil || result.Strikes != 1 {
+		t.Fatalf("first boot: %+v %v", result, err)
+	}
+	if _, applied, err := boot.Apply(); err != nil || applied {
+		t.Fatalf("replayed promotion: %v %v", applied, err)
+	}
+	if n, err := boot.HistoryCount(); err != nil || n != 1 {
+		t.Fatalf("history: %d %v", n, err)
+	}
+	if result, err := boot.BeginBoot(); err != nil || !result.Reverted || len(boot.ActiveEntries()) != 0 {
+		t.Fatalf("rollback: %+v %v", result, err)
+	}
+}
+
 func TestOpenInventoryTrustReverification(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "inv")
 	bundle := inventoryBundle("boot-trust-reverify")
@@ -1039,8 +1088,17 @@ func TestInventoryPreflightExcludedPersistsAcrossRestartAndPreservesActiveUpdate
 	if err != nil {
 		t.Fatalf("Incompatible after restart: %v", err)
 	}
-	if len(inc) != 2 {
-		t.Fatalf("Incompatible len after restart = %d, want 2 (%+v)", len(inc), inc)
+	if len(inc) != 1 || inc[0].Bundle.ID != freshBad.ID || len(restarted.active.Excluded) != 2 {
+		t.Fatalf("only the fresh failure should block activation: %+v", inc)
+	}
+	if err := restarted.StageRemove(freshBad.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, applied, err := restarted.Apply(); err != nil || !applied {
+		t.Fatalf("apply removal: %v %v", applied, err)
+	}
+	if inc, err := restarted.Incompatible(); err != nil || len(inc) != 0 || len(restarted.active.Excluded) != 1 {
+		t.Fatalf("after removal: %+v %v", inc, err)
 	}
 	activeWASM, err := restarted.ActiveWASMModules()
 	if err != nil {
@@ -1128,5 +1186,172 @@ func TestInventoryBeginBootInterruptedRollbackDoesNotDoubleRollback(t *testing.T
 	}
 	if hCount, err := boot2.HistoryCount(); err != nil || hCount != 1 {
 		t.Fatalf("HistoryCount after resumed rollback = (%d, %v), want 1", hCount, err)
+	}
+}
+
+func TestOfficialKindSharing(t *testing.T) {
+	first, second := inventoryBundle("first"), inventoryBundle("second")
+	first.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person"}}
+	second.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person"}}
+	dir := t.TempDir()
+	inv, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"1.0.0", "1.1.0"} {
+		for _, b := range []Bundle{first, second} {
+			b.Version = version
+			if _, err := inv.Stage(signedRegistryRequest(t, b, true)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if bundles, applied, err := inv.Apply(); err != nil || !applied || len(bundles) != 2 {
+			t.Fatalf("apply %s: %d bundles, applied=%v, err=%v", version, len(bundles), applied, err)
+		}
+		inv, err = OpenInventory(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range inv.active.Entries {
+			if e.Catalog.Version != version {
+				t.Fatalf("unexpected revision %v", e.Catalog.Version)
+			}
+		}
+	}
+	for _, tc := range []string{"different archetype", "third party", "sideload", "executable"} {
+		t.Run(tc, func(t *testing.T) {
+			candidate := inventoryBundle("other")
+			candidate.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person"}}
+			if tc == "different archetype" {
+				candidate.EntityKinds[0].Archetype = "category"
+			}
+			if tc == "executable" {
+				if _, err := OpenInventory(dir, []Bundle{candidate}); err == nil || !strings.Contains(err.Error(), "global namespace") {
+					t.Fatalf("collision: %v", err)
+				}
+				return
+			}
+			req := signedRegistryRequest(t, candidate, tc != "third party")
+			if tc == "sideload" {
+				req = sideloadRequest(t, candidate, inventoryArtifact(t, candidate))
+			}
+			if _, err := inv.Stage(req); err == nil || !strings.Contains(err.Error(), "global namespace") {
+				t.Fatalf("collision: %v", err)
+			}
+			if _, ok, err := inv.StagedEntries(); ok || err != nil {
+				t.Fatalf("unexpected staged state: %v %v", ok, err)
+			}
+			other, err := OpenInventory(t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.Stage(req); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.Stage(signedRegistryRequest(t, first, true)); err == nil || !strings.Contains(err.Error(), "global namespace") {
+				t.Fatalf("reverse collision: %v", err)
+			}
+		})
+	}
+}
+
+func TestOfficialStandaloneCannotHideMissingExtensionSlot(t *testing.T) {
+	inv, err := OpenInventory(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := inventoryBundle("parent")
+	child := inventoryBundle("child")
+	child.Extends = &sdk.ExtensionBindingSpec{ParentPluginID: parent.ID, ExtensionPointID: "missing", Interface: "example.v1", InterfaceVersion: "1.0.0"}
+	if _, err := inv.Stage(signedRegistryRequest(t, child, true)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inv.Stage(signedRegistryRequest(t, parent, true)); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("unknown parent slot: %v", err)
+	}
+}
+
+func TestOfficialKindSharingSurvivesSDKChange(t *testing.T) {
+	dir := t.TempDir()
+	var entries []InventoryEntry
+	for _, id := range []string{"older", "current"} {
+		b := inventoryBundle(id)
+		b.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person"}}
+		if id == "older" {
+			b.SDKCeiling = "0.1.0"
+		}
+		req := signedRegistryRequest(t, b, true)
+		trust := AssessPluginTrust(req.Artifact, req.Envelope, req.Roots, nil)
+		if trust.State != PluginTrusted || inventoryProvenance(req, trust) != ProvenanceFirstParty {
+			t.Fatal("expected trusted registry fixture")
+		}
+		entries = append(entries, InventoryEntry{Artifact: req.Artifact, ArtifactSHA256: artifactDigest(req.Artifact), Origin: req.Origin, Envelope: req.Envelope, Catalog: req.Catalog, Trust: trust, Provenance: ProvenanceFirstParty})
+	}
+	writeLastGoodInventory(t, dir, entries...)
+	inv, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := inv.Apply()
+	if err != nil || len(got) != 1 || got[0].ID != "current" {
+		t.Fatalf("restart: %v, %v", bundleIDs(got), err)
+	}
+	next := inventoryBundle("older")
+	next.Version = "1.1.0"
+	next.EntityKinds = got[0].EntityKinds
+	if _, err := inv.Stage(signedRegistryRequest(t, next, true)); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := inv.Apply(); err != nil || !ok || len(got) != 2 {
+		t.Fatalf("replacement: %v, %v", bundleIDs(got), err)
+	}
+}
+
+func TestOfficialSharedFieldsRejectConflictingUpdate(t *testing.T) {
+	dir := t.TempDir()
+	inv, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"alpha", "middle", "zulu"} {
+		b := inventoryBundle(id)
+		k := EntityKind{Name: "maker", Archetype: "person"}
+		if id == "middle" {
+			k.OrphanPolicy = "retain"
+		}
+		if id != "middle" {
+			k.Fields = []FieldSpec{{Name: "rank", Type: "text", Filterable: true}}
+		}
+		b.EntityKinds = []EntityKind{k}
+		if _, err := inv.Stage(signedRegistryRequest(t, b, true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok, err := inv.Apply(); err != nil || !ok {
+		t.Fatalf("baseline: %v", err)
+	}
+	for _, id := range []string{"alpha", "zulu", "new-owner"} {
+		b := inventoryBundle(id)
+		b.Version = "2.0.0"
+		b.EntityKinds = []EntityKind{{Name: "maker", Archetype: "person", Fields: []FieldSpec{{Name: "rank", Type: "number", Filterable: true}}}}
+		if _, err := inv.Stage(signedRegistryRequest(t, b, true)); err == nil || !strings.Contains(err.Error(), "maker.rank") {
+			t.Fatalf("stage %s: %v", id, err)
+		}
+	}
+	if _, staged, err := inv.StagedEntries(); err != nil || staged {
+		t.Fatalf("unexpected candidate: %v %v", staged, err)
+	}
+	restarted, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles, applied, err := restarted.Apply()
+	if err != nil || applied || len(bundles) != 3 {
+		t.Fatalf("restart: %d %v %v", len(bundles), applied, err)
+	}
+	for _, b := range bundles {
+		if b.Version != "1.0.0" {
+			t.Fatalf("unexpected replacement: %s %s", b.ID, b.Version)
+		}
 	}
 }

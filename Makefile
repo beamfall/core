@@ -1,4 +1,4 @@
-.PHONY: gate gate-linux gate-preflight gate-affected gate-race consumer-pin-freshness consumer-pin-freshness-prove-red crossrepo-conformance crossrepo-conformance-fixture crossrepo-conformance-prove-red crossrepo-conformance-interrupt-test live-tv-store-policy live-tv-store-policy-blocking image-buildability-check ffmpeg-tonemap-conforming vidparity-hdr-tonemap-gate store-release-waiver-check lint dev-run dev-plugin-registry orient build test bench performance-scale mutation race-short race-full race-prove coverage coverage-ratchet release-progress release-feature-gate release-ratchet-record scenario-ledger capability-manifest-check client-drm-eme-check fixtures io-doctor io-ledger io-egress-lint io-e2e io-journeys io-fast io-gate io-smoke io-live web-build web-e2e web-e2e-full web-text-expansion-gate web-e2e-responsive web-e2e-rerecord-goldens web-strings-rerecord web-ui-e2e-smoke web-ui-e2e-runner-test ui-catalog ui-catalog-record ui-catalog-apple-a11y-check ui-catalog-native-evidence-check release source-artifact-check release-test-gates store-release-test-gates app-store-binary-firewall-check secret-scan-release release-workflow-pins-check release-toolchain-images-check flagship-visuals-photosensitivity-gate backup-fixture-generate backup-fixture-staleness backup-restore-drill backup-fixture-rc-check compat-matrix-check release-gate release-gate-evidence fuzz fuzz-active publish-wire-contract regen-wire-goldens mgmt-manifest vuln-check relay-vector-freshness relay-vector-freshness-prove
+.PHONY: gate gate-linux gate-preflight gate-affected gate-race sibling-freshness consumer-pin-freshness consumer-pin-freshness-prove-red crossrepo-conformance crossrepo-conformance-fixture crossrepo-conformance-prove-red crossrepo-conformance-interrupt-test live-tv-store-policy live-tv-store-policy-blocking image-buildability-check ffmpeg-tonemap-conforming vidparity-hdr-tonemap-gate store-release-waiver-check lint dev-run dev-plugin-registry orient build test bench performance-scale mutation race-short race-full race-prove coverage coverage-ratchet release-progress release-feature-gate release-ratchet-record scenario-ledger capability-manifest-check client-drm-eme-check fixtures io-doctor io-ledger io-egress-lint io-e2e io-journeys io-fast io-gate io-smoke io-live web-build web-e2e web-e2e-full web-text-expansion-gate web-e2e-responsive web-e2e-rerecord-goldens web-strings-rerecord web-ui-e2e-smoke web-ui-e2e-runner-test web-deps ui-catalog ui-catalog-record ui-catalog-apple-a11y-check ui-catalog-native-evidence-check release source-artifact-check release-test-gates store-release-test-gates app-store-binary-firewall-check secret-scan-release release-workflow-pins-check release-toolchain-images-check flagship-visuals-photosensitivity-gate backup-fixture-generate backup-fixture-staleness backup-restore-drill backup-fixture-rc-check compat-matrix-check release-gate release-gate-evidence fuzz fuzz-active publish-wire-contract regen-wire-goldens mgmt-manifest vuln-check relay-vector-freshness relay-vector-freshness-prove
 
 # GATE-WEB-E2E-DEDUP-1 / CORE-0977: gate.sh runs web-ui-e2e-smoke exactly once,
 # first, so browser failures fail fast while every check remains under the same
@@ -7,8 +7,10 @@
 # gate-entry runs the seeded-red controls and relay freshness inside the fixture guard before
 # anything shells out to `go`; keeping them outside would let prerequisites
 # mutate fixtures before the top-level guard had taken its snapshot.
+# CORE-4852: GATE_HOST_ROUTE lets gate-entry.sh send a worktree routed to a Linux gate
+# host (`script/gate-host.sh route HOST`) there, running only the macOS-only steps here.
 gate: web-ui-e2e-runner-test
-	@GATE_WORKER_REAPS_DESCENDANTS=1 tools/gate/gate-entry.sh
+	@GATE_HOST_ROUTE=1 GATE_WORKER_REAPS_DESCENDANTS=1 tools/gate/gate-entry.sh
 
 # CORE-1577: the whole `make gate` on a Linux host, for pre-validation off the
 # Mac (the workspace's script/wsl-gate.sh). It is the same gate-entry, so it
@@ -24,7 +26,7 @@ gate-linux:
 		exit 2; \
 	fi
 	@$(MAKE) --no-print-directory web-ui-e2e-runner-test
-	@GATE_WORKER_REAPS_DESCENDANTS=1 tools/gate/gate-entry.sh
+	@GATE_LINUX=1 GATE_WORKER_REAPS_DESCENDANTS=1 tools/gate/gate-entry.sh
 
 # GATE-PREFLIGHT-1: the cheap fail-fast subset of `gate` — every selftest and
 # static data lint, none of the Go test/race/coverage/image/web-build lanes. Run
@@ -73,6 +75,12 @@ private-pointer-scan:
 consumer-pin-freshness:
 	@python3 script/consumer-pin-freshness.py --all
 
+# CORE-4842: every sibling client checkout the feature-coverage scan reads
+# (under BEAMFALL_SIBLINGS_ROOT, or beside this checkout) must be at its GitHub
+# main; BEAMFALL_SIBLINGS_MATCH=contains accepts a merge-train layout instead.
+sibling-freshness:
+	@go run ./cmd/featurecheck -siblings-fresh
+
 consumer-pin-freshness-prove-red:
 	@python3 script/consumer_pin_freshness_test.py
 
@@ -105,8 +113,26 @@ image-buildability-check:
 # macOS, so `//go:build linux` files such as the confinement layer would
 # otherwise never be linted, and Linux is the production server target. Each
 # GOOS keeps its own cache dir so the passes do not evict each other.
+# Keep analysis warm across linked worktrees and per-session TMPDIRs. CI
+# and callers with their own cache still choose its location explicitly.
+# Go otherwise keys compiled export data by checkout directory. Default to
+# portable paths for lint alone, respecting shell and go env -w settings.
 lint:
-	@cache_dir="$${GOLANGCI_LINT_CACHE:-$${TMPDIR:-/tmp}/beamfall-golangci-lint-$$(basename "$$PWD")}"; \
+	@cache_dir="$${GOLANGCI_LINT_CACHE:-}"; \
+	if [ -z "$$cache_dir" ]; then \
+		root="$${XDG_CACHE_HOME:-}"; \
+		if [ -z "$$root" ] && [ -n "$${HOME:-}" ]; then \
+			case "$$(uname -s)" in Darwin) root="$$HOME/Library/Caches" ;; *) root="$$HOME/.cache" ;; esac; \
+		fi; \
+		case "$$root" in /*) \
+			if mkdir -p "$$root/beamfall" 2>/dev/null && [ -w "$$root/beamfall" ]; then \
+				cache_dir="$$root/beamfall/golangci-lint"; \
+			fi ;; \
+		esac; \
+		cache_dir="$${cache_dir:-$${TMPDIR:-/tmp}/beamfall-golangci-lint-$$(basename "$$PWD")}"; \
+	fi; \
+	flags="$$(go env GOFLAGS)" || exit $$?; \
+	if [ -z "$$flags" ]; then export GOFLAGS=-trimpath; fi; \
 	GOLANGCI_LINT_CACHE="$$cache_dir" golangci-lint run --allow-serial-runners ./... && \
 	if [ "$$(go env GOOS)" != linux ]; then \
 		GOOS=linux GOLANGCI_LINT_CACHE="$$cache_dir-linux" \
@@ -133,7 +159,8 @@ dev-run:
 	BEAMFALL_ADDR="$$BEAMFALL_ADDR" \
 	BEAMFALL_DATA_DIR="$$BEAMFALL_DATA_DIR" \
 	BEAMFALL_ADMIN_PASSWORD="$$BEAMFALL_ADMIN_PASSWORD" \
-	go run ./cmd/beamfall serve
+	BEAMFALL_DEV_LIVE_LOCAL=1 BEAMFALL_DEV_LIVE_SEED=1 \
+	go run -tags beamfall_dev_live ./cmd/beamfall serve
 
 # Signed test plugin registry for the Console plugin store (dev builds ship no
 # registry trust roots). REGISTER=/tmp/beamfall-core-dev adds it to `make
@@ -191,7 +218,15 @@ web-e2e-rerecord-goldens:
 web-strings-rerecord:
 	@cd internal/web/app && npm run strings:rerecord
 
-web-ui-e2e-runner-test:
+# CORE-4736: these self-tests import locked web packages, and `make gate` runs
+# them before gate-entry, so restore the install first; a matching one is reused.
+# A stale install in a shared checkout is reinstalled with `npm ci`, which
+# replaces node_modules under any dev server running from it.
+web-deps:
+	@script/web-deps.sh
+
+web-ui-e2e-runner-test: web-deps
+	@script/web-deps_test.sh
 	@script/web-ui-e2e-runner_test.sh
 	@node script/web-ui-state-coverage_test.mjs
 	@node script/web-ui-e2e-smoke-reporter_test.mjs
@@ -318,6 +353,7 @@ build:
 
 test:
 	go test ./...
+	go test -tags beamfall_dev_live -count=1 ./internal/app/devlive ./internal/app -run '^Test(PrivatePlayout|DevelopmentLive|LivePreview|LiveReadV1)'
 
 # ADR-0121: run all fuzz target seed corpora deterministically in the gate.
 fuzz:
@@ -382,7 +418,11 @@ APPLE_VOICEOVER_EVIDENCE ?= $(APPLE_CATALOG_REPO)/voiceover-evidence.json
 # Set ALLOW_MISSING_NATIVE_REPOS=1 to downgrade absent sibling catalog repo directories
 # from hard errors to documented blockers. Intended for core-only CI and core-worktree
 # agent runs where the Apple/Android repos are not checked out. The flag does NOT suppress
-# artifact-gap errors from repos that ARE present.
+# artifact-gap errors from repos that ARE present. The gate also passes it to the feature-coverage
+# ratchet as -allow-missing-repos: the unticketed ceiling of a surface whose sibling root (including
+# ../beamfall-web, not a native repo) is absent is skipped rather than failed (CORE-4787). Its other
+# ceilings still apply, and release mode refuses it. With no workspace registry to find,
+# crossrepo-conformance prints SKIP rather than failing; a registry that is found is still checked.
 ALLOW_MISSING_NATIVE_REPOS ?= 0
 
 _NATIVE_MISSING_FLAG = $(if $(filter 1,$(ALLOW_MISSING_NATIVE_REPOS)),--allow-missing-repos,)

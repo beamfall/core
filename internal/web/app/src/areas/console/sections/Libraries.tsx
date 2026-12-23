@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { DeleteLibraryButton } from "@/components/beamfall/LibraryDelete";
 import { LibraryIconPicker, useLibraryIconSymbol } from "@/components/beamfall/LibraryIconPicker";
 import {
@@ -53,6 +53,7 @@ import { displayString } from "@/lib/display";
 import {
   fetchFolderTree,
   fetchLibraries,
+  fetchLibraryTypes,
   fetchPlugins,
   fetchSchedules,
   fetchSkipDetectionEnabled,
@@ -78,7 +79,7 @@ import type {
   WatcherStatusInfo,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
-import { isLiveSourcePlugin } from "@/lib/libraryTypes";
+import { type libraryControls, libraryRows } from "@/lib/libraryTypes";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -86,7 +87,7 @@ import type { StringKey } from "@/strings";
 import { MissingProviderKeys } from "../ProviderKeys";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
-import { AddLibrary } from "./AddLibrary";
+import { LibrarySetup } from "./AddLibrary";
 import { DeletedLibraries, MutationFailure } from "./DeletedLibraries";
 import { LibraryLock } from "./LibraryLock";
 import { RefreshMetadataButton } from "./LibraryRefreshMetadata";
@@ -235,7 +236,8 @@ function ScanTimerRows({
 // own mutation.
 function LibraryCard({
   library,
-  plugins,
+  plugin,
+  controls,
   skipDetectionEnabled,
   sonicAnalysis,
   revealed,
@@ -245,7 +247,8 @@ function LibraryCard({
   onDeleted,
 }: {
   library: LibraryInfo;
-  plugins: PluginSummary[];
+  plugin?: PluginSummary;
+  controls: ReturnType<typeof libraryControls>;
   skipDetectionEnabled: boolean;
   /** The sonic-analysis toggle; unavailable until the server reports an analyser. */
   sonicAnalysis: { enabled: boolean; available: boolean };
@@ -277,7 +280,7 @@ function LibraryCard({
   }, [library.roots]);
   // An Overview attention row links to /console/libraries#folders-<id>: that
   // card opens on its folders and scrolls into view (CORE-2309).
-  const foldersID = `folders-${library.id}`;
+  const foldersID = `${controls.source ? "source" : "folders"}-${library.id}`;
   const targeted = useLocation().hash === `#${foldersID}`;
   useEffect(() => {
     if (targeted) document.getElementById(foldersID)?.scrollIntoView?.({ block: "start" });
@@ -289,17 +292,17 @@ function LibraryCard({
   const [scanError, setScanError] = useState("");
   const rescanPhase = useRescanState(library.id).phase;
   const scanBusy = rescanPhase === "starting" || rescanPhase === "scanning";
-  const plugin = plugins.find((p) => p.id === library.pluginID);
+  const { live, folders, required, clips, max } = controls;
+  const scannable = folders && (required || roots.length > 0);
   // A live-source Library reads an address, not folders (CORE-3984). Its
   // source is entered only on the core Console, never inside a store host
   // (ADR-0244 D6), so a store host shows neither the folders nor the source.
-  const live = isLiveSourcePlugin(plugin);
   const liveSourceEntry = live && !isBeamfallAppStoreHost();
   const HeaderIcon = useLibraryIconSymbol(library);
   // Each folder is checked on the server so a missing or unreadable one is
   // marked on the card instead of looking healthy (CORE-1606).
   const [rootProblems, setRootProblems] = useState<Record<string, RootProblemReason>>({});
-  const rootsKey = roots.join("\n");
+  const rootsKey = folders ? roots.join("\n") : "";
   useEffect(() => {
     let live = true;
     const paths = rootsKey ? rootsKey.split("\n") : [];
@@ -317,7 +320,7 @@ function LibraryCard({
   }, [rootsKey]);
 
   const loadScanFolders = useCallback(async () => {
-    if ((library.roots ?? []).length === 0) {
+    if (!folders || (library.roots ?? []).length === 0) {
       setScanFolders([]);
       setScanRoot("");
       return;
@@ -340,7 +343,7 @@ function LibraryCard({
       setScanFolders([]);
       setScanRoot("");
     }
-  }, [library.id, library.roots]);
+  }, [library.id, library.roots, folders]);
 
   useEffect(() => {
     void loadScanFolders();
@@ -427,7 +430,7 @@ function LibraryCard({
 
   const watching = watcher?.state === "watching";
   // Without the watcher, the scan timer is what picks up new files.
-  const timer = !live && schedule?.enabled ? schedule : null;
+  const timer = scannable && schedule?.enabled ? schedule : null;
   const timerHours = timer && scanTimerHours(timer);
   const autoScan = watching
     ? t("autoScanOn")
@@ -448,13 +451,13 @@ function LibraryCard({
             <span>
               {plugin ? displayString(plugin.displayName, displayLocale) : t("libraryNoKind")}
             </span>
-            {!live && (
+            {scannable && (
               <>
                 <span aria-hidden>·</span>
                 <span>{t("libraryFolderCount", { count: roots.length })}</span>
               </>
             )}
-            {(watcher || (!live && schedule)) && (
+            {scannable && (watcher || schedule) && (
               <>
                 <span aria-hidden>·</span>
                 <span
@@ -481,7 +484,7 @@ function LibraryCard({
         </div>
         {/* A live source is read on save and on the guide schedule, not by a
             folder scan, so its card has nothing to rescan or match. */}
-        {!live && (
+        {scannable && (
           <div className="flex flex-wrap items-center gap-2">
             <Button asChild size="sm" variant="ghost">
               <Link to="/manage/unmatched">
@@ -489,12 +492,12 @@ function LibraryCard({
                 {t("fixUnmatched")}
               </Link>
             </Button>
-            <RescanButton libraryID={library.id} roots={roots} />
+            <RescanButton libraryID={library.id} roots={roots} variant="outline" />
           </div>
         )}
       </header>
 
-      {!live && (
+      {scannable && (
         <div className="px-4 pt-3 empty:hidden">
           <RescanStatus libraryID={library.id} hasRoots={roots.length > 0} />
         </div>
@@ -505,15 +508,22 @@ function LibraryCard({
       <CollapsibleCard
         flush
         level={4}
-        title={t(live ? "librarySourceAndOptions" : "libraryFoldersAndOptions")}
+        title={t(!folders ? "librarySourceAndOptions" : "libraryFoldersAndOptions")}
         defaultOpen={
-          targeted || (!live && (roots.length === 0 || Object.keys(rootProblems).length > 0))
+          targeted ||
+          liveSourceEntry ||
+          (required && roots.length === 0) ||
+          Object.keys(rootProblems).length > 0
         }
       >
         <div className="space-y-4 px-4 pb-4">
           <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-            {live ? (
-              liveSourceEntry && <LiveSourceSettings libraryID={library.id} />
+            {!folders ? (
+              liveSourceEntry && (
+                <div id={foldersID}>
+                  <LiveSourceSettings libraryID={library.id} />
+                </div>
+              )
             ) : (
               <section aria-labelledby={foldersID} className="space-y-2">
                 <h4 id={foldersID} className="m-0 text-sm font-semibold text-foreground">
@@ -531,7 +541,7 @@ function LibraryCard({
                           <span className="block truncate text-sm font-medium">
                             {lastSegment(root)}
                           </span>
-                          <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                          <span className="block truncate font-mono text-xs text-muted-foreground">
                             {root}
                           </span>
                           {rootProblems[root] && (
@@ -565,32 +575,34 @@ function LibraryCard({
                     ))}
                   </ul>
                 )}
-                <form onSubmit={addRoot}>
-                  <PathPickerField
-                    id={`roots-${library.id}`}
-                    label={<span className="sr-only">{t("addFolderPath")}</span>}
-                    role="libraryRoot"
-                    value={newRoot}
-                    libraryID={library.id}
-                    placeholder={t("addFolderPath")}
-                    onChange={setNewRoot}
-                    inputClassName="min-w-0 flex-1 basis-48"
-                    selectLabel={t("pathPickerAddThis")}
-                    selectDisabled={savingRoots}
-                    onSelect={addRootPath}
-                    actions={
-                      <Button
-                        type="submit"
-                        size="sm"
-                        variant="outline"
-                        disabled={savingRoots || !newRoot.trim()}
-                      >
-                        <FolderPlus className="console-nav-icon" aria-hidden />
-                        {t("addFolder")}
-                      </Button>
-                    }
-                  />
-                </form>
+                {(!max || roots.length < max) && (
+                  <form onSubmit={addRoot}>
+                    <PathPickerField
+                      id={`roots-${library.id}`}
+                      label={<span className="sr-only">{t("addFolderPath")}</span>}
+                      role="libraryRoot"
+                      value={newRoot}
+                      libraryID={library.id}
+                      placeholder={t("addFolderPath")}
+                      onChange={setNewRoot}
+                      inputClassName="min-w-0 flex-1 basis-48"
+                      selectLabel={t("pathPickerAddThis")}
+                      selectDisabled={savingRoots}
+                      onSelect={addRootPath}
+                      actions={
+                        <Button
+                          type="submit"
+                          size="sm"
+                          variant="outline"
+                          disabled={savingRoots || !newRoot.trim()}
+                        >
+                          <FolderPlus className="console-nav-icon" aria-hidden />
+                          {t("addFolder")}
+                        </Button>
+                      }
+                    />
+                  </form>
+                )}
                 <ErrorLine message={rootsError} />
               </section>
             )}
@@ -603,14 +615,16 @@ function LibraryCard({
                 {t("libraryOptions")}
               </h4>
               <div className="divide-y divide-[var(--border-hairline)]">
-                <SettingRow
-                  label={t("previewClips")}
-                  help={t("previewClipsHelp")}
-                  tip="previewClipsTip"
-                  setting="console.libraries.previewClips"
-                  checked={library.previewClips}
-                  onChange={(c) => void togglePreview(c)}
-                />
+                {clips && (
+                  <SettingRow
+                    label={t("previewClips")}
+                    help={t("previewClipsHelp")}
+                    tip="previewClipsTip"
+                    setting="console.libraries.previewClips"
+                    checked={library.previewClips}
+                    onChange={(c) => void togglePreview(c)}
+                  />
+                )}
                 <SettingRow
                   label={t("showOnHome")}
                   help={t("showOnHomeHelp")}
@@ -618,27 +632,31 @@ function LibraryCard({
                   checked={library.showOnHome !== false}
                   onChange={(c) => void toggleShowOnHome(c)}
                 />
-                {!live && schedule && (
+                {scannable && schedule && (
                   <ScanTimerRows schedule={schedule} onSaved={setSavedSchedule} />
                 )}
-                <SettingRow
-                  label={t("skipDetectionLabel")}
-                  help={t("skipDetectionHelp")}
-                  tip="skipDetectionTip"
-                  setting="console.libraries.skipDetection"
-                  checked={skipDetectionEnabled}
-                  onChange={(c) => void toggleSkipDetection(c)}
-                />
-                <SettingRow
-                  label={t("sonicAnalysisLabel")}
-                  help={t(
-                    sonicAnalysis.available ? "sonicAnalysisTip" : "sonicAnalysisUnavailable",
-                  )}
-                  setting="console.libraries.sonicAnalysis"
-                  checked={sonicAnalysis.enabled}
-                  disabled={!sonicAnalysis.available}
-                  onChange={(c) => void toggleSonicAnalysis(c)}
-                />
+                {folders && (
+                  <>
+                    <SettingRow
+                      label={t("skipDetectionLabel")}
+                      help={t("skipDetectionHelp")}
+                      tip="skipDetectionTip"
+                      setting="console.libraries.skipDetection"
+                      checked={skipDetectionEnabled}
+                      onChange={(c) => void toggleSkipDetection(c)}
+                    />
+                    <SettingRow
+                      label={t("sonicAnalysisLabel")}
+                      help={t(
+                        sonicAnalysis.available ? "sonicAnalysisTip" : "sonicAnalysisUnavailable",
+                      )}
+                      setting="console.libraries.sonicAnalysis"
+                      checked={sonicAnalysis.enabled}
+                      disabled={!sonicAnalysis.available}
+                      onChange={(c) => void toggleSonicAnalysis(c)}
+                    />
+                  </>
+                )}
                 <SettingRow
                   label={t("libraryRestrictedLabel")}
                   help={t(revealed ? "libraryRestrictedHelp" : "libraryRestrictedNeedsUnlock")}
@@ -655,38 +673,40 @@ function LibraryCard({
 
           <LibraryIconPicker library={library} onChanged={onChanged} />
 
-          <Advanced>
-            <section aria-labelledby={`scan-heading-${library.id}`} className="space-y-2">
-              <h4
-                id={`scan-heading-${library.id}`}
-                className="m-0 text-sm font-semibold text-foreground"
-              >
-                {t("scanOneFolder")}
-              </h4>
-              <form onSubmit={scan} className="flex items-end gap-2">
-                <div className="flex-1 space-y-1.5">
-                  <Label htmlFor={`scan-${library.id}`}>{t("folderToScan")}</Label>
-                  <Select value={scanRoot} onValueChange={setScanRoot}>
-                    <SelectTrigger id={`scan-${library.id}`}>
-                      <SelectValue placeholder={t("selectFolderToScan")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {scanFolders.map((folder) => (
-                        <SelectItem key={folder.path} value={folder.path}>
-                          {folder.path}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button type="submit" size="sm" disabled={!scanRoot.trim() || scanBusy}>
-                  <ScanLine className="console-nav-icon" aria-hidden />
-                  {scanBusy ? t("rescanScanning") : t("scan")}
-                </Button>
-              </form>
-              <ErrorLine message={scanError} />
-            </section>
-          </Advanced>
+          {scannable && (
+            <Advanced>
+              <section aria-labelledby={`scan-heading-${library.id}`} className="space-y-2">
+                <h4
+                  id={`scan-heading-${library.id}`}
+                  className="m-0 text-sm font-semibold text-foreground"
+                >
+                  {t("scanOneFolder")}
+                </h4>
+                <form onSubmit={scan} className="flex items-end gap-2">
+                  <div className="flex-1 space-y-1.5">
+                    <Label htmlFor={`scan-${library.id}`}>{t("folderToScan")}</Label>
+                    <Select value={scanRoot} onValueChange={setScanRoot}>
+                      <SelectTrigger id={`scan-${library.id}`}>
+                        <SelectValue placeholder={t("selectFolderToScan")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {scanFolders.map((folder) => (
+                          <SelectItem key={folder.path} value={folder.path}>
+                            {folder.path}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Button type="submit" size="sm" disabled={!scanRoot.trim() || scanBusy}>
+                    <ScanLine className="console-nav-icon" aria-hidden />
+                    {scanBusy ? t("rescanScanning") : t("scan")}
+                  </Button>
+                </form>
+                <ErrorLine message={scanError} />
+              </section>
+            </Advanced>
+          )}
           <LibraryLock libraryID={library.id} />
         </div>
         <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-hairline)] px-4 py-3">
@@ -709,6 +729,14 @@ type LibraryNotice =
 // folders / options / scan controls, the plugin binding at creation, and the
 // deleted libraries that can still be restored (CORE-1201).
 export function Libraries() {
+  return <LibrarySettings sources={false} />;
+}
+
+export function Sources() {
+  return <LibrarySettings sources />;
+}
+
+function LibrarySettings({ sources }: { sources: boolean }) {
   const t = useT();
   const { revealed } = useSession();
   const libs = useAsync(fetchLibraries);
@@ -718,7 +746,26 @@ export function Libraries() {
   const watchers = useAsync(fetchWatcherStatus);
   const schedules = useAsync(fetchSchedules);
   const trashed = useAsync(fetchTrashedLibraries);
-  const [adding, setAdding] = useState(false);
+  const types = useAsync(fetchLibraryTypes);
+  const { hash, search } = useLocation();
+  const navigate = useNavigate();
+  const group = sources ? "remote" : "local";
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const addHash = sources ? "#add-source" : "#add-library";
+  // Toolbar setup is local so cancelling keeps the current source or folder link.
+  const [showPicker, setShowPicker] = useState(false);
+  const adding = showPicker || hash === addHash;
+
+  function closePicker() {
+    setShowPicker(false);
+    if (hash === addHash) void navigate({ search, hash: "" }, { replace: true });
+  }
   const [notice, setNotice] = useState<LibraryNotice | null>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const noticeID = useId();
@@ -801,11 +848,31 @@ export function Libraries() {
 
   const pluginList = plugins.data ?? [];
   const libraryList = libs.data ?? [];
+  const { rows, scannable, allRows } = libraryRows(libraryList, types.data, pluginList, sources);
   // Only the first load shows a skeleton. A later refresh (every folder save
   // starts one) keeps the cards mounted, so it cannot discard a path typed in
   // another card or a library name typed in the add panel.
-  const firstLoad = libs.loading && !libs.data;
-  const empty = !firstLoad && !libs.failed && libraryList.length === 0;
+  const firstLoad =
+    (libs.loading && !libs.data) ||
+    (!!libraryList.length &&
+      ((types.loading && !types.data) || (plugins.loading && !plugins.data)));
+  // Keep existing Manage and Overview links to a source working. A file
+  // library retains its original #folders- link, including on catalog errors.
+  if (!sources && hash === "#add-source") {
+    return <Navigate replace to={{ pathname: "/console/sources", search, hash }} />;
+  }
+  if (!firstLoad && !libs.failed && hash.startsWith("#folders-")) {
+    const target = allRows.find(({ library }) => hash === `#folders-${library.id}`);
+    if (target?.controls.source && !target.controls.unknownType) {
+      return (
+        <Navigate
+          replace
+          to={{ pathname: "/console/sources", search, hash: `#source-${target.library.id}` }}
+        />
+      );
+    }
+  }
+  const empty = !firstLoad && !libs.failed && rows.length === 0;
   const skipDetectionByLibrary = new Map(
     (skipDetection.data ?? []).map((info) => [info.libraryID, info.enabled]),
   );
@@ -813,8 +880,8 @@ export function Libraries() {
 
   return (
     <Section
-      heading="libraries"
-      lead="librariesLead"
+      heading={sources ? "consoleSourcesHeading" : "fileLibraries"}
+      lead={sources ? "consoleSourcesLead" : "librariesLead"}
       actions={
         <>
           <Button
@@ -826,43 +893,50 @@ export function Libraries() {
           >
             <RefreshCw className="console-nav-icon" aria-hidden />
           </Button>
-          <RescanAllButton libraries={libraryList} />
+          {!sources && scannable.length > 0 && <RescanAllButton libraries={scannable} />}
           {!adding && !empty && (
-            <Button size="sm" onClick={() => setAdding(true)}>
+            <Button size="sm" onClick={() => setShowPicker(true)}>
               <Plus className="console-nav-icon" aria-hidden />
-              {t("taskAddLibrary")}
+              {t(sources ? "addLibrarySource" : "taskAddLibrary")}
             </Button>
           )}
         </>
       }
     >
-      <MissingProviderKeys libraries={libs.data} />
+      {!sources && <MissingProviderKeys libraries={libs.data} />}
+      {types.failed && !adding && !empty && (
+        <ErrorState message="libraryTypesFailed" onRetry={() => void types.refresh()} />
+      )}
 
       {(adding || empty) && (
-        <AddLibrary
+        <LibrarySetup
+          key={adding ? addHash : group}
+          types={types}
+          group={group}
           // The server leaves out library types a store host may not offer
           // (ADR-0244 D6, ADR-0248), so the list is shown as it comes.
           onCancel={
-            empty
+            empty && !adding
               ? undefined
               : () => {
-                  setAdding(false);
+                  closePicker();
                   // A live Library whose source failed to save already exists;
                   // list it so its card can finish the setup.
                   void refreshLibraries();
                 }
           }
-          onCreated={async (library) => {
-            setAdding(false);
+          onCreated={async (library, stillOpen) => {
+            // A committed library still needs its first scan if the owner
+            // switched sections. Only refresh the page that started the save.
+            void startRescan(library.id, library.roots);
+            if (!mounted.current) return;
+            if (stillOpen) closePicker();
             announce({
               kind: "created",
               id: library.id,
               title: library.title,
               live: library.live,
             });
-            // Like the first library in setup, a new library starts scanning
-            // its folders at once; its card shows the scan's progress.
-            void startRescan(library.id, library.roots);
             await Promise.all([refreshLibraries(), skipDetection.refresh()]);
           }}
         />
@@ -899,22 +973,21 @@ export function Libraries() {
         </div>
       )}
 
-      <PhotoMetadataSetting />
-
       <div data-setting="console.libraries.list">
         {firstLoad ? (
           <Skeleton className="h-40 w-full" />
         ) : libs.failed ? (
           <ErrorState message="consoleConfigUnavailable" />
         ) : empty ? (
-          <EmptyState message="libraryEmptyLead" />
+          <EmptyState message={sources ? "manageSourcesEmpty" : "manageFilesEmpty"} />
         ) : (
           <div className="grid gap-4">
-            {libraryList.map((library) => (
+            {rows.map(({ library, controls, plugin }) => (
               <LibraryCard
                 key={library.id}
                 library={library}
-                plugins={pluginList}
+                controls={controls}
+                plugin={plugin}
                 skipDetectionEnabled={skipDetectionByLibrary.get(library.id) ?? false}
                 sonicAnalysis={
                   sonicByLibrary.get(library.id) ?? { enabled: false, available: false }
@@ -934,14 +1007,22 @@ export function Libraries() {
         )}
       </div>
 
+      {!sources && (
+        <div className="pt-4">
+          <PhotoMetadataSetting />
+        </div>
+      )}
+
       {/* Shown only once the list has loaded with something in it: a failed or
           empty load leaves the section as it was before libraries could be
           restored. */}
-      <DeletedLibraries
-        libraries={trashed.data ?? []}
-        onRestored={onLibraryRestored}
-        onPurged={onLibraryPurged}
-      />
+      {!sources && (
+        <DeletedLibraries
+          libraries={trashed.data ?? []}
+          onRestored={onLibraryRestored}
+          onPurged={onLibraryPurged}
+        />
+      )}
     </Section>
   );
 }

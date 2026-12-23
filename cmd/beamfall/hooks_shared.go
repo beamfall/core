@@ -106,7 +106,9 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 	if active[music.PluginID] {
 		addMusicHooks(&hooks)
 	}
-	if active[string(feeds.Bundle().ID)] {
+	if active[feeds.PluginID] {
+		hooks.Parsers[feeds.PluginID] = podcastScanParser{feeds.NewParser()}
+		hooks.HydrationMappers[feeds.PluginID] = podcastHydrationMapper{}
 		addPodcastHooks(&hooks)
 	}
 	return hooks

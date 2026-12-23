@@ -6,7 +6,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPlayer } from "./player-fixture";
-import { harnessAuthDir } from "./spec";
 import { expect, type Locator, type Page } from "./test";
 import { FIXTURE_ENTITY, routeFreshSetup, routeOperation } from "./ui-fixtures";
 
@@ -24,9 +23,6 @@ const pairingOriginMask = (page: Page): Locator[] => [
   page.locator(".console-secret-row").filter({ hasText: "/enroll" }),
   page.locator("figure").filter({ hasText: "scan this" }),
 ];
-
-export const authStatePath = (auth: Exclude<CatalogAuth, "none">): string =>
-  join(harnessAuthDir(), `${auth}.json`);
 
 // Patch fields of the current session read, so a seeded device shows as locked, revealed or
 // managed without a second enrolled device.
@@ -54,18 +50,33 @@ async function home(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
 }
 
-// A routed page: goto, then the page's own h1 is the readiness signal.
+// A routed page paints its h1 before its data: the Console and Manage shells render the heading
+// outside the section's Suspense boundary, and a section shows "Loading..." or a skeleton until
+// its first read settles. Ready means the h1 is up and no visible loading placeholder remains
+// (a page held behind the admin unlock card keeps its own skeleton mounted but hidden).
+async function pageDataReady(page: Page): Promise<void> {
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  await expect(page.getByText(/^Loading\b/).filter({ visible: true })).toHaveCount(0);
+  await expect(
+    page.locator('[aria-busy="true"], [data-slot="skeleton"]').filter({ visible: true }),
+  ).toHaveCount(0);
+}
+
+// A routed page: goto, then wait for the page's data (pageDataReady), and for `ready` where the
+// page answers without any loading placeholder pageDataReady could wait out.
 function routed(
   auth: CatalogAuth,
   path: string,
   setup?: (page: Page) => Promise<void>,
+  ready?: (page: Page) => Promise<void>,
 ): CatalogDriver {
   return {
     auth,
     drive: async (page) => {
       await setup?.(page);
       await page.goto(path);
-      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+      await pageDataReady(page);
+      await ready?.(page);
     },
   };
 }
@@ -75,6 +86,11 @@ async function openProfileSwitcher(page: Page): Promise<void> {
   await home(page);
   await page.getByRole("button", { name: /^Profile menu for/ }).click();
   await expect(page.getByRole("link", { name: "Switch profile" })).toBeVisible();
+}
+
+// The empty watch history routeVolatileData pins (MyPlayStats, MyPlayHistory) has rendered.
+async function playsSettled(page: Page): Promise<void> {
+  await expect(page.getByText("You have not played anything in this period.")).toBeVisible();
 }
 
 async function mockGraphqlDown(page: Page): Promise<void> {
@@ -203,13 +219,18 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
     auth: "viewer",
     drive: async (page) => {
       await home(page);
-      await page.getByRole("button", { name: "See all" }).first().click();
+      await page.getByRole("link", { name: "See all" }).first().click();
       await expect(page).toHaveURL(/\/seeall\//);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     },
   },
-  "search.results": routed("viewer", "/web/search?q=sample"),
-  "search.empty": routed("viewer", "/web/search?q=zzzznomatch"),
+  // Live search debounces, then asks the server, with no loading placeholder in between.
+  "search.results": routed("viewer", "/web/search?q=sample", undefined, async (page) => {
+    await expect(page.getByRole("heading", { name: "Search results" })).toBeAttached();
+  }),
+  "search.empty": routed("viewer", "/web/search?q=zzzznomatch", undefined, async (page) => {
+    await expect(page.getByText(/^No results for/)).toBeVisible();
+  }),
   "manage.libraries": routed("manager", "/web/manage/libraries"),
   "manage.tags": routed("manager", "/web/manage/tags"),
   "promote.code-entry": routed("viewer", "/web/promote"),
@@ -274,7 +295,8 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
   "console.operations-transcode": routed("console", "/web/console/config"),
   "console.operations-trash": routed("console", "/web/manage/trash"),
   "console.activity": routed("console", "/web/console/activity"),
-  "mydata.export": routed("viewer", "/web/mydata"),
+  // The watch-history card stays blank until both play reads answer, with no placeholder.
+  "mydata.export": routed("viewer", "/web/mydata", undefined, playsSettled),
   "mydata.delete-confirm": {
     auth: "viewer",
     drive: async (page) => {
@@ -286,6 +308,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
       });
       await page.goto("/web/mydata");
       await expect(page.getByText("This browser")).toBeVisible();
+      await playsSettled(page);
       await page.getByText("Delete my engagement", { exact: true }).click();
       await page.getByRole("button", { name: "Delete all my engagement" }).click();
       await expect(page.getByRole("dialog")).toBeVisible();

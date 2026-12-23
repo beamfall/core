@@ -20,7 +20,6 @@ import "./workbench.css";
 
 import { HelpTip } from "./HelpTip";
 
-export { HelpTip };
 export { PathPickerField } from "./PathPickerField";
 export {
   formatMinuteOfDay,
@@ -30,6 +29,7 @@ export {
   presetOptions,
   TimeOfDaySelect,
 } from "./PresetSelect";
+export { HelpTip };
 
 export type StatusTone = "neutral" | "green" | "amber" | "red" | "cyan" | "iris";
 
@@ -372,7 +372,7 @@ export function IconHeading({
   lead?: string;
 }) {
   return (
-    <div className="icon-heading">
+    <div className="icon-heading" data-slot="workspace-intro">
       <span className="icon-heading-badge">
         <Icon className="icon-heading-icon" aria-hidden />
       </span>

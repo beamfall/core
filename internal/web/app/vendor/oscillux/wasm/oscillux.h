@@ -10,9 +10,9 @@
  * After any call on a handle returns OSCILLUX_ERR_PANIC, the handle's state is unspecified,
  * because partial changes are not rolled back. This applies to every handle type (OscilluxDsp,
  * OscilluxLimiter, OscilluxFlashAnalyzer, OscilluxCurve, OscilluxGovernor, OscilluxMapper,
- * OscilluxPacker, OscilluxReactionSampler, OscilluxCdg). The caller must make no further calls on
- * that handle other than its destroy function, which stays safe, and must create a new handle to
- * continue. Output buffers and
+ * OscilluxPacker, OscilluxReactionSampler, OscilluxCdg, OscilluxWaveform). The caller must make no
+ * further calls on that handle other than its destroy function, which stays safe, and must create
+ * a new handle to continue. Output buffers and
  * results from the failed call are not valid results.
  *
  * Units. Times are milliseconds where a name ends in _ms and seconds where it ends in _seconds;
@@ -108,9 +108,9 @@ extern "C" {
 /* Release version of this header; equals the crate version in Cargo.toml. */
 #define OSCILLUX_VERSION_MAJOR 0u
 #define OSCILLUX_VERSION_MINOR 2u
-#define OSCILLUX_VERSION_PATCH 26u
+#define OSCILLUX_VERSION_PATCH 31u
 /* OSCILLUX_VERSION_MAJOR << 16 | OSCILLUX_VERSION_MINOR << 8 | OSCILLUX_VERSION_PATCH */
-#define OSCILLUX_VERSION 538u
+#define OSCILLUX_VERSION 543u
 
 /* Status: success. */
 #define OSCILLUX_OK 0
@@ -1562,6 +1562,375 @@ OSCILLUX_API int32_t oscillux_cdg_index_counts(const OscilluxCdg *handle,
 OSCILLUX_API int32_t oscillux_palette_tour(double time_seconds, double offset, double *out);
 /* Writes the vivid present pass's saturation to out[0] and vibrance to out[1]. */
 OSCILLUX_API int32_t oscillux_palette_vivid_present(double *out);
+
+/*
+ * Album-art contrast-safe palette extraction. All calls are deterministic and never allocate.
+ */
+#define OSCILLUX_PALETTE_MAX_SWATCHES 8u
+#define OSCILLUX_PALETTE_BACKDROP_DARK 0u
+#define OSCILLUX_PALETTE_BACKDROP_LIGHT 1u
+#define OSCILLUX_PALETTE_BACKDROP_AUTO 2u
+
+typedef struct OscilluxRgb8 {
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+    uint8_t a;
+} OscilluxRgb8;
+
+typedef struct OscilluxPaletteSwatch {
+    OscilluxRgb8 color;
+    float weight;
+} OscilluxPaletteSwatch;
+
+typedef struct OscilluxPaletteExtractConfig {
+    uint32_t struct_size;
+    uint32_t backdrop_mode;
+    uint32_t max_swatches;
+    uint32_t reserved;
+    double min_contrast;
+} OscilluxPaletteExtractConfig;
+
+typedef struct OscilluxExtractedPalette {
+    uint32_t struct_size;
+    uint32_t swatch_count;
+    OscilluxRgb8 dominant;
+    OscilluxRgb8 accent;
+    OscilluxRgb8 backdrop;
+    OscilluxRgb8 backdrop_secondary;
+    OscilluxRgb8 ink;
+    OscilluxRgb8 ink_secondary;
+    uint32_t is_dark_backdrop;
+    float ink_contrast;
+    float ink_secondary_contrast;
+    float accent_contrast;
+    OscilluxPaletteSwatch swatches[OSCILLUX_PALETTE_MAX_SWATCHES];
+} OscilluxExtractedPalette;
+
+/* Writes default palette extraction configuration; out->struct_size must equal
+ * sizeof(OscilluxPaletteExtractConfig). */
+OSCILLUX_API int32_t oscillux_palette_extract_config_default(OscilluxPaletteExtractConfig *out);
+/* Extracts a contrast-safe palette from byte_len bytes of RGBA8 pixels. out->struct_size must
+ * equal sizeof(OscilluxExtractedPalette). Never allocates. */
+OSCILLUX_API int32_t oscillux_palette_extract(const uint8_t *rgba,
+                                              size_t byte_len,
+                                              const OscilluxPaletteExtractConfig *config,
+                                              OscilluxExtractedPalette *out);
+/* Writes the WCAG 2.1 contrast ratio between *a and *b into *out_ratio. */
+OSCILLUX_API int32_t oscillux_palette_contrast_ratio(const OscilluxRgb8 *a,
+                                                     const OscilluxRgb8 *b,
+                                                     double *out_ratio);
+
+/*
+ * Audio waveform envelope computation and scrub-bar marker mapping. Stateless functions never
+ * allocate; oscillux_waveform_create allocates the bucket scratch once, while reset, push and
+ * finish never allocate.
+ */
+typedef struct OscilluxWaveform OscilluxWaveform;
+
+#define OSCILLUX_WAVEFORM_MARKER_CHAPTER 0u
+#define OSCILLUX_WAVEFORM_MARKER_INTRO 1u
+#define OSCILLUX_WAVEFORM_MARKER_OUTRO 2u
+#define OSCILLUX_WAVEFORM_MARKER_CREDITS 3u
+#define OSCILLUX_WAVEFORM_MARKER_RECAP 4u
+#define OSCILLUX_WAVEFORM_MARKER_SPONSOR 5u
+#define OSCILLUX_WAVEFORM_MARKER_AD 6u
+#define OSCILLUX_WAVEFORM_MARKER_CUSTOM 7u
+#define OSCILLUX_WAVEFORM_SKIP_MARKER_MASK 126u
+
+typedef struct OscilluxWaveformBucket {
+    float peak;
+    float rms;
+} OscilluxWaveformBucket;
+
+typedef struct OscilluxWaveformSummary {
+    uint64_t frame_count;
+    uint32_t bucket_count;
+    uint32_t active_buckets;
+    float peak;
+    float rms;
+} OscilluxWaveformSummary;
+
+typedef struct OscilluxWaveformMarker {
+    double start_seconds;
+    double end_seconds;
+    uint32_t kind;
+    uint32_t reserved;
+} OscilluxWaveformMarker;
+
+typedef struct OscilluxWaveformMarkerSpan {
+    uint32_t start_bucket;
+    uint32_t end_bucket;
+    uint32_t kind;
+    uint32_t valid;
+    double start_norm;
+    double end_norm;
+} OscilluxWaveformMarkerSpan;
+
+/* Computes peak + RMS buckets from frames of interleaved float32 PCM (channels >= 1). */
+OSCILLUX_API int32_t oscillux_waveform_compute_f32(const float *samples,
+                                                  size_t frames,
+                                                  uint32_t channels,
+                                                  OscilluxWaveformBucket *out_buckets,
+                                                  size_t bucket_count,
+                                                  OscilluxWaveformSummary *out_summary);
+/* Computes peak + RMS buckets from frames of interleaved int16 PCM (channels >= 1). */
+OSCILLUX_API int32_t oscillux_waveform_compute_i16(const int16_t *samples,
+                                                  size_t frames,
+                                                  uint32_t channels,
+                                                  OscilluxWaveformBucket *out_buckets,
+                                                  size_t bucket_count,
+                                                  OscilluxWaveformSummary *out_summary);
+/* Resamples src_count buckets into dst_count buckets preserving peaks and power RMS. */
+OSCILLUX_API int32_t oscillux_waveform_resample(const OscilluxWaveformBucket *src,
+                                               size_t src_count,
+                                               OscilluxWaveformBucket *dst,
+                                               size_t dst_count,
+                                               OscilluxWaveformSummary *out_summary);
+/* Normalizes buckets in place so the peak becomes 1.0, writing the applied scale to *out_scale. */
+OSCILLUX_API int32_t oscillux_waveform_normalize(OscilluxWaveformBucket *buckets,
+                                                size_t bucket_count,
+                                                float *out_scale);
+/* Maps marker_count markers onto bucket_count scrub-bar buckets over duration_seconds. */
+OSCILLUX_API int32_t oscillux_waveform_map_markers(const OscilluxWaveformMarker *markers,
+                                                  size_t marker_count,
+                                                  double duration_seconds,
+                                                  uint32_t bucket_count,
+                                                  OscilluxWaveformMarkerSpan *out_spans);
+/* Creates a streaming waveform accumulator for total_frames frames into bucket_count buckets. */
+OSCILLUX_API int32_t oscillux_waveform_create(uint64_t total_frames,
+                                             uint32_t channels,
+                                             uint32_t bucket_count,
+                                             OscilluxWaveform **out);
+/* Frees a streaming waveform handle; null is ignored. */
+OSCILLUX_API void oscillux_waveform_destroy(OscilluxWaveform *handle);
+/* Resets a streaming waveform handle for a new stream. */
+OSCILLUX_API int32_t oscillux_waveform_reset(OscilluxWaveform *handle,
+                                            uint64_t total_frames,
+                                            uint32_t channels);
+/* Feeds frames of interleaved float32 PCM into a streaming waveform handle. */
+OSCILLUX_API int32_t oscillux_waveform_push_f32(OscilluxWaveform *handle,
+                                               const float *samples,
+                                               size_t frames);
+/* Feeds frames of interleaved int16 PCM into a streaming waveform handle. */
+OSCILLUX_API int32_t oscillux_waveform_push_i16(OscilluxWaveform *handle,
+                                               const int16_t *samples,
+                                               size_t frames);
+/* Finalizes a streaming waveform handle and copies its buckets and summary out. */
+OSCILLUX_API int32_t oscillux_waveform_finish(OscilluxWaveform *handle,
+                                             OscilluxWaveformBucket *out_buckets,
+                                             size_t bucket_count,
+                                             OscilluxWaveformSummary *out_summary);
+
+/*
+ * Photo Ambient & Ken Burns framing and transitions. Neither evaluation call allocates.
+ */
+#define OSCILLUX_PHOTO_FIT_COVER 0u
+#define OSCILLUX_PHOTO_FIT_FILL  1u
+#define OSCILLUX_PHOTO_FIT_PAIR  2u
+
+#define OSCILLUX_PHOTO_DIR_ZOOM_IN     0u
+#define OSCILLUX_PHOTO_DIR_ZOOM_OUT    1u
+#define OSCILLUX_PHOTO_DIR_PAN_FORWARD 2u
+#define OSCILLUX_PHOTO_DIR_PAN_REVERSE 3u
+
+#define OSCILLUX_PHOTO_TRANSITION_CROSS_DISSOLVE 0u
+#define OSCILLUX_PHOTO_TRANSITION_LIGHT_SWEEP    1u
+#define OSCILLUX_PHOTO_TRANSITION_IRIS           2u
+#define OSCILLUX_PHOTO_TRANSITION_BLUR_DISSOLVE  3u
+
+typedef struct OscilluxPhotoSlideConfig {
+    uint32_t struct_size; /* sizeof(OscilluxPhotoSlideConfig) */
+    uint32_t photo_width;
+    uint32_t photo_height;
+    uint32_t orientation; /* EXIF orientation 1..8 */
+    uint32_t fit;         /* OSCILLUX_PHOTO_FIT_* */
+    uint32_t direction;   /* OSCILLUX_PHOTO_DIR_* */
+    uint32_t reduce_motion;
+    uint32_t reserved;    /* must be 0 */
+    double frame_aspect;
+    double motion;
+    double amplitude;
+    double beats;
+    double salient_x0;
+    double salient_y0;
+    double salient_x1;
+    double salient_y1;
+    double pan_bias_x;
+    double pan_bias_y;
+} OscilluxPhotoSlideConfig;
+
+typedef struct OscilluxPhotoWindow {
+    double center_x;
+    double center_y;
+    double half_w;
+    double half_h;
+    double zoom;
+    double focus_x;
+    double focus_y;
+    double path_progress;
+} OscilluxPhotoWindow;
+
+typedef struct OscilluxPhotoTransitionConfig {
+    uint32_t struct_size; /* sizeof(OscilluxPhotoTransitionConfig) */
+    uint32_t style;       /* OSCILLUX_PHOTO_TRANSITION_* */
+    uint32_t reduce_motion;
+    uint32_t reserved;    /* must be 0 */
+    double duration_seconds;
+    double max_blur_radius;
+} OscilluxPhotoTransitionConfig;
+
+typedef struct OscilluxPhotoTransitionSample {
+    uint32_t effective_style;
+    uint32_t reserved;
+    double effective_duration_seconds;
+    double eased_progress;
+    double outgoing_opacity;
+    double incoming_opacity;
+    double outgoing_blur;
+    double incoming_blur;
+    double sweep_position;
+    double sweep_glow;
+    double iris_progress;
+} OscilluxPhotoTransitionSample;
+
+OSCILLUX_API int32_t oscillux_photo_slide_config_default(OscilluxPhotoSlideConfig *out);
+OSCILLUX_API int32_t oscillux_photo_evaluate_window(const OscilluxPhotoSlideConfig *config,
+                                                    double progress,
+                                                    double beat_phase,
+                                                    OscilluxPhotoWindow *out);
+OSCILLUX_API int32_t oscillux_photo_transition_config_default(OscilluxPhotoTransitionConfig *out);
+OSCILLUX_API int32_t oscillux_photo_evaluate_transition(const OscilluxPhotoTransitionConfig *config,
+                                                        double raw_progress,
+                                                        OscilluxPhotoTransitionSample *out);
+OSCILLUX_API int32_t oscillux_photo_display_aspect(uint32_t orientation,
+                                                   uint32_t raw_width,
+                                                   uint32_t raw_height,
+                                                   double *out_aspect);
+
+/*
+ * Synced-Lyrics / Karaoke stage timing and calm reactive backdrop. No call allocates.
+ */
+typedef struct OscilluxLyricsWordSweep {
+    double progress;
+    double highlight;
+    double glow;
+    uint32_t is_active;
+    uint32_t is_sung;
+} OscilluxLyricsWordSweep;
+
+typedef struct OscilluxLyricsLineFocus {
+    double focus;
+    double opacity;
+    double dim;
+    double scale;
+    double glow;
+    double blur;
+    double line_progress;
+} OscilluxLyricsLineFocus;
+
+typedef struct OscilluxLyricsStageBackdrop {
+    double base_rgb[3];
+    double primary_glow_rgb[3];
+    double primary_center[2];
+    double primary_radius;
+    double primary_strength;
+    double secondary_glow_rgb[3];
+    double secondary_center[2];
+    double secondary_radius;
+    double secondary_strength;
+    double vignette_strength;
+    double reactive_pulse;
+    double aspect;
+} OscilluxLyricsStageBackdrop;
+
+OSCILLUX_API int32_t oscillux_lyrics_word_sweep(double now_ms,
+                                                double start_ms,
+                                                double end_ms,
+                                                double edge_softness,
+                                                uint32_t reduce_motion,
+                                                OscilluxLyricsWordSweep *out);
+OSCILLUX_API int32_t oscillux_lyrics_line_focus(double now_ms,
+                                                double start_ms,
+                                                double end_ms,
+                                                int32_t line_offset,
+                                                uint32_t reduce_motion,
+                                                OscilluxLyricsLineFocus *out);
+OSCILLUX_API int32_t oscillux_lyrics_stage_backdrop(double stage_r,
+                                                    double stage_g,
+                                                    double stage_b,
+                                                    double now_ms,
+                                                    double aspect,
+                                                    double amplitude,
+                                                    double bass,
+                                                    double beat_phase,
+                                                    uint32_t is_playing,
+                                                    uint32_t reduce_motion,
+                                                    OscilluxLyricsStageBackdrop *out);
+
+/*
+ * Oscillux Sweet Fades: smart crossfade and gapless-album playback planner. No call allocates.
+ */
+#define OSCILLUX_SWEET_FADE_CURVE_EQUAL_POWER 0u
+#define OSCILLUX_SWEET_FADE_CURVE_LINEAR      1u
+#define OSCILLUX_SWEET_FADE_CURVE_S_CURVE     2u
+
+typedef struct OscilluxSweetFadeConfig {
+    uint32_t struct_size; /* sizeof(OscilluxSweetFadeConfig) */
+    uint32_t curve;       /* OSCILLUX_SWEET_FADE_CURVE_* */
+    uint32_t match_loudness;
+    uint32_t consecutive_album_tracks;
+    double min_overlap_ms;
+    double target_overlap_ms;
+    double max_overlap_ms;
+    double silence_threshold_db;
+    double target_lufs;
+    double max_true_peak_dbtp;
+    double min_gain_db;
+    double max_gain_db;
+} OscilluxSweetFadeConfig;
+
+typedef struct OscilluxSweetFadeTrack {
+    double duration_ms;
+    double integrated_lufs;
+    double true_peak_linear;
+} OscilluxSweetFadeTrack;
+
+typedef struct OscilluxSweetFadePlan {
+    uint32_t curve;
+    uint32_t is_gapless_bypass;
+    double out_start_ms;
+    double overlap_ms;
+    double trim_out_ms;
+    double trim_in_ms;
+    double out_fade_ms;
+    double in_fade_ms;
+    double out_gain;
+    double in_gain;
+} OscilluxSweetFadePlan;
+
+typedef struct OscilluxSweetFadeGains {
+    double out_gain;
+    double in_gain;
+} OscilluxSweetFadeGains;
+
+/* Writes default Sweet Fades configuration; out->struct_size must equal
+ * sizeof(OscilluxSweetFadeConfig). */
+OSCILLUX_API int32_t oscillux_sweet_fade_config_default(OscilluxSweetFadeConfig *out);
+/* Plans a smart crossfade or gapless-album bypass from outgoing/incoming track metadata and
+ * waveform buckets. Never allocates. */
+OSCILLUX_API int32_t oscillux_sweet_fade_plan(const OscilluxSweetFadeConfig *config,
+                                              const OscilluxSweetFadeTrack *outgoing,
+                                              const OscilluxWaveformBucket *out_buckets,
+                                              size_t out_bucket_count,
+                                              const OscilluxSweetFadeTrack *incoming,
+                                              const OscilluxWaveformBucket *in_buckets,
+                                              size_t in_bucket_count,
+                                              OscilluxSweetFadePlan *out_plan);
+/* Evaluates loudness-matched crossfade gains at progress in [0.0, 1.0]. Never allocates. */
+OSCILLUX_API int32_t oscillux_sweet_fade_eval_gains(const OscilluxSweetFadePlan *plan,
+                                                    double progress,
+                                                    OscilluxSweetFadeGains *out_gains);
 
 #ifdef __cplusplus
 }

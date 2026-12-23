@@ -48,13 +48,15 @@ type ConsoleConfigInfo struct {
 	ViewerPairingCodesDisabled bool `json:"viewerPairingCodesDisabled"`
 	// LANViewerAutoJoin lets a device on the local network that asks to join
 	// as a Viewer enroll on the owner Profile without an admin's Approve
-	// (CORE-2067). Default true: anyone on the Wi-Fi, guests included, can
+	// (CORE-2067). Default false. When enabled, anyone on the Wi-Fi, guests included, can
 	// then connect as a Viewer. It never grants manager, never applies to
 	// relay or off-LAN requests, and is refused while Viewer pairing codes
 	// are disabled.
 	LANViewerAutoJoin bool `json:"lanViewerAutoJoin"`
 	// EventsRetentionDays is the operator-owned events.db compaction window.
 	EventsRetentionDays int `json:"eventsRetentionDays"`
+	// DeviceExpiryDays is the idle pairing lifetime. Zero disables revocation.
+	DeviceExpiryDays int `json:"deviceExpiryDays"`
 	// SessionLifetimeDays and AdminSessionMinutes are the owner-set lifetimes of
 	// a sign-in session and of an Admin Session; 0 means it never expires.
 	SessionLifetimeDays int `json:"sessionLifetimeDays"`
@@ -241,6 +243,7 @@ func (h *Handler) consoleConfig(ctx context.Context, _ auth.Scope, _ request) (C
 		ViewerPairingCodesDisabled: cfg.ViewerPairingCodesDisabled,
 		LANViewerAutoJoin:          cfg.LANViewerAutoJoin,
 		EventsRetentionDays:        cfg.EventsRetentionDays,
+		DeviceExpiryDays:           cfg.DeviceExpiryDays,
 		SessionLifetimeDays:        cfg.SessionLifetimeDays,
 		AdminSessionMinutes:        cfg.AdminSessionMinutes,
 		ObservabilityEnabled:       cfg.ObservabilityEnabled,
@@ -388,6 +391,14 @@ func (h *Handler) setConsoleConfig(ctx context.Context, scope auth.Scope, req re
 	if number, ok := v.Number("eventsRetentionDays"); ok {
 		days := int(number)
 		patch.EventsRetentionDays = &days
+		has = true
+	}
+	if number, ok := v.Number("deviceExpiryDays"); ok {
+		days := int(number)
+		if number != float64(days) {
+			return ConsoleConfigInfo{}, store.ValidationError("whole days required")
+		}
+		patch.DeviceExpiryDays = &days
 		has = true
 	}
 	if number, ok := v.Number("sessionLifetimeDays"); ok {

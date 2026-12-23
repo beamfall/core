@@ -604,21 +604,28 @@ float osBeatSpeed(float n) {
     return 2.4;
 }
 
+// Prefix distances for the 32 trapezoids between successive osBeatSpeed values,
+// rounded in accumulation order. Do not integrate the entire cycle per pixel.
+const float OS_FLIGHT_DIST[33] = float[33](
+    0.0, 1.0, 2.0, 3.0,
+    4.150000095367432, 5.600000381469727, 7.350000381469727, 9.40000057220459,
+    12.25, 15.75, 19.25, 22.75,
+    25.299999237060547, 26.32499885559082, 26.999998092651367, 27.94999885559082,
+    28.999998092651367, 30.14999771118164, 31.39999771118164, 32.749996185302734,
+    33.749996185302734, 34.34999465942383, 34.94999313354492, 35.549991607666016,
+    36.59999084472656, 38.47499084472656, 41.09999084472656, 44.47499084472656,
+    48.59999084472656, 53.09999084472656, 57.59999084472656, 61.049991607666016,
+    62.74999237060547
+);
+
 // The flight state is a pure function of the uniforms, so every target and
 // frame rate computes the same camera. Within a beat the speed ramps linearly
 // from this beat's value to the next one's, so velocity never jumps and the
 // distance is its exact integral. x = distance, y = speed in beats' units.
 vec2 osFlight(VisualUniforms u, float cruise, float surge) {
     float n = floor(u.beatCount);
-    float cycle = 0.0;
-    float before = 0.0;
-    float k0 = n - mod(n, 32.0);
-    for (int i = 0; i < 32; i++) {
-        float k = k0 + float(i);
-        float seg = 0.5 * (osBeatSpeed(k) + osBeatSpeed(k + 1.0));
-        cycle += seg;
-        before += k < n ? seg : 0.0;
-    }
+    float cycle = OS_FLIGHT_DIST[32];
+    float before = OS_FLIGHT_DIST[int(mod(n, 32.0))];
     float ph = saturate(u.beatPhase);
     float v0 = osBeatSpeed(n);
     float v1 = osBeatSpeed(n + 1.0);
@@ -632,6 +639,17 @@ vec2 osFlight(VisualUniforms u, float cruise, float surge) {
 // Detail the host can afford: 1, the default, down to 0. Hosts lower it with
 // presentation1.y, a reduction in [0, 1], to hold their frame rate.
 float osDetail(VisualUniforms u) { return 1.0 - saturate(u.presentation1.y); }
+
+// Loudness gate for beat-driven flashes and pulses: silent or quiet calm music
+// (level <= 0.16) stays calm and steady, while normal/loud playback (level >= 0.45,
+// including beat-lint's 0.60 and loud's 0.85) responds in full.
+float osBeatGate(VisualUniforms u) {
+    return smoothstep(0.16, 0.45, saturate(u.level));
+}
+
+float osCalmBeat(VisualUniforms u) {
+    return u.beat * osBeatGate(u);
+}
 
 // Bank angle: every eight beats the roll picks a new side (a golden-angle
 // walk) and eases toward it across the whole span, so it never stops and starts.
@@ -739,6 +757,16 @@ float osCalmBreath(VisualUniforms u) {
 // palette (palette.x >= 0) still replaces it.
 vec3 osPalCalm(float t, int own, VisualUniforms u) {
     return palByIndex(t, u.palette.x >= 0.0 ? int(floor(u.palette.x + 0.5)) : own);
+}
+
+// Keep the authored light level when the host requests the vivid tour.
+// Only the tour changes hue here. Music already drives the scene geometry
+// and local accents, so it need not shift every colour stop as well.
+vec3 osPalTour(float t, int own, VisualUniforms u) {
+    vec3 base = osPalCalm(t, own, u);
+    if (u.palette.x >= 0.0) return base;
+    float steady = t - beatArc(u) * 0.015 - u.spectralCentroid * 0.08;
+    return atLuma(osPalVisual(steady, u), luma(base));
 }
 
 // The library's palette roles, reading osPalVisual.
@@ -892,6 +920,8 @@ vec3 loScene(vec2 s, VisualUniforms u, float drift, float tt, float glow, vec4 r
     // Ribbons of light at four depths: nearer ones stream past faster.
     for (int i = 0; i < 4; ++i) {
         float fi = float(i);
+        // Beyond the ribbon excursion plus the exponential glow, light is negligible.
+        if (abs(s.y + 0.78 - 0.52 * fi) > 0.82) continue;
         float x = s.x + drift * (0.55 + 0.3 * fi);
         float k1 = 1.15 + 0.33 * fi;
         float k2 = 2.9 - 0.35 * fi;
@@ -903,6 +933,7 @@ vec3 loScene(vec2 s, VisualUniforms u, float drift, float tt, float glow, vec4 r
         float dy = a1 * k1 * cos(ph1) + a2 * k2 * cos(ph2);
         float d = abs(s.y - y) * inversesqrt(1.0 + dy * dy);
         float e = 1.3 + 0.5 * (i == 0 ? rib.x : i == 1 ? rib.y : i == 2 ? rib.z : rib.w);
+        if (i == 0 || i == 3) e *= 0.14 + 0.86 * smoothstep(0.12, 0.54, u.level);
         // Each beat sends a faint pulse along one ribbon, a comet with a tail.
         float pd = s.x - pulse.x;
         float pon = step(abs(pulse.y - fi), 0.5);
@@ -917,9 +948,11 @@ vec3 loScene(vec2 s, VisualUniforms u, float drift, float tt, float glow, vec4 r
     float ang = abs(atan2_(rc.y, rc.x)) / 3.14159265;
     float R = 0.60 + 0.025 * glow;
     float dr = abs(rr - R);
-    float sb = mix(saturate(u.level), bandAt(u, 0.45 + 0.5 * ang), 0.2);
-    vec3 rcCol = loOffRed(mix(loPalSteady(0.98, u), loPalSteady(0.52, u), smoothstep(0.1, 0.9, ang)));
-    col += rcCol * (2.4 + 0.5 * sb) * 1.3 * (exp(-dr * dr * 9000.0) * 3.5 + exp(-dr * 18.0) * 0.12);
+    if (dr > 0.65) return col;
+    float sb = mix(saturate(u.level), bandAt(u, 0.45 + 0.5 * ang), 0.35);
+    vec3 rcCol0 = loOffRed(mix(loPalSteady(0.98, u), loPalSteady(0.52, u), smoothstep(0.1, 0.9, ang)));
+    vec3 rcCol = mix(rcCol0, atLuma(loPalSteady(0.22, u), max(luma(rcCol0), 1e-4)), 0.5 * u.beat);
+    col += rcCol * (2.4 + 0.5 * sb + 0.5 * u.beat) * 1.3 * (exp(-dr * dr * 9000.0) * 3.5 + exp(-dr * 18.0) * 0.12);
     return col;
 }
 
@@ -991,10 +1024,10 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // lensed neon only wavers as they spread.
     float bc = mod(floor(u.beatCount), 512.0);
     float age = saturate(u.beatPhase);
-    vec4 rip = vec4(bc, age, 0.0006, 0.0006);
-    // A faint pulse runs along one ribbon per beat, left to right.
-    vec3 pulse = vec3(-1.5 + 3.7 * age, mod(floor(u.beatCount), 4.0), 0.05);
-    float micro = 0.0004 + 0.0001 * saturate(u.level);
+    vec4 rip = vec4(bc, age, 0.004 * (0.3 + 0.7 * u.beat), 0.0018);
+    // A pulse runs along one ribbon per beat, left to right.
+    vec3 pulse = vec3(-1.5 + 3.7 * age, mod(floor(u.beatCount), 4.0), 0.15 + 0.35 * u.beat);
+    float micro = 0.0004 + 0.00017 * u.treble + 0.00024 * osCalmBeat(u);
 
     // Five taps: slope for refraction and highlights, curvature for caustics.
     float e = 0.012;
@@ -1032,14 +1065,17 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float lam = 2.3 * inversesqrt(max(1.0 - dq * dq, 0.0) + 0.06);
 
     // Transmitted scene with dispersion: red bends least, blue most.
-    float glow = saturate(0.24 + 0.4 * u.level);
+    float glow = saturate(0.24 + 0.4 * u.level + 0.25 * u.beat);
     vec2 off = mix(-grad * refr, -dd * lam, inDrop);
     float rl = saturate(u.level);
-    vec4 rib = mix(vec4(rl), vec4(bandAt(u, 0.5), bandAt(u, 0.62), bandAt(u, 0.74), bandAt(u, 0.86)), 0.2);
-    vec3 col;
-    col.r = loScene(p + off * 0.90, u, drift, tt, glow, rib, pulse).r;
-    col.g = loScene(p + off * 1.00, u, drift, tt, glow, rib, pulse).g;
-    col.b = loScene(p + off * 1.12, u, drift, tt, glow, rib, pulse).b;
+    vec4 rib = mix(vec4(rl), vec4(bandAt(u, 0.5), bandAt(u, 0.62), bandAt(u, 0.74), bandAt(u, 0.86)), 0.4);
+    vec3 col = loScene(p + off, u, drift, tt, glow, rib, pulse);
+    // Keep the sheet and caustics at every tier. The two extra dispersed
+    // ribbon samples are the first thing to drop on a constrained host.
+    if (detail > 0.5) {
+        col.r = loScene(p + off * 0.90, u, drift, tt, glow, rib, pulse).r;
+        col.b = loScene(p + off * 1.12, u, drift, tt, glow, rib, pulse).b;
+    }
 
     // Back wall caustics: the glass focuses a cool wash into a web. Per-channel
     // focus depths split the web into spectral edges.

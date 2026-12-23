@@ -130,7 +130,6 @@ const LEGACY_RAW_BUTTONS = [
   "areas/viewer/components/FilterBar.tsx",
   "areas/viewer/components/Hero.tsx",
   "areas/viewer/components/HomeAddShelfDialog.tsx",
-  "areas/viewer/components/HomeEditor.tsx",
   "areas/viewer/components/HomeRuleBuilder.tsx",
   "areas/viewer/components/HomeShelfInspector.tsx",
   "areas/viewer/components/KaraokeSongbook.tsx",

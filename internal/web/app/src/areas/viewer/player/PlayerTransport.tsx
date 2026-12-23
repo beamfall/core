@@ -8,6 +8,7 @@ import {
   ChevronsRight,
   Gauge,
   Layers,
+  ListMusic,
   ListOrdered,
   Maximize,
   MicVocal,
@@ -103,7 +104,7 @@ import {
   resolvePlayerLookCapabilities,
   usePlayerLook,
 } from "./playerLook";
-import { savePlayerVolume } from "./playerVolume";
+import { savePlayerVolume, setPlayerVolume } from "./playerVolume";
 import { ShortcutHelpOverlay } from "./ShortcutHelpOverlay";
 import { SubtitleStylePanel } from "./SubtitleStylePanel";
 import { TrackMotionSettings } from "./TrackMotionSettings";
@@ -127,7 +128,9 @@ import { useSubtitleStyling } from "./useSubtitleStyling";
 import { useWaveform } from "./useWaveform";
 import { VisualControls } from "./VisualControls";
 import { VisualSettings } from "./VisualSettings";
+import { VolumeSlider } from "./VolumeSlider";
 import { markViewerIntent } from "./viewerIntent";
+import { seekFromControls } from "./viewerSeek";
 import { canVisualize, stepVisual } from "./visualizer/visualChoice";
 import { WaveformBars } from "./WaveformBars";
 
@@ -152,8 +155,7 @@ type OpenKey =
   | "shortcuts"
   | null;
 type GestureFeedback =
-  | { kind: "seek"; side: "left" | "right"; amount: number }
-  | { kind: "volume"; value: number };
+  { kind: "seek"; side: "left" | "right"; amount: number } | { kind: "volume"; value: number };
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const REPEAT_LABELS = {
@@ -178,6 +180,7 @@ export function PlayerTransport({
   profileID = "",
   metadataAttribution,
   stageRef,
+  inline = false,
   skipBack = VIDEO_SKIP.back,
   skipForward = VIDEO_SKIP.forward,
   onSkipBackChange,
@@ -245,6 +248,8 @@ export function PlayerTransport({
   metadataAttribution?: MetadataAttribution;
   /** The player stage element — subtitle styling rides a CSS var/class on it. */
   stageRef: React.RefObject<HTMLElement | null>;
+  /** The player is one part of a page, so its keys work only inside it. */
+  inline?: boolean;
   /** Seconds used by the transport's back/forward skip controls. */
   skipBack?: number;
   skipForward?: number;
@@ -910,7 +915,7 @@ export function PlayerTransport({
         pauseGapless(video, activeMediaId);
         handBack(video);
       }
-      video.currentTime = targetStreamSeconds;
+      seekFromControls(video, targetStreamSeconds);
       if (gaplessActive && video.paused) {
         const started = video.play();
         if (started && typeof started.catch === "function") void started.catch(() => {});
@@ -923,7 +928,7 @@ export function PlayerTransport({
     (seconds: number) => {
       const video = videoRef.current;
       if (!video) return;
-      if (multipart) return multipart.seek(multipart.position() + seconds);
+      if (multipart) return seekFromControls(video, multipart.position() + seconds, multipart);
       const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
       const baseTime = gaplessActive ? heardTime(video, activeMediaId) : video.currentTime;
       const baseDuration = playbackDurationSeconds(serverDuration, video.duration * songScale);
@@ -941,12 +946,9 @@ export function PlayerTransport({
     (next: number) => {
       const video = videoRef.current;
       if (!video) return;
-      const clamped = Math.max(0, Math.min(1, next));
-      video.volume = clamped;
-      if (clamped > 0) setListenerMuted(video, false);
-      setVolumeState(clamped);
-      setMuted(listenerMuted(video));
-      savePlayerVolume({ muted: listenerMuted(video), volume: clamped });
+      const value = setPlayerVolume(video, next);
+      setVolumeState(value.volume);
+      setMuted(value.muted);
     },
     [videoRef],
   );
@@ -1111,7 +1113,7 @@ export function PlayerTransport({
       const video = videoRef.current;
       if (!video || !Number.isFinite(streamSeconds)) return;
       if (multipart) {
-        multipart.seek(streamSeconds * songScale);
+        seekFromControls(video, streamSeconds * songScale, multipart);
         return;
       }
       const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
@@ -1127,6 +1129,7 @@ export function PlayerTransport({
   const visualControls = audioStage && canVisualize();
   usePlayerShortcuts({
     videoRef,
+    ...(inline && { within: stageRef }),
     skipBack: activeSkipBack,
     skipForward: activeSkipForward,
     ...(specInputs && { horizontal: specInputs.chromeHidden }),
@@ -1186,7 +1189,7 @@ export function PlayerTransport({
       // itself marks the viewer's intent for a Watch Party.
       markViewerIntent();
       if (multipart) {
-        multipart.seek(value);
+        seekFromControls(video, value, multipart);
       } else {
         const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
         seekStream(video, value / songScale, gaplessActive);
@@ -1302,7 +1305,7 @@ export function PlayerTransport({
     const video = videoRef.current;
     if (!video || seconds === null) return;
     if (multipart) {
-      multipart.seek(seconds);
+      seekFromControls(video, seconds, multipart);
       return;
     }
     const gaplessActive = Boolean(activeMediaId && isGaplessPlaying(video, activeMediaId));
@@ -1333,6 +1336,549 @@ export function PlayerTransport({
       lookCapabilities === undefined &&
       (look ?? fallbackLook.look).scrubberStyle === "waveform";
   const showWaveform = allowWaveform && (!!waveform.points || waveform.pending);
+
+  const shuffleButton = shuffle && activeLook.showQueueControls && (
+    <button
+      type="button"
+      onClick={shuffle.onToggle}
+      aria-pressed={shuffle.on}
+      aria-label={shuffle.label ?? t("playerShuffle")}
+      title={shuffle.label ?? (shuffle.on ? t("playerShuffleOn") : t("playerShuffleOff"))}
+      className="bf-control is-icon"
+    >
+      <Shuffle aria-hidden="true" />
+      {shuffle.on && <span aria-hidden="true" className="bf-control-dot" />}
+    </button>
+  );
+
+  const repeatButton = repeat && activeLook.showQueueControls && (
+    <button
+      type="button"
+      onClick={repeat.onCycle}
+      aria-label={t(REPEAT_LABELS[repeat.mode])}
+      title={t(REPEAT_LABELS[repeat.mode])}
+      data-repeat={repeat.mode}
+      className="bf-control is-icon"
+    >
+      {repeat.mode === "one" ? <Repeat1 aria-hidden="true" /> : <Repeat aria-hidden="true" />}
+      {repeat.mode !== "off" && <span aria-hidden="true" className="bf-control-dot" />}
+    </button>
+  );
+
+  const previousShuttleButton =
+    activeLook.showShuttleControls &&
+    (onPreviousInQueue ? (
+      <span className="bf-neighbour">
+        <button
+          type="button"
+          onClick={onPreviousInQueue}
+          aria-label={
+            previousTitle
+              ? t("previousInQueueNamed", { title: previousTitle })
+              : t("previousInQueue")
+          }
+          className="bf-control is-icon"
+        >
+          <SkipBack aria-hidden="true" />
+        </button>
+        {previousTitle && <NeighbourTip eyebrow={t("previousInQueue")} title={previousTitle} />}
+      </span>
+    ) : (
+      chapterTransportControls && (
+        <button
+          type="button"
+          onClick={() => seekTo(previousChapter)}
+          disabled={previousChapter === null}
+          aria-label={t("previousChapter")}
+          title={t("previousChapter")}
+          className="bf-control is-icon is-shuttle"
+        >
+          <SkipBack aria-hidden="true" />
+          <span className="sr-only">{t("previousChapter")}</span>
+        </button>
+      )
+    ));
+
+  const nextShuttleButton =
+    activeLook.showShuttleControls &&
+    (onNextInQueue ? (
+      <span className="bf-neighbour">
+        <button
+          type="button"
+          onClick={onNextInQueue}
+          aria-label={nextTitle ? t("nextInQueueNamed", { title: nextTitle }) : t("nextInQueue")}
+          className="bf-control is-icon"
+        >
+          <SkipForward aria-hidden="true" />
+        </button>
+        {nextTitle && <NeighbourTip eyebrow={t("nextInQueue")} title={nextTitle} />}
+      </span>
+    ) : (
+      chapterTransportControls && (
+        <button
+          type="button"
+          onClick={() => seekTo(nextChapter)}
+          disabled={nextChapter === null}
+          aria-label={t("nextChapter")}
+          title={t("nextChapter")}
+          className="bf-control is-icon is-shuttle"
+        >
+          <SkipForward aria-hidden="true" />
+          <span className="sr-only">{t("nextChapter")}</span>
+        </button>
+      )
+    ));
+
+  const playPauseButton = (
+    <button
+      type="button"
+      onClick={togglePlay}
+      aria-label={paused ? t("play") : t("pause")}
+      className="bf-control is-icon is-primary"
+    >
+      {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+      <span className="sr-only">{paused ? t("play") : t("pause")}</span>
+    </button>
+  );
+
+  const chapterButtons = activeLook.showShuttleControls &&
+    !chapterTransportControls &&
+    (!hasAudioStage || chapters.length > 0) && (
+      <>
+        <button
+          type="button"
+          onClick={() => seekTo(previousChapter)}
+          disabled={previousChapter === null}
+          aria-label={t("previousChapter")}
+          className="bf-control is-icon is-chapter"
+        >
+          <ChevronsLeft aria-hidden="true" />
+          <span className="sr-only">{t("previousChapter")}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => seekTo(nextChapter)}
+          disabled={nextChapter === null}
+          aria-label={t("nextChapter")}
+          className="bf-control is-icon is-chapter"
+        >
+          <ChevronsRight aria-hidden="true" />
+          <span className="sr-only">{t("nextChapter")}</span>
+        </button>
+      </>
+    );
+
+  const chapterMenuControl = !showChaptersDrawerButton && (
+    <ChapterList
+      chapters={chapters}
+      trickplay={state.trickplay}
+      trickplayBaseURL={state.trickplayBaseURL}
+      container={layerRef}
+      onSeek={seekTo}
+      onOpenChange={setChaptersOpen}
+    />
+  );
+
+  const volumeControl = (
+    <div className="bf-volume">
+      <button
+        type="button"
+        onClick={toggleMute}
+        aria-label={muted ? t("unmute") : t("mute")}
+        className="bf-control is-icon"
+      >
+        <VolumeIcon aria-hidden="true" />
+        <span className="sr-only">{muted ? t("unmute") : t("mute")}</span>
+      </button>
+      <label className="bf-volume-control">
+        <span className="sr-only">{t("volume")}</span>
+        <VolumeSlider volumeLevel={volumeLevel} setVolume={setVolume} />
+      </label>
+    </div>
+  );
+
+  const upNextToggleButton = onUpNextToggle && activeLook.showPlaylistButton && (
+    <button
+      type="button"
+      onClick={onUpNextToggle}
+      aria-pressed={!!upNextOpen}
+      aria-label={t(hasAudioStage ? "playlist" : "upNextList")}
+      className={hasAudioStage ? "bf-control is-playlist-toggle" : "bf-control is-icon"}
+    >
+      {hasAudioStage ? <ListMusic aria-hidden="true" /> : <ListOrdered aria-hidden="true" />}
+      {hasAudioStage && <span className="bf-playlist-toggle-label">{t("playlist")}</span>}
+    </button>
+  );
+
+  const chaptersDrawerToggleButton = showChaptersDrawerButton && (
+    <button
+      type="button"
+      onClick={() => setChaptersDrawerOpen((open) => !open)}
+      aria-pressed={chaptersDrawerOpen}
+      aria-label={t("chapters")}
+      className="bf-control is-icon"
+    >
+      <ListOrdered aria-hidden="true" />
+    </button>
+  );
+
+  const ambientToggleButton = onAmbientChange && (
+    <button
+      type="button"
+      onClick={() => onAmbientChange(!ambient)}
+      aria-pressed={!!ambient}
+      aria-label={t("ambientMode")}
+      className="bf-control is-icon"
+    >
+      <Moon aria-hidden="true" />
+    </button>
+  );
+
+  const lyricsToggleButton = audioStage && onLyricsOpenChange && activeLook.showLyricsButton && (
+    <button
+      type="button"
+      onClick={() => onLyricsOpenChange(!lyricsOpen)}
+      aria-pressed={lyricsOpen}
+      aria-label={t("lyrics")}
+      className={`bf-control is-icon bf-lyrics-toggle${lyricsOpen ? " is-open" : ""}`}
+    >
+      <MicVocal aria-hidden="true" />
+      <span className="sr-only">{t("lyrics")}</span>
+    </button>
+  );
+
+  const musicQueueControl = onPlayMusicQueue &&
+    onRetryMusicQueue &&
+    activeLook.showPlaylistButton && (
+      <MusicQueuePanel
+        open={musicQueueOpen}
+        onOpenChange={(open) => setOpen("musicQueue", open)}
+        onPlay={onPlayMusicQueue}
+        onRetry={onRetryMusicQueue}
+        currentID={mediaID}
+        queue={musicQueue}
+        fallbackRows={musicQueueFallback}
+      />
+    );
+
+  const shareButton = onShare && (
+    <button
+      type="button"
+      onClick={() => onShare(Math.floor(current))}
+      aria-label={t("shareCurrentTime")}
+      className="bf-control is-icon is-share"
+    >
+      <Share2 aria-hidden="true" />
+      <span className="sr-only">{t("share")}</span>
+    </button>
+  );
+
+  const castControls = mediaID &&
+    state.info?.mediaClass === "video" &&
+    activeLook.showCastButton && (
+      <>
+        <CastControl videoRef={videoRef} mediaID={mediaID} mediaTitle={mediaTitle} />
+        <AirPlayControl videoRef={videoRef} />
+      </>
+    );
+
+  const pipAndFullscreenControls = !audioStage && (
+    <>
+      {activeLook.showPiPButton && (
+        <>
+          <button
+            type="button"
+            onClick={() => void togglePictureInPicture()}
+            disabled={!pipSupported}
+            aria-label={pipActive ? t("exitPictureInPicture") : t("pictureInPicture")}
+            aria-describedby={pipStatusId}
+            className="bf-control is-icon is-pip"
+            title={!pipSupported ? t("pictureInPictureUnavailable") : undefined}
+          >
+            <PictureInPicture2 aria-hidden="true" />
+            <span className="sr-only">
+              {pipActive ? t("exitPictureInPicture") : t("pictureInPicture")}
+            </span>
+          </button>
+          <span
+            id={pipStatusId}
+            className="bf-player-control-status"
+            role={pipFailure ? "alert" : "status"}
+          >
+            {!pipSupported
+              ? t("pictureInPictureUnavailable")
+              : pipFailure
+                ? t(pipFailure === "exit" ? "pictureInPictureExitFailed" : "pictureInPictureFailed")
+                : ""}
+          </span>
+        </>
+      )}
+      <button
+        type="button"
+        onClick={toggleFullscreen}
+        aria-label={fullscreen ? t("exitFullscreen") : t("enterFullscreen")}
+        className="bf-control is-icon"
+      >
+        {fullscreen ? <Minimize aria-hidden="true" /> : <Maximize aria-hidden="true" />}
+        <span className="sr-only">{fullscreen ? t("exitFullscreen") : t("enterFullscreen")}</span>
+      </button>
+    </>
+  );
+
+  const settingsControl = (
+    <div ref={settingsAnchorRef} className="bf-settings-anchor">
+      <button
+        ref={settingsButtonRef}
+        type="button"
+        onClick={() => (settingsOpen ? closeSettings(false) : setSettingsOpen(true))}
+        aria-label={t("playbackSettings")}
+        aria-haspopup="dialog"
+        aria-expanded={settingsOpen}
+        aria-controls={settingsOpen ? settingsId : undefined}
+        className={`bf-control is-icon bf-settings-button${settingsOpen ? " is-open" : ""}`}
+      >
+        <Settings aria-hidden="true" />
+        <span className="sr-only">{t("playbackSettings")}</span>
+      </button>
+      {settingsOpen && (
+        <div
+          ref={settingsPanelRef}
+          id={settingsId}
+          role="dialog"
+          aria-label={t("playbackSettings")}
+          className="bf-settings"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || openKey !== null) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeSettings(true);
+          }}
+        >
+          <p aria-hidden="true" className="bf-settings-title">
+            {t("playbackSettings")}
+          </p>
+          {/* The audio stage has its own persisted Speed control (CORE-2960). */}
+          {audioStage && listening?.(layerRef, menuSide, { position: current, seek: seekTo })}
+          {!audioStage && (
+            <label className="bf-settings-row">
+              <span aria-hidden="true" className="bf-settings-tile">
+                <Gauge />
+              </span>
+              <span className="bf-settings-label">{t("playbackSpeed")}</span>
+              <NativeSelect
+                aria-label={t("playbackSpeed")}
+                className="bf-settings-select"
+                value={String(playbackRate)}
+                onValueChange={(value) => {
+                  const next = Number(value);
+                  if (videoRef.current) videoRef.current.playbackRate = next;
+                  setPlaybackRate(next);
+                }}
+              >
+                {SPEEDS.map((speed) => (
+                  <option key={speed} value={speed}>
+                    {speed}×
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+          )}
+          {!audioStage && activeLook.showSleepTimer && sleepTimer?.(layerRef, menuSide)}
+          {(!audioOnly || tracks.audioOptions.length > 1) && (
+            <TransportMenu
+              label={t("audio")}
+              ariaLabel={t("audio")}
+              icon={<AudioLines />}
+              container={layerRef}
+              side={menuSide}
+              options={tracks.audioOptions}
+              open={openKey === "audio"}
+              onOpenChange={(open) => setOpen("audio", open)}
+              onSelect={tracks.selectAudio}
+            />
+          )}
+          {!audioOnly && (
+            <TransportMenu
+              label={t("subtitles")}
+              ariaLabel={t("subtitles")}
+              icon={<Captions />}
+              container={layerRef}
+              side={menuSide}
+              options={subtitleOptions}
+              open={openKey === "subtitle"}
+              onOpenChange={(open) => setOpen("subtitle", open)}
+              onSelect={onSubtitleRow}
+            />
+          )}
+          {subtitle.stylingAvailable && (
+            <SubtitleStylePanel
+              open={openKey === "subtitleStyle"}
+              onOpenChange={(open) => setOpen("subtitleStyle", open)}
+              appearance={subtitleAppearance}
+              onAppearanceChange={onSubtitleAppearanceChange}
+              syncOffset={subtitle.syncOffset}
+              nudgeSync={subtitle.nudgeSync}
+              resetSync={subtitle.resetSync}
+              reset={resetSubtitles}
+              syncSupported={subtitle.syncSupported}
+            />
+          )}
+          {audioSyncAvailable && (
+            <AudioSyncPanel
+              open={openKey === "audioSync"}
+              onOpenChange={(open) => setOpen("audioSync", open)}
+              audioDelay={audioSync.audioDelay}
+              nudgeAudioDelay={audioSync.nudgeAudioDelay}
+              resetAudioDelay={audioSync.resetAudioDelay}
+              supported={audioSync.audioDelaySupported}
+            />
+          )}
+          {onSelectVersion && versionOptions.length > 1 && (
+            <TransportMenu
+              label={t("version")}
+              ariaLabel={t("version")}
+              icon={<Layers />}
+              container={layerRef}
+              side={menuSide}
+              options={versionOptions}
+              open={openKey === "version"}
+              onOpenChange={(open) => setOpen("version", open)}
+              onSelect={(id) => {
+                closeSettings(true);
+                onSelectVersion(id);
+              }}
+            />
+          )}
+          {!audioOnly && (
+            <TransportMenu
+              label={t("quality")}
+              ariaLabel={t("quality")}
+              icon={<MonitorPlay />}
+              container={layerRef}
+              side={menuSide}
+              options={tracks.qualityOptions}
+              open={openKey === "quality"}
+              onOpenChange={(open) => setOpen("quality", open)}
+              onSelect={tracks.selectQuality}
+            />
+          )}
+          {audioOnly && <TrackMotionSettings />}
+          {audioOnly && <VisualSettings />}
+          {audioStage && onGaplessPlaybackChange && (
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={gaplessPlayback}
+              className="bf-settings-row"
+              data-active={gaplessPlayback ? "" : undefined}
+              onClick={() => onGaplessPlaybackChange(!gaplessPlayback)}
+            >
+              <span aria-hidden="true" className="bf-settings-tile">
+                <AudioLines />
+              </span>
+              <span className="bf-settings-label">{t("playerGaplessPlayback")}</span>
+              <span className="bf-settings-value">
+                {gaplessPlayback ? t("playbackInfoOn") : t("playbackInfoOff")}
+              </span>
+            </button>
+          )}
+          {!audioOnly && onShowSkipIntervalChange && showSkipIntervalLabel && (
+            <label className="bf-settings-row">
+              <span aria-hidden="true" className="bf-settings-tile">
+                <Timer />
+              </span>
+              <span className="bf-settings-label is-stacked">
+                <span>{t("settingsSkipIntervalLabel")}</span>
+                {showSkipIntervalCollection && (
+                  <span className="bf-settings-sublabel">{showSkipIntervalCollection}</span>
+                )}
+              </span>
+              <NativeSelect
+                aria-label={showSkipIntervalLabel}
+                className="bf-settings-select"
+                value={showSkipInterval || "__profile_default__"}
+                onValueChange={(value) =>
+                  onShowSkipIntervalChange(
+                    value === "__profile_default__" ? "" : (value as SkipInterval),
+                  )
+                }
+              >
+                <option value="__profile_default__">{t("settingsSkipIntervalLabel")}</option>
+                {SKIP_INTERVALS.map((seconds) => (
+                  <option key={seconds} value={seconds}>
+                    {t("secondsShort", { seconds })}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+          )}
+          {state.info?.mediaClass !== "audio" && (
+            <label className="bf-settings-row">
+              <span aria-hidden="true" className="bf-settings-tile">
+                <Activity />
+              </span>
+              <span className="bf-settings-label">{t("playbackInfoSetting")}</span>
+              <NativeSelect
+                aria-label={t("playbackInfoSetting")}
+                className="bf-settings-select"
+                value={infoOverlayEnabled ? "on" : "off"}
+                onValueChange={(value) => {
+                  const next = value !== "off";
+                  setInfoOverlayEnabled(next);
+                  savePlaybackInfoOverlayEnabled(next);
+                }}
+              >
+                <option value="on">{t("playbackInfoOn")}</option>
+                <option value="off">{t("playbackInfoOff")}</option>
+              </NativeSelect>
+            </label>
+          )}
+          <button
+            type="button"
+            className="bf-settings-row"
+            onClick={() => {
+              closeSettings(false);
+              setCustomizerOpen(true);
+            }}
+          >
+            <span aria-hidden="true" className="bf-settings-tile">
+              <SlidersHorizontal />
+            </span>
+            <span className="bf-settings-label">{t("playerCustomizerOpen")}</span>
+            <ChevronRight aria-hidden="true" className="bf-settings-chevron" />
+          </button>
+          <InfoOverlay
+            mediaTitle={mediaTitle}
+            mediaID={mediaID}
+            metadataAttribution={metadataAttribution}
+            info={state.info}
+            stream={state.stream}
+            manualRenditionID={manualRenditionID}
+            hlsActive={state.hlsActive}
+            videoRef={videoRef}
+            hlsRef={hlsRef}
+            open={openKey === "info"}
+            onOpenChange={(open) => setOpen("info", open)}
+          />
+          {onRenegotiate && (
+            <button
+              type="button"
+              className="bf-settings-row"
+              onClick={() => {
+                closeSettings(true);
+                renegotiate();
+              }}
+            >
+              <span aria-hidden="true" className="bf-settings-tile">
+                <RotateCw />
+              </span>
+              <span className="bf-settings-label">{t("reloadStream")}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="bf-transport" {...playerLookAttributes(activeLook)}>
@@ -1494,575 +2040,60 @@ export function PlayerTransport({
           </div>
         </DirectionProvider>
 
-        <div className="bf-controls bf-transport-row">
-          <div className="bf-primary-controls">
-            {shuffle && activeLook.showQueueControls && (
-              <button
-                type="button"
-                onClick={shuffle.onToggle}
-                aria-pressed={shuffle.on}
-                aria-label={shuffle.label ?? t("playerShuffle")}
-                title={shuffle.label ?? (shuffle.on ? t("playerShuffleOn") : t("playerShuffleOff"))}
-                className="bf-control is-icon"
-              >
-                <Shuffle aria-hidden="true" />
-                {shuffle.on && <span aria-hidden="true" className="bf-control-dot" />}
-              </button>
-            )}
-            {activeLook.showShuttleControls &&
-              (onPreviousInQueue ? (
-                <span className="bf-neighbour">
-                  <button
-                    type="button"
-                    onClick={onPreviousInQueue}
-                    aria-label={
-                      previousTitle
-                        ? t("previousInQueueNamed", { title: previousTitle })
-                        : t("previousInQueue")
-                    }
-                    className="bf-control is-icon"
-                  >
-                    <SkipBack aria-hidden="true" />
-                  </button>
-                  {previousTitle && (
-                    <NeighbourTip eyebrow={t("previousInQueue")} title={previousTitle} />
-                  )}
-                </span>
-              ) : (
-                chapterTransportControls && (
-                  <button
-                    type="button"
-                    onClick={() => seekTo(previousChapter)}
-                    disabled={previousChapter === null}
-                    aria-label={t("previousChapter")}
-                    title={t("previousChapter")}
-                    className="bf-control is-icon"
-                  >
-                    <SkipBack aria-hidden="true" />
-                    <span className="sr-only">{t("previousChapter")}</span>
-                  </button>
-                )
-              ))}
-            {activeLook.showSkipButtons && renderSkipControl("back")}
-            <button
-              type="button"
-              onClick={togglePlay}
-              aria-label={paused ? t("play") : t("pause")}
-              className="bf-control is-icon is-primary"
-            >
-              {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
-              <span className="sr-only">{paused ? t("play") : t("pause")}</span>
-            </button>
-            {activeLook.showSkipButtons && renderSkipControl("forward")}
-            {activeLook.showShuttleControls &&
-              (onNextInQueue ? (
-                <span className="bf-neighbour">
-                  <button
-                    type="button"
-                    onClick={onNextInQueue}
-                    aria-label={
-                      nextTitle ? t("nextInQueueNamed", { title: nextTitle }) : t("nextInQueue")
-                    }
-                    className="bf-control is-icon"
-                  >
-                    <SkipForward aria-hidden="true" />
-                  </button>
-                  {nextTitle && <NeighbourTip eyebrow={t("nextInQueue")} title={nextTitle} />}
-                </span>
-              ) : (
-                chapterTransportControls && (
-                  <button
-                    type="button"
-                    onClick={() => seekTo(nextChapter)}
-                    disabled={nextChapter === null}
-                    aria-label={t("nextChapter")}
-                    title={t("nextChapter")}
-                    className="bf-control is-icon"
-                  >
-                    <SkipForward aria-hidden="true" />
-                    <span className="sr-only">{t("nextChapter")}</span>
-                  </button>
-                )
-              ))}
-            {repeat && activeLook.showQueueControls && (
-              <button
-                type="button"
-                onClick={repeat.onCycle}
-                aria-label={t(REPEAT_LABELS[repeat.mode])}
-                title={t(REPEAT_LABELS[repeat.mode])}
-                data-repeat={repeat.mode}
-                className="bf-control is-icon"
-              >
-                {repeat.mode === "one" ? (
-                  <Repeat1 aria-hidden="true" />
-                ) : (
-                  <Repeat aria-hidden="true" />
-                )}
-                {repeat.mode !== "off" && <span aria-hidden="true" className="bf-control-dot" />}
-              </button>
-            )}
-          </div>
-
-          {activeLook.showShuttleControls && !chapterTransportControls && (
+        <div className={`bf-controls bf-transport-row${hasAudioStage ? " is-audio" : ""}`}>
+          {hasAudioStage ? (
             <>
-              <button
-                type="button"
-                onClick={() => seekTo(previousChapter)}
-                disabled={previousChapter === null}
-                aria-label={t("previousChapter")}
-                className="bf-control is-icon is-chapter"
-              >
-                <ChevronsLeft aria-hidden="true" />
-                <span className="sr-only">{t("previousChapter")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => seekTo(nextChapter)}
-                disabled={nextChapter === null}
-                aria-label={t("nextChapter")}
-                className="bf-control is-icon is-chapter"
-              >
-                <ChevronsRight aria-hidden="true" />
-                <span className="sr-only">{t("nextChapter")}</span>
-              </button>
-            </>
-          )}
-          {!showChaptersDrawerButton && (
-            <ChapterList
-              chapters={chapters}
-              trickplay={state.trickplay}
-              trickplayBaseURL={state.trickplayBaseURL}
-              container={layerRef}
-              onSeek={seekTo}
-              onOpenChange={setChaptersOpen}
-            />
-          )}
-
-          <div className="bf-volume">
-            <button
-              type="button"
-              onClick={toggleMute}
-              aria-label={muted ? t("unmute") : t("mute")}
-              className="bf-control is-icon"
-            >
-              <VolumeIcon aria-hidden="true" />
-              <span className="sr-only">{muted ? t("unmute") : t("mute")}</span>
-            </button>
-            <label className="bf-volume-control">
-              <span className="sr-only">{t("volume")}</span>
-              <Slider.Root
-                min={0}
-                max={1}
-                step={0.05}
-                value={volumeLevel}
-                onValueChange={setVolume}
-                className="bf-slider-root"
-              >
-                <input
-                  aria-hidden="true"
-                  tabIndex={-1}
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={volumeLevel}
-                  onChange={() => undefined}
-                  className="bf-volume-slider"
-                />
-                <Slider.Control className="bf-slider-control">
-                  <Slider.Track className="bf-slider-track">
-                    <Slider.Indicator className="bf-slider-indicator" />
-                  </Slider.Track>
-                  <Slider.Thumb
-                    className="bf-slider-thumb"
-                    getAriaLabel={() => t("volume")}
-                    aria-valuetext={t("volumePercent", {
-                      volume: Math.round(volumeLevel * 100),
-                    })}
-                  />
-                </Slider.Control>
-              </Slider.Root>
-            </label>
-          </div>
-
-          <span aria-hidden="true" className="bf-transport-spacer" />
-
-          {onUpNextToggle && activeLook.showPlaylistButton && (
-            <button
-              type="button"
-              onClick={onUpNextToggle}
-              aria-pressed={!!upNextOpen}
-              aria-label={t("upNextList")}
-              className="bf-control is-icon"
-            >
-              <ListOrdered aria-hidden="true" />
-            </button>
-          )}
-          {showChaptersDrawerButton && (
-            <button
-              type="button"
-              onClick={() => setChaptersDrawerOpen((open) => !open)}
-              aria-pressed={chaptersDrawerOpen}
-              aria-label={t("chapters")}
-              className="bf-control is-icon"
-            >
-              <ListOrdered aria-hidden="true" />
-            </button>
-          )}
-          {onAmbientChange && (
-            <button
-              type="button"
-              onClick={() => onAmbientChange(!ambient)}
-              aria-pressed={!!ambient}
-              aria-label={t("ambientMode")}
-              className="bf-control is-icon"
-            >
-              <Moon aria-hidden="true" />
-            </button>
-          )}
-          {audioStage && onLyricsOpenChange && activeLook.showLyricsButton && (
-            <button
-              type="button"
-              onClick={() => onLyricsOpenChange(!lyricsOpen)}
-              aria-pressed={lyricsOpen}
-              aria-label={t("lyrics")}
-              className={`bf-control is-icon bf-lyrics-toggle${lyricsOpen ? " is-open" : ""}`}
-            >
-              <MicVocal aria-hidden="true" />
-              <span className="sr-only">{t("lyrics")}</span>
-            </button>
-          )}
-          {onPlayMusicQueue && onRetryMusicQueue && activeLook.showPlaylistButton && (
-            <MusicQueuePanel
-              open={musicQueueOpen}
-              onOpenChange={(open) => setOpen("musicQueue", open)}
-              onPlay={onPlayMusicQueue}
-              onRetry={onRetryMusicQueue}
-              currentID={mediaID}
-              queue={musicQueue}
-              fallbackRows={musicQueueFallback}
-            />
-          )}
-          {onShare && (
-            <button
-              type="button"
-              onClick={() => onShare(Math.floor(current))}
-              aria-label={t("shareCurrentTime")}
-              className="bf-control is-icon"
-            >
-              <Share2 aria-hidden="true" />
-              <span className="sr-only">{t("share")}</span>
-            </button>
-          )}
-
-          {/* One settings sheet holds the secondary controls: speed, tracks,
-              subtitle styling, the per-show skip interval and details. */}
-          <div ref={settingsAnchorRef} className="bf-settings-anchor">
-            <button
-              ref={settingsButtonRef}
-              type="button"
-              onClick={() => (settingsOpen ? closeSettings(false) : setSettingsOpen(true))}
-              aria-label={t("playbackSettings")}
-              aria-haspopup="dialog"
-              aria-expanded={settingsOpen}
-              aria-controls={settingsOpen ? settingsId : undefined}
-              className={`bf-control is-icon bf-settings-button${settingsOpen ? " is-open" : ""}`}
-            >
-              <Settings aria-hidden="true" />
-              <span className="sr-only">{t("playbackSettings")}</span>
-            </button>
-            {settingsOpen && (
-              <div
-                ref={settingsPanelRef}
-                id={settingsId}
-                role="dialog"
-                aria-label={t("playbackSettings")}
-                className="bf-settings"
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape" || openKey !== null) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  closeSettings(true);
-                }}
-              >
-                <p aria-hidden="true" className="bf-settings-title">
-                  {t("playbackSettings")}
-                </p>
-                {/* The audio stage has its own persisted Speed control (CORE-2960). */}
-                {audioStage && listening?.(layerRef, menuSide, { position: current, seek: seekTo })}
-                {!audioStage && (
-                  <label className="bf-settings-row">
-                    <span aria-hidden="true" className="bf-settings-tile">
-                      <Gauge />
-                    </span>
-                    <span className="bf-settings-label">{t("playbackSpeed")}</span>
-                    <NativeSelect
-                      aria-label={t("playbackSpeed")}
-                      className="bf-settings-select"
-                      value={String(playbackRate)}
-                      onValueChange={(value) => {
-                        const next = Number(value);
-                        if (videoRef.current) videoRef.current.playbackRate = next;
-                        setPlaybackRate(next);
-                      }}
-                    >
-                      {SPEEDS.map((speed) => (
-                        <option key={speed} value={speed}>
-                          {speed}×
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </label>
-                )}
-                {!audioStage && activeLook.showSleepTimer && sleepTimer?.(layerRef, menuSide)}
-                {(!audioOnly || tracks.audioOptions.length > 1) && (
-                  <TransportMenu
-                    label={t("audio")}
-                    ariaLabel={t("audio")}
-                    icon={<AudioLines />}
-                    container={layerRef}
-                    side={menuSide}
-                    options={tracks.audioOptions}
-                    open={openKey === "audio"}
-                    onOpenChange={(open) => setOpen("audio", open)}
-                    onSelect={tracks.selectAudio}
-                  />
-                )}
-                {!audioOnly && (
-                  <TransportMenu
-                    label={t("subtitles")}
-                    ariaLabel={t("subtitles")}
-                    icon={<Captions />}
-                    container={layerRef}
-                    side={menuSide}
-                    options={subtitleOptions}
-                    open={openKey === "subtitle"}
-                    onOpenChange={(open) => setOpen("subtitle", open)}
-                    onSelect={onSubtitleRow}
-                  />
-                )}
-                {subtitle.stylingAvailable && (
-                  <SubtitleStylePanel
-                    open={openKey === "subtitleStyle"}
-                    onOpenChange={(open) => setOpen("subtitleStyle", open)}
-                    appearance={subtitleAppearance}
-                    onAppearanceChange={onSubtitleAppearanceChange}
-                    syncOffset={subtitle.syncOffset}
-                    nudgeSync={subtitle.nudgeSync}
-                    resetSync={subtitle.resetSync}
-                    reset={resetSubtitles}
-                    syncSupported={subtitle.syncSupported}
-                  />
-                )}
-                {audioSyncAvailable && (
-                  <AudioSyncPanel
-                    open={openKey === "audioSync"}
-                    onOpenChange={(open) => setOpen("audioSync", open)}
-                    audioDelay={audioSync.audioDelay}
-                    nudgeAudioDelay={audioSync.nudgeAudioDelay}
-                    resetAudioDelay={audioSync.resetAudioDelay}
-                    supported={audioSync.audioDelaySupported}
-                  />
-                )}
-                {onSelectVersion && versionOptions.length > 1 && (
-                  <TransportMenu
-                    label={t("version")}
-                    ariaLabel={t("version")}
-                    icon={<Layers />}
-                    container={layerRef}
-                    side={menuSide}
-                    options={versionOptions}
-                    open={openKey === "version"}
-                    onOpenChange={(open) => setOpen("version", open)}
-                    onSelect={(id) => {
-                      closeSettings(true);
-                      onSelectVersion(id);
-                    }}
-                  />
-                )}
-                {!audioOnly && (
-                  <TransportMenu
-                    label={t("quality")}
-                    ariaLabel={t("quality")}
-                    icon={<MonitorPlay />}
-                    container={layerRef}
-                    side={menuSide}
-                    options={tracks.qualityOptions}
-                    open={openKey === "quality"}
-                    onOpenChange={(open) => setOpen("quality", open)}
-                    onSelect={tracks.selectQuality}
-                  />
-                )}
-                {audioOnly && <TrackMotionSettings />}
-                {audioOnly && <VisualSettings />}
-                {audioStage && onGaplessPlaybackChange && (
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={gaplessPlayback}
-                    className="bf-settings-row"
-                    data-active={gaplessPlayback ? "" : undefined}
-                    onClick={() => onGaplessPlaybackChange(!gaplessPlayback)}
-                  >
-                    <span aria-hidden="true" className="bf-settings-tile">
-                      <AudioLines />
-                    </span>
-                    <span className="bf-settings-label">{t("playerGaplessPlayback")}</span>
-                    <span className="bf-settings-value">
-                      {gaplessPlayback ? t("playbackInfoOn") : t("playbackInfoOff")}
-                    </span>
-                  </button>
-                )}
-                {!audioOnly && onShowSkipIntervalChange && showSkipIntervalLabel && (
-                  <label className="bf-settings-row">
-                    <span aria-hidden="true" className="bf-settings-tile">
-                      <Timer />
-                    </span>
-                    <span className="bf-settings-label is-stacked">
-                      <span>{t("settingsSkipIntervalLabel")}</span>
-                      {showSkipIntervalCollection && (
-                        <span className="bf-settings-sublabel">{showSkipIntervalCollection}</span>
-                      )}
-                    </span>
-                    <NativeSelect
-                      aria-label={showSkipIntervalLabel}
-                      className="bf-settings-select"
-                      value={showSkipInterval || "__profile_default__"}
-                      onValueChange={(value) =>
-                        onShowSkipIntervalChange(
-                          value === "__profile_default__" ? "" : (value as SkipInterval),
-                        )
-                      }
-                    >
-                      <option value="__profile_default__">{t("settingsSkipIntervalLabel")}</option>
-                      {SKIP_INTERVALS.map((seconds) => (
-                        <option key={seconds} value={seconds}>
-                          {t("secondsShort", { seconds })}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </label>
-                )}
-                {state.info?.mediaClass !== "audio" && (
-                  <label className="bf-settings-row">
-                    <span aria-hidden="true" className="bf-settings-tile">
-                      <Activity />
-                    </span>
-                    <span className="bf-settings-label">{t("playbackInfoSetting")}</span>
-                    <NativeSelect
-                      aria-label={t("playbackInfoSetting")}
-                      className="bf-settings-select"
-                      value={infoOverlayEnabled ? "on" : "off"}
-                      onValueChange={(value) => {
-                        const next = value !== "off";
-                        setInfoOverlayEnabled(next);
-                        savePlaybackInfoOverlayEnabled(next);
-                      }}
-                    >
-                      <option value="on">{t("playbackInfoOn")}</option>
-                      <option value="off">{t("playbackInfoOff")}</option>
-                    </NativeSelect>
-                  </label>
-                )}
-                <button
-                  type="button"
-                  className="bf-settings-row"
-                  onClick={() => {
-                    closeSettings(false);
-                    setCustomizerOpen(true);
-                  }}
-                >
-                  <span aria-hidden="true" className="bf-settings-tile">
-                    <SlidersHorizontal />
-                  </span>
-                  <span className="bf-settings-label">{t("playerCustomizerOpen")}</span>
-                  <ChevronRight aria-hidden="true" className="bf-settings-chevron" />
-                </button>
-                <InfoOverlay
-                  mediaTitle={mediaTitle}
-                  mediaID={mediaID}
-                  metadataAttribution={metadataAttribution}
-                  info={state.info}
-                  stream={state.stream}
-                  manualRenditionID={manualRenditionID}
-                  hlsActive={state.hlsActive}
-                  videoRef={videoRef}
-                  hlsRef={hlsRef}
-                  open={openKey === "info"}
-                  onOpenChange={(open) => setOpen("info", open)}
-                />
-                {onRenegotiate && (
-                  <button
-                    type="button"
-                    className="bf-settings-row"
-                    onClick={() => {
-                      closeSettings(true);
-                      renegotiate();
-                    }}
-                  >
-                    <span aria-hidden="true" className="bf-settings-tile">
-                      <RotateCw />
-                    </span>
-                    <span className="bf-settings-label">{t("reloadStream")}</span>
-                  </button>
-                )}
+              <div className="bf-transport-zone bf-transport-zone-left">
+                {shuffleButton}
+                {repeatButton}
+                {ambientToggleButton}
+                {lyricsToggleButton}
+                {chapterButtons}
+                {chapterMenuControl}
               </div>
-            )}
-          </div>
-
-          {mediaID && state.info?.mediaClass === "video" && activeLook.showCastButton && (
-            <>
-              <CastControl videoRef={videoRef} mediaID={mediaID} mediaTitle={mediaTitle} />
-              <AirPlayControl videoRef={videoRef} />
+              <div className="bf-primary-controls">
+                {previousShuttleButton}
+                {activeLook.showSkipButtons && renderSkipControl("back")}
+                {playPauseButton}
+                {activeLook.showSkipButtons && renderSkipControl("forward")}
+                {nextShuttleButton}
+              </div>
+              <span aria-hidden="true" className="bf-transport-spacer" />
+              <div className="bf-transport-zone bf-transport-zone-right">
+                {volumeControl}
+                {upNextToggleButton}
+                {chaptersDrawerToggleButton}
+                {musicQueueControl}
+                {shareButton}
+                {settingsControl}
+                {castControls}
+                {pipAndFullscreenControls}
+              </div>
             </>
-          )}
-          {/* A track has no picture to float or fill the screen with (CORE-1637). */}
-          {!audioStage && (
+          ) : (
             <>
-              {activeLook.showPiPButton && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void togglePictureInPicture()}
-                    disabled={!pipSupported}
-                    aria-label={pipActive ? t("exitPictureInPicture") : t("pictureInPicture")}
-                    aria-describedby={pipStatusId}
-                    className="bf-control is-icon"
-                    title={!pipSupported ? t("pictureInPictureUnavailable") : undefined}
-                  >
-                    <PictureInPicture2 aria-hidden="true" />
-                    <span className="sr-only">
-                      {pipActive ? t("exitPictureInPicture") : t("pictureInPicture")}
-                    </span>
-                  </button>
-                  <span
-                    id={pipStatusId}
-                    className="bf-player-control-status"
-                    role={pipFailure ? "alert" : "status"}
-                  >
-                    {!pipSupported
-                      ? t("pictureInPictureUnavailable")
-                      : pipFailure
-                        ? t(
-                            pipFailure === "exit"
-                              ? "pictureInPictureExitFailed"
-                              : "pictureInPictureFailed",
-                          )
-                        : ""}
-                  </span>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                aria-label={fullscreen ? t("exitFullscreen") : t("enterFullscreen")}
-                className="bf-control is-icon"
-              >
-                {fullscreen ? <Minimize aria-hidden="true" /> : <Maximize aria-hidden="true" />}
-                <span className="sr-only">
-                  {fullscreen ? t("exitFullscreen") : t("enterFullscreen")}
-                </span>
-              </button>
+              <div className="bf-primary-controls">
+                {shuffleButton}
+                {previousShuttleButton}
+                {activeLook.showSkipButtons && renderSkipControl("back")}
+                {playPauseButton}
+                {activeLook.showSkipButtons && renderSkipControl("forward")}
+                {nextShuttleButton}
+                {repeatButton}
+              </div>
+              {chapterButtons}
+              {chapterMenuControl}
+              {volumeControl}
+              <span aria-hidden="true" className="bf-transport-spacer" />
+              {upNextToggleButton}
+              {chaptersDrawerToggleButton}
+              {ambientToggleButton}
+              {lyricsToggleButton}
+              {musicQueueControl}
+              {shareButton}
+              {settingsControl}
+              {castControls}
+              {pipAndFullscreenControls}
             </>
           )}
         </div>

@@ -250,6 +250,11 @@ func (f *fakeHydrationStore) field(id store.MediaID, name string) (store.MediaFi
 	return store.MediaField{}, false
 }
 
+func (f *fakeHydrationStore) ReplaceProbedMediaFields(ctx context.Context, id store.MediaID, fields []store.MediaField, missing []string) error {
+	f.fields[id] = slices.DeleteFunc(f.fields[id], func(field store.MediaField) bool { return slices.Contains(missing, field.Name) })
+	return f.UpsertMediaFieldsWithSource(ctx, id, fields, store.MutationSourceScan)
+}
+
 func (f *fakeHydrationStore) UpsertScannedMediaTag(ctx context.Context, id store.MediaID, name, value string) error {
 	if value == "" {
 		f.fields[id] = slices.DeleteFunc(f.fields[id], func(field store.MediaField) bool { return field.Name == name })
@@ -1058,6 +1063,12 @@ func (r *rendezvousHydrationStore) UpsertMediaFieldsWithSource(ctx context.Conte
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.inner.UpsertMediaFieldsWithSource(ctx, id, fields, source)
+}
+
+func (r *rendezvousHydrationStore) ReplaceProbedMediaFields(ctx context.Context, id store.MediaID, fields []store.MediaField, missing []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.inner.ReplaceProbedMediaFields(ctx, id, fields, missing)
 }
 
 func (r *rendezvousHydrationStore) UpsertScannedMediaTag(ctx context.Context, id store.MediaID, name, value string) error {
@@ -2119,5 +2130,90 @@ func TestHydrationMapperNamingItsMediaFieldsBoundsCapability(t *testing.T) {
 	plan.MediaFields = plan.MediaFields[:2]
 	if _, err := adapter.validatePlan(plan, testHydrationMarkerField); err != nil {
 		t.Fatalf("validatePlan named fields: %v", err)
+	}
+}
+
+type probeRefreshMapper struct{ testHydrationMapper }
+
+func (probeRefreshMapper) RefreshProbedFields() {}
+func (probeRefreshMapper) MapHydration(map[string]string, string) HydrationPlan {
+	return HydrationPlan{MarkComplete: true}
+}
+
+func TestHydrationRetriesProbeRefreshAfterLockError(t *testing.T) {
+	st := newFakeHydrationStore()
+	a := newTestAdapterWithMapper(st, probeRefreshMapper{})
+	input := scanpkg.MetadataHydrationInput{MediaID: testMedia, LibraryID: testLib, Class: store.MediaClassAudio, MetadataProbed: true}
+	st.lockErr = errors.New("locks unavailable")
+	if err := a.HydrateMetadata(t.Context(), input); !errors.Is(err, st.lockErr) {
+		t.Errorf("lock failure = %v", err)
+	}
+	if _, ok := st.field(testMedia, testHydrationMarkerField); ok {
+		t.Fatal("failed refresh marked complete")
+	}
+	st.lockErr = nil
+	if err := a.HydrateMetadata(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.field(testMedia, testHydrationMarkerField); !ok {
+		t.Fatal("retry did not mark complete")
+	}
+}
+
+func TestTagRefreshUsesLocksAtWriteTime(t *testing.T) {
+	for _, initiallyLocked := range []bool{true, false} {
+		for _, removed := range []bool{true, false} {
+			t.Run("locked="+strconv.FormatBool(initiallyLocked)+"/removed="+strconv.FormatBool(removed), func(t *testing.T) {
+				ctx := t.Context()
+				st := storetest.Open(t)
+				a := newTestAdapterWithMapper(st, probeRefreshMapper{})
+				a.capability.MediaFields = []string{"album"}
+				const id store.MediaID = "media-alpha"
+				field := store.MediaField{Name: "album", Type: store.EntityFieldText, Text: "old"}
+				if err := st.UpsertMediaFieldsWithSource(ctx, id, []store.MediaField{field}, store.MutationSourceScan); err != nil {
+					t.Fatal(err)
+				}
+				set := func(locked bool) {
+					t.Helper()
+					if _, err := st.SetMediaFieldLock(ctx, id, field.Name, locked, metadataLibraryFilter); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if initiallyLocked {
+					set(true)
+				}
+				snapshot, err := a.lockedFields(ctx, id)
+				if err != nil || snapshot[field.Name] != initiallyLocked {
+					t.Fatalf("initial locks = %v, %v", snapshot, err)
+				}
+				set(!initiallyLocked)
+				if current, err := a.lockedFields(ctx, id); err != nil || current[field.Name] == initiallyLocked {
+					t.Fatalf("lock change failed: %v, %v", current, err)
+				}
+				plan := HydrationPlan{MarkComplete: true}
+				want := "old"
+				if !removed {
+					field.Text = "new"
+					plan.MediaFields = []store.MediaField{field}
+				}
+				if initiallyLocked {
+					want = "new"
+					if removed {
+						want = ""
+					}
+				}
+				if err := a.writeMediaFields(ctx, id, plan, testHydrationMarkerField, HydrationWriteReplace, snapshot); err != nil {
+					t.Fatal(err)
+				}
+				fields, err := st.MediaFields(ctx, id, metadataLibraryFilter)
+				got := map[string]store.MediaField{}
+				for _, f := range fields {
+					got[f.Name] = f
+				}
+				if err != nil || !got[testHydrationMarkerField].Flag || got[field.Name].Text != want {
+					t.Fatalf("album = %q, want %q, complete = %v, err = %v", got[field.Name].Text, want, got[testHydrationMarkerField].Flag, err)
+				}
+			})
+		}
 	}
 }

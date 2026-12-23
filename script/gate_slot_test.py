@@ -7,15 +7,18 @@ disturbs the real one, including when it runs inside a gate that holds it.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -45,7 +48,35 @@ append(f"{label} end")
 '''
 
 
+# A stand-in gate for the concurrency case: records the queue entry it holds,
+# overlaps any other holder by sleeping, then records its end.
+BURST = r'''
+import os
+import sys
+import time
+
+events, label = sys.argv[1:]
+
+def append(value):
+    with open(events, "a", encoding="utf-8") as stream:
+        stream.write(value + "\n")
+
+entry = os.path.basename(os.environ["BEAMFALL_GATE_SLOT_HELD"])
+append(f"{label} start {entry}")
+time.sleep(0.1)
+append(f"{label} end {entry}")
+'''
+
+
 class SlotCase(unittest.TestCase):
+    fixtures = threading.local()
+    cancelled = 0
+    active: set[subprocess.Popen] = set()
+
+    def check_cancelled(self) -> None:
+        if self.cancelled:
+            self.fail("slot selftest interrupted")
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name).resolve()
@@ -53,7 +84,10 @@ class SlotCase(unittest.TestCase):
         self.events = self.directory / "events"
         self.hold = self.directory / "hold.py"
         self.hold.write_text(HOLD, encoding="utf-8")
-        self.repository = self.fixture_repository("repository")
+        # Copy the entire Git directory too. No case shares locks, refs,
+        # objects or edits to the coordinator scripts with any other case.
+        self.repository = self.directory / "repository"
+        shutil.copytree(self.fixtures.template, self.repository, symlinks=True)
         self.head = self.git(self.repository, "rev-parse", "--short", "HEAD")
         self.processes: list[subprocess.Popen] = []
         self.environment = {
@@ -67,14 +101,22 @@ class SlotCase(unittest.TestCase):
     def tearDown(self) -> None:
         for process in self.processes:
             if process.poll() is None:
-                process.kill()
+                # On assertion failure let the coordinator retire its
+                # separate child session before removing the fixture.
+                process.terminate()
+                try:
+                    process.wait(timeout=TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    process.kill()
             process.wait()
+            self.active.discard(process)
             for stream in (process.stdout, process.stderr):
                 if stream is not None:
                     stream.close()
         self.temporary.cleanup()
 
-    def git(self, repository: Path, *arguments: str) -> str:
+    @staticmethod
+    def git(repository: Path, *arguments: str) -> str:
         return subprocess.run(
             ["git", "-C", str(repository), *arguments],
             check=True,
@@ -82,21 +124,36 @@ class SlotCase(unittest.TestCase):
             text=True,
         ).stdout.strip()
 
-    def fixture_repository(self, name: str) -> Path:
-        """A repository carrying the coordinator and the slot, as core does."""
-        repository = self.directory / name
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Both workers can now run cases of the same class. Each needs its
+        # own template so one teardown cannot remove the other's source.
+        cls.fixtures.template_dir = tempfile.TemporaryDirectory()
+        cls.fixtures.template = Path(cls.fixtures.template_dir.name).resolve()
+        try:
+            cls.prepare_repository(cls.fixtures.template)
+        except BaseException:
+            cls.fixtures.template_dir.cleanup()
+            raise
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.fixtures.template_dir.cleanup()
+
+    @classmethod
+    def prepare_repository(cls, repository: Path) -> None:
         (repository / "tools/gate").mkdir(parents=True)
         (repository / "script").mkdir()
         shutil.copy2(LATEST, repository / "tools/gate/gate_latest.py")
         shutil.copy2(SLOT, repository / "script/gate-slot.py")
-        self.git(repository, "init", "-q", "-b", "main")
-        self.git(repository, "config", "user.email", "gate-test@example.invalid")
-        self.git(repository, "config", "user.name", "Gate Test")
-        self.git(repository, "add", ".")
-        self.git(repository, "commit", "-q", "-m", "fixture")
-        return repository
+        cls.git(repository, "init", "-q", "-b", "main")
+        cls.git(repository, "config", "user.email", "gate-test@example.invalid")
+        cls.git(repository, "config", "user.name", "Gate Test")
+        cls.git(repository, "add", ".")
+        cls.git(repository, "commit", "-q", "-m", "fixture")
 
     def start(self, arguments: list[str], cwd: Path | None = None, **environment: str) -> subprocess.Popen:
+        self.check_cancelled()
         process = subprocess.Popen(
             arguments,
             cwd=cwd or self.repository,
@@ -106,6 +163,9 @@ class SlotCase(unittest.TestCase):
             text=True,
         )
         self.processes.append(process)
+        self.active.add(process)
+        # Cover a signal during Popen, before the child was registered.
+        self.check_cancelled()
         return process
 
     def slot(self, *command: str, options: tuple[str, ...] = (), cwd: Path | None = None, **environment: str):
@@ -126,6 +186,25 @@ class SlotCase(unittest.TestCase):
         _output, errors = process.communicate(timeout=TIMEOUT)
         return process.returncode, errors
 
+    def read_error_line(self, process: subprocess.Popen) -> str:
+        """Read one stderr line within TIMEOUT, failing rather than hanging.
+
+        It reads the pipe a byte at a time, as communicate() reads it, so no
+        buffered output is lost to a later finish().
+        """
+        descriptor = process.stderr.fileno()
+        deadline = time.monotonic() + TIMEOUT
+        line = bytearray()
+        while not line.endswith(b"\n"):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([descriptor], [], [], remaining)[0]:
+                self.fail(f"no stderr line from pid {process.pid} within {TIMEOUT}s; read {bytes(line)!r}")
+            byte = os.read(descriptor, 1)
+            if not byte:
+                self.fail(f"pid {process.pid} closed stderr before a full line; read {bytes(line)!r}")
+            line += byte
+        return line.decode()
+
     def seen(self) -> list[str]:
         if not self.events.exists():
             return []
@@ -140,6 +219,7 @@ class SlotCase(unittest.TestCase):
     def wait_for(self, condition, what: str) -> None:
         deadline = time.monotonic() + TIMEOUT
         while not condition():
+            self.check_cancelled()
             if time.monotonic() > deadline:
                 self.fail(f"timed out waiting for {what}; events={self.seen()}")
             time.sleep(0.02)
@@ -168,8 +248,12 @@ class GateSlotTest(SlotCase):
         self.wait_started("first")
         second = self.slot(*self.holding("second"))
         self.wait_queued(2)
+        # Queue insertion precedes the notice. Keep the queue at 1 of 1
+        # until the waiter has actually observed that position.
+        notice = self.read_error_line(second)
         third = self.slot(*self.holding("third"))
         self.wait_queued(3)
+        third_notice = self.read_error_line(third)
         self.release("third").touch()
         self.release("second").touch()
         time.sleep(1.5)
@@ -179,6 +263,7 @@ class GateSlotTest(SlotCase):
         self.assertEqual(self.finish(first)[0], 0)
         second_status, second_errors = self.finish(second)
         third_status, third_errors = self.finish(third)
+        third_errors = third_notice + third_errors
         self.assertEqual((second_status, third_status), (0, 0))
         self.assertEqual(
             self.seen(),
@@ -188,7 +273,7 @@ class GateSlotTest(SlotCase):
         # The waiter names the holder (repository, head, pid, elapsed time,
         # command) and its own place.
         self.assertRegex(
-            second_errors,
+            notice + second_errors,
             r"waiting for the machine gate slot, queue position 1 of 1; held by "
             + f"{self.repository} \\(main @ {self.head}\\) pid {first.pid}, [0-9]+s: {re.escape(sys.executable)} ",
         )
@@ -362,6 +447,149 @@ class GateSlotTest(SlotCase):
         self.assertIn("cannot run", errors)
         self.assertEqual(self.entries(), [])
 
+    def test_concurrent_enqueue_runs_each_once_in_sequence_order(self) -> None:
+        burst = self.directory / "burst.py"
+        burst.write_text(BURST, encoding="utf-8")
+        count = 6
+        # Started together, the callers race for the mutex and the sequence
+        # counter: each must get its own place and run alone, in that order.
+        processes = [
+            self.start([sys.executable, str(SLOT), "enqueue", "--", sys.executable, str(burst), str(self.events), f"g{n}"])
+            for n in range(count)
+        ]
+        for process in processes:
+            self.assertEqual(self.finish(process)[0], 0)
+        events = [line.split() for line in self.seen()]
+        self.assertEqual(len(events), 2 * count, events)
+        starts, ends = events[0::2], events[1::2]
+        for start, end in zip(starts, ends):
+            # No overlap: every start is followed by its own end.
+            self.assertEqual((start[1], end[1]), ("start", "end"), events)
+            self.assertEqual((start[0], start[2]), (end[0], end[2]), events)
+        self.assertEqual(sorted(start[0] for start in starts), sorted(f"g{n}" for n in range(count)))
+        sequences = [int(start[2].split(".")[0]) for start in starts]
+        self.assertEqual(len(set(sequences)), count, sequences)
+        self.assertEqual(sequences, sorted(sequences))
+        # The last holder exec'd its command, so its entry stays until the
+        # next caller finds the process gone.
+        self.assertEqual(self.status(), "gate-slot: free\n")
+        self.assertEqual(self.entries(), [])
+
+    def test_labels_name_the_holder_and_the_waiters(self) -> None:
+        holder = self.start(
+            [sys.executable, str(SLOT), "enqueue", "--label", "core#336@6d1b8e59", "--", *self.holding("holder")]
+        )
+        self.wait_started("holder")
+        waiter = self.start(
+            [sys.executable, str(SLOT), "--", *self.holding("waiter")],
+            BEAMFALL_GATE_SLOT_LABEL="android#97  @abc\tdef",
+        )
+        self.wait_queued(2)
+        later = self.start(
+            [sys.executable, str(SLOT), "enqueue", "--label=web#12@0f", "--", *self.holding("later")]
+        )
+        self.wait_queued(3)
+        lines = self.status().splitlines()
+        self.assertRegex(lines[0], f"^gate-slot: held by {self.repository} .* pid {holder.pid}, [0-9]+s, label core#336@6d1b8e59: ")
+        self.assertRegex(lines[1], f"^gate-slot: waiting 1: .* pid {waiter.pid}, [0-9]+s, label android#97 @abc def: ")
+        self.assertRegex(lines[2], f"^gate-slot: waiting 2: .* pid {later.pid}, [0-9]+s, label web#12@0f: ")
+        self.assertEqual(len(lines), 3)
+        # The holder stays until released, so the waiter's notice naming it
+        # always comes; read it before any release can let the waiter start.
+        notice = self.read_error_line(waiter)
+        self.assertIn("label core#336@6d1b8e59", notice)
+        for label in ("holder", "waiter", "later"):
+            self.release(label).touch()
+        self.assertEqual(self.finish(holder)[0], 0)
+        self.assertEqual(self.finish(waiter)[0], 0)
+        self.assertEqual(self.finish(later)[0], 0)
+
+    def test_status_subcommand_matches_the_option(self) -> None:
+        holder = self.slot(*self.holding("holder"))
+        self.wait_started("holder")
+        result = subprocess.run(
+            [sys.executable, str(SLOT), "status"],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0].split(", ")[0], self.status().splitlines()[0].split(", ")[0])
+        self.assertRegex(result.stdout, f"^gate-slot: held by .* pid {holder.pid}, ")
+        self.release("holder").touch()
+        self.assertEqual(self.finish(holder)[0], 0)
+
+    def test_long_labels_are_shortened(self) -> None:
+        holder = self.slot(*self.holding("holder"), options=("--label", "x" * 200))
+        self.wait_started("holder")
+        label = self.entries()[0]["label"]
+        self.assertEqual(len(label), 80)
+        self.assertTrue(label.endswith("..."))
+        self.release("holder").touch()
+        self.assertEqual(self.finish(holder)[0], 0)
+
+    def test_enqueue_usage(self) -> None:
+        for arguments in (
+            ["enqueue"],
+            ["enqueue", "--"],
+            ["enqueue", "--label"],
+            ["enqueue", "--label", "--", "true"],
+            ["enqueue", "--label", "--no-wait", "--", "true"],
+            ["status", "extra"],
+            ["--status", "--", "true"],
+        ):
+            with self.subTest(arguments=arguments):
+                process = self.start([sys.executable, str(SLOT), *arguments])
+                self.assertEqual(self.finish(process)[0], 64)
+        ran = self.directory / "ran"
+        status, _errors = self.finish(
+            self.start([sys.executable, str(SLOT), "enqueue", "--no-wait", "--label", "x", "--", "touch", str(ran)])
+        )
+        self.assertEqual(status, 0)
+        self.assertTrue(ran.exists())
+
+    def test_each_gate_host_has_its_own_queue(self) -> None:
+        holder = self.slot(*self.holding("holder"))
+        self.wait_started("holder")
+        ran = self.directory / "ran-on-tower"
+        status, errors = self.finish(self.slot("touch", str(ran), options=("--host", "tower", "--no-wait")))
+        self.assertEqual(status, 0, errors)
+        self.assertTrue(ran.exists())
+        tower = self.slot(*self.holding("tower"), options=("--host=tower",))
+        self.wait_started("tower")
+        self.assertTrue((self.directory / "slot@tower" / "queue").is_dir())
+        busy, errors = self.finish(self.slot("true", options=("--host", "tower", "--no-wait")))
+        self.assertEqual(busy, 69)
+        self.assertIn("GATE_SLOT_BUSY", errors)
+        listed = subprocess.run(
+            [sys.executable, str(SLOT), "status", "--host", "tower"],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertRegex(listed.stdout, f"^gate-slot@tower: held by .* pid {tower.pid}, ")
+        self.assertRegex(self.status(), f"^gate-slot: held by .* pid {holder.pid}, ")
+        self.release("holder").touch()
+        self.release("tower").touch()
+        self.assertEqual((self.finish(holder)[0], self.finish(tower)[0]), (0, 0))
+
+    def test_host_usage(self) -> None:
+        for arguments in (
+            ["--host", "--", "true"],
+            ["--host", "Tower", "--", "true"],
+            ["--host=../x", "--", "true"],
+            ["--hostile", "--", "true"],
+            ["status", "--host"],
+            ["status", "--host", "tower", "extra"],
+            ["status", "--label", "x"],
+        ):
+            with self.subTest(arguments=arguments):
+                process = self.start([sys.executable, str(SLOT), *arguments])
+                self.assertEqual(self.finish(process)[0], 64)
+
     def test_unusable_store_runs_the_command(self) -> None:
         blocker = self.directory / "blocker"
         blocker.write_text("", encoding="utf-8")
@@ -384,6 +612,9 @@ class CoordinatorSlotTest(SlotCase):
         self.wait_started("other")
         gate = self.gate(*self.holding("gate"))
         self.wait_queued(2)
+        # Enrollment alone does not prove the coordinator saw the live holder.
+        # Keep the exclusion check and wait for its notice before releasing.
+        notice = self.read_error_line(gate)
         time.sleep(1.0)
         self.assertEqual(self.seen(), ["other start"])
         self.release("other").touch()
@@ -398,7 +629,7 @@ class CoordinatorSlotTest(SlotCase):
         status, errors = self.finish(gate)
         self.assertEqual(status, 0, errors)
         self.assertRegex(
-            errors,
+            notice + errors,
             r"gate: run 1 waiting for the machine gate slot, queue position 1 of 1; "
             + f"held by {elsewhere} \\(no head\\) pid {holder.pid}, ",
         )
@@ -532,5 +763,51 @@ class CoordinatorSlotTest(SlotCase):
         self.assertEqual(self.finish(holder)[0], 0)
 
 
+def run_all() -> int:
+    discovered = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    expected = discovered.countTestCases()
+    # Pair the shorter coordinator suite with two multi-waiter cases.
+    # Keep the six-caller enqueue burst on the other worker.
+    suite = [unittest.TestSuite(), unittest.TestSuite()]
+    for group in discovered:
+        for test in group:
+            with_coordinator = isinstance(test, CoordinatorSlotTest) or test.id().endswith((
+                ".test_gates_run_one_at_a_time_in_arrival_order",
+                ".test_interrupted_waiter_leaves_the_queue",
+            ))
+            suite[0 if with_coordinator else 1].addTest(test)
+    runner = unittest.TextTestRunner()
+    results = [runner.resultclass(runner.stream, True, runner.verbosity) for _ in suite]
+
+    def interrupt(signum, _frame):
+        if SlotCase.cancelled:
+            return
+        SlotCase.cancelled = signum
+        for result in results:
+            result.stop()
+        # Wake communicate and pipe reads immediately. Each worker still
+        # reaps its own children in tearDown before removing the fixture.
+        for process in tuple(SlotCase.active):
+            if process.poll() is None:
+                process.terminate()
+
+    for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, interrupt)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        list(workers.map(lambda group, result: group(result), suite, results))
+    for result in results:
+        result.printErrors()
+    total = sum(result.testsRun for result in results)
+    print(f"Ran {total} tests", file=sys.stderr)
+    if SlotCase.cancelled:
+        return 128 + SlotCase.cancelled
+    if not expected or total != expected:
+        raise SystemExit("gate_slot_test: incomplete test run")
+    return 0 if all(result.wasSuccessful() for result in results) else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) > 1:
+        unittest.main()
+    else:
+        sys.exit(run_all())

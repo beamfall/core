@@ -102,3 +102,16 @@ export function timeLeftLabel(seconds: number, t: Translate): string {
   }
   return minutes === 1 ? t("cardMinuteLeft") : t("cardMinutesLeft", { count: minutes });
 }
+
+/**
+ * A partly watched item's summary is the server's own English "532 min left".
+ * This says the same thing the way the card's own label does, in the viewer's
+ * language and in hours. Any other summary is returned as it is.
+ */
+export function viewerSummary(item: SourceItem, t: Translate): string | undefined {
+  const state = item.engagement;
+  const left = (state?.durationSeconds ?? 0) - (state?.positionSeconds ?? 0);
+  if (left <= 0 || !state?.positionSeconds) return item.summary;
+  const minutes = Math.max(1, Math.ceil(left / 60));
+  return item.summary === `${minutes} min left` ? timeLeftLabel(left, t) : item.summary;
+}

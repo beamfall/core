@@ -12,6 +12,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
+from typing import BinaryIO
 
 
 SCRIPT = Path(__file__).resolve()
@@ -121,6 +123,35 @@ PATTERNS = (
         0,
     ),
 )
+
+# Necessary byte strings, never sufficient for a finding. Keep the original
+# regexes, match order and offsets. Rules without a hint always run.
+REQUIRED_BYTES = {
+    "provider-aws": (b"AKIA", b"ASIA"),
+    "credential-url": (b"://",),
+    "credential-env": (b"=",),
+}
+
+# These rules start with a word boundary followed by a fixed literal.
+# Find that literal in C, then check the *original* regex at that offset.
+RULE_PREFIXES = {
+    "provider-github": b"gh",
+    "provider-github-fine-grained": b"github_pat_",
+    "provider-gitlab": b"glpat-",
+    "provider-slack": b"xox",
+    "provider-google": b"AIza",
+    "provider-stripe": b"sk_",
+    "provider-npm": b"npm_",
+    "provider-pypi": b"pypi-",
+    "provider-sendgrid": b"SG.",
+    "provider-twilio": b"SK",
+    "credential-jwt": b"eyJ",
+}
+
+# The assignment rule can spend quadratic time backtracking through long
+# hyphenated identifiers. Check its mandatory suffix before searching for
+# the full key. All alternatives end in one of these five words.
+ASSIGNMENT_SUFFIX = re.compile(rb"""(?:key|token|secret|password|passwd)["']?[ \t]*[:=][ \t]*["']""")
 
 TEXT_ONLY_RULES = {
     "credential-assignment",
@@ -514,59 +545,95 @@ def index_file_bytes(
 ) -> Iterator[tuple[str, bytes, bool]]:
     if not entries:
         return
-    process = subprocess.Popen(
-        ["git", "-C", str(root), "cat-file", "--batch"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    if process.stdin is None or process.stdout is None or process.stderr is None:
-        process.kill()
-        process.wait()
-        raise RuntimeError("cannot read staged blobs: git cat-file pipes unavailable")
+    # Feed just the IDs up front so Git can read ahead. Keep diagnostics
+    # off the pipe to avoid deadlock while we stream and check every blob.
     try:
-        for relative, expected_object_id in entries:
-            try:
-                process.stdin.write(f"{expected_object_id}\n".encode("ascii"))
-                process.stdin.flush()
-            except OSError as error:
-                raise RuntimeError(
-                    f"cannot read staged blob {relative}: git cat-file input failed"
-                ) from error
-            header = process.stdout.readline().removesuffix(b"\n").split()
-            if len(header) != 3:
-                raise RuntimeError(f"cannot read staged blob {relative}: malformed header")
-            raw_object_id, object_type, raw_size = header
-            if raw_object_id.decode("ascii") != expected_object_id or object_type != b"blob":
-                raise RuntimeError(
-                    f"cannot read staged blob {relative}: index object is not a blob"
-                )
-            try:
-                size = int(raw_size)
-            except ValueError as error:
-                raise RuntimeError(
-                    f"cannot read staged blob {relative}: malformed size"
-                ) from error
-            data = process.stdout.read(size)
-            if len(data) != size or process.stdout.read(1) != b"\n":
-                raise RuntimeError(f"cannot read staged blob {relative}: truncated content")
-            yield relative, data, b"\0" in data
-        process.stdin.close()
-        if process.stdout.read(1):
-            raise RuntimeError("cannot read staged blobs: unexpected trailing output")
-        message = process.stderr.read().decode("utf-8", "replace").strip()
-        if process.wait() != 0:
+        with tempfile.TemporaryFile() as requests, tempfile.TemporaryFile() as errors:
+            requests.writelines((oid + "\n").encode("ascii") for _, oid in entries)
+            requests.seek(0)
+            with subprocess.Popen(
+                ["git", "-C", str(root), "cat-file", "--batch", "--buffer"],
+                stdin=requests,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+            ) as process:
+                try:
+                    if process.stdout is None:
+                        raise RuntimeError("cannot read staged blobs: git cat-file pipe unavailable")
+                    yield from batch_blobs(process.stdout, entries)
+                    if process.wait() != 0:
+                        errors.seek(0)
+                        message = errors.read().decode("utf-8", "replace").strip()
+                        raise RuntimeError(
+                            f"cannot read staged blobs: {message or 'git cat-file failed'}"
+                        )
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+    except OSError as error:
+        raise RuntimeError(f"cannot read staged blobs: {error}") from error
+
+
+def batch_blobs(
+    stream: BinaryIO, entries: list[tuple[str, str]]
+) -> Iterator[tuple[str, bytes, bool]]:
+    for relative, expected_object_id in entries:
+        header = stream.readline().removesuffix(b"\n").split()
+        if len(header) != 3:
+            raise RuntimeError(f"cannot read staged blob {relative}: malformed header")
+        raw_object_id, object_type, raw_size = header
+        if raw_object_id.decode("ascii") != expected_object_id or object_type != b"blob":
             raise RuntimeError(
-                f"cannot read staged blobs: {message or 'git cat-file failed'}"
+                f"cannot read staged blob {relative}: index object is not a blob"
             )
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait()
+        try:
+            size = int(raw_size)
+        except ValueError as error:
+            raise RuntimeError(
+                f"cannot read staged blob {relative}: malformed size"
+            ) from error
+        if size < 0:
+            raise RuntimeError(f"cannot read staged blob {relative}: malformed size")
+        data = stream.read(size)
+        if len(data) != size or stream.read(1) != b"\n":
+            raise RuntimeError(f"cannot read staged blob {relative}: truncated content")
+        yield relative, data, b"\0" in data
+    if stream.read(1):
+        raise RuntimeError("cannot read staged blobs: unexpected trailing output")
 
 
 def fingerprint(secret: bytes) -> str:
     return hashlib.sha256(secret).hexdigest()
+
+
+def prefix_matches(pattern: re.Pattern[bytes], data: bytes, prefix: bytes) -> Iterator[re.Match[bytes]]:
+    start = 0
+    # Dense runs of near misses are faster in the regex engine. Hand it
+    # the entire unexamined tail without slicing away boundary context.
+    for _ in range(64):
+        pos = data.find(prefix, start)
+        if pos < 0:
+            return
+        match = pattern.match(data, pos)
+        if match is None:
+            start = pos + 1
+        else:
+            yield match
+            start = match.end()
+    yield from pattern.finditer(data, start)
+
+
+def assignment_matches(pattern: re.Pattern[bytes], data: bytes, lower: bytes) -> Iterator[re.Match[bytes]]:
+    # No part of a credential assignment can span a newline. Search each
+    # candidate line once on the original bytes so offsets stay file-relative.
+    start = 0
+    while (suffix := ASSIGNMENT_SUFFIX.search(lower, start)) is not None:
+        left = data.rfind(b"\n", start, suffix.start()) + 1
+        right = data.find(b"\n", suffix.end())
+        if right < 0:
+            right = len(data)
+        yield from pattern.finditer(data, max(start, left), right)
+        start = right + 1
 
 
 def findings(
@@ -578,10 +645,30 @@ def findings(
 ) -> list[tuple[int, str]]:
     detected = []
     seen_spans = set()
+    lower = data.lower()
+    # Both text rules require at least one of these key fragments, even
+    # when an environment variable adds a prefix or suffix.
+    has_key = not binary and any(
+        word in lower for word in (b"key", b"token", b"secret", b"password", b"passwd")
+    )
     for rule, pattern, secret_group in PATTERNS:
         if binary and rule in TEXT_ONLY_RULES:
             continue
-        for match in pattern.finditer(data):
+        if not has_key and rule in ("credential-assignment", "credential-env"):
+            continue
+        required = REQUIRED_BYTES.get(rule)
+        if required and not any(token in data for token in required):
+            continue
+        # Python bytes regexes with IGNORECASE fold ASCII only, as does bytes.lower().
+        if rule == "credential-auth-header" and b"bearer" not in lower:
+            continue
+        if rule in RULE_PREFIXES:
+            matches = prefix_matches(pattern, data, RULE_PREFIXES[rule])
+        elif rule == "credential-assignment":
+            matches = assignment_matches(pattern, data, lower)
+        else:
+            matches = pattern.finditer(data)
+        for match in matches:
             span = match.span(secret_group)
             if span in seen_spans:
                 continue

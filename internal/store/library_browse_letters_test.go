@@ -119,6 +119,9 @@ func TestLibraryBrowseSortsAndLettersBySortTitle(t *testing.T) {
 		wantOrder = append(wantOrder, item.ID)
 	}
 	wantOrder = append(wantOrder, moved.ID)
+	if key := after.Items[len(after.Items)-1].BrowseTitleKey; key != "zzzz sort key" {
+		t.Fatalf("merged title key = %q", key)
+	}
 	var gotOrder []MediaID
 	for _, item := range after.Items {
 		gotOrder = append(gotOrder, item.ID)

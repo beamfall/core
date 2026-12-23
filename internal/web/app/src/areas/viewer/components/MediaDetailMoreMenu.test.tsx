@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router";
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -24,9 +25,11 @@ vi.mock("./ReportItemProblemDialog", () => ({
 
 function renderMenu() {
   render(
-    <I18nProvider>
-      <MediaDetailMoreMenu mediaID="media-1" title="Sample Film" />
-    </I18nProvider>,
+    <MemoryRouter>
+      <I18nProvider>
+        <MediaDetailMoreMenu mediaID="media-1" title="Sample Film" />
+      </I18nProvider>
+    </MemoryRouter>,
   );
 }
 

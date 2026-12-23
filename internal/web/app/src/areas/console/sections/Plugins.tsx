@@ -2299,7 +2299,11 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
       setActionFailed(false);
       return { regs, cat };
     } catch {
-      if (!signal?.aborted) setActionFailed(true);
+      if (!signal?.aborted) {
+        // A successful install may already have staged a change.
+        setCatalog(null);
+        setActionFailed(true);
+      }
       return null;
     } finally {
       if (!signal?.aborted) setLoading(false);
@@ -2834,6 +2838,16 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                           {t("pluginCatalogInstall")}
                         </Button>
                       ))}
+                    {entry.updateAvailable && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy || loading}
+                        onClick={() => void installEntry(entry)}
+                      >
+                        {t("pluginCatalogUpdate")}
+                      </Button>
+                    )}
                     {(entry.installed || entry.staged) && (
                       <ConfirmButton
                         size="sm"
@@ -3089,7 +3103,7 @@ function PluginDiagnosticsPanel() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                       <span>outbound: {diag.outboundCalls}</span>
                       <span>state: {diag.stateOps}</span>
                       <span>extension: {diag.extensionCalls}</span>
@@ -3110,7 +3124,7 @@ function PluginDiagnosticsPanel() {
                           {logs.map((entry, idx) => (
                             <li
                               key={`${entry.timestamp}-${idx}`}
-                              className="flex flex-wrap items-baseline gap-2 font-mono text-[11px]"
+                              className="flex flex-wrap items-baseline gap-2 font-mono text-xs"
                             >
                               <span className="text-muted-foreground">{entry.timestamp}</span>
                               <StatusChip tone={diagnosticLogTone(entry.level)} dot={false}>
