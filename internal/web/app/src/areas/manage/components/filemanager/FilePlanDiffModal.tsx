@@ -1,0 +1,263 @@
+import { useEffect, useMemo, useState } from "react";
+import { StatusBadge } from "@/components/beamfall/workbench";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import type { CollisionPolicy, FilePlanPreviewInfo } from "@/lib/graphql";
+
+export interface FilePlanDiffModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  plan: FilePlanPreviewInfo | null;
+  expectedPlanHash?: string;
+  collisionPolicy: CollisionPolicy;
+  onCollisionPolicyChange: (policy: CollisionPolicy) => void;
+  busy?: boolean;
+  onApply: (opts: {
+    planHash: string;
+    excludedActionIDs: string[];
+    collisionPolicy: CollisionPolicy;
+  }) => void | Promise<void>;
+}
+
+const COLLISION_POLICIES: Array<{ value: CollisionPolicy; label: string }> = [
+  { value: "fail", label: "Fail on collision" },
+  { value: "skip", label: "Skip colliding items" },
+  { value: "suffix", label: "Add numeric suffix" },
+  { value: "trash-existing", label: "Trash existing file" },
+];
+
+export function FilePlanDiffModal({
+  open,
+  onOpenChange,
+  plan,
+  expectedPlanHash,
+  collisionPolicy,
+  onCollisionPolicyChange,
+  busy = false,
+  onApply,
+}: FilePlanDiffModalProps) {
+  const [excludedIDs, setExcludedIDs] = useState<ReadonlySet<string>>(() => new Set());
+
+  useEffect(() => {
+    setExcludedIDs(new Set());
+  }, [plan?.planHash]);
+
+  const includedActions = useMemo(
+    () => (plan?.actions ?? []).filter((a) => !excludedIDs.has(a.id)),
+    [plan, excludedIDs],
+  );
+
+  const unresolvedConflicts = useMemo(
+    () => includedActions.filter((a) => a.conflict).length,
+    [includedActions],
+  );
+
+  const totalSidecars = useMemo(
+    () =>
+      includedActions.reduce(
+        (acc, a) => acc + (a.sidecarCount ?? a.sidecars?.length ?? 0),
+        0,
+      ),
+    [includedActions],
+  );
+
+  const hashMatches = Boolean(
+    plan?.planHash && (!expectedPlanHash || plan.planHash === expectedPlanHash),
+  );
+
+  const canApply =
+    Boolean(plan) &&
+    !busy &&
+    hashMatches &&
+    unresolvedConflicts === 0 &&
+    includedActions.length > 0;
+
+  const toggleRow = (actionID: string, included: boolean) => {
+    setExcludedIDs((prev) => {
+      const next = new Set(prev);
+      if (included) next.delete(actionID);
+      else next.add(actionID);
+      return next;
+    });
+  };
+
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent
+        className="max-w-2xl"
+        data-testid="file-plan-diff-modal"
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            Review File Plan{plan?.kind ? ` — ${plan.kind}` : ""}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            Verify every path change, on-disk tag diff, and coupled companion sidecar before applying.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+
+        <div className="space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge state="neutral">
+                {includedActions.length} of {plan?.actions.length ?? 0} actions
+              </StatusBadge>
+              <span data-testid="plan-sidecar-count">
+                <StatusBadge state="neutral">
+                  {totalSidecars} atomic {totalSidecars === 1 ? "sidecar" : "sidecars"}
+                </StatusBadge>
+              </span>
+              {unresolvedConflicts > 0 && (
+                <span data-testid="plan-conflict-count">
+                  <StatusBadge state="amber">
+                    {unresolvedConflicts} {unresolvedConflicts === 1 ? "conflict" : "conflicts"}
+                  </StatusBadge>
+                </span>
+              )}
+              {!hashMatches && plan && (
+                <span data-testid="plan-hash-mismatch">
+                  <StatusBadge state="red">
+                    Plan hash mismatch — re-preview required
+                  </StatusBadge>
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Label htmlFor="file-plan-collision-policy" className="text-xs">
+                Collision policy
+              </Label>
+              <Select
+                value={collisionPolicy}
+                onValueChange={(v) => onCollisionPolicyChange(v as CollisionPolicy)}
+              >
+                <SelectTrigger
+                  id="file-plan-collision-policy"
+                  className="h-8 w-44 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {COLLISION_POLICIES.map((p) => (
+                    <SelectItem key={p.value} value={p.value}>
+                      {p.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {plan && (
+            <div className="max-h-72 space-y-2 overflow-y-auto rounded border p-2">
+              {plan.actions.map((action) => {
+                const included = !excludedIDs.has(action.id);
+                const sidecarCount = action.sidecarCount ?? action.sidecars?.length ?? 0;
+                return (
+                  <div
+                    key={action.id}
+                    data-testid={`plan-action-${action.id}`}
+                    className={`space-y-1 rounded border p-2 ${
+                      !included
+                        ? "opacity-50"
+                        : action.conflict
+                          ? "border-[var(--state-warn)] bg-[var(--state-warn)]/10"
+                          : ""
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        aria-label={`Include action ${action.id}`}
+                        checked={included}
+                        onCheckedChange={(v) => toggleRow(action.id, Boolean(v))}
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge state={action.conflict ? "amber" : "neutral"}>
+                            {action.kind}
+                          </StatusBadge>
+                          {sidecarCount > 0 && (
+                            <StatusBadge state="neutral">
+                              +{sidecarCount} {sidecarCount === 1 ? "sidecar" : "sidecars"}
+                            </StatusBadge>
+                          )}
+                          {action.conflict && (
+                            <StatusBadge state="red">
+                              {action.conflictReason || "Collision"}
+                            </StatusBadge>
+                          )}
+                        </div>
+
+                        {(action.oldPath || action.newPath) && (
+                          <div className="space-y-0.5 font-mono">
+                            <div className="break-all text-muted-foreground">{action.oldPath}</div>
+                            <div className="break-all font-medium">→ {action.newPath}</div>
+                          </div>
+                        )}
+
+                        {action.tagDiffs && action.tagDiffs.length > 0 && (
+                          <div className="space-y-0.5 rounded bg-muted/40 p-1.5 font-mono">
+                            {action.tagDiffs.map((diff) => (
+                              <div key={`${action.id}-${diff.field}`} className="break-all">
+                                <span className="font-semibold">{diff.field}:</span>{" "}
+                                <span className="text-muted-foreground">
+                                  {diff.oldValue || "∅"}
+                                </span>{" "}
+                                → <span>{diff.newValue || "∅"}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {plan?.planHash && (
+            <div className="text-right font-mono text-xs text-muted-foreground">
+              Plan hash: {plan.planHash}
+            </div>
+          )}
+        </div>
+
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={!canApply}
+            onClick={(e) => {
+              e.preventDefault();
+              if (!plan || !canApply) return;
+              void onApply({
+                planHash: plan.planHash,
+                excludedActionIDs: Array.from(excludedIDs),
+                collisionPolicy,
+              });
+            }}
+          >
+            {busy ? "Applying…" : `Apply (${includedActions.length})`}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

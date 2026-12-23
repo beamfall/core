@@ -5,27 +5,35 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadMediaArtwork } from "@/lib/api";
 import {
+  applyFilePlan,
+  applyParseFilenames,
   assignTag,
+  auditLibraryDiskHygiene,
   createManagedFolder,
   createTag,
   deleteManagedPath,
   editMediaMetadata,
   fetchArtworkCandidates,
+  fetchFileManagementPolicy,
   fetchFolderMetadata,
   fetchLibraries,
   fetchMediaManagerFolderTree,
   fetchMediaManagerItems,
   fetchMediaMetadata,
+  fetchRecentBatches,
   fetchTagAssignments,
   fetchTags,
   moveManagedMedia,
   pinArtworkCandidate,
+  previewFilePlan,
   previewManagedMediaMove,
+  previewParseFilenames,
   renameManagedPath,
   restoreMedia,
   setFolderMetadata,
   setMediaFieldLock,
   trashMedia,
+  undoBatch,
   uploadFolderArtwork,
 } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
@@ -61,6 +69,14 @@ vi.mock("@/lib/graphql", () => ({
   unassignTag: vi.fn(),
   fetchArtworkCandidates: vi.fn(),
   pinArtworkCandidate: vi.fn(),
+  fetchRecentBatches: vi.fn(),
+  auditLibraryDiskHygiene: vi.fn(),
+  fetchFileManagementPolicy: vi.fn(),
+  previewFilePlan: vi.fn(),
+  applyFilePlan: vi.fn(),
+  previewParseFilenames: vi.fn(),
+  applyParseFilenames: vi.fn(),
+  undoBatch: vi.fn(),
 }));
 
 vi.mock("../lib/mediaUpload", () => ({
@@ -196,6 +212,23 @@ describe("MediaManagerPage", () => {
     });
     vi.mocked(fetchTags).mockResolvedValue([]);
     vi.mocked(fetchArtworkCandidates).mockResolvedValue([]);
+    vi.mocked(fetchRecentBatches).mockResolvedValue([]);
+    vi.mocked(auditLibraryDiskHygiene).mockResolvedValue({
+      libraryID: "lib-1",
+      auditedAt: "2026-12-23T12:00:00Z",
+      tagDriftCount: 0,
+      nonStandardPathCount: 0,
+      duplicateCount: 0,
+      orphanSidecarCount: 0,
+      findings: [],
+    });
+    vi.mocked(fetchFileManagementPolicy).mockResolvedValue({
+      libraryID: "lib-1",
+      tagWritebackMode: "off",
+      defaultCollisionPolicy: "fail",
+      pruneEmptyDirs: true,
+      coupleSidecars: true,
+    });
     vi.mocked(fetchFolderMetadata).mockResolvedValue({
       libraryID: "lib-1",
       path: "/media/films/Inbox",
@@ -771,5 +804,97 @@ describe("MediaManagerPage", () => {
         "Solaris-Remastered.mkv",
       ),
     );
+  });
+
+  it("hides all filesystem chrome when library.fileManagementSpec.storageBacked is false", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-livetv",
+        title: "Live TV",
+        pluginID: "livetv",
+        restricted: false,
+        showOnHome: true,
+        previewClips: false,
+        roots: [],
+        fileManagementSpec: {
+          storageBacked: false,
+          capabilities: [],
+          presets: [],
+        },
+      },
+    ]);
+
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+
+    // Non-storage banner shown; folder tree, uploader, template drawer, and disk-hygiene tabs hidden.
+    expect(screen.getByTestId("non-storage-library-banner")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Folders" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("open-template-drawer-btn")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload files" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Tag Drift/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Non-Standard Paths/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Duplicates/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Trash/i })).not.toBeInTheDocument();
+
+    // Catalog tabs remain visible.
+    expect(screen.getByRole("tab", { name: /All/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Unmatched/i })).toBeInTheDocument();
+    expect(fetchMediaManagerFolderTree).not.toHaveBeenCalled();
+  });
+
+  it("renders UndoHistoryBar, disk-hygiene filter tabs, and supports Keyboard Cull Mode", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchRecentBatches).mockResolvedValue([
+      {
+        batchID: "batch-99",
+        libraryID: "lib-1",
+        kind: "organize",
+        affected: 4,
+        createdAt: "2026-12-23T12:00:00Z",
+        reversible: true,
+      },
+    ]);
+    vi.mocked(auditLibraryDiskHygiene).mockResolvedValue({
+      libraryID: "lib-1",
+      auditedAt: "2026-12-23T12:00:00Z",
+      tagDriftCount: 2,
+      nonStandardPathCount: 3,
+      duplicateCount: 1,
+      orphanSidecarCount: 0,
+      findings: [],
+    });
+    vi.mocked(undoBatch).mockResolvedValue({
+      batchID: "batch-99",
+      kind: "organize",
+      affected: 4,
+    });
+
+    // Guard unused imported mocks
+    expect(previewFilePlan).toBeDefined();
+    expect(applyFilePlan).toBeDefined();
+    expect(previewParseFilenames).toBeDefined();
+    expect(applyParseFilenames).toBeDefined();
+
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+
+    // UndoHistoryBar renders and triggers undoBatch
+    expect(await screen.findByTestId("undo-history-bar")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /undo organize batch batch-99/i }));
+    await waitFor(() => expect(undoBatch).toHaveBeenCalledWith("batch-99"));
+
+    // Disk-hygiene tabs with count badges are present
+    expect(screen.getByRole("tab", { name: /Tag Drift/i })).toHaveTextContent("2");
+    expect(screen.getByRole("tab", { name: /Non-Standard Paths/i })).toHaveTextContent("3");
+    expect(screen.getByRole("tab", { name: /Duplicates/i })).toHaveTextContent("1");
+
+    // Keyboard Cull Mode toggle + shortcuts (5 stars, P pick)
+    await user.click(screen.getByTestId("cull-mode-toggle"));
+    expect(screen.getByTestId("cull-mode-hint")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "5" });
+    fireEvent.keyDown(window, { key: "p" });
+    expect(screen.getByText("★★★★★")).toBeInTheDocument();
+    expect(screen.getByText("Pick")).toBeInTheDocument();
   });
 });

@@ -1,5 +1,6 @@
 import { RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import {
   EmptyLine,
   ErrorLine,
@@ -320,6 +321,7 @@ export function RenamePage({ initialFolder = "", autoLoad = false }: RenamePageP
 
   return (
     <div className="space-y-4">
+      <LegacyPageWorkbenchBanner featureLabel="Batch Rename" query="tool=rename" />
       <ManageSection title={t("renameBatchTitle")}>
         <div className="space-y-3">
           <div className="grid grid-cols-1 items-end gap-3 lg:grid-cols-[220px_1fr_auto]">

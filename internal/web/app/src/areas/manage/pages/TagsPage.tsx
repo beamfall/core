@@ -1,5 +1,6 @@
 import { CornerDownRight, FolderInput, Pencil, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { EntityMultiPicker, EntityPicker } from "@/components/beamfall/EntityPicker";
 import {
   EmptyLine,
@@ -163,6 +164,7 @@ export function TagsPage() {
 
   return (
     <div className="space-y-4">
+      <LegacyPageWorkbenchBanner featureLabel="Tag Management" query="tool=tags" />
       <ManageSection
         actions={
           <>

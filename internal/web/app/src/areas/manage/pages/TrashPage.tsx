@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import {
   EmptyLine,
   ErrorLine,
@@ -178,6 +179,7 @@ export function TrashPage() {
 
   return (
     <div className="space-y-4">
+      <LegacyPageWorkbenchBanner featureLabel="Trash & Restore" query="filter=trash" />
       <ManageSection
         actions={
           <div className="flex flex-wrap items-center gap-2">

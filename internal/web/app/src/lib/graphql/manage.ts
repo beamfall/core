@@ -101,7 +101,7 @@ import type {
 // --- Libraries ------------------------------------------------------------
 
 const LIBRARIES_QUERY =
-  "query Libraries { libraries { id title pluginID mediaClasses capabilities previewClips showOnHome restricted roots icon iconChoice defaultIcon sourceHealth { state lastSuccessAt } } }";
+  "query Libraries { libraries { id title pluginID mediaClasses capabilities previewClips showOnHome restricted roots icon iconChoice defaultIcon sourceHealth { state lastSuccessAt } fileManagementSpec { storageBacked capabilities folderUnitMode presets { id label template description folderUnit } tokens { token label category example } companionSidecars { ext label group writable readonly } tagWriteback { supported defaultMode formats sidecarFormats readonlyExtensions writableFields } hygieneRules { id label description severity } } } }";
 
 /** Libraries — the manageable Library list with roots + preview-clip toggle. */
 export async function fetchLibraries(signal?: AbortSignal): Promise<LibraryInfo[]> {

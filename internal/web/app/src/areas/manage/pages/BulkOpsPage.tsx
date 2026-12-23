@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { mediaAddressIDs } from "@/areas/viewer/lib/mediaAddress";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { AssignDialog } from "@/components/assign/AssignDialog";
 import { EntityMultiPicker } from "@/components/beamfall/EntityPicker";
 import {
@@ -90,6 +91,7 @@ export function BulkOpsPage() {
 
   return (
     <div className="space-y-4">
+      <LegacyPageWorkbenchBanner featureLabel="Bulk Operations & Organize" query="tool=organize" />
       {(batch || undone || error) && (
         <ManageSection>
           {batch && (

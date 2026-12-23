@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -7,11 +8,14 @@ import {
   FolderPlus,
   Grid,
   ImagePlus,
+  Keyboard,
   List,
   Lock,
   Move,
   Pencil,
   RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
   Tag,
   Trash2,
   Unlock,
@@ -59,42 +63,64 @@ import { Textarea } from "@/components/ui/textarea";
 import { uploadMediaArtwork } from "@/lib/api";
 import { isRelativePreviewURL } from "@/lib/artworkCandidate";
 import {
+  applyFilePlan,
+  applyParseFilenames,
   assignTag,
+  auditLibraryDiskHygiene,
+  type CollisionPolicy,
   createManagedFolder,
   createTag,
   deleteManagedPath,
+  type DiskHygieneAuditInfo,
   editMediaMetadata,
   fetchArtworkCandidates,
+  fetchFileManagementPolicy,
   fetchFolderMetadata,
   fetchLibraries,
   fetchMediaManagerFolderTree,
   fetchMediaManagerItems,
   fetchMediaMetadata,
+  fetchRecentBatches,
   fetchTagAssignments,
   fetchTags,
+  type FileManagementPolicyInfo,
+  type FilePlanPreviewInfo,
   type ManagedFolderNodeInfo,
   type ManagedMovePlanInfo,
   type MediaManagerFilter,
   type MediaManagerItemInfo,
   moveManagedMedia,
+  type ParseFilenamesPreviewInfo,
   pinArtworkCandidate,
+  previewFilePlan,
   previewManagedMediaMove,
+  previewParseFilenames,
+  type RecentBatchInfo,
   renameManagedPath,
   restoreMedia,
   setFolderMetadata,
   setMediaFieldLock,
   trashMedia,
   unassignTag,
+  undoBatch,
   uploadFolderArtwork,
 } from "@/lib/graphql";
 import type {
   ArtworkCandidate,
+  FileManagementSpec,
   LibraryInfo,
   MediaMetadataInfo,
   TagInfo,
 } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
+import { DualTruthInspector } from "../components/filemanager/DualTruthInspector";
+import { FilePlanDiffModal } from "../components/filemanager/FilePlanDiffModal";
+import {
+  TemplateBuilderDrawer,
+  type TemplateDrawerTab,
+} from "../components/filemanager/TemplateBuilderDrawer";
+import { UndoHistoryBar } from "../components/filemanager/UndoHistoryBar";
 import {
   commitMediaUploads,
   forgetMediaUpload,
@@ -131,11 +157,32 @@ interface SmartUploadRow {
 
 let uploadClientSeq = 0;
 
-const CLEANUP_FILTERS: { id: MediaManagerFilter; label: StringKey }[] = [
-  { id: "all", label: "mediaManagerFilterAll" },
-  { id: "unmatched", label: "mediaManagerFilterUnmatched" },
-  { id: "missing-artwork", label: "mediaManagerFilterMissingArtwork" },
-  { id: "trash", label: "mediaManagerFilterTrash" },
+type CullFlag = "pick" | "reject" | "unflagged";
+
+interface CullState {
+  rating: number;
+  flag: CullFlag;
+}
+
+interface FilterTabDef {
+  id: MediaManagerFilter;
+  labelKey?: StringKey;
+  fallbackLabel: string;
+  storageOnly?: boolean;
+}
+
+const CLEANUP_FILTERS: FilterTabDef[] = [
+  { id: "all", labelKey: "mediaManagerFilterAll", fallbackLabel: "All" },
+  { id: "unmatched", labelKey: "mediaManagerFilterUnmatched", fallbackLabel: "Unmatched" },
+  {
+    id: "missing-artwork",
+    labelKey: "mediaManagerFilterMissingArtwork",
+    fallbackLabel: "Missing Artwork",
+  },
+  { id: "tag-drift", fallbackLabel: "Tag Drift", storageOnly: true },
+  { id: "non-standard-paths", fallbackLabel: "Non-Standard Paths", storageOnly: true },
+  { id: "duplicates", fallbackLabel: "Duplicates", storageOnly: true },
+  { id: "trash", labelKey: "mediaManagerFilterTrash", fallbackLabel: "Trash", storageOnly: true },
 ];
 
 const ARTWORK_SLOTS: { slot: string; lock: string; label: StringKey }[] = [
@@ -247,6 +294,54 @@ export function MediaManagerPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
   const [itemsFailed, setItemsFailed] = useState(false);
+
+  // ADR-0258 Workbench state: Undo history, disk hygiene, policy, cull mode, drawer, plan modal
+  const [recentBatches, setRecentBatches] = useState<RecentBatchInfo[]>([]);
+  const [undoingBatchID, setUndoingBatchID] = useState<string | null>(null);
+  const [hygieneAudit, setHygieneAudit] = useState<DiskHygieneAuditInfo | null>(null);
+  const [filePolicy, setFilePolicy] = useState<FileManagementPolicyInfo | null>(null);
+  const [cullMode, setCullMode] = useState(false);
+  const [cullMap, setCullMap] = useState<Record<string, CullState>>({});
+  const [cullIndex, setCullIndex] = useState(0);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<TemplateDrawerTab>("tag-to-file");
+  const [parsePreview, setParsePreview] = useState<ParseFilenamesPreviewInfo | null>(null);
+  const [planModalOpen, setPlanModalOpen] = useState(false);
+  const [activePlan, setActivePlan] = useState<FilePlanPreviewInfo | null>(null);
+  const [planCollisionPolicy, setPlanCollisionPolicy] = useState<CollisionPolicy>("fail");
+  const [planBusy, setPlanBusy] = useState(false);
+  const [lastPlanRequest, setLastPlanRequest] = useState<
+    Parameters<typeof previewFilePlan>[0] | null
+  >(null);
+  const [bulkTagOpen, setBulkTagOpen] = useState(false);
+  const [bulkTagInput, setBulkTagInput] = useState("");
+  const [bulkTagBusy, setBulkTagBusy] = useState(false);
+
+  const currentLibrary = useMemo(
+    () => libraries.find((lib) => lib.id === libraryID) ?? null,
+    [libraries, libraryID],
+  );
+  const fileManagementSpec = currentLibrary?.fileManagementSpec ?? null;
+  const isStorageBacked = fileManagementSpec?.storageBacked !== false;
+
+  const selectedItems = useMemo(
+    () => items.filter((item) => Boolean(item.filePath && selectedPaths.has(item.filePath))),
+    [items, selectedPaths],
+  );
+
+  const inspectedItem = useMemo(
+    () =>
+      inspector?.kind === "item"
+        ? (items.find((it) => it.id === inspector.mediaID) ?? null)
+        : null,
+    [inspector, items],
+  );
+
+  const visibleFilters = useMemo(
+    () => CLEANUP_FILTERS.filter((entry) => isStorageBacked || !entry.storageOnly),
+    [isStorageBacked],
+  );
+
   const inspectorRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLElement>(null);
 
@@ -378,14 +473,127 @@ export function MediaManagerPage() {
     [libraryID, selectedFolder, includeSubfolders, filter, search],
   );
 
+  const loadWorkbenchMetadata = useCallback(
+    async (libID: string, storageBacked: boolean) => {
+      if (!libID || libID !== shownLibrary.current) return;
+      if (typeof fetchRecentBatches === "function") {
+        try {
+          const batches = await fetchRecentBatches(libID, 10);
+          if (libID === shownLibrary.current) setRecentBatches(batches ?? []);
+        } catch {
+          if (libID === shownLibrary.current) setRecentBatches([]);
+        }
+      }
+      if (!storageBacked) {
+        setHygieneAudit(null);
+        setFilePolicy(null);
+        return;
+      }
+      if (typeof auditLibraryDiskHygiene === "function") {
+        try {
+          const audit = await auditLibraryDiskHygiene(libID);
+          if (libID === shownLibrary.current) setHygieneAudit(audit ?? null);
+        } catch {
+          if (libID === shownLibrary.current) setHygieneAudit(null);
+        }
+      }
+      if (typeof fetchFileManagementPolicy === "function") {
+        try {
+          const policy = await fetchFileManagementPolicy(libID);
+          if (libID === shownLibrary.current && policy) {
+            setFilePolicy(policy);
+            setPlanCollisionPolicy(policy.defaultCollisionPolicy || "fail");
+          }
+        } catch {
+          if (libID === shownLibrary.current) setFilePolicy(null);
+        }
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     if (!libraryID) return;
     setSelectedFolder("");
     setSelectedPaths(new Set());
     setInspector(null);
     setUploadTargetFolder("");
-    void loadTree(libraryID);
-  }, [libraryID, loadTree]);
+    if (!isStorageBacked) {
+      setTree(null);
+      setUploaderOpen(false);
+      setFilter((prev) =>
+        prev === "tag-drift" ||
+        prev === "non-standard-paths" ||
+        prev === "duplicates" ||
+        prev === "trash"
+          ? "all"
+          : prev,
+      );
+    } else {
+      void loadTree(libraryID);
+    }
+    void loadWorkbenchMetadata(libraryID, isStorageBacked);
+  }, [libraryID, isStorageBacked, loadTree, loadWorkbenchMetadata]);
+
+  useEffect(() => {
+    if (!cullMode || items.length === 0) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "j") {
+        event.preventDefault();
+        setCullIndex((prev) => {
+          const next = Math.min(items.length - 1, prev + 1);
+          const item = items[next];
+          if (item) setInspector({ kind: "item", mediaID: item.id });
+          return next;
+        });
+        return;
+      }
+      if (key === "k") {
+        event.preventDefault();
+        setCullIndex((prev) => {
+          const next = Math.max(0, prev - 1);
+          const item = items[next];
+          if (item) setInspector({ kind: "item", mediaID: item.id });
+          return next;
+        });
+        return;
+      }
+      const active =
+        (inspector?.kind === "item" ? items.find((i) => i.id === inspector.mediaID) : null) ??
+        items[cullIndex] ??
+        items[0];
+      if (!active) return;
+
+      if (key >= "0" && key <= "5") {
+        event.preventDefault();
+        const rating = Number(key);
+        setCullMap((prev) => ({
+          ...prev,
+          [active.id]: { rating, flag: prev[active.id]?.flag ?? "unflagged" },
+        }));
+      } else if (key === "p" || key === "x" || key === "u") {
+        event.preventDefault();
+        const flag: CullFlag = key === "p" ? "pick" : key === "x" ? "reject" : "unflagged";
+        setCullMap((prev) => ({
+          ...prev,
+          [active.id]: { rating: prev[active.id]?.rating ?? 0, flag },
+        }));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cullMode, items, cullIndex, inspector]);
 
   useEffect(() => {
     // loadItems changes with the folder, filter or search: a new list starts with nothing selected.
@@ -399,10 +607,128 @@ export function MediaManagerPage() {
   useLayoutEffect(() => {
     reload.current = async () => {
       // Reload everything already shown, so acting on a late item keeps its place.
-      await Promise.all([loadTree(libraryID), loadItems(0, Math.max(nextOffset, ITEMS_PAGE))]);
+      await Promise.all([
+        isStorageBacked ? loadTree(libraryID) : Promise.resolve(),
+        loadItems(0, Math.max(nextOffset, ITEMS_PAGE)),
+        loadWorkbenchMetadata(libraryID, isStorageBacked),
+      ]);
     };
   });
   const refreshWorkspace = useCallback(() => reload.current(), []);
+
+  const onUndoRecentBatch = async (batchID: string) => {
+    if (typeof undoBatch !== "function") return;
+    setUndoingBatchID(batchID);
+    setError("");
+    try {
+      const res = await undoBatch(batchID);
+      setNotice(`Undid ${res.kind} (${res.affected} affected).`);
+      await refreshWorkspace();
+    } catch {
+      setError("Could not undo batch.");
+    } finally {
+      setUndoingBatchID(null);
+    }
+  };
+
+  const openFilePlanPreview = async (
+    req: Parameters<typeof previewFilePlan>[0],
+  ) => {
+    if (typeof previewFilePlan !== "function") return;
+    setPlanBusy(true);
+    setError("");
+    const withPolicy = {
+      ...req,
+      collisionPolicy: req.collisionPolicy ?? planCollisionPolicy,
+    };
+    setLastPlanRequest(withPolicy);
+    try {
+      const plan = await previewFilePlan(withPolicy);
+      setActivePlan(plan);
+      setPlanModalOpen(true);
+    } catch {
+      setError("Could not build file plan preview.");
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const onCollisionPolicyChange = (policy: CollisionPolicy) => {
+    setPlanCollisionPolicy(policy);
+    if (lastPlanRequest) {
+      void openFilePlanPreview({ ...lastPlanRequest, collisionPolicy: policy });
+    }
+  };
+
+  const onApplyFilePlan = async (opts: {
+    planHash: string;
+    excludedActionIDs: string[];
+    collisionPolicy: CollisionPolicy;
+  }) => {
+    if (!libraryID || typeof applyFilePlan !== "function") return;
+    setPlanBusy(true);
+    setError("");
+    try {
+      const res = await applyFilePlan({
+        libraryID,
+        planHash: opts.planHash,
+        excludedActionIDs: opts.excludedActionIDs,
+        collisionPolicy: opts.collisionPolicy,
+      });
+      setPlanModalOpen(false);
+      setDrawerOpen(false);
+      setSelectedPaths(new Set());
+      setNotice(`Applied ${res.kind}: ${res.appliedCount} items (${res.sidecarCount} sidecars).`);
+      await refreshWorkspace();
+    } catch {
+      setError("Could not apply file plan.");
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const onBulkAddTag = async () => {
+    const trimmed = bulkTagInput.trim();
+    if (!trimmed || selectedItems.length === 0) return;
+    setBulkTagBusy(true);
+    setError("");
+    try {
+      const existing = (await fetchTags()).find(
+        (tag) => tag.name.toLowerCase() === trimmed.toLowerCase(),
+      );
+      const tag = existing ?? (await createTag(trimmed));
+      for (const item of selectedItems) {
+        await assignTag(tag.id, "media", item.id);
+      }
+      setBulkTagInput("");
+      setBulkTagOpen(false);
+      setNotice(`Tagged ${selectedItems.length} items with "${tag.name}".`);
+      await refreshWorkspace();
+    } catch {
+      setError(t("itemMetadataSaveFailed"));
+    } finally {
+      setBulkTagBusy(false);
+    }
+  };
+
+  const getFilterBadgeCount = (id: MediaManagerFilter): number | undefined => {
+    switch (id) {
+      case "all":
+        return tree?.itemCount;
+      case "unmatched":
+        return tree?.unmatchedCount;
+      case "missing-artwork":
+        return tree?.missingArtworkCount;
+      case "tag-drift":
+        return hygieneAudit?.tagDriftCount;
+      case "non-standard-paths":
+        return hygieneAudit?.nonStandardPathCount;
+      case "duplicates":
+        return hygieneAudit?.duplicateCount;
+      default:
+        return undefined;
+    }
+  };
 
   const toggleExpand = (path: string) => {
     setExpandedFolders((prev) => {
@@ -957,15 +1283,33 @@ export function MediaManagerPage() {
               </SelectContent>
             </Select>
 
-            <Button
-              type="button"
-              variant={uploaderOpen ? "default" : "outline"}
-              size="sm"
-              onClick={() => setUploaderOpen((v) => !v)}
-            >
-              <Upload className="mr-1.5 h-3.5 w-3.5" />
-              {t("mediaManagerUploaderToggle")}
-            </Button>
+            {isStorageBacked && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="open-template-drawer-btn"
+                  onClick={() => {
+                    setDrawerTab("tag-to-file");
+                    setDrawerOpen(true);
+                  }}
+                >
+                  <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                  Rename / Organize
+                </Button>
+
+                <Button
+                  type="button"
+                  variant={uploaderOpen ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setUploaderOpen((v) => !v)}
+                >
+                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                  {t("mediaManagerUploaderToggle")}
+                </Button>
+              </>
+            )}
           </div>
         }
       >
@@ -976,7 +1320,24 @@ export function MediaManagerPage() {
           </p>
         )}
 
-        {uploaderOpen && (
+        <UndoHistoryBar
+          batches={recentBatches}
+          undoingBatchID={undoingBatchID}
+          onUndo={onUndoRecentBatch}
+          className="mb-3"
+        />
+
+        {!isStorageBacked && (
+          <div
+            data-testid="non-storage-library-banner"
+            className="mb-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+          >
+            This library is not filesystem-backed. Folder browsing, uploads, moves, renames, and
+            on-disk hygiene tools are hidden.
+          </div>
+        )}
+
+        {isStorageBacked && uploaderOpen && (
           <div className="mb-4 space-y-3 rounded-md border p-3" data-testid="smart-uploader-panel">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -1209,61 +1570,69 @@ export function MediaManagerPage() {
           </div>
         )}
 
-        {/* 3-Pane Workspace */}
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[220px_minmax(0,1fr)_300px]">
-          {/* LEFT PANE: Library & Folder Tree */}
-          <aside
-            aria-label={t("mediaManagerTreeHeading")}
-            className="space-y-2 rounded-md border p-2.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {t("mediaManagerTreeHeading")}
-              </h3>
+        {/* 3-Pane Workspace (2-Pane when storageBacked === false) */}
+        <div
+          className={`grid grid-cols-1 gap-4 ${
+            isStorageBacked
+              ? "xl:grid-cols-[220px_minmax(0,1fr)_300px]"
+              : "xl:grid-cols-[minmax(0,1fr)_300px]"
+          }`}
+        >
+          {/* LEFT PANE: Library & Folder Tree (storage-backed only) */}
+          {isStorageBacked && (
+            <aside
+              aria-label={t("mediaManagerTreeHeading")}
+              className="space-y-2 rounded-md border p-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {t("mediaManagerTreeHeading")}
+                </h3>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={flatFolders.length === 0}
+                  onClick={() => {
+                    const target = selectedFolder || flatFolders[0]?.path || "";
+                    if (target) {
+                      setCreatingFolderUnder(target);
+                      setNewFolderName("");
+                      setExpandedFolders((prev) => new Set(prev).add(target));
+                    }
+                  }}
+                >
+                  <FolderPlus className="mr-1 h-3.5 w-3.5" />
+                  {t("mediaManagerNewFolder")}
+                </Button>
+              </div>
+
               <Button
                 type="button"
-                size="sm"
                 variant="ghost"
-                disabled={flatFolders.length === 0}
                 onClick={() => {
-                  const target = selectedFolder || flatFolders[0]?.path || "";
-                  if (target) {
-                    setCreatingFolderUnder(target);
-                    setNewFolderName("");
-                    setExpandedFolders((prev) => new Set(prev).add(target));
-                  }
+                  setSelectedFolder("");
+                  setInspector(null);
                 }}
+                className={`h-auto w-full justify-between rounded px-2 py-1 text-left text-xs font-normal ${
+                  selectedFolder === "" ? "bg-muted font-semibold" : "hover:bg-muted/60"
+                }`}
               >
-                <FolderPlus className="mr-1 h-3.5 w-3.5" />
-                {t("mediaManagerNewFolder")}
+                <span>{tree?.name || t("libraryFoldersAll")}</span>
+                <span className="tabular-nums text-muted-foreground">{tree?.itemCount ?? 0}</span>
               </Button>
-            </div>
 
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setSelectedFolder("");
-                setInspector(null);
-              }}
-              className={`h-auto w-full justify-between rounded px-2 py-1 text-left text-xs font-normal ${
-                selectedFolder === "" ? "bg-muted font-semibold" : "hover:bg-muted/60"
-              }`}
-            >
-              <span>{tree?.name || t("libraryFoldersAll")}</span>
-              <span className="tabular-nums text-muted-foreground">{tree?.itemCount ?? 0}</span>
-            </Button>
-
-            {loadingTree ? (
-              <EmptyLine message={t("loading")} />
-            ) : (tree?.children ?? []).length === 0 ? (
-              <EmptyLine message={t("mediaManagerNoItems")} />
-            ) : (
-              <div className="space-y-0.5">
-                {(tree?.children ?? []).map((rootNode) => renderTreeNode(rootNode, 0))}
-              </div>
-            )}
-          </aside>
+              {loadingTree ? (
+                <EmptyLine message={t("loading")} />
+              ) : (tree?.children ?? []).length === 0 ? (
+                <EmptyLine message={t("mediaManagerNoItems")} />
+              ) : (
+                <div className="space-y-0.5">
+                  {(tree?.children ?? []).map((rootNode) => renderTreeNode(rootNode, 0))}
+                </div>
+              )}
+            </aside>
+          )}
 
           {/* CENTER PANE: Multi-select Grid/Table + Cleanup Filters */}
           <section
@@ -1274,22 +1643,42 @@ export function MediaManagerPage() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1" role="tablist">
-                {CLEANUP_FILTERS.map((entry) => (
-                  <Button
-                    key={entry.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={filter === entry.id}
-                    size="sm"
-                    variant={filter === entry.id ? "default" : "outline"}
-                    onClick={() => setFilter(entry.id)}
-                  >
-                    {t(entry.label)}
-                  </Button>
-                ))}
+                {visibleFilters.map((entry) => {
+                  const badgeCount = getFilterBadgeCount(entry.id);
+                  return (
+                    <Button
+                      key={entry.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={filter === entry.id}
+                      size="sm"
+                      variant={filter === entry.id ? "default" : "outline"}
+                      onClick={() => setFilter(entry.id)}
+                    >
+                      <span>{entry.labelKey ? t(entry.labelKey) : entry.fallbackLabel}</span>
+                      {typeof badgeCount === "number" && badgeCount > 0 && (
+                        <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                          {badgeCount}
+                        </span>
+                      )}
+                    </Button>
+                  );
+                })}
               </div>
 
               <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={cullMode ? "default" : "outline"}
+                  aria-pressed={cullMode}
+                  data-testid="cull-mode-toggle"
+                  title="Keyboard Cull Mode: 0-5 stars, P pick, X reject, U unflag, J/K navigate"
+                  onClick={() => setCullMode((v) => !v)}
+                >
+                  <Keyboard className="mr-1 h-3.5 w-3.5" />
+                  Cull
+                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -1314,6 +1703,20 @@ export function MediaManagerPage() {
                 </Button>
               </div>
             </div>
+
+            {cullMode && (
+              <div
+                data-testid="cull-mode-hint"
+                className="flex flex-wrap items-center gap-2 rounded border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
+              >
+                <strong className="text-foreground">Keyboard Cull Mode active:</strong>
+                <span>0–5 stars</span>
+                <span>· P pick</span>
+                <span>· X reject</span>
+                <span>· U unflag</span>
+                <span>· J/K next/prev</span>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2">
               <Input
@@ -1346,7 +1749,10 @@ export function MediaManagerPage() {
                 {t("mediaManagerSelectAll")}
               </Button>
               {selectedPaths.size > 0 && (
-                <>
+                <div
+                  data-testid="multi-select-action-bar"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
                   <Button type="button" size="sm" variant="ghost" onClick={clearSelection}>
                     {t("mediaManagerClearSelection")}
                   </Button>
@@ -1357,17 +1763,70 @@ export function MediaManagerPage() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() =>
-                      void openMovePreview(
-                        Array.from(selectedPaths),
-                        libraryID,
-                        selectedFolder || flatFolders[0]?.path || "",
-                      )
-                    }
+                    onClick={() => {
+                      const first = selectedItems[0];
+                      if (first) inspect({ kind: "item", mediaID: first.id });
+                    }}
                   >
-                    <Move className="mr-1 h-3.5 w-3.5" />
-                    {t("mediaManagerMoveSelected")}
+                    <SlidersHorizontal className="mr-1 h-3.5 w-3.5" />
+                    Edit Metadata &amp; Locks
                   </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={bulkTagOpen ? "default" : "outline"}
+                    onClick={() => setBulkTagOpen((v) => !v)}
+                  >
+                    <Tag className="mr-1 h-3.5 w-3.5" />
+                    Tags
+                  </Button>
+                  {isStorageBacked && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setDrawerTab("tag-to-file");
+                          setDrawerOpen(true);
+                        }}
+                      >
+                        <Sparkles className="mr-1 h-3.5 w-3.5" />
+                        Rename / Organize
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void openMovePreview(
+                            Array.from(selectedPaths),
+                            libraryID,
+                            selectedFolder || flatFolders[0]?.path || "",
+                          )
+                        }
+                      >
+                        <Move className="mr-1 h-3.5 w-3.5" />
+                        {t("mediaManagerMoveSelected")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void openFilePlanPreview({
+                            libraryID,
+                            kind: "tag-writeback",
+                            mediaIDs: selectedItems.map((i) => i.id),
+                            tagDirection: "write",
+                          })
+                        }
+                      >
+                        <ArrowLeftRight className="mr-1 h-3.5 w-3.5" />
+                        Sync Tags to/from Disk
+                      </Button>
+                    </>
+                  )}
                   {filter !== "trash" && (
                     <Button
                       type="button"
@@ -1379,9 +1838,28 @@ export function MediaManagerPage() {
                       {t("mediaManagerTrashSelected")}
                     </Button>
                   )}
-                </>
+                </div>
               )}
             </div>
+
+            {bulkTagOpen && selectedPaths.size > 0 && (
+              <div className="flex items-center gap-2 rounded border bg-muted/30 p-2 text-xs">
+                <Input
+                  value={bulkTagInput}
+                  placeholder="Add tag to selected items…"
+                  onChange={(e) => setBulkTagInput(e.target.value)}
+                  className="h-7 max-w-xs text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={bulkTagBusy || !bulkTagInput.trim()}
+                  onClick={() => void onBulkAddTag()}
+                >
+                  Apply Tag
+                </Button>
+              </div>
+            )}
 
             {loadingItems ? (
               <EmptyLine message={t("loading")} />
@@ -1399,12 +1877,13 @@ export function MediaManagerPage() {
                 {items.map((item) => {
                   const checked = Boolean(item.filePath && selectedPaths.has(item.filePath));
                   const inspecting = inspector?.kind === "item" && inspector.mediaID === item.id;
+                  const cull = cullMap[item.id];
                   return (
                     <div
                       key={item.id}
-                      draggable={Boolean(item.filePath)}
+                      draggable={isStorageBacked && Boolean(item.filePath)}
                       onDragStart={(event) => {
-                        if (!item.filePath) return;
+                        if (!isStorageBacked || !item.filePath) return;
                         const paths =
                           selectedPaths.size > 0 && selectedPaths.has(item.filePath)
                             ? Array.from(selectedPaths)
@@ -1427,6 +1906,11 @@ export function MediaManagerPage() {
                           />
                         )}
                         <div className="flex flex-wrap justify-end gap-x-2 gap-y-0.5">
+                          {cull?.flag === "pick" && <StatusBadge state="green">Pick</StatusBadge>}
+                          {cull?.flag === "reject" && <StatusBadge state="red">Reject</StatusBadge>}
+                          {cull && cull.rating > 0 && (
+                            <StatusBadge state="neutral">{"★".repeat(cull.rating)}</StatusBadge>
+                          )}
                           {item.unmatched && (
                             <StatusBadge state="amber">
                               {t("mediaManagerUnmatchedBadge")}
@@ -1485,7 +1969,7 @@ export function MediaManagerPage() {
                         </div>
                       ) : (
                         <div className="mt-auto flex items-center justify-between gap-1 pt-1">
-                          {item.filePath && (
+                          {isStorageBacked && item.filePath && (
                             <Button
                               type="button"
                               size="sm"
@@ -1705,6 +2189,28 @@ export function MediaManagerPage() {
               <MediaItemInspector
                 key={inspector.mediaID}
                 mediaID={inspector.mediaID}
+                item={inspectedItem}
+                storageBacked={isStorageBacked}
+                fileManagementSpec={fileManagementSpec}
+                writebackMode={filePolicy?.tagWritebackMode}
+                onSyncFromDisk={(field) =>
+                  void openFilePlanPreview({
+                    libraryID,
+                    kind: "tag-readback",
+                    mediaIDs: [inspector.mediaID],
+                    tagDirection: "read",
+                    fields: field ? [field] : undefined,
+                  })
+                }
+                onSyncToDisk={(field) =>
+                  void openFilePlanPreview({
+                    libraryID,
+                    kind: "tag-writeback",
+                    mediaIDs: [inspector.mediaID],
+                    tagDirection: "write",
+                    fields: field ? [field] : undefined,
+                  })
+                }
                 onChanged={() => void refreshWorkspace()}
               />
             ) : (
@@ -1811,11 +2317,103 @@ export function MediaManagerPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Slide-Over Token-Chip Template & Bidirectional Drawer */}
+      {isStorageBacked && (
+        <TemplateBuilderDrawer
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          initialTab={drawerTab}
+          selectedItems={selectedItems.length > 0 ? selectedItems : items}
+          fileManagementSpec={fileManagementSpec}
+          parsePreview={parsePreview}
+          busy={planBusy}
+          onPreviewOrganize={({ template, organizeSubfolders }) =>
+            void openFilePlanPreview({
+              libraryID,
+              kind: organizeSubfolders ? "organize" : "rename",
+              mediaIDs: (selectedItems.length > 0 ? selectedItems : items).map((i) => i.id),
+              template,
+              organizeSubfolders,
+            })
+          }
+          onPreviewParse={async (mask) => {
+            if (!libraryID || typeof previewParseFilenames !== "function") return;
+            try {
+              const res = await previewParseFilenames({
+                libraryID,
+                mediaIDs: (selectedItems.length > 0 ? selectedItems : items).map((i) => i.id),
+                mask,
+              });
+              setParsePreview(res);
+            } catch {
+              setError("Could not preview filename parsing.");
+            }
+          }}
+          onApplyParse={async ({ mask, lockOnApply }) => {
+            if (!libraryID || typeof applyParseFilenames !== "function") return;
+            setPlanBusy(true);
+            setError("");
+            try {
+              const res = await applyParseFilenames({
+                libraryID,
+                mediaIDs: (selectedItems.length > 0 ? selectedItems : items).map((i) => i.id),
+                mask,
+                lockOnApply,
+              });
+              setDrawerOpen(false);
+              setNotice(`Parsed ${res.updatedCount} items (${res.lockedCount} locked).`);
+              await refreshWorkspace();
+            } catch {
+              setError("Could not apply parsed filename tags.");
+            } finally {
+              setPlanBusy(false);
+            }
+          }}
+          onPreviewFindReplace={(renames) =>
+            void openFilePlanPreview({
+              libraryID,
+              kind: "rename",
+              renames,
+            })
+          }
+        />
+      )}
+
+      {/* Shared Dry-Run Diff & Collision Modal */}
+      <FilePlanDiffModal
+        open={planModalOpen}
+        onOpenChange={setPlanModalOpen}
+        plan={activePlan}
+        expectedPlanHash={activePlan?.planHash}
+        collisionPolicy={planCollisionPolicy}
+        onCollisionPolicyChange={onCollisionPolicyChange}
+        busy={planBusy}
+        onApply={onApplyFilePlan}
+      />
     </div>
   );
 }
 
-function MediaItemInspector({ mediaID, onChanged }: { mediaID: string; onChanged: () => void }) {
+function MediaItemInspector({
+  mediaID,
+  item,
+  storageBacked = true,
+  fileManagementSpec,
+  writebackMode,
+  onSyncFromDisk,
+  onSyncToDisk,
+  onChanged,
+}: {
+  mediaID: string;
+  item?: MediaManagerItemInfo | null;
+  storageBacked?: boolean;
+  fileManagementSpec?: FileManagementSpec | null;
+  writebackMode?: FileManagementPolicyInfo["tagWritebackMode"];
+  onSyncFromDisk?: (field?: string) => void;
+  onSyncToDisk?: (field?: string) => void;
+  onChanged: () => void;
+}) {
   const t = useT();
   const [info, setInfo] = useState<MediaMetadataInfo | null>(null);
   const [title, setTitle] = useState("");
@@ -1954,75 +2552,26 @@ function MediaItemInspector({ mediaID, onChanged }: { mediaID: string; onChanged
       </div>
       <ErrorLine message={error} />
 
-      <div className="space-y-2">
-        <div className="space-y-1">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="insp-title">{t("mediaManagerFolderTitle")}</Label>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => void toggleLock("title")}
-            >
-              {isLocked("title") ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-            </Button>
-          </div>
-          <Input id="insp-title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        </div>
-
-        <div className="space-y-1">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="insp-sort">{t("mediaManagerFolderSortTitle")}</Label>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => void toggleLock("sortTitle")}
-            >
-              {isLocked("sortTitle") ? (
-                <Lock className="h-3 w-3" />
-              ) : (
-                <Unlock className="h-3 w-3" />
-              )}
-            </Button>
-          </div>
-          <Input id="insp-sort" value={sortTitle} onChange={(e) => setSortTitle(e.target.value)} />
-        </div>
-
-        <div className="space-y-1">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="insp-year">{t("mediaManagerFolderYear")}</Label>
-            <Button type="button" size="sm" variant="ghost" onClick={() => void toggleLock("year")}>
-              {isLocked("year") ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-            </Button>
-          </div>
-          <Input id="insp-year" value={year} onChange={(e) => setYear(e.target.value)} />
-        </div>
-
-        <div className="space-y-1">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="insp-summary">{t("mediaManagerFolderOverview")}</Label>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => void toggleLock("summary")}
-            >
-              {isLocked("summary") ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-            </Button>
-          </div>
-          <Textarea
-            id="insp-summary"
-            rows={3}
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-          />
-        </div>
-
-        <Button type="button" size="sm" disabled={busy} onClick={() => void onSave()}>
-          {t("save")}
-        </Button>
-      </div>
+      <DualTruthInspector
+        values={{ title, sortTitle, year, summary }}
+        onChange={(field, value) => {
+          if (field === "title") setTitle(value);
+          else if (field === "sortTitle") setSortTitle(value);
+          else if (field === "year") setYear(value);
+          else if (field === "summary") setSummary(value);
+        }}
+        isLocked={isLocked}
+        onToggleLock={toggleLock}
+        diskTags={item?.diskTags}
+        sidecars={item?.sidecars}
+        storageBacked={storageBacked}
+        fileManagementSpec={fileManagementSpec}
+        writebackMode={writebackMode}
+        busy={busy}
+        onSave={onSave}
+        onSyncFromDisk={onSyncFromDisk}
+        onSyncToDisk={onSyncToDisk}
+      />
 
       {/* Tags */}
       <div className="space-y-2 border-t pt-3">

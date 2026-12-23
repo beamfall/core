@@ -28,7 +28,33 @@ export interface ManagedFolderNodeInfo {
   children?: ManagedFolderNodeInfo[];
 }
 
-export type MediaManagerFilter = "all" | "unmatched" | "missing-artwork" | "trash";
+export type MediaManagerFilter =
+  | "all"
+  | "unmatched"
+  | "missing-artwork"
+  | "tag-drift"
+  | "non-standard-paths"
+  | "duplicates"
+  | "trash";
+
+export interface DiskTagEntryInfo {
+  field: string;
+  catalogValue: string;
+  diskValue: string;
+  source?: string;
+  drifted: boolean;
+  writable?: boolean;
+  locked?: boolean;
+}
+
+export interface CompanionSidecarInfo {
+  ext: string;
+  relPath: string;
+  fileName?: string;
+  kind?: string;
+  sizeBytes?: number;
+  writable?: boolean;
+}
 
 export interface MediaManagerItemInfo {
   id: string;
@@ -49,6 +75,10 @@ export interface MediaManagerItemInfo {
   trashedAt?: string;
   tags: TagInfo[];
   lockedFields: string[];
+  /** Optional on-disk tag comparison entries (ADR-0258). */
+  diskTags?: DiskTagEntryInfo[];
+  /** Optional coupled companion sidecars for this media item (ADR-0258). */
+  sidecars?: CompanionSidecarInfo[];
 }
 
 export interface MediaManagerItemsResultInfo {

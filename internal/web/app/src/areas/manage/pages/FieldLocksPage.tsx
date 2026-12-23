@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
+import { LegacyPageWorkbenchBanner } from "../components/filemanager/LegacyPageWorkbenchBanner";
 import { EntityPicker } from "@/components/beamfall/EntityPicker";
 import {
   EmptyLine,
@@ -111,7 +112,9 @@ export function FieldLocksPage() {
   };
 
   return (
-    <ManageSection>
+    <div className="space-y-4">
+      <LegacyPageWorkbenchBanner featureLabel="Field Locks & Dual-Truth Inspector" />
+      <ManageSection>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           <Label htmlFor="field-locks-media">{t("fieldLocksMediaLabel")}</Label>
@@ -199,5 +202,6 @@ export function FieldLocksPage() {
       )}
       <ErrorLine message={error} />
     </ManageSection>
+    </div>
   );
 }
