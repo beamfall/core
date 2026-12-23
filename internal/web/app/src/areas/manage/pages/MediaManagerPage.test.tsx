@@ -463,12 +463,41 @@ describe("MediaManagerPage", () => {
     fireEvent.change(screen.getByDisplayValue("Inbox"), { target: { value: "Renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename folder Archive" }));
     vi.mocked(fetchMediaManagerItems).mockClear();
     await act(async () => finishRename());
+    expect(screen.getByDisplayValue("Archive")).toBeInTheDocument();
     await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalled());
     for (const [query] of vi.mocked(fetchMediaManagerItems).mock.calls) {
       expect(query.folderPath).toBe("/media/films/Archive");
     }
+  });
+
+  it("stays in the folder opened while a new folder was saving", async () => {
+    let finishCreate = () => {};
+    vi.mocked(createManagedFolder).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishCreate = () => resolve({ path: "/media/films/Inbox/New" } as never);
+        }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "New folder Inbox" }));
+    fireEvent.change(screen.getByPlaceholderText("Folder name"), { target: { value: "New" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("button", { name: "New folder Archive" }));
+    fireEvent.change(screen.getByPlaceholderText("Folder name"), { target: { value: "Typed" } });
+    await waitFor(() =>
+      expect(vi.mocked(fetchMediaManagerItems).mock.lastCall?.[0].folderPath).toBe(
+        "/media/films/Archive",
+      ),
+    );
+    await act(async () => finishCreate());
+    expect(vi.mocked(fetchMediaManagerItems).mock.lastCall?.[0].folderPath).toBe(
+      "/media/films/Archive",
+    );
+    expect(screen.getByPlaceholderText("Folder name")).toHaveValue("Typed");
   });
 
   it("drops a slower answer for an earlier filter", async () => {

@@ -435,11 +435,12 @@ export function MediaManagerPage() {
     setError("");
     try {
       const created = await createManagedFolder(libraryID, parent, name);
-      setCreatingFolderUnder(null);
-      setNewFolderName("");
+      // Leave a form alone if it was opened for another folder while this one saved.
+      setCreatingFolderUnder((under) => (under === creatingFolderUnder ? null : under));
       if (libraryID !== shownLibrary.current) return;
       setExpandedFolders((prev) => new Set(prev).add(parent));
-      setSelectedFolder(created.path);
+      // Open the new folder only if the user has not moved to another one meanwhile.
+      setSelectedFolder((open) => (open === selectedFolder ? created.path : open));
       await loadTree(libraryID);
     } catch {
       setError(t("mediaManagerFolderSaveFailed"));
@@ -459,8 +460,7 @@ export function MediaManagerPage() {
       if (libraryID === shownLibrary.current) {
         setSelectedFolder((open) => (open === renamingFolderPath ? renamed.path : open));
       }
-      setRenamingFolderPath(null);
-      setRenamingFolderValue("");
+      setRenamingFolderPath((path) => (path === renamingFolderPath ? null : path));
       await refreshWorkspace();
     } catch {
       setError(t("renameApplyFailed"));
