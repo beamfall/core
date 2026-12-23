@@ -354,7 +354,9 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		if task.damagedText && authoritative && mediaID == stored.MediaID {
 			// An attach writes no title, yet this file may be the first
 			// Version, whose title the Media shows. The import writes it
-			// only then (CORE-5044).
+			// only then (CORE-5044). The anchor settled the hydration marker,
+			// which this import must not reopen.
+			imported.TagHydrationMarker = ""
 			if _, _, err := s.st.ImportMediaFile(s.ctx, imported); err != nil {
 				return skipManagedAdmissionInFlight(err, path)
 			}
