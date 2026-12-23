@@ -1074,12 +1074,19 @@ func loadMediaTemplateRelationsSQL(ctx context.Context, q rowsQueryer, mediaID M
 }
 
 func loadSecondHopRelationsSQL(ctx context.Context, q rowsQueryer, entityID EntityID) (map[string]filetemplate.RelationValue, error) {
+	// Keep incoming matches first for existing templates. The first-hop
+	// entity can also point to its parent through an outgoing relation.
 	rows, err := q.QueryContext(ctx, `
-		SELECT er.relation, e.id, e.title, COALESCE(er.attributes, '')
-		FROM entity_relation er
-		JOIN entity e ON e.id = er.from_entity_id
-		WHERE er.to_entity_id = ?
-		ORDER BY COALESCE(er.sort_order, 0), e.id
+		WITH neighbors AS (
+			SELECT relation, from_entity_id AS neighbor, attributes, sort_order, 0 AS direction
+			FROM entity_relation WHERE to_entity_id = ?1
+			UNION ALL
+			SELECT relation, to_entity_id, attributes, sort_order, 1
+			FROM entity_relation WHERE from_entity_id = ?1 AND to_entity_id IS NOT NULL
+		)
+		SELECT n.relation, e.id, e.title, COALESCE(n.attributes, '')
+		FROM neighbors n JOIN entity e ON e.id = n.neighbor
+		ORDER BY n.direction, COALESCE(n.sort_order, 0), e.id
 	`, entityID)
 	if err != nil {
 		return nil, err
