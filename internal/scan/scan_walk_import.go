@@ -100,6 +100,10 @@ func (s *scanWalkState) deferUnprobedTags(task *workerTask) (bool, error) {
 }
 
 func (s *scanWalkState) consumeTask(task *workerTask) error {
+	if task.dropped {
+		s.result.FilesDropped++
+		return nil
+	}
 	if task.err != nil {
 		return task.err
 	}
@@ -701,7 +705,9 @@ func (s *scanWalkState) hydrateUnchanged(media store.Media, path, fingerprint st
 		if cached.succeeded {
 			return s.hydrateMetadata(media, path, fingerprint, cached.value.Tags, true, false)
 		}
-		probe, probeErr := s.prober.Probe(s.ctx, path)
+		probeCtx, probeCancel := context.WithTimeout(s.ctx, probeTimeout)
+		probe, probeErr := s.prober.Probe(probeCtx, path)
+		probeCancel()
 		if probeErr == nil {
 			media.Class = mediaClassFromProbe(probe)
 			return s.hydrateMetadata(media, path, fingerprint, probe.Tags, true, false)

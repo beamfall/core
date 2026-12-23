@@ -88,13 +88,27 @@ function StatFact({ label, value, unit }: { label: StringKey; value: number; uni
 // is currently preempting background work. When the governor is not wired the
 // query reports `available: false`: the snapshot reports the configured worker
 // count and the panel says so plainly rather than blanking.
+function isJobOrGovernorEvent(event: MessageEvent): boolean {
+  if (event.type.startsWith("job.") || event.type === "client.fullRefresh") return true;
+  if (typeof event.data !== "string" || event.data === "") return false;
+  try {
+    const parsed = JSON.parse(event.data) as { type?: unknown };
+    return (
+      typeof parsed.type === "string" &&
+      (parsed.type.startsWith("job.") || parsed.type === "client.fullRefresh")
+    );
+  } catch {
+    return false;
+  }
+}
+
 function GovernorStatus() {
   const t = useT();
   const { data, loading, failed, refresh } = useAsync(fetchOperationsGovernor);
 
   // A scan emits events many times a second: gather them, and keep the last
   // snapshot on screen while the next one loads.
-  useEventRefresh(refresh);
+  useEventRefresh(refresh, isJobOrGovernorEvent);
 
   return (
     <Section
@@ -485,6 +499,15 @@ function JobRow({
   const locale = useDisplayLocale();
   const [retryError, setRetryError] = useState("");
 
+  async function cancel() {
+    setRetryError("");
+    try {
+      await onCancel(job.id);
+    } catch (err) {
+      setRetryError(err instanceof ApiError && err.message ? err.message : t("jobsUnavailable"));
+    }
+  }
+
   async function retry() {
     setRetryError("");
     try {
@@ -527,7 +550,7 @@ function JobRow({
               size="sm"
               label={t("jobCancelAction")}
               confirm="jobCancelConfirm"
-              onConfirm={() => onCancel(job.id)}
+              onConfirm={cancel}
             />
           ) : (
             // A finished job has nothing to retry (CWEB-18): only failed and
@@ -607,11 +630,21 @@ function JobQueue() {
   );
   const now = Date.now();
 
+  const openLogRef = useRef(openLog);
+  openLogRef.current = openLog;
+  const jobsRef = useRef(data);
+  jobsRef.current = data;
+
   const refreshWithLog = useCallback(async () => {
+    const targetLog = openLogRef.current;
+    const openJob = targetLog ? (jobsRef.current ?? []).find((job) => job.id === targetLog) : undefined;
+    const shouldRefreshLog = Boolean(openJob && isLive(openJob.status));
     await Promise.all([refresh(), refreshGovernor()]);
-    setLogRefresh((n) => n + 1);
+    if (shouldRefreshLog) {
+      setLogRefresh((n) => n + 1);
+    }
   }, [refresh, refreshGovernor]);
-  useEventRefresh(refreshWithLog);
+  useEventRefresh(refreshWithLog, isJobOrGovernorEvent);
 
   async function onCancel(id: string) {
     await cancelJob(id);

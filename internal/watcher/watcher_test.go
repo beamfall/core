@@ -649,3 +649,35 @@ func TestObserveArmsWatchesWhenRootIsSymlink(t *testing.T) {
 		t.Fatalf("watchedCount = %d, want 3", got)
 	}
 }
+
+func TestHandleEventIgnoresChmodAndTempFiles(t *testing.T) {
+	root := t.TempDir()
+	calls := make(chan string, 4)
+	be := newCountingBackend()
+	service := NewService(Options{
+		Debounce:   5 * time.Millisecond,
+		NewWatcher: func() (watchBackend, error) { return be, nil },
+		EnqueueScan: func(_ context.Context, _ store.LibraryID, r string) {
+			calls <- r
+		},
+	})
+	t.Cleanup(func() { _ = service.Close() })
+	if status := service.Observe("library-local", root); !status.Active {
+		t.Fatalf("status = %#v, want active", status)
+	}
+	st, ok := service.rootStateForTest("library-local", root)
+	if !ok {
+		t.Fatal("no root state")
+	}
+
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, "movie.mkv"), Op: fsnotify.Chmod})
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, ".DS_Store"), Op: fsnotify.Create})
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, "download.part"), Op: fsnotify.Write})
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, "file.!qB"), Op: fsnotify.Create})
+
+	select {
+	case got := <-calls:
+		t.Fatalf("unexpected enqueue %q for Chmod or temp file", got)
+	case <-time.After(30 * time.Millisecond):
+	}
+}

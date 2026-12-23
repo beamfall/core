@@ -258,7 +258,7 @@ func extraParentMediaID(root, path string, byDir map[string][]store.MediaID, byD
 	if match.container != "" {
 		return soleMediaID(byDir[filepath.Clean(filepath.Dir(match.container))])
 	}
-	if match.discStream {
+	if match.discStream || match.theme {
 		return soleMediaID(byDir[dir])
 	}
 	return ""

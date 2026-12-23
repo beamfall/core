@@ -100,9 +100,10 @@ type scanWalkState struct {
 	committed string
 	// held are the files completed while a part group was pending, which the
 	// resume point has not passed yet (see completeFirst).
-	held          []heldCompletion
-	localArtwork  LocalArtworkImporter
-	folderPosters bool
+	held                []heldCompletion
+	localArtwork        LocalArtworkImporter
+	appliedMediaArtwork map[string]bool
+	folderPosters       bool
 	// parserReadsTags is set when the parser implements embeddedTagParser.
 	parserReadsTags    bool
 	tagHydrationMarker string
@@ -222,9 +223,8 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 		return nil, nil
 	}
 	if reason := s.dropReason(path, info.Size()); reason != "" {
-		s.result.FilesDropped++
 		slog.Info("scan: dropped file", "library", string(s.req.LibraryID), "path", path, "reason", reason, "bytes", info.Size())
-		return nil, nil
+		return &workerTask{path: path, dropped: true, done: make(chan struct{})}, nil
 	}
 	if s.imageRule.skips(path) {
 		return nil, nil
@@ -245,6 +245,9 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 }
 
 func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
+	if task.dropped {
+		return
+	}
 	if err := s.acquireBudget(ctx); err != nil {
 		task.err = err
 		return

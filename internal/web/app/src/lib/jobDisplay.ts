@@ -277,6 +277,14 @@ export function jobEventDetail(
     };
     return jobProgressCount(progress, labels);
   }
+  if (event.type === "scan-summary") {
+    const n = (value: unknown) => (typeof value === "number" && value >= 0 ? value : 0);
+    const added = n(payload.added);
+    const changed = n(payload.changed);
+    const missing = n(payload.missing);
+    const unchanged = Math.max(0, n(payload.filesChecked) - added - changed);
+    return `+${added} / ~${changed} / -${missing} (${unchanged} unchanged)`;
+  }
   if (payload.status === event.type && keys.every((key) => key === "status" || key === "reason")) {
     return typeof payload.reason === "string" ? payload.reason : "";
   }

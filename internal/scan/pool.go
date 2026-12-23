@@ -58,8 +58,9 @@ func scanWorkers(gov WorkerGovernor) int {
 // frame-grabbing are per-worker transients, so peak memory is bounded by the
 // governor's worker budget, never by library size.
 type workerTask struct {
-	path string
-	info fileStat
+	path    string
+	info    fileStat
+	dropped bool
 
 	// Filled by the worker; the consumer must not read them before done closes.
 	stored        store.StoredFingerprint
@@ -311,6 +312,7 @@ func (t *workerTask) probeFile(ctx context.Context, prober Prober) {
 func runScanPipeline(
 	ctx context.Context,
 	root string,
+	ignores *scanIgnores,
 	workers int,
 	admit func(string, fs.DirEntry, error) (*workerTask, error),
 	fill func(context.Context, *workerTask),
@@ -339,7 +341,10 @@ func runScanPipeline(
 	}
 
 	walkDone := make(chan error, 1)
-	ignores := newScanIgnores(root)
+	if ignores == nil {
+		localIgnores := newScanIgnores(root)
+		ignores = &localIgnores
+	}
 	go func() {
 		defer close(ordered)
 		defer close(work)

@@ -2804,9 +2804,21 @@ func (h *Handler) jobs(ctx context.Context, scope auth.Scope) ([]JobInfo, error)
 	if err != nil {
 		return nil, err
 	}
+	var restricted map[store.LibraryID]bool
+	if !scope.Revealed {
+		restricted = make(map[store.LibraryID]bool)
+		allLibs, libErr := h.store.Libraries(ctx, store.LibraryFilter{AllLibraries: true})
+		if libErr == nil {
+			for _, lib := range allLibs {
+				restricted[lib.ID] = lib.IsRestricted
+			}
+		} else {
+			restricted = nil
+		}
+	}
 	resp := make([]JobInfo, len(jobs))
 	for i, job := range jobs {
-		resp[i] = h.jobInfoWithTitles(ctx, scope, job, titles)
+		resp[i] = h.jobInfoWithMaps(ctx, scope, job, titles, restricted)
 	}
 	return resp, nil
 }
@@ -7941,6 +7953,10 @@ func (h *Handler) jobInfo(ctx context.Context, scope auth.Scope, job store.Job) 
 // jobInfoWithTitles builds JobInfo; titles maps the session's visible Library
 // IDs to titles. A nil map is loaded on demand, only for a Library-scoped job.
 func (h *Handler) jobInfoWithTitles(ctx context.Context, scope auth.Scope, job store.Job, titles map[store.LibraryID]string) JobInfo {
+	return h.jobInfoWithMaps(ctx, scope, job, titles, nil)
+}
+
+func (h *Handler) jobInfoWithMaps(ctx context.Context, scope auth.Scope, job store.Job, titles map[store.LibraryID]string, restricted map[store.LibraryID]bool) JobInfo {
 	info := JobInfo{
 		ID:         string(job.ID),
 		Kind:       string(job.Kind),
@@ -7954,7 +7970,7 @@ func (h *Handler) jobInfoWithTitles(ctx context.Context, scope auth.Scope, job s
 		FinishedAt: formatOptionalTime(job.FinishedAt),
 		Error:      job.Error,
 	}
-	if h.jobNeedsRedaction(ctx, scope, job) {
+	if h.jobNeedsRedactionWithMap(ctx, scope, job, restricted) {
 		if info.Error != "" {
 			info.Error = redactedJobError
 		}
@@ -8013,6 +8029,10 @@ func (h *Handler) visibleLibraryTitles(ctx context.Context, scope auth.Scope) (m
 // Library is known and unrestricted; restricted or unknown targets are
 // withheld until reveal.
 func (h *Handler) jobNeedsRedaction(ctx context.Context, scope auth.Scope, job store.Job) bool {
+	return h.jobNeedsRedactionWithMap(ctx, scope, job, nil)
+}
+
+func (h *Handler) jobNeedsRedactionWithMap(ctx context.Context, scope auth.Scope, job store.Job, restrictedByLib map[store.LibraryID]bool) bool {
 	if scope.Revealed {
 		return false
 	}
@@ -8022,7 +8042,12 @@ func (h *Handler) jobNeedsRedaction(ctx context.Context, scope auth.Scope, job s
 	if err := json.Unmarshal(job.Payload, &payload); err != nil || payload.LibraryID == "" {
 		return true
 	}
-	restricted, err := h.store.LibraryRestricted(ctx, store.LibraryID(payload.LibraryID))
+	libID := store.LibraryID(payload.LibraryID)
+	if restrictedByLib != nil {
+		isRestricted, ok := restrictedByLib[libID]
+		return !ok || isRestricted
+	}
+	restricted, err := h.store.LibraryRestricted(ctx, libID)
 	if err != nil {
 		return true
 	}

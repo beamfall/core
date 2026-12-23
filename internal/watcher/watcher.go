@@ -639,15 +639,17 @@ func (s *rootState) handleEvent(event fsnotify.Event) {
 		return
 	}
 	if event.Op&fsnotify.Create != 0 {
-		path := event.Name
-		if resolved, err := filepath.EvalSymlinks(event.Name); err == nil {
-			path = resolved
-		}
-		// A subtree that vanished or cannot be read must not affect the
-		// root; a timed-out registration closes the backend and run's
-		// restart path takes over.
-		if err := s.addTree(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			s.logger.Debug("watch for new directory failed", "library", string(s.key.libraryID), "root", s.key.root, "path", path, "reason", err)
+		if info, statErr := os.Lstat(event.Name); statErr == nil && info.IsDir() {
+			path := event.Name
+			if resolved, err := filepath.EvalSymlinks(event.Name); err == nil {
+				path = resolved
+			}
+			// A subtree that vanished or cannot be read must not affect the
+			// root; a timed-out registration closes the backend and run's
+			// restart path takes over.
+			if err := s.addTree(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				s.logger.Debug("watch for new directory failed", "library", string(s.key.libraryID), "root", s.key.root, "path", path, "reason", err)
+			}
 		}
 	}
 	if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
@@ -659,10 +661,25 @@ func (s *rootState) handleEvent(event fsnotify.Event) {
 			s.forgetTree(filepath.Join(parent, filepath.Base(event.Name)))
 		}
 	}
-	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename|fsnotify.Chmod) == 0 {
+	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename) == 0 {
+		return
+	}
+	if isIgnoredWatchTempFile(event.Name) {
 		return
 	}
 	s.trigger()
+}
+
+func isIgnoredWatchTempFile(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	switch base {
+	case ".ds_store", "thumbs.db", "desktop.ini":
+		return true
+	}
+	return strings.HasSuffix(base, ".part") ||
+		strings.HasSuffix(base, ".tmp") ||
+		strings.HasSuffix(base, ".crdownload") ||
+		strings.HasSuffix(base, ".!qb")
 }
 
 // forgetTree drops path and its descendants from the watched set. The native

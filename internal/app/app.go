@@ -764,6 +764,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	scanIdentify := &deferredScanIdentifier{scanIdentifier: autoIdentifier, requests: st}
 	sourceHealthTracker := newSourceHealthTracker()
 	scanHandler := scanHandlerWithWorkerGovernor(st, observingProber{inner: ffmpegRunner, observability: observabilityController}, ffmpegRunner, parsers, interactiveSidecarExts, scanIdentify, localExtractors, metadataHydrators, resourceGovernor, artworkService)
+	// CORE-2393: a live transcode preempts scans like generation; source-health
+	// backoff wraps outside so unreachable roots yield without preempting sweeps.
+	scanHandler = scanYieldsToPlayback(resourceGovernor, logger, scanHandler)
 	scanHandler = scanpkg.HandlerWithSourceHealth(scanHandler, sourceHealthTracker)
 	// First-party EmbeddingProvider seam. The flag records
 	// operator intent and is read at process start. The bundled provider contains
@@ -786,8 +789,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	var encryptedBackupCipher func() store.EncryptedLibraryDBCipher
-	// CORE-2393: a live transcode preempts scans like generation.
-	scanHandler = scanYieldsToPlayback(resourceGovernor, logger, scanHandler)
+	// (keep placement comment removed; wrapped above around line 767)
 	jobRegistry.Register(scanpkg.JobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		// A scan queued before its Library was deleted completes at once:
 		// no playback wait, no walk and no post-scan follow-ups (CORE-1279).

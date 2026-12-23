@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // gradientImage brightens left to right: every dHash difference bit fires.
@@ -253,5 +254,23 @@ func TestImagePHashAppliesEXIFOrientation(t *testing.T) {
 	}
 	if d := bits.OnesCount64(base ^ mustImagePHash(t, untaggedPath)); d <= 10 {
 		t.Errorf("the untagged sideways copy is only %d bits away, want > 10", d)
+	}
+}
+
+type blockingGrabber struct{}
+
+func (blockingGrabber) FrameGrab(ctx context.Context, _ string, _ float64, _ int, _ string) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestPHashHonorsProbeTimeout(t *testing.T) {
+	prev := probeTimeout
+	probeTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { probeTimeout = prev })
+
+	_, err := PHash(context.Background(), blockingGrabber{}, "movie.mkv", 120)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("PHash err = %v, want context.DeadlineExceeded", err)
 	}
 }

@@ -205,7 +205,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	defer state.cancelDerivations()
 
 	if workers > 1 {
-		err = runScanPipeline(ctx, req.Root, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
+		err = runScanPipeline(ctx, req.Root, &ignores, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
 	} else {
 		err = walkScanTree(req.Root, func(path string, entry fs.DirEntry, walkErr error) error {
 			// Entries the walk skips (folders, sidecars, files at or before
