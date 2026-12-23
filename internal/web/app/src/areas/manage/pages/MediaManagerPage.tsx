@@ -71,9 +71,10 @@ import {
   type CollisionPolicy,
   createManagedFolder,
   createTag,
-  deleteManagedPath,
   type DiskHygieneAuditInfo,
   editMediaMetadata,
+  type FileManagementPolicyInfo,
+  type FilePlanPreviewInfo,
   fetchArtworkCandidates,
   fetchFileManagementPolicy,
   fetchFolderMetadata,
@@ -84,21 +85,16 @@ import {
   fetchRecentBatches,
   fetchTagAssignments,
   fetchTags,
-  type FileManagementPolicyInfo,
-  type FilePlanPreviewInfo,
   type ManagedFolderNodeInfo,
-  type ManagedMovePlanInfo,
   type MediaManagerFilter,
   type MediaManagerItemInfo,
-  moveManagedMedia,
   type ParseFilenamesPreviewInfo,
   pinArtworkCandidate,
   previewFilePlan,
-  previewManagedMediaMove,
   previewParseFilenames,
   type RecentBatchInfo,
-  renameManagedPath,
   restoreMedia,
+  setFileManagementPolicy,
   setFolderMetadata,
   setMediaFieldLock,
   trashMedia,
@@ -307,8 +303,7 @@ export function MediaManagerPage() {
   const [moveDestLibraryID, setMoveDestLibraryID] = useState("");
   const [moveDestFolder, setMoveDestFolder] = useState("");
   const [moveDestFolders, setMoveDestFolders] = useState<ManagedFolderNodeInfo[]>([]);
-  const [movePlan, setMovePlan] = useState<ManagedMovePlanInfo | null>(null);
-  const [moveBusy, setMoveBusy] = useState(false);
+  const destinationRequest = useRef(0);
   const [dropTargetFolder, setDropTargetFolder] = useState<string | null>(null);
 
   // Smart Drop-Zone Uploader state
@@ -337,7 +332,10 @@ export function MediaManagerPage() {
   const [parsePreview, setParsePreview] = useState<ParseFilenamesPreviewInfo | null>(null);
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [activePlan, setActivePlan] = useState<FilePlanPreviewInfo | null>(null);
-  const [planCollisionPolicy, setPlanCollisionPolicy] = useState<CollisionPolicy>("fail");
+  const previewRequest = useRef(0);
+  const applying = useRef(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const policyRequest = useRef(0);
   const [planBusy, setPlanBusy] = useState(false);
   const [lastPlanRequest, setLastPlanRequest] = useState<
     Parameters<typeof previewFilePlan>[0] | null
@@ -353,6 +351,22 @@ export function MediaManagerPage() {
   const fileManagementSpec = currentLibrary?.fileManagementSpec ?? null;
   const isStorageBacked = fileManagementSpec?.storageBacked !== false;
 
+  const supports = (id: string) =>
+    isStorageBacked && (!fileManagementSpec || fileManagementSpec.capabilities.includes(id));
+  const canRename = supports("manage.files.rename");
+  const canOrganize = supports("manage.files.organize");
+  const canMove = supports("manage.files.move");
+  const canTrash = supports("manage.files.trash");
+  const embeddedTags = supports("manage.files.tags.embedded");
+  const canWriteSidecars =
+    supports("manage.files.sidecars") && !!fileManagementSpec?.tagWriteback?.supported;
+  const canWriteTags =
+    (embeddedTags || canWriteSidecars) && !!fileManagementSpec?.tagWriteback?.supported;
+  const currentPolicy = filePolicy?.libraryID === libraryID ? filePolicy : null;
+  const manualWriteback = currentPolicy?.tagWritebackMode === "manual-only";
+  const writebackEnabled =
+    canWriteTags && manualWriteback && (embeddedTags || currentPolicy.coupleSidecars);
+
   const selectedItems = useMemo(
     () => items.filter((item) => Boolean(item.filePath && selectedPaths.has(item.filePath))),
     [items, selectedPaths],
@@ -360,9 +374,7 @@ export function MediaManagerPage() {
 
   const inspectedItem = useMemo(
     () =>
-      inspector?.kind === "item"
-        ? (items.find((it) => it.id === inspector.mediaID) ?? null)
-        : null,
+      inspector?.kind === "item" ? (items.find((it) => it.id === inspector.mediaID) ?? null) : null,
     [inspector, items],
   );
 
@@ -502,47 +514,54 @@ export function MediaManagerPage() {
     [libraryID, selectedFolder, includeSubfolders, filter, search],
   );
 
-  const loadWorkbenchMetadata = useCallback(
-    async (libID: string, storageBacked: boolean) => {
-      if (!libID || libID !== shownLibrary.current) return;
-      if (typeof fetchRecentBatches === "function") {
-        try {
-          const batches = await fetchRecentBatches(libID, 10);
-          if (libID === shownLibrary.current) setRecentBatches(batches ?? []);
-        } catch {
-          if (libID === shownLibrary.current) setRecentBatches([]);
+  const loadWorkbenchMetadata = useCallback(async (libID: string, storageBacked: boolean) => {
+    if (!libID || libID !== shownLibrary.current) return;
+    const request = ++policyRequest.current;
+    if (typeof fetchRecentBatches === "function") {
+      try {
+        const batches = await fetchRecentBatches(libID, 10);
+        if (libID === shownLibrary.current) setRecentBatches(batches ?? []);
+      } catch {
+        if (libID === shownLibrary.current) setRecentBatches([]);
+      }
+    }
+    if (libID !== shownLibrary.current) return;
+    if (!storageBacked) {
+      setHygieneAudit(null);
+      setFilePolicy(null);
+      return;
+    }
+    if (typeof auditLibraryDiskHygiene === "function") {
+      try {
+        const audit = await auditLibraryDiskHygiene(libID);
+        if (libID === shownLibrary.current) setHygieneAudit(audit ?? null);
+      } catch {
+        if (libID === shownLibrary.current) setHygieneAudit(null);
+      }
+    }
+    if (typeof fetchFileManagementPolicy === "function") {
+      try {
+        const policy = await fetchFileManagementPolicy(libID);
+        if (libID === shownLibrary.current && request === policyRequest.current && policy) {
+          setFilePolicy(policy);
         }
+      } catch {
+        if (libID === shownLibrary.current && request === policyRequest.current)
+          setFilePolicy(null);
       }
-      if (!storageBacked) {
-        setHygieneAudit(null);
-        setFilePolicy(null);
-        return;
-      }
-      if (typeof auditLibraryDiskHygiene === "function") {
-        try {
-          const audit = await auditLibraryDiskHygiene(libID);
-          if (libID === shownLibrary.current) setHygieneAudit(audit ?? null);
-        } catch {
-          if (libID === shownLibrary.current) setHygieneAudit(null);
-        }
-      }
-      if (typeof fetchFileManagementPolicy === "function") {
-        try {
-          const policy = await fetchFileManagementPolicy(libID);
-          if (libID === shownLibrary.current && policy) {
-            setFilePolicy(policy);
-            setPlanCollisionPolicy(policy.defaultCollisionPolicy || "fail");
-          }
-        } catch {
-          if (libID === shownLibrary.current) setFilePolicy(null);
-        }
-      }
-    },
-    [],
-  );
+    }
+  }, []);
 
   useEffect(() => {
     if (!libraryID) return;
+    ++previewRequest.current;
+    ++destinationRequest.current;
+    setPlanModalOpen(false);
+    setMoveDialogOpen(false);
+    setPlanBusy(false);
+    setRenamingFolderPath(null);
+    setRenamingItemID(null);
+    setFilePolicy(null);
     setSelectedFolder("");
     setSelectedPaths(new Set());
     setInspector(null);
@@ -660,32 +679,66 @@ export function MediaManagerPage() {
     }
   };
 
-  const openFilePlanPreview = async (
-    req: Parameters<typeof previewFilePlan>[0],
+  const savePolicy = async (
+    change: Partial<Pick<FileManagementPolicyInfo, "tagWritebackMode" | "coupleSidecars">>,
   ) => {
-    if (typeof previewFilePlan !== "function") return;
+    if (!currentPolicy || savingPolicy) return;
+    ++policyRequest.current;
+    setSavingPolicy(true);
+    setError("");
+    try {
+      const saved = await setFileManagementPolicy({ libraryID, ...change });
+      if (libraryID === shownLibrary.current) {
+        ++policyRequest.current;
+        setFilePolicy(saved);
+      }
+    } catch {
+      if (libraryID === shownLibrary.current) setError("Could not save writeback settings.");
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const openFilePlanPreview = async (req: Parameters<typeof previewFilePlan>[0]) => {
+    if (
+      applying.current ||
+      !isStorageBacked ||
+      !libraryID ||
+      req.libraryID !== shownLibrary.current
+    )
+      return;
+    if (
+      (req.kind === "rename" && !canRename) ||
+      (req.kind === "organize" && !canOrganize) ||
+      (req.kind === "move" && !canMove) ||
+      (req.kind === "trash" && !canTrash) ||
+      (req.kind === "tag-writeback" && (!writebackEnabled || !req.mediaIDs?.length)) ||
+      (req.template && !req.mediaIDs?.length)
+    )
+      return;
+    const request = ++previewRequest.current;
     setPlanBusy(true);
     setError("");
     const withPolicy = {
       ...req,
-      collisionPolicy: req.collisionPolicy ?? planCollisionPolicy,
+      collisionPolicy: req.template
+        ? (req.collisionPolicy ?? currentPolicy?.defaultCollisionPolicy ?? "fail")
+        : ("fail" as const),
     };
-    setLastPlanRequest(withPolicy);
     try {
       const plan = await previewFilePlan(withPolicy);
+      if (request !== previewRequest.current || libraryID !== shownLibrary.current) return;
+      if (!plan.planHash || plan.libraryID !== libraryID || plan.kind !== req.kind)
+        throw new Error();
+      setLastPlanRequest(withPolicy);
       setActivePlan(plan);
       setPlanModalOpen(true);
     } catch {
+      if (request !== previewRequest.current) return;
+      setPlanModalOpen(false);
       setError("Could not build file plan preview.");
     } finally {
-      setPlanBusy(false);
-    }
-  };
-
-  const onCollisionPolicyChange = (policy: CollisionPolicy) => {
-    setPlanCollisionPolicy(policy);
-    if (lastPlanRequest) {
-      void openFilePlanPreview({ ...lastPlanRequest, collisionPolicy: policy });
+      if (request === previewRequest.current) setPlanBusy(false);
     }
   };
 
@@ -694,7 +747,17 @@ export function MediaManagerPage() {
     excludedActionIDs: string[];
     collisionPolicy: CollisionPolicy;
   }) => {
-    if (!libraryID || typeof applyFilePlan !== "function") return;
+    if (
+      applying.current ||
+      !isStorageBacked ||
+      planBusy ||
+      activePlan?.libraryID !== libraryID ||
+      activePlan.planHash !== opts.planHash ||
+      lastPlanRequest?.collisionPolicy !== opts.collisionPolicy
+    )
+      return;
+    applying.current = true;
+    setPlanModalOpen(false);
     setPlanBusy(true);
     setError("");
     try {
@@ -704,14 +767,26 @@ export function MediaManagerPage() {
         excludedActionIDs: opts.excludedActionIDs,
         collisionPolicy: opts.collisionPolicy,
       });
-      setPlanModalOpen(false);
+      if (libraryID !== shownLibrary.current) return;
+      if (res.appliedCount && activePlan.kind === "rename") {
+        const renamed = activePlan.actions.find(
+          (a) => a.oldPath === renamingFolderPath && !opts.excludedActionIDs.includes(a.id),
+        );
+        if (renamed?.newPath) {
+          setSelectedFolder((open) => (open === renamed.oldPath ? renamed.newPath : open));
+          setRenamingFolderPath((path) => (path === renamed.oldPath ? null : path));
+        }
+        setRenamingItemID((id) => (id === renamingItemID ? null : id));
+      }
       setDrawerOpen(false);
       setSelectedPaths(new Set());
       setNotice(`Applied ${res.kind}: ${res.appliedCount} items (${res.sidecarCount} sidecars).`);
       await refreshWorkspace();
     } catch {
-      setError("Could not apply file plan.");
+      if (libraryID === shownLibrary.current)
+        setError("Could not apply file plan. Preview again before retrying.");
     } finally {
+      applying.current = false;
       setPlanBusy(false);
     }
   };
@@ -802,66 +877,35 @@ export function MediaManagerPage() {
     }
   };
 
-  const onRenameFolder = async () => {
-    if (!libraryID || !renamingFolderPath || !renamingFolderValue.trim()) return;
-    setError("");
-    try {
-      const renamed = await renameManagedPath(
-        libraryID,
-        renamingFolderPath,
-        renamingFolderValue.trim(),
-      );
-      // Follow the rename only if that folder is still the open one.
-      if (libraryID === shownLibrary.current) {
-        setSelectedFolder((open) => (open === renamingFolderPath ? renamed.path : open));
-      }
-      setRenamingFolderPath((path) => (path === renamingFolderPath ? null : path));
-      await refreshWorkspace();
-    } catch {
-      setError(t("renameApplyFailed"));
-    }
+  const onRenameFolder = () => {
+    if (!renamingFolderPath || !renamingFolderValue.trim()) return;
+    return openFilePlanPreview({
+      libraryID,
+      kind: "rename",
+      renames: [{ path: renamingFolderPath, name: renamingFolderValue.trim() }],
+    });
   };
 
-  const onInlineItemRename = async (item: MediaManagerItemInfo) => {
-    if (!libraryID || !item.filePath || !renamingItemValue.trim()) return;
-    setError("");
-    try {
-      await renameManagedPath(libraryID, item.filePath, renamingItemValue.trim());
-      // Leave the form alone if it was opened for another file while this one saved.
-      setRenamingItemID((id) => (id === item.id ? null : id));
-      await refreshWorkspace();
-    } catch {
-      setError(t("renameApplyFailed"));
-    }
+  const onInlineItemRename = (item: MediaManagerItemInfo) => {
+    if (!item.filePath || !renamingItemValue.trim()) return;
+    return openFilePlanPreview({
+      libraryID,
+      kind: "rename",
+      renames: [{ path: item.filePath, name: renamingItemValue.trim() }],
+    });
   };
 
-  const onTrashSelected = async () => {
-    const selectedItems = items.filter((i) => i.filePath && selectedPaths.has(i.filePath));
-    if (selectedItems.length === 0) return;
-    setError("");
-    try {
-      for (const item of selectedItems) {
-        if (item.filePath) {
-          await deleteManagedPath(libraryID, item.filePath);
-        } else {
-          await trashMedia(item.id);
-        }
-      }
-      setSelectedPaths(new Set());
-      await refreshWorkspace();
-    } catch {
-      setError(t("mediaManagerMoveFailed"));
-    }
+  const onTrashSelected = () => {
+    if (selectedPaths.size)
+      return openFilePlanPreview({ libraryID, kind: "trash", paths: [...selectedPaths] });
   };
 
   const onTrashSingle = async (item: MediaManagerItemInfo) => {
+    if (item.filePath)
+      return openFilePlanPreview({ libraryID, kind: "trash", paths: [item.filePath] });
     setError("");
     try {
-      if (item.filePath) {
-        await deleteManagedPath(libraryID, item.filePath);
-      } else {
-        await trashMedia(item.id);
-      }
+      await trashMedia(item.id);
       await refreshWorkspace();
     } catch {
       setError(t("mediaManagerMoveFailed"));
@@ -878,115 +922,28 @@ export function MediaManagerPage() {
     }
   };
 
-  // --- Move Preview & Execution ---
-  const openMovePreview = async (
-    paths: string[],
-    initialDestLib: string,
-    initialDestFolder: string,
-  ) => {
-    if (paths.length === 0 || !libraryID) return;
-    setError("");
+  const openMovePreview = (paths: string[], initialDestLib: string, initialDestFolder: string) => {
+    if (!paths.length || !canMove) return;
+    ++destinationRequest.current;
     setMoveSourcePaths(paths);
-    setMoveDestLibraryID(initialDestLib || libraryID);
+    setMoveDestLibraryID(initialDestLib);
+    setMoveDestFolders(flatFolders);
     setMoveDestFolder(initialDestFolder);
     setMoveDialogOpen(true);
-    setMovePlan(null);
-    if (initialDestLib && initialDestLib !== libraryID) {
-      try {
-        const destTree = await fetchMediaManagerFolderTree(initialDestLib, undefined, 4);
-        const list = flattenFolders(destTree);
-        setMoveDestFolders(list);
-        const folder = initialDestFolder || list[0]?.path || "";
-        setMoveDestFolder(folder);
-        if (folder) {
-          const plan = await previewManagedMediaMove({
-            sourceLibraryID: libraryID,
-            paths,
-            destinationLibraryID: initialDestLib,
-            destinationFolderPath: folder,
-          });
-          setMovePlan(plan);
-        }
-      } catch {
-        setError(t("mediaManagerMoveFailed"));
-      }
-    } else {
-      setMoveDestFolders(flatFolders);
-      const folder = initialDestFolder || flatFolders[0]?.path || "";
-      setMoveDestFolder(folder);
-      if (folder) {
-        try {
-          const plan = await previewManagedMediaMove({
-            sourceLibraryID: libraryID,
-            paths,
-            destinationLibraryID: libraryID,
-            destinationFolderPath: folder,
-          });
-          setMovePlan(plan);
-        } catch {
-          setError(t("mediaManagerMoveFailed"));
-        }
-      }
-    }
   };
 
-  const updateMoveTarget = async (nextLibID: string, nextFolder: string) => {
+  const updateMoveLibrary = async (nextLibID: string) => {
+    const request = ++destinationRequest.current;
     setMoveDestLibraryID(nextLibID);
-    let folders = moveDestFolders;
-    if (nextLibID !== moveDestLibraryID) {
-      try {
-        const destTree = await fetchMediaManagerFolderTree(nextLibID, undefined, 4);
-        folders = flattenFolders(destTree);
-        setMoveDestFolders(folders);
-        if (!folders.some((f) => f.path === nextFolder)) {
-          nextFolder = folders[0]?.path ?? "";
-        }
-      } catch {
-        folders = [];
-      }
-    }
-    setMoveDestFolder(nextFolder);
-    if (!nextFolder || moveSourcePaths.length === 0) {
-      setMovePlan(null);
-      return;
-    }
+    setMoveDestFolder("");
+    setMoveDestFolders([]);
     try {
-      const plan = await previewManagedMediaMove({
-        sourceLibraryID: libraryID,
-        paths: moveSourcePaths,
-        destinationLibraryID: nextLibID,
-        destinationFolderPath: nextFolder,
-      });
-      setMovePlan(plan);
+      const folders = flattenFolders(await fetchMediaManagerFolderTree(nextLibID, undefined, 4));
+      if (request !== destinationRequest.current) return;
+      setMoveDestFolders(folders);
+      setMoveDestFolder(folders[0]?.path ?? "");
     } catch {
-      setMovePlan(null);
-    }
-  };
-
-  const onConfirmMove = async () => {
-    if (!movePlan || movePlan.hasConflicts || !moveDestFolder) return;
-    setMoveBusy(true);
-    setError("");
-    try {
-      const res = await moveManagedMedia({
-        sourceLibraryID: libraryID,
-        paths: moveSourcePaths,
-        destinationLibraryID: moveDestLibraryID || libraryID,
-        destinationFolderPath: moveDestFolder,
-      });
-      setMoveDialogOpen(false);
-      setSelectedPaths(new Set());
-      setNotice(
-        t("mediaManagerMoveSuccess", {
-          count: res.movedCount,
-          sidecars: res.sidecarCount,
-        }),
-      );
-      await refreshWorkspace();
-    } catch {
-      setError(t("mediaManagerMoveFailed"));
-    } finally {
-      setMoveBusy(false);
+      if (request === destinationRequest.current) setError(t("mediaManagerMoveFailed"));
     }
   };
 
@@ -1231,6 +1188,7 @@ export function MediaManagerPage() {
               type="button"
               variant="ghost"
               size="icon-sm"
+              disabled={!canRename}
               aria-label={`${t("mediaManagerRenameFolder")} ${node.name}`}
               onClick={() => {
                 setRenamingFolderPath(node.path);
@@ -1318,6 +1276,7 @@ export function MediaManagerPage() {
                   type="button"
                   variant="outline"
                   size="sm"
+                  disabled={!canRename && !canOrganize}
                   data-testid="open-template-drawer-btn"
                   onClick={() => {
                     setDrawerTab("tag-to-file");
@@ -1349,6 +1308,34 @@ export function MediaManagerPage() {
           </p>
         )}
 
+        {currentPolicy && (canWriteTags || canWriteSidecars) && (
+          <div className="mb-3 flex flex-wrap gap-4">
+            {canWriteTags && (
+              <Label>
+                <Checkbox
+                  disabled={savingPolicy}
+                  checked={manualWriteback}
+                  onCheckedChange={(checked) =>
+                    void savePolicy({ tagWritebackMode: checked ? "manual-only" : "off" })
+                  }
+                />
+                Allow manual tag writeback
+              </Label>
+            )}
+            {canWriteSidecars && (
+              <Label>
+                <Checkbox
+                  disabled={savingPolicy}
+                  checked={currentPolicy.coupleSidecars}
+                  onCheckedChange={(checked) =>
+                    void savePolicy({ coupleSidecars: checked === true })
+                  }
+                />
+                Allow sidecar writeback
+              </Label>
+            )}
+          </div>
+        )}
         <UndoHistoryBar
           batches={recentBatches}
           undoingBatchID={undoingBatchID}
@@ -1815,6 +1802,7 @@ export function MediaManagerPage() {
                         type="button"
                         size="sm"
                         variant="outline"
+                        disabled={!canRename && !canOrganize}
                         onClick={() => {
                           setDrawerTab("tag-to-file");
                           setDrawerOpen(true);
@@ -1827,6 +1815,7 @@ export function MediaManagerPage() {
                         type="button"
                         size="sm"
                         variant="outline"
+                        disabled={!canMove}
                         onClick={() =>
                           void openMovePreview(
                             Array.from(selectedPaths),
@@ -1842,6 +1831,7 @@ export function MediaManagerPage() {
                         type="button"
                         size="sm"
                         variant="outline"
+                        disabled={!writebackEnabled}
                         onClick={() =>
                           void openFilePlanPreview({
                             libraryID,
@@ -1852,11 +1842,11 @@ export function MediaManagerPage() {
                         }
                       >
                         <ArrowLeftRight className="mr-1 h-3.5 w-3.5" />
-                        Sync Tags to/from Disk
+                        Write tags to disk
                       </Button>
                     </>
                   )}
-                  {filter !== "trash" && (
+                  {canTrash && filter !== "trash" && (
                     <Button
                       type="button"
                       size="sm"
@@ -1910,9 +1900,9 @@ export function MediaManagerPage() {
                   return (
                     <div
                       key={item.id}
-                      draggable={isStorageBacked && Boolean(item.filePath)}
+                      draggable={canMove && Boolean(item.filePath)}
                       onDragStart={(event) => {
-                        if (!isStorageBacked || !item.filePath) return;
+                        if (!canMove || !item.filePath) return;
                         const paths =
                           selectedPaths.size > 0 && selectedPaths.has(item.filePath)
                             ? Array.from(selectedPaths)
@@ -1998,7 +1988,7 @@ export function MediaManagerPage() {
                         </div>
                       ) : (
                         <div className="mt-auto flex items-center justify-between gap-1 pt-1">
-                          {isStorageBacked && item.filePath && (
+                          {canRename && item.filePath && (
                             <Button
                               type="button"
                               size="sm"
@@ -2026,6 +2016,7 @@ export function MediaManagerPage() {
                               type="button"
                               size="sm"
                               variant="ghost"
+                              disabled={!!item.filePath && !canTrash}
                               aria-label={`${t("mediaManagerTrashItem")} ${item.title}`}
                               title={t("mediaManagerTrashItem")}
                               onClick={() => void onTrashSingle(item)}
@@ -2056,9 +2047,9 @@ export function MediaManagerPage() {
                     return (
                       <TableRow
                         key={item.id}
-                        draggable={Boolean(item.filePath)}
+                        draggable={canMove && Boolean(item.filePath)}
                         onDragStart={(event) => {
-                          if (!item.filePath) return;
+                          if (!canMove || !item.filePath) return;
                           const paths =
                             selectedPaths.size > 0 && selectedPaths.has(item.filePath)
                               ? Array.from(selectedPaths)
@@ -2131,7 +2122,7 @@ export function MediaManagerPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1">
-                            {item.filePath && (
+                            {canRename && item.filePath && (
                               <Button
                                 type="button"
                                 size="sm"
@@ -2158,6 +2149,7 @@ export function MediaManagerPage() {
                                 type="button"
                                 size="sm"
                                 variant="ghost"
+                                disabled={!!item.filePath && !canTrash}
                                 aria-label={`${t("mediaManagerTrashItem")} ${item.title}`}
                                 title={t("mediaManagerTrashItem")}
                                 onClick={() => void onTrashSingle(item)}
@@ -2221,7 +2213,7 @@ export function MediaManagerPage() {
                 item={inspectedItem}
                 storageBacked={isStorageBacked}
                 fileManagementSpec={fileManagementSpec}
-                writebackMode={filePolicy?.tagWritebackMode}
+                writebackMode={writebackEnabled ? "manual-only" : "off"}
                 onSyncFromDisk={(field) =>
                   void openFilePlanPreview({
                     libraryID,
@@ -2269,27 +2261,31 @@ export function MediaManagerPage() {
               <Label htmlFor="mm-move-dest-lib">{t("mediaManagerMoveDestinationLibrary")}</Label>
               <Select
                 value={moveDestLibraryID}
-                onValueChange={(libID) => void updateMoveTarget(libID, moveDestFolder)}
+                onValueChange={(libID) => void updateMoveLibrary(libID)}
               >
                 <SelectTrigger id="mm-move-dest-lib">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {libraries.map((lib) => (
-                    <SelectItem key={lib.id} value={lib.id}>
-                      {lib.title || lib.id}
-                    </SelectItem>
-                  ))}
+                  {libraries
+                    .filter(
+                      (lib) =>
+                        !lib.fileManagementSpec ||
+                        (lib.fileManagementSpec.storageBacked &&
+                          lib.fileManagementSpec.capabilities.includes("manage.files.move")),
+                    )
+                    .map((lib) => (
+                      <SelectItem key={lib.id} value={lib.id}>
+                        {lib.title || lib.id}
+                      </SelectItem>
+                    ))}
                 </SelectContent>
               </Select>
             </div>
 
             <div className="grid gap-1">
               <Label htmlFor="mm-move-dest-folder">{t("mediaManagerMoveDestinationFolder")}</Label>
-              <Select
-                value={moveDestFolder}
-                onValueChange={(folder) => void updateMoveTarget(moveDestLibraryID, folder)}
-              >
+              <Select value={moveDestFolder} onValueChange={setMoveDestFolder}>
                 <SelectTrigger id="mm-move-dest-folder">
                   <SelectValue />
                 </SelectTrigger>
@@ -2302,46 +2298,23 @@ export function MediaManagerPage() {
                 </SelectContent>
               </Select>
             </div>
-
-            {movePlan && (
-              <div className="max-h-56 space-y-1.5 overflow-y-auto rounded border p-2">
-                <div className="flex items-center justify-between">
-                  <StatusBadge state="neutral">
-                    {t("mediaManagerMoveSidecarCount", { count: movePlan.sidecarCount })}
-                  </StatusBadge>
-                  {movePlan.hasConflicts && (
-                    <StatusBadge state="amber">{t("mediaManagerMoveConflictWarning")}</StatusBadge>
-                  )}
-                </div>
-                {movePlan.items.map((entry) => (
-                  <div key={entry.sourcePath} className="border-t pt-1">
-                    <div className="flex items-center gap-1.5">
-                      <StatusBadge state={entry.conflict ? "amber" : "neutral"}>
-                        {entry.kind}
-                      </StatusBadge>
-                      <span className="break-all font-mono">{entry.sourcePath}</span>
-                    </div>
-                    <div className="break-all pl-2 font-mono text-muted-foreground">
-                      → {entry.destinationPath}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
-
           <AlertDialogFooter>
             <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
             <AlertDialogAction
-              disabled={
-                moveBusy || !movePlan || movePlan.hasConflicts || movePlan.items.length === 0
-              }
-              onClick={(e) => {
-                e.preventDefault();
-                void onConfirmMove();
+              disabled={!moveDestFolder || !canMove}
+              onClick={() => {
+                setMoveDialogOpen(false);
+                void openFilePlanPreview({
+                  libraryID,
+                  kind: "move",
+                  paths: moveSourcePaths,
+                  destinationLibraryID: moveDestLibraryID,
+                  destinationFolder: moveDestFolder,
+                });
               }}
             >
-              {moveBusy ? t("loading") : t("mediaManagerMoveConfirm")}
+              Preview move
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -2412,11 +2385,20 @@ export function MediaManagerPage() {
       {/* Shared Dry-Run Diff & Collision Modal */}
       <FilePlanDiffModal
         open={planModalOpen}
-        onOpenChange={setPlanModalOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            ++previewRequest.current;
+            setPlanBusy(false);
+          }
+          setPlanModalOpen(open);
+        }}
         plan={activePlan}
-        expectedPlanHash={activePlan?.planHash}
-        collisionPolicy={planCollisionPolicy}
-        onCollisionPolicyChange={onCollisionPolicyChange}
+        collisionPolicy={lastPlanRequest?.collisionPolicy ?? "fail"}
+        onCollisionPolicyChange={
+          lastPlanRequest?.template
+            ? (collisionPolicy) => void openFilePlanPreview({ ...lastPlanRequest, collisionPolicy })
+            : undefined
+        }
         busy={planBusy}
         onApply={onApplyFilePlan}
       />

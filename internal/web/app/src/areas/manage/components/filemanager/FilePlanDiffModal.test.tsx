@@ -43,6 +43,20 @@ const PLAN_WITH_CONFLICT: FilePlanPreviewInfo = {
 };
 
 describe("FilePlanDiffModal", () => {
+  it("blocks a move with a plan-level companion conflict", () => {
+    render(
+      <FilePlanDiffModal
+        open
+        onOpenChange={vi.fn()}
+        plan={{ ...PLAN_WITH_CONFLICT, kind: "move", actions: [PLAN_WITH_CONFLICT.actions[0]] }}
+        collisionPolicy="fail"
+        onApply={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Apply (1)" })).toBeDisabled();
+    expect(screen.queryByText("Collision policy")).not.toBeInTheDocument();
+  });
+
   it("disables Apply while unresolved conflicts exist and enables Apply once conflicting row is excluded", () => {
     const onApply = vi.fn();
     render(

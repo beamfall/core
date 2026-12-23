@@ -27,7 +27,7 @@ export interface FilePlanDiffModalProps {
   plan: FilePlanPreviewInfo | null;
   expectedPlanHash?: string;
   collisionPolicy: CollisionPolicy;
-  onCollisionPolicyChange: (policy: CollisionPolicy) => void;
+  onCollisionPolicyChange?: (policy: CollisionPolicy) => void;
   busy?: boolean;
   onApply: (opts: {
     planHash: string;
@@ -70,11 +70,7 @@ export function FilePlanDiffModal({
   );
 
   const totalSidecars = useMemo(
-    () =>
-      includedActions.reduce(
-        (acc, a) => acc + (a.sidecarCount ?? a.sidecars?.length ?? 0),
-        0,
-      ),
+    () => includedActions.reduce((acc, a) => acc + (a.sidecarCount ?? a.sidecars?.length ?? 0), 0),
     [includedActions],
   );
 
@@ -82,8 +78,11 @@ export function FilePlanDiffModal({
     plan?.planHash && (!expectedPlanHash || plan.planHash === expectedPlanHash),
   );
 
+  // A companion collision may be reported only on the plan, without a row to exclude.
+  const unlocatedConflict = plan?.hasConflicts && !plan.actions.some((a) => a.conflict);
   const canApply =
     Boolean(plan) &&
+    !unlocatedConflict &&
     !busy &&
     hashMatches &&
     unresolvedConflicts === 0 &&
@@ -100,16 +99,12 @@ export function FilePlanDiffModal({
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent
-        className="max-w-2xl"
-        data-testid="file-plan-diff-modal"
-      >
+      <AlertDialogContent className="max-w-2xl" data-testid="file-plan-diff-modal">
         <AlertDialogHeader>
-          <AlertDialogTitle>
-            Review File Plan{plan?.kind ? ` — ${plan.kind}` : ""}
-          </AlertDialogTitle>
+          <AlertDialogTitle>Review File Plan{plan?.kind ? ` — ${plan.kind}` : ""}</AlertDialogTitle>
           <AlertDialogDescription>
-            Verify every path change, on-disk tag diff, and coupled companion sidecar before applying.
+            Verify every path change, on-disk tag diff, and coupled companion sidecar before
+            applying.
           </AlertDialogDescription>
         </AlertDialogHeader>
 
@@ -124,6 +119,7 @@ export function FilePlanDiffModal({
                   {totalSidecars} atomic {totalSidecars === 1 ? "sidecar" : "sidecars"}
                 </StatusBadge>
               </span>
+              {unlocatedConflict && <StatusBadge state="red">Unresolved file conflict</StatusBadge>}
               {unresolvedConflicts > 0 && (
                 <span data-testid="plan-conflict-count">
                   <StatusBadge state="amber">
@@ -133,36 +129,33 @@ export function FilePlanDiffModal({
               )}
               {!hashMatches && plan && (
                 <span data-testid="plan-hash-mismatch">
-                  <StatusBadge state="red">
-                    Plan hash mismatch — re-preview required
-                  </StatusBadge>
+                  <StatusBadge state="red">Plan hash mismatch — re-preview required</StatusBadge>
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-2">
-              <Label htmlFor="file-plan-collision-policy" className="text-xs">
-                Collision policy
-              </Label>
-              <Select
-                value={collisionPolicy}
-                onValueChange={(v) => onCollisionPolicyChange(v as CollisionPolicy)}
-              >
-                <SelectTrigger
-                  id="file-plan-collision-policy"
-                  className="h-8 w-44 text-xs"
+            {onCollisionPolicyChange && (
+              <div className="flex items-center gap-2">
+                <Label htmlFor="file-plan-collision-policy" className="text-xs">
+                  Collision policy
+                </Label>
+                <Select
+                  value={collisionPolicy}
+                  onValueChange={(v) => onCollisionPolicyChange(v as CollisionPolicy)}
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {COLLISION_POLICIES.map((p) => (
-                    <SelectItem key={p.value} value={p.value}>
-                      {p.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+                  <SelectTrigger id="file-plan-collision-policy" className="h-8 w-44 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {COLLISION_POLICIES.map((p) => (
+                      <SelectItem key={p.value} value={p.value}>
+                        {p.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
 
           {plan && (
@@ -208,7 +201,14 @@ export function FilePlanDiffModal({
                         {(action.oldPath || action.newPath) && (
                           <div className="space-y-0.5 font-mono">
                             <div className="break-all text-muted-foreground">{action.oldPath}</div>
-                            <div className="break-all font-medium">→ {action.newPath}</div>
+                            {action.newPath && (
+                              <div className="break-all font-medium">→ {action.newPath}</div>
+                            )}
+                            {action.sidecars?.map((path) => (
+                              <div key={path} className="break-all">
+                                + {path}
+                              </div>
+                            ))}
                           </div>
                         )}
 
