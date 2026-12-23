@@ -115,6 +115,26 @@ describe("the festive fire's season (CORE-5030)", () => {
     onDay(2027, 12, 1);
     expect(getVisualChoice()).toBe(FESTIVE);
   });
+
+  it.each([
+    ["choosing Visualizer again", () => setListeningMode("visualizer")],
+    ["stepping", () => stepVisual(1, false)],
+  ])("keeps a saved festive choice through a change of mode and %s", (_, back) => {
+    setVisualChoice(FESTIVE);
+    onDay(2027, 1, 7);
+    setListeningMode("artwork");
+    back();
+    expect(getVisualChoice()).toBe("fireplace");
+    expect(window.localStorage.getItem(KEY)).toBe(FESTIVE);
+  });
+
+  it("steps from the fire's place when the season ends while it shows", () => {
+    setVisualChoice("rotate");
+    setShownVisual(FESTIVE);
+    onDay(2027, 1, 7);
+    stepVisual(1, false);
+    expect(getVisualChoice()).toBe("photo-veil");
+  });
 });
 
 describe("visual choice and rotation (CORE-2368)", () => {

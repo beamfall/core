@@ -41,8 +41,9 @@ export function getVisualChoice(): VisualChoice {
 /** Sets and keeps the visual choice. */
 export function setVisualChoice(next: VisualChoice): void {
   const value = valid(next);
-  const current = getVisualChoice();
-  if (modeFor(current) === "visualizer") lastVisualizer = current;
+  // The saved choice, not the one in effect, so a seasonal visual survives a change of mode.
+  const saved = choice ?? readChoice();
+  if (modeFor(saved) === "visualizer") lastVisualizer = saved;
   choice = value;
   try {
     if (value === DEFAULT_CHOICE) window.localStorage.removeItem(CHOICE_KEY);

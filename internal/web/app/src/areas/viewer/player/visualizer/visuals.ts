@@ -142,12 +142,13 @@ export function steppedVisual(
 ): Visual {
   const visuals = offeredVisuals();
   const n = visuals.length;
-  const at = visuals.findIndex((v) => v.id === currentId);
+  const current = currentId && inSeason(currentId);
+  const at = visuals.findIndex((v) => v.id === current);
   const from = at >= 0 ? at : step > 0 ? -1 : n;
   const fits = (v: Visual) => !reducedMotion || CALM.length === 0 || v.calm;
   for (let i = 1; i <= n; i++) {
     const v = visuals[(((from + step * i) % n) + n) % n];
-    if (fits(v) && v.id !== currentId) return v;
+    if (fits(v) && v.id !== current) return v;
   }
   return visuals[at >= 0 ? at : 0];
 }
