@@ -527,7 +527,7 @@ function LibraryCard({
         }
       >
         <div className="space-y-4 px-4 pb-4">
-          <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             {!folders ? (
               liveSourceEntry && (
                 <div id={foldersID}>
@@ -1001,7 +1001,7 @@ function LibrarySettings({ sources }: { sources: boolean }) {
         ) : empty ? (
           <EmptyState message={sources ? "manageSourcesEmpty" : "manageFilesEmpty"} />
         ) : (
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             {rows.map(({ library, controls, plugin }) => (
               <LibraryCard
                 key={library.id}

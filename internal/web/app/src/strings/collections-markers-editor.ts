@@ -2,7 +2,7 @@ export const collectionMarkerEditorStrings = {
   en: {
     // Marker editor (WEB-5E / ADR-0033 / ADR-0048 / ADR-0061).
     markersHeading: "Markers",
-    markersLead: "Load one item's markers, then edit their times, titles and kinds.",
+    markersLead: "Edit the times, titles and kinds of this item's markers.",
     markersEdit: "Edit markers",
     markersNew: "New marker",
     markersCount: "{count} markers",
@@ -43,8 +43,7 @@ export const collectionMarkerEditorStrings = {
   },
   fr: {
     markersHeading: "Repères",
-    markersLead:
-      "Chargez les repères d’un élément, puis modifiez leurs horaires, leurs titres et leurs types.",
+    markersLead: "Modifiez les horaires, les titres et les types des repères de cet élément.",
     markersEdit: "Modifier les marqueurs",
     markersNew: "Nouveau repère",
     markersCount: "{count} repères",
@@ -85,8 +84,7 @@ export const collectionMarkerEditorStrings = {
   },
   de: {
     markersHeading: "Markierungen",
-    markersLead:
-      "Lade die Markierungen eines Elements und bearbeite dann ihre Zeiten, Titel und Arten.",
+    markersLead: "Bearbeite Zeiten, Titel und Arten der Markierungen dieses Elements.",
     markersEdit: "Marker bearbeiten",
     markersNew: "Neue Markierung",
     markersCount: "{count} Markierungen",
@@ -127,7 +125,7 @@ export const collectionMarkerEditorStrings = {
   },
   es: {
     markersHeading: "Marcadores",
-    markersLead: "Carga los marcadores de un elemento y edita sus tiempos, títulos y tipos.",
+    markersLead: "Edita los tiempos, títulos y tipos de los marcadores de este elemento.",
     markersEdit: "Editar marcadores",
     markersNew: "Nuevo marcador",
     markersCount: "{count} marcadores",
@@ -168,7 +166,7 @@ export const collectionMarkerEditorStrings = {
   },
   pt: {
     markersHeading: "Marcadores",
-    markersLead: "Carregue os marcadores de um item e edite os horários, títulos e tipos.",
+    markersLead: "Edite os horários, títulos e tipos dos marcadores deste item.",
     markersEdit: "Editar marcadores",
     markersNew: "Novo marcador",
     markersCount: "{count} marcadores",

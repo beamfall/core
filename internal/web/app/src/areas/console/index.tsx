@@ -703,9 +703,16 @@ function SessionBar({ onLock }: { onLock: () => void }) {
         <span className="console-session-dot" aria-hidden />
         {t("consoleActiveLead")}
       </span>
-      <Button variant="ghost" size="sm" onClick={onLock} className="console-session-lock -ml-2">
+      {/* The short word keeps the phone row on one line (CORE-4060). */}
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onLock}
+        aria-label={t("adminLock")}
+        className="console-session-lock -ml-2"
+      >
         <Lock className="console-nav-icon" aria-hidden />
-        {t("adminLock")}
+        {t("relock")}
       </Button>
     </div>
   );

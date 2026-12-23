@@ -5,8 +5,7 @@ export const itemEditorStrings = {
     itemEditorLead: "Edit one item: details, artwork, markers, versions, links and field locks.",
     itemEditorPick: "Item or group",
     itemEditorLeaveTitle: "Leave without saving?",
-    itemEditorLeaveBody:
-      "This item has changes you have not saved. They are lost if you open another one.",
+    itemEditorLeaveBody: "This item has changes you have not saved. They are lost if you continue.",
     itemEditorLeaveStay: "Keep editing",
     itemEditorLeaveConfirm: "Leave without saving",
   },
@@ -16,7 +15,7 @@ export const itemEditorStrings = {
     itemEditorPick: "Élément ou groupe",
     itemEditorLeaveTitle: "Quitter sans enregistrer?",
     itemEditorLeaveBody:
-      "Cet élément contient des modifications non enregistrées. Elles seront perdues si vous en ouvrez un autre.",
+      "Cet élément contient des modifications non enregistrées. Elles seront perdues si vous continuez.",
     itemEditorLeaveStay: "Continuer la modification",
     itemEditorLeaveConfirm: "Quitter sans enregistrer",
   },
@@ -26,7 +25,7 @@ export const itemEditorStrings = {
     itemEditorPick: "Element oder Gruppe",
     itemEditorLeaveTitle: "Ohne Speichern verlassen?",
     itemEditorLeaveBody:
-      "Dieses Element hat ungespeicherte Änderungen. Sie gehen verloren, wenn du ein anderes öffnest.",
+      "Dieses Element hat ungespeicherte Änderungen. Sie gehen verloren, wenn du fortfährst.",
     itemEditorLeaveStay: "Weiter bearbeiten",
     itemEditorLeaveConfirm: "Ohne Speichern verlassen",
   },
@@ -35,7 +34,7 @@ export const itemEditorStrings = {
       "Edita un elemento: detalles, arte, marcadores, versiones, vínculos y bloqueos de campos.",
     itemEditorPick: "Elemento o grupo",
     itemEditorLeaveTitle: "¿Salir sin guardar?",
-    itemEditorLeaveBody: "Este elemento tiene cambios sin guardar. Se perderán si abres otro.",
+    itemEditorLeaveBody: "Este elemento tiene cambios sin guardar. Se perderán si continúas.",
     itemEditorLeaveStay: "Seguir editando",
     itemEditorLeaveConfirm: "Salir sin guardar",
   },
@@ -45,7 +44,7 @@ export const itemEditorStrings = {
     itemEditorPick: "Item ou grupo",
     itemEditorLeaveTitle: "Sair sem salvar?",
     itemEditorLeaveBody:
-      "Este item tem alterações não salvas. Elas serão perdidas se você abrir outro.",
+      "Este item tem alterações não salvas. Elas serão perdidas se você continuar.",
     itemEditorLeaveStay: "Continuar editando",
     itemEditorLeaveConfirm: "Sair sem salvar",
   },

@@ -6,4 +6,4 @@
 - [x] Build the item editor and redirect the six old pages
 - [x] Shorten the long Server pages and merge Audiobook health into Library health
 - [x] Update the settings index, placement registry, parity test, stories and end-to-end references
-- [ ] Check at desktop and phone width on the preview
+- [x] Check at desktop and phone width on the preview

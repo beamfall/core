@@ -665,8 +665,11 @@ test.describe("manage", () => {
     try {
       const errors = collectFatalErrors(page);
       await page.goto("/web/settings");
+      // A fresh tab asks who is watching before it opens a personal page (CORE-1196).
+      await page.getByRole("button").filter({ hasText: "Current profile" }).click();
+      await page.goto("/web/settings");
       const setPin = page.getByRole("button", { name: "Set PIN", exact: true });
-      const unlock = page.locator("#reveal-pin");
+      const unlock = page.getByRole("textbox", { name: "PIN", exact: true });
       await expect(page.getByText(/No Restrictions PIN is set yet/)).toBeVisible();
       await expect(unlock).toHaveCount(0);
 
@@ -719,7 +722,7 @@ test.describe("manage locale", () => {
   test("non-English browser locale renders Manage catalog strings", async ({ page }, testInfo) => {
     const errors = collectFatalErrors(page);
     await page.goto("/web/manage/folders");
-    const nav = page.getByRole("navigation", { name: "Gérer" });
+    const nav = page.getByRole("navigation", { name: "Contenu" });
     await expect(nav).toBeVisible();
     await expect(nav.getByRole("link", { name: "Dossiers" })).toBeVisible();
     await unlockManageInPlace(page, {

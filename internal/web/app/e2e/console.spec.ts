@@ -301,8 +301,8 @@ test.describe("console", () => {
     // (Role queries can't find it here: the open alert dialog marks the app
     // root aria-hidden, so match by element + text instead.)
     const devicesSection = page
-      .locator("section.console-section")
-      .filter({ has: page.locator("h2", { hasText: "Devices" }) });
+      .locator(".console-section")
+      .filter({ has: page.locator("h2", { hasText: /^Devices$/ }) });
     await expect(devicesSection).toHaveCount(1);
     const deviceRows = devicesSection.locator('[data-slot="table-body"] > [data-slot="table-row"]');
     await expect.poll(() => deviceRows.count()).toBeGreaterThanOrEqual(3);
@@ -463,7 +463,7 @@ test.describe("console", () => {
     await gotoConsole(page, "updates");
 
     await expect(page.getByRole("heading", { level: 2, name: "New versions" })).toBeVisible();
-    await expect(page.getByText("plain GET").first()).toBeVisible();
+    await expect(page.getByText(/only downloads a public list of versions/)).toBeVisible();
     await expect(page.getByText(/backup and review migration notes/i)).toHaveCount(0);
     await expect(page.getByRole("switch", { name: "Check for updates" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Save update settings" })).toBeVisible();
@@ -483,6 +483,8 @@ test.describe("console", () => {
     await expect(compact).toHaveCount(0);
     await page.getByRole("switch", { name: "Show advanced settings" }).click();
     await expect(governor).toBeVisible();
+    // The control sits in the folded background work card (CORE-5036).
+    await page.getByRole("heading", { level: 2, name: "Background work" }).click();
     await expect(compact).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });
@@ -606,7 +608,7 @@ test.describe("console locale", () => {
   test("non-English browser locale renders Console catalog strings", async ({ page }, testInfo) => {
     const errors = collectFatalErrors(page);
     await page.goto("/web/console");
-    const nav = page.getByRole("navigation", { name: "Server" });
+    const nav = page.getByRole("navigation", { name: "Serveur" });
     await expect(nav).toBeVisible();
     await expect(nav.getByRole("link", { name: "Bibliothèques", exact: true })).toBeVisible();
     await nav.getByRole("link", { name: "Bibliothèques", exact: true }).click();

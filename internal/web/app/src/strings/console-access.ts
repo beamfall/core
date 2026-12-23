@@ -125,7 +125,7 @@ export const consoleAccessStrings = {
     consoleNeedsAttentionEmpty: "Es besteht kein Handlungsbedarf.",
     consoleOverviewNeedsLibrary: "Erstelle eine Bibliothek oder verbinde eine.",
     consoleOverviewNeedsOwner: "Erstelle das Profil des Eigentümers.",
-    showAdvancedSettings: "Erweiterte Einstellungen anzeigen",
+    showAdvancedSettings: "Erweiterte Einstellungen",
     consoleLead: "Betriebseinstellungen. Gib das Server-Admin-Passwort ein, um zu entsperren.",
     adminPasswordLabel: "Admin-Passwort",
     adminUnlockSubmit: "Servereinstellungen entsperren",
@@ -232,7 +232,7 @@ export const consoleAccessStrings = {
     consoleNeedsAttentionEmpty: "Nada requer atenção.",
     consoleOverviewNeedsLibrary: "Crie ou conecte uma biblioteca.",
     consoleOverviewNeedsOwner: "Crie o perfil do proprietário.",
-    showAdvancedSettings: "Mostrar configurações avançadas",
+    showAdvancedSettings: "Configurações avançadas",
     consoleLead:
       "Configurações do operador. Digite a senha de administrador do servidor para desbloquear.",
     adminPasswordLabel: "Senha de administrador",
