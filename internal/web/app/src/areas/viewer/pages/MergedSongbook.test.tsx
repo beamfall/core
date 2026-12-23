@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { local } from "@/lib/circleDirectory";
 import type { MuteInfo, SourceItem } from "@/lib/graphql/types";
 import * as viewer from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
+import { notifyEngagementChanged } from "../actions/engagementSync";
 import * as libraryBrowse from "../lib/libraryBrowse";
 import type { SongCatalog } from "../lib/mergedSongbook";
 import { MergedLibrary, useLibrarySelection } from "./MergedLibrary";
@@ -81,6 +82,26 @@ it.each([
   ["leaves out a hidden tag's songs", [tag], [], "Gamma"],
   ["keeps a favorite with a hidden tag", [tag], [songs[0].id], "Alpha, Gamma"],
 ] as [string, MuteInfo[], string[], string][])("%s", async (_, mutes, favorites, shown) => {
+  open(mutes, favorites);
+  expect((await screen.findByRole("status")).textContent).toBe(shown);
+});
+
+it("starts over when a song is hidden while open, and only then", async () => {
+  const { reads, fetchMutes } = open([], []);
+  expect((await screen.findByRole("status")).textContent).toBe("Alpha, Beta, Gamma");
+  const opened = reads.mock.calls.length;
+  // Something else changed, such as a play on another client.
+  const asked = fetchMutes.mock.calls.length;
+  act(() => notifyEngagementChanged());
+  await waitFor(() => expect(fetchMutes.mock.calls.length).toBeGreaterThan(asked));
+  await act(async () => {});
+  expect(reads).toHaveBeenCalledTimes(opened);
+  fetchMutes.mockResolvedValue([mute]);
+  act(() => notifyEngagementChanged());
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Alpha, Gamma"));
+});
+
+function open(mutes: MuteInfo[], favorites: string[]) {
   // Alpha and Beta are also in this server's own library, by the hidden artist.
   const cards = songs.slice(0, 2).map((s) => ({ ...s, libraryID: "a", muted: mutes.length > 0 }));
   vi.stubGlobal(
@@ -97,7 +118,7 @@ it.each([
       }),
     ),
   );
-  vi.spyOn(libraryBrowse, "fetchLibraryItems").mockResolvedValue({
+  const reads = vi.spyOn(libraryBrowse, "fetchLibraryItems").mockResolvedValue({
     total: 0,
     items: [],
     letters: [],
@@ -107,7 +128,7 @@ it.each([
   vi.spyOn(directory, "useDirectory").mockReturnValue({ members } as ReturnType<
     typeof directory.useDirectory
   >);
-  vi.spyOn(viewer, "fetchMutes").mockResolvedValue(mutes);
+  const fetchMutes = vi.spyOn(viewer, "fetchMutes").mockResolvedValue(mutes);
   vi.spyOn(api, "graphql").mockImplementation(async (_query, vars) =>
     Object.fromEntries(
       Object.entries(vars ?? {}).map(([name, id]) => [
@@ -130,5 +151,5 @@ it.each([
       </MemoryRouter>
     </I18nProvider>,
   );
-  expect((await screen.findByRole("status")).textContent).toBe(shown);
-});
+  return { reads, fetchMutes };
+}
