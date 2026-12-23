@@ -463,6 +463,11 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
+		case string(FilePlanReadTags):
+			if err := undoBulkEditItemTx(ctx, tx, item); err != nil {
+				return fail(err)
+			}
+			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
 		case opKindFileTrash, opKindFileHygiene, opKindFileWriteTags:
 			// Handled via op_batch_path_item below.
 		default:

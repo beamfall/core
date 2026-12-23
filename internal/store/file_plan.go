@@ -1213,7 +1213,10 @@ func (s *Store) FilePlanApply(
 			if !act.Conflict {
 				continue
 			}
-			if strings.HasPrefix(act.ConflictMsg, "duplicate rename target in batch:") &&
+			if (strings.HasPrefix(act.ConflictMsg, "duplicate rename target in batch:") ||
+				strings.HasPrefix(act.ConflictMsg, "duplicate destination path in batch") ||
+				strings.HasPrefix(act.ConflictMsg, "intra-media version/part collision at ") ||
+				strings.HasPrefix(act.ConflictMsg, "multiple media items target the same path: ")) &&
 				targetCounts[filepath.Clean(act.TargetPath)] <= 1 {
 				if _, stErr := os.Lstat(act.TargetPath); errors.Is(stErr, os.ErrNotExist) {
 					act.Conflict = false
@@ -1290,7 +1293,7 @@ func (s *Store) FilePlanApply(
 		origBytes []byte
 	}
 
-	rollbackAll := func() {
+	revertRewrittenCompanions := func() {
 		for i := len(rewrittenCompanions) - 1; i >= 0; i-- {
 			rw := rewrittenCompanions[i]
 			if cwRoot, oErr := openManagedDir(filepath.Dir(rw.path)); oErr == nil {
@@ -1301,6 +1304,11 @@ func (s *Store) FilePlanApply(
 				_ = cwRoot.Close()
 			}
 		}
+		rewrittenCompanions = nil
+	}
+
+	rollbackAll := func() {
+		revertRewrittenCompanions()
 		for i := len(appliedTagWrites) - 1; i >= 0; i-- {
 			aw := appliedTagWrites[i]
 			if aw.state.SidecarCreated {
@@ -1450,6 +1458,7 @@ func (s *Store) FilePlanApply(
 				var compRewrites []companionRewriteState
 				for j, c := range om.companions {
 					if err := executeManagedMove(c.move, c.oldPath, c.newPath); err != nil {
+						revertRewrittenCompanions()
 						for k := j - 1; k >= 0; k-- {
 							_ = executeManagedMove(om.companions[k].move, om.companions[k].newPath, om.companions[k].oldPath)
 						}
@@ -1467,6 +1476,7 @@ func (s *Store) FilePlanApply(
 						if uc.Path == c.oldPath && (uc.RewritePaths || strings.EqualFold(filepath.Ext(c.newPath), ".zip")) {
 							cwRoot, oErr := openManagedDir(filepath.Dir(c.newPath))
 							if oErr != nil {
+								revertRewrittenCompanions()
 								for k := j; k >= 0; k-- {
 									_ = executeManagedMove(om.companions[k].move, om.companions[k].newPath, om.companions[k].oldPath)
 								}
@@ -1477,6 +1487,7 @@ func (s *Store) FilePlanApply(
 							origBytes, changed, rwErr := tagwrite.RewriteCompanionPaths(ctx, cwRoot, filepath.Base(c.newPath), filepath.Base(act.SourcePath), filepath.Base(act.TargetPath), tagwrite.WriteOptions{PreserveTimestamps: true})
 							_ = cwRoot.Close()
 							if rwErr != nil {
+								revertRewrittenCompanions()
 								for k := j; k >= 0; k-- {
 									_ = executeManagedMove(om.companions[k].move, om.companions[k].newPath, om.companions[k].oldPath)
 								}

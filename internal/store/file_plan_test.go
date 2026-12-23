@@ -756,7 +756,8 @@ func TestFilePlanFolderMoveCrossLibraryTrashExistingExclusionAndReadTags(t *test
 		t.Fatalf("FilePlanPreview(read-tags) determinism/diffs: rb1=%+v rb2=%+v err=%v", rb1, rb2, err)
 	}
 	rbReq.ExpectedPlanHash = rb1.PlanHash
-	if _, _, err := st.FilePlanApply(ctx, rbReq, rbSpec, filter, now.Add(6*time.Minute)); err != nil {
+	rbBatch, _, err := st.FilePlanApply(ctx, rbReq, rbSpec, filter, now.Add(6*time.Minute))
+	if err != nil {
 		t.Fatalf("FilePlanApply(read-tags): %v", err)
 	}
 	var gotTitle string
@@ -765,5 +766,14 @@ func TestFilePlanFolderMoveCrossLibraryTrashExistingExclusionAndReadTags(t *test
 	}
 	if gotTitle != "Disk Title" {
 		t.Fatalf("read-tags updated title = %q, want Disk Title", gotTitle)
+	}
+	if _, err := st.UndoBatch(ctx, rbBatch.ID, filter, now.Add(7*time.Minute)); err != nil {
+		t.Fatalf("UndoBatch(read-tags): %v", err)
+	}
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT title FROM media WHERE id = ?`, lrcItem).Scan(&gotTitle); err != nil {
+		t.Fatal(err)
+	}
+	if gotTitle != "Old Catalog Title" {
+		t.Fatalf("read-tags undo title = %q, want Old Catalog Title", gotTitle)
 	}
 }
