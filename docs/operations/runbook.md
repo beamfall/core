@@ -126,3 +126,79 @@ After sign-in, call `notification(id: eventId)` as the recipient and open its
 or removed event destination. `mediaCount` reports how many entries arrived in
 the batch, and `ref` points to the newest eligible entry. Native clients need
 support for the new kind before they can act on the link.
+
+## Optional Circles guest bridge
+
+Ordinary builds have sharing disabled. A configured installation needs an approved
+owner, a guest service on the local host and a web bundle with the same public
+route names. Use separate service accounts and private state directories. This
+setup supports one bound guest profile per service. Run a single writer for its
+personal state and back up the directory before changing configuration.
+
+### Owner
+
+Build with `GOWORK=off go build -o circle-viewer ./cmd/circle-viewer`. Run the
+binary in its private directory with `CORE_URL` set to the owner Core origin
+(loopback or HTTPS) and `GUEST_PROFILE` set to the guest profile ID. Provide
+`owner.crt`, `owner.key`, the trusted `guest.crt`, and `guest.pin` containing
+the lowercase hex SHA-256 of the guest certificate's DER SubjectPublicKeyInfo.
+Use a private writable `state/` directory. Protect keys, pins, configuration
+and session files with mode 0600 and directories with mode 0700. Forward TLS
+through a private tunnel to the owner's loopback port 8844, preserving mutual
+TLS and the certificate hostname. Use a dedicated certificate for this link.
+
+In `libraries.json`, set `Peer` to the same guest pin and `Libraries` to an
+object keyed by authorized library ID. Each value has a matching `plugin`
+and a `mode` of `browse`, `direct` or `fallback`. Direct requires a browser
+route to the owner's HTTPS media origin. Fallback also permits relay through
+the guest. Approve pairing from the owner console as a restricted Viewer.
+Verify the exposed library list before using media.
+
+### Guest
+
+Run `node internal/web/app/circle-bridge.mjs /private/guest.json` with Node 22
+from the matching checkout. Keep the two sibling modules `circle-guest.mjs`
+and `circle-personal.mjs` alongside it. Example server configuration follows.
+
+```json
+{
+  "port": 8845,
+  "origin": "https://viewer.example",
+  "core": "http://127.0.0.1:8800",
+  "profile": "replace-with-guest-profile-id",
+  "peers": [
+    { "prefix": "/circles-studio", "owner": "https://studio-link.example:8844", "directory": "/private/studio" }
+  ]
+}
+```
+
+Each directory contains `guest.crt`, `guest.key` and `production.crt` (the owner
+trust certificate). The first peer directory holds the guest profile's personal
+state. Keep its position stable. At the guest HTTPS origin, proxy only each
+configured prefix and its trailing slash to `127.0.0.1:8845`. Preserve path,
+query, Host, Origin, cookies and Range. Disable caching and buffering there.
+Route the rest of the site to local Core. Keep the service port private.
+
+### Web bundle and rollback
+
+Set these public build variables only for the configured installation.
+Never include server configuration, profile IDs, secrets or certificate paths
+in a Vite variable. Use stable, unique server IDs, names and prefixes.
+
+```sh
+export VITE_CIRCLE_BRIDGE=1
+export VITE_CIRCLE_PEERS='[{"serverID":"studio","name":"Studio","prefix":"/circles-studio","direct":"https://studio.example","console":"https://studio.example"}]'
+make web-build
+GOWORK=off go build -o beamfall ./cmd/beamfall
+```
+
+After installation open `/web/circles` as the bound guest, request pairing,
+approve the code on the owner and check connectivity. Test browsing with a
+different profile to confirm it cannot see the peer catalog. Verify pause,
+seek, close and reopen using a resumable title. Music tracks normally restart.
+
+To disable sharing, remove the guest proxy routes, stop the guest service and
+restore the previous Core binary or rebuild without both public variables.
+Revoke the approved viewer session on the owner when retiring a link. A direct
+media URL already issued may remain usable until its grant expires. Retain the
+private directories for rollback and keep them outside the served web root.

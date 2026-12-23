@@ -114,12 +114,13 @@ type SessionInfo struct {
 
 // SourceItem is one rendered item returned by a Section Source.
 type SourceItem struct {
-	ID           string            `json:"id"`
-	LibraryID    string            `json:"libraryID,omitempty"`
-	Kind         string            `json:"kind"`
-	Title        string            `json:"title"`
-	Summary      string            `json:"summary,omitempty"`
-	ArtworkSlots map[string]string `json:"artworkSlots,omitempty"`
+	BrowseTitleKey string            `json:"browseTitleKey,omitempty"`
+	ID             string            `json:"id"`
+	LibraryID      string            `json:"libraryID,omitempty"`
+	Kind           string            `json:"kind"`
+	Title          string            `json:"title"`
+	Summary        string            `json:"summary,omitempty"`
+	ArtworkSlots   map[string]string `json:"artworkSlots,omitempty"`
 	// Artwork is present only when the item really has stored artwork —
 	// clients render the fallback frame on absence instead of probing
 	// by-convention URLs for 404s.

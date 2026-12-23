@@ -210,6 +210,7 @@ type libraryBrowseSQLPlan struct {
 	joinArgs     []any
 	where        string
 	whereArgs    []any
+	titleExpr    string
 	orderBy      string
 	orderArgs    []any
 	letterExpr   string
@@ -378,6 +379,10 @@ func buildLibraryBrowseSQLPlan(set libraryVisibleSet, query LibraryBrowseQuery, 
 		plan.orderArgs = append(plan.orderArgs, query.Seed)
 	}
 
+	plan.titleExpr = "''"
+	if query.needsBrowseTitleKey() {
+		plan.titleExpr = titleExpr
+	}
 	plan.from = fromBuf.String()
 	plan.where = whereBuf.String()
 	plan.whereArgs = args
@@ -476,7 +481,7 @@ func libraryBrowsePageSQL(ctx context.Context, q libraryBrowseQueryer, plan libr
 	args = append(args, limit, offset)
 	// #nosec G202 -- interpolated fragments are closed internal SQL and generated placeholders.
 	rows, err := q.QueryContext(ctx, `
-		SELECT m.id, m.title, m.library_id, m.duration_seconds
+		SELECT m.id, m.title, m.library_id, m.duration_seconds, lower(`+plan.titleExpr+`)
 		FROM `+plan.from+`
 		WHERE `+plan.where+`
 		ORDER BY `+plan.orderBy+`
@@ -490,8 +495,11 @@ func libraryBrowsePageSQL(ctx context.Context, q libraryBrowseQueryer, plan libr
 	for rows.Next() {
 		var item SourceItem
 		var duration int
-		if err := rows.Scan(&item.ID, &item.Title, &item.LibraryID, &duration); err != nil {
+		if err := rows.Scan(&item.ID, &item.Title, &item.LibraryID, &duration, &item.BrowseTitleKey); err != nil {
 			return nil, err
+		}
+		if item.BrowseTitleKey == strings.ToLower(item.Title) {
+			item.BrowseTitleKey = ""
 		}
 		item.Kind = "media"
 		item.Summary = mediaDurationSummary(duration)

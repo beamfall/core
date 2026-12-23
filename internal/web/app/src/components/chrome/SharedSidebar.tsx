@@ -1,6 +1,6 @@
 import { Layers, Merge, Server, Settings2 } from "lucide-react";
-import { useState } from "react";
-import { Link } from "react-router";
+import { type CSSProperties, type ReactNode, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -17,19 +17,42 @@ import {
   local,
   memberKey,
   memberPath,
+  mergedLibraries,
   peers,
   useDirectory,
 } from "@/lib/circleDirectory";
 import { useT } from "@/lib/i18n";
+import { libraryIcon } from "@/lib/libraryIcons";
+import { useSession } from "@/lib/session";
+import { ServerSection } from "./ServerSection";
 
 function EditBindings({ close }: { close: () => void }) {
   const t = useT();
   const { members, bindings, save, saving, bindingState } = useDirectory();
-  const [original, setOriginal] = useState<Binding>();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const groups = mergedLibraries(members, bindings);
+  const active = groups.find(
+    (g) => location.pathname.split("/").slice(0, 3).join("/") === "/merged/" + g.id,
+  );
+  const [original, setOriginal] = useState<Binding | undefined>(active);
   const id = original?.id ?? "";
-  const [name, setName] = useState("");
-  const [keys, setKeys] = useState<string[]>([]);
+  const automatic = id.startsWith("auto.");
+  const [name, setName] = useState(active?.name ?? "");
+  const [keys, setKeys] = useState<string[]>(active?.keys ?? []);
   const [error, setError] = useState("");
+  const restored =
+    original && !automatic
+      ? mergedLibraries(
+          members,
+          bindings.filter((b) => b.id !== id),
+        ).find(
+          (g) =>
+            g.id.startsWith("auto.") &&
+            g.plugin === original.plugin &&
+            g.keys.some((k) => original.keys.includes(k)),
+        )
+      : undefined;
   const selected = members.filter((m) => keys.includes(memberKey(m)));
   function edit(b?: Binding) {
     setOriginal(b);
@@ -39,7 +62,11 @@ function EditBindings({ close }: { close: () => void }) {
   }
   async function commit(next?: Binding) {
     try {
-      await save(original, next);
+      await save(automatic ? undefined : original, next);
+      if (id && active?.id === id && next?.id !== id) {
+        const destination = next ?? restored;
+        navigate(destination ? "/merged/" + destination.id : "/", { replace: true });
+      }
       close();
     } catch (e) {
       if (e instanceof Error && e.message.includes("circle_bindings_changed")) {
@@ -64,9 +91,10 @@ function EditBindings({ close }: { close: () => void }) {
       </DialogHeader>
       <fieldset disabled={saving} className="min-w-0 space-y-4">
         <div className="flex flex-wrap gap-2">
-          {bindings.map((b) => (
+          {groups.map((b) => (
             <Button
               key={b.id}
+              aria-pressed={id === b.id}
               variant={id === b.id ? "default" : "outline"}
               onClick={() => edit(b)}
             >
@@ -77,6 +105,11 @@ function EditBindings({ close }: { close: () => void }) {
             {t("circleNewLibrary")}
           </Button>
         </div>
+        {id && (
+          <p className="text-sm text-muted-foreground">
+            {t(automatic ? "circleAutomatic" : "circleCustomized")}
+          </p>
+        )}
         <label>
           {t("circleDisplayName")}
           <Input
@@ -121,9 +154,9 @@ function EditBindings({ close }: { close: () => void }) {
         ))}
         {error && <p role="alert">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
-          {id && (
+          {id && !automatic && (
             <Button variant="outline" onClick={() => commit()}>
-              {t("circleUnmerge")}
+              {restored ? t("circleRestoreAuto", { name: restored.name }) : t("circleUnmerge")}
             </Button>
           )}
           <Button
@@ -133,13 +166,15 @@ function EditBindings({ close }: { close: () => void }) {
               !name.trim() ||
               keys.length !== selected.length ||
               !compatible(selected) ||
-              bindings.some(
-                (b) => b.id !== id && b.name.toLowerCase() === name.trim().toLowerCase(),
-              )
+              (automatic &&
+                name.trim() === original?.name &&
+                keys.length === original.keys.length &&
+                keys.every((k) => original.keys.includes(k))) ||
+              groups.some((b) => b.id !== id && b.name.toLowerCase() === name.trim().toLowerCase())
             }
             onClick={() =>
               commit({
-                id: id || crypto.randomUUID(),
+                id: !automatic && id ? id : crypto.randomUUID(),
                 name: name.trim(),
                 plugin: selected[0].pluginID!,
                 keys,
@@ -153,19 +188,46 @@ function EditBindings({ close }: { close: () => void }) {
     </DialogContent>
   );
 }
+export type OrderSection = (
+  group: `circle:${string}`,
+  label: string,
+  entries: { key: string; label: string; node: ReactNode }[],
+) => { tool?: ReactNode; content: ReactNode; editing?: boolean };
+const defaultSection: OrderSection = (group, _label, entries) => ({
+  content:
+    group === "circle:sections" ? (
+      entries.map((e) => e.node)
+    ) : (
+      <ul className="bf-side-list">{entries.map((e) => e.node)}</ul>
+    ),
+});
 export function SharedSidebar({
+  hideServerSettings = false,
+  localSection,
+  orderSection = defaultSection,
+  compact = false,
   pathname,
   onNavigate,
 }: {
+  hideServerSettings?: boolean;
+  localSection?: ReactNode;
+  orderSection?: OrderSection;
+  compact?: boolean;
   pathname: string;
   onNavigate: () => void;
 }) {
   const t = useT();
   const { members, bindings, offline, refresh, bindingState, reloadBindings } = useDirectory();
   const [edit, setEdit] = useState(false);
-  function row(to: string, label: string, source?: string) {
+  const { manifest } = useSession();
+  function row(to: string, label: string, source?: string, pluginID?: string | null) {
+    const library = pluginID
+      ? (manifest?.libraries?.find((l) => l.pluginID === pluginID && l.title === label && l.icon) ??
+        manifest?.libraries?.find((l) => l.pluginID === pluginID && l.icon))
+      : undefined;
+    const Icon = libraryIcon(library?.icon);
     const avatar = source && localStorage.getItem("circles.avatar." + source);
-    const active = pathname === to;
+    const active = pathname === to || pathname.startsWith(to + "/");
     return (
       <li key={to}>
         <Link
@@ -176,37 +238,72 @@ export function SharedSidebar({
           to={to}
           onClick={onNavigate}
         >
-          <span className="bf-side-glyph">
-            {avatar ? (
-              <img src={avatar} alt="" className="size-5 rounded-full object-cover" />
-            ) : source ? (
-              <Server size={16} />
-            ) : (
-              <Layers size={17} />
-            )}
-          </span>
+          {Icon ? (
+            <span
+              aria-hidden
+              className="bf-side-tile"
+              style={library?.accent ? ({ "--tile": library.accent } as CSSProperties) : undefined}
+            >
+              <Icon className="size-4" strokeWidth={2.25} />
+            </span>
+          ) : (
+            <span className="bf-side-glyph">
+              {avatar ? (
+                <img src={avatar} alt="" className="size-5 rounded-full object-cover" />
+              ) : source ? (
+                <Server size={16} />
+              ) : (
+                <Layers size={17} />
+              )}
+            </span>
+          )}
           <span className="bf-side-label">{label}</span>
         </Link>
       </li>
     );
   }
-  return (
-    <>
+  const merged = orderSection(
+    "circle:merged",
+    t("circleMergedLibraries"),
+    mergedLibraries(members, bindings).map((b) => ({
+      key: b.id,
+      label: b.name,
+      node: row("/merged/" + b.id, b.name, undefined, b.plugin),
+    })),
+  );
+  const settings = (
+    <Link
+      className="bf-side-link"
+      title={t("circleServerSettings")}
+      to="/circles"
+      onClick={onNavigate}
+    >
+      <span className="bf-side-glyph">
+        <Settings2 size={16} />
+      </span>
+      <span className="bf-side-label">{t("circleServerSettings")}</span>
+    </Link>
+  );
+  const mergedSection = (
+    <div key="merged">
       <div className="bf-side-heading-row">
-        <h2 className="bf-side-heading">{t("circleMergedLibraries")}</h2>
-        <Dialog open={edit} onOpenChange={setEdit}>
-          <Button
-            disabled={bindingState !== "ready"}
-            aria-label={t("circleMergeLibraries")}
-            title={t("circleMergeLibraries")}
-            className="size-7 p-0"
-            variant="ghost"
-            onClick={() => setEdit(true)}
-          >
-            <Merge size={15} />
-          </Button>
-          {edit && <EditBindings close={() => setEdit(false)} />}
-        </Dialog>
+        <h2 className="bf-side-heading whitespace-normal! me-0!">{t("circleMergedLibraries")}</h2>
+        <div className="mt-4 flex items-center gap-0.5 [&_.bf-side-tool]:m-0!">
+          {merged.tool}
+          <Dialog open={edit} onOpenChange={setEdit}>
+            <Button
+              disabled={bindingState !== "ready"}
+              aria-label={t("circleMergeLibraries")}
+              title={t("circleMergeLibraries")}
+              className="size-7 p-0"
+              variant="ghost"
+              onClick={() => setEdit(true)}
+            >
+              <Merge size={15} />
+            </Button>
+            {edit && <EditBindings close={() => setEdit(false)} />}
+          </Dialog>
+        </div>
       </div>
       {bindingState === "failed" && (
         <div role="alert" className="px-2 text-sm">
@@ -216,33 +313,59 @@ export function SharedSidebar({
           </Button>
         </div>
       )}
-      <ul className="bf-side-list">{bindings.map((b) => row("/merged/" + b.id, b.name))}</ul>
-      {peers.map(({ name }) => (
-        <div key={name}>
-          <div className="bf-side-heading-row">
-            <h2 className="bf-side-heading">{name}</h2>
-            {offline.includes(name) && (
-              <Button variant="ghost" onClick={refresh}>
-                {t("circleRetry")}
-              </Button>
-            )}
-          </div>
-          <ul className="bf-side-list">
-            {members.filter((m) => m.source === name).map((m) => row(memberPath(m), m.title, name))}
-          </ul>
-        </div>
-      ))}
-      <Link
-        className="bf-side-link"
-        title={t("circleServerSettings")}
-        to="/circles"
-        onClick={onNavigate}
-      >
-        <span className="bf-side-glyph">
-          <Settings2 size={16} />
-        </span>
-        <span className="bf-side-label">{t("circleServerSettings")}</span>
-      </Link>
+      {merged.content}
+    </div>
+  );
+  const serverSections = peers.map(({ name, serverID }) => {
+    const list = orderSection(
+      `circle:peer:${serverID}`,
+      name,
+      members
+        .filter((m) => m.source === name)
+        .map((m) => ({
+          key: m.id,
+          label: m.title,
+          node: row(memberPath(m), m.title, name, m.pluginID),
+        })),
+    );
+    return {
+      key: "peer:" + serverID,
+      label: name,
+      node: (
+        <ServerSection
+          key={"peer:" + serverID}
+          serverID={serverID}
+          label={name}
+          compact={compact}
+          editing={list.editing}
+          tools={
+            <>
+              {list.tool}
+              {offline.includes(name) && (
+                <Button variant="ghost" onClick={refresh}>
+                  {t("circleRetry")}
+                </Button>
+              )}
+            </>
+          }
+        >
+          {list.content}
+          {peers.length === 1 && settings}
+        </ServerSection>
+      ),
+    };
+  });
+  const sections = orderSection("circle:sections", t("circleReorderSections"), [
+    { key: "merged", label: t("circleMergedLibraries"), node: mergedSection },
+    ...serverSections,
+    ...(localSection ? [{ key: "local", label: t("circleDevelopment"), node: localSection }] : []),
+  ]);
+  return (
+    <>
+      {sections.tool}
+      {sections.editing && <h2 className="bf-side-heading">{t("circleReorderSections")}</h2>}
+      {sections.content}
+      {peers.length > 1 && !hideServerSettings && settings}
     </>
   );
 }

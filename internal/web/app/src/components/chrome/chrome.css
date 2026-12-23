@@ -1916,12 +1916,42 @@
   background: var(--bg-root);
 }
 
-[data-register="viewer"] .bf-card:hover .bf-poster img {
-  transform: scale(1.04);
+/* Keep the full cover inside its frame, including while the frame lifts. */
+[data-register="viewer"] .bf-related-artwork .bf-card .bf-poster img {
+  object-fit: contain;
 }
 
-[data-register="viewer"] .bf-card:hover .bf-poster.bf-poster-intrinsic img {
-  transform: none;
+/* The cover moves independently so captions and pointer targets stay put. */
+[data-register="viewer"] .bf-related-artwork .bf-card .bf-poster {
+  --cover-shadow: color-mix(in oklab, var(--shadow-color) 35%, transparent);
+  box-shadow:
+    0 2px 4px -1px var(--cover-shadow),
+    0 5px 12px -4px var(--cover-shadow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-register="viewer"] .bf-related-artwork .bf-card:hover .bf-poster {
+    --cover-lift: -2px;
+    box-shadow:
+      0 3px 6px -2px var(--cover-shadow),
+      0 9px 18px -4px var(--cover-shadow);
+  }
+}
+
+[data-register="viewer"] .bf-related-artwork .bf-card:focus-visible .bf-poster {
+  --cover-lift: -2px;
+  box-shadow:
+    0 3px 6px -2px var(--cover-shadow),
+    0 9px 18px -4px var(--cover-shadow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-register="viewer"] .bf-related-artwork .bf-card .bf-poster {
+    translate: 0 var(--cover-lift, 0);
+    transition:
+      translate var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard);
+  }
 }
 
 [data-register="viewer"] .bf-card-copy {

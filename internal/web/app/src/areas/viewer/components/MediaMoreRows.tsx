@@ -102,11 +102,13 @@ export function MediaMoreRows({
         />
       )}
       {related.length > 0 && (
-        <SectionView
-          section={shelf("related", t("mediaDetailRelated"))}
-          items={related}
-          navigationID={`media:${mediaID}`}
-        />
+        <div className="bf-related-artwork">
+          <SectionView
+            section={shelf("related", t("mediaDetailRelated"))}
+            items={related}
+            navigationID={`media:${mediaID}`}
+          />
+        </div>
       )}
       {similar.length > 0 && (
         <SectionView

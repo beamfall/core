@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -179,5 +181,151 @@ func TestStopOnlyReleasesLastMatchingPlayback(t *testing.T) {
 	}
 	if o.stop(ctx, "one", "media", "fallback") || len(calls) != 0 {
 		t.Fatal("stop replay")
+	}
+}
+func TestProgressRequiresCurrentMatchingHandleAndPlayPolicy(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writes := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/manifest" {
+			_, _ = w.Write([]byte(`{"libraries":[{"id":"a","pluginID":"demo"}]}`))
+			return
+		}
+		if r.Header.Get("X-Beamfall-Profile") != "viewer" {
+			t.Error("lost profile binding")
+		}
+		var q struct{ Variables map[string]any }
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			t.Error(err)
+			return
+		}
+		if q.Variables["mediaID"] != nil {
+			if q.Variables["mediaID"] != "sample" || q.Variables["durationSeconds"] != float64(300) || q.Variables["positionSeconds"] != float64(123) {
+				t.Error("incorrect progress")
+			}
+			writes++
+			_, _ = w.Write([]byte(`{"data":{"reportPlayback":{"mediaID":"sample"}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"media":{"id":"sample","libraryID":"a"}}}`))
+	}))
+	defer srv.Close()
+	o := owner{client: srv.Client(), endpoint: srv.URL, profile: "viewer", pin: "peer", session: "active", streams: map[string]stream{"handle": {ID: "sample", Session: "active", Until: time.Now().Add(time.Hour), Duration: 300}}}
+	ctx := context.Background()
+	event := checkpoint{Key: "handle", PositionSeconds: 123, Paused: true, EventTimeMS: time.Now().UnixMilli()}
+	for _, mode := range []string{"direct", "fallback", "browse", "private"} {
+		if err := os.WriteFile("libraries.json", []byte(`{"peer":"peer","libraries":{"a":{"plugin":"demo","mode":"`+mode+`"}}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if o.progress(ctx, "other", "sample", event) || o.progress(ctx, "active", "wrong", event) {
+			t.Fatal("wrong binding")
+		}
+		bad := event
+		bad.PositionSeconds = 301
+		if o.progress(ctx, "active", "sample", bad) {
+			t.Fatal("invalid position")
+		}
+		if o.progress(ctx, "active", "sample", event) != (mode == "direct" || mode == "fallback") {
+			t.Fatal(mode)
+		}
+	}
+	if writes != 2 {
+		t.Fatalf("got %d writes", writes)
+	}
+}
+func TestOwnerSpecsReadOnlyProjection(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("libraries.json", []byte(`{"peer":"peer","libraries":{"a":{"plugin":"demo","mode":"browse"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/manifest":
+			_, _ = w.Write([]byte(`{"libraries":[{"id":"a","pluginID":"demo"}]}`))
+		case "/api/graphql":
+			var q struct{ Variables map[string]string }
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+				t.Error(err)
+				return
+			}
+			if q.Variables["mediaID"] == "sample" {
+				_, _ = w.Write([]byte(`{"data":{"mediaTracks":{"versions":[{"id":"private","label":"private","resolution":"4K","hdr":"hdr10","videoCodec":"hevc","audioTracks":[{"codec":"eac3","channels":6,"default":true,"language":"private"}]}]}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"media":{"id":"sample","libraryID":"a"}}}`))
+		default:
+			t.Error("unexpected negotiation")
+		}
+	}))
+	defer srv.Close()
+	o := owner{client: srv.Client(), endpoint: srv.URL, profile: "viewer", pin: "peer"}
+	r := httptest.NewRequest("GET", "/circles/specs/sample", nil)
+	w := httptest.NewRecorder()
+	if !o.specs(w, r, "sample") || w.Body.String() != `{"id":"sample","versions":[{"resolution":"4K","videoCodec":"hevc","hdr":"hdr10","audioTracks":[{"codec":"eac3","channels":6,"default":true}]}]}`+"\n" {
+		t.Fatalf("wrong projection %s", w.Body.String())
+	}
+	if o.specs(httptest.NewRecorder(), r, "other") {
+		t.Error("wrong subject accepted")
+	}
+	if err := os.WriteFile("libraries.json", []byte(`{"peer":"peer","libraries":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if o.specs(httptest.NewRecorder(), r, "sample") {
+		t.Error("withdrawn library accepted")
+	}
+}
+
+func TestPeerBookBindsPartsToStream(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("libraries.json", []byte(`{"peer":"peer","libraries":{"a":{"plugin":"demo","mode":"fallback"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var hls atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/manifest":
+			_, _ = w.Write([]byte(`{"libraries":[{"id":"a","pluginID":"demo"}]}`))
+		case "/api/graphql":
+			_, _ = w.Write([]byte(`{"data":{"media":{"id":"sample","libraryID":"a"}}}`))
+		case "/api/playback-info":
+			if hls.Load() {
+				_, _ = w.Write([]byte(`{"mediaClass":"audio","streams":[{"kind":"hls","url":"/api/media/hls/token/index.m3u8"}],"parts":[{"ordinal":0},{"ordinal":1}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"mediaClass":"audio","timeline":{"durationSeconds":80,"resumableAudio":true},"streams":[{"kind":"direct-play","url":"/api/media/direct/token"}],"parts":[{"ordinal":0,"selector":"a.first","startSeconds":0,"durationSeconds":80},{"ordinal":1,"selector":"b.second","startSeconds":80,"durationSeconds":20}]}`))
+		default:
+			t.Error(r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	o := owner{client: srv.Client(), endpoint: srv.URL, profile: "viewer", pin: "peer", session: "s", streams: map[string]stream{}}
+	r := httptest.NewRequest("POST", "/", strings.NewReader("{}"))
+	r.Header.Set("X-Circle-Session", "s")
+	w := httptest.NewRecorder()
+	if !o.play(w, r, "sample") {
+		t.Fatal("play rejected")
+	}
+	var got struct {
+		Parts           []audioPart
+		StopKey         string
+		DurationSeconds int
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	grant := o.streams[got.StopKey]
+	if len(got.Parts) != 2 || got.DurationSeconds != 100 || grant.Duration != 100 || !grant.Parts["b.second"] || grant.Parts["other"] {
+		t.Fatal("incomplete timeline or incorrect part grant")
+	}
+	hls.Store(true)
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("POST", "/", strings.NewReader("{}"))
+	var fallback struct {
+		Kind        string
+		PrimaryOnly bool
+		Parts       []audioPart
+	}
+	if !o.play(w, r, "sample") || json.Unmarshal(w.Body.Bytes(), &fallback) != nil || fallback.Kind != "hls" || !fallback.PrimaryOnly || len(fallback.Parts) != 0 {
+		t.Fatal("expected primary HLS fallback", w.Body.String())
 	}
 }

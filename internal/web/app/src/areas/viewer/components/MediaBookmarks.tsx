@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
 import { fetchClientPrefs } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import { type Bookmark, bookmarksFor } from "../lib/bookmarks";
@@ -16,9 +17,11 @@ const HEADING_ID = "bf-media-bookmarks";
 export function MediaBookmarks({
   mediaID,
   playable = true,
+  onPlayAt,
 }: {
   mediaID: string;
   playable?: boolean;
+  onPlayAt?: (seconds: number) => void;
 }) {
   const t = useT();
   const [read, setRead] = useState<{ mediaID: string; bookmarks: Bookmark[] } | null>(null);
@@ -53,7 +56,17 @@ export function MediaBookmarks({
           );
           return (
             <li key={`${bookmark.createdAtMS}:${bookmark.positionSeconds}`}>
-              {playable ? (
+              {playable && onPlayAt ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="bf-detail-chapter-row w-full"
+                  aria-label={t("bookmarkPlay", { time, note: bookmark.note })}
+                  onClick={() => onPlayAt(Math.floor(bookmark.positionSeconds))}
+                >
+                  {content}
+                </Button>
+              ) : playable ? (
                 <Link
                   to={`${mediaPath("watch", mediaID)}?t=${Math.floor(bookmark.positionSeconds)}`}
                   aria-label={t("bookmarkPlay", { time, note: bookmark.note })}

@@ -17,6 +17,7 @@ import {
 } from "../lib/libraryFolders";
 import { MAX_QUEUE } from "../lib/watchQueue";
 import type { HostedPlayerProps } from "../player/PlayerHost";
+import * as sourceQueue from "../player/SourceQueue";
 import { LibraryBrowsePage } from "./LibraryBrowsePage";
 
 vi.mock("../lib/libraryBrowse", async (importOriginal) => {
@@ -369,6 +370,37 @@ describe("Library folder view (CORE-2359)", () => {
     expect(await screen.findByRole("list", { name: "Folders" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Posters" })).toBeNull();
   });
+
+  it.each(["open", "next"])(
+    "recovers when a rescan removes the %s page",
+    async (which) => {
+      let total = 201;
+      vi.mocked(fetchLibraryFolder).mockImplementation(async (request) => {
+        const page = folderFor(request);
+        if (request.path !== "/a") return page;
+        return {
+          ...page,
+          total,
+          items: Array.from({ length: Math.min(200, total - request.offset) }, (_, i) =>
+            media(String(request.offset + i)),
+          ),
+        };
+      });
+      renderAt("/n/archive/all?view=folders&folder=%2Fa");
+      const more = await screen.findByRole("button", { name: "Load more" });
+      if (which === "next") total = 200;
+      fireEvent.click(more);
+      if (which === "open") {
+        await screen.findByText("Clip 200");
+        total = 200;
+        act(() => notifyEngagementChanged());
+      }
+      await waitFor(() => expect(more).not.toBeInTheDocument());
+      await screen.findByText("Clip 0");
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    },
+    20000,
+  );
 
   it("refreshes an open folder's cards when engagement changes", async () => {
     let engagement: SourceItem["engagement"];
@@ -924,6 +956,19 @@ describe("video click and watch layout (CORE-4977)", () => {
     expect((await openMixed()).getAttribute("href")).toBe("/media/v1");
   });
 
+  it("retires linked playback before starting an inline video", async () => {
+    const clear = vi.fn();
+    const spy = vi
+      .spyOn(sourceQueue, "useSourceQueue")
+      .mockReturnValue({ native: {}, start: vi.fn(), insert: vi.fn(), clear });
+    try {
+      window.localStorage.setItem("beamfall.libraryWatch.lib", "true");
+      fireEvent.click(await openMixed());
+      expect(clear).toHaveBeenCalledOnce();
+    } finally {
+      spy.mockRestore();
+    }
+  });
   it("plays beside the folders and keeps playing in another folder", async () => {
     const user = userEvent.setup();
     await openMixed();

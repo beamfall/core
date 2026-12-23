@@ -1,6 +1,9 @@
 import { getIdentityEpochSignal } from "@/lib/api";
+import { local } from "@/lib/circleDirectory";
 import type { SourceItem } from "@/lib/graphql/types";
 import { fetchLibraryItems, type LibraryItemsRequest } from "./libraryBrowse";
+import type { Copy } from "./sourceCatalog";
+import type { QueueFeed } from "./sourcePlayback";
 
 // The client-owned play queue behind Play all / Shuffle (CORE-1190). The queue
 // is the library query that produced it plus the items read so far; later
@@ -97,14 +100,16 @@ export async function startPlayQueue(
  * smaller still, then scans forward past IDs it already holds, so nothing is
  * skipped and nothing repeats.
  */
-async function loadMore(queue: PlayQueue): Promise<void> {
+async function loadMore(queue: PlayQueue, signal?: AbortSignal): Promise<void> {
   let offset = queue.fetched;
   // Progress writes land independently of these reads, so the set can shrink
   // again between a read and its retry: step back every time it does. The
   // bound only stops a set that keeps changing from holding the player.
   let stepsBack = MAX_STEPS_BACK;
   for (;;) {
-    const page = await fetchLibraryItems({ ...queue.request, limit: QUEUE_PAGE, offset });
+    const request = { ...queue.request, limit: QUEUE_PAGE, offset };
+    const page = await (signal ? fetchLibraryItems(request, signal) : fetchLibraryItems(request));
+    signal?.throwIfAborted();
     const shrunk = queue.total - page.total;
     queue.total = page.total;
     if (stepsBack > 0 && shrunk > 0 && offset > 0) {
@@ -239,4 +244,45 @@ export async function nextInPlayQueue(
   }
   queue.cursor = index;
   return queue.ids[index + 1] ?? "";
+}
+
+// Detach native Play All from the route on adoption. Each continuation
+// copies its cursor so aborting a read can never consume a page.
+export function snapshotAudioQueue(id: string) {
+  const active = activeQueue();
+  if (!active?.idSet.has(id)) return;
+  const clone = (q: PlayQueue): PlayQueue => ({
+    ...q,
+    ids: q.ids.slice(),
+    idSet: new Set(q.idSet),
+    titles: new Map(q.titles),
+    classes: new Map(q.classes),
+  });
+  const copies = (q: PlayQueue, at: number): Copy[] =>
+    q.ids
+      .slice(at)
+      .filter((key) => !q.classes.has(key) || q.classes.get(key) === "audio")
+      .map((key) => ({
+        source: local,
+        libraryTitle: "",
+        item: {
+          id: key,
+          title: q.titles.get(key) ?? "",
+          libraryID: q.request.libraryID,
+          mediaClass: "audio",
+        },
+      }));
+  function continuation(q: PlayQueue): QueueFeed | undefined {
+    if (q.done) return;
+    return async (signal) => {
+      signal.throwIfAborted();
+      if (q.epoch !== getIdentityEpochSignal()) return { items: [] };
+      const batch = clone(q);
+      await loadMore(batch, signal);
+      if (q.epoch !== getIdentityEpochSignal()) return { items: [] };
+      return { items: copies(batch, q.ids.length), more: continuation(batch) };
+    };
+  }
+  const snapshot = clone(active);
+  return { copies: copies(snapshot, 0), more: continuation(snapshot) };
 }

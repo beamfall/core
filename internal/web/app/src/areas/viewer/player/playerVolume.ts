@@ -1,4 +1,4 @@
-import { setListenerMuted } from "./listenerMute";
+import { listenerMuted, setListenerMuted } from "./listenerMute";
 
 // The listener's volume and mute (CORE-3078). Per device, not per Profile: kept
 // in localStorage so a mute survives the next item, a reload and the next visit.
@@ -37,4 +37,13 @@ export function applyPlayerVolume(video: HTMLMediaElement) {
   const saved = loadPlayerVolume();
   video.volume = saved.volume;
   if (saved.muted) setListenerMuted(video, true);
+}
+
+export function setPlayerVolume(video: HTMLMediaElement, next: number): PlayerVolume {
+  const volume = Math.max(0, Math.min(1, next));
+  video.volume = volume;
+  if (volume > 0) setListenerMuted(video, false);
+  const value = { volume, muted: listenerMuted(video) };
+  savePlayerVolume(value);
+  return value;
 }

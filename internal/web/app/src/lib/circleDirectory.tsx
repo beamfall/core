@@ -1,15 +1,67 @@
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
-import type { LibrarySummary, SourceItem } from "@/lib/graphql/types";
+import type { LibrarySummary, Section, SourceItem } from "@/lib/graphql/types";
 import { useSession } from "@/lib/session";
 import { useProfileBindings } from "./circleBindings";
 
 export const local = "Development";
-export const enabled = Boolean(import.meta.env.DEV && import.meta.env.VITE_CIRCLE_CONSOLE);
-type Peer = { serverID: string; name: string; prefix: string; console?: string; direct: string };
-export const peers: Peer[] = JSON.parse(
-  import.meta.env.VITE_CIRCLE_PEERS ??
-    '[{"serverID":"production","name":"Production","prefix":"/circles","direct":"http://127.0.0.1:18800"}]',
-);
+
+type Peer = {
+  proximity?: "lan" | "remote";
+  serverID: string;
+  name: string;
+  prefix: string;
+  console?: string;
+  direct: string;
+};
+function secureOrigin(value: string) {
+  const url = new URL(value);
+  return url.protocol === "https:" && url.origin === value;
+}
+
+// Only public display and routing data belong in the browser bundle.
+export function productionPeers(optIn?: string, raw?: string): Peer[] {
+  if (optIn !== "1" || !raw) return [];
+  try {
+    const list: Peer[] = JSON.parse(raw);
+    if (!Array.isArray(list) || !list.length || list.length > 32) return [];
+    const names = new Set([local, "local"]);
+    const ids = new Set(["local"]);
+    const prefixes = new Set<string>();
+    for (const p of list) {
+      if (
+        typeof p.name !== "string" ||
+        !p.name.trim() ||
+        p.name !== p.name.trim() ||
+        typeof p.serverID !== "string" ||
+        !/^[a-zA-Z0-9_-]+$/.test(p.serverID) ||
+        typeof p.prefix !== "string" ||
+        !/^\/circles(?:-[a-z0-9-]+)?$/.test(p.prefix) ||
+        !secureOrigin(p.direct) ||
+        (p.console !== undefined && !secureOrigin(p.console)) ||
+        names.has(p.name) ||
+        ids.has(p.serverID) ||
+        prefixes.has(p.prefix)
+      )
+        return [];
+      names.add(p.name);
+      ids.add(p.serverID);
+      prefixes.add(p.prefix);
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+export const peers: Peer[] = import.meta.env.DEV
+  ? JSON.parse(
+      import.meta.env.VITE_CIRCLE_PEERS ??
+        '[{"serverID":"production","name":"Production","prefix":"/circles","direct":"http://127.0.0.1:18800"}]',
+    )
+  : productionPeers(import.meta.env.VITE_CIRCLE_BRIDGE, import.meta.env.VITE_CIRCLE_PEERS);
+export const enabled = import.meta.env.DEV
+  ? Boolean(import.meta.env.VITE_CIRCLE_CONSOLE)
+  : peers.length > 0;
 const legacyIDs = new Map<string, string>([
   [local, "local"],
   ...peers.map((p) => [p.name, p.serverID] as [string, string]),
@@ -22,9 +74,29 @@ export function peer(source: string) {
 }
 export type Entry = Pick<
   SourceItem,
-  "id" | "title" | "libraryID" | "mediaClass" | "byline" | "year"
->;
-export type Library = Pick<LibrarySummary, "id" | "title" | "pluginID"> & { mode?: string };
+  | "browseTitleKey"
+  | "id"
+  | "title"
+  | "libraryID"
+  | "playsAlone"
+  | "mediaClass"
+  | "byline"
+  | "sequence"
+  | "index"
+  | "container"
+  | "year"
+  | "summary"
+  | "durationSeconds"
+  | "certification"
+  | "audienceScore"
+  | "engagement"
+> & { hasSpecs?: boolean };
+export type Library = Pick<LibrarySummary, "id" | "title" | "pluginID" | "icon"> & {
+  mode?: string;
+  indexed?: boolean;
+  stations?: boolean;
+  sections?: Section[];
+};
 export type Member = Library & { source: string };
 export type Binding = { id: string; name: string; plugin: string; keys: string[] };
 export type Catalog = { items: Entry[]; more: boolean; libraries: Record<string, Library> };
@@ -166,4 +238,46 @@ function DirectoryProvider({ profile, children }: { profile: string; children: R
       {children}
     </context.Provider>
   );
+}
+
+// Automatic groups are derived from the currently authorized directory only.
+export function mergeSuggestions(members: Member[], bindings: Binding[]) {
+  const groups = new Map<string, Member[]>();
+  for (const member of members) {
+    if (!member.pluginID || !member.title.trim()) continue;
+    const key = JSON.stringify([
+      member.pluginID,
+      member.title.trim().normalize("NFC").toLowerCase(),
+    ]);
+    const group = groups.get(key) ?? [];
+    group.push(member);
+    groups.set(key, group);
+  }
+  return [...groups.values()].filter(
+    (group) =>
+      compatible(group) &&
+      new Set(group.map((m) => m.source)).size === group.length &&
+      !bindings.some(
+        (b) => b.plugin === group[0].pluginID && group.some((m) => b.keys.includes(memberKey(m))),
+      ),
+  );
+}
+
+export function mergedLibraries(members: Member[], saved: Binding[]): Binding[] {
+  const result = [...saved];
+  for (const group of mergeSuggestions(members, saved)) {
+    const first = group[0];
+    const name = first.title.trim();
+    const plugin = first.pluginID!;
+    const normalized = name.normalize("NFC").toLowerCase();
+    if (saved.some((b) => b.name.trim().normalize("NFC").toLowerCase() === normalized)) continue;
+    // The route must survive changes in response order, and cannot collide with a stored ID.
+    const id =
+      "auto." +
+      Array.from(new TextEncoder().encode(JSON.stringify([plugin, normalized])), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("");
+    result.push({ id, name, plugin, keys: group.map(memberKey) });
+  }
+  return result;
 }
