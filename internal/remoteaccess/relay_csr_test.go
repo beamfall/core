@@ -29,7 +29,7 @@ func TestRelayCertificateRequestIssuesUsableBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyPath := filepath.Join(dir, selfSignedKeyFile)
-	before, err := os.ReadFile(keyPath)
+	before, err := os.ReadFile(keyPath) //nolint:gosec // path inside the test directory
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestRelayCertificateRequestIssuesUsableBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after, _ := os.ReadFile(keyPath); !bytes.Equal(before, after) || bytes.Contains(raw, []byte("PRIVATE")) {
+	if after, _ := os.ReadFile(keyPath); !bytes.Equal(before, after) || bytes.Contains(raw, []byte("PRIVATE")) { //nolint:gosec // path inside the test directory
 		t.Fatal("the request changed or exposed the identity key")
 	}
 	block, _ := pem.Decode(raw)

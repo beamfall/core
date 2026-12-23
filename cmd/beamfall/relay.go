@@ -43,7 +43,7 @@ func relayCommand(ctx context.Context, args []string, stdin io.Reader, stdout io
 	if len(args) == 0 {
 		return fmt.Errorf("relay subcommand is required\n\n%s", relayHelp)
 	}
-	command, args := args[0], args[1:]
+	command, args := args[0], args[1:] //nolint:gosec // an empty args returned above
 	dataDir := config.Default().DataDir
 	if value := os.Getenv("BEAMFALL_DATA_DIR"); value != "" {
 		dataDir = value

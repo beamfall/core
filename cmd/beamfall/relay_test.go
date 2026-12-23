@@ -35,7 +35,7 @@ func relayConnectionFile(t *testing.T, endpoint, hostname string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(config.RelayConnection{
+	raw, err := json.Marshal(config.RelayConnection{ //nolint:gosec // fake secret in a test connection file
 		Version: 1, Endpoint: endpoint, Hostname: hostname, Secret: testRelaySecret,
 		CA: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
 	})
