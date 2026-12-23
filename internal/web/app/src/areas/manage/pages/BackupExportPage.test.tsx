@@ -442,6 +442,7 @@ describe("BackupExportPage", () => {
     });
 
     renderPage();
+    await user.click(screen.getByRole("heading", { name: "Metadata export" }));
     await user.click(screen.getByRole("button", { name: "Generate export" }));
     await waitFor(() => expect(signals).toHaveLength(1));
     expect(signals[0]?.aborted).toBe(false);
@@ -469,6 +470,7 @@ describe("BackupExportPage", () => {
     const { unmount } = renderPage();
     await user.type(screen.getByLabelText("Destination"), "/backups");
     await user.click(screen.getByRole("button", { name: "Load history" }));
+    await user.click(screen.getByRole("heading", { name: "Metadata export" }));
     await user.click(screen.getByRole("button", { name: "Generate export" }));
     await waitFor(() => expect(pending.signals).toHaveLength(1));
     await waitFor(() => expect(exportSignals).toHaveLength(1));
@@ -675,6 +677,7 @@ describe("BackupExportPage", () => {
     it("keeps the update gate soft by default", async () => {
       renderPage();
       expect(await screen.findByText("No open backup incidents.")).toBeVisible();
+      await userEvent.setup().click(screen.getByRole("heading", { name: "Before an update" }));
       const toggle = screen.getByRole("switch", { name: "Require a verified backup" });
       expect(toggle).toHaveAttribute("aria-checked", "false");
       expect(toggle).toHaveAttribute("data-upgrade-gate", "soft");
@@ -708,7 +711,8 @@ describe("BackupExportPage", () => {
       const user = userEvent.setup();
       mockSetGate.mockResolvedValue({ ...QUIET_STATUS, upgradeGate: "hard" });
       renderPage();
-      const toggle = await screen.findByRole("switch", { name: "Require a verified backup" });
+      await user.click(await screen.findByRole("heading", { name: "Before an update" }));
+      const toggle = screen.getByRole("switch", { name: "Require a verified backup" });
       await waitFor(() => expect(toggle).toBeEnabled());
       await user.click(toggle);
       expect(mockSetGate).toHaveBeenCalledWith("hard");

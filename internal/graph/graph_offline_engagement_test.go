@@ -206,9 +206,13 @@ func TestPlaysWithWatchHistoryOffAreTerminalAndSilent(t *testing.T) {
 		`"positionSeconds":40`, `"positionSeconds":120`,
 		`"positionSeconds":60,"paused":true`, `"positionSeconds":120,"finished":true`,
 	} {
-		body := fmt.Sprintf(`{"query":"mutation R($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int, $paused: Boolean, $finished: Boolean){ reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, paused: $paused, finished: $finished){ positionSeconds } }","variables":{"mediaID":"media-alpha","durationSeconds":120,%s}}`, report)
-		if _, errs := post(t, h, body, authorizeViewer); len(errs) != 0 {
+		body := fmt.Sprintf(`{"query":"mutation R($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int, $paused: Boolean, $finished: Boolean){ reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, paused: $paused, finished: $finished){ mediaID positionSeconds } }","variables":{"mediaID":"media-alpha","durationSeconds":120,%s}}`, report)
+		data, errs := post(t, h, body, authorizeViewer)
+		if len(errs) != 0 {
 			t.Fatalf("reportPlayback(%s) errors = %#v", report, errs)
+		}
+		if !strings.Contains(string(data["reportPlayback"]), `"mediaID":"media-alpha"`) {
+			t.Fatalf("reportPlayback(%s) = %s, want the reported item's ID", report, data["reportPlayback"])
 		}
 	}
 	if obs.count() != 0 {

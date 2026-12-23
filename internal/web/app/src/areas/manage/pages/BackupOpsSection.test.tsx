@@ -159,7 +159,8 @@ describe("BackupOpsSection", () => {
       </I18nProvider>,
     );
 
-    const toggle = await screen.findByRole("switch", { name: "Exiger une sauvegarde vérifiée" });
+    await user.click(await screen.findByRole("heading", { name: "Avant une mise à jour" }));
+    const toggle = screen.getByRole("switch", { name: "Exiger une sauvegarde vérifiée" });
     await waitFor(() => expect(toggle).toBeEnabled());
 
     await user.click(toggle);

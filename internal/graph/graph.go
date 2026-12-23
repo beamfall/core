@@ -6131,7 +6131,9 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 	}
 	if !recorded {
 		// Nothing was written, so no page has anything to reload.
+		// The answer still names the item, which has no row of its own.
 		h.clearPlaybackPaused(scope, media.ID)
+		priorProgress.ProfileID, priorProgress.MediaID = scope.ProfileID, media.ID
 		return priorProgress, nil
 	}
 	paused := report.Paused != nil && *report.Paused && !finished
