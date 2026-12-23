@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	sdk "github.com/beamfall/plugin-sdk"
@@ -597,5 +598,93 @@ func TestBFPManifestSkinsAndScheduleEventValidation(t *testing.T) {
 	}
 	if len(AllowedBFPEvents()) != 7 {
 		t.Fatalf("AllowedBFPEvents len = %d, want 7", len(AllowedBFPEvents()))
+	}
+}
+
+func TestBFPWorkerRuntime(t *testing.T) {
+	bundle := sampleBFPBundle()
+	workers := map[string][]byte{
+		"workers/darwin-arm64/worker": []byte("#!/bin/sh\necho darwin-worker\n"),
+		"workers/linux-amd64/worker":  []byte("#!/bin/sh\necho linux-worker\n"),
+	}
+	raw, err := BuildBFPWorker(bundle, workers, []string{"outbound", "read-catalog"}, BFPBuildOptions{
+		Outbound: []string{"https://api.example.com"},
+	})
+	if err != nil {
+		t.Fatalf("BuildBFPWorker: %v", err)
+	}
+	pkg, err := ParseBFP(raw)
+	if err != nil {
+		t.Fatalf("ParseBFP(worker): %v", err)
+	}
+	if pkg.Manifest.Runtime != BFPRuntimeWorker {
+		t.Fatalf("Manifest.Runtime = %q, want %q", pkg.Manifest.Runtime, BFPRuntimeWorker)
+	}
+	if pkg.Manifest.ABIVersion != BFPABIVersion {
+		t.Fatalf("Manifest.ABIVersion = %d, want %d", pkg.Manifest.ABIVersion, BFPABIVersion)
+	}
+	if len(pkg.WasmBytes) != 0 {
+		t.Fatalf("WasmBytes len = %d, want 0", len(pkg.WasmBytes))
+	}
+	if len(pkg.WorkerBytes) != 2 {
+		t.Fatalf("WorkerBytes len = %d, want 2", len(pkg.WorkerBytes))
+	}
+	for path, want := range workers {
+		if got := pkg.WorkerBytes[path]; !bytes.Equal(got, want) {
+			t.Fatalf("WorkerBytes[%q] = %q, want %q", path, got, want)
+		}
+	}
+
+	// Reject invalid worker entry paths.
+	for _, badPath := range []string{
+		"workers/bad/worker",
+		"workers/linux-amd64/other",
+		"workers/linux-amd64/worker.exe",
+		"workers/../worker",
+	} {
+		if _, err := BuildBFPWorker(bundle, map[string][]byte{badPath: []byte("bin")}, nil, BFPBuildOptions{}); !errors.Is(err, ErrInvalidBFP) {
+			t.Fatalf("BuildBFPWorker(%q) err = %v, want ErrInvalidBFP", badPath, err)
+		}
+	}
+
+	// Reject empty worker binary.
+	if _, err := BuildBFPWorker(bundle, map[string][]byte{"workers/linux-amd64/worker": {}}, nil, BFPBuildOptions{}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("BuildBFPWorker(empty) err = %v, want ErrInvalidBFP", err)
+	}
+
+	// Reject worker manifest missing workers/<goos>-<goarch>/worker entry.
+	noWorkerZip := rewriteZIPForTest(t, raw, func(name string, data []byte) (string, []byte) {
+		if strings.HasPrefix(name, "workers/") {
+			return "", nil
+		}
+		return name, data
+	}, "", nil)
+	if _, err := ParseBFP(noWorkerZip); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("ParseBFP(worker without binary) err = %v, want ErrInvalidBFP", err)
+	}
+
+	// Reject worker manifest declaring WASM fields.
+	badManifest := BFPManifest{
+		FormatVersion: BFPFormatVersion,
+		PluginID:      string(bundle.ID),
+		Version:       bundle.Version,
+		SDKFloor:      bundle.SDKFloor,
+		SDKCeiling:    bundle.SDKCeiling,
+		Runtime:       BFPRuntimeWorker,
+		ABIVersion:    BFPABIVersion,
+		WasmEntry:     BFPWasmPath,
+	}
+	if err := badManifest.Validate(); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("worker manifest with wasmEntry Validate() = %v, want ErrInvalidBFP", err)
+	}
+
+	// Reject declarative archive carrying a worker entry.
+	declRaw, err := BuildBFP(bundle, nil, nil)
+	if err != nil {
+		t.Fatalf("BuildBFP(declarative): %v", err)
+	}
+	declWithWorker := rewriteZIPForTest(t, declRaw, nil, "workers/linux-amd64/worker", []byte("bin"))
+	if _, err := ParseBFP(declWithWorker); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("ParseBFP(declarative with worker) err = %v, want ErrInvalidBFP", err)
 	}
 }

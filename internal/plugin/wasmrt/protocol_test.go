@@ -19,6 +19,8 @@ func TestCapabilityForOperationNewOps(t *testing.T) {
 		{op: OpLiveLineup, wantCap: "live-source"},
 		{op: OpLiveSchedule, wantCap: "live-source"},
 		{op: OpLiveResolve, wantCap: "live-source"},
+		{op: OpScrobbleSubmit, wantCap: "scrobble"},
+		{op: OpImportItems, wantCap: "importer"},
 	}
 	for _, tc := range tests {
 		got, err := CapabilityForOperation(tc.op)
@@ -159,5 +161,66 @@ func TestProtocolNewOpPayloadsRoundTrip(t *testing.T) {
 	}, &resolveResp)
 	if resolveResp.URL != "https://origin.example.com/stream.m3u8" || len(resolveResp.Headers) != 1 {
 		t.Fatalf("LiveResolveResponse round-trip mismatch: %+v", resolveResp)
+	}
+
+	var scrobbleReq ScrobbleSubmitRequest
+	assertRoundTrip("ScrobbleSubmitRequest", ScrobbleSubmitRequest{
+		Event:       "playback.watched",
+		MediaID:     "media-42",
+		ProfileID:   "profile-1",
+		Title:       "Example Film",
+		Year:        2025,
+		ExternalIDs: map[string]string{"imdb": "tt1234567"},
+		Progress:    1.0,
+		DurationSec: 5400,
+		OccurredAt:  now,
+	}, &scrobbleReq)
+	if scrobbleReq.Event != "playback.watched" || scrobbleReq.MediaID != "media-42" || !scrobbleReq.OccurredAt.Equal(now) {
+		t.Fatalf("ScrobbleSubmitRequest round-trip mismatch: %+v", scrobbleReq)
+	}
+
+	var scrobbleResp ScrobbleSubmitResponse
+	assertRoundTrip("ScrobbleSubmitResponse", ScrobbleSubmitResponse{
+		Accepted: true,
+		Status:   "scrobbled",
+		Summary:  "recorded",
+	}, &scrobbleResp)
+	if !scrobbleResp.Accepted || scrobbleResp.Status != "scrobbled" {
+		t.Fatalf("ScrobbleSubmitResponse round-trip mismatch: %+v", scrobbleResp)
+	}
+
+	var importReq ImportItemsRequest
+	assertRoundTrip("ImportItemsRequest", ImportItemsRequest{
+		ImporterID: "plex",
+		SourcePath: "/exports/plex.xml",
+		Categories: []string{"watch-state", "ratings"},
+		Cursor:     "page-2",
+		Limit:      100,
+		DryRun:     true,
+	}, &importReq)
+	if importReq.ImporterID != "plex" || !importReq.DryRun || len(importReq.Categories) != 2 {
+		t.Fatalf("ImportItemsRequest round-trip mismatch: %+v", importReq)
+	}
+
+	var importResp ImportItemsResponse
+	assertRoundTrip("ImportItemsResponse", ImportItemsResponse{
+		Items: []ImportItemInput{
+			{
+				ExternalID:  "ext-1",
+				Title:       "Imported Show",
+				MediaClass:  "video",
+				Year:        2024,
+				Played:      true,
+				Progress:    1.0,
+				Starred:     true,
+				ExternalIDs: map[string]string{"tmdb": "999"},
+			},
+		},
+		NextCursor: "page-3",
+		HasMore:    true,
+		Summary:    "1 item",
+	}, &importResp)
+	if len(importResp.Items) != 1 || !importResp.HasMore || importResp.NextCursor != "page-3" {
+		t.Fatalf("ImportItemsResponse round-trip mismatch: %+v", importResp)
 	}
 }

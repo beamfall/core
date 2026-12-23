@@ -37,6 +37,8 @@ const (
 	OpLiveLineup           = "live_lineup"
 	OpLiveSchedule         = "live_schedule"
 	OpLiveResolve          = "live_resolve"
+	OpScrobbleSubmit       = "scrobble_submit"
+	OpImportItems          = "import_items"
 )
 
 var operationCapabilities = map[string]string{
@@ -61,6 +63,8 @@ var operationCapabilities = map[string]string{
 	OpLiveLineup:           "live-source",
 	OpLiveSchedule:         "live-source",
 	OpLiveResolve:          "live-source",
+	OpScrobbleSubmit:       "scrobble",
+	OpImportItems:          "importer",
 }
 
 // CapabilityForOperation returns the .bfp manifest capability required to
@@ -413,4 +417,55 @@ type LiveResolveResponse struct {
 	PeerBindingID string             `json:"peerBindingID,omitempty"`
 	RequestTarget string             `json:"requestTarget,omitempty"`
 	Headers       []LiveOriginHeader `json:"headers,omitempty"`
+}
+
+// ScrobbleSubmitRequest encodes inputs for OpScrobbleSubmit.
+type ScrobbleSubmitRequest struct {
+	Event       string            `json:"event"`
+	MediaID     string            `json:"mediaID,omitempty"`
+	ProfileID   string            `json:"profileID,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Year        int               `json:"year,omitempty"`
+	ExternalIDs map[string]string `json:"externalIDs,omitempty"`
+	Progress    float64           `json:"progress,omitempty"`
+	DurationSec int               `json:"durationSec,omitempty"`
+	OccurredAt  time.Time         `json:"occurredAt"`
+}
+
+// ScrobbleSubmitResponse encodes outputs for OpScrobbleSubmit.
+type ScrobbleSubmitResponse struct {
+	Accepted bool   `json:"accepted"`
+	Status   string `json:"status,omitempty"`
+	Summary  string `json:"summary,omitempty"`
+}
+
+// ImportItemInput encodes one item descriptor for OpImportItems.
+type ImportItemInput struct {
+	ExternalID  string            `json:"externalID,omitempty"`
+	Title       string            `json:"title"`
+	MediaClass  string            `json:"mediaClass,omitempty"`
+	Year        int               `json:"year,omitempty"`
+	Played      bool              `json:"played,omitempty"`
+	Progress    float64           `json:"progress,omitempty"`
+	Starred     bool              `json:"starred,omitempty"`
+	ExternalIDs map[string]string `json:"externalIDs,omitempty"`
+	Fields      map[string]any    `json:"fields,omitempty"`
+}
+
+// ImportItemsRequest encodes inputs for OpImportItems.
+type ImportItemsRequest struct {
+	ImporterID string   `json:"importerID"`
+	SourcePath string   `json:"sourcePath,omitempty"`
+	Categories []string `json:"categories,omitempty"`
+	Cursor     string   `json:"cursor,omitempty"`
+	Limit      int      `json:"limit,omitempty"`
+	DryRun     bool     `json:"dryRun,omitempty"`
+}
+
+// ImportItemsResponse encodes outputs for OpImportItems.
+type ImportItemsResponse struct {
+	Items      []ImportItemInput `json:"items,omitempty"`
+	NextCursor string            `json:"nextCursor,omitempty"`
+	HasMore    bool              `json:"hasMore,omitempty"`
+	Summary    string            `json:"summary,omitempty"`
 }

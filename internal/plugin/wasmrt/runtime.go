@@ -122,9 +122,11 @@ type Host struct {
 	telemetry *telemetryStore
 	breaker   *circuitBreakerRegistry
 
-	mu      sync.RWMutex
-	closed  bool
-	modules map[sdk.ID]loadedModule
+	mu         sync.RWMutex
+	closed     bool
+	modules    map[sdk.ID]loadedModule
+	nextInvSeq uint64
+	inFlight   map[sdk.ID]map[uint64]context.CancelFunc
 }
 
 // NewHost initializes a sandboxed wazero runtime with memory caps, context
@@ -168,6 +170,7 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		telemetry: newTelemetryStore(),
 		breaker:   newCircuitBreakerRegistry(opts.CircuitBreakerThreshold, opts.CircuitBreakerCooldown, nil),
 		modules:   map[sdk.ID]loadedModule{},
+		inFlight:  map[sdk.ID]map[uint64]context.CancelFunc{},
 	}, nil
 }
 
@@ -349,6 +352,64 @@ func (h *Host) UnloadModule(ctx context.Context, pluginID sdk.ID) error {
 	return nil
 }
 
+// RevokePlugin implements ADR-0241 D5.2 Live Revocation Halt: it immediately
+// cancels all in-flight invocation contexts for pluginID (with no drain) and
+// unloads its compiled module.
+func (h *Host) RevokePlugin(pluginID string) error {
+	if h == nil || pluginID == "" {
+		return nil
+	}
+	id := sdk.ID(pluginID)
+	h.mu.Lock()
+	cancels := h.inFlight[id]
+	delete(h.inFlight, id)
+	prev, ok := h.modules[id]
+	delete(h.modules, id)
+	h.mu.Unlock()
+
+	for _, cancel := range cancels {
+		if cancel != nil {
+			cancel()
+		}
+	}
+	h.breaker.reset(id)
+	if ok && prev.compiled != nil {
+		return prev.compiled.Close(context.Background())
+	}
+	return nil
+}
+
+func (h *Host) registerInFlight(pluginID sdk.ID, cancel context.CancelFunc) (uint64, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return 0, false
+	}
+	if _, ok := h.modules[pluginID]; !ok {
+		return 0, false
+	}
+	h.nextInvSeq++
+	seq := h.nextInvSeq
+	m := h.inFlight[pluginID]
+	if m == nil {
+		m = make(map[uint64]context.CancelFunc)
+		h.inFlight[pluginID] = m
+	}
+	m[seq] = cancel
+	return seq, true
+}
+
+func (h *Host) unregisterInFlight(pluginID sdk.ID, seq uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if m := h.inFlight[pluginID]; m != nil {
+		delete(m, seq)
+		if len(m) == 0 {
+			delete(h.inFlight, pluginID)
+		}
+	}
+}
+
 // HasCapability reports whether pluginID is loaded and declares capability.
 func (h *Host) HasCapability(pluginID sdk.ID, capability string) bool {
 	if h == nil {
@@ -480,6 +541,12 @@ func (h *Host) invokeWithOutputLimit(
 
 	callCtx, cancel := context.WithTimeout(ctx, h.opts.Timeout)
 	defer cancel()
+
+	invSeq, stillLoaded := h.registerInFlight(pluginID, cancel)
+	if !stillLoaded {
+		return fmt.Errorf("%w: %s", ErrModuleNotLoaded, pluginID)
+	}
+	defer h.unregisterInFlight(pluginID, invSeq)
 
 	// Top-level invocations acquire from h.sem; nested depth-1 child extension
 	// invocations already run inside an admitted parent invocation slot.

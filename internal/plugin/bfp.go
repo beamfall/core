@@ -34,12 +34,14 @@ const (
 
 	BFPRuntimeDeclarative = "declarative"
 	BFPRuntimeWasmWASIV1  = "wasm-wasi-v1"
+	BFPRuntimeWorker      = "worker"
 
 	// MaxBFPArchiveBytes caps the outer ZIP size accepted for install/sideload.
 	MaxBFPArchiveBytes  = 32 << 20
 	MaxBFPManifestBytes = 64 << 10
 	MaxBFPBundleBytes   = 4 << 20
 	MaxBFPWasmBytes     = 24 << 20
+	MaxBFPWorkerBytes   = 24 << 20
 
 	// MaxBFPSchedules caps scheduled task declarations per .bfp package.
 	MaxBFPSchedules = 16
@@ -52,11 +54,12 @@ const (
 )
 
 var (
-	bfpZIPMagic    = []byte{'P', 'K', 0x03, 0x04}
-	bfpWasmMagic   = []byte{0x00, 'a', 's', 'm'}
-	bfpEpoch       = time.Unix(0, 0).UTC()
-	bfpSkinTokenRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
-	bfpHexColorRe  = regexp.MustCompile(`^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`)
+	bfpZIPMagic      = []byte{'P', 'K', 0x03, 0x04}
+	bfpWasmMagic     = []byte{0x00, 'a', 's', 'm'}
+	bfpEpoch         = time.Unix(0, 0).UTC()
+	bfpSkinTokenRe   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
+	bfpHexColorRe    = regexp.MustCompile(`^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`)
+	bfpWorkerEntryRe = regexp.MustCompile(`^workers/[a-z0-9]+-[a-z0-9]+/worker$`)
 	allowedBFPCaps = []string{
 		"action",
 		"event",
@@ -175,69 +178,82 @@ func (m BFPManifest) Validate() error {
 		if m.WasmEntry != BFPWasmPath {
 			return fmt.Errorf("%w: wasmEntry must be %q", ErrInvalidBFP, BFPWasmPath)
 		}
-		caps, err := normalizeBFPCapabilities(m.Capabilities, true)
-		if err != nil {
-			return err
+		return m.validateExecutableFields()
+	case BFPRuntimeWorker:
+		if m.ABIVersion != BFPABIVersion {
+			return fmt.Errorf("%w: unsupported worker ABI version %d", ErrInvalidBFP, m.ABIVersion)
 		}
-		hasCap := make(map[string]bool, len(caps))
-		for _, capName := range caps {
-			hasCap[capName] = true
+		if m.WasmEntry != "" || m.WasmSHA256 != "" {
+			return fmt.Errorf("%w: worker package cannot declare WASM entry or digest", ErrInvalidBFP)
 		}
-		if len(m.ViewerSurfaces) > 0 {
-			if !hasCap["surface"] {
-				return fmt.Errorf("%w: viewerSurfaces requires %q capability", ErrInvalidBFP, "surface")
-			}
-			if err := validateViewerSurfaces(m.PluginID, m.ViewerSurfaces); err != nil {
-				return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
-			}
-		}
-		if len(m.Outbound) > 0 {
-			if !hasCap["outbound"] {
-				return fmt.Errorf("%w: outbound requires %q capability", ErrInvalidBFP, "outbound")
-			}
-			for _, rawOrigin := range m.Outbound {
-				if _, err := NormalizeOutboundOrigin(rawOrigin); err != nil {
-					return fmt.Errorf("%w: invalid outbound origin %q: %v", ErrInvalidBFP, rawOrigin, err)
-				}
-			}
-		}
-		if len(m.ExtensionPoints) > 0 && len(m.Extends) > 0 {
-			return fmt.Errorf("%w: extensionPoints and extends are mutually exclusive (depth-1 invariant)", ErrInvalidBFP)
-		}
-		if len(m.ExtensionPoints) > 0 || len(m.Extends) > 0 {
-			if !hasCap["extension"] {
-				return fmt.Errorf("%w: extensions require %q capability", ErrInvalidBFP, "extension")
-			}
-		}
-		declaredPerms := make(map[string]bool, len(m.Permissions))
-		for _, perm := range m.Permissions {
-			declaredPerms[perm.Kind] = true
-		}
-		requireDeclared := len(m.Permissions) > 0
-		if err := validateExtensionPoints(m.PluginID, m.Version, declaredPerms, requireDeclared, m.ExtensionPoints); err != nil {
-			return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
-		}
-		if err := validateExtensionBindings(m.PluginID, declaredPerms, requireDeclared, m.Extends); err != nil {
-			return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
-		}
-		if len(m.Schedules) > 0 {
-			if !hasCap["schedule"] {
-				return fmt.Errorf("%w: schedules require %q capability", ErrInvalidBFP, "schedule")
-			}
-			if err := validateBFPSchedules(m.PluginID, m.Schedules); err != nil {
-				return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
-			}
-		}
-		if len(m.EventSubscriptions) > 0 {
-			if !hasCap["event"] {
-				return fmt.Errorf("%w: eventSubscriptions require %q capability", ErrInvalidBFP, "event")
-			}
-			if _, err := normalizeBFPEventSubscriptions(m.EventSubscriptions); err != nil {
-				return err
-			}
-		}
+		return m.validateExecutableFields()
 	default:
 		return fmt.Errorf("%w: unknown runtime %q", ErrInvalidBFP, m.Runtime)
+	}
+	return nil
+}
+
+func (m BFPManifest) validateExecutableFields() error {
+	caps, err := normalizeBFPCapabilities(m.Capabilities, true)
+	if err != nil {
+		return err
+	}
+	hasCap := make(map[string]bool, len(caps))
+	for _, capName := range caps {
+		hasCap[capName] = true
+	}
+	if len(m.ViewerSurfaces) > 0 {
+		if !hasCap["surface"] {
+			return fmt.Errorf("%w: viewerSurfaces requires %q capability", ErrInvalidBFP, "surface")
+		}
+		if err := validateViewerSurfaces(m.PluginID, m.ViewerSurfaces); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
+		}
+	}
+	if len(m.Outbound) > 0 {
+		if !hasCap["outbound"] {
+			return fmt.Errorf("%w: outbound requires %q capability", ErrInvalidBFP, "outbound")
+		}
+		for _, rawOrigin := range m.Outbound {
+			if _, err := NormalizeOutboundOrigin(rawOrigin); err != nil {
+				return fmt.Errorf("%w: invalid outbound origin %q: %v", ErrInvalidBFP, rawOrigin, err)
+			}
+		}
+	}
+	if len(m.ExtensionPoints) > 0 && len(m.Extends) > 0 {
+		return fmt.Errorf("%w: extensionPoints and extends are mutually exclusive (depth-1 invariant)", ErrInvalidBFP)
+	}
+	if len(m.ExtensionPoints) > 0 || len(m.Extends) > 0 {
+		if !hasCap["extension"] {
+			return fmt.Errorf("%w: extensions require %q capability", ErrInvalidBFP, "extension")
+		}
+	}
+	declaredPerms := make(map[string]bool, len(m.Permissions))
+	for _, perm := range m.Permissions {
+		declaredPerms[perm.Kind] = true
+	}
+	requireDeclared := len(m.Permissions) > 0
+	if err := validateExtensionPoints(m.PluginID, m.Version, declaredPerms, requireDeclared, m.ExtensionPoints); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
+	}
+	if err := validateExtensionBindings(m.PluginID, declaredPerms, requireDeclared, m.Extends); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
+	}
+	if len(m.Schedules) > 0 {
+		if !hasCap["schedule"] {
+			return fmt.Errorf("%w: schedules require %q capability", ErrInvalidBFP, "schedule")
+		}
+		if err := validateBFPSchedules(m.PluginID, m.Schedules); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidBFP, err)
+		}
+	}
+	if len(m.EventSubscriptions) > 0 {
+		if !hasCap["event"] {
+			return fmt.Errorf("%w: eventSubscriptions require %q capability", ErrInvalidBFP, "event")
+		}
+		if _, err := normalizeBFPEventSubscriptions(m.EventSubscriptions); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -256,12 +272,13 @@ func validateScorerThreshold(threshold float64) error {
 }
 
 // BFPPackage holds the validated manifest, Bundle declaration, and optional WASM
-// payload decoded from a .bfp ZIP archive.
+// or worker payload decoded from a .bfp ZIP archive.
 type BFPPackage struct {
-	Manifest  BFPManifest
-	Bundle    Bundle
-	WasmBytes []byte
-	RawBytes  []byte
+	Manifest    BFPManifest
+	Bundle      Bundle
+	WasmBytes   []byte
+	WorkerBytes map[string][]byte
+	RawBytes    []byte
 }
 
 // BFPBuildOptions configures optional capability-gated manifest metadata inside a .bfp archive.
@@ -303,20 +320,74 @@ func BuildBFP(bundle Bundle, wasmBytes []byte, capabilities []string) ([]byte, e
 // BuildBFPWithOptions packages a validated Bundle, optional compiled WASI module,
 // and optional capability-gated manifest metadata into a deterministic .bfp ZIP archive.
 func BuildBFPWithOptions(bundle Bundle, wasmBytes []byte, capabilities []string, opts BFPBuildOptions) ([]byte, error) {
-	if err := sdk.ValidateBundle(bundle); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidBFP, err)
-	}
-	normalizedCaps, err := normalizeBFPCapabilities(capabilities, len(wasmBytes) > 0)
+	manifest, err := newBaseBFPManifest(bundle, capabilities, len(wasmBytes) > 0, opts)
 	if err != nil {
 		return nil, err
+	}
+	var extra map[string][]byte
+	if len(wasmBytes) > 0 {
+		if len(wasmBytes) > MaxBFPWasmBytes {
+			return nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrOversizedBFP, BFPWasmPath, MaxBFPWasmBytes)
+		}
+		if len(wasmBytes) < len(bfpWasmMagic) || !bytes.Equal(wasmBytes[:len(bfpWasmMagic)], bfpWasmMagic) {
+			return nil, fmt.Errorf("%w: %s lacks WASM magic header", ErrInvalidBFP, BFPWasmPath)
+		}
+		sum := sha256.Sum256(wasmBytes)
+		manifest.Runtime = BFPRuntimeWasmWASIV1
+		manifest.WasmEntry = BFPWasmPath
+		manifest.WasmSHA256 = hex.EncodeToString(sum[:])
+		manifest.ABIVersion = BFPABIVersion
+		extra = map[string][]byte{BFPWasmPath: wasmBytes}
+	}
+	return encodeBFPArchive(bundle, manifest, extra)
+}
+
+// BuildBFPWorker packages a validated Bundle, one or more per-platform worker
+// executables (keyed by "workers/<goos>-<goarch>/worker"), and optional
+// capability-gated manifest metadata into a deterministic .bfp ZIP archive.
+func BuildBFPWorker(bundle Bundle, workers map[string][]byte, capabilities []string, opts BFPBuildOptions) ([]byte, error) {
+	if len(workers) == 0 {
+		return nil, fmt.Errorf("%w: worker package requires at least one workers/<goos>-<goarch>/worker entry", ErrInvalidBFP)
+	}
+	for path, data := range workers {
+		if !isBFPWorkerEntry(path) {
+			return nil, fmt.Errorf("%w: invalid worker entry path %q", ErrInvalidBFP, path)
+		}
+		if len(data) == 0 {
+			return nil, fmt.Errorf("%w: worker entry %s is empty", ErrInvalidBFP, path)
+		}
+		if len(data) > MaxBFPWorkerBytes {
+			return nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrOversizedBFP, path, MaxBFPWorkerBytes)
+		}
+	}
+	manifest, err := newBaseBFPManifest(bundle, capabilities, true, opts)
+	if err != nil {
+		return nil, err
+	}
+	manifest.Runtime = BFPRuntimeWorker
+	manifest.ABIVersion = BFPABIVersion
+	return encodeBFPArchive(bundle, manifest, workers)
+}
+
+func isBFPWorkerEntry(name string) bool {
+	return bfpWorkerEntryRe.MatchString(name)
+}
+
+func newBaseBFPManifest(bundle Bundle, capabilities []string, isExecutable bool, opts BFPBuildOptions) (BFPManifest, error) {
+	if err := sdk.ValidateBundle(bundle); err != nil {
+		return BFPManifest{}, fmt.Errorf("%w: %v", ErrInvalidBFP, err)
+	}
+	normalizedCaps, err := normalizeBFPCapabilities(capabilities, isExecutable)
+	if err != nil {
+		return BFPManifest{}, err
 	}
 	normalizedOutbound, err := normalizeBFPOutbound(opts.Outbound)
 	if err != nil {
-		return nil, err
+		return BFPManifest{}, err
 	}
 	normalizedEvents, err := normalizeBFPEventSubscriptions(opts.EventSubscriptions)
 	if err != nil {
-		return nil, err
+		return BFPManifest{}, err
 	}
 	manifest := BFPManifest{
 		FormatVersion:      BFPFormatVersion,
@@ -335,20 +406,13 @@ func BuildBFPWithOptions(bundle Bundle, wasmBytes []byte, capabilities []string,
 		EventSubscriptions: normalizedEvents,
 		Skins:              cloneBFPSkins(opts.Skins),
 	}
-	if len(wasmBytes) > 0 {
-		if len(wasmBytes) > MaxBFPWasmBytes {
-			return nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrOversizedBFP, BFPWasmPath, MaxBFPWasmBytes)
-		}
-		if len(wasmBytes) < len(bfpWasmMagic) || !bytes.Equal(wasmBytes[:len(bfpWasmMagic)], bfpWasmMagic) {
-			return nil, fmt.Errorf("%w: %s lacks WASM magic header", ErrInvalidBFP, BFPWasmPath)
-		}
-		sum := sha256.Sum256(wasmBytes)
-		manifest.Runtime = BFPRuntimeWasmWASIV1
-		manifest.WasmEntry = BFPWasmPath
-		manifest.WasmSHA256 = hex.EncodeToString(sum[:])
+	if isExecutable {
 		manifest.Capabilities = normalizedCaps
-		manifest.ABIVersion = BFPABIVersion
 	}
+	return manifest, nil
+}
+
+func encodeBFPArchive(bundle Bundle, manifest BFPManifest, extraEntries map[string][]byte) ([]byte, error) {
 	if err := manifest.Validate(); err != nil {
 		return nil, err
 	}
@@ -379,10 +443,17 @@ func BuildBFPWithOptions(bundle Bundle, wasmBytes []byte, capabilities []string,
 		_ = zw.Close()
 		return nil, err
 	}
-	if len(wasmBytes) > 0 {
-		if err := writeDeterministicZIPEntry(zw, BFPWasmPath, wasmBytes); err != nil {
-			_ = zw.Close()
-			return nil, err
+	if len(extraEntries) > 0 {
+		paths := make([]string, 0, len(extraEntries))
+		for p := range extraEntries {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		for _, p := range paths {
+			if err := writeDeterministicZIPEntry(zw, p, extraEntries[p]); err != nil {
+				_ = zw.Close()
+				return nil, err
+			}
 		}
 	}
 	if err := zw.Close(); err != nil {
@@ -410,6 +481,7 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 
 	seen := make(map[string]struct{}, len(zr.File))
 	var manifestBytes, bundleBytes, wasmBytes []byte
+	var workerBytes map[string][]byte
 	for _, f := range zr.File {
 		if err := validateBFPArchiveEntry(f); err != nil {
 			return BFPPackage{}, err
@@ -418,13 +490,22 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 			return BFPPackage{}, fmt.Errorf("%w: duplicate entry %q", ErrInvalidBFP, f.Name)
 		}
 		seen[f.Name] = struct{}{}
-		switch f.Name {
-		case BFPManifestPath:
+		switch {
+		case f.Name == BFPManifestPath:
 			manifestBytes, err = readBoundedZIPEntry(f, MaxBFPManifestBytes)
-		case BFPBundlePath:
+		case f.Name == BFPBundlePath:
 			bundleBytes, err = readBoundedZIPEntry(f, MaxBFPBundleBytes)
-		case BFPWasmPath:
+		case f.Name == BFPWasmPath:
 			wasmBytes, err = readBoundedZIPEntry(f, MaxBFPWasmBytes)
+		case isBFPWorkerEntry(f.Name):
+			var data []byte
+			data, err = readBoundedZIPEntry(f, MaxBFPWorkerBytes)
+			if err == nil {
+				if workerBytes == nil {
+					workerBytes = make(map[string][]byte)
+				}
+				workerBytes[f.Name] = data
+			}
 		default:
 			return BFPPackage{}, fmt.Errorf("%w: unexpected archive entry %q", ErrInvalidBFP, f.Name)
 		}
@@ -463,6 +544,9 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 		if len(wasmBytes) > 0 {
 			return BFPPackage{}, fmt.Errorf("%w: declarative package cannot include %s", ErrInvalidBFP, BFPWasmPath)
 		}
+		if len(workerBytes) > 0 {
+			return BFPPackage{}, fmt.Errorf("%w: declarative package cannot include worker entries", ErrInvalidBFP)
+		}
 	case BFPRuntimeWasmWASIV1:
 		if manifest.ABIVersion != BFPABIVersion {
 			return BFPPackage{}, fmt.Errorf("%w: unsupported WASM ABI version %d", ErrInvalidBFP, manifest.ABIVersion)
@@ -472,6 +556,9 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 		}
 		if len(wasmBytes) == 0 {
 			return BFPPackage{}, fmt.Errorf("%w: missing %s", ErrInvalidBFP, BFPWasmPath)
+		}
+		if len(workerBytes) > 0 {
+			return BFPPackage{}, fmt.Errorf("%w: WASM package cannot include worker entries", ErrInvalidBFP)
 		}
 		if len(wasmBytes) < len(bfpWasmMagic) || !bytes.Equal(wasmBytes[:len(bfpWasmMagic)], bfpWasmMagic) {
 			return BFPPackage{}, fmt.Errorf("%w: %s lacks WASM magic header", ErrInvalidBFP, BFPWasmPath)
@@ -484,6 +571,24 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 		declaredHex := strings.ToLower(strings.TrimSpace(manifest.WasmSHA256))
 		if len(declaredHex) != len(actualHex) || subtle.ConstantTimeCompare([]byte(actualHex), []byte(declaredHex)) != 1 {
 			return BFPPackage{}, fmt.Errorf("%w: %s digest mismatch", ErrTamperedBFP, BFPWasmPath)
+		}
+	case BFPRuntimeWorker:
+		if manifest.ABIVersion != BFPABIVersion {
+			return BFPPackage{}, fmt.Errorf("%w: unsupported worker ABI version %d", ErrInvalidBFP, manifest.ABIVersion)
+		}
+		if len(wasmBytes) > 0 {
+			return BFPPackage{}, fmt.Errorf("%w: worker package cannot include %s", ErrInvalidBFP, BFPWasmPath)
+		}
+		if len(workerBytes) == 0 {
+			return BFPPackage{}, fmt.Errorf("%w: worker package missing workers/<goos>-<goarch>/worker entry", ErrInvalidBFP)
+		}
+		for path, data := range workerBytes {
+			if len(data) == 0 {
+				return BFPPackage{}, fmt.Errorf("%w: worker entry %s is empty", ErrInvalidBFP, path)
+			}
+		}
+		if _, err := normalizeBFPCapabilities(manifest.Capabilities, true); err != nil {
+			return BFPPackage{}, err
 		}
 	default:
 		return BFPPackage{}, fmt.Errorf("%w: unknown runtime %q", ErrInvalidBFP, manifest.Runtime)
@@ -503,10 +608,11 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 	}
 
 	return BFPPackage{
-		Manifest:  manifest,
-		Bundle:    bundle,
-		WasmBytes: wasmBytes,
-		RawBytes:  append([]byte(nil), raw...),
+		Manifest:    manifest,
+		Bundle:      bundle,
+		WasmBytes:   wasmBytes,
+		WorkerBytes: workerBytes,
+		RawBytes:    append([]byte(nil), raw...),
 	}, nil
 }
 

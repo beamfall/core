@@ -19,6 +19,7 @@ type (
 	ActionSpec           = sdk.ActionSpec
 	RelationSpec         = sdk.RelationSpec
 	LayoutSpec           = sdk.LayoutSpec
+	HomeRowSpec          = sdk.HomeRowSpec
 	SectionSpec          = sdk.SectionSpec
 	FilterOption         = sdk.FilterOption
 	SourceSpec           = sdk.SourceSpec

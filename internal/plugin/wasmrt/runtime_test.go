@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1299,5 +1300,113 @@ func TestWASMCapabilitiesWave1AndWave15E2E(t *testing.T) {
 	}
 	if _, err := host.MetadataSearch(ctx, "cap-child", MetadataSearchRequest{Query: "X"}); !errors.Is(err, ErrCapabilityDenied) {
 		t.Fatalf("expected ErrCapabilityDenied for child MetadataSearch, got %v", err)
+	}
+}
+
+func TestRevokePluginLiveHalt(t *testing.T) {
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+
+	targetBundle := testWASMBundle("revoke-target")
+	targetBFP, err := plugin.BuildBFP(targetBundle, wasmBytes, []string{"action"})
+	if err != nil {
+		t.Fatalf("BuildBFP target: %v", err)
+	}
+	targetPkg, err := plugin.ParseBFP(targetBFP)
+	if err != nil {
+		t.Fatalf("ParseBFP target: %v", err)
+	}
+
+	bystanderBundle := testWASMBundle("revoke-bystander")
+	bystanderBFP, err := plugin.BuildBFP(bystanderBundle, wasmBytes, []string{"action"})
+	if err != nil {
+		t.Fatalf("BuildBFP bystander: %v", err)
+	}
+	bystanderPkg, err := plugin.ParseBFP(bystanderBFP)
+	if err != nil {
+		t.Fatalf("ParseBFP bystander: %v", err)
+	}
+
+	blockedEntered := make(chan struct{})
+	spinEntered := make(chan struct{})
+	var callNum int
+	var callMu sync.Mutex
+
+	host, err := NewHost(ctx, HostOptions{
+		Timeout:            10 * time.Second,
+		MaxConcurrentCalls: 4,
+		ConfigLookup: func(callCtx context.Context, pluginID sdk.ID, _ string) (map[string]string, error) {
+			if pluginID != targetBundle.ID {
+				return nil, nil
+			}
+			callMu.Lock()
+			callNum++
+			n := callNum
+			callMu.Unlock()
+			if n == 1 {
+				close(blockedEntered)
+				<-callCtx.Done()
+				return nil, callCtx.Err()
+			}
+			close(spinEntered)
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+
+	if err := host.LoadModule(ctx, targetBundle.ID, targetPkg.Manifest, targetPkg.WasmBytes); err != nil {
+		t.Fatalf("LoadModule target: %v", err)
+	}
+	if err := host.LoadModule(ctx, bystanderBundle.ID, bystanderPkg.Manifest, bystanderPkg.WasmBytes); err != nil {
+		t.Fatalf("LoadModule bystander: %v", err)
+	}
+
+	blockedDone := make(chan error, 1)
+	go func() {
+		_, callErr := host.RunAction(ctx, targetBundle.ID, "read-env", nil)
+		blockedDone <- callErr
+	}()
+	<-blockedEntered
+
+	spinDone := make(chan error, 1)
+	go func() {
+		_, callErr := host.RunAction(ctx, targetBundle.ID, "spin-timeout", nil)
+		spinDone <- callErr
+	}()
+	<-spinEntered
+
+	if err := host.RevokePlugin(string(targetBundle.ID)); err != nil {
+		t.Fatalf("RevokePlugin: %v", err)
+	}
+
+	select {
+	case callErr := <-blockedDone:
+		if !errors.Is(callErr, context.Canceled) {
+			t.Fatalf("blocked call err = %v, want context.Canceled", callErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked call was not cancelled promptly by RevokePlugin")
+	}
+
+	select {
+	case callErr := <-spinDone:
+		if !errors.Is(callErr, context.Canceled) {
+			t.Fatalf("spinning WASM call err = %v, want context.Canceled", callErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("spinning WASM call was not cancelled promptly by RevokePlugin")
+	}
+
+	if got := host.LoadedIDs(); !slices.Equal(got, []sdk.ID{bystanderBundle.ID}) {
+		t.Fatalf("LoadedIDs after RevokePlugin = %v, want [%s]", got, bystanderBundle.ID)
+	}
+	if _, err := host.RunAction(ctx, targetBundle.ID, "read-env", nil); !errors.Is(err, ErrModuleNotLoaded) {
+		t.Fatalf("post-revoke RunAction err = %v, want ErrModuleNotLoaded", err)
+	}
+	if _, err := host.RunAction(ctx, bystanderBundle.ID, "read-env", nil); err != nil {
+		t.Fatalf("bystander RunAction after target revocation failed: %v", err)
 	}
 }
