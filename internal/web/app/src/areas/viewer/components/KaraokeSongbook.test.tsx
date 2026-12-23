@@ -13,7 +13,12 @@ import {
   type LibraryItemsPage,
   type LibraryItemsRequest,
 } from "../lib/libraryBrowse";
-import { SONG_SKIP_PAGES, type SongCatalog, songCatalog } from "../lib/mergedSongbook";
+import {
+  SONG_SKIP_PAGES,
+  type SongCatalog,
+  type SongCopy,
+  songCatalog,
+} from "../lib/mergedSongbook";
 import { KaraokeSongbook } from "./KaraokeSongbook";
 
 // CORE-3362: the karaoke Library's Songbook.
@@ -837,7 +842,7 @@ it("starts one library's list over when a hide changes, and only then", async ()
 describe("when hides empty whole pages of a linked library", () => {
   const request = { libraryID: "b", limit: 100, offset: 0, state: DEFAULT_BROWSE_STATE };
   /** A linked library of `total` songs where those from `from` up to `to` are hidden. */
-  function hiding(total: number, from: number, to: number) {
+  function hiding(total: number, from: number, to: number, others: SongCopy["member"][] = []) {
     const reads = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
       const start = Number(url.searchParams.get("offset"));
@@ -859,11 +864,12 @@ describe("when hides empty whole pages of a linked library", () => {
       pluginID: "karaoke",
       mode: "direct" as const,
     };
-    const catalog = songCatalog([member], "en", vi.fn(), vi.fn(), async (copies) => {
+    const failed = vi.fn();
+    const catalog = songCatalog([member, ...others], "en", vi.fn(), failed, async (copies) => {
       const at = (id: string) => Number(id.slice(1));
       return new Set(copies.filter(({ item }) => at(item.id) >= from && at(item.id) < to));
     });
-    return { catalog, reads };
+    return { catalog, reads, failed };
   }
   afterEach(() => vi.unstubAllGlobals());
 
@@ -913,5 +919,52 @@ describe("when hides empty whole pages of a linked library", () => {
     });
     await expect(catalog.read(request, controller.signal)).rejects.toThrow();
     expect(reads).toHaveBeenCalledTimes(3);
+  });
+  it("opens on what it can read when a library fails on the way", async () => {
+    const here = { id: LIBRARY, title: "Songs", source: local, pluginID: "karaoke" };
+    const { catalog, failed } = hiding(500, 0, 300, [here]);
+    const fields = [{ field: "language", values: ["fr"], counts: [3] }];
+    fetchLibraryItems
+      .mockResolvedValueOnce({
+        ...page(SONGS),
+        facets: { fields } as unknown as LibraryItemsPage["facets"],
+      })
+      .mockRejectedValue(Error("offline"));
+    const first = await catalog.read(request);
+    expect(first.items[0].id).toBe("s300");
+    expect(first.facets.fields).toEqual([]);
+    expect(first.reset).toBeUndefined();
+    expect(failed).toHaveBeenLastCalledWith([local]);
+    // Later pages leave it out too, as when it fails at the start.
+    const next = { at: first.cursor!.after, back: false, from: first };
+    expect((await catalog.read(request, undefined, next)).items[0].id).toBe("s400");
+  });
+  it("fails when no library can be read on the way", async () => {
+    const { catalog, reads } = hiding(500, 0, 300);
+    const serve = reads.getMockImplementation()!;
+    reads.mockImplementation(async (input) => {
+      if (reads.mock.calls.length > 1) throw Error("offline");
+      return serve(input);
+    });
+    await expect(catalog.read(request)).rejects.toThrow();
+  });
+  it("starts over from the reader's place when songs go on the way", async () => {
+    const { catalog, reads } = hiding(1000, 200, 500);
+    const first = await catalog.read(request);
+    const next = { at: first.cursor!.after, back: false, from: first };
+    const second = await catalog.read(request, undefined, next);
+    const serve = reads.getMockImplementation()!;
+    reads.mockClear();
+    reads.mockImplementation(async (input) => {
+      const response = await serve(input);
+      if (reads.mock.calls.length < 2) return response;
+      const body = await response.json();
+      const letters = [{ letter: "A", offset: 0, count: 999 }];
+      return Response.json({ ...body, total: 999, letters });
+    });
+    const after = { at: second.cursor!.after, back: false, from: second };
+    const third = await catalog.read(request, undefined, after);
+    expect(third.reset).toBe(true);
+    expect(third.items[0].id).toBe("s149");
   });
 });

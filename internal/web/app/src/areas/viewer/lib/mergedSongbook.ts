@@ -229,16 +229,18 @@ export function songCatalog(
     signal: AbortSignal,
     step?: SongStep,
     resume?: number[],
-    skipped?: { from: number[]; pages: number },
+    skipped?: { from: number[]; pages: number; opening: boolean },
   ): Promise<SongPage> {
     signal.throwIfAborted();
     const key = JSON.stringify([request.state, request.fieldSort, request.fieldFilters]);
     const known = step?.from?.loaded ?? current;
     const previous = known?.key === key ? known : undefined;
+    // Nothing is on screen yet, so a library that fails is left out rather than failing the read.
+    const opening = skipped?.opening ?? !previous;
     const back = !!step?.back;
     const at =
       resume ?? step?.at ?? previous?.index.jumps.get(request.offset) ?? members.map(() => 0);
-    const failed: string[] = [];
+    const failed = previous ? [...previous.failed] : [];
     const batches = await Promise.all(
       members.map(async (member, i) => {
         const info = previous?.infos[i];
@@ -254,7 +256,7 @@ export function songCatalog(
         } catch (error) {
           if (signal.aborted) throw error;
           if (spent?.done) return spent.batch;
-          if (previous) throw error;
+          if (!opening) throw error;
           failed.push(member.source);
           return {
             total: 0,
@@ -276,19 +278,23 @@ export function songCatalog(
       total,
       letters,
       failed,
-      fields: previous?.infos[i].fields ?? fields,
+      fields: failed ? [] : (previous?.infos[i].fields ?? fields),
     }));
     const index = indexes(infos);
-    if (!previous) onFailed(failed);
-    const removed = infos.map((info, i) => (previous ? songsRemoved(previous.infos[i], info) : 0));
+    if (opening) onFailed(failed);
+    const removed = infos.map((info, i) =>
+      previous && !info.failed ? songsRemoved(previous.infos[i], info) : 0,
+    );
+    // The page starts where the first read did, so paging back covers what it skipped.
+    const from = skipped?.from ?? at;
     if (step && removed.some((n) => n > 0)) {
-      const target = at.map((n, i) => resumeAt(n, removed[i]));
+      const target = from.map((n, i) => resumeAt(n, removed[i]));
       // Several libraries stay in step only where a letter starts in each.
-      const from =
+      const start =
         infos.filter((info) => info.total).length < 2
           ? target
           : index.letters.findLast((l) => l.at.every((n, i) => n <= target[i]))?.at;
-      const page = await load(request, signal, undefined, from ?? members.map(() => 0));
+      const page = await load(request, signal, undefined, start ?? members.map(() => 0));
       return { ...page, reset: true };
     }
     // Match only against rows that remain in the mounted window.
@@ -367,17 +373,15 @@ export function songCatalog(
         }
       }
     }
-    // The page starts where the first read did, so paging back covers what it skipped.
-    const from = skipped?.from ?? at,
-      skips = skipped?.pages ?? 0;
+    const skips = skipped?.pages ?? 0;
     if (
       !picks.size &&
       skips < SONG_SKIP_PAGES &&
       cursor.some((n, i) => (back ? n > 0 : n < infos[i].total))
     ) {
-      const loaded = { key, infos, index, failed: previous?.failed ?? failed, pages };
+      const loaded = { key, infos, index, failed, pages };
       const next = { at: cursor, back, from: { loaded } };
-      return load(request, signal, next, undefined, { from, pages: skips + 1 });
+      return load(request, signal, next, undefined, { from, pages: skips + 1, opening });
     }
     const before = back ? cursor : from,
       after = back ? from : cursor;
@@ -395,7 +399,7 @@ export function songCatalog(
     };
     if (back) pages.unshift(loaded);
     else pages.push(loaded);
-    current = { key, infos, index, failed: previous?.failed ?? failed, pages };
+    current = { key, infos, index, failed, pages };
     const complete =
       pages[0].before.every((n) => n === 0) &&
       pages[pages.length - 1].after.every((n, i) => n >= infos[i].total);
