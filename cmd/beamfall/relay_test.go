@@ -103,6 +103,8 @@ func TestRelayCommand(t *testing.T) {
 	want("home.example.com", "", "", "status")
 	want("Saved.", "", other, "connect", "--no-check", "--replace", "-")
 	want("tv.example.com", "", "", "status")
+	want("", "nothing was saved", home, "connect", "--replace", "-")
+	want("tv.example.com", "", "", "status")
 
 	want("", "no identity yet", "", "certificate-request")
 	if _, err := remoteaccess.LoadOrCreateSelfSigned(filepath.Join(dataDir, "tls")); err != nil {
@@ -117,7 +119,16 @@ func TestRelayCommand(t *testing.T) {
 		t.Fatalf("disconnect left %v", entries)
 	}
 
-	want("", "command line", "", "connect", "beamfall-relay-1:not-shown")
+	want("", "command line", "", "connect", "beamfall-relay-1:"+testRelaySecret)
+	want("", "command line", "", "connect", home)
+	want("", "cannot open", "", "connect", testRelaySecret)
+	want("", "takes no arguments", "", "status", testRelaySecret)
+	want("", "unknown relay subcommand", "", testRelaySecret)
+	for name, value := range map[string]string{"BEAMFALL_RELAY_CA": "ca.pem", "BEAMFALL_RELAY_PUBLIC_HOST": "tv.example.com"} {
+		t.Setenv(name, value)
+		want("", name, home, "connect", "--no-check", "-")
+		t.Setenv(name, "")
+	}
 	t.Setenv("BEAMFALL_RELAY_ENDPOINT", "relay.example.org:9443")
 	want("", "BEAMFALL_RELAY_ENDPOINT", home, "connect", "--no-check", "-")
 

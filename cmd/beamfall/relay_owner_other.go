@@ -2,4 +2,4 @@
 
 package main
 
-func refuseRootOnForeignDir(string) error { return nil }
+func refuseRootOnForeignDir(int, string) error { return nil }

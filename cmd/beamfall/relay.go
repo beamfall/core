@@ -64,7 +64,8 @@ func relayCommand(ctx context.Context, args []string, stdin io.Reader, stdout io
 		fs.StringVar(&hostname, "hostname", "", "relay hostname (default: the saved connection's)")
 	case "status", "disconnect":
 	default:
-		return fmt.Errorf("unknown relay subcommand %q\n\n%s", command, relayHelp)
+		// Not quoted: it could be a pasted connection code.
+		return fmt.Errorf("unknown relay subcommand\n\n%s", relayHelp)
 	}
 	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
 		return err
@@ -73,7 +74,7 @@ func relayCommand(ctx context.Context, args []string, stdin io.Reader, stdout io
 		if wantArgs == 1 {
 			return errors.New("give one connection file after any flags, or - to read it from stdin")
 		}
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+		return fmt.Errorf("beamfall relay %s takes no arguments, only flags", command)
 	}
 	switch command {
 	case "connect":
@@ -91,9 +92,15 @@ func relayConnect(ctx context.Context, dataDir, source string, stdin io.Reader, 
 	if os.Getenv("BEAMFALL_RELAY_ENDPOINT") != "" {
 		return errors.New("BEAMFALL_RELAY_ENDPOINT is set and takes priority over a saved connection; remove the BEAMFALL_RELAY_ settings, then run this command again")
 	}
+	if os.Getenv("BEAMFALL_RELAY_CA") != "" {
+		return errors.New("BEAMFALL_RELAY_CA is set, but a saved connection has its own certificate authority; remove that setting, then run this command again")
+	}
 	connection, err := readRelayConnection(source, stdin)
 	if err != nil {
 		return err
+	}
+	if host := os.Getenv("BEAMFALL_RELAY_PUBLIC_HOST"); host != "" && !strings.EqualFold(host, connection.Hostname) {
+		return fmt.Errorf("BEAMFALL_RELAY_PUBLIC_HOST is set to %s, but this connection is for %s; remove that setting, then run this command again", host, connection.Hostname)
 	}
 	release, err := lockRelayDataDir(ctx, dataDir)
 	if err != nil {
@@ -129,11 +136,15 @@ func readRelayConnection(source string, stdin io.Reader) (config.RelayConnection
 	if source != "-" {
 		f, err := os.Open(source) // #nosec G304 G703 -- the file the operator named
 		if err != nil {
-			// A pasted code would otherwise be echoed inside the path error.
-			if strings.HasPrefix(source, "beamfall-relay-") {
-				return config.RelayConnection{}, errors.New("do not put the code on the command line, where other programs can see it; save it in a file and name the file, or pipe it to `beamfall relay connect -`")
+			// The path is not repeated: it could be a pasted connection.
+			if strings.HasPrefix(source, "beamfall-relay-") || strings.HasPrefix(strings.TrimSpace(source), "{") {
+				return config.RelayConnection{}, errors.New("do not put the connection on the command line, where other programs can see it; save it in a file and name the file, or pipe it to `beamfall relay connect -`")
 			}
-			return config.RelayConnection{}, err
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+			}
+			return config.RelayConnection{}, fmt.Errorf("cannot open the connection file: %w", err)
 		}
 		defer func() { _ = f.Close() }()
 		stdin = f
@@ -240,7 +251,7 @@ func lockRelayDataDir(ctx context.Context, dataDir string) (func(), error) {
 	if err := store.RequireExistingDataDir(ctx, dataDir); err != nil {
 		return nil, err
 	}
-	if err := refuseRootOnForeignDir(dataDir); err != nil {
+	if err := refuseRootOnForeignDir(os.Geteuid(), dataDir); err != nil {
 		return nil, err
 	}
 	return lockOfflineDataDir(dataDir, false)

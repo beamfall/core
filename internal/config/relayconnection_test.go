@@ -134,11 +134,37 @@ func TestSavedRelayConnectionAtStartup(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(secrets, savedRelayFile), []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{savedRelayTokenFile, savedRelayCAFile, savedRelayFile} {
+		path := filepath.Join(secrets, name)
+		good, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused := func(state string) {
+			t.Helper()
+			if _, err := Load([]string{"--data-dir", dir}, noEnv); err == nil || !strings.Contains(err.Error(), "relay disconnect") || strings.Contains(err.Error(), c.Secret) {
+				t.Fatalf("%s %s: %v", state, name, err)
+			}
+		}
+		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refused("damaged")
+		if name != savedRelayFile {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			refused("missing")
+		}
+		if name != savedRelayFile { // left damaged for the removal below
+			if err := os.WriteFile(path, good, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	if _, err := Load([]string{"--data-dir", dir}, noEnv); err == nil || !strings.Contains(err.Error(), "relay disconnect") {
-		t.Fatalf("damaged connection: %v", err)
+	// A killed connect leaves its private copy behind.
+	if err := os.Mkdir(filepath.Join(secrets, stagedRelayPrefix+"stale"), 0o700); err != nil {
+		t.Fatal(err)
 	}
 	if removed, err := RemoveSavedRelay(dir); !removed || err != nil {
 		t.Fatalf("remove = %v, %v", removed, err)

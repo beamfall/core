@@ -8,8 +8,8 @@ import (
 	"syscall"
 )
 
-func refuseRootOnForeignDir(dataDir string) error {
-	if os.Geteuid() != 0 {
+func refuseRootOnForeignDir(euid int, dataDir string) error {
+	if euid != 0 {
 		return nil
 	}
 	info, err := os.Stat(dataDir) // #nosec G703 -- operator-chosen data directory

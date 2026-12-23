@@ -47,7 +47,8 @@ whole saved connection.
 - **THEN** the server refuses to start and names the setting to remove
 
 #### Scenario: Damaged connection
-- **WHEN** the saved connection cannot be read or is not valid
+- **WHEN** the saved endpoint, hostname, certificate authority or secret is missing, cannot be read or
+  is not valid
 - **THEN** the server refuses to start and names the command that removes it
 
 ### Requirement: Remove the saved connection

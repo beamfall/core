@@ -18,12 +18,14 @@ import (
 )
 
 // A saved relay connection is three owner-only files in <DataDir>/secrets.
-// relay-token is the file the relay client has always read; the connection
-// file is written last and removed first, so it never names a missing secret.
+// relay-token is the file the relay client has always read. The connection file
+// is written last and removed last: an interrupted save leaves no connection,
+// and an interrupted removal leaves one that disconnect can still remove.
 const (
 	savedRelayFile      = "relay-connection.json"
 	savedRelayCAFile    = "relay-ca.pem"
 	savedRelayTokenFile = "relay-token"
+	stagedRelayPrefix   = ".relay-"
 
 	relayConnectionVersion    = 1
 	relayConnectionCodePrefix = "beamfall-relay-1:"
@@ -80,14 +82,21 @@ func ParseRelayConnection(raw []byte) (RelayConnection, error) {
 	if strings.TrimSpace(c.Secret) != c.Secret || len(c.Secret) < minRelaySecretBytes {
 		return RelayConnection{}, fmt.Errorf("the relay connection secret must be at least %d bytes without surrounding spaces", minRelaySecretBytes)
 	}
-	block, _ := pem.Decode([]byte(c.CA))
-	if block == nil || block.Type != "CERTIFICATE" {
-		return RelayConnection{}, errors.New("the relay connection has no certificate authority")
-	}
-	if ca, err := x509.ParseCertificate(block.Bytes); err != nil || !ca.IsCA {
-		return RelayConnection{}, errors.New("the relay connection's certificate is not a certificate authority")
+	if err := validateRelayCA([]byte(c.CA)); err != nil {
+		return RelayConnection{}, err
 	}
 	return c, nil
+}
+
+func validateRelayCA(raw []byte) error {
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return errors.New("the relay connection has no certificate authority")
+	}
+	if ca, err := x509.ParseCertificate(block.Bytes); err != nil || !ca.IsCA {
+		return errors.New("the relay connection's certificate is not a certificate authority")
+	}
+	return nil
 }
 
 func decodeRelayJSON(raw []byte, into any) error {
@@ -150,7 +159,10 @@ func StageRelayConnection(dataDir string, c RelayConnection) (*StagedRelay, erro
 	if err := os.MkdirAll(secretsDir, 0o700); err != nil { // #nosec G703 -- operator-chosen data directory
 		return nil, fmt.Errorf("create the secrets directory: %w", err)
 	}
-	dir, err := os.MkdirTemp(secretsDir, ".relay-")
+	if err := removeStagedRelays(secretsDir); err != nil {
+		return nil, fmt.Errorf("remove an interrupted relay connection: %w", err)
+	}
+	dir, err := os.MkdirTemp(secretsDir, stagedRelayPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the relay connection: %w", err)
 	}
@@ -180,18 +192,35 @@ func (s *StagedRelay) Config() (RelayConfig, string) {
 	}, s.dir
 }
 
-// Commit moves the staged files into place, the connection file last.
+// Commit moves the staged files into place, the connection file last. It
+// removes a previous connection file first, so an interrupted replacement never
+// pairs the new secret with the old relay.
 func (s *StagedRelay) Commit() error {
+	if err := os.Remove(filepath.Join(s.secretsDir, savedRelayFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("save the relay connection: %w", err)
+	}
+	syncDir(s.secretsDir)
 	for _, name := range []string{savedRelayTokenFile, savedRelayCAFile, savedRelayFile} {
 		if err := os.Rename(filepath.Join(s.dir, name), filepath.Join(s.secretsDir, name)); err != nil {
 			return fmt.Errorf("save the relay connection: %w", err)
 		}
+		syncDir(s.secretsDir)
 	}
 	return nil
 }
 
 // Discard removes whatever is left of the staged copy.
 func (s *StagedRelay) Discard() { _ = os.RemoveAll(s.dir) }
+
+// removeStagedRelays removes the copies a killed connect left behind; they hold
+// a secret. The caller holds the server lock, so none is in use.
+func removeStagedRelays(secretsDir string) error {
+	stale, err := filepath.Glob(filepath.Join(secretsDir, stagedRelayPrefix+"*"))
+	for _, dir := range stale {
+		err = errors.Join(err, os.RemoveAll(dir)) // #nosec G703 -- own prefix in the operator's data directory
+	}
+	return err
+}
 
 // CheckRelayConnectionReplace returns ErrRelayConnectionExists when saving c
 // would replace a different connection, a damaged one or a hand-written token.
@@ -215,16 +244,17 @@ func CheckRelayConnectionReplace(dataDir string, c RelayConnection) error {
 	return nil
 }
 
-// LoadSavedRelay reads the saved connection without its secret. found is false
-// when there is none.
+// LoadSavedRelay checks the whole saved connection and returns the part that is
+// not secret. found is false when there is none.
 func LoadSavedRelay(dataDir string) (saved SavedRelay, found bool, err error) {
-	raw, err := os.ReadFile(filepath.Join(dataDir, "secrets", savedRelayFile)) // #nosec G304 G703 -- fixed name in the operator's data directory
+	secretsDir := filepath.Join(dataDir, "secrets")
+	raw, err := os.ReadFile(filepath.Join(secretsDir, savedRelayFile)) // #nosec G304 G703 -- fixed name in the operator's data directory
 	if errors.Is(err, os.ErrNotExist) {
 		return SavedRelay{}, false, nil
 	}
 	if err == nil {
 		if err = decodeRelayJSON(raw, &saved); err == nil {
-			err = saved.validate()
+			err = errors.Join(saved.validate(), checkSavedRelaySecrets(secretsDir))
 		}
 	}
 	if err != nil {
@@ -233,22 +263,36 @@ func LoadSavedRelay(dataDir string) (saved SavedRelay, found bool, err error) {
 	return saved, true, nil
 }
 
+func checkSavedRelaySecrets(secretsDir string) error {
+	ca, err := os.ReadFile(filepath.Join(secretsDir, savedRelayCAFile)) // #nosec G304 G703 -- fixed name in the operator's data directory
+	if err == nil {
+		err = validateRelayCA(ca)
+	}
+	secret, secretErr := os.ReadFile(filepath.Join(secretsDir, savedRelayTokenFile)) // #nosec G304 G703 -- fixed name in the operator's data directory
+	if secretErr == nil && len(bytes.TrimSpace(secret)) < minRelaySecretBytes {
+		secretErr = errors.New("the relay secret is incomplete")
+	}
+	return errors.Join(err, secretErr)
+}
+
 // RemoveSavedRelay removes the saved connection, damaged or not, with its
 // secret and certificate authority. It reports false, and leaves a
 // hand-written relay token alone, when no connection is saved.
 func RemoveSavedRelay(dataDir string) (bool, error) {
 	secretsDir := filepath.Join(dataDir, "secrets")
-	err := os.Remove(filepath.Join(secretsDir, savedRelayFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
+	if err := removeStagedRelays(secretsDir); err != nil {
 		return false, err
 	}
-	for _, name := range []string{savedRelayTokenFile, savedRelayCAFile} {
+	if _, err := os.Lstat(filepath.Join(secretsDir, savedRelayFile)); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	for _, name := range []string{savedRelayTokenFile, savedRelayCAFile, savedRelayFile} {
 		if err := os.Remove(filepath.Join(secretsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return true, err
+			return false, err
 		}
+		syncDir(secretsDir)
 	}
 	return true, nil
 }
