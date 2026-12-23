@@ -203,9 +203,15 @@ export function MediaManagerPage() {
 
   const [pickedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(() => new Set());
   // Only files on screen count as selected, so the count, a move and a trash all mean the same files.
+  // While a list loads, items still holds the previous one, so nothing is selected.
   const selectedPaths = useMemo(
-    () => new Set(items.map((item) => item.filePath).filter((path) => pickedPaths.has(path))),
-    [items, pickedPaths],
+    () =>
+      new Set(
+        (loadingItems ? [] : items)
+          .map((item) => item.filePath)
+          .filter((path) => pickedPaths.has(path)),
+      ),
+    [items, loadingItems, pickedPaths],
   );
   const [inspector, setInspector] = useState<InspectorTarget>(null);
 
@@ -283,11 +289,18 @@ export function MediaManagerPage() {
     })();
   }, [t]);
 
+  // The library on screen: an action may finish after the user has switched to another one.
+  const shownLibrary = useRef(libraryID);
+  useLayoutEffect(() => {
+    shownLibrary.current = libraryID;
+  }, [libraryID]);
+
   const loadTree = useCallback(async (libID: string) => {
-    if (!libID) return;
+    if (!libID || libID !== shownLibrary.current) return;
     setLoadingTree(true);
     try {
       const next = await fetchMediaManagerFolderTree(libID, undefined, 4);
+      if (libID !== shownLibrary.current) return;
       setTree(next);
       const firstRoot = next.children?.[0]?.path ?? "";
       setExpandedFolders((prev) => {
@@ -296,9 +309,9 @@ export function MediaManagerPage() {
       });
       setUploadTargetFolder((prev) => prev || firstRoot);
     } catch {
-      setTree(null);
+      if (libID === shownLibrary.current) setTree(null);
     } finally {
-      setLoadingTree(false);
+      if (libID === shownLibrary.current) setLoadingTree(false);
     }
   }, []);
 
@@ -422,10 +435,12 @@ export function MediaManagerPage() {
     setError("");
     try {
       const created = await createManagedFolder(libraryID, parent, name);
-      setCreatingFolderUnder(null);
-      setNewFolderName("");
+      // Leave a form alone if it was opened for another folder while this one saved.
+      setCreatingFolderUnder((under) => (under === creatingFolderUnder ? null : under));
+      if (libraryID !== shownLibrary.current) return;
       setExpandedFolders((prev) => new Set(prev).add(parent));
-      setSelectedFolder(created.path);
+      // Open the new folder only if the user has not moved to another one meanwhile.
+      setSelectedFolder((open) => (open === selectedFolder ? created.path : open));
       await loadTree(libraryID);
     } catch {
       setError(t("mediaManagerFolderSaveFailed"));
@@ -441,9 +456,11 @@ export function MediaManagerPage() {
         renamingFolderPath,
         renamingFolderValue.trim(),
       );
-      if (selectedFolder === renamingFolderPath) setSelectedFolder(renamed.path);
-      setRenamingFolderPath(null);
-      setRenamingFolderValue("");
+      // Follow the rename only if that folder is still the open one.
+      if (libraryID === shownLibrary.current) {
+        setSelectedFolder((open) => (open === renamingFolderPath ? renamed.path : open));
+      }
+      setRenamingFolderPath((path) => (path === renamingFolderPath ? null : path));
       await refreshWorkspace();
     } catch {
       setError(t("renameApplyFailed"));
@@ -1318,7 +1335,13 @@ export function MediaManagerPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-y py-1.5 text-xs">
-              <Button type="button" size="sm" variant="ghost" onClick={selectAllItems}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={loadingItems}
+                onClick={selectAllItems}
+              >
                 <CheckSquare className="mr-1 h-3.5 w-3.5" />
                 {t("mediaManagerSelectAll")}
               </Button>
@@ -1363,7 +1386,12 @@ export function MediaManagerPage() {
             {loadingItems ? (
               <EmptyLine message={t("loading")} />
             ) : itemsFailed ? (
-              <ErrorLine message={t("mediaManagerItemsFailed")} />
+              <div className="flex flex-wrap items-center gap-2">
+                <ErrorLine message={t("mediaManagerItemsFailed")} />
+                <Button type="button" size="sm" variant="outline" onClick={() => void loadItems()}>
+                  {t("tryAgain")}
+                </Button>
+              </div>
             ) : items.length === 0 ? (
               <EmptyLine message={t("mediaManagerNoItems")} />
             ) : viewMode === "grid" ? (
