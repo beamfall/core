@@ -14,9 +14,11 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
+  acknowledgePluginRecovery,
   fetchDuplicateGroups,
   fetchHealthDrilldown,
   fetchLibraryHealth,
+  fetchPluginRecovery,
   runHealthBulkOp,
   runHealthBulkOpSelected,
 } from "@/lib/graphql";
@@ -464,6 +466,21 @@ function HealthDrillPanel({
 export function Health() {
   const t = useT();
   const { data, loading, failed, refresh } = useAsync(fetchLibraryHealth);
+  const recovery = useAsync(fetchPluginRecovery);
+  const [dismissing, setDismissing] = useState(false);
+  const [dismissFailed, setDismissFailed] = useState(false);
+
+  async function dismissRecovery() {
+    setDismissing(true);
+    setDismissFailed(false);
+    try {
+      await recovery.replace(acknowledgePluginRecovery);
+    } catch {
+      setDismissFailed(true);
+    } finally {
+      setDismissing(false);
+    }
+  }
   const rows = data ?? [];
   const [drill, setDrill] = useState<DrillTarget | null>(null);
 
@@ -523,13 +540,37 @@ export function Health() {
       actions={
         <>
           <HelpTip label={t("libraryHealthHeading")} text="healthColumnsTip" />
-          <Button variant="outline" size="sm" onClick={() => void refresh()}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={dismissing}
+            onClick={() => {
+              void refresh();
+              void recovery.refresh();
+            }}
+          >
             <RefreshCw className="console-nav-icon" aria-hidden />
             {t("libraryHealthRefresh")}
           </Button>
         </>
       }
     >
+      {recovery.data && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          {t("pluginRecoveryAlert")}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={dismissing || recovery.loading}
+            onClick={() => void dismissRecovery()}
+          >
+            {t("dismiss")}
+          </Button>
+        </div>
+      )}
+      {(recovery.failed || (recovery.data && dismissFailed)) && (
+        <ErrorState message="requestFailed" />
+      )}
       {loading ? (
         <Skeleton className="h-48 w-full" />
       ) : failed ? (

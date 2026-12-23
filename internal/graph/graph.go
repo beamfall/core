@@ -8319,6 +8319,7 @@ var queryFields = map[string]bool{
 	"engagementcounter":      true, // ADULT-1 (ADR-0027 D1): own per-Profile engagement counter (count + history)
 	"profilesessions":        true,
 	"libraryhealth":          true,
+	"pluginhealth":           true,
 	"trashedlibraries":       true, // CORE-1201: deleted Libraries that can still be restored
 	"webhooks":               true, // CORE-1697: console-managed outbound notification endpoints
 	"webhookdeliveries":      true, // CORE-1697: webhook delivery log
@@ -8598,6 +8599,7 @@ var mutationFields = map[string]bool{
 	"revealbackupkey":                    true, // CORE-2032: reveal the backup key to save
 	"acknowledgebackupkey":               true, // CORE-2032: confirm the backup key is saved
 	"acknowledgebackupbanner":            true, // CORE-0778: dismiss a backup failure banner
+	"acknowledgepluginrecovery":          true,
 	"setbackupupgradegate":               true, // CORE-0778: soft or hard update gate
 	"verifybackupnow":                    true, // CORE-0778: run the restore drill
 	"scanlibrary":                        true,
@@ -8966,6 +8968,8 @@ var adminFields = map[string]bool{
 	"scanestimate": true,
 	// Library Health Dashboard (ADR-0042 §2.1 — Admin Session)
 	"libraryhealth":                      true,
+	"pluginhealth":                       true,
+	"acknowledgepluginrecovery":          true,
 	"libraryhealthissues":                true,
 	"libraryhealthitems":                 true,
 	"libraryduplicategroups":             true,

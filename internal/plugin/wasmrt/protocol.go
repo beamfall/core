@@ -16,39 +16,55 @@ const (
 	// MaxSubtitleDownloadBytes bounds downloaded subtitle text returned by a WASM addon.
 	MaxSubtitleDownloadBytes = 2 << 20
 
-	OpParseFilename       = "parse_filename"
-	OpParseFilenameBatch  = "parse_filename_batch"
-	OpScoreCandidate      = "score_candidate"
-	OpScoreCandidateBatch = "score_candidate_batch"
-	OpRunAction           = "run_action"
-	OpFormatWebhook       = "format_webhook"
-	OpSurfaceQuery        = "surface_query"
-	OpSurfaceAction       = "surface_action"
-	OpHandleExtension     = "handle_extension"
-	OpSubtitleSearch      = "subtitle_search"
-	OpSubtitleDownload    = "subtitle_download"
-	OpRunScheduledTask    = "run_scheduled_task"
-	OpOnEvent             = "on_event"
-	OpMetadataSearch      = "metadata_search"
-	OpMetadataFetch       = "metadata_fetch"
+	OpParseFilename        = "parse_filename"
+	OpParseFilenameBatch   = "parse_filename_batch"
+	OpScoreCandidate       = "score_candidate"
+	OpScoreCandidateBatch  = "score_candidate_batch"
+	OpRunAction            = "run_action"
+	OpFormatWebhook        = "format_webhook"
+	OpSurfaceQuery         = "surface_query"
+	OpSurfaceAction        = "surface_action"
+	OpHandleExtension      = "handle_extension"
+	OpSubtitleSearch       = "subtitle_search"
+	OpSubtitleDownload     = "subtitle_download"
+	OpRunScheduledTask     = "run_scheduled_task"
+	OpOnEvent              = "on_event"
+	OpMetadataSearch       = "metadata_search"
+	OpMetadataFetch        = "metadata_fetch"
+	OpWriteSidecar         = "write_sidecar"
+	OpValidateLibrarySetup = "validate_library_setup"
+	OpApplyLibrarySetup    = "apply_library_setup"
+	OpLiveLineup           = "live_lineup"
+	OpLiveSchedule         = "live_schedule"
+	OpLiveResolve          = "live_resolve"
+	OpScrobbleSubmit       = "scrobble_submit"
+	OpImportItems          = "import_items"
 )
 
 var operationCapabilities = map[string]string{
-	OpParseFilename:       "parser",
-	OpParseFilenameBatch:  "parser",
-	OpScoreCandidate:      "scorer",
-	OpScoreCandidateBatch: "scorer",
-	OpRunAction:           "action",
-	OpFormatWebhook:       "webhook",
-	OpSurfaceQuery:        "surface",
-	OpSurfaceAction:       "surface",
-	OpHandleExtension:     "extension",
-	OpSubtitleSearch:      "subtitle",
-	OpSubtitleDownload:    "subtitle",
-	OpRunScheduledTask:    "schedule",
-	OpOnEvent:             "event",
-	OpMetadataSearch:      "metadata",
-	OpMetadataFetch:       "metadata",
+	OpParseFilename:        "parser",
+	OpParseFilenameBatch:   "parser",
+	OpScoreCandidate:       "scorer",
+	OpScoreCandidateBatch:  "scorer",
+	OpRunAction:            "action",
+	OpFormatWebhook:        "webhook",
+	OpSurfaceQuery:         "surface",
+	OpSurfaceAction:        "surface",
+	OpHandleExtension:      "extension",
+	OpSubtitleSearch:       "subtitle",
+	OpSubtitleDownload:     "subtitle",
+	OpRunScheduledTask:     "schedule",
+	OpOnEvent:              "event",
+	OpMetadataSearch:       "metadata",
+	OpMetadataFetch:        "metadata",
+	OpWriteSidecar:         "write-metadata",
+	OpValidateLibrarySetup: "library-setup",
+	OpApplyLibrarySetup:    "library-setup",
+	OpLiveLineup:           "live-source",
+	OpLiveSchedule:         "live-source",
+	OpLiveResolve:          "live-source",
+	OpScrobbleSubmit:       "scrobble",
+	OpImportItems:          "importer",
 }
 
 // CapabilityForOperation returns the .bfp manifest capability required to
@@ -291,4 +307,165 @@ type MetadataFetchResponse struct {
 	ExternalIDs map[string]string      `json:"externalIDs,omitempty"`
 	Fields      []CatalogMetadataField `json:"fields,omitempty"`
 	Tags        []string               `json:"tags,omitempty"`
+}
+
+// WriteSidecarRequest encodes inputs for OpWriteSidecar.
+type WriteSidecarRequest struct {
+	MediaID         string         `json:"mediaID,omitempty"`
+	Path            string         `json:"path"`
+	SidecarPath     string         `json:"sidecarPath,omitempty"`
+	Format          string         `json:"format,omitempty"`
+	Fields          map[string]any `json:"fields,omitempty"`
+	ExistingContent string         `json:"existingContent,omitempty"`
+}
+
+// WriteSidecarResponse encodes outputs for OpWriteSidecar.
+// Either Content (UTF-8 text) or ContentBase64 (base64-encoded bytes) may be populated.
+type WriteSidecarResponse struct {
+	OK            bool   `json:"ok"`
+	Content       string `json:"content,omitempty"`
+	ContentBase64 string `json:"contentBase64,omitempty"`
+	Format        string `json:"format,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+}
+
+// LibrarySetupHeaderInput encodes one header-list entry for library setup ops.
+type LibrarySetupHeaderInput struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// LibrarySetupFieldInput encodes one field value for library setup ops.
+type LibrarySetupFieldInput struct {
+	Name    string                    `json:"name"`
+	Value   string                    `json:"value,omitempty"`
+	Values  []string                  `json:"values,omitempty"`
+	Headers []LibrarySetupHeaderInput `json:"headers,omitempty"`
+}
+
+// LibrarySetupRefusal encodes one field refusal returned by library setup ops.
+type LibrarySetupRefusal struct {
+	Field string `json:"field"`
+	Index int    `json:"index"`
+	Code  string `json:"code"`
+}
+
+// ValidateLibrarySetupRequest encodes inputs for OpValidateLibrarySetup.
+type ValidateLibrarySetupRequest struct {
+	TypeID  string                   `json:"typeID"`
+	Folders []string                 `json:"folders,omitempty"`
+	Values  []LibrarySetupFieldInput `json:"values,omitempty"`
+}
+
+// ValidateLibrarySetupResponse encodes outputs for OpValidateLibrarySetup.
+type ValidateLibrarySetupResponse struct {
+	Refusals []LibrarySetupRefusal `json:"refusals,omitempty"`
+}
+
+// ApplyLibrarySetupRequest encodes inputs for OpApplyLibrarySetup.
+type ApplyLibrarySetupRequest struct {
+	LibraryID string                   `json:"libraryID"`
+	TypeID    string                   `json:"typeID"`
+	Folders   []string                 `json:"folders,omitempty"`
+	Values    []LibrarySetupFieldInput `json:"values,omitempty"`
+}
+
+// ApplyLibrarySetupResponse encodes outputs for OpApplyLibrarySetup.
+type ApplyLibrarySetupResponse struct {
+	Applied  bool                  `json:"applied"`
+	Refusals []LibrarySetupRefusal `json:"refusals,omitempty"`
+	Summary  string                `json:"summary,omitempty"`
+}
+
+// LiveLineupRequest encodes inputs for OpLiveLineup.
+type LiveLineupRequest struct {
+	LibraryID string `json:"libraryID,omitempty"`
+}
+
+// LiveLineupResponse encodes outputs for OpLiveLineup.
+type LiveLineupResponse struct {
+	Sources []sdk.LiveSource `json:"sources"`
+}
+
+// LiveScheduleRequest encodes inputs for OpLiveSchedule.
+type LiveScheduleRequest struct {
+	LibraryID string    `json:"libraryID,omitempty"`
+	From      time.Time `json:"from"`
+	To        time.Time `json:"to"`
+}
+
+// LiveScheduleResponse encodes outputs for OpLiveSchedule.
+type LiveScheduleResponse struct {
+	Slots []sdk.ScheduleSlot `json:"slots"`
+}
+
+// LiveResolveRequest encodes inputs for OpLiveResolve.
+type LiveResolveRequest struct {
+	LibraryID string `json:"libraryID,omitempty"`
+	Locator   string `json:"locator"`
+}
+
+// LiveOriginHeader encodes one HTTP header returned by OpLiveResolve.
+type LiveOriginHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// LiveResolveResponse encodes outputs for OpLiveResolve.
+type LiveResolveResponse struct {
+	URL           string             `json:"url,omitempty"`
+	PeerBindingID string             `json:"peerBindingID,omitempty"`
+	RequestTarget string             `json:"requestTarget,omitempty"`
+	Headers       []LiveOriginHeader `json:"headers,omitempty"`
+}
+
+// ScrobbleSubmitRequest encodes inputs for OpScrobbleSubmit.
+type ScrobbleSubmitRequest struct {
+	Event       string            `json:"event"`
+	MediaID     string            `json:"mediaID,omitempty"`
+	ProfileID   string            `json:"profileID,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Year        int               `json:"year,omitempty"`
+	ExternalIDs map[string]string `json:"externalIDs,omitempty"`
+	Progress    float64           `json:"progress,omitempty"`
+	DurationSec int               `json:"durationSec,omitempty"`
+	OccurredAt  time.Time         `json:"occurredAt"`
+}
+
+// ScrobbleSubmitResponse encodes outputs for OpScrobbleSubmit.
+type ScrobbleSubmitResponse struct {
+	Accepted bool   `json:"accepted"`
+	Status   string `json:"status,omitempty"`
+	Summary  string `json:"summary,omitempty"`
+}
+
+// ImportItemInput encodes one item descriptor for OpImportItems.
+type ImportItemInput struct {
+	ExternalID  string            `json:"externalID,omitempty"`
+	Title       string            `json:"title"`
+	MediaClass  string            `json:"mediaClass,omitempty"`
+	Year        int               `json:"year,omitempty"`
+	Played      bool              `json:"played,omitempty"`
+	Progress    float64           `json:"progress,omitempty"`
+	Starred     bool              `json:"starred,omitempty"`
+	ExternalIDs map[string]string `json:"externalIDs,omitempty"`
+	Fields      map[string]any    `json:"fields,omitempty"`
+}
+
+// ImportItemsRequest encodes inputs for OpImportItems.
+type ImportItemsRequest struct {
+	ImporterID string   `json:"importerID"`
+	SourcePath string   `json:"sourcePath,omitempty"`
+	Categories []string `json:"categories,omitempty"`
+	Cursor     string   `json:"cursor,omitempty"`
+	Limit      int      `json:"limit,omitempty"`
+	DryRun     bool     `json:"dryRun,omitempty"`
+}
+
+// ImportItemsResponse encodes outputs for OpImportItems.
+type ImportItemsResponse struct {
+	Items      []ImportItemInput `json:"items,omitempty"`
+	NextCursor string            `json:"nextCursor,omitempty"`
+	HasMore    bool              `json:"hasMore,omitempty"`
+	Summary    string            `json:"summary,omitempty"`
 }

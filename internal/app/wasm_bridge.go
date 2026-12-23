@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -163,6 +164,10 @@ func (d *wasmBridgeDeps) bundleFor(id sdk.ID) (plugin.Bundle, bool) {
 	return b, ok
 }
 
+func preflightWASMModule(mod plugin.ActiveWASMModule) error {
+	return wasmrt.PreflightModule(context.Background(), mod)
+}
+
 func initWASMHost(
 	ctx context.Context,
 	inventory *plugin.Inventory,
@@ -238,11 +243,10 @@ func initWASMHost(
 	}
 	deps.setHost(host)
 
-	for _, mod := range enabled {
-		if err := host.LoadModule(ctx, mod.Bundle.ID, mod.Manifest, mod.WasmBytes); err != nil {
-			_ = host.Close(context.Background())
-			return nil, nil, nil, err
-		}
+	// SyncModules records each module's signer, which live revocation needs.
+	if err := host.SyncModules(ctx, enabled); err != nil {
+		_ = host.Close(context.Background())
+		return nil, nil, nil, err
 	}
 	var unsub func()
 	if bus != nil {
@@ -1376,6 +1380,16 @@ type wasmHotReloader struct {
 	logger    *slog.Logger
 }
 
+func loadedOnly(modules []plugin.ActiveWASMModule, loaded []sdk.ID) []plugin.ActiveWASMModule {
+	out := make([]plugin.ActiveWASMModule, 0, len(modules))
+	for _, mod := range modules {
+		if slices.Contains(loaded, mod.Bundle.ID) {
+			out = append(out, mod)
+		}
+	}
+	return out
+}
+
 func (r *wasmHotReloader) ApplyStagedPlugins(ctx context.Context) (graph.PluginHotReloadResultInfo, error) {
 	if r == nil || r.inventory == nil || r.host == nil {
 		return graph.PluginHotReloadResultInfo{}, errors.New("plugin hot reloader unavailable")
@@ -1422,11 +1436,16 @@ func (r *wasmHotReloader) ApplyStagedPlugins(ctx context.Context) (graph.PluginH
 			continue
 		}
 		enabled = append(enabled, mod)
-		afterMap[pid] = sha256.Sum256(mod.WasmBytes)
 	}
 
 	if err := r.host.SyncModules(ctx, enabled); err != nil {
 		return graph.PluginHotReloadResultInfo{}, err
+	}
+	// SyncModules leaves revoked modules out, so publish and report only what
+	// the host actually holds.
+	enabled = loadedOnly(enabled, r.host.LoadedIDs())
+	for _, mod := range enabled {
+		afterMap[string(mod.Bundle.ID)] = sha256.Sum256(mod.WasmBytes)
 	}
 	r.deps.syncBundles(enabled)
 	registerWASMOutboundDeclarations(ctx, r.host, r.deps.getLifecycle(), r.logger)

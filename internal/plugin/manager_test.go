@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,196 @@ import (
 	sdk "github.com/beamfall/plugin-sdk"
 	"github.com/beamfall/plugin-sdk/catalogindex"
 )
+
+func TestInventoryScopedRegistryRevocations(t *testing.T) {
+	dir := t.TempDir()
+	key := func() (ed25519.PublicKey, ed25519.PrivateKey) {
+		pub, priv, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pub, priv
+	}
+	official, officialPriv := key()
+	custom, customPriv := key()
+	author, authorPriv := key()
+	roots := PluginTrustRoots{
+		Authors:        map[string]ed25519.PublicKey{"same-author": author},
+		Registries:     map[string]RegistryTrustRoot{"official-key": {PublicKey: official, ChecksVersions: map[string]struct{}{"checks": {}}}},
+		ChecksVersions: map[string]struct{}{"checks": {}},
+	}
+	invDir := filepath.Join(dir, "inventory")
+	option := WithRegistryTrustVerifier(dir, roots)
+	inv, err := OpenInventory(invDir, nil, option)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewAddonManager(dir, inv, roots)
+	customSource := RegistrySource{ID: "custom", BaseURL: "https://custom.example.org", Enabled: true, ChecksVersion: "checks",
+		PublicKeys: map[string]string{"custom-key": base64.RawURLEncoding.EncodeToString(custom)}}
+	cfg := DefaultRegistryConfig(roots)
+	cfg.Registries = append([]RegistrySource{customSource}, cfg.Registries...)
+	if _, err := mgr.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	stage := func(id, source, signer string, priv ed25519.PrivateKey, wasm bool) {
+		t.Helper()
+		b := inventoryBundle(id)
+		req := signedRegistryRequest(t, b, false)
+		req.RegistryID = source
+		req.Roots = roots
+		if signer == "custom-key" {
+			_, r, err := mgr.rootsForRegistry(customSource)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Roots = r
+		}
+		if wasm {
+			raw, err := BuildBFP(b, []byte{0, 'a', 's', 'm', 1, 0, 0, 0}, []string{"parser"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Artifact = raw
+			req.Catalog.ArtifactSHA256 = artifactDigest(raw)
+		}
+		req.Envelope = buildCountersignedEnvelope(t, id, b.Version, req.Catalog.ArtifactSHA256, "same-author", authorPriv, signer, priv, "checks")
+		if _, err := inv.Stage(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage("legacy-official", "", "official-key", officialPriv, false)
+	stage("official-wasm", DefaultOfficialRegistryID, "official-key", officialPriv, true)
+	stage("custom-wasm", "custom", "custom-key", customPriv, true)
+	stage("legacy-custom", "", "custom-key", customPriv, false)
+	if _, ok, err := inv.Apply(); err != nil || !ok {
+		t.Fatalf("apply: %v %v", ok, err)
+	}
+
+	// A failed catalog fetch must not defer the halt once the signed
+	// revocation list has been accepted.
+	list := signedRevocationJSON(t, customPriv, "custom-key", 1, []string{"same-author"})
+	mgr.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/revocations.json" {
+			return nil, errors.New("catalog offline")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(list)))}, nil
+	})})
+	halted := map[RegistrySigner]bool{}
+	mgr.SetRevocationHandler(func(signer RegistrySigner) error { halted[signer] = true; return nil })
+	_, _, _ = mgr.Catalog(t.Context(), "custom", true)
+	if len(halted) != 1 || !halted[RegistrySigner{RegistryID: "custom", AuthorKeyID: "same-author"}] {
+		t.Fatalf("halted %v", halted)
+	}
+
+	restarted, err := OpenInventory(invDir, nil, option)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, _, err := restarted.Apply()
+	if err != nil || len(active) != 2 || !hasInventoryBundle(active, "official-wasm") || !hasInventoryBundle(active, "legacy-official") {
+		t.Fatalf("active: %v %v", bundleIDs(active), err)
+	}
+	mods, err := restarted.ActiveWASMModules()
+	if err != nil || len(mods) != 1 || mods[0].Bundle.ID != "official-wasm" {
+		t.Fatalf("wasm: %v %v", mods, err)
+	}
+	digests, err := restarted.ActiveDeclarativeDigests()
+	if err != nil || len(digests) != 1 || digests["legacy-official"] == "" {
+		t.Fatalf("declarative: %v %v", digests, err)
+	}
+	inc, err := restarted.Incompatible()
+	if err != nil || len(inc) != 2 || inc[0].Standing.TrustState != PluginRevoked {
+		t.Fatalf("incompatible: %v %v", inc, err)
+	}
+	standings, err := restarted.ActiveStandings()
+	if err != nil || standings["custom-wasm"].TrustState != PluginRevoked || standings["official-wasm"].TrustState != PluginTrusted {
+		t.Fatalf("standings: %v %v", standings, err)
+	}
+	// An unreadable list must not restore anything its registry supplied, and
+	// must not be mistaken for a tampered or unsigned install.
+	cache := mgr.cachePath("custom", "revocations")
+	good, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cache, []byte("corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken, err := OpenInventory(invDir, nil, option)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, _, err = broken.Apply()
+	if err != nil || len(active) != 2 || hasInventoryBundle(active, "custom-wasm") || hasInventoryBundle(active, "legacy-custom") {
+		t.Fatalf("corrupt cache: %v %v", bundleIDs(active), err)
+	}
+	if err := os.WriteFile(cache, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli := NewAddonManager(dir, restarted, roots)
+	items, err := cli.ListInstalled()
+	if err != nil || installationIndex(items)["custom-wasm"].TrustState != PluginRevoked {
+		t.Fatalf("list: %v %v", items, err)
+	}
+	if err := cli.Remove("custom-wasm"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := restarted.Apply(); err != nil || !ok {
+		t.Fatalf("remove: %v %v", ok, err)
+	}
+	if _, found := restarted.findActiveEntry("custom-wasm"); found {
+		t.Fatal("revoked entry survived removal")
+	}
+}
+
+func TestStagingWaitDoesNotBlockRevocation(t *testing.T) {
+	inv, err := OpenInventory(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewAddonManager(t.TempDir(), inv, PluginTrustRoots{})
+	inv.stageMu.Lock() // a promotion in progress
+	removed := make(chan error, 1)
+	go func() { removed <- mgr.Remove("missing") }()
+	for mgr.staging.TryLock() {
+		mgr.staging.Unlock()
+		runtime.Gosched()
+	}
+	free := mgr.mu.TryLock()
+	if free {
+		mgr.mu.Unlock()
+	}
+	inv.stageMu.Unlock()
+	<-removed
+	if !free {
+		t.Fatal("manager lock held while waiting for a promotion")
+	}
+}
+
+func TestEntrySourceMatchesUnrecognizedAuthor(t *testing.T) {
+	regPub, regPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, authorPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := inventoryBundle("unpinned")
+	artifact := inventoryArtifact(t, bundle)
+	entry := InventoryEntry{
+		Origin:   BundleOriginRegistry,
+		Artifact: artifact,
+		Envelope: buildCountersignedEnvelope(t, "unpinned", bundle.Version, artifactDigest(artifact), "unpinned-author", authorPriv, "custom-key", regPriv, "checks"),
+	}
+	mgr := NewAddonManager(t.TempDir(), nil, PluginTrustRoots{ChecksVersions: map[string]struct{}{"checks": {}}})
+	cfg := RegistryConfig{Registries: []RegistrySource{{ID: "custom", Enabled: true, ChecksVersion: "checks",
+		PublicKeys: map[string]string{"custom-key": base64.RawURLEncoding.EncodeToString(regPub)}}}}
+	if src, ok := mgr.entrySource(cfg, entry); !ok || src.ID != "custom" {
+		t.Fatalf("source = %q %v", src.ID, ok)
+	}
+}
 
 func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.T) {
 	ctx := context.Background()
@@ -232,6 +423,8 @@ func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.
 	mgr = NewAddonManager(dataDir, restartedInv, roots)
 
 	// 5a. Revoked author key is rejected before staging.
+	var halted RegistrySigner
+	mgr.SetRevocationHandler(func(signer RegistrySigner) error { halted = signer; return nil })
 	if err := os.WriteFile(revPath, signedRevocationJSON(t, regPriv, regKeyID, 2, []string{authorKeyID}), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +433,9 @@ func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.
 	}
 	if _, err := mgr.InstallFromCatalog(ctx, "selfhosted", "music", ""); !errors.Is(err, ErrArtifactRejected) {
 		t.Fatalf("InstallFromCatalog with revoked author = %v, want ErrArtifactRejected", err)
+	}
+	if want := (RegistrySigner{RegistryID: "selfhosted", AuthorKeyID: authorKeyID}); halted != want {
+		t.Fatalf("halted %v, want %v", halted, want)
 	}
 
 	// 5b. Tampered artifact bytes fail SHA-256 verification before staging.

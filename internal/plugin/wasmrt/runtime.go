@@ -87,28 +87,36 @@ type ConfigLookup func(ctx context.Context, pluginID sdk.ID, libraryID string) (
 
 // HostOptions configures resource bounds, capability-mediated host seams, and config lookup.
 type HostOptions struct {
-	Timeout            time.Duration
-	MaxMemoryPages     uint32
-	MaxOutputBytes     int
-	MaxInputBytes      int
-	MaxConcurrentCalls int
-	ConfigLookup       ConfigLookup
-	OutboundHTTP       WASMOutboundProxy
-	Secrets            WASMSecretStore
-	State              WASMStateStore
-	ExternalIDLookup   WASMExternalIDLookup
-	Catalog            WASMCatalogBridge
-	Playback           WASMPlaybackBridge
-	Extensions         WASMExtensionBroker
-	Logger             *slog.Logger
+	Timeout                 time.Duration
+	MaxMemoryPages          uint32
+	MaxOutputBytes          int
+	MaxInputBytes           int
+	MaxConcurrentCalls      int
+	CircuitBreakerThreshold int
+	CircuitBreakerCooldown  time.Duration
+	ConfigLookup            ConfigLookup
+	OutboundHTTP            WASMOutboundProxy
+	Secrets                 WASMSecretStore
+	State                   WASMStateStore
+	ExternalIDLookup        WASMExternalIDLookup
+	Catalog                 WASMCatalogBridge
+	Playback                WASMPlaybackBridge
+	Extensions              WASMExtensionBroker
+	Logger                  *slog.Logger
 }
 
 type loadedModule struct {
+	signer       plugin.RegistrySigner
 	compiled     wazero.CompiledModule
 	manifest     plugin.BFPManifest
 	caps         map[string]bool
 	wasmHash     [32]byte
 	manifestHash [32]byte
+}
+
+type runningCall struct {
+	signer plugin.RegistrySigner
+	cancel context.CancelFunc
 }
 
 // Host compiles and executes WASI addon modules in a strict zero-FS,
@@ -118,11 +126,18 @@ type Host struct {
 	opts      HostOptions
 	sem       chan struct{}
 	telemetry *telemetryStore
+	breaker   *circuitBreakerRegistry
 
-	mu         sync.RWMutex
-	closed     bool
-	modules    map[sdk.ID]loadedModule
-	stateUsers map[sdk.ID]chan struct{}
+	mu sync.RWMutex
+	// Serialize reconcilers without delaying live revocation behind compilation.
+	reconcile      sync.Mutex
+	revoked        map[sdk.ID]bool
+	revokedSigners map[plugin.RegistrySigner]bool
+	closed         bool
+	modules        map[sdk.ID]loadedModule
+	nextInvSeq     uint64
+	inFlight       map[sdk.ID]map[uint64]runningCall
+	stateUsers     map[sdk.ID]chan struct{}
 }
 
 // NewHost initializes a sandboxed wazero runtime with memory caps, context
@@ -147,7 +162,7 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		opts.Logger = slog.Default()
 	}
 
-	rtCfg := wazero.NewRuntimeConfig().
+	rtCfg := wazero.NewRuntimeConfigInterpreter().
 		WithCloseOnContextDone(true).
 		WithMemoryLimitPages(opts.MaxMemoryPages)
 	rt := wazero.NewRuntimeWithConfig(ctx, rtCfg)
@@ -160,12 +175,16 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		return nil, fmt.Errorf("instantiate beamfall_host for addon sandbox: %w", err)
 	}
 	return &Host{
-		rt:         rt,
-		opts:       opts,
-		sem:        make(chan struct{}, opts.MaxConcurrentCalls),
-		telemetry:  newTelemetryStore(),
-		modules:    map[sdk.ID]loadedModule{},
-		stateUsers: make(map[sdk.ID]chan struct{}),
+		rt:             rt,
+		opts:           opts,
+		sem:            make(chan struct{}, opts.MaxConcurrentCalls),
+		telemetry:      newTelemetryStore(),
+		breaker:        newCircuitBreakerRegistry(opts.CircuitBreakerThreshold, opts.CircuitBreakerCooldown, nil),
+		modules:        map[sdk.ID]loadedModule{},
+		inFlight:       map[sdk.ID]map[uint64]runningCall{},
+		revokedSigners: make(map[plugin.RegistrySigner]bool),
+		stateUsers:     make(map[sdk.ID]chan struct{}),
+		revoked:        make(map[sdk.ID]bool),
 	}, nil
 }
 
@@ -203,6 +222,8 @@ func manifestDigest(manifest plugin.BFPManifest) [32]byte {
 
 // LoadModule verifies manifest metadata and precompiles wasmBytes for pluginID.
 func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.BFPManifest, wasmBytes []byte) error {
+	h.reconcile.Lock()
+	defer h.reconcile.Unlock()
 	caps, err := validateModuleSpec(pluginID, manifest, wasmBytes)
 	if err != nil {
 		return err
@@ -224,6 +245,11 @@ func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.
 	mHash := manifestDigest(manifest)
 
 	h.mu.Lock()
+	if h.revoked[pluginID] {
+		h.mu.Unlock()
+		_ = compiled.Close(context.Background())
+		return fmt.Errorf("%w: revoked plugin %s", ErrModuleNotLoaded, pluginID)
+	}
 	if h.closed {
 		h.mu.Unlock()
 		_ = compiled.Close(context.Background())
@@ -242,6 +268,7 @@ func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.
 	if hadPrev && prev.compiled != nil {
 		_ = prev.compiled.Close(context.Background())
 	}
+	h.breaker.reset(pluginID)
 	return nil
 }
 
@@ -253,6 +280,8 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 	if h == nil {
 		return ErrModuleNotLoaded
 	}
+	h.reconcile.Lock()
+	defer h.reconcile.Unlock()
 	h.mu.RLock()
 	if h.closed {
 		h.mu.RUnlock()
@@ -288,6 +317,7 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 		wHash := sha256.Sum256(mod.WasmBytes)
 		mHash := manifestDigest(mod.Manifest)
 		if prev, ok := prevSnapshot[id]; ok && prev.compiled != nil && prev.wasmHash == wHash && prev.manifestHash == mHash {
+			prev.signer = mod.Signer
 			next[id] = prev
 			continue
 		}
@@ -298,6 +328,7 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 		}
 		newlyCompiled = append(newlyCompiled, compiled)
 		next[id] = loadedModule{
+			signer:       mod.Signer,
 			compiled:     compiled,
 			manifest:     mod.Manifest,
 			caps:         caps,
@@ -312,22 +343,77 @@ func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModul
 		cleanupNew()
 		return errors.New("WASM runtime host is closed")
 	}
-	old := h.modules
-	h.modules = next
-	h.mu.Unlock()
-
+	// A revoke can race compilation or precede a stale caller's snapshot.
+	// Filter at publication and never iterate a published map unlocked.
+	var discarded []wazero.CompiledModule
+	for id, entry := range next {
+		if h.revoked[id] || h.revokedSigners[entry.signer] {
+			delete(next, id)
+			if entry.compiled != prevSnapshot[id].compiled {
+				discarded = append(discarded, entry.compiled)
+			}
+		}
+	}
 	kept := make(map[wazero.CompiledModule]bool, len(next))
 	for _, entry := range next {
 		if entry.compiled != nil {
 			kept[entry.compiled] = true
 		}
 	}
-	for _, entry := range old {
+	for _, entry := range h.modules {
 		if entry.compiled != nil && !kept[entry.compiled] {
-			_ = entry.compiled.Close(context.Background())
+			discarded = append(discarded, entry.compiled)
 		}
 	}
+	for id := range prevSnapshot {
+		if _, stillPresent := next[id]; !stillPresent {
+			h.breaker.reset(id)
+		}
+	}
+	for id, nextMod := range next {
+		prev, hadPrev := prevSnapshot[id]
+		if !hadPrev || prev.signer != nextMod.signer || prev.wasmHash != nextMod.wasmHash || prev.manifestHash != nextMod.manifestHash {
+			h.breaker.reset(id)
+		}
+	}
+	h.modules = next
+	h.mu.Unlock()
+	for _, compiled := range discarded {
+		_ = compiled.Close(context.Background())
+	}
 	return nil
+}
+
+// PreflightModule validates and compiles a single staged wasm-wasi-v1 package
+// using a bounded temporary runtime so invalid WASM modules are excluded before
+// promotion rather than aborting startup.
+func PreflightModule(ctx context.Context, mod plugin.ActiveWASMModule) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	preflightCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	host, err := NewHost(preflightCtx, HostOptions{
+		Timeout:            2 * time.Second,
+		MaxConcurrentCalls: 1,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = host.Close(context.Background()) }()
+	if err := host.LoadModule(preflightCtx, mod.Bundle.ID, mod.Manifest, mod.WasmBytes); err != nil {
+		return err
+	}
+	// Link imports and execute the Wasm start section. Don't invoke the WASI
+	// command (_start): it requires a real operation and may have side effects.
+	entry := host.modules[mod.Bundle.ID]
+	instance, err := host.rt.InstantiateModule(preflightCtx, entry.compiled,
+		wazero.NewModuleConfig().WithName("").WithStartFunctions())
+	if err != nil {
+		return fmt.Errorf("instantiate staged WASM: %w", err)
+	}
+	return instance.Close(preflightCtx)
 }
 
 // UnloadModule removes a compiled WASM module and releases its compiled code.
@@ -335,14 +421,114 @@ func (h *Host) UnloadModule(ctx context.Context, pluginID sdk.ID) error {
 	if h == nil {
 		return nil
 	}
+	h.reconcile.Lock()
+	defer h.reconcile.Unlock()
 	h.mu.Lock()
 	prev, ok := h.modules[pluginID]
 	delete(h.modules, pluginID)
 	h.mu.Unlock()
+	h.breaker.reset(pluginID)
 	if ok && prev.compiled != nil {
 		return prev.compiled.Close(ctx)
 	}
 	return nil
+}
+
+// RevokePlugin implements ADR-0241 D5.2 Live Revocation Halt: it immediately
+// cancels all in-flight invocation contexts for pluginID (with no drain) and
+// unloads its compiled module. Only a fresh host after verified restart
+// can admit this ID again.
+func (h *Host) RevokePlugin(pluginID string) error {
+	if h == nil || pluginID == "" {
+		return nil
+	}
+	id := sdk.ID(pluginID)
+	h.mu.Lock()
+	h.revoked[id] = true
+	cancels := h.inFlight[id]
+	delete(h.inFlight, id)
+	prev, ok := h.modules[id]
+	delete(h.modules, id)
+	h.mu.Unlock()
+
+	for _, call := range cancels {
+		call.cancel()
+	}
+	h.breaker.reset(id)
+	if ok && prev.compiled != nil {
+		return prev.compiled.Close(context.Background())
+	}
+	return nil
+}
+
+// RevokeSigner cancels all generations still running under this authority,
+// without disabling replacements from another author or registry.
+func (h *Host) RevokeSigner(signer plugin.RegistrySigner) error {
+	if h == nil || signer.RegistryID == "" || signer.AuthorKeyID == "" {
+		return nil
+	}
+	h.mu.Lock()
+	h.revokedSigners[signer] = true
+	var cancels []context.CancelFunc
+	for id, calls := range h.inFlight {
+		for seq, call := range calls {
+			if call.signer == signer {
+				cancels = append(cancels, call.cancel)
+				delete(calls, seq)
+			}
+		}
+		if len(calls) == 0 {
+			delete(h.inFlight, id)
+		}
+	}
+	var retired []wazero.CompiledModule
+	for id, entry := range h.modules {
+		if entry.signer == signer {
+			delete(h.modules, id)
+			h.breaker.reset(id)
+			retired = append(retired, entry.compiled)
+		}
+	}
+	h.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	var errs []error
+	for _, compiled := range retired {
+		errs = append(errs, compiled.Close(context.Background()))
+	}
+	return errors.Join(errs...)
+}
+
+func (h *Host) registerInFlight(pluginID sdk.ID, entry loadedModule, cancel context.CancelFunc) (uint64, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return 0, false
+	}
+	if current, ok := h.modules[pluginID]; !ok || current.compiled != entry.compiled || current.signer != entry.signer {
+		return 0, false
+	}
+	h.nextInvSeq++
+	seq := h.nextInvSeq
+	m := h.inFlight[pluginID]
+	if m == nil {
+		m = make(map[uint64]runningCall)
+		h.inFlight[pluginID] = m
+	}
+	m[seq] = runningCall{signer: entry.signer, cancel: cancel}
+	return seq, true
+}
+
+func (h *Host) unregisterInFlight(pluginID sdk.ID, seq uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if m := h.inFlight[pluginID]; m != nil {
+		delete(m, seq)
+		if len(m) == 0 {
+			delete(h.inFlight, pluginID)
+		}
+	}
 }
 
 // HasCapability reports whether pluginID is loaded and declares capability.
@@ -512,6 +698,14 @@ func (h *Host) invokeWithOutputLimit(
 	if !entry.caps[requiredCap] {
 		return fmt.Errorf("%w: %s requires %q for %s", ErrCapabilityDenied, pluginID, requiredCap, operation)
 	}
+	token := h.breaker.allow(pluginID)
+	if !token.allowed {
+		return fmt.Errorf("%w: %s", ErrCircuitOpen, pluginID)
+	}
+	pluginExecuted := false
+	defer func() {
+		h.breaker.recordResult(pluginID, token, pluginExecuted && ctx.Err() == nil, invokeErr)
+	}()
 
 	if libraryID == "" {
 		libraryID = LibraryIDFromContext(ctx)
@@ -520,6 +714,14 @@ func (h *Host) invokeWithOutputLimit(
 	callCtx, cancel := context.WithTimeout(ctx, h.opts.Timeout)
 	defer cancel()
 
+	invSeq, stillLoaded := h.registerInFlight(pluginID, entry, cancel)
+	if !stillLoaded {
+		return fmt.Errorf("%w: %s", ErrModuleNotLoaded, pluginID)
+	}
+	defer h.unregisterInFlight(pluginID, invSeq)
+
+	// Top-level invocations acquire from h.sem; nested depth-1 child extension
+	// invocations already run inside an admitted parent invocation slot.
 	extDepth := extensionDepthFromContext(ctx)
 	release, err := h.admit(callCtx, pluginID, entry.caps["state"], extDepth > 0)
 	if err != nil {
@@ -580,6 +782,7 @@ func (h *Host) invokeWithOutputLimit(
 		WithStdout(stdout).
 		WithStderr(stderr)
 
+	pluginExecuted = true
 	mod, instErr := h.rt.InstantiateModule(callCtx, entry.compiled, modCfg)
 	if mod != nil {
 		_ = mod.Close(context.Background())

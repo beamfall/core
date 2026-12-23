@@ -7,9 +7,29 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"unsafe"
 )
+
+//go:wasmimport beamfall_host host_call
+func wasmHostCall(reqPtr uint32, reqLen uint32) int32
+
+func emitHostLog(level, message string) {
+	raw, err := json.Marshal(map[string]any{
+		"method": "log",
+		"payload": map[string]string{
+			"level":   level,
+			"message": message,
+		},
+	})
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	_ = wasmHostCall(uint32(uintptr(unsafe.Pointer(&raw[0]))), uint32(len(raw)))
+	runtime.KeepAlive(raw)
+}
 
 type abiRequest struct {
 	ABIVersion int               `json:"abiVersion"`
@@ -108,6 +128,7 @@ func main() {
 		case "read-env":
 			writeOK(map[string]any{"outputs": map[string]any{"envCount": len(os.Environ())}})
 		case "spin-timeout":
+			emitHostLog("info", "spin-entered")
 			for {
 			}
 		case "oversize-output":
@@ -138,6 +159,38 @@ func main() {
 			"contentType": "application/json",
 			"body":        string(body),
 			"headers":     map[string]string{"X-Sample-Addon": "v1"},
+		})
+	case "validate_library_setup":
+		writeOK(map[string]any{
+			"refusals": []any{},
+		})
+	case "apply_library_setup":
+		writeOK(map[string]any{
+			"applied": true,
+		})
+	case "live_lineup":
+		writeOK(map[string]any{
+			"sources": []map[string]any{
+				{"key": "ch-1", "number": "1", "title": "Channel One", "locator": "ch-1"},
+			},
+		})
+	case "live_schedule":
+		writeOK(map[string]any{
+			"slots": []map[string]any{
+				{"sourceKey": "ch-1", "title": "News", "start": "2023-11-14T22:13:20Z", "end": "2023-11-14T23:13:20Z"},
+			},
+		})
+	case "live_resolve":
+		writeOK(map[string]any{
+			"url": "https://example.invalid/live/ch-1.m3u8",
+		})
+	case "scrobble_submit":
+		writeOK(map[string]any{
+			"accepted": true,
+		})
+	case "import_items":
+		writeOK(map[string]any{
+			"items": []map[string]any{{"title": "Sample"}},
 		})
 	default:
 		writeErr("unsupported operation: " + req.Operation)

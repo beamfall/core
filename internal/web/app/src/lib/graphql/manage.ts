@@ -2003,6 +2003,24 @@ export async function fetchLibraryHealthIssues(
   return data.libraryHealthIssues;
 }
 
+export async function fetchPluginRecovery(signal?: AbortSignal): Promise<boolean> {
+  const data = await graphql<{ pluginHealth: { recoveryAlert: string } }>(
+    "query PluginHealth { pluginHealth { recoveryAlert } }",
+    {},
+    signal,
+  );
+  return Boolean(data.pluginHealth.recoveryAlert);
+}
+
+export async function acknowledgePluginRecovery(signal?: AbortSignal): Promise<boolean> {
+  const data = await graphql<{ acknowledgePluginRecovery: { recoveryAlert: string } }>(
+    "mutation AcknowledgePluginRecovery { acknowledgePluginRecovery { recoveryAlert } }",
+    {},
+    signal,
+  );
+  return Boolean(data.acknowledgePluginRecovery.recoveryAlert);
+}
+
 const LIBRARY_HEALTH_QUERY = "query LibraryHealth { libraryHealth { libraryID title counts } }";
 
 /** LibraryHealth — the per-Library health dimension counts. */

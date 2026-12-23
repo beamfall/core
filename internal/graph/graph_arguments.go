@@ -595,7 +595,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"libraryduplicategroups": {
 		{Name: "libraryID", Kind: "string"},
 	},
-	"libraryhealth": {},
+	"libraryhealth":             {},
+	"pluginhealth":              {},
+	"acknowledgepluginrecovery": {},
 	"libraryhealthissues": {
 		{Name: "creditRelation", Kind: "string", Optional: true},
 		{Name: "creditRole", Kind: "string", Optional: true},

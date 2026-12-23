@@ -216,6 +216,8 @@ var originalScopedFields = []string{
 	"libraryduplicategroups",
 	"libraryfolder", // CORE-2359: Library folder view read
 	"libraryhealth",
+	"pluginhealth",
+	"acknowledgepluginrecovery",
 	"libraryhealthissues", // CORE-3650: audiobook library health issue lists
 	"libraryhealthitems",
 	"libraryindexstatus",

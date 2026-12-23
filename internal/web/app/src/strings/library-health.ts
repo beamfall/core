@@ -1,6 +1,7 @@
 export const libraryHealthStrings = {
   en: {
     libraryHealthHeading: "Library health",
+    pluginRecoveryAlert: "After two startup failures, Beamfall restored the previous plugin set.",
     libraryHealthLead: "Per-library quality across the dimensions each library's plugin can check.",
     libraryHealthRefresh: "Refresh",
     libraryHealthEmpty: "No libraries to report.",
@@ -38,6 +39,8 @@ export const libraryHealthStrings = {
   },
   fr: {
     libraryHealthHeading: "Santé des bibliothèques",
+    pluginRecoveryAlert:
+      "Après deux échecs de démarrage, Beamfall a restauré les extensions précédentes.",
     libraryHealthLead:
       "Qualité par bibliothèque selon les dimensions que son plugin peut vérifier.",
     libraryHealthRefresh: "Actualiser",
@@ -81,6 +84,8 @@ export const libraryHealthStrings = {
   },
   de: {
     libraryHealthHeading: "Bibliothekszustand",
+    pluginRecoveryAlert:
+      "Nach zwei fehlgeschlagenen Starts hat Beamfall die vorherigen Plugins wiederhergestellt.",
     libraryHealthLead: "Qualität je Bibliothek über die Dimensionen, die ihr Plugin prüfen kann.",
     libraryHealthRefresh: "Aktualisieren",
     libraryHealthEmpty: "Keine Bibliotheken zu melden.",
@@ -123,6 +128,8 @@ export const libraryHealthStrings = {
   },
   es: {
     libraryHealthHeading: "Estado de las bibliotecas",
+    pluginRecoveryAlert:
+      "Tras dos errores de inicio, Beamfall restauró los complementos anteriores.",
     libraryHealthLead: "Calidad por biblioteca en las dimensiones que su plugin puede comprobar.",
     libraryHealthRefresh: "Actualizar",
     libraryHealthEmpty: "No hay bibliotecas que informar.",
@@ -163,6 +170,8 @@ export const libraryHealthStrings = {
   },
   pt: {
     libraryHealthHeading: "Saúde das bibliotecas",
+    pluginRecoveryAlert:
+      "Após duas falhas de inicialização, o Beamfall restaurou os plugins anteriores.",
     libraryHealthLead:
       "Qualidade por biblioteca nas dimensões que o plugin dela consegue verificar.",
     libraryHealthRefresh: "Atualizar",

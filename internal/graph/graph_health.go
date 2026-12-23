@@ -22,6 +22,25 @@ import (
 // soft-delete via store.TrashMedia and log one media.trash activity entry per
 // item, so nothing is hard-deleted and everything is restorable.
 
+// PluginHealthInfo is server-wide, including when no libraries exist.
+type PluginHealthInfo struct {
+	RecoveryAlert string `json:"recoveryAlert"`
+}
+
+func (h *Handler) pluginHealth(ctx context.Context, scope auth.Scope, acknowledge bool) (PluginHealthInfo, error) {
+	if h.addonManager == nil {
+		if acknowledge {
+			return PluginHealthInfo{}, clientError("plugin inventory is unavailable")
+		}
+		return PluginHealthInfo{}, nil
+	}
+	alert, err := h.addonManager.RecoveryAlert(acknowledge)
+	if err == nil && acknowledge {
+		err = h.logActivity(ctx, scope, store.ActivityConfigUpdate, "plugin", "recovery-acknowledged", "")
+	}
+	return PluginHealthInfo{RecoveryAlert: alert}, err
+}
+
 // LibraryHealthInfo is one Library's per-dimension counts on the wire. Counts
 // is keyed by the fixed dimension vocabulary (unmatched/broken/scrape-failure/
 // missing-artwork/duplicate/no-scraper). A dimension that does not apply to the

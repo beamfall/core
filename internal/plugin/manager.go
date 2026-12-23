@@ -116,7 +116,11 @@ func registryCacheLock(path string) *sync.Mutex {
 // AddonManager coordinates registry configuration, offline-aware catalog refresh,
 // artifact download + verification, sideloading, removal, and rollback staging.
 type AddonManager struct {
-	mu        sync.Mutex
+	halt func(RegistrySigner) error
+	mu   sync.Mutex
+	// staging serializes inventory changes. They can wait on a promotion, so
+	// they must not hold mu, which catalog refresh and revocation need.
+	staging   sync.Mutex
 	dataDir   string
 	inventory *Inventory
 	roots     PluginTrustRoots
@@ -131,6 +135,133 @@ func NewAddonManager(dataDir string, inventory *Inventory, roots PluginTrustRoot
 		roots:     cloneTrustRoots(roots),
 		client:    newSafeRegistryHTTPClient(30 * time.Second),
 	}
+}
+
+// An unavailable cache is a transient, non-loadable result. Never persist it
+// over the original standing or treat it as an unsigned install.
+var revocationUnavailable = PluginTrustAssessment{State: PluginUnrecognized, Diagnostic: "revocation_cache_unavailable"}
+
+// WithRegistryTrustVerifier rechecks each registry package with the same
+// source-specific keys and checks policy used at install. Read local config
+// again on staging: operators can add a registry after opening the inventory.
+func WithRegistryTrustVerifier(dataDir string, roots PluginTrustRoots) InventoryOption {
+	mgr := NewAddonManager(dataDir, nil, roots)
+	verify := WithTrustVerifier(func(entry InventoryEntry) PluginTrustAssessment {
+		if entry.Origin != BundleOriginRegistry {
+			return AssessPluginTrust(entry.Artifact, entry.Envelope, roots, nil)
+		}
+		cfg, err := mgr.Config()
+		if err != nil {
+			return trustAssessment(PluginTampered)
+		}
+		src, ok := mgr.entrySource(cfg, entry)
+		if !ok {
+			return AssessPluginTrust(entry.Artifact, entry.Envelope, roots, nil)
+		}
+		catalog, artifact, err := mgr.rootsForRegistry(src)
+		if err != nil {
+			return trustAssessment(PluginTampered)
+		}
+		var revoked []string
+		consumer, err := mgr.newRevocationConsumer(src, catalog)
+		if err != nil {
+			return revocationUnavailable
+		}
+		if consumer != nil {
+			status, err := consumer.CachedOnly()
+			if err != nil {
+				return revocationUnavailable
+			}
+			revoked = status.List.RevokedKeyIDs
+		}
+		return AssessPluginTrust(entry.Artifact, entry.Envelope, artifact, revoked)
+	})
+	return func(i *Inventory) {
+		verify(i)
+		i.sourceFor = func(entry InventoryEntry) string {
+			cfg, err := mgr.Config()
+			if err != nil {
+				return ""
+			}
+			src, _ := mgr.entrySource(cfg, entry)
+			return src.ID
+		}
+	}
+}
+
+// Legacy inventories lack source IDs. Match the actual countersigner, never
+// a key inherited by every source from the release roots. A custom source
+// cannot claim a bundled signer by listing its public key.
+func (m *AddonManager) entrySource(cfg RegistryConfig, entry InventoryEntry) (RegistrySource, bool) {
+	var env countersignedArtifact
+	if entry.Origin != BundleOriginRegistry || decodeTrustEnvelope(entry.Envelope, &env) != nil {
+		return RegistrySource{}, false
+	}
+	_, bundled := m.roots.Registries[env.RegistryKeyID]
+	var match RegistrySource
+	for _, src := range cfg.Registries {
+		if entry.RegistryID != "" {
+			if src.ID == entry.RegistryID {
+				return src, true
+			}
+			continue
+		}
+		if _, declared := src.PublicKeys[env.RegistryKeyID]; !declared || bundled && !m.IsOfficialRegistry(src) {
+			continue
+		}
+		_, artifact, err := m.rootsForRegistry(src)
+		if err != nil {
+			continue
+		}
+		// A pinned countersigner authenticates author_signed even when the
+		// author is unknown. AssessPluginTrust verifies known registry keys
+		// before reporting Unrecognized for an unpinned author.
+		if _, known := artifact.Registries[env.RegistryKeyID]; !known {
+			continue
+		}
+		state := AssessPluginTrust(entry.Artifact, entry.Envelope, artifact, nil).State
+		if state != PluginTrusted && state != PluginUnrecognized {
+			continue
+		}
+		if match.ID != "" {
+			return RegistrySource{}, false
+		}
+		match = src
+	}
+	return match, match.ID != ""
+}
+
+// SetRevocationHandler connects verified registry refreshes to the live host.
+func (m *AddonManager) SetRevocationHandler(halt func(RegistrySigner) error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.halt = halt
+}
+
+func (m *AddonManager) hasRevocationHandler() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.halt != nil
+}
+
+func (m *AddonManager) checkRevocations(ctx context.Context, src RegistrySource, c *RevocationConsumer) (RevocationStatus, error) {
+	status, err := c.Check(ctx)
+	m.mu.Lock()
+	halt := m.halt
+	m.mu.Unlock()
+	if halt == nil || len(status.List.RevokedKeyIDs) == 0 {
+		return status, err
+	}
+	// Enforce the verified list before any subsequent download or install
+	// can fail, including when falling back to a stale verified cache.
+	// The running set can lag the inventory, and old calls can outlive a
+	// swap. Only the host knows which generations are still executing.
+	for _, author := range status.List.RevokedKeyIDs {
+		if haltErr := halt(RegistrySigner{RegistryID: src.ID, AuthorKeyID: author}); haltErr != nil {
+			err = errors.Join(err, haltErr)
+		}
+	}
+	return status, err
 }
 
 // SetHTTPClient replaces the HTTP client used for registry/artifact fetches (tests).
@@ -503,6 +634,17 @@ func (m *AddonManager) newRevocationConsumer(src RegistrySource, roots PluginTru
 	if revURL == "" {
 		return nil, nil
 	}
+	// rootsForRegistry also includes bundled keys. A configured source's
+	// revocation endpoint may only speak for its own declared keys.
+	if len(src.PublicKeys) > 0 {
+		scoped := make(map[string]RegistryTrustRoot, len(src.PublicKeys))
+		for id := range src.PublicKeys {
+			if key, ok := roots.Registries[id]; ok {
+				scoped[id] = key
+			}
+		}
+		roots.Registries = scoped
+	}
 	consumer, err := NewRevocationConsumer(revURL, m.cachePath(src.ID, "revocations"), roots)
 	if err != nil {
 		return nil, err
@@ -566,6 +708,17 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		if cfg.OfflineMode || !refresh {
 			avail, err = consumer.CachedOnly()
 		} else {
+			if m.hasRevocationHandler() {
+				rev, revErr := m.newRevocationConsumer(src, catalogRoots)
+				if revErr == nil && rev != nil {
+					revCtx, stop := context.WithTimeout(ctx, catalogFetchTimeout)
+					_, revErr = m.checkRevocations(revCtx, src, rev)
+					stop()
+				}
+				if revErr != nil && !(src.RevocationsURL == "" && revErr == errRevocationNotFound) {
+					anyStale = true
+				}
+			}
 			// Keep the shared artifact client's longer timeout for downloads.
 			fetchCtx, cancel := context.WithTimeout(ctx, catalogFetchTimeout)
 			avail, err = consumer.CheckAll(fetchCtx)
@@ -699,7 +852,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 		return InventoryEntry{}, err
 	}
 	if revConsumer != nil {
-		revStatus, revErr := revConsumer.Check(ctx)
+		revStatus, revErr := m.checkRevocations(ctx, *chosenSrc, revConsumer)
 		if revErr != nil {
 			// Only a bare 404 with no prior cache is optional. A joined cache
 			// error must block installation even for an implicit endpoint.
@@ -765,8 +918,8 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 		}
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.staging.Lock()
+	defer m.staging.Unlock()
 	if m.inventory == nil {
 		return InventoryEntry{}, errors.New("plugin inventory is not initialized")
 	}
@@ -784,6 +937,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 		}
 	}
 	return m.inventory.Stage(StageBundleRequest{
+		RegistryID:          chosenSrc.ID,
 		Artifact:            artifact,
 		Envelope:            envelope,
 		Roots:               artifactRoots,
@@ -817,8 +971,8 @@ func (m *AddonManager) Sideload(artifact, envelope []byte, confirm bool) (Invent
 		}
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.staging.Lock()
+	defer m.staging.Unlock()
 	if m.inventory == nil {
 		return InventoryEntry{}, errors.New("plugin inventory is not initialized")
 	}
@@ -831,10 +985,23 @@ func (m *AddonManager) Sideload(artifact, envelope []byte, confirm bool) (Invent
 	})
 }
 
-// Remove stages removal of one dynamically installed plugin bundle.
-func (m *AddonManager) Remove(pluginID ID) error {
+// RecoveryAlert returns the persisted operator notice, optionally acknowledging it.
+func (m *AddonManager) RecoveryAlert(acknowledge bool) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.inventory == nil {
+		return "", errors.New("plugin inventory is not initialized")
+	}
+	if acknowledge {
+		return "", m.inventory.AcknowledgeRecoveryAlert()
+	}
+	return m.inventory.RecoveryAlert()
+}
+
+// Remove stages removal of one dynamically installed plugin bundle.
+func (m *AddonManager) Remove(pluginID ID) error {
+	m.staging.Lock()
+	defer m.staging.Unlock()
 	if m.inventory == nil {
 		return errors.New("plugin inventory is not initialized")
 	}
@@ -843,8 +1010,8 @@ func (m *AddonManager) Remove(pluginID ID) error {
 
 // Rollback stages the most recent inventory snapshot from history.json.
 func (m *AddonManager) Rollback() (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.staging.Lock()
+	defer m.staging.Unlock()
 	if m.inventory == nil {
 		return 0, errors.New("plugin inventory is not initialized")
 	}
@@ -884,7 +1051,8 @@ func listInstalled(inv *Inventory) ([]InstalledAddonInfo, error) {
 		return nil, errors.New("plugin inventory is not initialized")
 	}
 
-	out := make([]InstalledAddonInfo, 0, len(inv.executable)+len(inv.active.Entries))
+	active := inv.snapshot()
+	out := make([]InstalledAddonInfo, 0, len(inv.executable)+len(active.Entries))
 	for _, b := range normalizedBundleVersions(inv.executable) {
 		out = append(out, InstalledAddonInfo{
 			PluginID:   string(b.ID),
@@ -910,8 +1078,8 @@ func listInstalled(inv *Inventory) ([]InstalledAddonInfo, error) {
 		}
 	}
 
-	activeIDs := make(map[string]struct{}, len(inv.active.Entries))
-	for _, entry := range inv.active.Entries {
+	activeIDs := make(map[string]struct{}, len(active.Entries))
+	for _, entry := range active.Entries {
 		bundle, err := decodeInventoryBundle(entry.Artifact)
 		if err != nil {
 			continue
@@ -936,7 +1104,7 @@ func listInstalled(inv *Inventory) ([]InstalledAddonInfo, error) {
 			ArtifactSHA256: entry.ArtifactSHA256,
 			Origin:         entry.Origin,
 			Provenance:     entry.Provenance,
-			TrustState:     entry.Trust.State,
+			TrustState:     inv.effectiveTrust(entry).State,
 			Executable:     false,
 			HasWASM:        artifactHasWASM(entry.Artifact),
 			Staged:         staged,
@@ -958,7 +1126,7 @@ func listInstalled(inv *Inventory) ([]InstalledAddonInfo, error) {
 				ArtifactSHA256: entry.ArtifactSHA256,
 				Origin:         entry.Origin,
 				Provenance:     entry.Provenance,
-				TrustState:     entry.Trust.State,
+				TrustState:     inv.effectiveTrust(entry).State,
 				Executable:     false,
 				HasWASM:        artifactHasWASM(entry.Artifact),
 				Staged:         true,

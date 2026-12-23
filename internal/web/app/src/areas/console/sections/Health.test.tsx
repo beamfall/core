@@ -1,13 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchLibraryHealth } from "@/lib/graphql";
+import { acknowledgePluginRecovery, fetchLibraryHealth, fetchPluginRecovery } from "@/lib/graphql";
 import type { LibraryHealthInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { Health } from "./Health";
 
 vi.mock("@/lib/graphql", () => ({
+  acknowledgePluginRecovery: vi.fn(),
+  fetchPluginRecovery: vi.fn(),
   fetchDuplicateGroups: vi.fn(),
   fetchHealthDrilldown: vi.fn(),
   fetchLibraryHealth: vi.fn(),
@@ -41,6 +43,17 @@ async function libraryRow(title: string): Promise<HTMLElement> {
 describe("Console Library health dimensions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(fetchPluginRecovery).mockResolvedValue(false);
+  });
+
+  it("shows and acknowledges recovery even without libraries", async () => {
+    vi.mocked(fetchPluginRecovery).mockResolvedValueOnce(true);
+    vi.mocked(acknowledgePluginRecovery).mockResolvedValueOnce(false);
+    renderHealth([]);
+    const notice = await screen.findByText(/restored the previous plugin set/);
+    fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(notice).not.toBeInTheDocument());
+    expect(acknowledgePluginRecovery).toHaveBeenCalledOnce();
   });
 
   it("spans one note across the scraper dimensions of a Library no plugin identifies", async () => {
