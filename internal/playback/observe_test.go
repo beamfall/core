@@ -198,7 +198,7 @@ func TestDirectPlayRefusalNamesAudioForTracks(t *testing.T) {
 		},
 	}
 	for name, profile := range profiles {
-		if got := directPlayRefusalCause(media, store.MediaFile{}, streams, profile, nil, quirkOverlay{}); got != PlayReasonAudio {
+		if got := directPlayRefusalCause(media, store.MediaFile{}, streams, profile, nil, quirkOverlay{}, false); got != PlayReasonAudio {
 			t.Errorf("%s profile: refusal cause = %q, want %q", name, got, PlayReasonAudio)
 		}
 	}

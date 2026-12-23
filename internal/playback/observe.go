@@ -166,9 +166,9 @@ func (s *Sessions) deliveredBandwidth(sessionID store.SessionID, mediaID store.M
 }
 
 // observe records the dashboard reading of one main-item decision.
-func (s *Service) observe(sessionID store.SessionID, dec decision, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) {
+func (s *Service) observe(sessionID store.SessionID, dec decision, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay, trackOverride bool) {
 	obs := PlayObservation{Bitrate: estimatedSourceBitrate(dec.media, file)}
-	cause := directPlayRefusalCause(dec.media, file, streams, profile, selectedSubtitleIndex, ov)
+	cause := directPlayRefusalCause(dec.media, file, streams, profile, selectedSubtitleIndex, ov, trackOverride)
 	switch dec.verdict {
 	case "direct-play":
 		obs.Method = PlayMethodDirect
@@ -212,9 +212,9 @@ func topRenditionBandwidth(streams []StreamChoice) int {
 // last: it is a bitrate refusal the viewer chose, not a device fault, and it
 // names itself only when nothing else would refuse the item, including a Dolby
 // Vision P7 source whose base layer would direct play without it.
-func directPlayRefusalCause(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) string {
+func directPlayRefusalCause(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay, trackOverride bool) string {
 	base := ov.withoutClientCeiling()
-	if ov.streamCeiling() > 0 && dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, base) &&
+	if !trackOverride && ov.streamCeiling() > 0 && dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, base) &&
 		!dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, ov) {
 		return ov.ceilingCause(media)
 	}

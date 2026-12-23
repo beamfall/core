@@ -1649,11 +1649,12 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// play and the untouched precomputed rendition below, which carry the
 	// default track only.
 	audio := resolveAudioTrack(streams, selectedAudioIndex, policy.AudioLanguages)
+	trackOverride := audio.overridesDefault()
 	chosenStreams := audio.chosenStreams(streams)
 	// The operator's live-session dashboard reads the main item's decision.
 	if suffix == mainSuffix {
 		batch.observe = func(dec decision) {
-			s.observe(scope.SessionID, dec, file, chosenStreams, profile, selectedSubtitleIndex, ov)
+			s.observe(scope.SessionID, dec, file, chosenStreams, profile, selectedSubtitleIndex, ov, trackOverride)
 		}
 	}
 	if len(audio.tracks) > 1 {
@@ -1795,7 +1796,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// of direct play, which would lose the picture. A Ready precomputed
 	// rendition is served as is; otherwise the picture is composed live when
 	// the transcode policy and capacity admit it.
-	if composed, live, ok, err := s.composedChoice(ctx, scope, grant, suffix, media, file, profile, hlsAudio, expiresAt, ov, transcodeRefusal, audio.overridesDefault()); err != nil {
+	if composed, live, ok, err := s.composedChoice(ctx, scope, grant, suffix, media, file, profile, hlsAudio, expiresAt, ov, transcodeRefusal, trackOverride); err != nil {
 		return decision{}, err
 	} else if ok {
 		s.cacheStats.RecordLookup(!live)
@@ -1840,8 +1841,8 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			adjustment:     adjust,
 		}, nil
 	}
-	directPlay := !barred && !audio.overridesDefault() && canDirectPlay(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
-	p7BaseLayer := !barred && !directPlay && !audio.overridesDefault() &&
+	directPlay := !barred && !trackOverride && canDirectPlay(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
+	p7BaseLayer := !barred && !directPlay && !trackOverride &&
 		dolbyVisionP7BaseLayer(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 	if directPlay || p7BaseLayer {
 		grant.Target = streamtoken.TargetMediaDirect
@@ -1904,7 +1905,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		}, nil
 	}
 
-	if !origin && grant.BurnSubtitleIndex == 0 && !audio.overridesDefault() {
+	if !origin && grant.BurnSubtitleIndex == 0 && !trackOverride {
 		if cached, ok, err := s.cachedRenditionChoice(ctx, scope, grant, suffix, hlsMedia, file.ContentFingerprint, profile, sourceVideo, sourceHasAudio, hlsAudio, expiresAt, ov); err != nil {
 			return decision{}, err
 		} else if s.cacheStats.RecordLookup(ok); ok {
@@ -1972,7 +1973,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 				}, nil
 			}
 			copyGrant, copyEvidence := grant, false
-			if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, audio.overridesDefault()) {
+			if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, trackOverride) {
 				copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 			}
 			verdict := Decision("transcode")
@@ -2015,7 +2016,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// A non-default audio track the client could otherwise play as-is takes
 	// the same rung: HLS maps the picked track and copies it when possible.
 	copyGrant, copyEvidence := grant, false
-	if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, audio.overridesDefault()) {
+	if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, trackOverride) {
 		copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 	}
 	if copyEvidence {
@@ -2051,7 +2052,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	}
 	reason := "requires-transcode"
 	// Under an unknown-height bar no passthrough rung was open to the ceiling.
-	if !barred && bitrateCeilingForced(media, file, chosenStreams, profile, selectedSubtitleIndex, ov) {
+	if !barred && bitrateCeilingForced(media, file, chosenStreams, profile, selectedSubtitleIndex, ov, trackOverride) {
 		reason = ov.ceilingReason(media)
 	}
 	return decision{
@@ -3495,9 +3496,10 @@ func audioNeedsRework(streams []store.MediaFileStream, profile CapabilityProfile
 // without the ceiling the source would direct play, play its Dolby Vision
 // base layer, or take the video-copy rung. It is only asked once the ceilinged
 // overlay has already refused those rungs.
-func bitrateCeilingForced(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
-	return bitrateCeilingRefusedDirectPlay(media, file, streams, profile, selectedSubtitleIndex, ov) ||
-		(ov.streamCeiling() > 0 && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov.withoutClientCeiling(), false))
+func bitrateCeilingForced(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay, trackOverride bool) bool {
+	// Only the video-copy rung can remap a non-default audio track.
+	return (!trackOverride && bitrateCeilingRefusedDirectPlay(media, file, streams, profile, selectedSubtitleIndex, ov)) ||
+		(ov.streamCeiling() > 0 && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov.withoutClientCeiling(), trackOverride))
 }
 
 // bitrateCeilingRefusedDirectPlay reports whether, without the viewer's
@@ -3507,9 +3509,7 @@ func bitrateCeilingRefusedDirectPlay(media store.Media, file store.MediaFile, st
 	if ov.streamCeiling() <= 0 {
 		return false
 	}
-	base := ov.withoutClientCeiling()
-	return canDirectPlay(media, file, streams, profile, selectedSubtitleIndex, base) ||
-		dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, base)
+	return directPlayEligible(media, file, streams, profile, selectedSubtitleIndex, ov.withoutClientCeiling())
 }
 
 // Flat codec declarations have no per-codec limits. Both forms still honor
