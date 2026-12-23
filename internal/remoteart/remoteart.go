@@ -10,10 +10,17 @@
 package remoteart
 
 import (
+	"bytes"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	stdimage "image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -28,14 +35,16 @@ const (
 	// MaxImageBytes caps one fetched image.
 	MaxImageBytes = 4 << 20
 
-	keyLength       = 32
-	maxSources      = 4096
-	cacheBytes      = 64 << 20
-	cacheTTL        = 24 * time.Hour
-	failureTTL      = 5 * time.Minute
-	fetchTimeout    = 20 * time.Second
-	fetchesPerMin   = 120
-	clientCacheSecs = 86400
+	keyLength         = 32
+	maxSources        = 4096
+	cacheBytes        = 64 << 20
+	cacheTTL          = 24 * time.Hour
+	failureTTL        = 5 * time.Minute
+	fetchTimeout      = 20 * time.Second
+	fetchesPerMin     = 120
+	userFetchesPerMin = 30
+	maxImageDimension = 16384
+	clientCacheSecs   = 86400
 )
 
 // Fetcher is the egress-guarded document fetcher (scrape.Engine).
@@ -47,7 +56,7 @@ type Fetcher interface {
 var (
 	errThrottled   = errors.New("remote artwork fetch budget exhausted")
 	errNotAnImage  = errors.New("remote artwork is not an allowed image type")
-	allowedImageCT = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true}
+	allowedImageCT = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true}
 )
 
 type image struct {
@@ -55,6 +64,16 @@ type image struct {
 	contentType string
 	err         error
 	expires     time.Time
+}
+
+type sourceEntry struct {
+	key    string
+	source string
+}
+
+type cacheEntry struct {
+	key string
+	img image
 }
 
 type call struct {
@@ -66,15 +85,17 @@ type call struct {
 type Proxy struct {
 	fetcher Fetcher
 	now     func() time.Time
+	userKey func(*http.Request) string
 
 	mu          sync.Mutex
-	sources     map[string]string
-	sourceOrder []string
-	cache       map[string]image
-	cacheOrder  []string
+	sources     map[string]*list.Element
+	sourceOrder *list.List
+	cache       map[string]*list.Element
+	cacheOrder  *list.List
 	cacheSize   int
 	inFlight    map[string]*call
 	fetches     []time.Time
+	userFetches map[string][]time.Time
 }
 
 // New returns a Proxy fetching through fetcher.
@@ -83,12 +104,23 @@ func New(fetcher Fetcher, now func() time.Time) *Proxy {
 		now = time.Now
 	}
 	return &Proxy{
-		fetcher:  fetcher,
-		now:      now,
-		sources:  map[string]string{},
-		cache:    map[string]image{},
-		inFlight: map[string]*call{},
+		fetcher:     fetcher,
+		now:         now,
+		sources:     map[string]*list.Element{},
+		sourceOrder: list.New(),
+		cache:       map[string]*list.Element{},
+		cacheOrder:  list.New(),
+		inFlight:    map[string]*call{},
+		userFetches: map[string][]time.Time{},
 	}
+}
+
+// SetUserKey overrides how Serve derives the per-user rate-limit key from a
+// request. When unset, Serve uses the client's remote host.
+func (p *Proxy) SetUserKey(fn func(*http.Request) string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.userKey = fn
 }
 
 // Allowed reports whether Register would accept rawURL: an https address the
@@ -125,12 +157,17 @@ func (p *Proxy) Register(rawURL string) string {
 	key := hex.EncodeToString(sum[:])[:keyLength]
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, ok := p.sources[key]; !ok {
-		p.sources[key] = source
-		p.sourceOrder = append(p.sourceOrder, key)
-		for len(p.sourceOrder) > maxSources {
-			delete(p.sources, p.sourceOrder[0])
-			p.sourceOrder = p.sourceOrder[1:]
+	if elem, ok := p.sources[key]; ok {
+		p.sourceOrder.MoveToFront(elem)
+	} else {
+		p.sources[key] = p.sourceOrder.PushFront(&sourceEntry{key: key, source: source})
+		for p.sourceOrder.Len() > maxSources {
+			back := p.sourceOrder.Back()
+			if back == nil {
+				break
+			}
+			evicted := p.sourceOrder.Remove(back).(*sourceEntry)
+			delete(p.sources, evicted.key)
 		}
 	}
 	return RoutePrefix + key
@@ -144,7 +181,7 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, key string) {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	img, ok := p.image(r.Context(), key)
+	img, ok := p.image(r.Context(), key, p.requestUserKey(r))
 	if !ok {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
@@ -182,19 +219,44 @@ func validKey(key string) bool {
 	return true
 }
 
+func (p *Proxy) requestUserKey(r *http.Request) string {
+	p.mu.Lock()
+	fn := p.userKey
+	p.mu.Unlock()
+	if fn != nil {
+		if u := fn(r); u != "" {
+			return u
+		}
+	}
+	if r == nil || r.RemoteAddr == "" {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
 // image returns the cached image for key, joining an in-flight fetch or
 // starting one. ok is false for a key that was never registered.
-func (p *Proxy) image(ctx context.Context, key string) (image, bool) {
+func (p *Proxy) image(ctx context.Context, key, user string) (image, bool) {
 	p.mu.Lock()
-	if cached, hit := p.cache[key]; hit && p.now().Before(cached.expires) {
-		p.mu.Unlock()
-		return cached, true
+	if elem, hit := p.cache[key]; hit {
+		entry := elem.Value.(*cacheEntry)
+		if p.now().Before(entry.img.expires) {
+			p.cacheOrder.MoveToFront(elem)
+			p.mu.Unlock()
+			return entry.img, true
+		}
 	}
-	source, known := p.sources[key]
+	elem, known := p.sources[key]
 	if !known {
 		p.mu.Unlock()
 		return image{}, false
 	}
+	p.sourceOrder.MoveToFront(elem)
+	source := elem.Value.(*sourceEntry).source
 	c, joining := p.inFlight[key]
 	if !joining {
 		c = &call{done: make(chan struct{})}
@@ -203,7 +265,7 @@ func (p *Proxy) image(ctx context.Context, key string) (image, bool) {
 	p.mu.Unlock()
 	if !joining {
 		// The fetch outlives a caller that gives up, so a waiter still gets it.
-		go p.fetch(context.WithoutCancel(ctx), key, source, c)
+		go p.fetch(context.WithoutCancel(ctx), key, source, user, c)
 	}
 	select {
 	case <-c.done:
@@ -213,13 +275,13 @@ func (p *Proxy) image(ctx context.Context, key string) (image, bool) {
 	}
 }
 
-func (p *Proxy) fetch(ctx context.Context, key, source string, c *call) {
+func (p *Proxy) fetch(ctx context.Context, key, source, user string, c *call) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	// The fetcher may not keep the admission error's identity, so note it here.
 	throttled := false
 	admit := func() error {
-		err := p.admit()
+		err := p.admit(user)
 		throttled = throttled || err != nil
 		return err
 	}
@@ -229,9 +291,11 @@ func (p *Proxy) fetch(ctx context.Context, key, source string, c *call) {
 	case throttled:
 		img = image{err: errThrottled}
 	case err == nil:
-		img.contentType = http.DetectContentType(data)
-		if !allowedImageCT[img.contentType] {
+		ct, ok := validateImageBytes(data)
+		if !ok {
 			img = image{err: errNotAnImage}
+		} else {
+			img.contentType = ct
 		}
 	default:
 		img = image{err: err}
@@ -252,38 +316,78 @@ func (p *Proxy) fetch(ctx context.Context, key, source string, c *call) {
 	p.storeLocked(key, img)
 }
 
-func (p *Proxy) storeLocked(key string, img image) {
-	if old, ok := p.cache[key]; ok {
-		p.cacheSize -= len(old.data)
-	} else {
-		p.cacheOrder = append(p.cacheOrder, key)
+func validateImageBytes(data []byte) (string, bool) {
+	ct := http.DetectContentType(data)
+	if !allowedImageCT[ct] {
+		return "", false
 	}
-	p.cache[key] = img
+	cfg, format, err := stdimage.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxImageDimension || cfg.Height > maxImageDimension {
+		return "", false
+	}
+	if "image/"+format != ct {
+		return "", false
+	}
+	return ct, true
+}
+
+func (p *Proxy) storeLocked(key string, img image) {
+	if elem, ok := p.cache[key]; ok {
+		entry := elem.Value.(*cacheEntry)
+		p.cacheSize -= len(entry.img.data)
+		entry.img = img
+		p.cacheOrder.MoveToFront(elem)
+	} else {
+		p.cache[key] = p.cacheOrder.PushFront(&cacheEntry{key: key, img: img})
+	}
 	p.cacheSize += len(img.data)
-	for p.cacheSize > cacheBytes && len(p.cacheOrder) > 0 {
-		oldest := p.cacheOrder[0]
-		p.cacheOrder = p.cacheOrder[1:]
-		p.cacheSize -= len(p.cache[oldest].data)
-		delete(p.cache, oldest)
+	for p.cacheSize > cacheBytes && p.cacheOrder.Len() > 0 {
+		back := p.cacheOrder.Back()
+		if back == nil {
+			break
+		}
+		evicted := p.cacheOrder.Remove(back).(*cacheEntry)
+		p.cacheSize -= len(evicted.img.data)
+		delete(p.cache, evicted.key)
 	}
 }
 
-// admit spends one request from the per-minute fetch budget; redirect hops
-// each need admission too.
-func (p *Proxy) admit() error {
+// admit spends one request from the global and per-user per-minute fetch
+// budgets; redirect hops each need admission too.
+func (p *Proxy) admit(user string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	cutoff := p.now().Add(-time.Minute)
-	kept := p.fetches[:0]
-	for _, at := range p.fetches {
+	now := p.now()
+	cutoff := now.Add(-time.Minute)
+	p.fetches = pruneTimes(p.fetches, cutoff)
+	if len(p.fetches) >= fetchesPerMin {
+		return errThrottled
+	}
+	if user != "" {
+		if p.userFetches == nil {
+			p.userFetches = map[string][]time.Time{}
+		}
+		uf := pruneTimes(p.userFetches[user], cutoff)
+		if len(uf) == 0 {
+			delete(p.userFetches, user)
+		} else {
+			p.userFetches[user] = uf
+		}
+		if len(uf) >= userFetchesPerMin {
+			return errThrottled
+		}
+		p.userFetches[user] = append(uf, now)
+	}
+	p.fetches = append(p.fetches, now)
+	return nil
+}
+
+func pruneTimes(times []time.Time, cutoff time.Time) []time.Time {
+	kept := times[:0]
+	for _, at := range times {
 		if at.After(cutoff) {
 			kept = append(kept, at)
 		}
 	}
-	p.fetches = kept
-	if len(p.fetches) >= fetchesPerMin {
-		return errThrottled
-	}
-	p.fetches = append(p.fetches, p.now())
-	return nil
+	return kept
 }

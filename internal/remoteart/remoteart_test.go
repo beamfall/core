@@ -1,11 +1,16 @@
 package remoteart
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	stdimage "image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,8 +19,17 @@ import (
 	"github.com/beamfall/core/internal/scrape"
 )
 
-// pngHeader is enough for content sniffing to report image/png.
-var pngHeader = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+// validPNG is a minimal valid 1x1 PNG that passes both content sniffing and
+// image.DecodeConfig.
+var validPNG = func() []byte {
+	var buf bytes.Buffer
+	img := stdimage.NewRGBA(stdimage.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	if err := png.Encode(&buf, img); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}()
 
 type stubFetcher struct {
 	calls    atomic.Int32
@@ -85,12 +99,12 @@ func TestAllowedMatchesRegisterWithoutRegistering(t *testing.T) {
 }
 
 func TestServeCachesAllowedImagesWithSafeHeaders(t *testing.T) {
-	fetcher := &stubFetcher{body: pngHeader}
+	fetcher := &stubFetcher{body: validPNG}
 	p := New(fetcher, nil)
 	path := p.Register("https://img.example.com/a.png")
 	for range 2 {
 		rec := serve(p, path)
-		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Body.Len() != len(pngHeader) {
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Body.Len() != len(validPNG) {
 			t.Fatalf("status %d type %q len %d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
 		}
 		if rec.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "sandbox") {
@@ -106,7 +120,8 @@ func TestServeRefusesUnknownKeysNonImagesAndOversizedBodies(t *testing.T) {
 	cases := map[string]*stubFetcher{
 		"html":      {body: []byte("<!doctype html><script>alert(1)</script>")},
 		"svg":       {body: []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)},
-		"oversized": {body: append(append([]byte{}, pngHeader...), make([]byte, MaxImageBytes)...)},
+		"truncated": {body: []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")},
+		"oversized": {body: append(append([]byte{}, validPNG...), make([]byte, MaxImageBytes)...)},
 		"upstream":  {err: errors.New("status 500")},
 	}
 	for name, fetcher := range cases {
@@ -115,7 +130,7 @@ func TestServeRefusesUnknownKeysNonImagesAndOversizedBodies(t *testing.T) {
 			t.Fatalf("%s: status %d, want 404", name, rec.Code)
 		}
 	}
-	p := New(&stubFetcher{body: pngHeader}, nil)
+	p := New(&stubFetcher{body: validPNG}, nil)
 	for _, path := range []string{RoutePrefix + strings.Repeat("0", keyLength), RoutePrefix + "../../etc", RoutePrefix} {
 		if rec := serve(p, path); rec.Code != http.StatusNotFound {
 			t.Fatalf("%s: status %d, want 404", path, rec.Code)
@@ -124,7 +139,7 @@ func TestServeRefusesUnknownKeysNonImagesAndOversizedBodies(t *testing.T) {
 }
 
 func TestServeBudgetRefusalIsRetriedNotCached(t *testing.T) {
-	fetcher := &stubFetcher{body: pngHeader}
+	fetcher := &stubFetcher{body: validPNG}
 	now := time.Unix(1_800_000_000, 0)
 	p := New(fetcher, func() time.Time { return now })
 	for range fetchesPerMin {
@@ -140,6 +155,51 @@ func TestServeBudgetRefusalIsRetriedNotCached(t *testing.T) {
 	}
 }
 
+func TestServePerUserBudgetDoesNotStarveOtherUsers(t *testing.T) {
+	fetcher := &stubFetcher{body: validPNG}
+	now := time.Unix(1_800_000_000, 0)
+	p := New(fetcher, func() time.Time { return now })
+	serveAs := func(user, url string) *httptest.ResponseRecorder {
+		path := p.Register(url)
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = user + ":1234"
+		rec := httptest.NewRecorder()
+		p.Serve(rec, req, strings.TrimPrefix(path, RoutePrefix))
+		return rec
+	}
+	for i := range userFetchesPerMin {
+		if rec := serveAs("10.0.0.1", "https://img.example.com/u1/"+strconv.Itoa(i)+".png"); rec.Code != http.StatusOK {
+			t.Fatalf("user1 request %d status = %d, want 200", i, rec.Code)
+		}
+	}
+	if rec := serveAs("10.0.0.1", "https://img.example.com/u1/over.png"); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("user1 over-budget status = %d, want 503", rec.Code)
+	}
+	if rec := serveAs("10.0.0.2", "https://img.example.com/u2/ok.png"); rec.Code != http.StatusOK {
+		t.Fatalf("user2 status = %d, want 200 (global budget still available)", rec.Code)
+	}
+}
+
+func TestSourcesLRUEvictionPromotesAccessedEntries(t *testing.T) {
+	p := New(&stubFetcher{body: validPNG}, nil)
+	first := p.Register("https://img.example.com/0.png")
+	firstKey := strings.TrimPrefix(first, RoutePrefix)
+	for i := 1; i < maxSources; i++ {
+		p.Register("https://img.example.com/" + strconv.Itoa(i) + ".png")
+	}
+	// Re-registering promotes firstKey to MRU, so key 1 becomes the LRU victim.
+	p.Register("https://img.example.com/0.png")
+	p.Register("https://img.example.com/new.png")
+	if _, ok := p.sources[firstKey]; !ok {
+		t.Fatal("MRU source was evicted instead of LRU source")
+	}
+	second := p.Register("https://img.example.com/1.png")
+	_ = second
+	if len(p.sources) != maxSources {
+		t.Fatalf("sources len = %d, want %d", len(p.sources), maxSources)
+	}
+}
+
 // TestPrivateAddressArtworkIsRefused uses the real egress-guarded fetcher: a
 // literal private address is refused at registration, and a hostname that
 // resolves to loopback is refused at dial, so the local listener never sees a
@@ -148,7 +208,7 @@ func TestPrivateAddressArtworkIsRefused(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
-		_, _ = w.Write(pngHeader)
+		_, _ = w.Write(validPNG)
 	}))
 	t.Cleanup(srv.Close)
 	p := New(scrape.New(), nil)

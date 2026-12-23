@@ -134,24 +134,23 @@ type localArtworkName struct {
 }
 
 // localArtworkVocabulary is the single lookup table of curated sidecar names
-// (CORE-0359). Within a slot, earlier rows win. logo, clearlogo and banner are
-// recognised but not imported: the slot files are JPEG, which would drop logo
-// transparency, so they wait for a follow-up. The "season00-poster" row stands
-// for any two or more digits, parsed as the container ordinal. The container
-// banner, fanart, landscape and "season-all" names are recognised so the walk
-// never catalogues them as items (CORE-2313), but only the posters fill a slot.
+// (CORE-0359). Within a slot, earlier rows win. Overlay slots (logo, clearart,
+// disc) are stored as PNG to preserve alpha, and banner is stored as JPEG,
+// matching artwork.KnownSlots. The "season00-poster" row stands for any two or
+// more digits, parsed as the container ordinal. The container banner, fanart,
+// landscape and "season-all" names are recognised so the walk never catalogues
+// them as items (CORE-2313), but only the posters fill a slot.
 var localArtworkVocabulary = []localArtworkName{
 	{localArtworkFile, "poster", "poster"},
 	{localArtworkFile, "fanart", "backdrop"},
 	{localArtworkFile, "thumb", "thumb"},
 	{localArtworkFile, "landscape", "thumb"},
-	{localArtworkFile, "logo", ""},
-	{localArtworkFile, "banner", ""},
-	// Kodi's clear art and disc art have no slot yet; recognising them keeps
-	// them out of the catalogue (CORE-0395).
-	{localArtworkFile, "clearart", ""},
-	{localArtworkFile, "discart", ""},
-	{localArtworkFile, "disc", ""},
+	{localArtworkFile, "logo", "logo"},
+	{localArtworkFile, "clearlogo", "logo"},
+	{localArtworkFile, "banner", "banner"},
+	{localArtworkFile, "clearart", "clearart"},
+	{localArtworkFile, "discart", "disc"},
+	{localArtworkFile, "disc", "disc"},
 	{localArtworkFolder, "poster", "poster"},
 	{localArtworkFolder, "folder", "poster"},
 	{localArtworkFolder, "cover", "poster"},
@@ -159,13 +158,13 @@ var localArtworkVocabulary = []localArtworkName{
 	{localArtworkFolder, "backdrop", "backdrop"},
 	{localArtworkFolder, "thumb", "thumb"},
 	{localArtworkFolder, "landscape", "thumb"},
-	{localArtworkFolder, "banner", ""},
-	{localArtworkFolder, "logo", ""},
-	{localArtworkFolder, "clearlogo", ""},
+	{localArtworkFolder, "banner", "banner"},
+	{localArtworkFolder, "logo", "logo"},
+	{localArtworkFolder, "clearlogo", "logo"},
 	{localArtworkFolder, "artist", ""},
-	{localArtworkFolder, "clearart", ""},
-	{localArtworkFolder, "discart", ""},
-	{localArtworkFolder, "disc", ""},
+	{localArtworkFolder, "clearart", "clearart"},
+	{localArtworkFolder, "discart", "disc"},
+	{localArtworkFolder, "disc", "disc"},
 	{localArtworkFolderDir, "extrafanart", "backdrop"},
 	// Kodi, Emby and Jellyfin read the artist's own image from the artist
 	// folder. Every owner name is also a folder name above, so the walk never

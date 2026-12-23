@@ -1818,22 +1818,39 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	path, err := h.artwork.EntityArtworkDerivative(r.Context(), store.EntityID(entityID), served, bucket)
+	var encryptedObjectID string
+	var opened openedArtwork
+	err = h.artwork.WithEntityArtworkDerivative(r.Context(), store.EntityID(entityID), library.Encrypted, slot, bucket, func(resolvedSlot, path string) error {
+		served = resolvedSlot
+		version, versionOK = h.artwork.EntityArtworkVersion(store.EntityID(entityID), served)
+		encryptedObjectID = artwork.EncryptedEntitySlotObjectID(store.EntityID(entityID), served)
+		var err error
+		opened, err = openArtwork(path)
+		return err
+	})
 	if err != nil {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	if !artworkNotModified(w, r, version, versionOK) {
-		if library.Encrypted {
-			h.serveArtworkFile(w, r, library, path, "artwork/entity/"+entityID+"/"+served+"/"+bucket)
+	defer opened.file.Close()
+	if library.Encrypted {
+		decryptor, ok := h.encryptedBytes.(EncryptedFileDecryptor)
+		if !ok {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
 			return
 		}
-		opened, err := openArtwork(path)
+		plain, err := decryptor.DecryptFileBytes(library.ID, opened.file, encryptedClassGeneratedAsset, encryptedObjectID)
 		if err != nil {
 			http.Error(w, "unknown artwork", http.StatusNotFound)
 			return
 		}
-		defer opened.file.Close()
+		opened.reader = bytes.NewReader(plain)
+	}
+	if !artworkNotModified(w, r, version, versionOK) {
+		if library.Encrypted {
+			opened.serve(w, r)
+			return
+		}
 		h.serveAndCacheArtwork(w, r, "entity", entityID, served, bucket, version, versionOK, opened)
 	}
 }
