@@ -681,3 +681,18 @@ func TestHandleEventIgnoresChmodAndTempFiles(t *testing.T) {
 	case <-time.After(30 * time.Millisecond):
 	}
 }
+
+func TestTempNameFilterKeepsFolderEvents(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "Films.tmp")
+	st := &rootState{debounce: time.Hour, watched: map[string]string{folder: folder}, watchedReal: map[string]struct{}{}}
+	st.handleEvent(fsnotify.Event{Name: filepath.Join(root, "clip.tmp"), Op: fsnotify.Remove})
+	if st.timer != nil {
+		t.Fatal("a temporary file requested a scan")
+	}
+	st.handleEvent(fsnotify.Event{Name: folder, Op: fsnotify.Remove})
+	if st.timer == nil {
+		t.Fatal("removing a watched folder with a temporary name requested no scan")
+	}
+	st.timer.Stop()
+}

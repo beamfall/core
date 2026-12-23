@@ -388,6 +388,10 @@ type jobCheckpoint struct {
 	rewalked []string `json:"-"`
 }
 
+func (c jobCheckpoint) counts() [6]int {
+	return [6]int{c.MediaImported, c.FilesAdded, c.FilesChanged, c.FilesModifiedInPlace, c.MediaUnmatched, c.FilesDropped}
+}
+
 // Result summarizes a completed scan.
 type Result struct {
 	FilesSeen     int

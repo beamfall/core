@@ -1,5 +1,6 @@
 // CORE-4040 — Console job queue: a job waiting on the background CPU budget,
-// with why, since when and its place in line.
+// with why, since when and its place in line. The scan summary detail lives here
+// too: the ops catalog is at its size limit.
 export const consoleOperationsJobWaitStrings = {
   en: {
     jobStatusWaiting: "Waiting",
@@ -9,6 +10,8 @@ export const consoleOperationsJobWaitStrings = {
     jobWaitReasonTurn: "Waiting for its turn after other jobs",
     jobWaitingStarted: "began waiting {when}",
     jobWaitingPosition: "number {position} in line",
+    jobScanSummaryDetail: "+{added} / ~{changed} / -{missing} ({unchanged} unchanged)",
+    jobScanSummaryExtra: "{modified} modified in place, {unmatched} unmatched, {dropped} dropped",
   },
   fr: {
     jobStatusWaiting: "En attente",
@@ -18,6 +21,9 @@ export const consoleOperationsJobWaitStrings = {
     jobWaitReasonTurn: "En attente de son tour après d’autres tâches",
     jobWaitingStarted: "attente commencée {when}",
     jobWaitingPosition: "rang {position} dans la file",
+    jobScanSummaryDetail: "+{added} / ~{changed} / -{missing} ({unchanged} inchangés)",
+    jobScanSummaryExtra:
+      "{modified} modifiés sur place, {unmatched} non identifiés, {dropped} écartés",
   },
   de: {
     jobStatusWaiting: "Wartet",
@@ -27,6 +33,9 @@ export const consoleOperationsJobWaitStrings = {
     jobWaitReasonTurn: "Wartet nach anderen Aufträgen, bis es an der Reihe ist",
     jobWaitingStarted: "wartet seit {when}",
     jobWaitingPosition: "Platz {position} in der Warteschlange",
+    jobScanSummaryDetail: "+{added} / ~{changed} / -{missing} ({unchanged} unverändert)",
+    jobScanSummaryExtra:
+      "{modified} direkt geändert, {unmatched} nicht zugeordnet, {dropped} ausgelassen",
   },
   es: {
     jobStatusWaiting: "En espera",
@@ -36,6 +45,9 @@ export const consoleOperationsJobWaitStrings = {
     jobWaitReasonTurn: "En espera de su turno tras otras tareas",
     jobWaitingStarted: "empezó a esperar {when}",
     jobWaitingPosition: "puesto {position} en la cola",
+    jobScanSummaryDetail: "+{added} / ~{changed} / -{missing} ({unchanged} sin cambios)",
+    jobScanSummaryExtra:
+      "{modified} modificados en el sitio, {unmatched} sin identificar, {dropped} descartados",
   },
   pt: {
     jobStatusWaiting: "Aguardando",
@@ -45,5 +57,8 @@ export const consoleOperationsJobWaitStrings = {
     jobWaitReasonTurn: "Aguardando a sua vez depois de outras tarefas",
     jobWaitingStarted: "começou a aguardar {when}",
     jobWaitingPosition: "posição {position} na fila",
+    jobScanSummaryDetail: "+{added} / ~{changed} / -{missing} ({unchanged} sem alterações)",
+    jobScanSummaryExtra:
+      "{modified} modificados no local, {unmatched} não identificados, {dropped} descartados",
   },
 } as const;
