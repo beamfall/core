@@ -284,7 +284,7 @@ func videoRefusalCause(media store.Media, file store.MediaFile, streams []store.
 		return PlayReasonBitrate
 	}
 	if video, ok := primaryVideoStream(streams); ok {
-		if format := hdrFormat(video); len(profile.HDRFormats) > 0 && format != "" &&
+		if format := hdrFormat(video); profile.HDRFormats != nil && format != "" &&
 			!slices.Contains(profile.HDRFormats, format) {
 			return PlayReasonHDR
 		}

@@ -406,10 +406,8 @@ export async function probeCapabilityProfile(deps: ProbeDeps = {}): Promise<Capa
     audioCodecs: device.audioCodecs.map((cap) => ({ ...cap })),
     subtitleFormats: ["srt", "webvtt", "ass"],
     downstreamAudio,
+    hdrFormats: device.hdrFormats.length > 0 ? device.hdrFormats.slice() : ["sdr"],
   };
-  if (device.hdrFormats.length > 0) {
-    profile.hdrFormats = device.hdrFormats.slice();
-  }
   return profile;
 }
 

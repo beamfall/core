@@ -12,6 +12,8 @@ func TestSDRDeclarationGatesHDRSources(t *testing.T) {
 	sdr := []store.MediaFileStream{videoStream("hevc", "Main 10", 0, ""), audioStream(1, "eac3", 6)}
 	profile := main10_1080p
 	profile.HDRFormats = []string{HDRFormatSDR}
+	emptyNonNil := main10_1080p
+	emptyNonNil.HDRFormats = []string{}
 	ungated := main10_1080p
 	ungated.HDRFormats = nil
 
@@ -21,8 +23,23 @@ func TestSDRDeclarationGatesHDRSources(t *testing.T) {
 	if !canDirectPlay(media, store.MediaFile{}, sdr, profile, nil, quirkOverlay{}) {
 		t.Fatal("sdr-declared profile rejects an SDR source, want direct play")
 	}
+	if canDirectPlay(media, store.MediaFile{}, hdr, emptyNonNil, nil, quirkOverlay{}) {
+		t.Fatal("explicit non-nil empty hdrFormats direct-plays an HDR10 source, want transcode (tone-map)")
+	}
+	if !canDirectPlay(media, store.MediaFile{}, sdr, emptyNonNil, nil, quirkOverlay{}) {
+		t.Fatal("explicit non-nil empty hdrFormats rejects an SDR source, want direct play")
+	}
 	if !canDirectPlay(media, store.MediaFile{}, hdr, ungated, nil, quirkOverlay{}) {
-		t.Fatal("empty hdrFormats gated an HDR10 source, want today's ungated result")
+		t.Fatal("nil hdrFormats gated an HDR10 source, want today's ungated result")
+	}
+	if hdr10BaseLayerRenderable(profile) || hdr10BaseLayerRenderable(emptyNonNil) {
+		t.Fatal("hdr10BaseLayerRenderable = true for SDR-only/empty-non-nil hdrFormats, want false")
+	}
+	if !hdr10BaseLayerRenderable(ungated) {
+		t.Fatal("hdr10BaseLayerRenderable = false for nil hdrFormats, want true")
+	}
+	if got := videoRefusalCause(media, store.MediaFile{}, hdr, emptyNonNil); got != PlayReasonHDR {
+		t.Fatalf("videoRefusalCause(emptyNonNil) = %q, want %q", got, PlayReasonHDR)
 	}
 }
 

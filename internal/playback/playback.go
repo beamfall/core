@@ -1579,12 +1579,6 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			dec.versions = versions
 		}
 	}()
-	// The operator's live-session dashboard reads the main item's decision.
-	if suffix == mainSuffix {
-		batch.observe = func(dec decision) {
-			s.observe(scope.SessionID, dec, file, streams, profile, selectedSubtitleIndex, ov)
-		}
-	}
 	loudness, loudnessOK := s.loudnessMeasurement(media, file)
 
 	// Loudness state (ADR-0098 area 3): once the chosen Version's file is known,
@@ -1654,6 +1648,13 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// play and the untouched precomputed rendition below, which carry the
 	// default track only.
 	audio := resolveAudioTrack(streams, selectedAudioIndex, policy.AudioLanguages)
+	chosenStreams := audio.chosenStreams(streams)
+	// The operator's live-session dashboard reads the main item's decision.
+	if suffix == mainSuffix {
+		batch.observe = func(dec decision) {
+			s.observe(scope.SessionID, dec, file, chosenStreams, profile, selectedSubtitleIndex, ov)
+		}
+	}
 	if len(audio.tracks) > 1 {
 		grant.AudioStreamIndex = audio.chosen + 1
 	}
@@ -1677,13 +1678,13 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// Passthrough and the encoder target are judged on the track the stream
 	// maps (CORE-1874, CORE-1627), not on whichever of the file's tracks a
 	// client could take as is.
-	hlsAudio := hlsAudioProfile(profile, audio.chosenStreams(streams), audio.chosen, loudness, loudnessOK, ov)
+	hlsAudio := hlsAudioProfile(profile, chosenStreams, audio.chosen, loudness, loudnessOK, ov)
 	if ov.ceilingBindsAudio(media, file, streams) {
 		hlsAudio = ceilingBoundAudio(hlsAudio)
 	}
 	// The audio-only rung advertises the peak of the audio it carries
 	// (CORE-1849): the chosen track, or the first one as 0:a:0 maps it.
-	audioSource := AudioSourceStream(audio.chosenStreams(streams), nil)
+	audioSource := AudioSourceStream(chosenStreams, nil)
 	audioOnlyPeak := audioOnlyBandwidth(hlsAudio, audioSource, false)
 	// An audio-only stream whose peak exceeds the admin's cap drops to stereo
 	// AAC, which fits any sane cap; policyTranscodeRefusal refuses one that
@@ -1745,7 +1746,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// neither stream carries the source's arithmetic.
 	defer func() {
 		if err == nil && dec.reason != "composed-picture" && dec.adjustment.IsZero() {
-			stampGapless(dec.streams, audio.chosenStreams(streams), hlsAudio)
+			stampGapless(dec.streams, chosenStreams, hlsAudio)
 		}
 	}()
 	// Audio quality (CORE-1627), one deferred stamp for every path below:
@@ -1838,7 +1839,6 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			adjustment:     adjust,
 		}, nil
 	}
-	chosenStreams := audio.chosenStreams(streams)
 	directPlay := !barred && !audio.overridesDefault() && canDirectPlay(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 	p7BaseLayer := !barred && !directPlay && !audio.overridesDefault() &&
 		dolbyVisionP7BaseLayer(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
@@ -1911,7 +1911,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			// The cache is consulted before the video-copy rung, so only a
 			// direct play the ceiling refused would have beaten it.
 			// An unknown-height bar refuses that rung whatever the ceiling.
-			if !barred && bitrateCeilingRefusedDirectPlay(media, file, streams, profile, selectedSubtitleIndex, ov) {
+			if !barred && bitrateCeilingRefusedDirectPlay(media, file, chosenStreams, profile, selectedSubtitleIndex, ov) {
 				reason = ov.ceilingReason(media)
 			}
 			streams := []StreamChoice{cached}
@@ -1968,7 +1968,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 				}, nil
 			}
 			copyGrant, copyEvidence := grant, false
-			if !barred && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov) {
+			if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov) {
 				copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 			}
 			if copyEvidence {
@@ -2007,9 +2007,9 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// rendition.
 	// A non-default audio track the client could otherwise play as-is takes
 	// the same rung: the video is copied and only the picked track re-encoded.
-	audioTrackCopy := audio.overridesDefault() && videoCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov)
+	audioTrackCopy := audio.overridesDefault() && videoCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 	copyGrant, copyEvidence := grant, false
-	if !barred && (audioTrackCopy || audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov)) {
+	if !barred && (audioTrackCopy || audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)) {
 		copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 	}
 	if copyEvidence {
@@ -2017,7 +2017,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		if err != nil {
 			return decision{}, err
 		}
-		reason := audioCopyReason(streams, profile, ov)
+		reason := audioCopyReason(chosenStreams, profile, ov)
 		if audioTrackCopy && reason == "container-remux" {
 			reason = "audio-transcode-only"
 		}
@@ -2045,7 +2045,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	}
 	reason := "requires-transcode"
 	// Under an unknown-height bar no passthrough rung was open to the ceiling.
-	if !barred && bitrateCeilingForced(media, file, streams, profile, selectedSubtitleIndex, ov) {
+	if !barred && bitrateCeilingForced(media, file, chosenStreams, profile, selectedSubtitleIndex, ov) {
 		reason = ov.ceilingReason(media)
 	}
 	return decision{
@@ -3583,7 +3583,7 @@ func videoPlayable(media store.Media, file store.MediaFile, streams []store.Medi
 		if codecCap.MaxLevel > 0 && video.Level > 0 && video.Level > codecCap.MaxLevel {
 			return false
 		}
-		if format := hdrFormat(video); len(profile.HDRFormats) > 0 && format != "" &&
+		if format := hdrFormat(video); profile.HDRFormats != nil && format != "" &&
 			(!asBaseLayer || !isDolbyVisionFormat(format)) &&
 			!slices.Contains(profile.HDRFormats, format) {
 			return false
@@ -3612,7 +3612,7 @@ func directPlayEligible(media store.Media, file store.MediaFile, streams []store
 // P7 stream's HDR10 base layer: either it declares no HDR envelope (legacy: HDR is
 // not gated) or it advertises "hdr10".
 func hdr10BaseLayerRenderable(profile CapabilityProfile) bool {
-	return len(profile.HDRFormats) == 0 || slices.Contains(profile.HDRFormats, "hdr10")
+	return profile.HDRFormats == nil || slices.Contains(profile.HDRFormats, "hdr10")
 }
 
 // dolbyVisionP7BaseLayer reports whether a Dolby Vision P7 file (HDR10-compatible

@@ -152,3 +152,104 @@ func TestComposedPictureFollowsSelectedAudioTrack(t *testing.T) {
 		t.Fatalf("composed rendition audio = %v, want stream %d", rendition.AudioStreamIndex, selected)
 	}
 }
+
+func TestChosenStreamsConsistencyAcrossRoutes(t *testing.T) {
+	ctx := context.Background()
+	truehd := audioStream(1, "truehd", 8)
+	ac3 := audioStream(2, "ac3", 6)
+	ac3.Default = true
+	baseProfile := main10_1080p
+	baseProfile.AudioCodecs = []AudioCodecCap{{Codec: "ac3", MaxChannels: 6}}
+
+	t.Run("direct-play with unsupported track 0 and default supported track 1", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		mediaID := importProbedMedia(t, st, "fp-chosen-dp", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 0, ""),
+			truehd,
+			ac3,
+		})
+		resp, err := service.Info(ctx, scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: baseProfile})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Decision != "direct-play" {
+			t.Fatalf("Decision = %q/%q, want direct-play", resp.Decision, resp.Reason)
+		}
+		obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+		if !ok || obs.Method != PlayMethodDirect || obs.Reason != "" {
+			t.Fatalf("observation = %+v (%v), want direct with empty reason", obs, ok)
+		}
+	})
+
+	t.Run("container-remux with unsupported track 0 and default supported track 1", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		mediaID := importProbedMedia(t, st, "fp-chosen-remux", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 0, ""),
+			truehd,
+			ac3,
+		})
+		mp4Profile := baseProfile
+		mp4Profile.Containers = []string{"mp4"}
+		resp, err := service.Info(ctx, scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: mp4Profile})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Decision != "direct-stream" || resp.Reason != "container-remux" {
+			t.Fatalf("Decision = %q/%q, want direct-stream/container-remux", resp.Decision, resp.Reason)
+		}
+		obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+		if !ok || obs.Method != PlayMethodRemux || obs.Reason != PlayReasonContainer {
+			t.Fatalf("observation = %+v (%v), want remux/%s", obs, ok, PlayReasonContainer)
+		}
+	})
+
+	t.Run("bitrate-ceiling fallback with unsupported track 0 and default supported track 1", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		mediaID := importProbedMediaSized(t, st, "fp-chosen-ceil-def", "mkv", "hevc", 1920, 1080, ceilingSourceBytes, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 0, ""),
+			truehd,
+			ac3,
+		})
+		ceilProfile := withCeiling(baseProfile, 5_000_000)
+		resp, err := service.Info(ctx, scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: ceilProfile})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Decision != "transcode" || resp.Reason != bitrateCeilingReason {
+			t.Fatalf("Decision = %q/%q, want transcode/%s", resp.Decision, resp.Reason, bitrateCeilingReason)
+		}
+		obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+		if !ok || obs.Method != PlayMethodTranscode || obs.Reason != PlayReasonBitrate {
+			t.Fatalf("observation = %+v (%v), want transcode/%s", obs, ok, PlayReasonBitrate)
+		}
+	})
+
+	t.Run("bitrate-ceiling fallback with default unsupported track 0 and selected supported track 1", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		defaultTrueHD := audioStream(1, "truehd", 8)
+		defaultTrueHD.Default = true
+		altAC3 := audioStream(2, "ac3", 6)
+		mediaID := importProbedMediaSized(t, st, "fp-chosen-ceil-sel", "mkv", "hevc", 1920, 1080, ceilingSourceBytes, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 0, ""),
+			defaultTrueHD,
+			altAC3,
+		})
+		ceilProfile := withCeiling(baseProfile, 5_000_000)
+		selected := 2
+		resp, err := service.Info(ctx, scope, InfoRequest{
+			MediaID:            string(mediaID),
+			CapabilityProfile:  ceilProfile,
+			SelectedAudioIndex: &selected,
+		})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Decision != "transcode" || resp.Reason != bitrateCeilingReason {
+			t.Fatalf("Decision = %q/%q, want transcode/%s", resp.Decision, resp.Reason, bitrateCeilingReason)
+		}
+		obs, ok := service.PlayObservation(scope.SessionID, mediaID)
+		if !ok || obs.Method != PlayMethodTranscode || obs.Reason != PlayReasonBitrate {
+			t.Fatalf("observation = %+v (%v), want transcode/%s", obs, ok, PlayReasonBitrate)
+		}
+	})
+}
