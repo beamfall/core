@@ -191,6 +191,19 @@ describe("FoldersPage", () => {
     expect(screen.queryByText("Channels")).toBeNull();
   });
 
+  it("keeps the disk tools of a feed Library that saves downloads", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      { ...saved, roots: ["/downloads"] },
+      { ...saved, id: "streamed", title: "Streamed only" },
+      { ...saved, id: "files", pluginID: null, title: "Files", roots: ["/media"] },
+    ]);
+    vi.mocked(fetchLibraryTypes).mockResolvedValue([feedType]);
+    renderPage();
+    await userEvent.setup().click(await screen.findByRole("button", { name: /^News\b/ }));
+    expect(await screen.findByRole("region", { name: "Manage files on disk" })).toBeVisible();
+    expect(screen.queryByText("Streamed only")).toBeNull();
+  });
+
   it("keeps existing media available when the setup catalog fails and offers a retry", async () => {
     vi.mocked(fetchLibraryTypes).mockRejectedValueOnce(new Error("catalog unavailable"));
     renderPage();

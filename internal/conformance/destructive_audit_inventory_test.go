@@ -264,6 +264,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"ProfileRevealPINSet":                     {},
 	"Profiles":                                {},
 	"ProfilePictureVersions":                  {},
+	"RecordPlaybackProgress":                  {},
 	"ReorderProfiles":                         {},
 	"ProfilesGrantedLibrary":                  {},
 	"PromotePendingAITag":                     {},

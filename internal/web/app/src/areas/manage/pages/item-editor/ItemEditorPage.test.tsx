@@ -24,13 +24,19 @@ vi.mock("@/lib/graphql", () => ({
 // field, one save and one link to another item.
 const mounts = vi.hoisted(() => [] as string[]);
 
-function FakePanel({ name, mediaID, onDirtyChange, onWritten }: ItemPanelProps & { name: string }) {
+function FakePanel({
+  name,
+  mediaID,
+  refresh = 0,
+  onDirtyChange,
+  onWritten,
+}: ItemPanelProps & { name: string }) {
   const [draft, setDraft] = useState("");
   useEffect(() => {
     mounts.push(`${name}:${mediaID}`);
   }, [name, mediaID]);
   return (
-    <div data-testid={name}>
+    <div data-testid={name} data-refresh={refresh}>
       <input
         aria-label={`${name} draft`}
         value={draft}
@@ -224,6 +230,19 @@ describe("ItemEditorPage tabs", () => {
     await user.click(screen.getByRole("button", { name: "artwork write" }));
     await user.click(screen.getByRole("tab", { name: "Details" }));
     expect(screen.getByLabelText("details draft")).toHaveValue("unsaved");
+  });
+
+  it("asks a tab with unsaved edits to read the saved state again", async () => {
+    const user = userEvent.setup();
+    renderAt("/manage/items/media-1");
+    await user.type(screen.getByLabelText("details draft"), "unsaved");
+    await user.click(screen.getByRole("tab", { name: "Artwork" }));
+    await user.click(screen.getByRole("button", { name: "artwork write" }));
+    await user.click(screen.getByRole("tab", { name: "Details" }));
+
+    await waitFor(() => expect(screen.getByTestId("details")).toHaveAttribute("data-refresh", "1"));
+    expect(screen.getByLabelText("details draft")).toHaveValue("unsaved");
+    expect(mounts.filter((m) => m === "details:media-1")).toHaveLength(1);
   });
 
   it("reloads Versions & links after a save in Details", async () => {

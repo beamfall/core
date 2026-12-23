@@ -19,7 +19,7 @@ const FORMS = ["metadata", "audiobook"] as const;
 
 // Details tab (CORE-1715): wraps the shared MediaMetadataEditor with the
 // adult-manager AssignDialog and the operator ordinal readout/clear.
-export function DetailsPanel({ mediaID, onDirtyChange, onWritten }: ItemPanelProps) {
+export function DetailsPanel({ mediaID, onDirtyChange, onWritten, refresh }: ItemPanelProps) {
   const { t } = useI18n();
   const report = useUnsavedGroup(FORMS, onDirtyChange);
   const { hash } = useLocation();
@@ -91,6 +91,7 @@ export function DetailsPanel({ mediaID, onDirtyChange, onWritten }: ItemPanelPro
             onChanged={onWritten}
             onLocksChanged={onWritten}
             onDirtyChange={report.metadata}
+            refresh={refresh}
             detailsActions={
               canAssign && info ? (
                 <AssignDialog

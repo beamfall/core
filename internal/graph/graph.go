@@ -6113,7 +6113,7 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 	if err != nil {
 		return store.PlaybackProgress{}, err
 	}
-	if err := h.store.UpsertPlaybackProgress(ctx, store.PlaybackProgress{
+	recorded, err := h.store.RecordPlaybackProgress(ctx, store.PlaybackProgress{
 		ProfileID:       scope.ProfileID,
 		MediaID:         media.ID,
 		PositionSeconds: report.PositionSeconds,
@@ -6125,8 +6125,14 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 		Paused:          report.Paused,
 		PlayedMS:        report.PlayedMS,
 		History:         report.History,
-	}, finished, h.resumePolicy(ctx, media)); err != nil {
+	}, finished, h.resumePolicy(ctx, media))
+	if err != nil {
 		return store.PlaybackProgress{}, err
+	}
+	if !recorded {
+		// Nothing was written, so no page has anything to reload.
+		h.clearPlaybackPaused(scope, media.ID)
+		return priorProgress, nil
 	}
 	paused := report.Paused != nil && *report.Paused && !finished
 	seq, prevDirty := h.stagePlaybackDirty(scope.ProfileID)

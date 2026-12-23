@@ -103,7 +103,7 @@ function ItemEditor({
   visited.current.add(tab);
 
   const dirty = useRef(new Set<ItemEditorTab>());
-  const { panelKeys, revision, onWritten } = usePanelReloads(tab, dirty.current);
+  const { panelKeys, refreshes, revision, onWritten } = usePanelReloads(tab, dirty.current);
 
   const panelProps = useMemo(() => {
     const entries = ITEM_EDITOR_TABS.map(({ id }): [ItemEditorTab, ItemPanelProps] => [
@@ -156,7 +156,7 @@ function ItemEditor({
   );
 
   const panel = (id: ItemEditorTab): ReactNode => {
-    const props = panelProps[id];
+    const props = { ...panelProps[id], refresh: refreshes[id] };
     switch (id) {
       case "details":
         return <DetailsPanel key={panelKeys[id]} {...props} />;
@@ -283,10 +283,12 @@ function useLeaveGuard(
 
 // Tabs share server state: saving a detail locks it, and choosing artwork
 // locks its slot. So a tab that loaded before another tab's write is mounted
-// afresh when it is next shown, unless it holds unsaved edits.
+// afresh when it is next shown. One with unsaved edits stays mounted and is
+// asked to read the saved state again instead.
 function usePanelReloads(tab: ItemEditorTab, dirty: ReadonlySet<ItemEditorTab>) {
   const [revision, setRevision] = useState(0);
   const [panelKeys, setPanelKeys] = useState<Partial<Record<ItemEditorTab, number>>>({});
+  const [refreshes, setRefreshes] = useState<Partial<Record<ItemEditorTab, number>>>({});
   const latest = useRef(0);
   const loadedAt = useRef<Partial<Record<ItemEditorTab, number>>>({});
 
@@ -302,13 +304,16 @@ function usePanelReloads(tab: ItemEditorTab, dirty: ReadonlySet<ItemEditorTab>) 
     const seen = loadedAt.current[tab];
     if (seen === undefined) {
       loadedAt.current[tab] = revision;
-    } else if (seen < revision && !dirty.has(tab)) {
+    } else if (seen < revision && dirty.has(tab)) {
+      // Still behind: it reloads in full once its edits are saved or cleared.
+      setRefreshes((counts) => ({ ...counts, [tab]: revision }));
+    } else if (seen < revision) {
       loadedAt.current[tab] = revision;
       setPanelKeys((keys) => ({ ...keys, [tab]: revision }));
     }
   }, [tab, revision, dirty]);
 
-  return { panelKeys, revision, onWritten };
+  return { panelKeys, refreshes, revision, onWritten };
 }
 
 function ItemSearchField({

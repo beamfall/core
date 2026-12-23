@@ -73,9 +73,13 @@ export function libraryRows(
     const plugin = plugins.find((p) => p.id === library.pluginID);
     return { library, plugin, controls: libraryControls(library, types, plugin, sources) };
   });
-  // Rescan all includes optional source downloads on both management surfaces.
+  // Rescan all includes optional source downloads on both management surfaces,
+  // and Content lists a source that saves downloads: only it has the file tools.
   return {
-    rows: allRows.filter(({ controls }) => controls.unknownType || controls.source === sources),
+    rows: allRows.filter(
+      ({ controls }) =>
+        controls.unknownType || controls.source === sources || (!sources && controls.scan),
+    ),
     scannable: allRows.filter(({ controls }) => controls.scan).map(({ library }) => library),
     allRows,
   };

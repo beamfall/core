@@ -51,7 +51,11 @@ import type { ItemPanelProps, SubjectKind } from "./types";
 // surface is only an affordance. Server strings render as React text only
 // (never HTML, ADR-0012 §5). "kind" is a plugin display discriminant, never a
 // schema type.
-export function VersionsPanel({ mediaID: id, as }: ItemPanelProps & { as: SubjectKind }) {
+export function VersionsPanel({
+  mediaID: id,
+  as,
+  onDirtyChange,
+}: ItemPanelProps & { as: SubjectKind }) {
   const { t } = useI18n();
   if (!id) {
     return (
@@ -67,7 +71,11 @@ export function VersionsPanel({ mediaID: id, as }: ItemPanelProps & { as: Subjec
   return (
     <div className="space-y-4">
       <p className="text-sm text-[var(--text-muted)]">{t("curationLead")}</p>
-      {as === "entity" ? <EntityView key={id} id={id} /> : <MediaView key={id} id={id} />}
+      {as === "entity" ? (
+        <EntityView key={id} id={id} onDirtyChange={onDirtyChange} />
+      ) : (
+        <MediaView key={id} id={id} />
+      )}
     </div>
   );
 }
@@ -518,13 +526,24 @@ function isUnknownEntity(err: unknown): boolean {
 /** A position past any relation's end; the server places the row last. */
 const APPEND_POSITION = 2_147_483_647;
 
-function EntityView({ id }: { id: string }) {
+function EntityView({
+  id,
+  onDirtyChange,
+}: {
+  id: string;
+  onDirtyChange?: ItemPanelProps["onDirtyChange"];
+}) {
   const { t } = useI18n();
   const [detail, setDetail] = useState<EntityDetail | "loading" | "missing" | "failed">("loading");
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newRelation, setNewRelation] = useState("");
+  const dirty = newRelation.trim() !== "";
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
   // Only the latest load may set state, so a slow earlier read never
   // overwrites a newer one.
   const loadSeq = useRef(0);

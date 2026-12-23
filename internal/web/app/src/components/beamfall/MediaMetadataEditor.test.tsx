@@ -297,4 +297,29 @@ describe("MediaMetadataEditor", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(fetchMediaMetadata).toHaveBeenCalledTimes(2);
   });
+
+  it("reads the saved state again on refresh and keeps unsaved edits", async () => {
+    const editor = (refresh: number) => (
+      <I18nProvider>
+        <MediaMetadataEditor mediaID="media-1" refresh={refresh} />
+      </I18nProvider>
+    );
+    vi.mocked(fetchMediaMetadata).mockResolvedValue(info({ locks: locks() }));
+    const user = userEvent.setup();
+    const { rerender } = render(editor(0));
+    const title = await screen.findByDisplayValue("Edited Title");
+    await user.clear(title);
+    await user.type(title, "My Title");
+    expect(screen.queryByRole("button", { name: "Revert Year to provider" })).toBeNull();
+
+    vi.mocked(fetchMediaMetadata).mockResolvedValue(
+      info({ title: "Server Title", year: 1999, locks: locks(["year"]) }),
+    );
+    rerender(editor(1));
+
+    expect(await screen.findByDisplayValue("1999")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("My Title")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revert Year to provider" })).toBeInTheDocument();
+    expect(fetchMediaMetadata).toHaveBeenCalledTimes(2);
+  });
 });

@@ -313,6 +313,27 @@ describe("VersionsPanel", () => {
     expect(upsertEntityRelation).toHaveBeenCalledTimes(1);
   });
 
+  it("reports a typed relation name as unsaved until it is cancelled", async () => {
+    const user = userEvent.setup();
+    const onDirtyChange = vi.fn();
+    render(
+      <MemoryRouter>
+        <I18nProvider>
+          <VersionsPanel mediaID="entity-1" as="entity" onDirtyChange={onDirtyChange} />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Part One");
+    await user.click(screen.getByRole("button", { name: "Add an item" }));
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+
+    await user.type(screen.getByRole("textbox", { name: "Link type" }), "features");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("does not rewrite an item that is already in the group", async () => {
     const user = userEvent.setup();
     vi.mocked(searchResult).mockResolvedValue({

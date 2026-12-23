@@ -202,10 +202,13 @@ func TestPlaysWithWatchHistoryOffAreTerminalAndSilent(t *testing.T) {
 	if reason := out.Results[0].Reason; reason == nil || *reason != "this Library keeps no watch history" {
 		t.Fatalf("rejected reason = %v", reason)
 	}
-	for _, position := range []int{40, 120} {
-		report := fmt.Sprintf(`{"query":"mutation R($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int){ reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds){ positionSeconds } }","variables":{"mediaID":"media-alpha","positionSeconds":%d,"durationSeconds":120}}`, position)
-		if _, errs := post(t, h, report, authorizeViewer); len(errs) != 0 {
-			t.Fatalf("reportPlayback errors = %#v", errs)
+	for _, report := range []string{
+		`"positionSeconds":40`, `"positionSeconds":120`,
+		`"positionSeconds":60,"paused":true`, `"positionSeconds":120,"finished":true`,
+	} {
+		body := fmt.Sprintf(`{"query":"mutation R($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int, $paused: Boolean, $finished: Boolean){ reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, paused: $paused, finished: $finished){ positionSeconds } }","variables":{"mediaID":"media-alpha","durationSeconds":120,%s}}`, report)
+		if _, errs := post(t, h, body, authorizeViewer); len(errs) != 0 {
+			t.Fatalf("reportPlayback(%s) errors = %#v", report, errs)
 		}
 	}
 	if obs.count() != 0 {

@@ -9,4 +9,7 @@ export interface ItemPanelProps {
   // Tells the editor that the panel changed the item on the server, so other
   // open tabs reload before they are shown again.
   onWritten?: () => void;
+  // Goes up when another tab changed the item while this panel held unsaved
+  // edits: read the saved state again and keep the edits.
+  refresh?: number;
 }

@@ -210,28 +210,40 @@ func (s *Store) UpsertPlaybackProgress(ctx context.Context, progress PlaybackPro
 // the recency-ordered shelves (updated_at_ms stays now()). This is the write path
 // the schema reservation exists to admit; the importers themselves ship later.
 func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progress PlaybackProgress, finished bool, policy ResumePolicy, prov EngagementProvenance) error {
+	_, err := s.recordPlaybackProgress(ctx, progress, finished, policy, prov)
+	return err
+}
+
+// RecordPlaybackProgress is UpsertPlaybackProgress for a caller that announces
+// the write: recorded is false when nothing was written, because the Media's
+// Library keeps no watch history (CORE-5034) or the history was erased since.
+func (s *Store) RecordPlaybackProgress(ctx context.Context, progress PlaybackProgress, finished bool, policy ResumePolicy) (recorded bool, err error) {
+	return s.recordPlaybackProgress(ctx, progress, finished, policy, EngagementProvenance{})
+}
+
+func (s *Store) recordPlaybackProgress(ctx context.Context, progress PlaybackProgress, finished bool, policy ResumePolicy, prov EngagementProvenance) (recorded bool, err error) {
 	// Authority face: resume/playback-progress is part
 	// of the engagement projection, which is main-authored. Attached refuses.
 	if err := s.guardAuthority(serverrole.FaceEngagement); err != nil {
-		return err
+		return false, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return err
+		return false, err
 	}
 	if err := s.ensureNotPlayerProfileLocked(ctx, progress.ProfileID); err != nil {
-		return err
+		return false, err
 	}
 	event, err := s.newPlaybackProgressEventLocked(ctx, progress, finished, policy, prov, timeToMillis(s.serverNow()))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if prov.Source == "" {
 		// An import is a deliberate manager action and is still written.
 		off, err := s.mediaHistoryOffLocked(ctx, progress.MediaID)
 		if err != nil || off {
-			return err
+			return false, err
 		}
 	}
 	// The owner ID never changes for a Profile, so it is read from the catalog
@@ -239,11 +251,11 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 	// wait on the catalog writer).
 	owner, err := s.historyWriteOwnerRead(ctx, progress.ProfileID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	if err := s.historyWriteAllowedTx(ctx, tx, owner, progress); err != nil {
@@ -252,11 +264,11 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 			// only reports that may predate the purge are refused.
 			_ = tx.Rollback()
 			if replaceErr := s.replaceFencedHistoryToken(ctx, progress.History, progress.MediaID); replaceErr != nil {
-				return replaceErr
+				return false, replaceErr
 			}
-			return ErrHistoryMismatch
+			return false, ErrHistoryMismatch
 		}
-		return err
+		return false, err
 	}
 	if !progress.History.Active() {
 		// An unguarded report observed before its history was erased is
@@ -264,16 +276,19 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 		// queue rather than sending it again (CORE-3838).
 		erased, err := unguardedReportErasedTx(ctx, tx, owner, progress.MediaID, progress.EventTimeMS)
 		if err != nil || erased {
-			return err
+			return false, err
 		}
 	}
 	if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
-		return err
+		return false, err
 	}
 	if err := applyPlaybackProjectionEvent(ctx, tx, event); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // mediaHistoryOffLocked reports whether the Library holding the Media keeps no

@@ -83,6 +83,19 @@ function isDirty(
   );
 }
 
+// Takes the newly saved values, except where the person changed the old ones.
+function keepEdits<T extends { [K in keyof T]: string }>(draft: T, before: T, after: T): T {
+  const merged = { ...after };
+  for (const name of Object.keys(after) as (keyof T)[]) {
+    if (draft[name] !== undefined && draft[name] !== before[name]) merged[name] = draft[name];
+  }
+  return merged;
+}
+
+function valuesOf(fields: EntityFieldInfo[]): Record<string, string> {
+  return Object.fromEntries(fields.map((f) => [f.name, f.value]));
+}
+
 export interface MediaMetadataEditorProps {
   mediaID: string;
   /** Current artwork URL per slot ("poster", "backdrop", "thumb"), shown beside the candidates. */
@@ -93,6 +106,8 @@ export interface MediaMetadataEditorProps {
   onLocksChanged?: () => void;
   /** Told whether the form holds edits nobody has saved; false again on unmount. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Raise it to read the saved state again without losing unsaved edits. */
+  refresh?: number;
   /** Called whenever metadata finishes loading or updates. */
   onInfoLoaded?: (info: MediaMetadataInfo | null) => void;
   /** Explicitly lock the artwork slot via setMediaFieldLock when pinning a candidate. */
@@ -116,6 +131,7 @@ export function MediaMetadataEditor({
   onChanged,
   onLocksChanged,
   onDirtyChange,
+  refresh = 0,
   onInfoLoaded,
   lockArtworkOnPin = false,
   detailsActions,
@@ -164,7 +180,7 @@ export function MediaMetadataEditor({
       const next = editableFields(await fetchMediaFields(id));
       if (seq !== undefined && seq !== loadSeq.current) return;
       setFields(next);
-      setFieldDraft(Object.fromEntries(next.map((f) => [f.name, f.value])));
+      setFieldDraft(valuesOf(next));
     } catch {
       if (seq !== undefined && seq !== loadSeq.current) return;
       setFields([]);
@@ -217,6 +233,39 @@ export function MediaMetadataEditor({
       loadSeq.current += 1;
     };
   }, [mediaID, reload, applyInfo, loadAll]);
+
+  const saved = useRef({ info, fields });
+  saved.current = { info, fields };
+  const refreshed = useRef(refresh);
+  // Waits for a write in progress and starts over after one, so an older
+  // answer never replaces what that write saved.
+  useEffect(() => {
+    const before = saved.current;
+    if (busy || refreshed.current === refresh || !before.info) return;
+    const beforeInfo = before.info;
+    let stopped = false;
+    void Promise.all([
+      fetchMediaMetadata(mediaID),
+      fetchMediaFields(mediaID).then(editableFields),
+      ...SLOTS.map(({ slot }) => loadSlot(mediaID, slot, loadSeq.current)),
+    ])
+      .then(([next, nextFields]) => {
+        if (stopped) return;
+        refreshed.current = refresh;
+        setInfo(next);
+        setDraft((draft) => keepEdits(draft, draftOf(beforeInfo), draftOf(next)));
+        setFields(nextFields);
+        setFieldDraft((draft) => keepEdits(draft, valuesOf(before.fields), valuesOf(nextFields)));
+        setArtworkVersion((v) => v + 1);
+        onInfoLoadedRef.current?.(next);
+      })
+      .catch(() => {
+        if (!stopped) setError(t("itemMetadataRefreshFailed"));
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [refresh, busy, mediaID, loadSlot, t]);
 
   const locked = (field: string): boolean =>
     info?.locks.some((lock) => lock.field === field && lock.locked) ?? false;
