@@ -637,7 +637,9 @@ function JobQueue() {
 
   const refreshWithLog = useCallback(async () => {
     const targetLog = openLogRef.current;
-    const openJob = targetLog ? (jobsRef.current ?? []).find((job) => job.id === targetLog) : undefined;
+    const openJob = targetLog
+      ? (jobsRef.current ?? []).find((job) => job.id === targetLog)
+      : undefined;
     const shouldRefreshLog = Boolean(openJob && isLive(openJob.status));
     await Promise.all([refresh(), refreshGovernor()]);
     if (shouldRefreshLog) {
