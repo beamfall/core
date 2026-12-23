@@ -59,6 +59,61 @@ func TestInfoPassthroughFollowsSelectedAudioTrack(t *testing.T) {
 	}
 }
 
+func TestSelectedAudioCopyClassification(t *testing.T) {
+	for _, tc := range []struct {
+		codec, output, reason string
+		degraded              bool
+	}{
+		{"ac3", "copy", "container-remux", false},
+		{"dts", "eac3", "audio-transcode-only", false},
+		{"ac3", "copy", "capacity-degraded", true},
+		{"dts", "eac3", "capacity-degraded", true},
+	} {
+		t.Run(tc.codec+"/"+tc.reason, func(t *testing.T) {
+			service, st, scope := capabilityTestService(t)
+			if tc.degraded {
+				sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+				defer sessions.Close()
+				sessions.SetTranscodeCap(1)
+				service.SetSessions(sessions)
+				service.SetPartyRoster(stubRoster{member: true})
+				startTranscode(t, sessions, SessionKey{SessionID: "session-managed", MediaID: "media-alpha"})
+			}
+			profile := main10_1080p
+			profile.AudioCodecs = append([]AudioCodecCap{{Codec: "ac3", MaxChannels: 6}}, profile.AudioCodecs...)
+			picked := 2
+			id := importProbedMedia(t, st, "fp-selected-copy", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+				videoStream("hevc", "Main 10", 0, ""), audioStream(1, "aac", 2), audioStream(picked, tc.codec, 6),
+			})
+			resp, err := service.Info(t.Context(), scope, InfoRequest{MediaID: string(id), CapabilityProfile: profile, SelectedAudioIndex: &picked})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.Streams) != 1 || resp.Streams[0].Kind != "hls" {
+				t.Fatalf("want one HLS choice, got %s/%s", resp.Decision, resp.Reason)
+			}
+			grant, err := service.tokens.UnverifiedGrant(resp.Streams[0].Token, streamtoken.TargetMediaHLS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !grant.AudioCopy || grant.AudioStreamIndex != picked+1 || grant.HLSAudioCodec != tc.output || grant.Degraded != tc.degraded {
+				t.Fatalf("video copy=%v index=%d codec=%q degraded=%v", grant.AudioCopy, grant.AudioStreamIndex, grant.HLSAudioCodec, grant.Degraded)
+			}
+			want := Decision("direct-stream")
+			if tc.degraded && tc.output != "copy" {
+				want = "transcode"
+			}
+			if resp.Decision != want || resp.Reason != tc.reason {
+				t.Errorf("got %s/%s, want %s/%s", resp.Decision, resp.Reason, want, tc.reason)
+			}
+			obs, ok := service.PlayObservation(scope.SessionID, id)
+			if !ok || (tc.output == "copy" && obs.Method != PlayMethodRemux) || (tc.output != "copy" && obs.Method != PlayMethodTranscode) || (tc.degraded && obs.Reason != PlayReasonCapacity) {
+				t.Errorf("unexpected observation: %+v (found=%v)", obs, ok)
+			}
+		})
+	}
+}
+
 func TestChosenStreamsKeepsOnlyTheChosenAudio(t *testing.T) {
 	streams := multiAudioStreams()
 	picked := 2

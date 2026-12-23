@@ -43,6 +43,33 @@ func TestSDRDeclarationGatesHDRSources(t *testing.T) {
 	}
 }
 
+func TestFlatCodecHDRRefusal(t *testing.T) {
+	media := store.Media{Codec: "hevc"}
+	streams := []store.MediaFileStream{videoStream("hevc", "Main 10", 0, "smpte2084")}
+	for _, tc := range []struct {
+		name, codec string
+		formats     []string
+		want        string
+	}{
+		{"legacy", "hevc", nil, ""},
+		{"supported", "hevc", []string{"hdr10"}, ""},
+		{"empty", "hevc", []string{}, PlayReasonHDR},
+		{"SDR", "hevc", []string{HDRFormatSDR}, PlayReasonHDR},
+		{"wrong format", "hevc", []string{"hlg"}, PlayReasonHDR},
+		{"codec first", "h264", []string{}, PlayReasonVideoCodec},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := CapabilityProfile{DirectCodecs: []string{tc.codec}, HDRFormats: tc.formats}
+			if got := videoDirectPlayable(media, store.MediaFile{}, streams, profile); got != (tc.want == "") {
+				t.Errorf("playable = %v, want refusal %q", got, tc.want)
+			}
+			if got := videoRefusalCause(media, store.MediaFile{}, streams, profile); got != tc.want {
+				t.Errorf("refusal = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestQuirkDenyingSDRTokenIsRejected(t *testing.T) {
 	data := `{"version":"t","license":"CC0-1.0","entries":[{"id":"a","note":"n","selector":{"client":"c"},"override":{"denyHDRFormats":["sdr"]}}]}`
 	if _, err := ParseQuirkDB([]byte(data)); err == nil {

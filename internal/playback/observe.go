@@ -183,14 +183,15 @@ func (s *Service) observe(sessionID store.SessionID, dec decision, file store.Me
 	case "transcode", "precomputed-rendition":
 		obs.Method = PlayMethodTranscode
 		obs.Reason = cause
-		if dec.reason == "capacity-degraded" {
-			obs.Reason = PlayReasonCapacity
-		} else if obs.Reason == "" && dec.verdict == "precomputed-rendition" {
+		if obs.Reason == "" && dec.verdict == "precomputed-rendition" {
 			obs.Reason = PlayReasonCachedRendition
 		}
 		obs.Bitrate = topRenditionBandwidth(dec.streams)
 	default:
 		return
+	}
+	if dec.reason == "capacity-degraded" {
+		obs.Reason = PlayReasonCapacity
 	}
 	s.observed.record(observationKey{session: sessionID, media: dec.media.ID}, obs, s.now())
 }
@@ -270,10 +271,7 @@ func videoRefusalCause(media store.Media, file store.MediaFile, streams []store.
 	if videoDirectPlayable(media, file, streams, profile) {
 		return ""
 	}
-	if len(profile.VideoCodecs) == 0 {
-		return PlayReasonVideoCodec
-	}
-	codecCap, ok := videoCodecCap(profile.VideoCodecs, media.Codec)
+	codecCap, ok := declaredVideoCodec(profile, media.Codec)
 	if !ok {
 		return PlayReasonVideoCodec
 	}

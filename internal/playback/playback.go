@@ -119,7 +119,7 @@ type CapabilityProfile struct {
 	AudioCodecs []AudioCodecCap `json:"audioCodecs,omitempty"`
 	// HDRFormats lists the HDR transfer formats the engine renders correctly
 	// ("hdr10", "hdr10plus", "dolby-vision-p5", "dolby-vision-p8", "hlg" — the
-	// closed per-profile Dolby Vision vocabulary of ADR-0017 §4). When non-empty,
+	// closed per-profile Dolby Vision vocabulary of ADR-0017 §4). When supplied,
 	// an HDR video stream whose format is absent forces transcode (tone-map). SDR
 	// content is unaffected. The server also emits two DV tokens that no profile
 	// ever advertises: "dolby-vision-p7" (its enhancement layer is undecodable on
@@ -1973,9 +1973,12 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			if !barred && (audioTrackCopy || audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)) {
 				copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 			}
+			verdict := Decision("transcode")
 			if copyEvidence {
-				// Video direct-plays; only audio needs transcode — copy the video and
-				// transcode only the audio, lighter than a re-encode.
+				// Keep the capacity signal even when both tracks can be copied.
+				if hlsAudio.Codec == "copy" {
+					verdict = "direct-stream"
+				}
 				hls, err = s.degradedAudioCopyChoice(ctx, copyGrant, suffix, hlsAudio, expiresAt)
 			} else {
 				if reason := cmp.Or(sourceVideo.fullTranscodeRefusal(ctx), policyRefusal); reason != "" {
@@ -1988,7 +1991,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			}
 			return decision{
 				media:          media,
-				verdict:        "transcode",
+				verdict:        verdict,
 				reason:         "capacity-degraded",
 				streams:        []StreamChoice{hls},
 				timeline:       timeline,
@@ -2008,7 +2011,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// re-encode. Resolved as an HLS choice carrying the single audio-copy
 	// rendition.
 	// A non-default audio track the client could otherwise play as-is takes
-	// the same rung: the video is copied and only the picked track re-encoded.
+	// the same rung: HLS maps the picked track and copies it when possible.
 	audioTrackCopy := audio.overridesDefault() && videoCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 	copyGrant, copyEvidence := grant, false
 	if !barred && (audioTrackCopy || audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)) {
@@ -2019,8 +2022,8 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		if err != nil {
 			return decision{}, err
 		}
-		reason := audioCopyReason(chosenStreams, profile, ov)
-		if audioTrackCopy && reason == "container-remux" {
+		reason := "container-remux"
+		if sourceHasAudio && hlsAudio.Codec != "copy" {
 			reason = "audio-transcode-only"
 		}
 		return decision{
@@ -2699,11 +2702,8 @@ func (s *Service) degradedHLSChoice(ctx context.Context, grant streamtoken.Grant
 	}, nil
 }
 
-// degradedAudioCopyChoice is the capacity-degraded form of the audio-only
-// transcode: the video is copied through and only
-// the audio is transcoded — already the cheapest single-rung encode — admitted
-// over the cap for a party member via grant.Degraded. It is audioCopyChoice with
-// the degrade flag set.
+// degradedAudioCopyChoice admits the video-copy rung over the cap for a party
+// member via grant.Degraded. The selected audio can be copied or encoded.
 func (s *Service) degradedAudioCopyChoice(ctx context.Context, grant streamtoken.Grant, suffix string, audio ffmpeg.AudioProfile, expiresAt time.Time) (StreamChoice, error) {
 	grant.Target = streamtoken.TargetMediaHLS
 	grant.AudioCopy = true
@@ -3522,17 +3522,13 @@ func bitrateCeilingRefusedDirectPlay(media store.Media, file store.MediaFile, st
 		dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, base)
 }
 
-// audioCopyReason names the audio-copy rung honestly. When the rung was
-// selected SOLELY by forceRemux the audio was fine — and may even be passed
-// through as copy — so reporting "audio-transcode-only" would claim an audio
-// transcode that is not happening. This is the chunk's one reason-vocabulary
-// addition, and it is emitted only on a path that cannot exist without a quirk
-// entry.
-func audioCopyReason(streams []store.MediaFileStream, profile CapabilityProfile, ov quirkOverlay) string {
-	if audioDirectPlayable(streams, profile) && !ov.vetoesAudioPassthrough(streams) {
-		return "container-remux"
+// Flat codec declarations have no per-codec limits. Both forms still honor
+// the profile's independent HDR declaration.
+func declaredVideoCodec(profile CapabilityProfile, codec string) (VideoCodecCap, bool) {
+	if len(profile.VideoCodecs) == 0 {
+		return VideoCodecCap{}, slices.Contains(profile.DirectCodecs, codec)
 	}
-	return "audio-transcode-only"
+	return videoCodecCap(profile.VideoCodecs, codec)
 }
 
 // videoDirectPlayable judges the source video codec against the profile. With a
@@ -3559,11 +3555,7 @@ func videoPlayable(media store.Media, file store.MediaFile, streams []store.Medi
 	if media.Class == store.MediaClassAudio && len(profile.VideoCodecs) > 0 {
 		return true
 	}
-	if len(profile.VideoCodecs) == 0 {
-		return slices.Contains(profile.DirectCodecs, media.Codec)
-	}
-	video, ok := primaryVideoStream(streams)
-	codecCap, capOK := videoCodecCap(profile.VideoCodecs, media.Codec)
+	codecCap, capOK := declaredVideoCodec(profile, media.Codec)
 	if !capOK {
 		return false
 	}
@@ -3577,7 +3569,7 @@ func videoPlayable(media store.Media, file store.MediaFile, streams []store.Medi
 	// stream recorded) cannot be checked against them, so it passes those
 	// sub-gates on the codec+resolution evidence alone (the legacy behaviour for
 	// files scanned before PLAY-1 captured streams).
-	if ok {
+	if video, ok := primaryVideoStream(streams); ok {
 		if len(codecCap.Profiles) > 0 && video.Profile != "" &&
 			!containsFold(codecCap.Profiles, video.Profile) {
 			return false
