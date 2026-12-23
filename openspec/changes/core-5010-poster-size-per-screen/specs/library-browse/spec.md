@@ -39,9 +39,7 @@ reach every page on that kind of screen.
 The web viewer SHALL save a poster size pick to the signed-in Profile as the per-Profile client
 preference for the screen it was picked for: `web.poster-size.phone`, `web.poster-size.tablet` or
 `web.poster-size.desktop`. It SHALL draw a Profile's saved size in any browser once that Profile's
-preferences load. A screen with no saved size SHALL use the Profile's earlier single value,
-`web.poster-size`; with neither, it SHALL keep the browser's own value. The web viewer SHALL NOT
-write a size to a Profile the viewer did not pick it under.
+preferences load. A Profile with no saved size SHALL keep the browser's own value.
 
 #### Scenario: A pick follows the Profile to another browser
 
@@ -73,7 +71,13 @@ draw the other screen's size without a reload.
 - **WHEN** a viewer whose desktop draws Large picks Small in a phone-width window
 - **THEN** the phone-width window draws Small and a desktop-width window still draws Large
 
-#### Scenario: An earlier single choice still applies
+### Requirement: An earlier single poster size still applies
+
+A screen with no size of its own SHALL use the earlier single value: `web.poster-size` on the
+Profile, else the browser's own. The web viewer SHALL NOT write a size to a Profile the viewer did
+not pick it under.
+
+#### Scenario: The Profile saved one size before
 
 - **WHEN** a Profile that saved Medium before sizes were kept per screen opens the viewer on any
   screen

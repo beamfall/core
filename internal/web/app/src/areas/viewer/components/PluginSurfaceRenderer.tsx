@@ -445,7 +445,7 @@ function SurfaceContent({
                         {item.meta.map((m) => (
                           <span
                             key={`${m.label}:${m.value}`}
-                            className="min-w-0 rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                            className="min-w-0 rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-xs text-[var(--text-secondary)]"
                           >
                             {m.label}: {m.value}
                           </span>

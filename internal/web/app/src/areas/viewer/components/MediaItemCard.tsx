@@ -6,6 +6,7 @@ import { useCardImageSizes } from "@/components/chrome/posterSize";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { plainText, plainTextLine } from "@/lib/plainText";
 import { useViewerIdentity } from "@/lib/session";
 import { useManifest } from "@/lib/sessionContext";
 import { supportsViewTransitions, withViewTransition } from "@/lib/viewTransitions";
@@ -20,7 +21,7 @@ import {
 } from "../lib/artworkCache";
 import { artFrameClass } from "../lib/cardArt";
 import { cardPreviewAllowed } from "../lib/cardPreview";
-import { cardAccessibleName, cardRating, cardState } from "../lib/cardState";
+import { cardAccessibleName, cardRating, cardState, viewerSummary } from "../lib/cardState";
 import { cardHeading, cardSubline, showsAudioEntityDetails } from "../lib/cardTitles";
 import { entityLinkState } from "../lib/entityPreview";
 import type { LibraryViewMode } from "../lib/libraryBrowse";
@@ -156,7 +157,7 @@ export function MediaItemCard({
   const spoilerState = spoiler.state(item, item.container?.id);
   const spoilerHidden = spoilerState === "hidden";
   const subline = cardSubline(
-    spoilerHidden ? { ...item, summary: undefined } : item,
+    { ...item, summary: spoilerHidden ? undefined : viewerSummary(item, t) },
     showYear || isTable,
     displayLocale,
     lead,
@@ -532,9 +533,9 @@ export function MediaItemCard({
           description={
             !spoilerHidden &&
             item.summary !== serverDurationSummary(item.durationSeconds ?? 0) &&
-            item.summary !== subline &&
+            plainTextLine(viewerSummary(item, t) ?? "") !== subline &&
             !facts.includes(item.summary)
-              ? item.summary
+              ? plainText(viewerSummary(item, t) ?? "") || undefined
               : undefined
           }
           art={art}

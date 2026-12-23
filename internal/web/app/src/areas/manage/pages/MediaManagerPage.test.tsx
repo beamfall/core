@@ -25,6 +25,7 @@ import {
   restoreMedia,
   setFolderMetadata,
   setMediaFieldLock,
+  trashMedia,
   uploadFolderArtwork,
 } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
@@ -303,6 +304,63 @@ describe("MediaManagerPage", () => {
     const restoreBtn = await screen.findByRole("button", { name: "Restore" });
     await user.click(restoreBtn);
     await waitFor(() => expect(restoreMedia).toHaveBeenCalledWith("m-1"));
+  });
+
+  it("loads the files past the first page", async () => {
+    const page = (from: number, count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...SAMPLE_ITEMS[0],
+        id: `media-page-${from + index}`,
+        title: `File ${from + index}`,
+      }));
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ offset }) =>
+      offset ? { items: page(120, 5), total: 125 } : { items: page(0, 120), total: 125 },
+    );
+    render(
+      <MemoryRouter>
+        <I18nProvider>
+          <MediaManagerPage />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("120 of 125 items")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("125 of 125 items")).toBeInTheDocument();
+    expect(screen.getByText("File 124")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  });
+
+  it("says when a later page fails, and keeps every loaded file on a refresh", async () => {
+    const page = (from: number, count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...SAMPLE_ITEMS[0],
+        id: `media-page-${from + index}`,
+        title: `File ${from + index}`,
+      }));
+    let fail = true;
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ offset = 0, limit = 120 }) => {
+      if (offset > 0 && fail) throw new Error("offline");
+      return { items: page(offset, Math.min(limit, 125 - offset)), total: 125 };
+    });
+    vi.mocked(trashMedia).mockResolvedValue(undefined);
+    renderPage();
+    expect(await screen.findByText("120 of 125 items")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Could not load more items. Try again.")).toBeInTheDocument();
+    expect(screen.getByText("File 119")).toBeInTheDocument();
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("125 of 125 items")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load more items. Try again.")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await waitFor(() =>
+      expect(fetchMediaManagerItems).toHaveBeenLastCalledWith(
+        expect.objectContaining({ offset: 0, limit: 125 }),
+      ),
+    );
+    expect(await screen.findByText("File 124")).toBeInTheDocument();
   });
 
   it("supports multi-select dry-run move with companion sidecars and smart upload", async () => {

@@ -155,7 +155,9 @@ describe("ADR-0034 text-expansion gate — Viewer (browse)", () => {
     const expandedTitle = expandDisplayString("Continue Watching") as string;
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(expandedTitle);
     // Keyed-catalog path (i18n.tsx) — the See-all control resolves the expanded de value in full.
-    expect(screen.getByRole("button", { name: STRINGS.de.seeAll })).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: `${STRINGS.de.seeAll} ${expandedTitle}` }),
+    ).toBeVisible();
   });
 });
 

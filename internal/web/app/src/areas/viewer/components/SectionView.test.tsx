@@ -49,12 +49,12 @@ afterEach(() => {
 describe("SectionView grid See All", () => {
   it("offers See All when the grid fills its cap", () => {
     renderGrid(SECTION_GRID_CAP);
-    expect(screen.getByRole("button", { name: "See all" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^See all/ })).toBeInTheDocument();
   });
 
   it("offers nothing when the grid holds the whole Source", () => {
     renderGrid(SECTION_GRID_CAP - 1);
-    expect(screen.queryByRole("button", { name: "See all" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^See all/ })).toBeNull();
   });
 });
 

@@ -115,6 +115,9 @@ test.describe("poster size", () => {
         await control.getByRole("button", { name: `${size} posters` }).click();
         await expect.poll(cardWidth, `${size} at ${viewport}px`).toBe(width);
       }
+      // Each screen keeps its own size (CORE-5010), so put this one back too.
+      await control.getByRole("button", { name: "Large posters" }).click();
+      await expect.poll(cardWidth).toBe(bySize.Large);
     }
     await page.setViewportSize({ width: 1240, height: 900 });
     await control.getByRole("button", { name: "Small posters" }).click();
@@ -168,20 +171,20 @@ test.describe("poster size", () => {
         return (
           r.url().includes("/graphql") &&
           body.includes("setClientPref") &&
-          body.includes("web.poster-size") &&
+          body.includes("web.poster-size.desktop") &&
           body.includes(`"${size}"`)
         );
       });
       const json = await res.json();
       expect(json.errors, JSON.stringify(json.errors)).toBeUndefined();
-      expect(json.data?.setClientPref?.key).toBe("web.poster-size");
+      expect(json.data?.setClientPref?.key).toBe("web.poster-size.desktop");
     };
     try {
       const saved = savePick("small");
       await page.getByRole("button", { name: "Small posters" }).click();
       await saved;
 
-      await page.evaluate(() => localStorage.removeItem("beamfall.posterSize"));
+      await page.evaluate(() => localStorage.removeItem("beamfall.posterSize.desktop"));
       await page.reload();
       await expect(page.getByRole("button", { name: "Small posters" })).toHaveAttribute(
         "aria-pressed",

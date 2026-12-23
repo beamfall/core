@@ -1,6 +1,6 @@
 import { EyeOff, Heart, Pause, Play, SkipForward, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { subscribeEvents } from "@/lib/api";
 import type { GenericMediaInfo } from "@/lib/graphql/types";
@@ -83,6 +83,9 @@ export function AmbientRemotePage() {
       <main className="ambient-remote" aria-labelledby="ambient-remote-title">
         <h1 id="ambient-remote-title">{t("ambientRemoteTitle")}</h1>
         <p className="ambient-remote-empty">{t("ambientRemoteWaiting")}</p>
+        <Button variant="outline" size="sm" className="self-start" asChild>
+          <Link to="/">{t("tabHome")}</Link>
+        </Button>
       </main>
     );
   }

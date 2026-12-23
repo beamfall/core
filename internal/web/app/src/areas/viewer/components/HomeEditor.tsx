@@ -9,7 +9,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useState } from "react";
+import { HOME_SORTS } from "@/areas/viewer/lib/homeShelfLabels";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { NativeSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type {
@@ -46,14 +48,14 @@ const EMPTY_SCHEMA: HomeFilterSchemaInfo = {
   pinnables: { collections: [], smartCollections: [], savedFilters: [] },
 };
 
-const SOURCE_BADGES: Record<string, string> = {
-  rules: "Smart",
-  collection: "Pinned",
-  playlist: "Pinned",
-  "saved-filter": "Filter",
-  library: "Library",
-  entity: "Tag",
-};
+const SOURCE_BADGES = {
+  rules: "homeStudioBadgeSmart",
+  collection: "homeStudioBadgePinned",
+  playlist: "homeStudioBadgePinned",
+  "saved-filter": "homeStudioBadgeFilter",
+  library: "homeStudioBadgeLibrary",
+  entity: "homeStudioBadgeTag",
+} as const;
 
 function countRules(group?: SmartRuleGroup): number {
   if (!group) return 0;
@@ -65,25 +67,35 @@ function countRules(group?: SmartRuleGroup): number {
   return count;
 }
 
-function summarizeShelf(shelf: HomeShelf, schema: HomeFilterSchemaInfo): string {
+function summarizeShelf(
+  shelf: HomeShelf,
+  schema: HomeFilterSchemaInfo,
+  t: ReturnType<typeof useT>,
+): string {
   const parts: string[] = [];
   const libs = shelf.source.libraryIDs ?? [];
-  if (libs.length === 0) {
-    parts.push("All libraries");
-  } else {
-    const names = libs.map((id) => schema.libraries.find((l) => l.id === id)?.title ?? id);
-    parts.push(names.join(", "));
-  }
+  parts.push(
+    libs.length === 0
+      ? t("homeStudioAllLibraries")
+      : libs.map((id) => schema.libraries.find((l) => l.id === id)?.title ?? id).join(", "),
+  );
   const ruleCount = countRules(shelf.source.rules);
-  if (ruleCount > 0) {
-    parts.push(`${ruleCount} ${ruleCount === 1 ? "rule" : "rules"}`);
+  if (ruleCount > 0) parts.push(t("homeStudioRuleCount", { count: ruleCount }));
+  const sortBy = shelf.source.sort?.by;
+  if (sortBy) {
+    const sort = HOME_SORTS.find((option) => option.value === sortBy);
+    parts.push(t("homeStudioSortedBy", { field: sort ? t(sort.label) : sortBy }));
   }
-  if (shelf.source.sort?.by) {
-    parts.push(`Sort: ${shelf.source.sort.by}`);
-  }
-  const styleLabel =
-    shelf.display.style === "shelf" ? "Rail" : shelf.display.style === "grid" ? "Grid" : "List";
-  parts.push(`${styleLabel} · ${shelf.display.limit} items`);
+  parts.push(
+    t(
+      shelf.display.style === "shelf"
+        ? "homeShelfStyleRail"
+        : shelf.display.style === "grid"
+          ? "homeShelfStyleGrid"
+          : "homeShelfStyleList",
+    ),
+    t("homeStudioItemLimit", { count: shelf.display.limit }),
+  );
   return parts.join(" · ");
 }
 
@@ -143,7 +155,7 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
     const copy: HomeShelf = {
       ...structuredClone(shelf),
       id: "hs_" + Math.random().toString(16).slice(2, 14),
-      title: `${shelf.title} (Copy)`,
+      title: t("homeStudioCopyName", { name: shelf.title }),
     };
     const idx = shelves.findIndex((s) => s.id === shelf.id);
     const next = [...shelves];
@@ -214,32 +226,16 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
         </div>
 
         {config?.canEditTemplate && (
-          <div className="inline-flex rounded-lg bg-[var(--bg-root)]/70 p-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setTemplateMode(false)}
-              className={
-                "rounded-md px-3 py-1.5 font-medium transition-colors " +
-                (!templateMode
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-[var(--text-secondary)] hover:text-foreground")
-              }
-            >
-              {t("homeScopeMine")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTemplateMode(true)}
-              className={
-                "rounded-md px-3 py-1.5 font-medium transition-colors " +
-                (templateMode
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-[var(--text-secondary)] hover:text-foreground")
-              }
-            >
-              {t("homeScopeTemplate")}
-            </button>
-          </div>
+          <Segmented
+            label={t("homeStudioScope")}
+            value={templateMode ? "template" : "mine"}
+            options={[
+              { value: "mine", label: t("homeScopeMine") },
+              { value: "template", label: t("homeScopeTemplate") },
+            ]}
+            onChange={(scope) => setTemplateMode(scope === "template")}
+            disabled={saving}
+          />
         )}
       </div>
 
@@ -263,7 +259,7 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
                 <div className="text-sm font-medium">{t("homeHeroTitle")}</div>
                 <div className="text-xs text-[var(--text-muted)]">
                   {!config.hero.enabled
-                    ? "Hidden on Home"
+                    ? t("homeStudioHidden")
                     : config.hero.mode === "shelf"
                       ? t("homeHeroModeShelf")
                       : t("homeHeroModeAuto")}
@@ -332,7 +328,7 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between px-1">
               <span className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                Shelves ({config.shelves.length})
+                {t("homeStudioShelfCount", { count: config.shelves.length })}
               </span>
               <Button
                 type="button"
@@ -349,13 +345,16 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
             <ul className="flex flex-col gap-2">
               {config.shelves.map((shelf, index) => {
                 const name = shelf.title || shelf.id;
-                const badge = SOURCE_BADGES[shelf.source.type];
+                const badge =
+                  shelf.source.type in SOURCE_BADGES
+                    ? SOURCE_BADGES[shelf.source.type as keyof typeof SOURCE_BADGES]
+                    : null;
                 return (
                   <li
                     key={shelf.id}
                     data-section-id={shelf.id}
                     className={
-                      "flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3 transition-colors hover:bg-[var(--bg-raised)]" +
+                      "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3 transition-colors hover:bg-[var(--bg-raised)]" +
                       (shelf.hidden ? " opacity-50" : "") +
                       (dragging === shelf.id ? " ring-2 ring-primary" : "")
                     }
@@ -384,19 +383,19 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
                       aria-hidden
                       className="size-4 shrink-0 cursor-grab text-[var(--text-muted)]"
                     />
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-[12rem] flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-medium" title={name}>
                           {name}
                         </span>
                         {badge && (
-                          <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                            {badge}
+                          <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">
+                            {t(badge)}
                           </span>
                         )}
                       </div>
                       <p className="break-words text-xs text-[var(--text-muted)]">
-                        {summarizeShelf(shelf, schema)}
+                        {summarizeShelf(shelf, schema, t)}
                       </p>
                     </div>
                     <Switch
@@ -405,7 +404,7 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
                       aria-label={t("homeEditVisible", { name })}
                       onCheckedChange={(visible) => toggle(shelf.id, visible)}
                     />
-                    <div className="flex items-center gap-0.5 text-[var(--text-muted)]">
+                    <div className="ms-auto flex items-center gap-0.5 text-[var(--text-muted)]">
                       <Button
                         type="button"
                         variant="ghost"

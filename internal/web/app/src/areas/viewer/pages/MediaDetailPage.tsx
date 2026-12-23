@@ -1,12 +1,4 @@
-import {
-  ArrowLeft,
-  ChevronRight,
-  ImageUp,
-  Pencil,
-  Play,
-  RotateCcw,
-  SlidersHorizontal,
-} from "lucide-react";
+import { ArrowLeft, ChevronRight, ImageUp, Play, RotateCcw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { AssignDialog } from "@/components/assign/AssignDialog";
@@ -25,6 +17,7 @@ import type {
   SubscriptionEntry,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { plainText } from "@/lib/plainText";
 import { useServerRecoveryEpoch } from "@/lib/serverConnection";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { useDelayedLoading } from "@/lib/useDelayedLoading";
@@ -565,7 +558,7 @@ export function MediaDetailPage() {
   // locked item, nor starts any other action that would play it.
   const locked = media ? media.locked === true : card?.locked === true;
   const askOnly = locked && session?.profile === "managed";
-  const summary = media?.summary || card?.summary || "";
+  const summary = plainText(media?.summary || card?.summary || "");
   const allFields = current?.fields ?? [];
   // The probed length first (CORE-2314); a card's engagement duration is what
   // a player last reported and may be short of the real one.
@@ -958,26 +951,6 @@ export function MediaDetailPage() {
                   )}
                   {canEditArtwork && media && (
                     <div className="flex flex-wrap items-center gap-1">
-                      <ActionTooltip label={t("assignEditMetadata")}>
-                        <Link
-                          className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
-                          to={`/manage/items/${encodeURIComponent(mediaId)}`}
-                          aria-label={t("assignEditMetadata")}
-                          title={t("assignEditMetadata")}
-                        >
-                          <Pencil aria-hidden />
-                        </Link>
-                      </ActionTooltip>
-                      <ActionTooltip label={t("markersEdit")}>
-                        <Link
-                          className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
-                          to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
-                          aria-label={t("markersEdit")}
-                          title={t("markersEdit")}
-                        >
-                          <SlidersHorizontal aria-hidden />
-                        </Link>
-                      </ActionTooltip>
                       <AssignDialog
                         key={mediaId}
                         selection={[{ mediaID: mediaId, title, year: media.year }]}

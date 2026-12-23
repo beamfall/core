@@ -109,7 +109,7 @@ export async function gotoScreen(page: Page, screen: string): Promise<void> {
       return;
     case "/seeall/:sourceId":
       await page.goto("/web/");
-      await page.getByRole("button", { name: "See all" }).first().click();
+      await page.getByRole("link", { name: "See all" }).first().click();
       await expect(page).toHaveURL(/\/seeall\//);
       return;
     case "/collections/:libraryId/:collectionId":

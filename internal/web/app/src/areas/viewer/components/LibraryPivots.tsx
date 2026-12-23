@@ -110,15 +110,31 @@ export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID
       if (tab.left < bounds.left) nav.scrollLeft += tab.left - bounds.left;
       else if (tab.right > bounds.right) nav.scrollLeft += tab.right - bounds.right;
     }
-    reveal();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(reveal);
+    // Fade the side with more tabs, or a tab cut off at the edge reads as the last one.
+    function markOverflow() {
+      if (!nav) return;
+      const offset = Math.abs(nav.scrollLeft);
+      nav.dataset.morePrev = String(offset > 4);
+      nav.dataset.moreNext = String(offset + nav.clientWidth < nav.scrollWidth - 4);
+    }
+    function layout() {
+      reveal();
+      markOverflow();
+    }
+    layout();
+    nav.addEventListener("scroll", markOverflow, { passive: true });
+    const stop = () => nav.removeEventListener("scroll", markOverflow);
+    if (typeof ResizeObserver === "undefined") return stop;
+    const observer = new ResizeObserver(layout);
     observer.observe(nav);
     pivots.forEach((_, index) => {
       const tab = nav.children.item(index);
       if (tab) observer.observe(tab);
     });
-    return () => observer.disconnect();
+    return () => {
+      stop();
+      observer.disconnect();
+    };
   }, [libraryID, pathname, pivots]);
   return (
     <nav ref={rail} aria-label={t("libraryPivotsLabel")} className="bf-pivots">

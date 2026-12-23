@@ -169,6 +169,12 @@ function placementLabelKey(kind: UploadPlacementKind): StringKey {
   }
 }
 
+const ITEMS_PAGE = 120;
+// The most the server returns in one page.
+const ITEMS_MAX = 500;
+// Tailwind's xl: the width where the folders, list and inspector sit side by side.
+const THREE_PANE_QUERY = "(min-width: 80rem)";
+
 export function MediaManagerPage() {
   const t = useT();
   const [libraries, setLibraries] = useState<LibraryInfo[]>([]);
@@ -217,6 +223,28 @@ export function MediaManagerPage() {
   const [uploadTargetFolder, setUploadTargetFolder] = useState("");
   const [uploadRows, setUploadRows] = useState<SmartUploadRow[]>([]);
   const [uploadBusy, setUploadBusy] = useState(false);
+  const itemsRequest = useRef(0);
+  const [nextOffset, setNextOffset] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreFailed, setMoreFailed] = useState(false);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const inspectedFrom = useRef<HTMLElement | null>(null);
+
+  // Below the three-pane width the inspector sits under the whole list, so a
+  // pick would change something off screen: bring it into view and move focus.
+  function inspect(target: InspectorTarget, from: HTMLElement) {
+    setInspector(target);
+    inspectedFrom.current = from;
+    if (window.matchMedia?.(THREE_PANE_QUERY).matches !== false) return;
+    inspectorRef.current?.scrollIntoView?.({ block: "start" });
+    inspectorRef.current?.focus({ preventScroll: true });
+  }
+
+  function returnToList() {
+    inspectedFrom.current?.scrollIntoView?.({ block: "center" });
+    inspectedFrom.current?.focus({ preventScroll: true });
+  }
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
@@ -255,28 +283,50 @@ export function MediaManagerPage() {
     }
   }, []);
 
-  const loadItems = useCallback(async () => {
-    if (!libraryID) return;
-    setLoadingItems(true);
-    try {
-      const res = await fetchMediaManagerItems({
-        libraryID,
-        folderPath: selectedFolder || undefined,
-        includeSubfolders,
-        filter,
-        search: search.trim() || undefined,
-        limit: 120,
-        offset: 0,
-      });
-      setItems(res.items);
-      setTotalItems(res.total);
-    } catch {
-      setItems([]);
-      setTotalItems(0);
-    } finally {
-      setLoadingItems(false);
-    }
-  }, [libraryID, selectedFolder, includeSubfolders, filter, search]);
+  const loadItems = useCallback(
+    async (offset = 0, limit = ITEMS_PAGE) => {
+      if (!libraryID) return;
+      // A slower answer for an earlier folder, filter or search is dropped.
+      const request = ++itemsRequest.current;
+      if (offset === 0) setLoadingItems(true);
+      setLoadingMore(offset > 0);
+      setMoreFailed(false);
+      try {
+        const res = await fetchMediaManagerItems({
+          libraryID,
+          folderPath: selectedFolder || undefined,
+          includeSubfolders,
+          filter,
+          search: search.trim() || undefined,
+          limit,
+          offset,
+        });
+        if (request !== itemsRequest.current) return;
+        setItems((prev) => {
+          if (offset === 0) return res.items;
+          const known = new Set(prev.map((item) => item.id));
+          return [...prev, ...res.items.filter((item) => !known.has(item.id))];
+        });
+        setNextOffset(offset + res.items.length);
+        setTotalItems(res.total);
+      } catch {
+        if (request !== itemsRequest.current) return;
+        // A failed later page keeps what is on screen, so it can be asked for again.
+        if (offset === 0) {
+          setItems([]);
+          setTotalItems(0);
+        } else {
+          setMoreFailed(true);
+        }
+      } finally {
+        if (request === itemsRequest.current) {
+          setLoadingItems(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [libraryID, selectedFolder, includeSubfolders, filter, search],
+  );
 
   useEffect(() => {
     if (!libraryID) return;
@@ -292,8 +342,10 @@ export function MediaManagerPage() {
   }, [loadItems]);
 
   const refreshWorkspace = useCallback(async () => {
-    await Promise.all([loadTree(libraryID), loadItems()]);
-  }, [libraryID, loadTree, loadItems]);
+    // Reload everything already shown, so acting on a late item keeps its place.
+    const shown = Math.min(Math.max(nextOffset, ITEMS_PAGE), ITEMS_MAX);
+    await Promise.all([loadTree(libraryID), loadItems(0, shown)]);
+  }, [libraryID, loadTree, loadItems, nextOffset]);
 
   const toggleExpand = (path: string) => {
     setExpandedFolders((prev) => {
@@ -721,9 +773,10 @@ export function MediaManagerPage() {
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label={isExpanded ? "Collapse folder" : "Expand folder"}
+              aria-label={`${t(isExpanded ? "mediaManagerCollapseFolder" : "mediaManagerExpandFolder")} ${node.name}`}
+              aria-expanded={isExpanded}
               onClick={() => toggleExpand(node.path)}
-              className="size-5 shrink-0 p-0.5 text-muted-foreground hover:text-foreground"
+              className="size-7 shrink-0 p-0.5 text-muted-foreground hover:text-foreground"
             >
               {isExpanded ? (
                 <ChevronDown className="h-3.5 w-3.5" />
@@ -732,7 +785,7 @@ export function MediaManagerPage() {
               )}
             </Button>
           ) : (
-            <span className="w-4 shrink-0" />
+            <span className="w-7 shrink-0" />
           )}
 
           <Button
@@ -743,7 +796,7 @@ export function MediaManagerPage() {
               setUploadTargetFolder(node.path);
               setInspector({ kind: "folder", libraryID, folderPath: node.path });
             }}
-            className="h-auto min-w-0 flex-1 justify-start gap-1.5 whitespace-normal px-0 py-0 text-left text-xs font-normal hover:bg-transparent"
+            className="h-auto min-h-[24px] min-w-0 flex-1 justify-start gap-1.5 whitespace-normal px-0 py-0 text-left text-xs font-normal hover:bg-transparent"
           >
             {isSelected ? (
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
@@ -757,7 +810,7 @@ export function MediaManagerPage() {
             {node.unmatchedCount > 0 && (
               <StatusBadge state="amber">{node.unmatchedCount}</StatusBadge>
             )}
-            <span className="text-[11px] tabular-nums text-muted-foreground">{node.itemCount}</span>
+            <span className="text-xs tabular-nums text-muted-foreground">{node.itemCount}</span>
             <Button
               type="button"
               variant="ghost"
@@ -767,7 +820,7 @@ export function MediaManagerPage() {
                 setRenamingFolderPath(node.path);
                 setRenamingFolderValue(node.name);
               }}
-              className="size-5 p-0.5 text-muted-foreground opacity-0 hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+              className="size-7 p-0.5 text-muted-foreground hover:text-foreground pointer-fine:sr-only pointer-fine:group-focus-within:not-sr-only pointer-fine:group-hover:not-sr-only"
             >
               <Pencil className="h-3 w-3" />
             </Button>
@@ -780,7 +833,7 @@ export function MediaManagerPage() {
                 setCreatingFolderUnder(node.path);
                 setNewFolderName("");
               }}
-              className="size-5 p-0.5 text-muted-foreground opacity-0 hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+              className="size-7 p-0.5 text-muted-foreground hover:text-foreground pointer-fine:sr-only pointer-fine:group-focus-within:not-sr-only pointer-fine:group-hover:not-sr-only"
             >
               <FolderPlus className="h-3 w-3" />
             </Button>
@@ -990,7 +1043,7 @@ export function MediaManagerPage() {
                         <TableRow key={row.clientID}>
                           <TableCell className="text-xs">
                             <div className="font-medium">{row.file.name}</div>
-                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                               <StatusBadge state="neutral">
                                 {t(placementLabelKey(row.placementKind))}
                               </StatusBadge>
@@ -1039,7 +1092,7 @@ export function MediaManagerPage() {
                               </Select>
                             )}
                             {row.error && (
-                              <p className="mt-1 text-[11px] text-destructive">{row.error}</p>
+                              <p className="mt-1 text-xs text-destructive">{row.error}</p>
                             )}
                           </TableCell>
                           <TableCell className="text-xs tabular-nums">
@@ -1096,7 +1149,7 @@ export function MediaManagerPage() {
         )}
 
         {/* 3-Pane Workspace */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)_360px]">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[220px_minmax(0,1fr)_300px]">
           {/* LEFT PANE: Library & Folder Tree */}
           <aside
             aria-label={t("mediaManagerTreeHeading")}
@@ -1179,6 +1232,8 @@ export function MediaManagerPage() {
                   size="sm"
                   variant={viewMode === "grid" ? "default" : "outline"}
                   aria-label={t("mediaManagerViewGrid")}
+                  aria-pressed={viewMode === "grid"}
+                  title={t("mediaManagerViewGrid")}
                   onClick={() => setViewMode("grid")}
                 >
                   <Grid className="h-3.5 w-3.5" />
@@ -1188,6 +1243,8 @@ export function MediaManagerPage() {
                   size="sm"
                   variant={viewMode === "table" ? "default" : "outline"}
                   aria-label={t("mediaManagerViewTable")}
+                  aria-pressed={viewMode === "table"}
+                  title={t("mediaManagerViewTable")}
                   onClick={() => setViewMode("table")}
                 >
                   <List className="h-3.5 w-3.5" />
@@ -1209,8 +1266,8 @@ export function MediaManagerPage() {
                 />
                 <span>{t("mediaManagerIncludeSubfolders")}</span>
               </label>
-              <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-                {totalItems}
+              <span role="status" className="ml-auto text-xs tabular-nums text-muted-foreground">
+                {t("mediaManagerShown", { shown: items.length, total: totalItems })}
               </span>
             </div>
 
@@ -1262,7 +1319,7 @@ export function MediaManagerPage() {
             ) : items.length === 0 ? (
               <EmptyLine message={t("mediaManagerNoItems")} />
             ) : viewMode === "grid" ? (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-3">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-3">
                 {items.map((item) => {
                   const checked = Boolean(item.filePath && selectedPaths.has(item.filePath));
                   const inspecting = inspector?.kind === "item" && inspector.mediaID === item.id;
@@ -1288,12 +1345,12 @@ export function MediaManagerPage() {
                       <div className="flex items-start justify-between gap-1">
                         {item.filePath && (
                           <Checkbox
-                            aria-label={`Select ${item.title}`}
+                            aria-label={`${t("mediaManagerSelectItem")} ${item.title}`}
                             checked={checked}
                             onCheckedChange={(v) => toggleSelectPath(item.filePath, Boolean(v))}
                           />
                         )}
-                        <div className="flex flex-wrap gap-1">
+                        <div className="flex flex-wrap justify-end gap-x-2 gap-y-0.5">
                           {item.unmatched && (
                             <StatusBadge state="amber">
                               {t("mediaManagerUnmatchedBadge")}
@@ -1310,7 +1367,9 @@ export function MediaManagerPage() {
                       <Button
                         type="button"
                         variant="ghost"
-                        onClick={() => setInspector({ kind: "item", mediaID: item.id })}
+                        onClick={(event) =>
+                          inspect({ kind: "item", mediaID: item.id }, event.currentTarget)
+                        }
                         className="h-auto w-full flex-col items-stretch justify-start gap-0 whitespace-normal px-0 py-0 text-left font-normal hover:bg-transparent"
                       >
                         <div className="manage-art-tile mb-1.5 flex aspect-[2/3] items-center justify-center rounded bg-muted">
@@ -1321,13 +1380,13 @@ export function MediaManagerPage() {
                               className="h-full w-full rounded object-cover"
                             />
                           ) : (
-                            <span className="px-2 text-center text-[11px] text-muted-foreground">
+                            <span className="px-2 text-center text-xs text-muted-foreground">
                               {item.mediaClass || item.kind}
                             </span>
                           )}
                         </div>
                         <div className="break-words text-xs font-medium">{item.title}</div>
-                        <div className="break-all text-[11px] text-muted-foreground">
+                        <div className="break-all text-xs text-muted-foreground">
                           {item.year > 0 ? `${item.year} · ` : ""}
                           {item.fileName || item.id}
                         </div>
@@ -1379,6 +1438,8 @@ export function MediaManagerPage() {
                               type="button"
                               size="sm"
                               variant="ghost"
+                              aria-label={`${t("mediaManagerTrashItem")} ${item.title}`}
+                              title={t("mediaManagerTrashItem")}
                               onClick={() => void onTrashSingle(item)}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -1398,7 +1459,7 @@ export function MediaManagerPage() {
                     <TableHead>{t("title")}</TableHead>
                     <TableHead>{t("mediaUploadFile")}</TableHead>
                     <TableHead>{t("mediaManagerTagsHeading")}</TableHead>
-                    <TableHead className="text-right">{t("restore")}</TableHead>
+                    <TableHead className="text-right">{t("mediaManagerActions")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1423,7 +1484,7 @@ export function MediaManagerPage() {
                         <TableCell>
                           {item.filePath && (
                             <Checkbox
-                              aria-label={`Select ${item.title}`}
+                              aria-label={`${t("mediaManagerSelectItem")} ${item.title}`}
                               checked={checked}
                               onCheckedChange={(v) => toggleSelectPath(item.filePath, Boolean(v))}
                             />
@@ -1433,7 +1494,9 @@ export function MediaManagerPage() {
                           <Button
                             type="button"
                             variant="ghost"
-                            onClick={() => setInspector({ kind: "item", mediaID: item.id })}
+                            onClick={(event) =>
+                              inspect({ kind: "item", mediaID: item.id }, event.currentTarget)
+                            }
                             className="h-auto justify-start whitespace-normal px-0 py-0 text-left font-medium hover:bg-transparent hover:underline"
                           >
                             {item.title}
@@ -1508,6 +1571,8 @@ export function MediaManagerPage() {
                                 type="button"
                                 size="sm"
                                 variant="ghost"
+                                aria-label={`${t("mediaManagerTrashItem")} ${item.title}`}
+                                title={t("mediaManagerTrashItem")}
                                 onClick={() => void onTrashSingle(item)}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -1521,16 +1586,45 @@ export function MediaManagerPage() {
                 </TableBody>
               </ManageTable>
             )}
+            {!loadingItems && items.length > 0 && nextOffset < totalItems && (
+              <div className="flex flex-col items-center gap-2">
+                {moreFailed && <ErrorLine message={t("mediaManagerMoreFailed")} />}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={loadingMore}
+                  onClick={() => void loadItems(nextOffset)}
+                >
+                  {t(loadingMore ? "loading" : "loadMore")}
+                </Button>
+              </div>
+            )}
           </section>
 
           {/* RIGHT PANE: Live Inspector for Media Items & Folders */}
           <aside
+            ref={inspectorRef}
+            tabIndex={-1}
             aria-label={t("mediaManagerInspectorHeading")}
-            className="space-y-3 rounded-md border p-3"
+            className="scroll-mt-20 space-y-3 rounded-md border p-3 xl:sticky xl:top-20 xl:max-h-[calc(100dvh-6rem)] xl:self-start xl:overflow-y-auto"
           >
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {t("mediaManagerInspectorHeading")}
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t("mediaManagerInspectorHeading")}
+              </h3>
+              {inspector?.kind === "item" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="xl:hidden"
+                  onClick={returnToList}
+                >
+                  {t("mediaManagerBackToList")}
+                </Button>
+              )}
+            </div>
             {!inspector ? (
               <EmptyLine message={t("mediaManagerInspectorEmpty")} />
             ) : inspector.kind === "item" ? (
@@ -1873,7 +1967,7 @@ function MediaItemInspector({ mediaID, onChanged }: { mediaID: string; onChanged
                 variant="outline"
                 size="sm"
                 onClick={() => void onRemoveTag(tag.id)}
-                className="h-auto rounded px-2 py-0.5 text-[11px] font-normal hover:bg-muted"
+                className="h-auto rounded px-2 py-0.5 text-xs font-normal hover:bg-muted"
               >
                 {tag.name} ×
               </Button>
@@ -1917,7 +2011,7 @@ function MediaItemInspector({ mediaID, onChanged }: { mediaID: string; onChanged
                   const file = e.dataTransfer.files?.[0];
                   if (file) void onUploadArtworkFile(slot, file);
                 }}
-                className="flex cursor-pointer items-center justify-center gap-1.5 rounded border border-dashed p-2 text-[11px] text-muted-foreground hover:bg-muted/50"
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded border border-dashed p-2 text-xs text-muted-foreground hover:bg-muted/50"
               >
                 <ImagePlus className="h-3.5 w-3.5" />
                 <span>{t("mediaManagerDropArtwork")}</span>
@@ -1949,7 +2043,7 @@ function MediaItemInspector({ mediaID, onChanged }: { mediaID: string; onChanged
                           className="aspect-[2/3] w-full rounded object-cover"
                         />
                       ) : (
-                        <span className="block p-1 text-[10px]">{c.scraperID || c.id}</span>
+                        <span className="block p-1 text-xs">{c.scraperID || c.id}</span>
                       )}
                     </Button>
                   ))}
@@ -2057,7 +2151,7 @@ function FolderInspector({
         <StatusBadge state="neutral">{t("mediaManagerInspectorFolderBadge")}</StatusBadge>
         {status && <span className="text-muted-foreground">{status}</span>}
       </div>
-      <div className="break-all font-mono text-[11px] text-muted-foreground">{folderPath}</div>
+      <div className="break-all font-mono text-xs text-muted-foreground">{folderPath}</div>
       <ErrorLine message={error} />
 
       <div className="space-y-1">
@@ -2139,7 +2233,7 @@ function FolderInspector({
             const file = e.dataTransfer.files?.[0];
             if (file) void onCoverFile(file);
           }}
-          className="flex cursor-pointer items-center justify-center gap-1.5 rounded border border-dashed p-3 text-center text-[11px] text-muted-foreground hover:bg-muted/50"
+          className="flex cursor-pointer items-center justify-center gap-1.5 rounded border border-dashed p-3 text-center text-xs text-muted-foreground hover:bg-muted/50"
         >
           <ImagePlus className="h-3.5 w-3.5" />
           <span>{t("mediaManagerFolderCoverDrop")}</span>

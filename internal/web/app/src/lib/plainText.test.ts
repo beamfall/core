@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { plainText, plainTextLine } from "./plainText";
+
+describe("plainText", () => {
+  it("turns feed markup into paragraphs", () => {
+    expect(
+      plainText(
+        '<p>First <u>line</u>.<br/>Second\nline.</p>\n<p>See <a href="https://example.com/?a=1&amp;b=2">notes</a>.</p>',
+      ),
+    ).toBe("First line.\nSecond line.\n\nSee notes.");
+  });
+
+  it("keeps list items on their own lines", () => {
+    expect(plainText("<ul><li>One</li><li>Two</li></ul>")).toBe("One\n\nTwo");
+  });
+
+  it("decodes character references without markup", () => {
+    expect(plainText("Tom &amp; Jerry&#39;s caf&eacute;")).toBe("Tom & Jerry's café");
+  });
+
+  it("decodes once, so escaped markup stays visible text", () => {
+    expect(plainText("Use &lt;b&gt; and &amp;lt;")).toBe("Use <b> and &lt;");
+  });
+
+  it("drops scripts, styles and comments with their content", () => {
+    expect(plainText("<p>Hi<script>alert(1)</script><style>p{}</style><!-- x --></p>")).toBe("Hi");
+  });
+
+  it("drops tags with bare attributes", () => {
+    expect(
+      plainText('<p>Watch</p><iframe src="https://example.com/v" allowfullscreen></iframe>'),
+    ).toBe("Watch");
+    expect(plainText("<p>Hi <video controls muted></video>there</p>")).toBe("Hi there");
+  });
+
+  it("leaves plain prose untouched", () => {
+    for (const text of ["I <3 this", "a <b and c> d", "R&B; soul", "One\n\n  Two"]) {
+      expect(plainText(text)).toBe(text);
+    }
+  });
+
+  it("gives one line for cards", () => {
+    expect(plainTextLine("<p>One</p><p>Two</p>")).toBe("One Two");
+  });
+});

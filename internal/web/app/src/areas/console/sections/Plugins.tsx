@@ -3103,7 +3103,7 @@ function PluginDiagnosticsPanel() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                       <span>outbound: {diag.outboundCalls}</span>
                       <span>state: {diag.stateOps}</span>
                       <span>extension: {diag.extensionCalls}</span>
@@ -3124,7 +3124,7 @@ function PluginDiagnosticsPanel() {
                           {logs.map((entry, idx) => (
                             <li
                               key={`${entry.timestamp}-${idx}`}
-                              className="flex flex-wrap items-baseline gap-2 font-mono text-[11px]"
+                              className="flex flex-wrap items-baseline gap-2 font-mono text-xs"
                             >
                               <span className="text-muted-foreground">{entry.timestamp}</span>
                               <StatusChip tone={diagnosticLogTone(entry.level)} dot={false}>

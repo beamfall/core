@@ -5,6 +5,7 @@ import type {
   RelatedEntityGroup,
   SourceItem,
 } from "@/lib/graphql/types";
+import { plainText } from "@/lib/plainText";
 import { ancestorItems } from "./containerContext";
 import { resumeProgress } from "./mediaDetail";
 
@@ -209,13 +210,13 @@ export function textOverview(
   summary: string,
   fields: readonly EntityFieldInfo[],
 ): { overview: string; fields: EntityFieldInfo[] } {
-  if (summary) return { overview: summary, fields: [...fields] };
+  if (summary) return { overview: plainText(summary), fields: [...fields] };
   const index = fields.findIndex(
     (field) => field.type === TEXT_FIELD_TYPE && field.value.trim().length >= OVERVIEW_MIN_LENGTH,
   );
   if (index < 0) return { overview: "", fields: [...fields] };
   return {
-    overview: fields[index].value.trim(),
+    overview: plainText(fields[index].value.trim()),
     fields: fields.filter((_, i) => i !== index),
   };
 }

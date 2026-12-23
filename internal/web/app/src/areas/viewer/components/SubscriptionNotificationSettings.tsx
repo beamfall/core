@@ -98,7 +98,7 @@ export function SubscriptionNotificationSettings() {
             timeZone: settings.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
           })}
         </p>
-        <div className="flex flex-wrap gap-4">
+        <div className="mt-3 flex flex-wrap gap-4">
           <label className="flex items-center gap-2 text-sm">
             {t("notificationQuietStart")}
             <Input

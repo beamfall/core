@@ -26,6 +26,7 @@ import type {
   SourceItem,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { plainTextLine } from "@/lib/plainText";
 import { useViewerIdentity } from "@/lib/session";
 import { SessionContext } from "@/lib/sessionContext";
 import { readViewerCache, writeViewerCache } from "@/lib/viewerCache";
@@ -968,7 +969,9 @@ function DetailInspectorPane({
       ? t("entityDetailItemCount", { count: item.engagement.totalCount })
       : "";
 
-  const overview = media?.summary?.trim() || entityText?.overview || item.summary?.trim() || "";
+  const overview = plainTextLine(
+    media?.summary?.trim() || entityText?.overview || item.summary?.trim() || "",
+  );
 
   const mergedSlots = {
     ...item.artworkSlots,

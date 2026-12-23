@@ -54,6 +54,7 @@ import type { StringKey } from "@/strings";
 import { notifyEngagementChanged, useHiddenItems } from "../actions";
 import { HomeFocusEditor } from "../components/HomeFocusEditor";
 import { PhotoCullSettings } from "../components/PhotoCullSettings";
+import { PosterSizeSettings } from "../components/PosterSizeSettings";
 import {
   DOWNSTREAM_AUDIO_DEFAULT,
   DOWNSTREAM_AUDIO_MODES,
@@ -370,6 +371,16 @@ export function ProfileSettingsPage() {
             </CollapsibleCard>
           </section>
         )}
+
+        <section aria-label={t("settingsPosterSizeHeading")}>
+          <CollapsibleCard
+            title={t("settingsPosterSizeHeading")}
+            lead={t("settingsPosterSizeLead")}
+            defaultOpen
+          >
+            <PosterSizeSettings />
+          </CollapsibleCard>
+        </section>
 
         <section aria-label={t("lensLaunchHeading")}>
           <CollapsibleCard title={t("lensLaunchHeading")} lead={t("lensLaunchLead")} defaultOpen>
@@ -824,7 +835,7 @@ function LaunchExperienceSettings({
                     fixedMode,
                   })
                 }
-                className="mt-1 accent-[var(--accent)]"
+                className="mt-0.5 size-4 shrink-0 accent-[var(--accent)]"
               />
               <span className="flex flex-col gap-0.5">
                 <span className="text-sm font-medium text-[var(--text-primary)]">

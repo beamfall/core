@@ -492,7 +492,7 @@ function LibraryCard({
                 {t("fixUnmatched")}
               </Link>
             </Button>
-            <RescanButton libraryID={library.id} roots={roots} />
+            <RescanButton libraryID={library.id} roots={roots} variant="outline" />
           </div>
         )}
       </header>
@@ -541,7 +541,7 @@ function LibraryCard({
                           <span className="block truncate text-sm font-medium">
                             {lastSegment(root)}
                           </span>
-                          <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                          <span className="block truncate font-mono text-xs text-muted-foreground">
                             {root}
                           </span>
                           {rootProblems[root] && (
@@ -973,8 +973,6 @@ function LibrarySettings({ sources }: { sources: boolean }) {
         </div>
       )}
 
-      {!sources && <PhotoMetadataSetting />}
-
       <div data-setting="console.libraries.list">
         {firstLoad ? (
           <Skeleton className="h-40 w-full" />
@@ -1008,6 +1006,12 @@ function LibrarySettings({ sources }: { sources: boolean }) {
           </div>
         )}
       </div>
+
+      {!sources && (
+        <div className="pt-4">
+          <PhotoMetadataSetting />
+        </div>
+      )}
 
       {/* Shown only once the list has loaded with something in it: a failed or
           empty load leaves the section as it was before libraries could be
