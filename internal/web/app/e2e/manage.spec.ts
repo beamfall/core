@@ -669,7 +669,7 @@ test.describe("manage", () => {
       await page.getByRole("button").filter({ hasText: "Current profile" }).click();
       await page.goto("/web/settings");
       const setPin = page.getByRole("button", { name: "Set PIN", exact: true });
-      const unlock = page.getByRole("textbox", { name: "PIN", exact: true });
+      const unlock = page.getByLabel("PIN", { exact: true });
       await expect(page.getByText(/No Restrictions PIN is set yet/)).toBeVisible();
       await expect(unlock).toHaveCount(0);
 

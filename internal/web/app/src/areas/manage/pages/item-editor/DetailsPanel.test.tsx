@@ -343,6 +343,34 @@ describe("DetailsPanel", () => {
     expect(onWritten).toHaveBeenCalled();
   });
 
+  it("counts an audiobook's unsaved series number as an unsaved edit (CORE-5036)", async () => {
+    access.manager = true;
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-books",
+        title: "Books",
+        pluginID: "audiobook",
+        previewClips: false,
+        restricted: false,
+      },
+    ]);
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-1",
+      libraryID: "lib-books",
+      credits: [],
+    } as unknown as Awaited<ReturnType<typeof fetchMedia>>);
+    const onDirtyChange = vi.fn();
+    render(
+      <MemoryRouter>
+        <I18nProvider>
+          <DetailsPanel mediaID="media-1" onDirtyChange={onDirtyChange} />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    await userEvent.type(await screen.findByLabelText("Number in series"), "4");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+  });
+
   it("shows an error for an unknown item", async () => {
     vi.mocked(fetchMediaMetadata).mockRejectedValue(new Error("unknown media"));
     renderAt("/manage/items/missing");

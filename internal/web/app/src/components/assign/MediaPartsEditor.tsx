@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { combineMedia, fetchMediaFiles, reorderParts, splitMedia, undoBatch } from "@/lib/graphql";
 import type { BatchResultInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { useReportUnsaved } from "@/lib/unsavedEdits";
 import { clearViewerCache } from "@/lib/viewerCache";
 import { moveItem, type PartRow, partRows, sameOrder } from "./mediaPartsOrder";
 
@@ -22,10 +23,12 @@ export interface MediaPartsEditorProps {
   mediaID: string;
   /** Called after any Parts write lands so the page can refresh its item. */
   onChanged: () => void;
+  /** Told when an unsaved order or a choice of books to combine appears or goes. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** Combine books, split Parts out and set Parts' playback order (CORE-3138). */
-export function MediaPartsEditor({ mediaID, onChanged }: MediaPartsEditorProps) {
+export function MediaPartsEditor({ mediaID, onChanged, onDirtyChange }: MediaPartsEditorProps) {
   const t = useT();
   const [saved, setSaved] = useState<PartRow[] | null>(null);
   const [order, setOrder] = useState<PartRow[]>([]);
@@ -36,6 +39,9 @@ export function MediaPartsEditor({ mediaID, onChanged }: MediaPartsEditorProps) 
   const [loadFailed, setLoadFailed] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
+
+  const dirty = saved !== null && !sameOrder(order, saved);
+  useReportUnsaved(dirty || sources.length > 0, onDirtyChange);
 
   const load = useCallback(async () => {
     try {
@@ -102,7 +108,6 @@ export function MediaPartsEditor({ mediaID, onChanged }: MediaPartsEditorProps) 
   if (loadFailed) return <ErrorLine message={t("assignBookLoadFailed")} />;
   if (!saved) return null;
 
-  const dirty = !sameOrder(order, saved);
   const splitAll = selected.size > 0 && selected.size >= order.length;
   const combineSelf = sources.includes(mediaID);
   const onDrop = (to: number) => {

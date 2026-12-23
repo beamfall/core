@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMedia } from "@/areas/viewer/lib/mediaDetail";
 import { ErrorLine, ManageSection } from "@/components/beamfall/workbench";
 import { Tabs } from "@/components/ui/tabs";
 import { fetchLibraries } from "@/lib/graphql";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { useUnsavedGroup } from "@/lib/unsavedEdits";
 import { clearViewerCache } from "@/lib/viewerCache";
 import { AudiobookCreditsForm } from "./AudiobookCreditsForm";
 import { AudiobookSeriesForm } from "./AudiobookSeriesForm";
 import { AUDIOBOOK_PLUGIN_ID, personCredits, seriesLinks } from "./audiobookRelations";
 import { MediaPartsEditor } from "./MediaPartsEditor";
 
-type Tab = "series" | "credits" | "parts";
+const TABS = ["series", "credits", "parts"] as const;
+type Tab = (typeof TABS)[number];
 
 interface BookState {
   libraryID: string;
@@ -23,9 +25,19 @@ interface BookState {
  * author/narrator/translator credits, and its Parts. Renders nothing for an
  * item outside an audiobook Library.
  */
-export function AudiobookTools({ mediaID }: { mediaID: string }) {
+export function AudiobookTools({
+  mediaID,
+  onDirtyChange,
+}: {
+  mediaID: string;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("series");
+  const report = useUnsavedGroup(TABS, onDirtyChange);
+  // A form somebody opened stays mounted while hidden, so its unsaved edits survive.
+  const visited = useRef(new Set<Tab>());
+  visited.current.add(tab);
   const [book, setBook] = useState<BookState | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
 
@@ -85,24 +97,26 @@ export function AudiobookTools({ mediaID }: { mediaID: string }) {
             {t("assignBookTabParts")}
           </Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel value="series">
+        <Tabs.Panel value="series" keepMounted={visited.current.has("series")}>
           <AudiobookSeriesForm
             mediaID={mediaID}
             libraryID={book.libraryID}
             links={seriesLinks(book.credits)}
             onSaved={refresh}
+            onDirtyChange={report.series}
           />
         </Tabs.Panel>
-        <Tabs.Panel value="credits">
+        <Tabs.Panel value="credits" keepMounted={visited.current.has("credits")}>
           <AudiobookCreditsForm
             mediaID={mediaID}
             libraryID={book.libraryID}
             credits={personCredits(book.credits)}
             onSaved={refresh}
+            onDirtyChange={report.credits}
           />
         </Tabs.Panel>
-        <Tabs.Panel value="parts">
-          <MediaPartsEditor mediaID={mediaID} onChanged={refresh} />
+        <Tabs.Panel value="parts" keepMounted={visited.current.has("parts")}>
+          <MediaPartsEditor mediaID={mediaID} onChanged={refresh} onDirtyChange={report.parts} />
         </Tabs.Panel>
       </Tabs.Root>
     </ManageSection>

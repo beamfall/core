@@ -63,11 +63,11 @@ const file = (path: string, fingerprint: string, partOrdinal: number) => ({
 
 const batch = (kind: string) => ({ batchID: `batch-${kind}`, kind, affected: 1 });
 
-function renderTools() {
+function renderTools(onDirtyChange?: (dirty: boolean) => void) {
   return render(
     <I18nProvider>
       <MemoryRouter>
-        <AudiobookTools mediaID="book-1" />
+        <AudiobookTools mediaID="book-1" onDirtyChange={onDirtyChange} />
       </MemoryRouter>
     </I18nProvider>,
   );
@@ -184,6 +184,43 @@ describe("AudiobookTools", () => {
     await userEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(undoBatch).toHaveBeenCalledWith("batch-reorder"));
     expect(await screen.findByText("Change undone.")).toBeInTheDocument();
+  });
+
+  it("keeps an unsaved Part order across its tabs and reports it until saved (CORE-5036)", async () => {
+    vi.mocked(reorderParts).mockResolvedValue(batch("reorder"));
+    const onDirtyChange = vi.fn();
+    renderTools(onDirtyChange);
+    await userEvent.click(await screen.findByRole("tab", { name: "Parts" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Move 01.mp3 down" }));
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+
+    await userEvent.click(screen.getByRole("tab", { name: "Credits" }));
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    await userEvent.click(screen.getByRole("tab", { name: "Parts" }));
+    expect(within(screen.getAllByTestId("assign-part-row")[0]).getByText("02.mp3")).toBeVisible();
+
+    vi.mocked(fetchMediaFiles).mockResolvedValue([
+      file("/books/road/02.mp3", "fp-2", 1),
+      file("/books/road/01.mp3", "fp-1", 2),
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "Save order" }));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it("reports an unsaved series number and an unadded credit (CORE-5036)", async () => {
+    vi.mocked(entitySearch).mockResolvedValue([]);
+    const onDirtyChange = vi.fn();
+    renderTools(onDirtyChange);
+    const number = await screen.findByLabelText("Number in series");
+    await userEvent.type(number, "4");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    await userEvent.clear(number);
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+
+    await userEvent.click(screen.getByRole("tab", { name: "Credits" }));
+    await userEvent.type(await screen.findByRole("combobox", { name: "Person" }), "Bo");
+    await userEvent.click(await screen.findByRole("option", { name: "Create “Bo”" }));
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   });
 
   it("splits selected Parts but always leaves one", async () => {

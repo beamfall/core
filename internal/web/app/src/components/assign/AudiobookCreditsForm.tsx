@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
 import { removeMediaRelation, setMediaRelation } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import { useReportUnsaved } from "@/lib/unsavedEdits";
 import {
   CREDIT_ROLES,
   CREDITED_ON,
@@ -27,6 +28,7 @@ export interface AudiobookCreditsFormProps {
   libraryID: string;
   credits: PersonCredit[];
   onSaved: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** Author, narrator and translator credits for one book. */
@@ -35,6 +37,7 @@ export function AudiobookCreditsForm({
   libraryID,
   credits,
   onSaved,
+  onDirtyChange,
 }: AudiobookCreditsFormProps) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -42,6 +45,7 @@ export function AudiobookCreditsForm({
   const [saved, setSaved] = useState(false);
   const [choice, setChoice] = useState<EntityChoice | null>(null);
   const [role, setRole] = useState<CreditRole>("author");
+  useReportUnsaved(choice !== null, onDirtyChange);
   const roleLabel = (value: string) =>
     value in ROLE_KEYS ? t(ROLE_KEYS[value as CreditRole]) : value;
 

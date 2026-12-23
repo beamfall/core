@@ -11,13 +11,17 @@ import { clearMediaOrdinal } from "@/lib/graphql";
 import type { MediaMetadataInfo } from "@/lib/graphql/types";
 import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { useUnsavedGroup } from "@/lib/unsavedEdits";
 import { clearViewerCache } from "@/lib/viewerCache";
 import type { ItemPanelProps } from "./types";
+
+const FORMS = ["metadata", "audiobook"] as const;
 
 // Details tab (CORE-1715): wraps the shared MediaMetadataEditor with the
 // adult-manager AssignDialog and the operator ordinal readout/clear.
 export function DetailsPanel({ mediaID, onDirtyChange, onWritten }: ItemPanelProps) {
   const { t } = useI18n();
+  const report = useUnsavedGroup(FORMS, onDirtyChange);
   const { hash } = useLocation();
   const { session, isManager } = useSession();
   const [info, setInfo] = useState<MediaMetadataInfo | null>(null);
@@ -86,7 +90,7 @@ export function DetailsPanel({ mediaID, onDirtyChange, onWritten }: ItemPanelPro
             onInfoLoaded={onInfoLoaded}
             onChanged={onWritten}
             onLocksChanged={onWritten}
-            onDirtyChange={onDirtyChange}
+            onDirtyChange={report.metadata}
             detailsActions={
               canAssign && info ? (
                 <AssignDialog
@@ -135,7 +139,11 @@ export function DetailsPanel({ mediaID, onDirtyChange, onWritten }: ItemPanelPro
       )}
 
       {canAssign && info && (
-        <AudiobookTools key={`${mediaID}:${assignmentRevision}`} mediaID={mediaID} />
+        <AudiobookTools
+          key={`${mediaID}:${assignmentRevision}`}
+          mediaID={mediaID}
+          onDirtyChange={report.audiobook}
+        />
       )}
     </div>
   );
