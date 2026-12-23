@@ -335,7 +335,11 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false); err != nil {
+		unchangedOf := stored.MediaID
+		if stored.FromCopy {
+			unchangedOf = ""
+		}
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, task.probe.succeeded, false, unchangedOf); err != nil {
 			return err
 		}
 		return s.ctx.Err()
@@ -581,7 +585,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	// extractor outcomes (CORE-3029).
 	standalone := s.importsStandalone(imported)
 	if !standalone && s.isParsedPart(parsed, parsedOK) {
-		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded); err != nil {
+		if err := s.queueParsedPart(imported, parsed, refresh, partMarkerTitle(s.parser, path, parseProbe), task.probe.value, probeSucceeded, probeSucceeded, ""); err != nil {
 			return err
 		}
 		return s.ctx.Err()

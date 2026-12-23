@@ -529,15 +529,28 @@ func appendParsedStructuralMediaFields(fields []store.MediaField, parsed ParsedM
 	return fields
 }
 
-func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool) error {
+// unprobedSibling reports whether a part's title differs from the pending
+// group's only because one of them was parsed without its tags. When a repair
+// scan probes a group's files and one probe fails, unchanged parts of one
+// Media stay together, or the split would mark some missing (CORE-5044).
+func (s *scanWalkState) unprobedSibling(parsed ParsedMedia, refresh store.ParserFieldRefresh, unchangedOf store.MediaID) bool {
+	last := s.pendingParts[len(s.pendingParts)-1]
+	return unchangedOf != "" && last.unchangedOf == unchangedOf &&
+		last.parsed.PartGroup == parsed.PartGroup && last.parsed.Class == parsed.Class &&
+		last.refresh.Authoritative != refresh.Authoritative
+}
+
+func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool, unchangedOf store.MediaID) error {
 	key := s.parsedPartKey(parsed)
-	if len(s.pendingParts) > 0 && s.pendingParts[len(s.pendingParts)-1].key != key {
+	if len(s.pendingParts) > 0 && s.pendingParts[len(s.pendingParts)-1].key != key &&
+		!s.unprobedSibling(parsed, refresh, unchangedOf) {
 		if err := s.flushPendingParts(); err != nil {
 			return err
 		}
 	}
 	s.pendingParts = append(s.pendingParts, parsedPartImport{
 		key:            key,
+		unchangedOf:    unchangedOf,
 		imported:       imported,
 		parsed:         parsed,
 		refresh:        refresh,

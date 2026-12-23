@@ -208,8 +208,8 @@ func TestRescanReadsDamagedPartsOnce(t *testing.T) {
 			if second.ID != first.ID || second.Title != tc.after {
 				t.Errorf("repaired Media = %s %q, want %s %q", second.ID, second.Title, first.ID, tc.after)
 			}
-			if scan(); len(prober.probes) != 0 {
-				t.Errorf("settled scan probes = %v, want none", prober.probes)
+			if settled := scan(); len(prober.probes) != 0 || settled.Title != tc.after {
+				t.Errorf("settled scan probes = %v, title = %q, want none and %q", prober.probes, settled.Title, tc.after)
 			}
 		})
 	}
@@ -407,5 +407,74 @@ func TestRescanRepairsDamagedTextPerRoot(t *testing.T) {
 				t.Errorf("round %d, root %d: probes = %v, want %d of %s", round, i, prober.probes, want, name)
 			}
 		}
+	}
+}
+
+// TestRescanKeepsPartsWhenOneProbeFails: a repair scan that can probe only one
+// part keeps the group whole, and the title is repaired from the first part.
+func TestRescanKeepsPartsWhenOneProbeFails(t *testing.T) {
+	const bad, good = "Udo J\uFFFDrgens", "Udo Jürgens"
+	for _, failing := range []string{"1.mp3", "2.mp3"} {
+		t.Run(failing, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			prober := &artistProber{artists: map[string]string{}, probes: map[string]int{}}
+			names := []string{"1.mp3", "2.mp3"}
+			for _, name := range names {
+				writeScanFile(t, root, filepath.Join("album", name), []byte(name))
+				prober.artists[name] = bad
+			}
+			st := storetest.Open(t)
+			library, err := st.CreateLibrary(ctx, "Albums", false, "test.albums", "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}, Revealed: true}
+			var id store.MediaID
+			scan := func(step, title string) {
+				t.Helper()
+				clear(prober.probes)
+				result, err := Scan(ctx, st, prober, nil, map[string]FilenameParser{"test.albums": albumParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root})
+				if err != nil || len(result.Files) != 2 {
+					t.Fatalf("%s: scan = %+v, err = %v", step, result, err)
+				}
+				if id == "" {
+					id = result.Files[0].MediaID
+				}
+				media, err := st.Media(ctx, id, filter)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files, err := st.MediaFilesForMedia(ctx, id, filter)
+				if err != nil {
+					t.Fatal(err)
+				}
+				present := 0
+				for _, file := range files {
+					if file.MissingAt.IsZero() {
+						present++
+					}
+				}
+				if media.Title != title || present != 2 {
+					t.Errorf("%s: title = %q with %d present parts, want %q with 2", step, media.Title, present, title)
+				}
+			}
+			scan("damaged", bad)
+			for _, name := range names {
+				prober.artists[name] = good
+			}
+			delete(prober.artists, failing)
+			title := good
+			if failing == "1.mp3" {
+				title = bad
+			}
+			scan("partial", title)
+			prober.artists[failing] = good
+			scan("retried", good)
+			scan("settled", good)
+			if len(prober.probes) != 0 {
+				t.Errorf("settled probes = %v, want none", prober.probes)
+			}
+		})
 	}
 }

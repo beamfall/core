@@ -52,3 +52,8 @@ unchanged. A file that was not reached, or could not be probed, SHALL be tried b
 
 - **WHEN** a file's tag still yields U+FFFD after the repair scan
 - **THEN** later scans do not probe the unchanged file again
+
+#### Scenario: One part of a multi-part item cannot be probed
+
+- **WHEN** a repair scan probes some parts of an item and fails on another
+- **THEN** the item keeps all its parts, and a later scan tries the failed part again while damage remains

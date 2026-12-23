@@ -440,7 +440,10 @@ type ImportedFile struct {
 }
 
 type parsedPartImport struct {
-	key            string
+	key string
+	// unchangedOf is the Media an unchanged file already belongs to; "" for
+	// a new or changed file.
+	unchangedOf    store.MediaID
 	imported       store.ImportMediaFile
 	parsed         ParsedMedia
 	refresh        store.ParserFieldRefresh
