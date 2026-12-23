@@ -1968,8 +1968,9 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 					overlayApplied: true,
 				}, nil
 			}
+			audioTrackCopy := audio.overridesDefault() && videoCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 			copyGrant, copyEvidence := grant, false
-			if !barred && audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov) {
+			if !barred && (audioTrackCopy || audioCopyEligible(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)) {
 				copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
 			}
 			if copyEvidence {
