@@ -3780,82 +3780,6 @@ func (s *Store) SetProbedMediaDuration(ctx context.Context, libraryID LibraryID,
 	return updated > 0, err
 }
 
-// LibraryFilePathsWithoutDuration returns the available first-part file
-// paths of the Library's non-image Media that hold no duration. Scan probes
-// these files even on its fast path, so a duration an earlier unprobed rescan
-// cleared, or a probe that failed, is filled again.
-func (s *Store) LibraryFilePathsWithoutDuration(ctx context.Context, libraryID LibraryID) (map[string]struct{}, error) {
-	if libraryID == "" {
-		return nil, errors.New("library ID is required")
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := s.guardLocked(); err != nil {
-		return nil, err
-	}
-	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := plane.reader.QueryContext(ctx, `
-		SELECT f.path
-		FROM media m
-		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL AND f.part_ordinal = 0
-		WHERE m.library_id = ? AND m.duration_seconds <= 0 AND m.media_class <> ?
-	`, libraryID, MediaClassImage)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]struct{}{}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		out[path] = struct{}{}
-	}
-	return out, rows.Err()
-}
-
-// LibraryImagePathsWithoutPHash returns the available file paths of the
-// Library's live image Media with no stored perceptual hash. Scan hashes these
-// even on its fast path, so photos imported before images were hashed, or
-// whose hash once failed, get one without a content change (CORE-0308).
-func (s *Store) LibraryImagePathsWithoutPHash(ctx context.Context, libraryID LibraryID) (map[string]struct{}, error) {
-	if libraryID == "" {
-		return nil, errors.New("library ID is required")
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := s.guardLocked(); err != nil {
-		return nil, err
-	}
-	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := plane.reader.QueryContext(ctx, `
-		SELECT f.path
-		FROM media m
-		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
-		WHERE m.library_id = ? AND m.media_class = ? AND COALESCE(f.phash, '') = ''
-	`, libraryID, MediaClassImage)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]struct{}{}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		out[path] = struct{}{}
-	}
-	return out, rows.Err()
-}
-
 // LibraryFilePathsWithoutFieldOrAttempt returns the available first-part file
 // paths of the Library's Media of class (or any class when empty) that hold no
 // field value or provenance/attempt marker for field.
@@ -3884,48 +3808,6 @@ func (s *Store) LibraryFilePathsWithoutFieldOrAttempt(ctx context.Context, libra
 		  AND NOT EXISTS (SELECT 1 FROM media_field_real r WHERE r.media_id = m.id AND r.field = ?)
 		  AND NOT EXISTS (SELECT 1 FROM media_field_provenance p WHERE p.media_id = m.id AND p.field = ?)
 	`, libraryID, string(class), string(class), field, field, field, field, field)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]struct{}{}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		out[path] = struct{}{}
-	}
-	return out, rows.Err()
-}
-
-// LibraryFilePathsWithoutLocalExtraction returns available file paths of the
-// Library's Media of class (or any class when empty) whose active content
-// fingerprint has not yet completed local extraction on its Media row.
-func (s *Store) LibraryFilePathsWithoutLocalExtraction(ctx context.Context, libraryID LibraryID, class MediaClass) (map[string]struct{}, error) {
-	if libraryID == "" {
-		return nil, errors.New("library ID is required")
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := s.guardLocked(); err != nil {
-		return nil, err
-	}
-	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := plane.reader.QueryContext(ctx, `
-		SELECT f.path
-		FROM media m
-		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL
-		  AND (? = '' OR m.media_class = ?)
-		  AND NOT EXISTS (
-			SELECT 1 FROM media_field_provenance p
-			WHERE p.media_id = m.id AND p.field = 'local-extract:' || f.content_fingerprint
-		  )
-	`, libraryID, string(class), string(class))
 	if err != nil {
 		return nil, err
 	}
@@ -4100,6 +3982,26 @@ func (s *Store) MovedMediaFileByIdentity(ctx context.Context, libraryID LibraryI
 	return found[0], nil
 }
 
+// relinkMovedMediaFileSQL seeks one row by fingerprint and checks its Library
+// through that row's Media, so its cost does not grow with the Library.
+const relinkMovedMediaFileSQL = `
+	UPDATE media_file
+	SET path = ?, missing_at_ms = NULL, last_seen_at_ms = ?,
+	    mtime_ms = CASE WHEN ? THEN 0 ELSE mtime_ms END,
+	    stat_device = ?, stat_inode = ?, stat_ctime_ns = ?
+	WHERE content_fingerprint = ? AND path = ? AND provisional = 0
+	  AND EXISTS (SELECT 1 FROM media WHERE media.id = media_file.media_id
+	    AND media.library_id = ? AND media.trashed_at_ms IS NULL)
+	  AND NOT EXISTS (SELECT 1 FROM media_file live WHERE live.path = ? AND live.missing_at_ms IS NULL)
+	  AND (missing_at_ms IS NULL OR NOT EXISTS (
+	    SELECT 1 FROM media_file live
+	    WHERE live.media_id = media_file.media_id AND live.version_label = media_file.version_label
+	      AND live.missing_at_ms IS NULL
+	      AND (live.part_ordinal = media_file.part_ordinal
+	        OR (live.part_role = 'motion' AND media_file.part_role = 'motion'))
+	  ))
+	`
+
 // RelinkMovedMediaFile moves the Library's file row for fingerprint from from
 // to to, keeping its Media and Version/Part slot, so the Media's user state
 // and metadata stay with the renamed or moved file instead of a new Media
@@ -4124,22 +4026,7 @@ func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, f
 	}
 	// Invalidate the stat fast path in the same write as a tag-aware move.
 	// If interrupted before import, the next scan must parse the new path.
-	result, err := plane.writer.ExecContext(ctx, `
-		UPDATE media_file
-		SET path = ?, missing_at_ms = NULL, last_seen_at_ms = ?,
-		    mtime_ms = CASE WHEN ? THEN 0 ELSE mtime_ms END,
-		    stat_device = ?, stat_inode = ?, stat_ctime_ns = ?
-		WHERE content_fingerprint = ? AND path = ? AND provisional = 0
-		  AND media_id IN (SELECT id FROM media WHERE library_id = ? AND trashed_at_ms IS NULL)
-		  AND NOT EXISTS (SELECT 1 FROM media_file live WHERE live.path = ? AND live.missing_at_ms IS NULL)
-		  AND (missing_at_ms IS NULL OR NOT EXISTS (
-		    SELECT 1 FROM media_file live
-		    WHERE live.media_id = media_file.media_id AND live.version_label = media_file.version_label
-		      AND live.missing_at_ms IS NULL
-		      AND (live.part_ordinal = media_file.part_ordinal
-		        OR (live.part_role = 'motion' AND media_file.part_role = 'motion'))
-		  ))
-	`, to, timeToMillis(seenAt), refreshTags, identity.Device, identity.Inode, identity.CtimeNS,
+	result, err := plane.writer.ExecContext(ctx, relinkMovedMediaFileSQL, to, timeToMillis(seenAt), refreshTags, identity.Device, identity.Inode, identity.CtimeNS,
 		fingerprint, from, libraryID, to)
 	if err != nil {
 		return false, err
@@ -4150,6 +4037,17 @@ func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, f
 	}
 	return changed == 1, nil
 }
+
+// recordMediaFileIdentitySQL runs once per scanned file. It seeks one row and
+// checks the Library through that row's Media; listing the Library's Media here
+// would make a scan quadratic in Library size.
+const recordMediaFileIdentitySQL = `
+	UPDATE media_file
+	SET stat_device = ?, stat_inode = ?, stat_ctime_ns = ?
+	WHERE path = ? AND content_fingerprint = ? AND missing_at_ms IS NULL
+	  AND EXISTS (SELECT 1 FROM media WHERE media.id = media_file.media_id AND media.library_id = ?)
+	  AND (stat_device, stat_inode, stat_ctime_ns) <> (?, ?, ?)
+	`
 
 // RecordMediaFileIdentity stores the file-system identity a scan observed for
 // the Library's live file row at path with fingerprint, once the scan has
@@ -4171,13 +4069,7 @@ func (s *Store) RecordMediaFileIdentity(ctx context.Context, libraryID LibraryID
 	if err != nil {
 		return err
 	}
-	_, err = plane.writer.ExecContext(ctx, `
-		UPDATE media_file
-		SET stat_device = ?, stat_inode = ?, stat_ctime_ns = ?
-		WHERE path = ? AND content_fingerprint = ? AND missing_at_ms IS NULL
-		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
-		  AND (stat_device, stat_inode, stat_ctime_ns) <> (?, ?, ?)
-	`, identity.Device, identity.Inode, identity.CtimeNS, path, fingerprint, libraryID,
+	_, err = plane.writer.ExecContext(ctx, recordMediaFileIdentitySQL, identity.Device, identity.Inode, identity.CtimeNS, path, fingerprint, libraryID,
 		identity.Device, identity.Inode, identity.CtimeNS)
 	return err
 }
@@ -4396,6 +4288,22 @@ func (s *Store) MarkMissingMediaFilesNotSeenSince(ctx context.Context, libraryID
 	return tx.Commit()
 }
 
+// mediaFileCopyPromotionSQL selects the copy that takes over each unseen live
+// file. pathClause is one of two fixed clauses in this file; values stay bound.
+func mediaFileCopyPromotionSQL(pathClause string) string {
+	return `
+	SELECT f.content_fingerprint, c.path, c.size_bytes, c.mtime_ms, c.last_seen_at_ms
+	FROM media_file f
+	JOIN media_file_copy c ON c.path = (
+	  SELECT cc.path FROM media_file_copy cc
+	  WHERE cc.content_fingerprint = f.content_fingerprint
+	    AND NOT EXISTS (SELECT 1 FROM media_file o WHERE o.path = cc.path AND o.missing_at_ms IS NULL)
+	  ORDER BY cc.last_seen_at_ms DESC, cc.path LIMIT 1)
+	WHERE f.missing_at_ms IS NULL AND f.last_seen_at_ms < ? AND (` + pathClause + `)
+	  AND EXISTS (SELECT 1 FROM media m WHERE m.id = f.media_id AND m.library_id = ?)
+	`
+}
+
 // promoteMediaFileCopiesTx moves each live file of the Library not seen since
 // sinceMS whose path matches pathClause (over media_file f) onto its most
 // recently seen copy, so its Media stays playable from a copy that remains
@@ -4403,18 +4311,7 @@ func (s *Store) MarkMissingMediaFilesNotSeenSince(ctx context.Context, libraryID
 func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID, sinceMS int64, pathClause string, pathArgs ...any) error {
 	args := append([]any{sinceMS}, pathArgs...)
 	args = append(args, libraryID)
-	//nolint:gosec // G202: pathClause is one of two fixed clauses in this file; values stay bound.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT f.content_fingerprint, c.path, c.size_bytes, c.mtime_ms, c.last_seen_at_ms
-		FROM media_file f
-		JOIN media_file_copy c ON c.path = (
-		  SELECT cc.path FROM media_file_copy cc
-		  WHERE cc.content_fingerprint = f.content_fingerprint
-		    AND NOT EXISTS (SELECT 1 FROM media_file o WHERE o.path = cc.path AND o.missing_at_ms IS NULL)
-		  ORDER BY cc.last_seen_at_ms DESC, cc.path LIMIT 1)
-		WHERE f.missing_at_ms IS NULL AND f.last_seen_at_ms < ? AND (`+pathClause+`)
-		  AND f.media_id IN (SELECT id FROM media WHERE library_id = ?)
-	`, args...)
+	rows, err := tx.QueryContext(ctx, mediaFileCopyPromotionSQL(pathClause), args...)
 	if err != nil {
 		return err
 	}
@@ -4479,6 +4376,33 @@ func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID Library
 	return nil
 }
 
+// The per-path statements behind MarkMediaFileMissing each seek by path and
+// check the Library through that one row.
+const deletePathCopySidecarsSQL = `
+	DELETE FROM media_file_copy_sidecar
+	WHERE path IN (
+	  SELECT c.path FROM media_file_copy c
+	  WHERE c.path = ?
+	    AND EXISTS (SELECT 1 FROM media_file f JOIN media m ON m.id = f.media_id
+	      WHERE f.content_fingerprint = c.content_fingerprint AND m.library_id = ?)
+	)
+	`
+
+const deletePathCopySQL = `
+	DELETE FROM media_file_copy
+	WHERE path = ?
+	  AND EXISTS (SELECT 1 FROM media_file f JOIN media m ON m.id = f.media_id
+	    WHERE f.content_fingerprint = media_file_copy.content_fingerprint AND m.library_id = ?)
+	`
+
+const markMediaFileMissingSQL = `
+	UPDATE media_file
+	SET missing_at_ms = ?
+	WHERE missing_at_ms IS NULL
+	  AND path = ?
+	  AND EXISTS (SELECT 1 FROM media WHERE media.id = media_file.media_id AND media.library_id = ?)
+	`
+
 // MarkMediaFileMissing marks one live file of a Library missing. A scan calls
 // it for a catalogued file it now deliberately leaves out, so that file leaves
 // the catalog even when the missing-ratio guard holds back the end-of-scan
@@ -4506,35 +4430,16 @@ func (s *Store) MarkMediaFileMissing(ctx context.Context, libraryID LibraryID, p
 	defer tx.Rollback()
 	// A copy at path just stops being one; a file at path moves onto a copy
 	// that remains (CORE-2775).
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM media_file_copy_sidecar
-		WHERE path IN (
-		  SELECT c.path FROM media_file_copy c
-		  WHERE c.path = ?
-		    AND c.content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
-		      JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
-		)
-	`, path, libraryID); err != nil {
+	if _, err := tx.ExecContext(ctx, deletePathCopySidecarsSQL, path, libraryID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM media_file_copy
-		WHERE path = ?
-		  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
-		    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
-	`, path, libraryID); err != nil {
+	if _, err := tx.ExecContext(ctx, deletePathCopySQL, path, libraryID); err != nil {
 		return err
 	}
 	if err := promoteMediaFileCopiesTx(ctx, tx, libraryID, math.MaxInt64, `f.path = ?`, path); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE media_file
-		SET missing_at_ms = ?
-		WHERE missing_at_ms IS NULL
-		  AND path = ?
-		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
-	`, timeToMillis(time.Now().UTC()), path, libraryID); err != nil {
+	if _, err := tx.ExecContext(ctx, markMediaFileMissingSQL, timeToMillis(time.Now().UTC()), path, libraryID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -4574,6 +4479,25 @@ func (s *Store) fingerprintPath(ctx context.Context, libraryID LibraryID, finger
 	return path, err
 }
 
+// The statements behind KeepMediaFilesPresentUnder run once per file a scan
+// could not judge. They seek the path and the half-open range beneath it, since
+// LIKE cannot use the path index. Each OR branch repeats missing_at_ms IS NULL,
+// without which SQLite cannot use the partial path index.
+const keepMediaFilesPresentSQL = `
+	UPDATE media_file
+	SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
+	WHERE ((missing_at_ms IS NULL AND path = ?) OR (missing_at_ms IS NULL AND path >= ? AND path < ?))
+	  AND EXISTS (SELECT 1 FROM media WHERE media.id = media_file.media_id AND media.library_id = ?)
+	`
+
+const keepMediaFileCopiesPresentSQL = `
+	UPDATE media_file_copy
+	SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
+	WHERE (path = ? OR (path >= ? AND path < ?))
+	  AND EXISTS (SELECT 1 FROM media_file f JOIN media m ON m.id = f.media_id
+	    WHERE f.content_fingerprint = media_file_copy.content_fingerprint AND m.library_id = ?)
+	`
+
 // KeepMediaFilesPresentUnder refreshes last_seen for the live files of a
 // Library at path or beneath it, so the end-of-scan missing pass leaves them
 // alone. A scan calls it for a path it could not judge this time (an
@@ -4599,23 +4523,12 @@ func (s *Store) KeepMediaFilesPresentUnder(ctx context.Context, libraryID Librar
 	if err != nil {
 		return err
 	}
-	likePrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(dirPrefix(path)) + "%"
-	if _, err := plane.writer.ExecContext(ctx, `
-		UPDATE media_file
-		SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
-		WHERE missing_at_ms IS NULL
-		  AND (path = ? OR path LIKE ? ESCAPE '\')
-		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
-	`, timeToMillis(seenAt.UTC()), path, likePrefix, libraryID); err != nil {
+	low := dirPrefix(path)
+	high := low[:len(low)-1] + string(filepath.Separator+1)
+	if _, err := plane.writer.ExecContext(ctx, keepMediaFilesPresentSQL, timeToMillis(seenAt.UTC()), path, low, high, libraryID); err != nil {
 		return err
 	}
-	_, err = plane.writer.ExecContext(ctx, `
-		UPDATE media_file_copy
-		SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
-		WHERE (path = ? OR path LIKE ? ESCAPE '\')
-		  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
-		    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
-	`, timeToMillis(seenAt.UTC()), path, likePrefix, libraryID)
+	_, err = plane.writer.ExecContext(ctx, keepMediaFileCopiesPresentSQL, timeToMillis(seenAt.UTC()), path, low, high, libraryID)
 	return err
 }
 

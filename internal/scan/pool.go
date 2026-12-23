@@ -104,7 +104,7 @@ type probeOutcome struct {
 // hash. Store access here is read-only; the store serializes it internally
 // (one write connection, ADR-0011 §1), so concurrent fills are safe alongside
 // the consumer's ordered writes.
-func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *store.Store, prober Prober, grabber FrameGrabber, reservations []store.StoredFingerprint, refreshTags bool) {
+func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *store.Store, prober Prober, grabber FrameGrabber, legacyReservations func() (map[string][]store.StoredFingerprint, error), refreshTags bool) {
 	stored, err := st.MediaFileFingerprintByPath(ctx, t.path)
 	if err != nil {
 		t.err = err
@@ -154,7 +154,12 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 		t.err = err
 		return
 	}
-	fingerprint, err := hashScanFile(ctx, t.path, t.legacyComparison(ctx, libStored, reservations))
+	reservations, err := legacyReservations()
+	if err != nil {
+		t.err = errors.Join(errCatalogLookup, err)
+		return
+	}
+	fingerprint, err := hashScanFile(ctx, t.path, t.legacyComparison(ctx, libStored, reservations[t.path]))
 	if err != nil {
 		t.err = err
 		return

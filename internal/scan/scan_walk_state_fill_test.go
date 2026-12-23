@@ -37,12 +37,12 @@ func TestFillSkipsLegacyParserProbeWhenSampleUnverified(t *testing.T) {
 		return "", errors.New("unstable sample")
 	}
 	state := &scanWalkState{
-		ctx:               ctx,
-		st:                st,
-		prober:            prober,
-		req:               req,
-		workBudget:        make(chan struct{}, 1),
-		legacyParserPaths: map[string]struct{}{path: {}},
+		ctx:                ctx,
+		st:                 st,
+		prober:             prober,
+		req:                req,
+		workBudget:         make(chan struct{}, 1),
+		legacyReservations: func() (map[string][]store.StoredFingerprint, error) { return nil, nil },
 	}
 	// A modification time off the stored one misses the stat fast path, so
 	// the worker must verify the sample before it reuses the row.
@@ -53,5 +53,14 @@ func TestFillSkipsLegacyParserProbeWhenSampleUnverified(t *testing.T) {
 	}
 	if prober.calls != 0 {
 		t.Fatalf("unverified legacy-parser file was probed %d time(s), want 0", prober.calls)
+	}
+
+	// The initial scan had no prober, so the Media holds no duration either:
+	// once the sample verifies, the same file is probed.
+	sampleScanFile = orig
+	task = &workerTask{path: path, info: fileStat{size: info.Size(), modTime: info.ModTime()}, done: make(chan struct{})}
+	state.fill(ctx, task)
+	if !task.fastPath || task.err != nil || prober.calls != 1 {
+		t.Fatalf("verified fill: fastPath = %v, err = %v, probes = %d; want the stored row probed once", task.fastPath, task.err, prober.calls)
 	}
 }
