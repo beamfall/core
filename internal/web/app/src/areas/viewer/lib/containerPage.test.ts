@@ -501,6 +501,12 @@ describe("catalog shelf ranking (CORE-2512)", () => {
 });
 
 describe("groupSections (CORE-2769)", () => {
+  it("lists no run when every card is a confirmed empty copy (CORE-4899)", () => {
+    const group = { kind: "whole", archetype: "container", items: [entityItem("shell", "One")] };
+    expect(groupSections(group, "en", new Set(["shell"]))).toEqual([]);
+    expect(groupSections(group, "en", new Set(["other"]))).toHaveLength(1);
+  });
+
   const items = ["a", "b", "c", "d"].map((id) => entityItem(id, id.toUpperCase()));
   const base = {
     kind: "record",

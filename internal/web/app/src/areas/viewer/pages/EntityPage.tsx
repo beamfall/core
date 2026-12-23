@@ -446,7 +446,10 @@ export function EntityPage() {
     [entity, fallback],
   );
   const groups = { ...heroGrouped, containers: withoutItem(heroGrouped.containers, ancestor?.id) };
-  const containerCardCount = groups.containers.reduce((sum, group) => sum + group.items.length, 0);
+  const containerCardCount = groups.containers.reduce(
+    (sum, group) => sum + group.items.filter((item) => !emptyCopies?.has(item.id)).length,
+    0,
+  );
   const directMediaCount = fallback ? withoutShownCards(fallback, groups.containers).length : null;
   const listedMediaCount =
     directMediaCount !== null || containerCardCount > 0
