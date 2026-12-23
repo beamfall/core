@@ -1245,6 +1245,9 @@ type Store struct {
 	// partySubtitler renders party entry subtitles from each Library
 	// plugin's MediaSubtitle template; see SetPartySubtitler.
 	partySubtitler atomic.Pointer[PartySubtitler]
+	// fileMgmtResolver resolves each Library's owning plugin FileManagementSpec
+	// and InteractiveSidecars; see SetFileManagementSpecResolver.
+	fileMgmtResolver atomic.Pointer[FileManagementSpecResolver]
 	// sessionBindMu holds Profile rebinds of every session (write lock) off
 	// while a write bound to a session's Profile checks the binding and
 	// commits (read lock); see RunWhileSessionBound. Take it before mu.

@@ -1,0 +1,503 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	sdk "github.com/beamfall/plugin-sdk"
+)
+
+// FileManagementSpecResolver resolves a Library's owning plugin
+// FileManagementSpec and Bundle.InteractiveSidecars extensions (lowercase, no
+// leading dot). Wired by the composition root; nil uses Core base defaults.
+type FileManagementSpecResolver func(ctx context.Context, libraryID LibraryID) (*sdk.FileManagementSpec, []string)
+
+// SetFileManagementSpecResolver registers the composition-root resolver for
+// per-library plugin FileManagementSpec and InteractiveSidecars.
+func (s *Store) SetFileManagementSpecResolver(fn FileManagementSpecResolver) {
+	if fn == nil {
+		s.fileMgmtResolver.Store(nil)
+		return
+	}
+	s.fileMgmtResolver.Store(&fn)
+}
+
+func (s *Store) resolveLibraryFileSpec(ctx context.Context, libraryID LibraryID, spec *sdk.FileManagementSpec, interactive []string) (*sdk.FileManagementSpec, []string) {
+	if spec != nil && len(interactive) > 0 {
+		return spec, interactive
+	}
+	if ptr := s.fileMgmtResolver.Load(); ptr != nil && *ptr != nil {
+		resolvedSpec, resolvedInteractive := (*ptr)(ctx, libraryID)
+		if spec == nil {
+			spec = resolvedSpec
+		}
+		if len(interactive) == 0 {
+			interactive = resolvedInteractive
+		}
+	}
+	return spec, interactive
+}
+
+// FileUnitCompanion describes one companion sidecar file coupled to a primary
+// media file on disk (ADR-0258).
+type FileUnitCompanion struct {
+	Path            string `json:"path"`
+	RelPath         string `json:"relPath"`
+	Kind            string `json:"kind"`
+	MatchMode       string `json:"matchMode"`
+	RenameWithMedia bool   `json:"renameWithMedia"`
+	RewritePaths    bool   `json:"rewritePaths,omitempty"`
+	// StemSuffix is the trailing part of RelPath after the primary media's stem
+	// (e.g. ".en.forced.srt" or "-poster.jpg") when RenameWithMedia is true.
+	StemSuffix string `json:"stemSuffix,omitempty"`
+}
+
+// FileUnit is the resolved set of companion sidecars and effective folder-unit
+// mode for one primary media file.
+type FileUnit struct {
+	PrimaryPath        string              `json:"primaryPath"`
+	Dir                string              `json:"dir"`
+	FolderUnitMode     string              `json:"folderUnitMode"`
+	FolderUnitDegraded bool                `json:"folderUnitDegraded,omitempty"`
+	FolderUnitDir      string              `json:"folderUnitDir,omitempty"`
+	Companions         []FileUnitCompanion `json:"companions"`
+}
+
+var coreBaseCaptionExts = []string{".srt", ".vtt", ".ass"}
+
+// ResolveFileUnit resolves all companion sidecars and the effective
+// FolderUnitMode for mediaPath using os.Root (openManagedDir). Symlinks,
+// non-regular files, .beamfall-trash, and other cataloged media_file rows are
+// skipped.
+func (s *Store) ResolveFileUnit(
+	ctx context.Context,
+	libraryID LibraryID,
+	mediaPath string,
+	spec *sdk.FileManagementSpec,
+	interactiveSidecars ...string,
+) (FileUnit, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return FileUnit{}, err
+	}
+	return s.resolveFileUnitLocked(ctx, s.catalogR, libraryID, mediaPath, spec, interactiveSidecars)
+}
+
+func (s *Store) resolveFileUnitLocked(
+	ctx context.Context,
+	q rowsQueryer,
+	libraryID LibraryID,
+	mediaPath string,
+	spec *sdk.FileManagementSpec,
+	interactiveSidecars []string,
+) (FileUnit, error) {
+	cleanPath := filepath.Clean(strings.TrimSpace(mediaPath))
+	if cleanPath == "" || cleanPath == "." {
+		return FileUnit{}, ValidationError("media path is required")
+	}
+	dir := filepath.Dir(cleanPath)
+	base := filepath.Base(cleanPath)
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+
+	spec, interactiveSidecars = s.resolveLibraryFileSpec(ctx, libraryID, spec, interactiveSidecars)
+
+	foldCase := s.managedPathFoldsCase(dir)
+	catalogedInDir, distinctMediaCount, err := catalogedMediaInDirSQL(ctx, q, libraryID, dir, foldCase)
+	if err != nil {
+		return FileUnit{}, err
+	}
+
+	requestedMode := "none"
+	if spec != nil && strings.TrimSpace(spec.FolderUnitMode) != "" {
+		requestedMode = strings.TrimSpace(spec.FolderUnitMode)
+	}
+	unit := FileUnit{
+		PrimaryPath:    cleanPath,
+		Dir:            dir,
+		FolderUnitMode: requestedMode,
+		Companions:     []FileUnitCompanion{},
+	}
+	switch requestedMode {
+	case "dedicated-media-dir":
+		if distinctMediaCount > 1 {
+			unit.FolderUnitMode = "none"
+			unit.FolderUnitDegraded = true
+		} else {
+			unit.FolderUnitDir = dir
+		}
+	case "container-dir":
+		unit.FolderUnitMode = "container-dir"
+	default:
+		unit.FolderUnitMode = "none"
+	}
+
+	if stem == "" {
+		return unit, nil
+	}
+
+	root, err := openManagedDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return unit, nil
+		}
+		return FileUnit{}, err
+	}
+	defer root.Close()
+
+	dirFile, err := root.Open(".")
+	if err != nil {
+		return FileUnit{}, err
+	}
+	entries, err := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
+	if err != nil {
+		return FileUnit{}, err
+	}
+
+	rules := buildMergedCompanionRules(spec, interactiveSidecars)
+	lowerBase := strings.ToLower(base)
+	lowerStem := strings.ToLower(stem)
+	allowFolderFixed := distinctMediaCount <= 1
+
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == managedFileTrashDir || strings.EqualFold(name, base) || entry.IsDir() {
+			continue
+		}
+		info, lstatErr := root.Lstat(name)
+		if lstatErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		fullPath := filepath.Join(dir, name)
+		key := fullPath
+		if foldCase {
+			key = strings.ToLower(key)
+		}
+		if catalogedInDir[key] {
+			continue
+		}
+
+		matched, ok := matchCompanionEntry(name, lowerBase, lowerStem, len(stem), rules, allowFolderFixed)
+		if !ok {
+			continue
+		}
+		matched.Path = fullPath
+		matched.RelPath = name
+		unit.Companions = append(unit.Companions, matched)
+	}
+
+	sort.Slice(unit.Companions, func(i, j int) bool {
+		return unit.Companions[i].RelPath < unit.Companions[j].RelPath
+	})
+	return unit, nil
+}
+
+type companionRule struct {
+	kind            string
+	matchMode       string
+	suffixes        []string
+	fixedNames      []string
+	extensions      []string
+	renameWithMedia bool
+	rewritePaths    bool
+}
+
+func buildMergedCompanionRules(spec *sdk.FileManagementSpec, interactiveSidecars []string) []companionRule {
+	rules := make([]companionRule, 0, 4)
+	if spec != nil {
+		for _, c := range spec.CompanionSidecars {
+			exts := make([]string, 0, len(c.Extensions))
+			for _, e := range c.Extensions {
+				exts = append(exts, normalizeDotExt(e))
+			}
+			sfxs := make([]string, 0, len(c.Suffixes))
+			for _, s := range c.Suffixes {
+				sfxs = append(sfxs, strings.ToLower(s))
+			}
+			fixed := make([]string, 0, len(c.FixedNames))
+			for _, f := range c.FixedNames {
+				fixed = append(fixed, strings.ToLower(f))
+			}
+			rules = append(rules, companionRule{
+				kind:            c.Kind,
+				matchMode:       c.MatchMode,
+				suffixes:        sfxs,
+				fixedNames:      fixed,
+				extensions:      exts,
+				renameWithMedia: c.RenameWithMedia,
+				rewritePaths:    c.RewritePaths,
+			})
+		}
+	}
+	if len(interactiveSidecars) > 0 {
+		exts := make([]string, 0, len(interactiveSidecars))
+		for _, ext := range interactiveSidecars {
+			if norm := normalizeDotExt(ext); norm != "" {
+				exts = append(exts, norm)
+			}
+		}
+		if len(exts) > 0 {
+			rules = append(rules, companionRule{
+				kind:            "interactive",
+				matchMode:       "stem-dot",
+				extensions:      exts,
+				renameWithMedia: true,
+			})
+		}
+	}
+	// Core base captions (.srt, .vtt, .ass) always travel with their primary media.
+	rules = append(rules, companionRule{
+		kind:            "caption",
+		matchMode:       "stem-dot",
+		extensions:      coreBaseCaptionExts,
+		renameWithMedia: true,
+	})
+	return rules
+}
+
+func normalizeDotExt(ext string) string {
+	ext = strings.ToLower(strings.TrimSpace(ext))
+	if ext == "" {
+		return ""
+	}
+	if !strings.HasPrefix(ext, ".") {
+		return "." + ext
+	}
+	return ext
+}
+
+func matchCompanionEntry(
+	name, lowerBase, lowerStem string,
+	stemLen int,
+	rules []companionRule,
+	allowFolderFixed bool,
+) (FileUnitCompanion, bool) {
+	lowerName := strings.ToLower(name)
+	if lowerName == lowerBase {
+		return FileUnitCompanion{}, false
+	}
+	ext := filepath.Ext(lowerName)
+	candidateStem := strings.TrimSuffix(lowerName, ext)
+
+	for _, rule := range rules {
+		switch rule.matchMode {
+		case "stem-exact":
+			if ext == "" || !slices.Contains(rule.extensions, ext) {
+				continue
+			}
+			if candidateStem == lowerStem {
+				return FileUnitCompanion{
+					Kind:            rule.kind,
+					MatchMode:       rule.matchMode,
+					RenameWithMedia: rule.renameWithMedia,
+					RewritePaths:    rule.rewritePaths,
+					StemSuffix:      companionStemSuffix(name, stemLen, rule.renameWithMedia),
+				}, true
+			}
+		case "stem-dot":
+			if ext == "" || !slices.Contains(rule.extensions, ext) {
+				continue
+			}
+			if candidateStem == lowerStem || strings.HasPrefix(candidateStem, lowerStem+".") {
+				return FileUnitCompanion{
+					Kind:            rule.kind,
+					MatchMode:       rule.matchMode,
+					RenameWithMedia: rule.renameWithMedia,
+					RewritePaths:    rule.rewritePaths,
+					StemSuffix:      companionStemSuffix(name, stemLen, rule.renameWithMedia),
+				}, true
+			}
+		case "stem-suffix":
+			if ext == "" || !slices.Contains(rule.extensions, ext) {
+				continue
+			}
+			for _, sfx := range rule.suffixes {
+				if candidateStem == lowerStem+sfx {
+					return FileUnitCompanion{
+						Kind:            rule.kind,
+						MatchMode:       rule.matchMode,
+						RenameWithMedia: rule.renameWithMedia,
+						RewritePaths:    rule.rewritePaths,
+						StemSuffix:      companionStemSuffix(name, stemLen, rule.renameWithMedia),
+					}, true
+				}
+			}
+		case "folder-fixed":
+			if !allowFolderFixed {
+				continue
+			}
+			if slices.Contains(rule.fixedNames, lowerName) {
+				return FileUnitCompanion{
+					Kind:            rule.kind,
+					MatchMode:       rule.matchMode,
+					RenameWithMedia: false,
+					RewritePaths:    rule.rewritePaths,
+				}, true
+			}
+		}
+	}
+	return FileUnitCompanion{}, false
+}
+
+func companionStemSuffix(name string, stemLen int, renameWithMedia bool) string {
+	if !renameWithMedia || stemLen <= 0 || len(name) <= stemLen {
+		return ""
+	}
+	return name[stemLen:]
+}
+
+// catalogedMediaInDirSQL returns the set of available cataloged media_file
+// paths directly inside dir (not subdirectories) and the number of distinct
+// Media rows owning them.
+func catalogedMediaInDirSQL(ctx context.Context, q rowsQueryer, libraryID LibraryID, dir string, foldCase bool) (map[string]bool, int, error) {
+	prefix := dir
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+	likeArg := escapeSQLLike(prefix) + "%"
+	var rows *sql.Rows
+	var err error
+	if libraryID != "" {
+		rows, err = q.QueryContext(ctx, `
+			SELECT f.media_id, f.path
+			FROM media_file f
+			JOIN media m ON m.id = f.media_id
+			WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND f.missing_at_ms IS NULL
+			  AND f.path LIKE ? ESCAPE '\'
+		`, libraryID, likeArg)
+	} else {
+		rows, err = q.QueryContext(ctx, `
+			SELECT f.media_id, f.path
+			FROM media_file f
+			JOIN media m ON m.id = f.media_id
+			WHERE m.trashed_at_ms IS NULL AND f.missing_at_ms IS NULL
+			  AND f.path LIKE ? ESCAPE '\'
+		`, likeArg)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	paths := map[string]bool{}
+	mediaIDs := map[MediaID]bool{}
+	cleanDir := filepath.Clean(dir)
+	for rows.Next() {
+		var mediaID MediaID
+		var p string
+		if err := rows.Scan(&mediaID, &p); err != nil {
+			return nil, 0, err
+		}
+		cleanP := filepath.Clean(p)
+		parent := filepath.Dir(cleanP)
+		sameDir := parent == cleanDir
+		if foldCase {
+			sameDir = strings.EqualFold(parent, cleanDir)
+		}
+		if !sameDir {
+			continue
+		}
+		key := cleanP
+		if foldCase {
+			key = strings.ToLower(key)
+		}
+		paths[key] = true
+		mediaIDs[mediaID] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return paths, len(mediaIDs), nil
+}
+
+// targetPathForCompanion computes the destination path for a companion when its
+// primary media file moves or renames to newMediaPath.
+func targetPathForCompanion(c FileUnitCompanion, newMediaPath string) string {
+	newDir := filepath.Dir(newMediaPath)
+	if c.RenameWithMedia && c.StemSuffix != "" {
+		newBase := filepath.Base(newMediaPath)
+		newStem := strings.TrimSuffix(newBase, filepath.Ext(newBase))
+		return filepath.Join(newDir, newStem+c.StemSuffix)
+	}
+	return filepath.Join(newDir, c.RelPath)
+}
+
+type companionMovePlan struct {
+	oldPath string
+	newPath string
+	oldRel  string
+	newRel  string
+	move    managedMove
+}
+
+func (s *Store) planCompanionMoves(unit FileUnit, newMediaPath, destRoot string) ([]companionMovePlan, error) {
+	if len(unit.Companions) == 0 {
+		return nil, nil
+	}
+	plans := make([]companionMovePlan, 0, len(unit.Companions))
+	for _, c := range unit.Companions {
+		dst := targetPathForCompanion(c, newMediaPath)
+		if dst == c.Path {
+			continue
+		}
+		if destRoot != "" {
+			if err := validateManagedTarget(destRoot, dst); err != nil {
+				return nil, err
+			}
+		}
+		mv, err := s.prepareManagedMove(c.Path, dst)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, companionMovePlan{
+			oldPath: c.Path,
+			newPath: dst,
+			oldRel:  filepath.Base(c.Path),
+			newRel:  filepath.Base(dst),
+			move:    mv,
+		})
+	}
+	return plans, nil
+}
+
+// updateSidecarCaptionRelPathsTx updates media_file_sidecar_caption.rel_path
+// inside tx for any sidecar captions whose basename changed during a rename,
+// move, or organize of the media file at mediaPath (post-update path in media_file).
+func updateSidecarCaptionRelPathsTx(ctx context.Context, tx *sql.Tx, mediaPath string, renamed [][2]string) error {
+	if len(renamed) == 0 {
+		return nil
+	}
+	var fp string
+	err := tx.QueryRowContext(ctx,
+		`SELECT content_fingerprint FROM media_file WHERE path = ? AND missing_at_ms IS NULL`,
+		mediaPath,
+	).Scan(&fp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, pair := range renamed {
+		oldRel, newRel := pair[0], pair[1]
+		if oldRel == "" || newRel == "" || oldRel == newRel {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE media_file_sidecar_caption
+			SET rel_path = ?
+			WHERE content_fingerprint = ? AND rel_path = ?
+		`, newRel, fp, oldRel); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -9,150 +9,297 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	sdk "github.com/beamfall/plugin-sdk"
+	"github.com/beamfall/plugin-sdk/filetemplate"
 )
 
-// Preview-first file organize / move / merge over Media files (ADR-0009 §5–6),
-// sharing the dry-run / batch-undo envelope with bulk edit. Three verbs:
-//
-//   - OrganizePreview — pure read: the old→new path change-set a naming
-//     template WOULD produce. No disk touch, no journal.
-//   - OrganizeApply — moves each file on disk to its templated path, updates the
-//     media_file.path record (the file's content fingerprint is unchanged, so
-//     this is a move, never delete+create — ADR-0009 §1), and journals the prior
-//     path as one undo unit. UndoBatch (bulk_edit.go) moves the bytes back.
-//   - MergeApply — resolves a duplicate cluster: keep one survivor, route every
-//     other member through the audited Trash path (invariant #6 — recoverable,
-//     never hard-deleted). The journal records each trashed id so UndoBatch
-//     restores them from Trash.
-//
-// Naming tokens are plugin-declared field names plus the core {title} token
-// (ADR-0009 §5 / ADR-0003's fixed-vocabulary discipline). The engine substitutes
-// whatever field values the Media actually carries; it knows no domain words, so
-// the AGPL firewall (invariant #1) holds — every plugin's tokens render through
-// the identical generic substitution path.
+// Preview-first file organize / move / merge over Media files (ADR-0009 §5–6,
+// ADR-0258), sharing the dry-run / batch-undo envelope with bulk edit.
+
+// OrganizeCollisionPolicy controls how organize handles a target path that
+// already exists on disk or collides with another planned move.
+type OrganizeCollisionPolicy string
+
+const (
+	OrganizeCollisionFail          OrganizeCollisionPolicy = "fail"
+	OrganizeCollisionSkip          OrganizeCollisionPolicy = "skip"
+	OrganizeCollisionSuffix        OrganizeCollisionPolicy = "suffix"
+	OrganizeCollisionTrashExisting OrganizeCollisionPolicy = "trash-existing"
+)
+
+// OrganizeOptions configures upgraded template-based organize operations.
+type OrganizeOptions struct {
+	Template        string
+	TargetRoot      string
+	KeepCurrentRoot bool
+	CollisionPolicy OrganizeCollisionPolicy
+	PruneEmptyDirs  bool
+	MediaIDs        []MediaID
+	Spec            *sdk.FileManagementSpec
+}
 
 // FileChange is one Media's path-move preview row.
 type FileChange struct {
-	MediaID MediaID
-	Title   string
-	OldPath string
-	NewPath string
+	MediaID       MediaID
+	Title         string
+	OldPath       string
+	NewPath       string
+	Companions    []string
+	Conflict      bool
+	ConflictMsg   string
+	TrashExisting bool
+}
+
+type fileMoveCompanionState struct {
+	OldPath string `json:"oldPath"`
+	NewPath string `json:"newPath"`
+	OldRel  string `json:"oldRel,omitempty"`
+	NewRel  string `json:"newRel,omitempty"`
 }
 
 // fileMoveItemState is the per-item journal snapshot for an organize/move: the
-// path the file occupied before the move, restored on undo.
+// path the file (and its companions) occupied before the move, restored on undo.
 type fileMoveItemState struct {
-	OldPath string `json:"oldPath"`
-	NewPath string `json:"newPath"`
+	OldPath    string                   `json:"oldPath"`
+	NewPath    string                   `json:"newPath"`
+	Companions []fileMoveCompanionState `json:"companions,omitempty"`
 }
 
 // mergeItemState is the per-item journal snapshot for a merge: the trashed
-// member's id (restored from Trash on undo). The survivor is never journaled —
-// it was not mutated.
+// member's id (restored from Trash on undo).
 type mergeItemState struct {
 	Trashed bool `json:"trashed"`
 }
 
 // OrganizePreview renders the template against every live, visible Media in one
 // Library and returns the old→new path change-set (ADR-0009 §5 preview-first).
-// A Media whose templated path equals its current path, or whose template
-// references a field it lacks, is omitted (nothing to move / cannot place). No
-// file is touched.
 func (s *Store) OrganizePreview(ctx context.Context, libraryID LibraryID, template string, filter LibraryFilter) ([]FileChange, error) {
-	template = strings.TrimSpace(template)
-	if template == "" {
-		return nil, ValidationError("organize template is required")
+	return s.OrganizePreviewWithOptions(ctx, libraryID, OrganizeOptions{
+		Template:        template,
+		KeepCurrentRoot: true,
+		CollisionPolicy: OrganizeCollisionFail,
+	}, filter)
+}
+
+// OrganizePreviewWithOptions renders the template with full ADR-0258 options
+// (multi-root preservation, collision policies, bounded 2-hop relations, tags,
+// and companion sidecar resolution). Pure read; touches nothing on disk.
+func (s *Store) OrganizePreviewWithOptions(ctx context.Context, libraryID LibraryID, opts OrganizeOptions, filter LibraryFilter) ([]FileChange, error) {
+	opts, err := normalizeOrganizeOptions(opts)
+	if err != nil {
+		return nil, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	root, ok, err := s.libraryRootForOrganize(ctx, libraryID, filter)
+	visible, err := s.libraryVisibleLocked(ctx, libraryID, filter)
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !visible {
 		return []FileChange{}, nil
 	}
-	plan, err := s.organizePlanLocked(ctx, libraryID, template, root)
+	roots, err := libraryRootsSQL(ctx, s.catalogR, libraryID)
 	if err != nil {
 		return nil, err
 	}
-	changes := make([]FileChange, len(plan))
-	for i, p := range plan {
-		changes[i] = FileChange{MediaID: p.mediaID, Title: p.title, OldPath: p.oldPath, NewPath: p.newPath}
+	if len(roots) == 0 {
+		return []FileChange{}, nil
 	}
-	return changes, nil
+	plan, err := s.organizePlanWithOptionsLocked(ctx, s.catalogR, libraryID, opts, roots)
+	if err != nil {
+		return nil, err
+	}
+	return fileChangesFromPlan(plan), nil
 }
 
 // OrganizeApply moves each planned file to its templated path and journals the
-// move as one undo-able batch. Disk move is mkdir-parents + rename; the
-// media_file.path record is repointed in the same transaction. A failure aborts
-// the catalog transaction and reverse-compensates completed disk moves; any
-// compensation failure is returned with the primary error. Returns the batch id
-// and count.
+// move as one undo-able batch.
 func (s *Store) OrganizeApply(ctx context.Context, libraryID LibraryID, template string, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
-	template = strings.TrimSpace(template)
-	if template == "" {
-		return BulkOpBatch{}, ValidationError("organize template is required")
+	return s.OrganizeApplyWithOptions(ctx, libraryID, OrganizeOptions{
+		Template:        template,
+		KeepCurrentRoot: true,
+		CollisionPolicy: OrganizeCollisionFail,
+	}, filter, now)
+}
+
+// OrganizeApplyWithOptions applies an upgraded organize plan with companion
+// coupling, collision policy enforcement, and optional journaled empty-dir
+// pruning.
+func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryID, opts OrganizeOptions, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
+	opts, err := normalizeOrganizeOptions(opts)
+	if err != nil {
+		return BulkOpBatch{}, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return BulkOpBatch{}, err
 	}
-	// The live write scope is resolved under the catalog writer before any
-	// filesystem step, and the writer is held through the commit, so a Reveal
-	// exit or Library or device revocation since authentication refuses it.
 	tx, live, release, err := s.beginManagedLibraryWrite(ctx, libraryID, filter)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
 	defer release()
-	root, ok, err := s.libraryRootForOrganize(ctx, libraryID, live)
+
+	if err := s.rejectEncryptedFileManagementTx(ctx, tx, libraryID); err != nil {
+		return BulkOpBatch{}, err
+	}
+
+	roots, err := libraryRootsSQL(ctx, s.catalogR, libraryID)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	if !ok {
-		return BulkOpBatch{}, ValidationError("unknown library")
+	if len(roots) == 0 {
+		return BulkOpBatch{}, ValidationError("library has no roots")
 	}
-	plan, err := s.organizePlanLocked(ctx, libraryID, template, root)
+	plan, err := s.organizePlanWithOptionsLocked(ctx, tx, libraryID, opts, roots)
 	if err != nil {
 		return BulkOpBatch{}, err
+	}
+	for _, m := range plan {
+		if m.conflict {
+			return BulkOpBatch{}, ValidationError(m.conflictMsg)
+		}
 	}
 	if len(plan) == 0 {
 		return BulkOpBatch{ID: "", Kind: opKindOrganize, Affected: 0}, nil
 	}
+
+	// Trash existing targets first when policy == trash-existing.
+	type trashedExisting struct {
+		trashID      string
+		originalPath string
+		trashPath    string
+		trashDir     string
+		move         managedMove
+	}
+	var trashedList []trashedExisting
+	rollbackTrashed := func() {
+		for i := len(trashedList) - 1; i >= 0; i-- {
+			tr := trashedList[i]
+			if err := executeManagedMove(tr.move, tr.trashPath, tr.originalPath); err == nil {
+				_ = os.RemoveAll(tr.trashDir)
+			}
+		}
+	}
+
+	for _, m := range plan {
+		if !m.trashExisting {
+			continue
+		}
+		trID, trErr := newManagedTrashID()
+		if trErr != nil {
+			rollbackTrashed()
+			return BulkOpBatch{}, trErr
+		}
+		trRoot := managedTrashRoot(m.destRoot)
+		if err := refuseManagedTrashAncestorSymlinks(trRoot); err != nil {
+			rollbackTrashed()
+			return BulkOpBatch{}, err
+		}
+		trDir := filepath.Join(trRoot, trID)
+		trPath := filepath.Join(trDir, managedTrashEntryName)
+		mv, prepErr := s.prepareManagedMove(m.newPath, trPath)
+		if prepErr != nil {
+			rollbackTrashed()
+			return BulkOpBatch{}, prepErr
+		}
+		if err := os.MkdirAll(trDir, 0o700); err != nil {
+			rollbackTrashed()
+			return BulkOpBatch{}, err
+		}
+		manifest := managedTrashManifest{
+			ID:           trID,
+			OriginalPath: m.newPath,
+			TrashPath:    trPath,
+			Kind:         "file",
+			DeletedAt:    now.UTC(),
+		}
+		if err := writeManagedTrashManifest(trDir, manifest); err != nil {
+			_ = os.RemoveAll(trDir)
+			rollbackTrashed()
+			return BulkOpBatch{}, err
+		}
+		if err := executeManagedMove(mv, m.newPath, trPath); err != nil {
+			_ = os.RemoveAll(trDir)
+			rollbackTrashed()
+			return BulkOpBatch{}, err
+		}
+		trashedList = append(trashedList, trashedExisting{
+			trashID:      trID,
+			originalPath: m.newPath,
+			trashPath:    trPath,
+			trashDir:     trDir,
+			move:         mv,
+		})
+	}
+
 	plan, err = s.prepareFileMoves(plan)
 	if err != nil {
+		rollbackTrashed()
 		return BulkOpBatch{}, err
 	}
 
 	batchID, err := newBatchID()
 	if err != nil {
+		rollbackTrashed()
 		return BulkOpBatch{}, err
 	}
-	// The batch parent must precede its items (op_batch_item.batch_id FK).
 	if err := insertBatchTx(ctx, tx, batchID, opKindOrganize, now); err != nil {
+		rollbackTrashed()
 		return BulkOpBatch{}, err
 	}
+
+	pathSeq := 0
+	for _, tr := range trashedList {
+		prior, mErr := json.Marshal(pathItemTrashState{TrashID: tr.trashID, Root: filepath.Dir(filepath.Dir(filepath.Dir(tr.trashDir)))})
+		if mErr != nil {
+			rollbackTrashed()
+			return BulkOpBatch{}, mErr
+		}
+		if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "trash", tr.originalPath, tr.trashPath, prior); err != nil {
+			rollbackTrashed()
+			return BulkOpBatch{}, err
+		}
+		pathSeq++
+	}
+
 	moved, err := applyFileMovesTx(ctx, tx, batchID, plan)
 	if err != nil {
+		rollbackTrashed()
 		return BulkOpBatch{}, err
 	}
-	if err := s.commitLibraryWrite(tx, live); err != nil {
-		// The catalog write failed after the bytes already moved on disk;
-		// move them back so disk and catalog stay consistent.
-		return BulkOpBatch{}, compensateFileMoves(err, plan[:moved])
+
+	var prunedDirs []string
+	if opts.PruneEmptyDirs {
+		prunedDirs = pruneEmptyDirsAfterMoves(plan[:moved])
+		for _, dir := range prunedDirs {
+			if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "rmdir", dir, "", []byte("{}")); err != nil {
+				recreateDirs(prunedDirs)
+				rbErr := compensateFileMoves(err, plan[:moved])
+				rollbackTrashed()
+				return BulkOpBatch{}, rbErr
+			}
+			pathSeq++
+		}
 	}
-	// Emit AFTER the catalog tx committed (cross-DB ordering: see
-	// appendMediaEventLocked). A path move changes the file location clients read
-	// from the Media payload, so announce media.updated for each moved item.
+
+	if err := s.commitLibraryWrite(tx, live); err != nil {
+		recreateDirs(prunedDirs)
+		rbErr := compensateFileMoves(err, plan[:moved])
+		rollbackTrashed()
+		return BulkOpBatch{}, rbErr
+	}
+
 	for _, item := range plan[:moved] {
 		if eventErr := s.appendMediaEventLocked(ctx, MediaEventUpdated, item.mediaID, nil, now); eventErr != nil {
 			slog.Warn("media outbox event append failed", "kind", MediaEventUpdated, "media", item.mediaID, "error", eventErr)
@@ -162,9 +309,7 @@ func (s *Store) OrganizeApply(ctx context.Context, libraryID LibraryID, template
 }
 
 // DuplicateMergeMembers returns the exact live Media set MergeApply would
-// consider for keepID after library visibility has been applied; MergeApply
-// then drops any member the caller's live policy hides. The returned slice
-// includes keepID; an empty slice means keepID is not in a duplicate cluster.
+// consider for keepID after library visibility has been applied.
 func (s *Store) DuplicateMergeMembers(ctx context.Context, libraryID LibraryID, keepID MediaID, filter LibraryFilter) ([]MediaID, error) {
 	if keepID == "" {
 		return nil, ValidationError("keep media id is required")
@@ -189,15 +334,7 @@ func (s *Store) DuplicateMergeMembers(ctx context.Context, libraryID LibraryID, 
 }
 
 // MergeApply resolves a duplicate cluster by keeping keepID and routing every
-// other member of the cluster (the live Media sharing keepID's non-empty oshash
-// in this Library — ADR-0009 §1 content-fingerprint identity) through the
-// audited Trash path. Each trashed id is journaled so UndoBatch restores it
-// from Trash. Routing through Trash keeps a wrong merge reversible
-// (invariant #6); no bytes are ever hard-deleted here.
-//
-// A request-bound filter is resolved to live policy under the catalog writer
-// (CORE-3768). keepID must be visible to it, and only cluster members it can
-// see are trashed: a Profile never merges away Media outside its scope.
+// other member of the cluster through the audited Trash path.
 func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID MediaID, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
 	if keepID == "" {
 		return BulkOpBatch{}, ValidationError("keep media id is required")
@@ -257,8 +394,6 @@ func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID Medi
 		return BulkOpBatch{}, ValidationError("keep media is not part of a duplicate cluster")
 	}
 
-	// The batch parent must precede its items (op_batch_item.batch_id FK); a
-	// zero-item merge rolls the whole transaction back.
 	if err := insertBatchTx(ctx, tx, batchID, opKindMerge, now); err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -268,9 +403,6 @@ func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID Medi
 		if member == keepID {
 			continue
 		}
-		// Soft-delete only — destruction routes through the audited Trash
-		// state (invariant #6). The WHERE trashed_at_ms IS NULL guard makes a
-		// re-merge idempotent: an already-trashed member is left alone.
 		result, err := tx.ExecContext(ctx,
 			`UPDATE media SET trashed_at_ms = ? WHERE id = ? AND trashed_at_ms IS NULL`,
 			timeToMillis(now.UTC()), member)
@@ -280,9 +412,6 @@ func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID Medi
 		if err := appendBatchItemTx(ctx, tx, batchID, seq, member, state); err != nil {
 			return BulkOpBatch{}, err
 		}
-		// Only a member this call actually soft-deleted gets a deletion event;
-		// the idempotent re-merge guard above leaves an already-trashed member's
-		// row untouched, so it must not re-announce a deletion.
 		if affected, raErr := result.RowsAffected(); raErr == nil && affected > 0 {
 			trashed = append(trashed, member)
 		}
@@ -294,12 +423,6 @@ func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID Medi
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return BulkOpBatch{}, err
 	}
-	// Emit AFTER the catalog tx committed (cross-DB ordering: see
-	// appendMediaEventLocked). Each merged-away loser is gone like a trash, so it
-	// emits media.deleted carrying the cluster's LibraryID (the delivery side
-	// reveal-filters by Library restriction, not a live read of the now-trashed
-	// row). The survivor changed identity-wise (it absorbed the cluster), so it
-	// emits media.updated. A failed outbox append never fails the merge.
 	deletePayload := mediaDeletedPayload(libraryID)
 	for _, member := range trashed {
 		if eventErr := s.appendMediaEventLocked(ctx, MediaEventDeleted, member, deletePayload, now); eventErr != nil {
@@ -316,18 +439,22 @@ func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID Medi
 
 // ---- undo item handlers (called from UndoBatch) ----
 
-// undoFileMoveItemTx moves one file back to its prior path on disk and repoints
-// the media_file.path record. A missing source (the file was moved again out of
-// band) leaves the record repointed to the journaled prior path without erroring
-// the batch — the next scan reconciles disk reality, and the catalog reflects
-// the intended post-undo location. Like applyFileMovesTx it clears the stored
-// mtime so the next scan re-derives path-dependent metadata.
+// undoFileMoveItemTx moves one file (and any journaled companions) back to its
+// prior path on disk and repoints the media_file.path and sidecar caption rows.
 func (s *Store) undoFileMoveItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) (organizeMove, bool, error) {
 	var state fileMoveItemState
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 		return organizeMove{}, false, err
 	}
 	move := organizeMove{mediaID: item.MediaID, oldPath: state.NewPath, newPath: state.OldPath}
+	for _, c := range state.Companions {
+		move.companions = append(move.companions, companionMovePlan{
+			oldPath: c.NewPath,
+			newPath: c.OldPath,
+			oldRel:  c.NewRel,
+			newRel:  c.OldRel,
+		})
+	}
 	prepared, err := s.prepareFileMoves([]organizeMove{move})
 	moved := false
 	if err == nil {
@@ -341,11 +468,26 @@ func (s *Store) undoFileMoveItemTx(ctx context.Context, tx *sql.Tx, item opBatch
 		}
 		moved = false
 	}
+	var renamedRels [][2]string
+	for i := range move.companions {
+		c := move.companions[i]
+		if cErr := executeManagedMove(c.move, c.oldPath, c.newPath); cErr != nil && !errors.Is(cErr, os.ErrNotExist) {
+			return move, moved, cErr
+		}
+		if c.oldRel != c.newRel && c.oldRel != "" && c.newRel != "" {
+			renamedRels = append(renamedRels, [2]string{c.oldRel, c.newRel})
+		}
+	}
 	_, err = tx.ExecContext(ctx,
 		`UPDATE media_file SET path = ?, mtime_ms = 0 WHERE media_id = ? AND path = ?`,
 		state.OldPath, item.MediaID, state.NewPath)
 	if err != nil {
 		return move, moved, err
+	}
+	if len(renamedRels) > 0 {
+		if err := updateSidecarCaptionRelPathsTx(ctx, tx, state.OldPath, renamedRels); err != nil {
+			return move, moved, err
+		}
 	}
 	_, err = tx.ExecContext(ctx,
 		`UPDATE subscription_seen_entry SET path = ? WHERE path = ?`,
@@ -353,15 +495,8 @@ func (s *Store) undoFileMoveItemTx(ctx context.Context, tx *sql.Tx, item opBatch
 	return move, moved, err
 }
 
-// errUndoMergedVersionText refuses a merge undo whose loser a later version
-// merge folded into another Media.
 const errUndoMergedVersionText = "an item in this batch was later merged into another item as a Version; undo that merge first"
 
-// undoMergeItemTx restores one merged-away member from Trash (the reverse of the
-// merge's audited soft-delete), inside the undo transaction. Visibility was
-// already re-confirmed by UndoBatch before this runs. The bool reports whether
-// the item was actually resurrected (a loser that wasn't trashed needs no work,
-// and must not emit a media.created — there is nothing to re-add).
 func undoMergeItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem, now time.Time) (bool, error) {
 	var state mergeItemState
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
@@ -370,8 +505,6 @@ func undoMergeItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem, now time
 	if !state.Trashed {
 		return false, nil
 	}
-	// A later version merge took this Media's file; untrashing it here would
-	// bring back an empty Media (CORE-2490).
 	if merged, err := mergedAsVersion(ctx, tx, item.MediaID); err != nil {
 		return false, err
 	} else if merged {
@@ -383,36 +516,113 @@ func undoMergeItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem, now time
 // ---- organize plan + disk move helpers ----
 
 type organizeMove struct {
-	mediaID MediaID
-	title   string
-	oldPath string
-	newPath string
-	move    managedMove
+	mediaID       MediaID
+	title         string
+	oldPath       string
+	newPath       string
+	owningRoot    string
+	destRoot      string
+	move          managedMove
+	companions    []companionMovePlan
+	conflict      bool
+	conflictMsg   string
+	trashExisting bool
 }
 
-// libraryRootForOrganize resolves the (single) root a templated organize places
-// files under, gated on the Library being visible to the caller. The second
-// return is false when the Library is invisible/unknown or has no root.
-func (s *Store) libraryRootForOrganize(ctx context.Context, libraryID LibraryID, filter LibraryFilter) (string, bool, error) {
-	visible, err := s.libraryVisibleLocked(ctx, libraryID, filter)
-	if err != nil {
-		return "", false, err
+func normalizeOrganizeOptions(opts OrganizeOptions) (OrganizeOptions, error) {
+	opts.Template = strings.TrimSpace(opts.Template)
+	if opts.Template == "" {
+		return OrganizeOptions{}, ValidationError("organize template is required")
 	}
-	if !visible {
-		return "", false, nil
+	if opts.CollisionPolicy == "" {
+		opts.CollisionPolicy = OrganizeCollisionFail
 	}
-	roots, err := libraryRootsSQL(ctx, s.catalogR, libraryID)
-	if err != nil {
-		return "", false, err
+	switch opts.CollisionPolicy {
+	case OrganizeCollisionFail, OrganizeCollisionSkip, OrganizeCollisionSuffix, OrganizeCollisionTrashExisting:
+	default:
+		return OrganizeOptions{}, ValidationError("unknown organize collision policy: " + string(opts.CollisionPolicy))
 	}
-	if len(roots) == 0 {
-		return "", false, nil
+	if opts.TargetRoot == "" {
+		opts.KeepCurrentRoot = true
 	}
-	return roots[0], true, nil
+	return opts, nil
 }
 
-// libraryVisibleLocked reports whether a Library exists and is visible to the
-// caller's filter. Caller holds the read lock.
+func fileChangesFromPlan(plan []organizeMove) []FileChange {
+	changes := make([]FileChange, len(plan))
+	for i, p := range plan {
+		var compPaths []string
+		for _, c := range p.companions {
+			compPaths = append(compPaths, c.oldPath)
+		}
+		changes[i] = FileChange{
+			MediaID:       p.mediaID,
+			Title:         p.title,
+			OldPath:       p.oldPath,
+			NewPath:       p.newPath,
+			Companions:    compPaths,
+			Conflict:      p.conflict,
+			ConflictMsg:   p.conflictMsg,
+			TrashExisting: p.trashExisting,
+		}
+	}
+	return changes
+}
+
+var legacyBareSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+var templateBuiltinNames = map[string]bool{
+	"title": true, "sortTitle": true, "year": true,
+	"versionLabel": true, "partOrdinal": true, "origStem": true,
+	"mediaClass": true, "ext": true, "tags": true,
+}
+
+// parseOrganizeTemplate parses raw with sdk/filetemplate. Bare legacy media
+// field placeholders like {collection} are normalized to {media.collection} so
+// existing callers keep working alongside ADR-0258 syntax.
+func parseOrganizeTemplate(raw string) (*filetemplate.Template, error) {
+	if templateHasTraversal(raw) {
+		return nil, ValidationError("organize template must not contain a \"..\" path segment")
+	}
+	if tmpl, err := filetemplate.Parse(raw); err == nil {
+		return tmpl, nil
+	}
+	normalized := normalizeLegacyTemplateTokens(raw)
+	tmpl, err := filetemplate.Parse(normalized)
+	if err != nil {
+		return nil, ValidationError(err.Error())
+	}
+	return tmpl, nil
+}
+
+func normalizeLegacyTemplateTokens(raw string) string {
+	var out strings.Builder
+	out.Grow(len(raw))
+	i := 0
+	for i < len(raw) {
+		if raw[i] != '{' {
+			out.WriteByte(raw[i])
+			i++
+			continue
+		}
+		end := strings.IndexByte(raw[i:], '}')
+		if end < 0 {
+			out.WriteString(raw[i:])
+			break
+		}
+		inner := raw[i+1 : i+end]
+		if !templateBuiltinNames[inner] && legacyBareSlugRe.MatchString(inner) {
+			out.WriteString("{media.")
+			out.WriteString(inner)
+			out.WriteByte('}')
+		} else {
+			out.WriteString(raw[i : i+end+1])
+		}
+		i += end + 1
+	}
+	return out.String()
+}
+
 func (s *Store) libraryVisibleLocked(ctx context.Context, libraryID LibraryID, filter LibraryFilter) (bool, error) {
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
@@ -426,11 +636,6 @@ func (s *Store) libraryVisibleLocked(ctx context.Context, libraryID LibraryID, f
 	return false, nil
 }
 
-// duplicateClusterTx returns the live Media in one Library that are
-// byte-identical to keepID: distinct Media whose available (non-missing) files
-// share keepID's non-empty oshash (ADR-0009 §1 content-fingerprint identity).
-// The result includes keepID itself; an empty result means keepID has no
-// duplicate (or no hashable file).
 func duplicateClusterTx(ctx context.Context, catalog rowsQueryer, libraryID LibraryID, keepID MediaID) ([]MediaID, error) {
 	rows, err := catalog.QueryContext(ctx, `
 		SELECT DISTINCT m.id
@@ -462,98 +667,567 @@ func duplicateClusterTx(ctx context.Context, catalog rowsQueryer, libraryID Libr
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// A cluster needs keepID plus at least one other member; a lone file (or a
-	// keepID with no hashable file) is not a duplicate cluster.
 	if !keepPresent || len(members) < 2 {
 		return nil, nil
 	}
 	return members, nil
 }
 
-// organizePlanLocked builds the move plan for one Library: for every live Media
-// with an available primary file, render the template and pair the current path
-// with the new absolute path under root. Media the template cannot fully render
-// (a referenced token has no value), or whose new path equals the old, are
-// dropped. Caller holds the read lock.
-func (s *Store) organizePlanLocked(ctx context.Context, libraryID LibraryID, template, root string) ([]organizeMove, error) {
-	if templateHasTraversal(template) {
-		return nil, ValidationError("organize template must not contain a \"..\" path segment")
+func (s *Store) organizePlanWithOptionsLocked(
+	ctx context.Context,
+	q rowsQueryer,
+	libraryID LibraryID,
+	opts OrganizeOptions,
+	roots []string,
+) ([]organizeMove, error) {
+	tmpl, err := parseOrganizeTemplate(opts.Template)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT m.id, m.title, f.path
+
+	targetRoot := ""
+	if opts.TargetRoot != "" {
+		cleanTarget := filepath.Clean(opts.TargetRoot)
+		found := false
+		for _, r := range roots {
+			if filepath.Clean(r) == cleanTarget {
+				targetRoot = r
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, ValidationError("organize target root is not a visible root of this library")
+		}
+	}
+
+	needRel := false
+	needRel2 := false
+	needTags := false
+	for _, tok := range tmpl.Tokens() {
+		switch tok.Kind {
+		case filetemplate.TokenRelation:
+			needRel = true
+			if tok.Rel2 != "" {
+				needRel2 = true
+			}
+		case filetemplate.TokenTags, filetemplate.TokenTagFirst:
+			needTags = true
+		}
+	}
+
+	var idFilter map[MediaID]bool
+	if len(opts.MediaIDs) > 0 {
+		idFilter = make(map[MediaID]bool, len(opts.MediaIDs))
+		for _, id := range opts.MediaIDs {
+			idFilter[id] = true
+		}
+	}
+
+	rows, err := q.QueryContext(ctx, `
+		SELECT m.id, m.title, COALESCE(ms.sort_title, ''), COALESCE(m.year, 0), m.media_class,
+		       f.path, f.version_label, f.part_ordinal
 		FROM media m
 		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
+		LEFT JOIN media_sort_title ms ON ms.media_id = m.id
 		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL
-		ORDER BY m.id
+		ORDER BY m.id, f.version_label, f.part_ordinal, f.path
 	`, libraryID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	type mediaRow struct {
-		id      MediaID
-		title   string
-		oldPath string
+
+	type mediaFileRow struct {
+		id           MediaID
+		title        string
+		sortTitle    string
+		year         int
+		mediaClass   string
+		oldPath      string
+		versionLabel string
+		partOrdinal  int
 	}
-	var mediaRows []mediaRow
+	var fileRows []mediaFileRow
 	for rows.Next() {
-		var r mediaRow
-		if err := rows.Scan(&r.id, &r.title, &r.oldPath); err != nil {
+		var r mediaFileRow
+		if err := rows.Scan(&r.id, &r.title, &r.sortTitle, &r.year, &r.mediaClass, &r.oldPath, &r.versionLabel, &r.partOrdinal); err != nil {
 			return nil, err
 		}
-		mediaRows = append(mediaRows, r)
+		if idFilter != nil && !idFilter[r.id] {
+			continue
+		}
+		fileRows = append(fileRows, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	plan := make([]organizeMove, 0, len(mediaRows))
-	for _, r := range mediaRows {
-		fields, err := s.mediaFieldsSQL(ctx, r.id)
-		if err != nil {
-			return nil, err
+	// Cache per-Media fields/relations/tags so multi-version/part Media don't re-query.
+	type mediaMeta struct {
+		fields    map[string]string
+		relations map[string]filetemplate.RelationValue
+		tags      []string
+	}
+	metaCache := make(map[MediaID]mediaMeta)
+
+	// Track occupied target paths for collision detection (both intra-media
+	// multi-version/part collisions and cross-media collisions).
+	foldCase := len(roots) > 0 && s.managedPathFoldsCase(roots[0])
+	normKey := func(p string) string {
+		c := filepath.Clean(p)
+		if foldCase {
+			return strings.ToLower(c)
 		}
-		rendered, ok := renderTemplate(template, r.title, fields)
+		return c
+	}
+
+	plannedTargets := make(map[string]MediaID)
+	plan := make([]organizeMove, 0, len(fileRows))
+
+	for _, r := range fileRows {
+		meta, ok := metaCache[r.id]
 		if !ok {
+			fields, fErr := s.mediaFieldsSQL(ctx, r.id)
+			if fErr != nil {
+				return nil, fErr
+			}
+			fMap := make(map[string]string, len(fields))
+			for _, f := range fields {
+				fMap[f.Name] = fieldDisplayValue(f)
+			}
+			var rels map[string]filetemplate.RelationValue
+			if needRel {
+				rels, fErr = loadMediaTemplateRelationsSQL(ctx, q, r.id, needRel2)
+				if fErr != nil {
+					return nil, fErr
+				}
+			}
+			var tags []string
+			if needTags {
+				tags, fErr = loadMediaTemplateTagsSQL(ctx, q, r.id)
+				if fErr != nil {
+					return nil, fErr
+				}
+			}
+			meta = mediaMeta{fields: fMap, relations: rels, tags: tags}
+			metaCache[r.id] = meta
+		}
+
+		base := filepath.Base(r.oldPath)
+		ext := filepath.Ext(base)
+		origStem := strings.TrimSuffix(base, ext)
+		yearStr := ""
+		if r.year > 0 {
+			yearStr = strconv.Itoa(r.year)
+		}
+		partStr := ""
+		if r.partOrdinal > 0 {
+			partStr = strconv.Itoa(r.partOrdinal)
+		}
+		sortTitle := r.sortTitle
+		if sortTitle == "" {
+			sortTitle = r.title
+		}
+
+		res := tmpl.Render(filetemplate.Context{
+			Title:        r.title,
+			SortTitle:    sortTitle,
+			Year:         yearStr,
+			VersionLabel: r.versionLabel,
+			PartOrdinal:  partStr,
+			OrigStem:     origStem,
+			MediaClass:   r.mediaClass,
+			Ext:          strings.TrimPrefix(ext, "."),
+			MediaFields:  meta.fields,
+			Relations:    meta.relations,
+			Tags:         meta.tags,
+		})
+		if res.MissingRequired || res.Path == "" {
 			continue
 		}
-		ext := filepath.Ext(r.oldPath)
-		newPath := filepath.Join(root, filepath.FromSlash(rendered)+ext)
-		// Containment guard: a substituted field or a literal template segment
-		// could still resolve outside the Library root once Join/Clean runs.
-		// Refuse to move a file (and repoint its record) anywhere but under root.
-		if err := assertUnderRoot(root, newPath); err != nil {
+
+		owningRoot := owningRootForPath(roots, r.oldPath)
+		destRoot := owningRoot
+		if targetRoot != "" {
+			destRoot = targetRoot
+		}
+		relSlash := res.Path
+		if ext != "" && !strings.HasSuffix(strings.ToLower(relSlash), strings.ToLower(ext)) {
+			relSlash += ext
+		}
+		newPath := filepath.Join(destRoot, filepath.FromSlash(relSlash))
+		if err := assertUnderRoot(destRoot, newPath); err != nil {
 			return nil, err
 		}
-		if newPath == r.oldPath {
+		if filepath.Clean(newPath) == filepath.Clean(r.oldPath) {
+			plannedTargets[normKey(newPath)] = r.id
 			continue
 		}
-		plan = append(plan, organizeMove{mediaID: r.id, title: r.title, oldPath: r.oldPath, newPath: newPath})
+
+		// Collision detection: intra-batch (including intra-media multi-version/part)
+		// and existing on-disk targets.
+		key := normKey(newPath)
+		batchOwner, inBatch := plannedTargets[key]
+		_, statErr := os.Lstat(newPath)
+		onDisk := statErr == nil
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return nil, statErr
+		}
+
+		conflict := false
+		conflictMsg := ""
+		trashExisting := false
+
+		if inBatch || onDisk {
+			switch opts.CollisionPolicy {
+			case OrganizeCollisionSkip:
+				continue
+			case OrganizeCollisionSuffix:
+				suffixed, ok := findFreeSuffixedPath(newPath, destRoot, normKey, plannedTargets)
+				if !ok {
+					conflict = true
+					conflictMsg = "could not allocate unique suffixed path for " + newPath
+				} else {
+					newPath = suffixed
+					key = normKey(newPath)
+				}
+			case OrganizeCollisionTrashExisting:
+				if inBatch {
+					conflict = true
+					if batchOwner == r.id {
+						conflictMsg = "intra-media version/part collision at " + newPath
+					} else {
+						conflictMsg = "multiple media items target the same path: " + newPath
+					}
+				} else if onDisk {
+					trashExisting = true
+				}
+			default: // OrganizeCollisionFail
+				conflict = true
+				if inBatch && batchOwner == r.id {
+					conflictMsg = "intra-media version/part collision at " + newPath
+				} else if inBatch {
+					conflictMsg = "multiple media items target the same path: " + newPath
+				} else {
+					conflictMsg = "organize target already exists: " + newPath
+				}
+			}
+		}
+
+		plannedTargets[key] = r.id
+
+		unit, unitErr := s.resolveFileUnitLocked(ctx, q, libraryID, r.oldPath, opts.Spec, nil)
+		if unitErr != nil {
+			return nil, unitErr
+		}
+		var compPlans []companionMovePlan
+		if !conflict {
+			compPlans, err = s.planCompanionMoves(unit, newPath, destRoot)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		plan = append(plan, organizeMove{
+			mediaID:       r.id,
+			title:         r.title,
+			oldPath:       r.oldPath,
+			newPath:       newPath,
+			owningRoot:    owningRoot,
+			destRoot:      destRoot,
+			companions:    compPlans,
+			conflict:      conflict,
+			conflictMsg:   conflictMsg,
+			trashExisting: trashExisting,
+		})
 	}
 	return plan, nil
 }
 
-// applyFileMovesTx performs each planned move on disk and repoints the
-// media_file.path record, journaling the prior path. On any error mid-plan it
-// reverse-compensates disk moves it already made (the transaction the caller
-// will roll back covers the catalog side) and reports every compensation error.
-// Returns the number moved. The stored mtime is cleared with the path so the
-// next scan takes the full path for the moved file and re-derives metadata that
-// depends on its path, as updateManagedMediaPathsTx does.
+func owningRootForPath(roots []string, path string) string {
+	for _, r := range roots {
+		if pathWithinRoot(r, path) {
+			return r
+		}
+	}
+	if len(roots) > 0 {
+		return roots[0]
+	}
+	return ""
+}
+
+func findFreeSuffixedPath(target, destRoot string, normKey func(string) string, planned map[string]MediaID) (string, bool) {
+	dir := filepath.Dir(target)
+	base := filepath.Base(target)
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	for i := 2; i <= 1000; i++ {
+		cand := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
+		if err := assertUnderRoot(destRoot, cand); err != nil {
+			return "", false
+		}
+		if _, exists := planned[normKey(cand)]; exists {
+			continue
+		}
+		if _, err := os.Lstat(cand); errors.Is(err, os.ErrNotExist) {
+			return cand, true
+		}
+	}
+	return "", false
+}
+
+// loadMediaTemplateRelationsSQL loads bounded 1-hop (and optional 2-hop)
+// entity relations for a Media item into filetemplate.RelationValue.
+func loadMediaTemplateRelationsSQL(ctx context.Context, q rowsQueryer, mediaID MediaID, includeSecondHop bool) (map[string]filetemplate.RelationValue, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT er.relation, e.id, e.title, COALESCE(er.attributes, '')
+		FROM entity_relation er
+		JOIN entity e ON e.id = er.from_entity_id
+		WHERE er.to_media_id = ?
+		ORDER BY COALESCE(er.sort_order, 0), e.id
+	`, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type hop1Row struct {
+		relation string
+		entityID EntityID
+		title    string
+		attrsRaw string
+	}
+	var hop1 []hop1Row
+	seenRel := map[string]bool{}
+	for rows.Next() {
+		var r hop1Row
+		if err := rows.Scan(&r.relation, &r.entityID, &r.title, &r.attrsRaw); err != nil {
+			return nil, err
+		}
+		if seenRel[r.relation] {
+			continue
+		}
+		seenRel[r.relation] = true
+		hop1 = append(hop1, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(hop1) == 0 {
+		return nil, nil
+	}
+
+	out := make(map[string]filetemplate.RelationValue, len(hop1))
+	for _, r := range hop1 {
+		fields, err := loadEntityFieldDisplayMapSQL(ctx, q, r.entityID)
+		if err != nil {
+			return nil, err
+		}
+		rv := filetemplate.RelationValue{
+			Title:  r.title,
+			Fields: fields,
+			Attrs:  parseRelationAttrsMap(r.attrsRaw),
+		}
+		if includeSecondHop {
+			hop2, err := loadSecondHopRelationsSQL(ctx, q, r.entityID)
+			if err != nil {
+				return nil, err
+			}
+			rv.Relations = hop2
+		}
+		out[r.relation] = rv
+	}
+	return out, nil
+}
+
+func loadSecondHopRelationsSQL(ctx context.Context, q rowsQueryer, entityID EntityID) (map[string]filetemplate.RelationValue, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT er.relation, e.id, e.title, COALESCE(er.attributes, '')
+		FROM entity_relation er
+		JOIN entity e ON e.id = er.from_entity_id
+		WHERE er.to_entity_id = ?
+		ORDER BY COALESCE(er.sort_order, 0), e.id
+	`, entityID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[string]filetemplate.RelationValue{}
+	for rows.Next() {
+		var rel, title, attrsRaw string
+		var id EntityID
+		if err := rows.Scan(&rel, &id, &title, &attrsRaw); err != nil {
+			return nil, err
+		}
+		if _, exists := out[rel]; exists {
+			continue
+		}
+		out[rel] = filetemplate.RelationValue{
+			Title: title,
+			Attrs: parseRelationAttrsMap(attrsRaw),
+		}
+	}
+	return out, rows.Err()
+}
+
+func loadEntityFieldDisplayMapSQL(ctx context.Context, q rowsQueryer, entityID EntityID) (map[string]string, error) {
+	out := map[string]string{}
+	// Text fields
+	if rows, err := q.QueryContext(ctx, `SELECT field, value FROM entity_field_text WHERE entity_id = ?`, entityID); err == nil {
+		for rows.Next() {
+			var k, v string
+			if err := rows.Scan(&k, &v); err == nil {
+				out[k] = v
+			}
+		}
+		_ = rows.Close()
+	}
+	// Int fields
+	if rows, err := q.QueryContext(ctx, `SELECT field, field_type, value FROM entity_field_int WHERE entity_id = ?`, entityID); err == nil {
+		for rows.Next() {
+			var k, ft string
+			var v int64
+			if err := rows.Scan(&k, &ft, &v); err == nil {
+				if ft == string(EntityFieldFlag) {
+					if v != 0 {
+						out[k] = "true"
+					} else {
+						out[k] = "false"
+					}
+				} else {
+					out[k] = strconv.FormatInt(v, 10)
+				}
+			}
+		}
+		_ = rows.Close()
+	}
+	// Real fields
+	if rows, err := q.QueryContext(ctx, `SELECT field, value FROM entity_field_real WHERE entity_id = ?`, entityID); err == nil {
+		for rows.Next() {
+			var k string
+			var v float64
+			if err := rows.Scan(&k, &v); err == nil {
+				out[k] = strconv.FormatFloat(v, 'f', -1, 64)
+			}
+		}
+		_ = rows.Close()
+	}
+	// Date fields
+	if rows, err := q.QueryContext(ctx, `SELECT field, value_ms FROM entity_field_date WHERE entity_id = ?`, entityID); err == nil {
+		for rows.Next() {
+			var k string
+			var ms int64
+			if err := rows.Scan(&k, &ms); err == nil {
+				out[k] = millisToTime(ms).UTC().Format("2006-01-02")
+			}
+		}
+		_ = rows.Close()
+	}
+	return out, nil
+}
+
+func parseRelationAttrsMap(raw string) map[string]string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil || len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		switch tv := v.(type) {
+		case string:
+			out[k] = tv
+		case float64:
+			out[k] = strconv.FormatFloat(tv, 'f', -1, 64)
+		case bool:
+			out[k] = strconv.FormatBool(tv)
+		default:
+			if v != nil {
+				out[k] = fmt.Sprint(v)
+			}
+		}
+	}
+	return out
+}
+
+func loadMediaTemplateTagsSQL(ctx context.Context, q rowsQueryer, mediaID MediaID) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT t.name
+		FROM media_tag mt
+		JOIN tag t ON t.id = mt.tag_id
+		WHERE mt.media_id = ? AND t.trashed_at_ms IS NULL
+		ORDER BY t.name
+	`, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var tags []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		tags = append(tags, name)
+	}
+	return tags, rows.Err()
+}
+
+// applyFileMovesTx performs each planned move (and its companions) on disk and
+// repoints media_file.path, subscription_seen_entry.path, and
+// media_file_sidecar_caption.rel_path, journaling the prior state.
 func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []organizeMove) (int, error) {
 	seq := 0
 	for _, m := range plan {
-		state, err := json.Marshal(fileMoveItemState{OldPath: m.oldPath, NewPath: m.newPath})
+		compStates := make([]fileMoveCompanionState, 0, len(m.companions))
+		for _, c := range m.companions {
+			compStates = append(compStates, fileMoveCompanionState{
+				OldPath: c.oldPath,
+				NewPath: c.newPath,
+				OldRel:  c.oldRel,
+				NewRel:  c.newRel,
+			})
+		}
+		state, err := json.Marshal(fileMoveItemState{
+			OldPath:    m.oldPath,
+			NewPath:    m.newPath,
+			Companions: compStates,
+		})
 		if err != nil {
 			return 0, compensateFileMoves(err, plan[:seq])
 		}
 		if err := executeManagedMove(m.move, m.oldPath, m.newPath); err != nil {
 			return 0, compensateFileMoves(err, plan[:seq])
 		}
+		movedComps := 0
+		var renamedRels [][2]string
+		for _, c := range m.companions {
+			if err := executeManagedMove(c.move, c.oldPath, c.newPath); err != nil {
+				for j := movedComps - 1; j >= 0; j-- {
+					_ = executeManagedMove(m.companions[j].move, m.companions[j].newPath, m.companions[j].oldPath)
+				}
+				_ = executeManagedMove(m.move, m.newPath, m.oldPath)
+				return 0, compensateFileMoves(err, plan[:seq])
+			}
+			movedComps++
+			if c.oldRel != c.newRel && c.oldRel != "" && c.newRel != "" {
+				renamedRels = append(renamedRels, [2]string{c.oldRel, c.newRel})
+			}
+		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE media_file SET path = ?, mtime_ms = 0 WHERE media_id = ? AND path = ?`,
 			m.newPath, m.mediaID, m.oldPath); err != nil {
 			return 0, compensateFileMoves(err, plan[:seq+1])
+		}
+		if len(renamedRels) > 0 {
+			if err := updateSidecarCaptionRelPathsTx(ctx, tx, m.newPath, renamedRels); err != nil {
+				return 0, compensateFileMoves(err, plan[:seq+1])
+			}
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE subscription_seen_entry SET path = ? WHERE path = ?`,
@@ -568,12 +1242,17 @@ func applyFileMovesTx(ctx context.Context, tx *sql.Tx, batchID string, plan []or
 	return seq, nil
 }
 
-// revertFileMoves moves completed moves back in reverse order so chained paths
-// are vacated before their predecessors are restored. Every failure is returned.
+// revertFileMoves moves completed moves (and their companions) back in reverse order.
 func revertFileMoves(done []organizeMove) error {
 	var joined error
 	for i := len(done) - 1; i >= 0; i-- {
 		m := done[i]
+		for j := len(m.companions) - 1; j >= 0; j-- {
+			c := m.companions[j]
+			if err := executeManagedMove(c.move, c.newPath, c.oldPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				joined = errors.Join(joined, fmt.Errorf("compensate companion move %q -> %q: %w", c.newPath, c.oldPath, err))
+			}
+		}
 		if err := executeManagedMove(m.move, m.newPath, m.oldPath); err != nil {
 			joined = errors.Join(joined, fmt.Errorf("compensate file move %q -> %q: %w", m.newPath, m.oldPath, err))
 		}
@@ -593,48 +1272,60 @@ func (s *Store) prepareFileMoves(plan []organizeMove) ([]organizeMove, error) {
 			return nil, err
 		}
 		prepared[i].move = move
+		for j := range prepared[i].companions {
+			c := &prepared[i].companions[j]
+			cmv, err := s.prepareManagedMove(c.oldPath, c.newPath)
+			if err != nil {
+				return nil, err
+			}
+			c.move = cmv
+		}
 	}
 	return prepared, nil
 }
 
-// renderTemplate substitutes {title} and {<field name>} tokens with the Media's
-// values. Returns false if any referenced token has no value — a partial
-// organize path would misfile the content, so the item is dropped from the plan
-// rather than placed under a half-rendered name. The token vocabulary is
-// open-ended and domain-agnostic: whatever fields the Media carries.
-func renderTemplate(template, title string, fields []MediaField) (string, bool) {
-	values := map[string]string{"title": title}
-	for _, f := range fields {
-		values[f.Name] = fieldDisplayValue(f)
-	}
-	var out strings.Builder
-	i := 0
-	for i < len(template) {
-		c := template[i]
-		if c != '{' {
-			out.WriteByte(c)
-			i++
+// pruneEmptyDirsAfterMoves walks upward from each vacated source directory
+// strictly inside its owning root, removing empty directories and returning
+// the list of removed directories in removal order (deepest first).
+func pruneEmptyDirsAfterMoves(done []organizeMove) []string {
+	var removed []string
+	seen := map[string]bool{}
+	for _, m := range done {
+		root := filepath.Clean(m.owningRoot)
+		if root == "" || root == "." {
 			continue
 		}
-		end := strings.IndexByte(template[i:], '}')
-		if end < 0 {
-			out.WriteByte(c)
-			i++
-			continue
+		dir := filepath.Clean(filepath.Dir(m.oldPath))
+		for dir != root && dir != "." && dir != string(filepath.Separator) && pathWithinRoot(root, dir) {
+			if isManagedTrashInternal(root, dir) || filepath.Base(dir) == managedFileTrashDir {
+				break
+			}
+			if seen[dir] {
+				dir = filepath.Dir(dir)
+				continue
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 0 {
+				break
+			}
+			if err := os.Remove(dir); err != nil {
+				break
+			}
+			seen[dir] = true
+			removed = append(removed, dir)
+			dir = filepath.Dir(dir)
 		}
-		name := template[i+1 : i+end]
-		value, ok := values[name]
-		if !ok || strings.TrimSpace(value) == "" {
-			return "", false
-		}
-		out.WriteString(sanitizePathSegment(value))
-		i += end + 1
 	}
-	return out.String(), true
+	return removed
 }
 
-// fieldDisplayValue renders a field value to a string for template
-// substitution, by its declared type.
+func recreateDirs(dirs []string) {
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.MkdirAll(dirs[i], 0o750)
+	}
+}
+
+// fieldDisplayValue renders a field value to a string for template substitution.
 func fieldDisplayValue(f MediaField) string {
 	switch f.Type {
 	case EntityFieldText, EntityFieldURL:
@@ -652,26 +1343,6 @@ func fieldDisplayValue(f MediaField) string {
 	return ""
 }
 
-// sanitizePathSegment strips path separators and other characters that would
-// break out of the intended directory tree from a substituted token value. A
-// value that is exactly "." or ".." is itself a traversal segment, so it is
-// neutralised to "_" rather than passed through verbatim.
-func sanitizePathSegment(value string) string {
-	value = strings.TrimSpace(value)
-	replacer := strings.NewReplacer(
-		"/", "-", "\\", "-", ":", "-", "*", "-", "?", "-",
-		"\"", "-", "<", "-", ">", "-", "|", "-",
-	)
-	value = replacer.Replace(value)
-	if value == "." || value == ".." {
-		return "_"
-	}
-	return value
-}
-
-// templateHasTraversal reports whether the template's literal text (the
-// characters renderTemplate copies through verbatim, outside {token} spans)
-// contains a "." or ".." path segment, which would escape the Library root.
 func templateHasTraversal(template string) bool {
 	for _, seg := range strings.FieldsFunc(filepath.ToSlash(template), func(r rune) bool { return r == '/' }) {
 		if seg == "." || seg == ".." {
@@ -681,11 +1352,6 @@ func templateHasTraversal(template string) bool {
 	return false
 }
 
-// assertUnderRoot returns a ValidationError unless target resolves to a path at
-// or below root. It is the containment backstop: even after sanitisation and the
-// literal-template check, a crafted field value or template combination could
-// resolve outside root once filepath.Join/Clean runs, and an escaping path must
-// never be moved to or recorded.
 func assertUnderRoot(root, target string) error {
 	rel, err := filepath.Rel(root, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

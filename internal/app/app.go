@@ -82,6 +82,7 @@ import (
 	"github.com/beamfall/core/internal/watcher"
 	"github.com/beamfall/core/internal/webhook"
 	"github.com/beamfall/core/internal/workflow/convert"
+	sdk "github.com/beamfall/plugin-sdk"
 	scrobble "github.com/beamfall/plugin-sdk/scrobble"
 	"golang.org/x/net/http2"
 )
@@ -1754,6 +1755,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			edges = append(edges, store.MuteTreeEdge(edge))
 		}
 		return edges
+	})
+	st.SetFileManagementSpecResolver(func(ctx context.Context, libraryID store.LibraryID) (*sdk.FileManagementSpec, []string) {
+		pluginID, err := st.LibraryPluginID(ctx, libraryID)
+		if err != nil || pluginID == "" {
+			return nil, nil
+		}
+		bundle, ok := plugins.Bundle(plugin.ID(pluginID))
+		if !ok {
+			return nil, nil
+		}
+		return bundle.FileManagement, bundle.InteractiveSidecars
 	})
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
 	graphHandler.SetConfigChangeBus(configBus)

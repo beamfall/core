@@ -1330,13 +1330,26 @@ func (s *Store) buildManagedMediaMovePlanLocked(
 			return ManagedMovePlan{}, movePlanInternal{}, err
 		}
 		if src.Kind == "file" {
-			sidecars, scErr := DiscoverCompanionSidecars(src.Path)
-			if scErr != nil {
-				return ManagedMovePlan{}, movePlanInternal{}, scErr
+			unit, unitErr := s.resolveFileUnitLocked(ctx, s.catalogR, sourceLibraryID, src.Path, nil, nil)
+			if unitErr != nil {
+				return ManagedMovePlan{}, movePlanInternal{}, unitErr
 			}
-			for _, sc := range sidecars {
-				if err := addPlanned(sc, srcRoot, "sidecar", string(mediaID)); err != nil {
+			for _, sc := range unit.Companions {
+				if err := addPlanned(sc.Path, srcRoot, "sidecar", string(mediaID)); err != nil {
 					return ManagedMovePlan{}, movePlanInternal{}, err
+				}
+			}
+			// Preserve legacy sidecar discovery (.nfo, -poster, -fanart) when no
+			// plugin FileManagementSpec is registered for this Library.
+			if resolvedSpec, _ := s.resolveLibraryFileSpec(ctx, sourceLibraryID, nil, nil); resolvedSpec == nil {
+				sidecars, scErr := DiscoverCompanionSidecars(src.Path)
+				if scErr != nil {
+					return ManagedMovePlan{}, movePlanInternal{}, scErr
+				}
+				for _, sc := range sidecars {
+					if err := addPlanned(sc, srcRoot, "sidecar", string(mediaID)); err != nil {
+						return ManagedMovePlan{}, movePlanInternal{}, err
+					}
 				}
 			}
 		}

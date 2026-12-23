@@ -1,0 +1,466 @@
+package store
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	sdk "github.com/beamfall/plugin-sdk"
+)
+
+func TestFilePlanOrganizeTemplate2HopRelationsTagsFormattersAndRoots(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(1700200000, 0).UTC()
+	filter := LibraryFilter{AllLibraries: true}
+
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{rootA, rootB}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Media A in rootA with 2-hop relation (show -> season -> episode), attrs, year, and tags.
+	epPathA := filepath.Join(rootA, "inbox", "raw_ep.mp4")
+	epA := importFileOnDisk(t, st, "library-local", epPathA, "Pilot", "oshash-ep-a")
+	if err := os.WriteFile(filepath.Join(rootA, "inbox", "raw_ep.en.srt"), []byte("sub"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET year = 2024 WHERE id = ?`, epA); err != nil {
+		t.Fatal(err)
+	}
+
+	// Media B in rootB to verify KeepCurrentRoot preserves each file's owning root.
+	epPathB := filepath.Join(rootB, "unsorted", "raw_ep2.mp4")
+	epB := importFileOnDisk(t, st, "library-local", epPathB, "Second", "oshash-ep-b")
+
+	// Entities: show -> season -> episode.
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO entity(id, library_id, kind, title) VALUES
+			('ent-show', 'library-local', 'show', 'Starlight'),
+			('ent-s1', 'library-local', 'season', 'Season 1')
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO entity_field_int(entity_id, kind, field, field_type, value)
+		VALUES ('ent-s1', 'season', 'number', 'number', 1)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO entity_relation(from_entity_id, relation, to_entity_id, to_media_id, attributes) VALUES
+			('ent-show', 'show', 'ent-s1', NULL, NULL),
+			('ent-s1', 'season', NULL, ?, '{"episode":2}'),
+			('ent-s1', 'season', NULL, ?, '{"episode":3}')
+	`, epA, epB); err != nil {
+		t.Fatal(err)
+	}
+	// Tags on epA.
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO tag(id, name, created_at_ms, updated_at_ms) VALUES
+			('tag-1', 'Sci-Fi', 1000, 1000),
+			('tag-2', 'HDR', 1000, 1000);
+		INSERT INTO media_tag(media_id, tag_id) VALUES (?, 'tag-1'), (?, 'tag-2');
+	`, epA, epA); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpl := `{rel.season.show.title}/Season {rel.season.number|pad:2}/{rel.season.show.title} - S{rel.season.number|pad:2}E{rel.season@attr.episode|pad:2} - {title}[ ({year})][ - {tags|sort}]`
+
+	batch, err := st.OrganizeApplyWithOptions(ctx, "library-local", OrganizeOptions{
+		Template:        tmpl,
+		KeepCurrentRoot: true,
+		CollisionPolicy: OrganizeCollisionFail,
+		PruneEmptyDirs:  true,
+	}, filter, now)
+	if err != nil {
+		t.Fatalf("OrganizeApplyWithOptions: %v", err)
+	}
+	if batch.Affected != 2 {
+		t.Fatalf("batch.Affected = %d, want 2", batch.Affected)
+	}
+
+	wantA := filepath.Join(rootA, "Starlight", "Season 01", "Starlight - S01E02 - Pilot (2024) - HDR, Sci-Fi.mp4")
+	wantASRT := filepath.Join(rootA, "Starlight", "Season 01", "Starlight - S01E02 - Pilot (2024) - HDR, Sci-Fi.en.srt")
+	wantB := filepath.Join(rootB, "Starlight", "Season 01", "Starlight - S01E03 - Second.mp4")
+
+	for _, p := range []string{wantA, wantASRT, wantB} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected organized file %q: %v", p, err)
+		}
+	}
+	// Empty inbox/unsorted dirs should be pruned.
+	if _, err := os.Stat(filepath.Join(rootA, "inbox")); !os.IsNotExist(err) {
+		t.Fatalf("expected pruned empty dir %q, err=%v", filepath.Join(rootA, "inbox"), err)
+	}
+	if _, err := os.Stat(filepath.Join(rootB, "unsorted")); !os.IsNotExist(err) {
+		t.Fatalf("expected pruned empty dir %q, err=%v", filepath.Join(rootB, "unsorted"), err)
+	}
+
+	// UndoBatch recreates pruned empty dirs and moves files + companions back.
+	if _, err := st.UndoBatch(ctx, batch.ID, filter, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UndoBatch: %v", err)
+	}
+	for _, p := range []string{epPathA, filepath.Join(rootA, "inbox", "raw_ep.en.srt"), epPathB} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected restored file %q after undo: %v", p, err)
+		}
+	}
+}
+
+func TestFilePlanOrganizeCollisionPoliciesAndIntraMediaCollision(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(1700210000, 0).UTC()
+	filter := LibraryFilter{AllLibraries: true}
+
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Existing target on disk colliding with "{title}".
+	existing := filepath.Join(root, "Collision.mp4")
+	if err := os.WriteFile(existing, []byte("pre-existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "in", "raw.mp4")
+	importFileOnDisk(t, st, "library-local", src, "Collision", "oshash-col-1")
+
+	// 1. Default policy = fail.
+	if _, err := st.OrganizeApplyWithOptions(ctx, "library-local", OrganizeOptions{
+		Template:        "{title}",
+		CollisionPolicy: OrganizeCollisionFail,
+	}, filter, now); err == nil {
+		t.Fatal("expected fail collision policy to error")
+	}
+
+	// 2. Skip policy omits colliding item.
+	skipChanges, err := st.OrganizePreviewWithOptions(ctx, "library-local", OrganizeOptions{
+		Template:        "{title}",
+		CollisionPolicy: OrganizeCollisionSkip,
+	}, filter)
+	if err != nil {
+		t.Fatalf("OrganizePreviewWithOptions(skip): %v", err)
+	}
+	if len(skipChanges) != 0 {
+		t.Fatalf("skip preview = %+v, want 0", skipChanges)
+	}
+
+	// 3. Suffix policy allocates "Collision (2).mp4".
+	suffixChanges, err := st.OrganizePreviewWithOptions(ctx, "library-local", OrganizeOptions{
+		Template:        "{title}",
+		CollisionPolicy: OrganizeCollisionSuffix,
+	}, filter)
+	if err != nil {
+		t.Fatalf("OrganizePreviewWithOptions(suffix): %v", err)
+	}
+	wantSuffix := filepath.Join(root, "Collision (2).mp4")
+	if len(suffixChanges) != 1 || suffixChanges[0].NewPath != wantSuffix {
+		t.Fatalf("suffix preview = %+v, want %q", suffixChanges, wantSuffix)
+	}
+
+	// 4. Trash-existing policy trashes existing target and UndoBatch restores both!
+	batch, err := st.OrganizeApplyWithOptions(ctx, "library-local", OrganizeOptions{
+		Template:        "{title}",
+		CollisionPolicy: OrganizeCollisionTrashExisting,
+	}, filter, now)
+	if err != nil {
+		t.Fatalf("OrganizeApplyWithOptions(trash-existing): %v", err)
+	}
+	assertFileContent(t, existing, "Collision bytes")
+	if _, err := st.UndoBatch(ctx, batch.ID, filter, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UndoBatch(trash-existing): %v", err)
+	}
+	assertFileContent(t, existing, "pre-existing")
+	assertFileContent(t, src, "Collision bytes")
+}
+
+func TestFilePlanPolicyCRUDAndEncryptedRefusal(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(1700220000, 0).UTC()
+	filter := LibraryFilter{AllLibraries: true}
+
+	// Default policy.
+	def, err := st.LibraryFileManagementPolicy(ctx, "library-local", filter)
+	if err != nil {
+		t.Fatalf("LibraryFileManagementPolicy(default): %v", err)
+	}
+	if def.TagWritebackMode != TagWritebackOff || !def.KeepCurrentRoot || def.CollisionPolicy != OrganizeCollisionFail {
+		t.Fatalf("default policy = %+v", def)
+	}
+
+	// Set and read back.
+	updated, err := st.SetLibraryFileManagementPolicy(ctx, "library-local", FileManagementPolicy{
+		PresetID:                "standard",
+		CustomTemplate:          "{title}[ ({year})]",
+		CollisionPolicy:         OrganizeCollisionSuffix,
+		PruneEmptyDirs:          true,
+		KeepCurrentRoot:         true,
+		TagWritebackMode:        TagWritebackManualOnly,
+		SidecarWritebackEnabled: true,
+	}, filter, now)
+	if err != nil {
+		t.Fatalf("SetLibraryFileManagementPolicy: %v", err)
+	}
+	got, err := st.LibraryFileManagementPolicy(ctx, "library-local", filter)
+	if err != nil {
+		t.Fatalf("LibraryFileManagementPolicy(after set): %v", err)
+	}
+	if got.PresetID != "standard" || got.TagWritebackMode != TagWritebackManualOnly || !got.PruneEmptyDirs || !got.SidecarWritebackEnabled {
+		t.Fatalf("round-trip policy = %+v, want %+v", got, updated)
+	}
+
+	// Encrypted library strictly refuses file management operations.
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE library SET encrypted = 1 WHERE id = 'library-local'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetLibraryFileManagementPolicy(ctx, "library-local", FileManagementPolicy{TagWritebackMode: TagWritebackManualOnly}, filter, now); err == nil || !strings.Contains(err.Error(), "encrypted") {
+		t.Fatalf("SetLibraryFileManagementPolicy on encrypted library = %v, want encrypted refusal", err)
+	}
+	if _, err := st.AuditLibraryDiskHygiene(ctx, "library-local", nil, filter); err == nil || !strings.Contains(err.Error(), "encrypted") {
+		t.Fatalf("AuditLibraryDiskHygiene on encrypted library = %v, want encrypted refusal", err)
+	}
+	if _, err := st.FilePlanPreview(ctx, FilePlanRequest{LibraryID: "library-local", Kind: FilePlanHygiene}, nil, filter); err == nil || !strings.Contains(err.Error(), "encrypted") {
+		t.Fatalf("FilePlanPreview on encrypted library = %v, want encrypted refusal", err)
+	}
+}
+
+func TestFilePlanAuditDiskHygieneAllCategories(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(1700230000, 0).UTC()
+	filter := LibraryFilter{AllLibraries: true}
+
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Policy with template + manual-only tag writeback to trigger naming-drift and tag-drift.
+	if _, err := st.SetLibraryFileManagementPolicy(ctx, "library-local", FileManagementPolicy{
+		CustomTemplate:   "Organized/{title}",
+		TagWritebackMode: TagWritebackManualOnly,
+	}, filter, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Duplicate pair sharing oshash.
+	importFileOnDisk(t, st, "library-local", filepath.Join(root, "dup1.mp4"), "Movie One", "oshash-dup-shared")
+	importFileOnDisk(t, st, "library-local", filepath.Join(root, "dup2.mp4"), "Movie Two", "oshash-dup-shared")
+
+	// Orphan sidecar, junk file, and empty dir.
+	if err := os.WriteFile(filepath.Join(root, "orphan.en.srt"), []byte("orphan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Thumbs.db"), []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "empty-folder"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := &sdk.FileManagementSpec{
+		StorageBacked: true,
+		TagWriteback:  &sdk.TagWritebackSpec{Formats: []string{"mp4"}},
+		HygieneRules: &sdk.DiskHygieneSpec{
+			JunkGlobs:             []string{"Thumbs.db"},
+			FlagUnmatchedSidecars: true,
+		},
+	}
+
+	report, err := st.AuditLibraryDiskHygiene(ctx, "library-local", spec, filter)
+	if err != nil {
+		t.Fatalf("AuditLibraryDiskHygiene: %v", err)
+	}
+
+	for _, cat := range []DiskHygieneCategory{
+		HygieneOrphanSidecars,
+		HygieneEmptyDirs,
+		HygieneJunkFiles,
+		HygieneTagDrift,
+		HygieneNamingDrift,
+		HygieneDuplicates,
+	} {
+		if report.Counts[string(cat)] == 0 {
+			t.Fatalf("expected >0 findings for %q, counts=%+v findings=%+v", cat, report.Counts, report.Findings)
+		}
+	}
+}
+
+func TestFilePlanPreviewApplyHashCheckUndoAndRecentBatches(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(1700240000, 0).UTC()
+	filter := LibraryFilter{AllLibraries: true}
+
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+
+	junk := filepath.Join(root, "Thumbs.db")
+	emptyDir := filepath.Join(root, "unused-dir")
+	if err := os.WriteFile(junk, []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(emptyDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := &sdk.FileManagementSpec{
+		StorageBacked: true,
+		HygieneRules: &sdk.DiskHygieneSpec{
+			JunkGlobs:             []string{"Thumbs.db"},
+			FlagUnmatchedSidecars: true,
+		},
+	}
+
+	req := FilePlanRequest{
+		LibraryID:         "library-local",
+		Kind:              FilePlanHygiene,
+		HygieneCategories: []DiskHygieneCategory{HygieneJunkFiles, HygieneEmptyDirs},
+	}
+	plan1, err := st.FilePlanPreview(ctx, req, spec, filter)
+	if err != nil {
+		t.Fatalf("FilePlanPreview: %v", err)
+	}
+	plan2, err := st.FilePlanPreview(ctx, req, spec, filter)
+	if err != nil {
+		t.Fatalf("FilePlanPreview(2): %v", err)
+	}
+	if plan1.PlanHash == "" || plan1.PlanHash != plan2.PlanHash {
+		t.Fatalf("PlanHash not deterministic: %q vs %q", plan1.PlanHash, plan2.PlanHash)
+	}
+	if len(plan1.Actions) != 2 {
+		t.Fatalf("plan actions = %+v, want 2", plan1.Actions)
+	}
+
+	// Stale/wrong PlanHash is refused.
+	badReq := req
+	badReq.ExpectedPlanHash = "sha256:deadbeef"
+	if _, _, err := st.FilePlanApply(ctx, badReq, spec, filter, now); err == nil {
+		t.Fatal("expected PlanHash mismatch error")
+	}
+
+	// Apply with exact PlanHash.
+	req.ExpectedPlanHash = plan1.PlanHash
+	batch, results, err := st.FilePlanApply(ctx, req, spec, filter, now)
+	if err != nil {
+		t.Fatalf("FilePlanApply: %v", err)
+	}
+	if batch.ID == "" || batch.Affected != 2 || len(results) != 2 {
+		t.Fatalf("apply batch=%+v results=%+v", batch, results)
+	}
+	if _, err := os.Stat(junk); !os.IsNotExist(err) {
+		t.Fatalf("expected junk trashed, stat err=%v", err)
+	}
+	if _, err := os.Stat(emptyDir); !os.IsNotExist(err) {
+		t.Fatalf("expected emptyDir removed, stat err=%v", err)
+	}
+
+	// RecentBatches lists the applied batch.
+	recent, err := st.RecentBatches(ctx, "library-local", 10, filter)
+	if err != nil {
+		t.Fatalf("RecentBatches: %v", err)
+	}
+	if len(recent) == 0 || recent[0].ID != batch.ID || !recent[0].CanUndo {
+		t.Fatalf("RecentBatches = %+v, want head %q CanUndo=true", recent, batch.ID)
+	}
+
+	// UndoBatch restores both the trashed junk file and the removed empty dir!
+	if _, err := st.UndoBatch(ctx, batch.ID, filter, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UndoBatch: %v", err)
+	}
+	assertFileContent(t, junk, "junk")
+	if info, err := os.Stat(emptyDir); err != nil || !info.IsDir() {
+		t.Fatalf("expected emptyDir restored, err=%v", err)
+	}
+}
+
+func TestFilePlanRekeyMediaFileFingerprintTx(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	now := time.Unix(1700250000, 0).UTC()
+
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(root, "track.flac")
+	importFileOnDisk(t, st, "library-local", p, "Track", "oshash-old")
+	oldFP := HashMediaFilePath(p)
+	newFP := "sha256:rekeyed-new-fingerprint-0001"
+
+	// Populate all dependent tables keyed by content_fingerprint / media_fingerprint.
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO media_file_stream(content_fingerprint, stream_index, stream_type, codec)
+		VALUES (?, 0, 'audio', 'flac');
+		INSERT INTO media_file_sidecar_caption(content_fingerprint, rel_path, format, language)
+		VALUES (?, 'track.en.srt', 'srt', 'en');
+		INSERT INTO media_file_font_attachment(content_fingerprint, filename, mime_type)
+		VALUES (?, 'font.ttf', 'font/ttf');
+		INSERT INTO media_embedding(media_fingerprint, embedding_kind, dims, vector, indexed_at_ms)
+		VALUES (?, 'sonic', 4, X'00010203', 1000);
+	`, oldFP, oldFP, oldFP, oldFP); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := st.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	if err := RekeyMediaFileFingerprintTx(ctx, tx, RekeyMediaFileFingerprintParams{
+		OldFingerprint: oldFP,
+		NewFingerprint: newFP,
+		OSHash:         "oshash-new",
+		SizeBytes:      4096,
+		LastTagHash:    "taghash-abc",
+		LastTagSyncAt:  now,
+	}); err != nil {
+		t.Fatalf("RekeyMediaFileFingerprintTx: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotOSHash, gotTagHash string
+	var gotSize, gotSync int64
+	if err := st.catalogR.QueryRowContext(ctx, `
+		SELECT oshash, size_bytes, last_tag_hash, last_tag_sync_ms
+		FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL
+	`, newFP).Scan(&gotOSHash, &gotSize, &gotTagHash, &gotSync); err != nil {
+		t.Fatalf("query new media_file: %v", err)
+	}
+	if gotOSHash != "oshash-new" || gotSize != 4096 || gotTagHash != "taghash-abc" || gotSync != timeToMillis(now) {
+		t.Fatalf("rekeyed row = (%q, %d, %q, %d)", gotOSHash, gotSize, gotTagHash, gotSync)
+	}
+
+	for _, tc := range []struct {
+		table string
+		col   string
+	}{
+		{"media_file_stream", "content_fingerprint"},
+		{"media_file_sidecar_caption", "content_fingerprint"},
+		{"media_file_font_attachment", "content_fingerprint"},
+		{"media_embedding", "media_fingerprint"},
+	} {
+		var oldCount, newCount int
+		if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+tc.table+` WHERE `+tc.col+` = ?`, oldFP).Scan(&oldCount); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+tc.table+` WHERE `+tc.col+` = ?`, newFP).Scan(&newCount); err != nil {
+			t.Fatal(err)
+		}
+		if oldCount != 0 || newCount != 1 {
+			t.Fatalf("%s counts = (old=%d, new=%d), want (0, 1)", tc.table, oldCount, newCount)
+		}
+	}
+}

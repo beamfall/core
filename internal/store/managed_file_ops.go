@@ -716,12 +716,18 @@ type ManagedTrash struct {
 	Kind         string
 }
 
+type managedTrashCompanion struct {
+	OriginalPath string `json:"originalPath"`
+	TrashName    string `json:"trashName"`
+}
+
 type managedTrashManifest struct {
-	ID           string    `json:"id"`
-	OriginalPath string    `json:"originalPath"`
-	TrashPath    string    `json:"trashPath"`
-	Kind         string    `json:"kind"`
-	DeletedAt    time.Time `json:"deletedAt"`
+	ID           string                  `json:"id"`
+	OriginalPath string                  `json:"originalPath"`
+	TrashPath    string                  `json:"trashPath"`
+	Kind         string                  `json:"kind"`
+	DeletedAt    time.Time               `json:"deletedAt"`
+	Companions   []managedTrashCompanion `json:"companions,omitempty"`
 }
 
 // CreateManagedFolder creates one folder beneath an existing Library root.
@@ -836,7 +842,21 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
-		plan = append(plan, organizeMove{mediaID: mediaID, title: title, oldPath: source.Path, newPath: target})
+		unit, err := s.resolveFileUnitLocked(ctx, tx, libraryID, source.Path, nil, nil)
+		if err != nil {
+			return BulkOpBatch{}, err
+		}
+		companions, err := s.planCompanionMoves(unit, target, root)
+		if err != nil {
+			return BulkOpBatch{}, err
+		}
+		plan = append(plan, organizeMove{
+			mediaID:    mediaID,
+			title:      title,
+			oldPath:    source.Path,
+			newPath:    target,
+			companions: companions,
+		})
 	}
 	if len(plan) == 0 {
 		return BulkOpBatch{ID: "", Kind: opKindMove, Affected: 0}, nil
@@ -949,6 +969,33 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	if err != nil {
 		return ManagedTrash{}, err
 	}
+	type trashedCompanionMove struct {
+		originalPath string
+		trashPath    string
+		trashName    string
+		move         managedMove
+	}
+	var companionMoves []trashedCompanionMove
+	if source.Kind == "file" {
+		unit, unitErr := s.resolveFileUnitLocked(ctx, tx, libraryID, source.Path, nil, nil)
+		if unitErr != nil {
+			return ManagedTrash{}, unitErr
+		}
+		for i, c := range unit.Companions {
+			trashName := fmt.Sprintf("%03d-%s", i, filepath.Base(c.Path))
+			cTrashPath := filepath.Join(trashDir, "companions", trashName)
+			cMove, prepErr := s.prepareManagedMove(c.Path, cTrashPath)
+			if prepErr != nil {
+				return ManagedTrash{}, prepErr
+			}
+			companionMoves = append(companionMoves, trashedCompanionMove{
+				originalPath: c.Path,
+				trashPath:    cTrashPath,
+				trashName:    trashName,
+				move:         cMove,
+			})
+		}
+	}
 	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return ManagedTrash{}, err
 	}
@@ -959,6 +1006,12 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	}
 	if err := os.MkdirAll(trashDir, 0o700); err != nil {
 		return ManagedTrash{}, err
+	}
+	if len(companionMoves) > 0 {
+		if err := os.MkdirAll(filepath.Join(trashDir, "companions"), 0o700); err != nil {
+			_ = os.RemoveAll(trashDir)
+			return ManagedTrash{}, err
+		}
 	}
 	moved := false
 	defer func() {
@@ -975,12 +1028,20 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	// makes it restorable. The reverse order left a window in which a renamed entry
 	// had no manifest at all: invisible to both RestoreManagedPath and the sweep,
 	// i.e. an unrecoverable orphan.
+	manifestCompanions := make([]managedTrashCompanion, len(companionMoves))
+	for i, cm := range companionMoves {
+		manifestCompanions[i] = managedTrashCompanion{
+			OriginalPath: cm.originalPath,
+			TrashName:    cm.trashName,
+		}
+	}
 	manifest := managedTrashManifest{
 		ID:           trashID,
 		OriginalPath: source.Path,
 		TrashPath:    trashPath,
 		Kind:         source.Kind,
 		DeletedAt:    now.UTC(),
+		Companions:   manifestCompanions,
 	}
 	if err := writeManagedTrashManifest(trashDir, manifest); err != nil {
 		return ManagedTrash{}, err
@@ -989,12 +1050,31 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 		return ManagedTrash{}, err
 	}
 	moved = true
+	movedCompanions := 0
+	for _, cm := range companionMoves {
+		if err := executeManagedMove(cm.move, cm.originalPath, cm.trashPath); err != nil {
+			for j := movedCompanions - 1; j >= 0; j-- {
+				_ = executeManagedMove(companionMoves[j].move, companionMoves[j].trashPath, companionMoves[j].originalPath)
+			}
+			if rbErr := executeManagedMove(move, trashPath, source.Path); rbErr == nil {
+				moved = false
+			}
+			return ManagedTrash{}, err
+		}
+		movedCompanions++
+	}
 	// unwind returns the entry to its original path when a later step fails. When
 	// that succeeds the manifest describes an entry that is no longer trashed, so
 	// clearing moved lets the deferred cleanup discard the whole record; when it
 	// fails the entry is still in the trash and the record MUST survive.
 	unwind := func() {
-		if err := executeManagedMove(move, trashPath, source.Path); err == nil {
+		allRestored := true
+		for j := movedCompanions - 1; j >= 0; j-- {
+			if err := executeManagedMove(companionMoves[j].move, companionMoves[j].trashPath, companionMoves[j].originalPath); err != nil {
+				allRestored = false
+			}
+		}
+		if err := executeManagedMove(move, trashPath, source.Path); err == nil && allRestored {
 			moved = false
 		}
 	}
@@ -1381,14 +1461,64 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err := sameManagedRoot(libraryRoot, root); err != nil {
 		return ManagedPath{}, rollback(err)
 	}
+	type restoredCompanion struct {
+		trashRel string
+		origRel  string
+		move     managedMove
+	}
+	var restoredCompanions []restoredCompanion
+	rollbackAll := func(cause error) error {
+		for j := len(restoredCompanions) - 1; j >= 0; j-- {
+			rc := restoredCompanions[j]
+			_ = executeManagedMoveInRoot(rc.move, libraryRoot, rc.origRel, rc.trashRel)
+		}
+		return rollback(cause)
+	}
+	for _, c := range manifest.Companions {
+		if c.OriginalPath == "" || c.TrashName == "" {
+			continue
+		}
+		if !pathWithinRoot(root, c.OriginalPath) || isManagedTrashInternal(root, c.OriginalPath) {
+			return ManagedPath{}, rollbackAll(ValidationError("companion restore target escapes the library root"))
+		}
+		cOrigRel, relErr := managedRootRelative(root, c.OriginalPath)
+		if relErr != nil {
+			return ManagedPath{}, rollbackAll(relErr)
+		}
+		cTrashRel := filepath.Join(trashDirRel, "companions", c.TrashName)
+		if _, statErr := libraryRoot.Lstat(cTrashRel); errors.Is(statErr, os.ErrNotExist) {
+			continue
+		} else if statErr != nil {
+			return ManagedPath{}, rollbackAll(statErr)
+		}
+		if err := libraryRoot.MkdirAll(filepath.Dir(cOrigRel), 0o755); err != nil {
+			return ManagedPath{}, rollbackAll(err)
+		}
+		cMove, prepErr := s.prepareManagedMove(filepath.Join(trashDir, "companions", c.TrashName), c.OriginalPath)
+		if prepErr != nil {
+			return ManagedPath{}, rollbackAll(prepErr)
+		}
+		if err := executeManagedMoveInRoot(cMove, libraryRoot, cTrashRel, cOrigRel); err != nil {
+			return ManagedPath{}, rollbackAll(err)
+		}
+		restoredCompanions = append(restoredCompanions, restoredCompanion{
+			trashRel: cTrashRel,
+			origRel:  cOrigRel,
+			move:     cMove,
+		})
+	}
 	foldCase := s.managedPathFoldsCase(manifest.OriginalPath)
 	for _, path := range aliases.spellings(manifest.OriginalPath) {
 		if err := restoreManagedMediaTx(ctx, tx, path, manifest.Kind, foldCase, now); err != nil {
-			return ManagedPath{}, rollback(err)
+			return ManagedPath{}, rollbackAll(err)
 		}
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
-		return ManagedPath{}, rollback(err)
+		return ManagedPath{}, rollbackAll(err)
+	}
+	// Clean up empty companions subdir if present.
+	if len(manifest.Companions) > 0 {
+		_ = pinned.dir.Remove("companions")
 	}
 	// The manifest and the metadata a share client left beside it (.DS_Store,
 	// Thumbs.db) are removed through the validated directory's own handle, so
@@ -1579,28 +1709,65 @@ func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live Li
 	if err != nil {
 		return ManagedPath{}, err
 	}
+	var companions []companionMovePlan
+	if source.Kind == "file" {
+		unit, unitErr := s.resolveFileUnitLocked(ctx, tx, libraryID, source.Path, nil, nil)
+		if unitErr != nil {
+			return ManagedPath{}, unitErr
+		}
+		companions, err = s.planCompanionMoves(unit, target, root)
+		if err != nil {
+			return ManagedPath{}, err
+		}
+	}
 	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return ManagedPath{}, err
 	}
 	if err := executeManagedMove(move, source.Path, target); err != nil {
 		return ManagedPath{}, err
 	}
+	movedCompanions := 0
+	rollbackRename := func() {
+		for j := movedCompanions - 1; j >= 0; j-- {
+			_ = executeManagedMove(companions[j].move, companions[j].newPath, companions[j].oldPath)
+		}
+		_ = executeManagedMove(move, target, source.Path)
+	}
+	renamedRels := make([][2]string, 0, len(companions))
+	for _, c := range companions {
+		if err := executeManagedMove(c.move, c.oldPath, c.newPath); err != nil {
+			rollbackRename()
+			return ManagedPath{}, err
+		}
+		movedCompanions++
+		if c.oldRel != c.newRel {
+			renamedRels = append(renamedRels, [2]string{c.oldRel, c.newRel})
+		}
+	}
 	foldCase := s.managedPathFoldsCase(source.Path)
 	oldPaths, newPaths := aliases.spellings(source.Path), aliases.spellings(target)
 	for i := range min(len(oldPaths), len(newPaths)) {
 		if err := updateManagedMediaPathsTx(ctx, tx, oldPaths[i], newPaths[i], source.Kind, foldCase); err != nil {
-			_ = executeManagedMove(move, target, source.Path)
+			rollbackRename()
 			return ManagedPath{}, err
+		}
+	}
+	if source.Kind == "file" && len(renamedRels) > 0 {
+		for _, newPath := range newPaths {
+			if err := updateSidecarCaptionRelPathsTx(ctx, tx, newPath, renamedRels); err != nil {
+				rollbackRename()
+				return ManagedPath{}, err
+			}
 		}
 	}
 	if source.Kind == "folder" {
 		if err := s.migrateFolderMetadataOnMoveTx(ctx, tx, libraryID, libraryID, root, root, source.Path, target, time.Now().UTC()); err != nil {
-			_ = executeManagedMove(move, target, source.Path)
+			rollbackRename()
 			return ManagedPath{}, err
 		}
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
-		_ = executeManagedMove(move, target, source.Path)
+		rollbackRename()
 		return ManagedPath{}, err
 	}
 	return ManagedPath{Path: target, Kind: source.Kind}, nil

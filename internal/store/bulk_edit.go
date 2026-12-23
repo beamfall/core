@@ -362,6 +362,13 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	pathItems, err := batchPathItemsTx(ctx, tx, batchID)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	if err := s.verifyPathItemsScopeTx(ctx, pathItems, filter, live); err != nil {
+		return BulkOpBatch{}, err
+	}
 	// Check every item before replaying any, so a hidden item refuses the
 	// undo before a file move or a resurrection runs.
 	eligible := items[:0]
@@ -376,6 +383,14 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 
 	reverted := 0
+	// Recreate any pruned empty directories before moving files back.
+	if len(pathItems) > 0 {
+		n, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, true, now)
+		if err != nil {
+			return BulkOpBatch{}, err
+		}
+		reverted += n
+	}
 	// Realtime events to emit per reverted item, AFTER the catalog tx commits
 	// (see the emit loop below). A field/path-state undo (bulk edit, organize,
 	// move) restores prior values on a still-present Media → media.updated. A
@@ -406,7 +421,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
-		case opKindOrganize, opKindMove:
+		case opKindOrganize, opKindMove, opKindFileRename:
 			move, moved, err := s.undoFileMoveItemTx(ctx, tx, item)
 			if moved {
 				diskMoves = append(diskMoves, move)
@@ -430,10 +445,21 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 				return fail(err)
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
+		case opKindFileTrash, opKindFileHygiene, opKindFileWriteTags:
+			// Handled via op_batch_path_item below.
 		default:
 			return fail(ValidationError("unknown batch kind"))
 		}
 		reverted++
+	}
+	// Replay non-rmdir path items (renames, moves, trashed files) after media
+	// moves have vacated any colliding targets.
+	if len(pathItems) > 0 {
+		n, err := s.replayPathItemsUndoTx(ctx, tx, pathItems, false, now)
+		if err != nil {
+			return fail(err)
+		}
+		reverted += n
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return fail(err)
