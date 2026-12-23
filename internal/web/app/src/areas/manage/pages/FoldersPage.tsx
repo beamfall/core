@@ -112,6 +112,7 @@ export function FoldersPage({ renameEnabled }: { renameEnabled: boolean }) {
     typesFailed && !types.length ? null : types,
     plugins,
     false,
+    true,
   );
   const renderRow = ({ library, controls, plugin }: (typeof rows)[number]) => (
     <LibraryRow

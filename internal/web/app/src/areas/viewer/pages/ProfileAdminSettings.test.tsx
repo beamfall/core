@@ -76,7 +76,8 @@ function server({
       if (query.includes("subtitleLanguages: $subtitleLanguages")) await subtitleSave;
       if (rejectSave) return Response.json({ errors: [{ message: "Server refusal" }] });
       const profile = profiles.find((p) => p.id === variables.profileID);
-      if (!profile || !active)
+      // A person's own track preferences need no Admin Session (ownTrackPreferenceWrite).
+      if (!profile || (!active && !query.includes("subtitleLanguages: $subtitleLanguages")))
         return Response.json({ errors: [{ message: "admin session required" }] });
       if (query.includes("entryPIN: $entryPIN")) profile.entryPinSet = true;
       if (query.includes("subtitleLanguages: $subtitleLanguages")) {
@@ -130,7 +131,7 @@ describe("Own profile PIN and subtitle languages", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("requires an Admin Session before reading or displaying settings", async () => {
+  it("asks for the admin password for the PIN only, and saves subtitle languages without it", async () => {
     const user = userEvent.setup();
     const { fetcher, writes } = server({ active: false });
     renderPage();
@@ -138,11 +139,16 @@ describe("Own profile PIN and subtitle languages", () => {
 
     expect(await screen.findByText("Admin password needed")).toBeInTheDocument();
     expect(screen.queryByLabelText("New PIN")).not.toBeInTheDocument();
-    expect(
-      screen.queryByLabelText(STRINGS.en.manageProfileSubtitleLanguages),
-    ).not.toBeInTheDocument();
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(writes).toEqual([]);
+    expect(fetcher.mock.calls.some(([, init]) => String(init?.body).includes("entryPinSet"))).toBe(
+      false,
+    );
+
+    const field = await screen.findByLabelText(STRINGS.en.manageProfileSubtitleLanguages);
+    await user.clear(field);
+    await user.type(field, "es");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Subtitle languages saved.")).toBeInTheDocument();
+    expect(writes).toEqual([{ profileID: "adult-a", subtitleLanguages: ["es"] }]);
   });
 
   it("shows the stored PIN status and changes only the current profile's PIN", async () => {

@@ -13,7 +13,7 @@ export const areaSplitSettingsStrings = {
     profileAdminSettingsTitle: "Profile PIN and subtitle languages",
     profileAdminSettingsLead:
       "Set the PIN asked for when switching to your profile, and the subtitles you prefer.",
-    profileAdminSettingsGate: "Changing these needs the admin password.",
+    profileAdminSettingsGate: "Changing your profile PIN needs the admin password.",
   },
   fr: {
     foldersSetupHint: "Pour ajouter ou retirer un dossier,",
@@ -26,7 +26,8 @@ export const areaSplitSettingsStrings = {
     profileAdminSettingsTitle: "Code PIN du profil et langues de sous-titres",
     profileAdminSettingsLead:
       "Définissez le PIN demandé pour passer à votre profil et les sous-titres que vous préférez.",
-    profileAdminSettingsGate: "Le mot de passe administrateur est requis pour les modifier.",
+    profileAdminSettingsGate:
+      "Le mot de passe administrateur est requis pour modifier le PIN de votre profil.",
   },
   de: {
     foldersSetupHint: "Um einen Ordner hinzuzufügen oder zu entfernen,",
@@ -39,7 +40,7 @@ export const areaSplitSettingsStrings = {
     profileAdminSettingsTitle: "Profil-PIN und Untertitelsprachen",
     profileAdminSettingsLead:
       "Lege die PIN für den Wechsel zu deinem Profil und deine bevorzugten Untertitel fest.",
-    profileAdminSettingsGate: "Zum Ändern ist das Admin-Passwort nötig.",
+    profileAdminSettingsGate: "Zum Ändern deiner Profil-PIN ist das Admin-Passwort nötig.",
   },
   es: {
     foldersSetupHint: "Para añadir o quitar una carpeta,",
@@ -52,7 +53,8 @@ export const areaSplitSettingsStrings = {
     profileAdminSettingsTitle: "PIN del perfil e idiomas de subtítulos",
     profileAdminSettingsLead:
       "Define el PIN que se pide al cambiar a tu perfil y los subtítulos que prefieres.",
-    profileAdminSettingsGate: "Para cambiarlos se necesita la contraseña de administrador.",
+    profileAdminSettingsGate:
+      "Para cambiar el PIN de tu perfil se necesita la contraseña de administrador.",
   },
   pt: {
     foldersSetupHint: "Para adicionar ou remover uma pasta,",
@@ -65,6 +67,7 @@ export const areaSplitSettingsStrings = {
     profileAdminSettingsTitle: "PIN do perfil e idiomas de legenda",
     profileAdminSettingsLead:
       "Defina o PIN pedido ao mudar para o seu perfil e as legendas que você prefere.",
-    profileAdminSettingsGate: "Para alterá-los, é necessária a senha de administrador.",
+    profileAdminSettingsGate:
+      "Para alterar o PIN do seu perfil, é necessária a senha de administrador.",
   },
 };

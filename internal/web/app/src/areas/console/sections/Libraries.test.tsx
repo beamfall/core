@@ -1379,6 +1379,8 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     expect(scanLibrary).toHaveBeenCalledWith("local", "/films");
     expect(scanLibrary).toHaveBeenCalledWith("feed", "/downloads");
     expect(scanLibrary).toHaveBeenCalledTimes(2);
+    // The feed's own settings stay on the Sources page alone.
+    expect(screen.queryByText("Shows")).toBeNull();
   });
 
   it("offers source setup on an empty Sources page even when file libraries exist", async () => {

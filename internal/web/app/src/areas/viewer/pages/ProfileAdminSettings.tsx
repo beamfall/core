@@ -21,9 +21,9 @@ interface SettingsSaveState {
 }
 
 // An adult's own entry PIN and subtitle languages (CORE-5036). The server saves
-// both only in an Admin Session, so the password prompt opens in place, and only
-// once the person asks to change them. Another Profile's PIN is set on the
-// Profiles page of the server settings.
+// the PIN only in an Admin Session, so its password prompt opens in place, once
+// the person opens these settings. The languages need no password. Another
+// Profile's PIN is set on the Profiles page of the server settings.
 export function ProfileAdminSettings() {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -41,72 +41,29 @@ export function ProfileAdminSettings() {
         {t(open ? "consoleProfilesDone" : "manageProfileSettingsOpen")}
       </Button>
       {open && (
-        <AdminGate
-          copy={{
-            title: "manageLockedTitle",
-            lead: "profileAdminSettingsGate",
-            submit: "manageUnlockSubmit",
-          }}
-        >
-          <SettingsForms saving={saving} setSaving={setSaving} />
-        </AdminGate>
+        <div className="space-y-6">
+          <SubtitleSettings saving={saving} setSaving={setSaving} />
+          <AdminGate
+            copy={{
+              title: "manageLockedTitle",
+              lead: "profileAdminSettingsGate",
+              submit: "manageUnlockSubmit",
+            }}
+          >
+            <EntryPinSettings saving={saving} setSaving={setSaving} />
+          </AdminGate>
+        </div>
       )}
     </div>
   );
 }
 
-function SettingsForms({ saving, setSaving }: SettingsSaveState) {
+function SubtitleSettings({ saving, setSaving }: SettingsSaveState) {
   const t = useT();
-  const { session, refreshProfiles } = useSession();
-  const { data, loading, failed, refresh } = useAsync(fetchProfileEntryPins);
+  const { session } = useSession();
   const current = useAsync(fetchCurrentSession);
-  // The roster refresh can hide the form after its write succeeds.
-  const [pinSaved, setPinSaved] = useState(false);
-  const own = data?.find(
-    (profile) =>
-      profile.id === session?.profileID &&
-      profile.kind === "adult" &&
-      typeof profile.entryPinSet === "boolean",
-  );
-
   return (
-    <div className="space-y-6">
-      <section
-        className="space-y-3"
-        aria-labelledby="profile-entry-pin-heading"
-        data-setting="settings.profile.entryPin"
-      >
-        <h3 id="profile-entry-pin-heading" className="text-sm font-semibold">
-          {t("manageProfileEntryPin")}
-        </h3>
-        <p className="text-sm text-muted-foreground">{t("manageProfileEntryPinHelp")}</p>
-        {loading && !data && <p className="text-sm text-muted-foreground">{t("loading")}</p>}
-        {failed && (
-          <>
-            <ErrorLine message={t("consoleProfilesUnavailable")} />
-            <Button variant="outline" size="sm" onClick={() => void refresh()}>
-              {t("tryAgain")}
-            </Button>
-          </>
-        )}
-        {!failed && own && (
-          <EntryPinForm
-            key={own.id}
-            profileID={own.id}
-            pinSet={own.entryPinSet === true}
-            busy={saving}
-            setBusy={setSaving}
-            onSaved={async () => {
-              setPinSaved(true);
-              await Promise.all([refresh(), refreshProfiles(own.id).catch(() => undefined)]);
-            }}
-          />
-        )}
-        {!loading && !failed && data && !own && (
-          <p className="text-sm text-muted-foreground">{t("manageProfileEntryPinUnavailable")}</p>
-        )}
-        {pinSaved && <p role="status">{t("restrictionsPinSaved")}</p>}
-      </section>
+    <div className="space-y-2">
       {current.loading && <p className="text-sm text-muted-foreground">{t("loading")}</p>}
       {current.failed && (
         <>
@@ -126,6 +83,59 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
         />
       )}
     </div>
+  );
+}
+
+function EntryPinSettings({ saving, setSaving }: SettingsSaveState) {
+  const t = useT();
+  const { session, refreshProfiles } = useSession();
+  const { data, loading, failed, refresh } = useAsync(fetchProfileEntryPins);
+  // The roster refresh can hide the form after its write succeeds.
+  const [pinSaved, setPinSaved] = useState(false);
+  const own = data?.find(
+    (profile) =>
+      profile.id === session?.profileID &&
+      profile.kind === "adult" &&
+      typeof profile.entryPinSet === "boolean",
+  );
+
+  return (
+    <section
+      className="space-y-3"
+      aria-labelledby="profile-entry-pin-heading"
+      data-setting="settings.profile.entryPin"
+    >
+      <h3 id="profile-entry-pin-heading" className="text-sm font-semibold">
+        {t("manageProfileEntryPin")}
+      </h3>
+      <p className="text-sm text-muted-foreground">{t("manageProfileEntryPinHelp")}</p>
+      {loading && !data && <p className="text-sm text-muted-foreground">{t("loading")}</p>}
+      {failed && (
+        <>
+          <ErrorLine message={t("consoleProfilesUnavailable")} />
+          <Button variant="outline" size="sm" onClick={() => void refresh()}>
+            {t("tryAgain")}
+          </Button>
+        </>
+      )}
+      {!failed && own && (
+        <EntryPinForm
+          key={own.id}
+          profileID={own.id}
+          pinSet={own.entryPinSet === true}
+          busy={saving}
+          setBusy={setSaving}
+          onSaved={async () => {
+            setPinSaved(true);
+            await Promise.all([refresh(), refreshProfiles(own.id).catch(() => undefined)]);
+          }}
+        />
+      )}
+      {!loading && !failed && data && !own && (
+        <p className="text-sm text-muted-foreground">{t("manageProfileEntryPinUnavailable")}</p>
+      )}
+      {pinSaved && <p role="status">{t("restrictionsPinSaved")}</p>}
+    </section>
   );
 }
 
