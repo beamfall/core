@@ -14,6 +14,14 @@ describe("plainText", () => {
     expect(plainText("<ul><li>One</li><li>Two</li></ul>")).toBe("One\n\nTwo");
   });
 
+  it("keeps table cells apart", () => {
+    expect(
+      plainText(
+        "<table><tr><th>Episode</th><td>12</td></tr><tr><th>Host</th><td>Ann</td></tr></table>",
+      ),
+    ).toBe("Episode 12\n\nHost Ann");
+  });
+
   it("decodes character references without markup", () => {
     expect(plainText("Tom &amp; Jerry&#39;s caf&eacute;")).toBe("Tom & Jerry's café");
   });

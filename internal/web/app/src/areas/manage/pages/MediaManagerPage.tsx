@@ -284,35 +284,51 @@ export function MediaManagerPage() {
   }, []);
 
   const loadItems = useCallback(
-    async (offset = 0, limit = ITEMS_PAGE) => {
+    async (offset = 0, count = ITEMS_PAGE) => {
       if (!libraryID) return;
       // A slower answer for an earlier folder, filter or search is dropped.
       const request = ++itemsRequest.current;
       if (offset === 0) setLoadingItems(true);
       setLoadingMore(offset > 0);
       setMoreFailed(false);
-      try {
-        const res = await fetchMediaManagerItems({
-          libraryID,
-          folderPath: selectedFolder || undefined,
-          includeSubfolders,
-          filter,
-          search: search.trim() || undefined,
-          limit,
-          offset,
-        });
-        if (request !== itemsRequest.current) return;
+      const loaded: MediaManagerItemInfo[] = [];
+      let next = offset;
+      let total = 0;
+      const show = () => {
         setItems((prev) => {
-          if (offset === 0) return res.items;
-          const known = new Set(prev.map((item) => item.id));
-          return [...prev, ...res.items.filter((item) => !known.has(item.id))];
+          const rows = new Map((offset === 0 ? [] : prev).map((item) => [item.id, item]));
+          for (const item of loaded) if (!rows.has(item.id)) rows.set(item.id, item);
+          return [...rows.values()];
         });
-        setNextOffset(offset + res.items.length);
-        setTotalItems(res.total);
+        setNextOffset(next);
+        setTotalItems(total);
+      };
+      try {
+        // The server caps one answer, so a long list takes several requests.
+        while (next < offset + count) {
+          const res = await fetchMediaManagerItems({
+            libraryID,
+            folderPath: selectedFolder || undefined,
+            includeSubfolders,
+            filter,
+            search: search.trim() || undefined,
+            limit: Math.min(offset + count - next, ITEMS_MAX),
+            offset: next,
+          });
+          if (request !== itemsRequest.current) return;
+          loaded.push(...res.items);
+          next += res.items.length;
+          total = res.total;
+          if (res.items.length === 0 || next >= total) break;
+        }
+        show();
       } catch {
         if (request !== itemsRequest.current) return;
         // A failed later page keeps what is on screen, so it can be asked for again.
-        if (offset === 0) {
+        if (loaded.length > 0) {
+          show();
+          setMoreFailed(true);
+        } else if (offset === 0) {
           setItems([]);
           setTotalItems(0);
         } else {
@@ -343,8 +359,7 @@ export function MediaManagerPage() {
 
   const refreshWorkspace = useCallback(async () => {
     // Reload everything already shown, so acting on a late item keeps its place.
-    const shown = Math.min(Math.max(nextOffset, ITEMS_PAGE), ITEMS_MAX);
-    await Promise.all([loadTree(libraryID), loadItems(0, shown)]);
+    await Promise.all([loadTree(libraryID), loadItems(0, Math.max(nextOffset, ITEMS_PAGE))]);
   }, [libraryID, loadTree, loadItems, nextOffset]);
 
   const toggleExpand = (path: string) => {

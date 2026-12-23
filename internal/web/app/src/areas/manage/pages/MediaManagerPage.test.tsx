@@ -306,13 +306,16 @@ describe("MediaManagerPage", () => {
     await waitFor(() => expect(restoreMedia).toHaveBeenCalledWith("m-1"));
   });
 
+  // Rows repeat so a full page stays cheap to render: files 0 to 4 fill the first
+  // 120, then 120 to 124 follow. The request ranges are what these tests check.
+  const page = (from: number, count: number) =>
+    Array.from({ length: count }, (_, index) => {
+      const at = from + index;
+      const file = at < 120 ? at % 5 : at;
+      return { ...SAMPLE_ITEMS[0], id: `media-page-${file}`, title: `File ${file}` };
+    });
+
   it("loads the files past the first page", async () => {
-    const page = (from: number, count: number) =>
-      Array.from({ length: count }, (_, index) => ({
-        ...SAMPLE_ITEMS[0],
-        id: `media-page-${from + index}`,
-        title: `File ${from + index}`,
-      }));
     vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ offset }) =>
       offset ? { items: page(120, 5), total: 125 } : { items: page(0, 120), total: 125 },
     );
@@ -323,20 +326,14 @@ describe("MediaManagerPage", () => {
         </I18nProvider>
       </MemoryRouter>,
     );
-    expect(await screen.findByText("120 of 125 items")).toBeInTheDocument();
+    expect(await screen.findByText("5 of 125 items")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-    expect(await screen.findByText("125 of 125 items")).toBeInTheDocument();
+    expect(await screen.findByText("10 of 125 items")).toBeInTheDocument();
     expect(screen.getByText("File 124")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   });
 
   it("says when a later page fails, and keeps every loaded file on a refresh", async () => {
-    const page = (from: number, count: number) =>
-      Array.from({ length: count }, (_, index) => ({
-        ...SAMPLE_ITEMS[0],
-        id: `media-page-${from + index}`,
-        title: `File ${from + index}`,
-      }));
     let fail = true;
     vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ offset = 0, limit = 120 }) => {
       if (offset > 0 && fail) throw new Error("offline");
@@ -344,14 +341,14 @@ describe("MediaManagerPage", () => {
     });
     vi.mocked(trashMedia).mockResolvedValue(undefined);
     renderPage();
-    expect(await screen.findByText("120 of 125 items")).toBeInTheDocument();
+    expect(await screen.findByText("5 of 125 items")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(await screen.findByText("Could not load more items. Try again.")).toBeInTheDocument();
-    expect(screen.getByText("File 119")).toBeInTheDocument();
+    expect(screen.getByText("File 4")).toBeInTheDocument();
 
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-    expect(await screen.findByText("125 of 125 items")).toBeInTheDocument();
+    expect(await screen.findByText("10 of 125 items")).toBeInTheDocument();
     expect(screen.queryByText("Could not load more items. Try again.")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
@@ -361,6 +358,39 @@ describe("MediaManagerPage", () => {
       ),
     );
     expect(await screen.findByText("File 124")).toBeInTheDocument();
+  });
+
+  it("refreshes a list longer than one server answer in several requests", async () => {
+    // Five distinct files stand in for 510 rows: the request ranges are what matter here.
+    const row = (index: number) => ({
+      ...SAMPLE_ITEMS[0],
+      id: `media-page-${index % 5}`,
+      title: `File ${index % 5}`,
+    });
+    vi.mocked(fetchMediaManagerItems).mockImplementation(async ({ offset = 0, limit = 120 }) => {
+      // The first "Load more" answer carries the rest, to reach the end in one step.
+      const count = offset === 120 ? 390 : Math.min(limit, 510 - offset);
+      return { items: Array.from({ length: count }, (_, i) => row(offset + i)), total: 510 };
+    });
+    vi.mocked(trashMedia).mockResolvedValue(undefined);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument(),
+    );
+    vi.mocked(fetchMediaManagerItems).mockClear();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Move to trash/ })[0]);
+    await waitFor(() => expect(fetchMediaManagerItems).toHaveBeenCalledTimes(2));
+    expect(fetchMediaManagerItems).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ offset: 0, limit: 500 }),
+    );
+    expect(fetchMediaManagerItems).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ offset: 500, limit: 10 }),
+    );
+    expect(await screen.findByText("File 4")).toBeInTheDocument();
   });
 
   it("supports multi-select dry-run move with companion sidecars and smart upload", async () => {

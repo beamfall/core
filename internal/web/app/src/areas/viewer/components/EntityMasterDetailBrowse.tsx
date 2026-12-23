@@ -969,9 +969,13 @@ function DetailInspectorPane({
       ? t("entityDetailItemCount", { count: item.engagement.totalCount })
       : "";
 
-  const overview = plainTextLine(
-    media?.summary?.trim() || entityText?.overview || item.summary?.trim() || "",
-  );
+  // textOverview has already decoded the entity's text; a second pass would drop
+  // escaped markup that is meant to be read.
+  const mediaSummary = media?.summary?.trim();
+  const overview =
+    !mediaSummary && entityText?.overview
+      ? entityText.overview.replace(/\s+/g, " ")
+      : plainTextLine(mediaSummary || item.summary?.trim() || "");
 
   const mergedSlots = {
     ...item.artworkSlots,

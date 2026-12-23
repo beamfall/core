@@ -7,6 +7,13 @@ const COMMENT = /<!--[\s\S]*?-->/g;
 const ENTITY = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][\da-z]{1,30});/gi;
 const PARAGRAPH = /^<\/?(?:blockquote|center|div|dl|figure|h[1-6]|hr|ol|p|pre|section|table|ul)\b/i;
 const LINE = /^<(?:br|\/?(?:dd|dt|li|tr))\b/i;
+const CELL = /^<\/?t[dh]\b/i;
+
+function separator(tag: string): string {
+  if (PARAGRAPH.test(tag)) return "\n\n";
+  if (LINE.test(tag)) return "\n";
+  return CELL.test(tag) ? " " : "";
+}
 
 let decoder: HTMLTextAreaElement | undefined;
 
@@ -33,7 +40,7 @@ export function plainText(value: string): string {
       ? stripped
           // Source line breaks inside HTML are only spaces.
           .replace(/\s+/g, " ")
-          .replace(TAG, (tag) => (PARAGRAPH.test(tag) ? "\n\n" : LINE.test(tag) ? "\n" : ""))
+          .replace(TAG, separator)
       : stripped
   ).replace(ENTITY, decodeEntity);
   if (!markup) return text;
