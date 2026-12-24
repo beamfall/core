@@ -21,6 +21,8 @@ export const restrictionsSetupStrings = {
     restrictionsPinMismatch: "The two PINs don't match.",
     restrictionsPinSaved: "PIN saved.",
     restrictionsPinNotSaved: "The PIN was not saved. Try again.",
+    restrictionsPinNeedsAdmin:
+      "Only the server owner can set this PIN, after unlocking Server with the admin password.",
     restrictionsPinNoRevealPath: "This profile can't have a Restrictions PIN.",
     restrictionsLibrariesLink: "Choose restricted Libraries in Server › Libraries",
     libraryRestrictedLabel: "Restricted",
@@ -70,6 +72,8 @@ export const restrictionsSetupStrings = {
     restrictionsPinMismatch: "Les deux PIN ne correspondent pas.",
     restrictionsPinSaved: "PIN enregistré.",
     restrictionsPinNotSaved: "Le PIN n’a pas été enregistré. Réessayez.",
+    restrictionsPinNeedsAdmin:
+      "Seul le propriétaire du serveur peut définir ce PIN, après avoir déverrouillé Serveur avec le mot de passe administrateur.",
     restrictionsPinNoRevealPath: "Ce profil ne peut pas avoir de PIN de restriction.",
     restrictionsLibrariesLink: "Choisir les bibliothèques restreintes dans Serveur › Bibliothèques",
     libraryRestrictedLabel: "Restreinte",
@@ -120,6 +124,8 @@ export const restrictionsSetupStrings = {
     restrictionsPinMismatch: "Die beiden PINs stimmen nicht überein.",
     restrictionsPinSaved: "PIN gespeichert.",
     restrictionsPinNotSaved: "Die PIN wurde nicht gespeichert. Versuchen Sie es erneut.",
+    restrictionsPinNeedsAdmin:
+      "Nur der Eigentümer des Servers kann diese PIN festlegen, nachdem er Server mit dem Admin-Passwort entsperrt hat.",
     restrictionsPinNoRevealPath: "Dieses Profil kann keine Einschränkungs-PIN haben.",
     restrictionsLibrariesLink: "Eingeschränkte Mediatheken in Server › Bibliotheken wählen",
     libraryRestrictedLabel: "Eingeschränkt",
@@ -170,6 +176,8 @@ export const restrictionsSetupStrings = {
     restrictionsPinMismatch: "Los dos PIN no coinciden.",
     restrictionsPinSaved: "PIN guardado.",
     restrictionsPinNotSaved: "No se guardó el PIN. Inténtalo de nuevo.",
+    restrictionsPinNeedsAdmin:
+      "Solo el propietario del servidor puede establecer este PIN, tras desbloquear Servidor con la contraseña de administrador.",
     restrictionsPinNoRevealPath: "Este perfil no puede tener un PIN de restricción.",
     restrictionsLibrariesLink: "Elegir bibliotecas restringidas en Servidor › Bibliotecas",
     libraryRestrictedLabel: "Restringida",
@@ -220,6 +228,8 @@ export const restrictionsSetupStrings = {
     restrictionsPinMismatch: "Os dois PIN não coincidem.",
     restrictionsPinSaved: "PIN guardado.",
     restrictionsPinNotSaved: "O PIN não foi guardado. Tente novamente.",
+    restrictionsPinNeedsAdmin:
+      "Só o proprietário do servidor pode definir este PIN, depois de desbloquear Servidor com a senha de administrador.",
     restrictionsPinNoRevealPath: "Este perfil não pode ter um PIN de restrição.",
     restrictionsLibrariesLink: "Escolher bibliotecas restritas em Servidor › Bibliotecas",
     libraryRestrictedLabel: "Restrita",

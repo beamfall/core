@@ -99,6 +99,22 @@ describe("Restrictions PIN setup (CORE-2463)", () => {
     );
   });
 
+  it("says who can set the PIN when the server asks for an Admin Session, and keeps the entry", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setRevealPin).mockRejectedValue(new Error("admin session required"));
+    withSession(false, false);
+    renderPage();
+
+    await user.type(screen.getByLabelText("New PIN"), "135790");
+    await user.type(screen.getByLabelText("Confirm PIN"), "135790");
+    await user.click(screen.getByRole("button", { name: "Set PIN" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only the server owner can set this PIN, after unlocking Server with the admin password.",
+    );
+    expect(screen.getByLabelText("New PIN")).toHaveValue("135790");
+  });
+
   it("warns about TV-incompatible digits without blocking setup", async () => {
     const user = userEvent.setup();
     withSession(false, false);

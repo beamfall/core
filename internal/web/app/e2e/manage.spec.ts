@@ -646,11 +646,14 @@ test.describe("manage", () => {
   });
 
   // CORE-2463: with no Restrictions PIN the Settings card offers Set PIN instead of an
-  // unlock field; the PIN then unlocks the session, and Change PIN replaces it.
+  // unlock field. Saving one needs an Admin Session, which only the owner can open.
   // The development seed gives its adult Profiles a PIN, so this runs on a new
   // adult Profile of its own (no Restrictions PIN) in a fresh manager browser,
   // leaving the shared harness Profiles untouched.
-  test("restrictions sets a PIN, unlocks with it and changes it", async ({ browser, baseURL }) => {
+  test("restrictions says who can set a PIN when the manager is not the owner", async ({
+    browser,
+    baseURL,
+  }) => {
     if (!baseURL) throw new Error("baseURL is not set");
     const entryPIN = "246357";
     const profileID = await createSeedAdultProfile(
@@ -676,22 +679,9 @@ test.describe("manage", () => {
       await page.getByLabel("New PIN").fill("246357");
       await page.getByLabel("Confirm PIN").fill("246357");
       await setPin.click();
-      await expect(page.getByText("PIN saved.", { exact: true })).toBeVisible();
-
-      await unlock.fill("246357");
-      await page.getByRole("button", { name: "Unlock", exact: true }).click();
-      await expect(page.locator('[data-slot="status-badge"][data-state="revealed"]')).toBeVisible();
-
-      await page.getByRole("button", { name: "Change PIN", exact: true }).click();
-      await page.getByLabel("New PIN").fill("864297");
-      await page.getByLabel("Confirm PIN").fill("864297");
-      await page.getByRole("button", { name: "Change PIN", exact: true }).click();
-      await expect(page.getByText("PIN saved.", { exact: true })).toBeVisible();
-
-      await page.getByRole("button", { name: "Lock", exact: true }).click();
-      await unlock.fill("864297");
-      await page.getByRole("button", { name: "Unlock", exact: true }).click();
-      await expect(page.locator('[data-slot="status-badge"][data-state="revealed"]')).toBeVisible();
+      await expect(page.getByText(/Only the server owner can set this PIN/)).toBeVisible();
+      await expect(page.getByLabel("New PIN")).toHaveValue("246357");
+      await expect(unlock).toHaveCount(0);
       expect(errors, errors.join("\n")).toEqual([]);
     } finally {
       await context.close();
