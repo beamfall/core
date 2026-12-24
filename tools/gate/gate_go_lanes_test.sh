@@ -96,6 +96,8 @@ SH
 command cp -f "$TMP/bin/go" "$TMP/bin/make"
 chmod +x "$TMP/bin/go" "$TMP/bin/make" "$TMP/lanes.sh"
 
+# The preflight that runs this test exports its own evidence directory.
+unset AGENT_EVIDENCE_DIR
 export GATE_OUT="$TMP/out" EVIDENCE_BREAK="$TMP/break.sh" EVIDENCE_REPAIR="$TMP/repair.sh"
 cat >"$EVIDENCE_BREAK" <<'SH'
 mv .agent-evidence/gate-runs.jsonl .agent-evidence/kept
