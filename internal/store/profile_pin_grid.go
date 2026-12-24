@@ -39,13 +39,19 @@ const (
 	pinGridMaxLength = 20 // the TV keypad's cap
 
 	// A wrong entry drawn entirely from the grid is the only guess worth
-	// making for someone who holds it, so those guesses have their own budget.
-	// It is shared by every Device, is not cleared by a success, and restarts
-	// only when the PIN changes.
-	pinGridGuessAction = "profile-entry-grid"
-	pinGridGuessLimit  = 10
-	pinGridGuessWindow = 24 * time.Hour
+	// making for someone who holds it, so those guesses have their own budget:
+	// one per Device, so a spent TV does not lock the others out, under a cap
+	// across Devices, so further Devices buy no further guesses. Neither is
+	// cleared by a success; both restart only when the PIN changes.
+	pinGridGuessAction       = "profile-entry-grid"
+	pinGridDeviceGuessLimit  = 10
+	pinGridProfileGuessLimit = 20
+	pinGridGuessWindow       = 24 * time.Hour
 )
+
+// ErrProfilePINGuessLimit is the throttle for a spent grid guess budget. It
+// lasts up to pinGridGuessWindow, unlike the short entry-PIN backoff.
+var ErrProfilePINGuessLimit = fmt.Errorf("grid guess limit: %w", ErrProfileEntryThrottled)
 
 type pinGridFile struct {
 	Version   int        `json:"version"`
@@ -226,58 +232,78 @@ func (s *Store) removePINGrid(profileID ProfileID) error {
 	return err
 }
 
+// pinGridGuessScope names the budgets of one Device for one PIN. The Device is
+// the one the server authenticated (the session's row, or the Device whose
+// secret was checked), never a value the request names. Callers with no Device,
+// such as integration sign-in, share the empty one.
+type pinGridGuessScope struct {
+	profile string // every Device's key starts with this
+	device  string
+}
+
+func newPINGridGuessScope(profileID ProfileID, verifier string, device DeviceID) pinGridGuessScope {
+	profile := string(profileID) + ":" + pinGridVerifierDigest(verifier)[:16] + ":"
+	return pinGridGuessScope{profile: profile, device: profile + string(device)}
+}
+
 // reservePINGridGuess counts one grid-consistent guess before it is checked,
-// so parallel requests cannot overrun the budget.
-func (s *Store) reservePINGridGuess(ctx context.Context, key string) (int64, error) {
+// so parallel requests cannot overrun a budget.
+func (s *Store) reservePINGridGuess(ctx context.Context, scope pinGridGuessScope) (int64, error) {
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
 	now := s.serverNow().UTC()
-	used, err := countPINGridGuesses(ctx, tx, key, now)
+	spent, err := pinGridBudgetSpent(ctx, tx, scope, now)
 	if err != nil {
 		return 0, err
 	}
-	if used >= pinGridGuessLimit {
-		return 0, ErrProfileEntryThrottled
+	if spent {
+		return 0, ErrProfilePINGuessLimit
 	}
 	var id int64
 	if err := tx.QueryRowContext(ctx,
 		`INSERT INTO auth_attempt(occurred_at_ms, action, key, success) VALUES (?, ?, ?, 0) RETURNING id`,
-		timeToMillis(now), pinGridGuessAction, key).Scan(&id); err != nil {
+		timeToMillis(now), pinGridGuessAction, scope.device).Scan(&id); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()
 }
 
-func countPINGridGuesses(ctx context.Context, q authAttemptQueryer, key string, now time.Time) (int, error) {
+func pinGridBudgetSpent(ctx context.Context, q authAttemptQueryer, scope pinGridGuessScope, now time.Time) (bool, error) {
+	// ';' is the byte after ':', so the range is every key under the prefix.
+	end := strings.TrimSuffix(scope.profile, ":") + ";"
 	rows, err := q.QueryContext(ctx,
-		`SELECT occurred_at_ms FROM auth_attempt WHERE action = ? AND key = ? AND success = 0 AND occurred_at_ms > ?`,
-		pinGridGuessAction, key, timeToMillis(now.Add(-pinGridGuessWindow)))
+		`SELECT key FROM auth_attempt WHERE action = ? AND key >= ? AND key < ? AND success = 0 AND occurred_at_ms > ?`,
+		pinGridGuessAction, scope.profile, end, timeToMillis(now.Add(-pinGridGuessWindow)))
 	if err != nil {
-		return 0, err
+		return false, err
 	}
 	defer rows.Close()
-	count := 0
+	device, total := 0, 0
 	for rows.Next() {
-		count++
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return false, err
+		}
+		total++
+		if key == scope.device {
+			device++
+		}
 	}
-	return count, rows.Err()
-}
-
-func pinGridGuessKey(profileID ProfileID, verifier string) string {
-	return string(profileID) + ":" + pinGridVerifierDigest(verifier)[:16]
+	return device >= pinGridDeviceGuessLimit || total >= pinGridProfileGuessLimit, rows.Err()
 }
 
 // checkProfileEntryPIN is verifyProfileEntryPINVerifier under the grid guess
-// budget. Every entry-PIN check goes through it. Callers hold s.mu, and call
-// storePINGrid after a success once their own write transaction has ended.
-func (s *Store) checkProfileEntryPIN(ctx context.Context, profileID ProfileID, verifier, pin string) error {
+// budgets. Every entry-PIN check goes through it, with the authenticated Device
+// or none. Callers hold s.mu, and call storePINGrid after a success once their
+// own write transaction has ended.
+func (s *Store) checkProfileEntryPIN(ctx context.Context, profileID ProfileID, device DeviceID, verifier, pin string) error {
 	var reserved int64
 	if pinGridAdmits(s.readPINGrid(profileID, verifier), pin) {
 		var err error
-		if reserved, err = s.reservePINGridGuess(ctx, pinGridGuessKey(profileID, verifier)); err != nil {
+		if reserved, err = s.reservePINGridGuess(ctx, newPINGridGuessScope(profileID, verifier, device)); err != nil {
 			return err
 		}
 	}
@@ -293,9 +319,10 @@ func (s *Store) checkProfileEntryPIN(ctx context.Context, profileID ProfileID, v
 
 // ProfilePINGrid returns the Profile's grid as up, down, left, right options
 // per PIN position. It returns nil when there is none to offer: no grid stored
-// yet, not an adult Profile with an entry PIN, or the guess budget is spent.
-// The caller decides which sessions may see it.
-func (s *Store) ProfilePINGrid(ctx context.Context, profileID ProfileID) ([][]string, error) {
+// yet, not an adult Profile with an entry PIN, or this Device's guess budget or
+// the Profile's cap is spent. The caller decides which sessions may see it and
+// passes the Device it authenticated.
+func (s *Store) ProfilePINGrid(ctx context.Context, profileID ProfileID, device DeviceID) ([][]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -325,8 +352,8 @@ func (s *Store) ProfilePINGrid(ctx context.Context, profileID ProfileID) ([][]st
 	if grid == nil {
 		return nil, nil
 	}
-	used, err := countPINGridGuesses(ctx, s.eventsR, pinGridGuessKey(profileID, verifier.String), s.serverNow().UTC())
-	if err != nil || used >= pinGridGuessLimit {
+	spent, err := pinGridBudgetSpent(ctx, s.eventsR, newPINGridGuessScope(profileID, verifier.String, device), s.serverNow().UTC())
+	if err != nil || spent {
 		return nil, err
 	}
 	return grid, nil

@@ -393,6 +393,7 @@ describe("Manage profile settings in the workspace", () => {
   it.each([
     ["profile PIN required", "fr", "whosWatchingPinWrong"],
     ["profile PIN attempts throttled", "de", "whosWatchingPinThrottled"],
+    ["profile PIN guess limit throttled", "de", "whosWatchingPinThrottled"],
     ["server refusal", "es", "couldNotSwitchProfile"],
   ] as const)(
     "keeps the localized switch error visible after session reload for %s",

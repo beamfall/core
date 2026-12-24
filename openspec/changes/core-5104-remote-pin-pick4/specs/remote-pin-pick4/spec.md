@@ -27,11 +27,18 @@ The server SHALL store a grid when an entry PIN is set, and SHALL backfill a mis
 - **WHEN** a player-bound session reads `profilePinGrid`
 - **THEN** the server refuses it
 
-### Requirement: Grid guesses are budgeted
+### Requirement: Grid guesses are budgeted per Device and capped per Profile
 
-The server SHALL count wrong entry PINs whose every character is offered by the grid, across all Devices. A success SHALL NOT reset the count. At 10 within 24 hours it SHALL refuse grid-consistent entries as throttled and withhold the grid. A changed PIN SHALL start a new count.
+The server SHALL count wrong entry PINs whose every character is offered by the grid, against the authenticated Device, Profile and verifier. At 10 for a Device, or 20 across Devices, within 24 hours it SHALL refuse grid-consistent entries as throttled and withhold the grid.
 
-#### Scenario: The budget is spent
+Callers with no Device share one budget. A success does not reset a count; a changed PIN does. `switchProfile` answers `profile PIN guess limit throttled`.
 
-- **WHEN** 10 grid-consistent wrong entries were made in the last 24 hours
-- **THEN** the next one is refused as throttled before it is checked
+#### Scenario: One Device spends its budget
+
+- **WHEN** one TV made 10 grid-consistent wrong entries in the last 24 hours
+- **THEN** that TV is refused and another TV still gets the grid and enters the correct PIN
+
+#### Scenario: Devices are rotated
+
+- **WHEN** 20 grid-consistent wrong entries were made across Devices in the last 24 hours
+- **THEN** a further Device, a new session or a Device-less caller is refused too

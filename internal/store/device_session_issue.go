@@ -171,7 +171,7 @@ func (s *Store) IssueDeviceSession(ctx context.Context, req IssueDeviceSessionRe
 			return IssuedDeviceSession{}, ErrProfileEntryThrottled
 		}
 		if admitted.verifier != "" {
-			if err := s.checkProfileEntryPIN(ctx, target, admitted.verifier, req.EnterPIN); err != nil {
+			if err := s.checkProfileEntryPIN(ctx, target, req.DeviceID, admitted.verifier, req.EnterPIN); err != nil {
 				if errors.Is(err, ErrCredentialKDFBusy) || errors.Is(err, ErrProfileEntryThrottled) {
 					return IssuedDeviceSession{}, err
 				}

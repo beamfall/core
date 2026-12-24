@@ -58,7 +58,7 @@ func TestPINGridLifecycle(t *testing.T) {
 	ctx := t.Context()
 	st := openSeeded(t)
 	read := func() [][]string {
-		grid, err := st.ProfilePINGrid(ctx, gridTestProfile)
+		grid, err := st.ProfilePINGrid(ctx, gridTestProfile, "tv")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,30 +121,75 @@ func TestPINGridGuessBudget(t *testing.T) {
 	if err := st.SetProfileEntryPIN(ctx, gridTestProfile, pin); err != nil {
 		t.Fatal(err)
 	}
-	grid, err := st.ProfilePINGrid(ctx, gridTestProfile)
+	grid, err := st.ProfilePINGrid(ctx, gridTestProfile, "tv-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range pinGridGuessLimit {
-		// Successes neither count nor give guesses back.
-		if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, pin); err != nil {
-			t.Fatalf("correct PIN before guess %d: %v", i, err)
+	var verifier string
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT value FROM server_config WHERE key = ?`,
+		profileEntryPINConfigKey(gridTestProfile)).Scan(&verifier); err != nil {
+		t.Fatal(err)
+	}
+	check := func(device DeviceID, attempt string) error {
+		return st.checkProfileEntryPIN(ctx, gridTestProfile, device, verifier, attempt)
+	}
+	served := func(device DeviceID) bool {
+		t.Helper()
+		got, err := st.ProfilePINGrid(ctx, gridTestProfile, device)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, wrongFromGrid(grid, pin, i)); !errors.Is(err, ErrProfileEntryPINMismatch) {
-			t.Fatalf("guess %d: %v", i, err)
+		return got != nil
+	}
+	spend := func(device DeviceID) {
+		t.Helper()
+		for i := range pinGridDeviceGuessLimit {
+			// Successes neither count nor give guesses back.
+			if err := check(device, pin); err != nil {
+				t.Fatalf("%s: correct PIN before guess %d: %v", device, i, err)
+			}
+			if err := check(device, wrongFromGrid(grid, pin, i)); !errors.Is(err, ErrProfileEntryPINMismatch) {
+				t.Fatalf("%s: guess %d: %v", device, i, err)
+			}
 		}
 	}
+
+	spend("tv-a")
 	for _, attempt := range []string{pin, wrongFromGrid(grid, pin, 0)} {
-		if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, attempt); !errors.Is(err, ErrProfileEntryThrottled) {
-			t.Fatalf("over budget: %v", err)
+		if err := check("tv-a", attempt); !errors.Is(err, ErrProfilePINGuessLimit) || !errors.Is(err, ErrProfileEntryThrottled) {
+			t.Fatalf("over the Device budget: %v", err)
 		}
 	}
-	if spent, err := st.ProfilePINGrid(ctx, gridTestProfile); err != nil || spent != nil {
-		t.Fatalf("spent budget still serves a grid: %v, %v", spent, err)
+	if served("tv-a") {
+		t.Fatal("a spent Device still gets the grid")
 	}
-	// Changing the PIN restarts the budget.
+	// Another Device is unaffected.
+	if !served("tv-b") {
+		t.Fatal("another Device lost the grid")
+	}
+	if err := check("tv-b", pin); err != nil {
+		t.Fatalf("another Device refused: %v", err)
+	}
+
+	// The second Device reaches the cap; fresh Device IDs buy nothing more.
+	spend("tv-b")
+	for _, device := range []DeviceID{"tv-c", "tv-d", ""} {
+		if err := check(device, wrongFromGrid(grid, pin, 1)); !errors.Is(err, ErrProfilePINGuessLimit) {
+			t.Fatalf("%q bypassed the Profile cap: %v", device, err)
+		}
+		if served(device) {
+			t.Fatalf("%q served the grid past the cap", device)
+		}
+	}
+	if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, pin); !errors.Is(err, ErrProfilePINGuessLimit) {
+		t.Fatalf("Device-less check past the cap: %v", err)
+	}
+	// Changing the PIN restarts both budgets.
 	if err := st.SetProfileEntryPIN(ctx, gridTestProfile, "975310"); err != nil {
 		t.Fatal(err)
+	}
+	if !served("tv-a") {
+		t.Fatal("a new PIN did not restart the budget")
 	}
 	if err := st.VerifyProfileEntryPIN(ctx, gridTestProfile, "975310"); err != nil {
 		t.Fatal(err)

@@ -484,7 +484,7 @@ export function ManageArea() {
         return;
       }
       let reason: StringKey = "couldNotSwitchProfile";
-      if (message === "profile PIN attempts throttled") reason = "whosWatchingPinThrottled";
+      if (message === "profile PIN attempts throttled" || message === "profile PIN guess limit throttled") reason = "whosWatchingPinThrottled";
       if (message === "profile PIN required") reason = "whosWatchingPinWrong";
       setSwitchFailure({ locationKey, profileID, reason });
     }

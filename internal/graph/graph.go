@@ -3327,6 +3327,10 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		if errors.Is(switchErr, store.ErrNoProfileEntryPIN) || errors.Is(switchErr, store.ErrProfileEntryPINMismatch) {
 			return SessionInfo{}, clientError("profile PIN required")
 		}
+		if errors.Is(switchErr, store.ErrProfilePINGuessLimit) {
+			// Distinct so a client can say this wait is long (CORE-5104).
+			return SessionInfo{}, clientError("profile PIN guess limit throttled")
+		}
 		if errors.Is(switchErr, store.ErrCredentialKDFBusy) || errors.Is(switchErr, store.ErrProfileEntryThrottled) {
 			return SessionInfo{}, clientError("profile PIN attempts throttled")
 		}
@@ -3371,7 +3375,7 @@ func (h *Handler) profilePinGrid(ctx context.Context, scope auth.Scope, req requ
 	if profileID == "" {
 		return nil, clientError("profileID is required")
 	}
-	positions, err := h.store.ProfilePINGrid(ctx, store.ProfileID(profileID))
+	positions, err := h.store.ProfilePINGrid(ctx, store.ProfileID(profileID), scope.DeviceID)
 	if err != nil || positions == nil {
 		return nil, err
 	}

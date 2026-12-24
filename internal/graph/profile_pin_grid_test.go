@@ -40,3 +40,45 @@ func TestProfilePINGridQuery(t *testing.T) {
 		t.Fatalf("switch errors = %#v", errs)
 	}
 }
+
+// The budget follows the Device the server authenticated: a renewed session on
+// the same Device gets no new guesses.
+func TestPINGridGuessBudgetFollowsTheDeviceAcrossSessions(t *testing.T) {
+	// The short entry backoff would refuse first; it is not under test here.
+	backoff := profileEntryBackoff
+	profileEntryBackoff.FreeAttempts = 100
+	t.Cleanup(func() { profileEntryBackoff = backoff })
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	openManagerAdminSession(t, st)
+	set := `{"query":"mutation U($profileID: String!, $entryPIN: String!){ updateProfile(profileID:$profileID, entryPIN:$entryPIN){ id } }","variables":{"profileID":"profile-default","entryPIN":"246813"}}`
+	if _, errs := post(t, h, set, authorizeManager); len(errs) != 0 {
+		t.Fatalf("set entry PIN errors = %#v", errs)
+	}
+	grid, err := st.ProfilePINGrid(t.Context(), "profile-default", "device-tv")
+	if err != nil || grid == nil {
+		t.Fatal(grid, err)
+	}
+	wrong := grid[0][0] + "46813"
+	if grid[0][0] == "2" {
+		wrong = grid[0][1] + "46813"
+	}
+	refusal := func(pin string, authorize func(*http.Request)) string {
+		t.Helper()
+		body := `{"query":"mutation S($profileID: String!, $pin: String){ switchProfile(profileID:$profileID, pin:$pin){ profileID } }","variables":{"profileID":"profile-default","pin":"` + pin + `"}}`
+		_, errs := post(t, h, body, authorize)
+		if len(errs) != 1 {
+			t.Fatalf("errors = %#v", errs)
+		}
+		return errs[0].Message
+	}
+	for i := range 10 {
+		if got := refusal(wrong, authorizeManaged); got != "profile PIN required" {
+			t.Fatalf("guess %d = %q", i, got)
+		}
+	}
+	renewed := renewTVSession(t, st, "session-renewed")
+	if got := refusal("246813", renewed); got != "profile PIN guess limit throttled" {
+		t.Fatalf("renewed session = %q", got)
+	}
+}
