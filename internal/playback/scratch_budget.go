@@ -298,7 +298,7 @@ func (s *Sessions) scratchVictimTeardownLocked(h *hlsSession, now time.Time) (*s
 	for _, other := range s.sessions {
 		if other == h || other.proc == nil || !other.charged || other.start != nil ||
 			other.scratch == nil || other.scratch.reservedBytes == 0 ||
-			other.priority >= h.priority {
+			other.priority >= h.priority || other.hasFollowersLocked() {
 			continue
 		}
 		isSpec := other.priority == PrioritySpeculative

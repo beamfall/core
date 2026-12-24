@@ -1297,6 +1297,9 @@ func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time
 			// the newcomer would launch while that process still held the slot.
 			continue
 		}
+		if session.hasFollowersLocked() {
+			continue // its encode would move to a follower and free no slot
+		}
 		isSpec := session.priority == PrioritySpeculative
 		if priority == PrioritySpeculative && !isSpec {
 			continue // speculative pre-warm never evicts a real viewer session
@@ -2582,8 +2585,11 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			old.stopIssued = true
 		}
 		s.mu.Unlock()
-		launched, err := s.startEncoder(ctx, key, start, old, stopOld, rung, segment, requested != initRequest)
-		s.finishEncoderStart(start, err)
+		// Deferred so that a panic cannot leave the title waiting on this start.
+		err := errEncoderFailing
+		defer func() { s.finishEncoderStart(start, err) }()
+		var launched *encoderRun
+		launched, err = s.startEncoder(ctx, key, start, old, stopOld, rung, segment, requested != initRequest)
 		return launched, err
 	}
 }

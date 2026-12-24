@@ -233,6 +233,39 @@ func (s *Sessions) detachFromSharedGroupLocked(h *hlsSession) {
 	}
 }
 
+// hasFollowersLocked reports whether ending h would hand its running encode to
+// another session instead of stopping it. Callers hold s.mu.
+func (h *hlsSession) hasFollowersLocked() bool {
+	return h.sharedGroup != nil && h.sharedGroup.leader == h && len(h.sharedGroup.leases) > 1
+}
+
+// leadsHigherRankLocked reports whether a session above rank streams from h's
+// encode. Callers hold s.mu.
+func (h *hlsSession) leadsHigherRankLocked(rank Priority) bool {
+	if !h.hasFollowersLocked() {
+		return false
+	}
+	for follower := range h.sharedGroup.leases {
+		if follower.priority > rank {
+			return true
+		}
+	}
+	return false
+}
+
+// detachFollowersLocked leaves h as the only session on its encode, so ending
+// h stops the encode and frees its slot. Callers hold s.mu.
+func (s *Sessions) detachFollowersLocked(h *hlsSession) {
+	if !h.hasFollowersLocked() {
+		return
+	}
+	for follower := range h.sharedGroup.leases {
+		if follower != h {
+			s.detachFromSharedGroupLocked(follower)
+		}
+	}
+}
+
 // promoteSharedLeaderLocked transfers running FFmpeg ownership, scratch dir,
 // and capacity charge from outgoing leader oldL to surviving follower newL so
 // revoking or closing oldL does not interrupt surviving viewers. Callers hold s.mu.

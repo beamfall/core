@@ -125,6 +125,8 @@ func (s *Sessions) yieldGuestsLocked(cost int) []*sessionTeardown {
 	victims := s.guestsInTheWayLocked(cost)
 	teardowns := make([]*sessionTeardown, 0, len(victims))
 	for _, victim := range victims {
+		// Otherwise the encode would move to a follower and keep its slot.
+		s.detachFollowersLocked(victim)
 		teardowns = append(teardowns, s.transitionLocked(victim, detachSession{cleanupOnRelease: true}).teardown)
 	}
 	return teardowns
@@ -138,7 +140,8 @@ func (s *Sessions) guestsInTheWayLocked(cost int) []*hlsSession {
 	var guests []*hlsSession
 	for _, session := range s.sessions {
 		// A pending start may still be stopping the process it replaces.
-		if session.priority == PriorityGuest && session.proc != nil && session.start == nil && s.charges[session] > 0 {
+		if session.priority == PriorityGuest && session.proc != nil && session.start == nil && s.charges[session] > 0 &&
+			!session.leadsHigherRankLocked(PriorityGuest) {
 			guests = append(guests, session)
 		}
 	}
