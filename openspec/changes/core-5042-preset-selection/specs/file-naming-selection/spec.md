@@ -243,19 +243,49 @@ Otherwise the undo SHALL restore what it can and name each missing file.
 Tag plans SHALL read tag text that is not UTF-8 as a scan reads it. A write
 SHALL leave a field as it is in the file when its catalog text holds a character
 that was lost, and the preview SHALL name the field. A tag read SHALL NOT import
-such text. An undo SHALL restore the original bytes of embedded tags, and SHALL
-report a field whose earlier text it does not know instead of writing damage.
-
-#### Scenario: A title in Windows-1252 is written over and restored
-
-- **WHEN** a tag write replaces a title stored as Windows-1252 and is undone
-- **THEN** the file holds the bytes of the old title again
+such text.
 
 #### Scenario: The catalog title is damaged
 
 - **WHEN** a tag write is planned for a Media whose title holds U+FFFD
 - **THEN** the preview says that the file keeps its title, and the apply writes
   only the other fields
+
+### Requirement: Undo restores embedded tag text
+
+An undo SHALL restore the original text of embedded tags, byte for
+byte where the format allows it, and SHALL report a field whose earlier text it
+does not know instead of writing damage. A Matroska file is rebuilt by a write
+and by its undo, so there the undo restores the text of the tags only.
+
+#### Scenario: A title in Windows-1252 is written over and restored
+
+- **WHEN** a tag write replaces a title stored as Windows-1252 and is undone
+- **THEN** the file holds the bytes of the old title again
+
+### Requirement: A tag write changes nothing else in a file
+
+Before a tag write or its undo replaces a file, Core SHALL compare the new file
+with the original and SHALL refuse the write, leaving the original in place,
+when anything differs that the write was not asked to change. Core SHALL refuse
+a file whose structure it cannot read in one way only.
+
+#### Scenario: A Matroska file has a cover attachment
+
+- **WHEN** a tag write is applied to a Matroska file with a cover attachment
+- **THEN** the write is refused and the file keeps its bytes
+
+### Requirement: A bulk edit and its written tags are undone together
+
+When a bulk edit also writes tags, one undo SHALL cover both. When the written
+files cannot be reached, that undo SHALL fail, change neither the catalog nor
+the files, and stay available.
+
+#### Scenario: The drive is away when a bulk edit is undone
+
+- **WHEN** a bulk edit wrote tags to files on a drive that is not connected now
+- **THEN** its undo fails, the catalog keeps the edit, and the undo works once
+  the drive is back
 
 ### Requirement: A plan waits for a missing drive
 

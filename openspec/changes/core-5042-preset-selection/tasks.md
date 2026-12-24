@@ -18,6 +18,8 @@
 - [x] 1.16 Keep an undo waiting for a missing drive, and never adopt another file
 - [x] 1.17 Wait only while a place looks away, and refuse only the unreadable row
 - [x] 1.18 Keep legacy tag text through tag plans and undo, and refuse the mount point of an absent drive
+- [x] 1.19 Undo a bulk edit and its written tags as one batch
+- [ ] 1.20 Refuse a tag write that would change anything else in a file
 
 ## 2. Releases
 
