@@ -424,6 +424,11 @@ func verifyXMP(data, out []byte, was xmpPacket, replaced map[string]bool, values
 	of := func(packet xmpPacket, key string) []xmpProp {
 		return slices.DeleteFunc(slices.Clone(packet.props), func(p xmpProp) bool { return p.key != key })
 	}
+	for _, prop := range was.props {
+		if replaced[prop.key] && prop.complex {
+			return errChanged("a structured xmp property")
+		}
+	}
 	for _, key := range []string{"dc:title", "dc:description"} {
 		if replaced[key] && !slices.Equal(otherLanguages(of(was, key)), otherLanguages(of(is, key))) {
 			return errChanged("text in other languages")

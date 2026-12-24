@@ -1938,7 +1938,11 @@ func (s *Store) FilePlanApply(
 							rollbackAll()
 							return BulkOpBatch{}, nil, oErr
 						}
-						origBytes, changed, rwErr := tagwrite.RewriteCompanionPaths(ctx, cwRoot, filepath.Base(c.newPath), filepath.Base(act.SourcePath), filepath.Base(act.TargetPath), tagwrite.WriteOptions{PreserveTimestamps: true, Journal: &journal})
+						origBytes, changed, rwErr := tagwrite.RewriteCompanionPaths(ctx, cwRoot, filepath.Base(c.newPath), tagwrite.MediaMove{
+							OldMedia: om.oldPath, NewMedia: om.newPath,
+							OldCompanion: c.oldPath, NewCompanion: c.newPath,
+							FoldsCase: s.managedPathFoldsCase(om.oldPath),
+						}, tagwrite.WriteOptions{PreserveTimestamps: true, Journal: &journal})
 						_ = cwRoot.Close()
 						if rwErr != nil {
 							rollbackAll()

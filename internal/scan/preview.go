@@ -165,11 +165,15 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 			return nil
 		}
 		path = filepath.Clean(path)
-		if !previewSupportedMediaFile(path, info, p.imageRule) || now().Sub(info.ModTime()) < stabilityWindow {
+		if !previewSupportedMediaFile(path, info, p.imageRule) {
 			return nil
 		}
+		// The scan keeps a file that is still being written, so it is not missing.
 		walked++
 		seen[path] = true
+		if !settledFile(ctx, path, info, now()) {
+			return ctx.Err()
+		}
 		file, known := p.stored[path]
 		switch {
 		case !known:

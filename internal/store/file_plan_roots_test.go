@@ -457,6 +457,35 @@ func TestUndoReportsACompanionItCannotRewrite(t *testing.T) {
 	}
 }
 
+// A list that moves with its file keeps every entry for another file, and undo
+// puts back the text it had.
+func TestMovedListKeepsOtherEntries(t *testing.T) {
+	spec := &sdk.FileManagementSpec{StorageBacked: true, CompanionSidecars: []sdk.CompanionSidecarSpec{
+		{Kind: "list", MatchMode: "stem-exact", Extensions: []string{"m3u"}, RenameWithMedia: true, RewritePaths: true}}}
+	st, root := namingLibrary(t)
+	media := filepath.Join(root, "Old", "a.mp4")
+	importFileOnDisk(t, st, "library-local", media, "New", "a")
+	list := filepath.Join(root, "Old", "a.m3u")
+	const others = "../Other/a.mp4\nhttp://example.com/a.mp4\r\n/elsewhere/a.mp4\n"
+	before := others + "../Old/a.mp4\n" + media + "\na.mp4\n"
+	writeAt(t, list, before)
+	req := organizeRequest("{title}/{title}.{ext}", OrganizeCollisionFail)
+	batch, err := applyPlan(st, req, spec, previewPlan(t, st, req, spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := others + "New.mp4\n" + filepath.Join(root, "New", "New.mp4") + "\nNew.mp4\n"
+	if got, err := os.ReadFile(filepath.Join(root, "New", "New.m3u")); err != nil || string(got) != want { //nolint:gosec // the test's own file.
+		t.Errorf("list = %q, %v; want %q", got, err, want)
+	}
+	if left := undoPlan(t, st, batch); len(left) != 0 {
+		t.Errorf("undo left %v", left)
+	}
+	if got, err := os.ReadFile(list); err != nil || string(got) != before { //nolint:gosec // the test's own file.
+		t.Errorf("after undo the list = %q, %v; want %q", got, err, before)
+	}
+}
+
 // Files that share a companion list it once, and it stays while one of them
 // does (CORE-5042).
 func TestTrashSharedCompanion(t *testing.T) {

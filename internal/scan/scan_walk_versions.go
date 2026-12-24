@@ -134,7 +134,7 @@ func (s *scanWalkState) matchesChangedAnchor(anchor versionAnchor, key string) (
 	}
 	// Defer the sibling too. Importing it independently while the
 	// anchor is being written would permanently split labelled versions.
-	if now().Sub(info.ModTime()) < stabilityWindow {
+	if !settledFile(s.ctx, path, info, now()) {
 		return false, errUnstableSample
 	}
 	stored, err := s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)

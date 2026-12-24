@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -170,7 +170,8 @@ func readXMPProperty(dec *xml.Decoder, start xml.StartElement) (xmpProp, error) 
 			switch {
 			case locationField(attr.Name) != "":
 				prop.location[locationField(attr.Name)] = attr.Value
-			case attr.Name.Space != "xmlns" && attr.Name.Local != "xmlns" && attr.Name.Local != "lang" && !inXMPNamespace(attr.Name, "rdf"):
+			case attr.Name.Space == "xmlns" || attr.Name.Local == "xmlns" || attr.Name.Local == "lang":
+			case !inXMPNamespace(attr.Name, "rdf") || attr.Name.Local != "parseType" || attr.Value != "Resource":
 				prop.complex = true
 			}
 		}
@@ -188,13 +189,7 @@ func readXMPProperty(dec *xml.Decoder, start xml.StartElement) (xmpProp, error) 
 		case xml.StartElement:
 			visit(t)
 			if isLi(t.Name) {
-				item := xmpItem{}
-				for _, attr := range t.Attr {
-					if attr.Name.Local == "lang" {
-						item.lang = attr.Value
-					}
-				}
-				prop.items = append(prop.items, item)
+				prop.items = append(prop.items, xmpItem{lang: attrLang(t)})
 			} else if !inXMPNamespace(t.Name, "rdf") && locationField(t.Name) == "" || t.Name.Local == "value" {
 				prop.complex = true
 			}
@@ -214,12 +209,23 @@ func readXMPProperty(dec *xml.Decoder, start xml.StartElement) (xmpProp, error) 
 				prop.location[field] = value
 			}
 			stack, text = stack[:last], text[:last]
+		case xml.Comment, xml.ProcInst:
+			prop.complex = true
 		}
 	}
 	if strings.TrimSpace(own.String()) != "" && len(prop.items) == 0 {
-		prop.items = []xmpItem{{text: own.String()}}
+		prop.items = []xmpItem{{lang: attrLang(start), text: own.String()}}
 	}
 	return prop, nil
+}
+
+func attrLang(t xml.StartElement) string {
+	for _, attr := range t.Attr {
+		if attr.Name.Local == "lang" {
+			return attr.Value
+		}
+	}
+	return ""
 }
 
 // defaultItem returns the index of the entry a language alternative shows
@@ -295,8 +301,16 @@ func BuildXMPPacket(existing []byte, updates map[string][]string, opts WriteOpti
 		}
 	}
 
+	stored, err := ParseXMPPacket(existing)
+	if err != nil {
+		return nil, err
+	}
 	replaced, values := map[string]bool{}, map[string][]string{}
 	for key, vals := range updates {
+		// A property that already reads as the update keeps its form.
+		if sameXMPValues(stored[key], vals) {
+			continue
+		}
 		if len(vals) > 0 || opts.AllowClear {
 			values[key] = vals
 			if strings.HasPrefix(key, xmpLocationPrefix) {
@@ -363,6 +377,10 @@ func BuildXMPPacket(existing []byte, updates map[string][]string, opts WriteOpti
 	return out, nil
 }
 
+func sameXMPValues(stored, vals []string) bool {
+	return len(vals) > 0 && slices.EqualFunc(stored, vals, func(a, b string) bool { return a == strings.TrimSpace(b) })
+}
+
 // otherLanguages returns the entries of a language alternative that an update
 // leaves alone.
 func otherLanguages(props []xmpProp) []xmpItem {
@@ -389,6 +407,14 @@ func xmpElement(key string, old []xmpProp, updates map[string][]string) (string,
 		body.WriteString(end)
 	}
 	vals := updates[key]
+	if key != xmpLocationKey && key != "dc:title" && key != "dc:description" {
+		for _, prop := range old {
+			listed := key == "dc:subject" || key == "lr:hierarchicalSubject"
+			if prop.complex || !listed && len(prop.items) > 1 || slices.ContainsFunc(prop.items, func(i xmpItem) bool { return i.lang != "" }) {
+				return "", fmt.Errorf("%w: the xmp packet's %s holds more than its value", ErrMutationRefused, key)
+			}
+		}
+	}
 	switch key {
 	case xmpLocationKey:
 		values := map[string]string{}
@@ -519,12 +545,12 @@ func (p *xmlPatch) bytes() []byte {
 	return p.out.Bytes()
 }
 
-// dropXMLAttrs removes the attributes at the given positions from a start tag.
-// attrs are the attributes the decoder read from it, in order.
-func dropXMLAttrs(tag []byte, attrs []xml.Attr, drop map[int]bool) ([]byte, error) {
+// xmlAttrSpans returns where the attributes of a start tag are, each with the
+// space in front of it. The decoder read count of them.
+func xmlAttrSpans(tag []byte, count int) ([][2]int, error) {
 	const space = " \t\r\n"
 	at := bytes.IndexAny(tag, space)
-	var cuts [][2]int
+	var spans [][2]int
 	for at >= 0 && at < len(tag) {
 		name := len(tag) - len(bytes.TrimLeft(tag[at:], space))
 		if name >= len(tag) || tag[name] == '/' || tag[name] == '>' {
@@ -543,22 +569,32 @@ func dropXMLAttrs(tag []byte, attrs []xml.Attr, drop map[int]bool) ([]byte, erro
 			break
 		}
 		end += quote + 2
-		cuts = append(cuts, [2]int{at, end})
+		spans = append(spans, [2]int{at, end})
 		at = end
 	}
-	if len(cuts) != len(attrs) {
+	if len(spans) != count {
 		return nil, fmt.Errorf("%w: unexpected xml attribute form", ErrMutationRefused)
+	}
+	return spans, nil
+}
+
+// dropXMLAttrs removes the attributes at the given positions from a start tag.
+// attrs are the attributes the decoder read from it, in order.
+func dropXMLAttrs(tag []byte, attrs []xml.Attr, drop map[int]bool) ([]byte, error) {
+	if len(drop) == 0 {
+		return tag, nil
+	}
+	spans, err := xmlAttrSpans(tag, len(attrs))
+	if err != nil {
+		return nil, err
 	}
 	var out []byte
 	last := 0
-	indexes := make([]int, 0, len(drop))
-	for i := range drop {
-		indexes = append(indexes, i)
-	}
-	sort.Ints(indexes)
-	for _, i := range indexes {
-		out = append(out, tag[last:cuts[i][0]]...)
-		last = cuts[i][1]
+	for i, span := range spans {
+		if drop[i] {
+			out = append(out, tag[last:span[0]]...)
+			last = span[1]
+		}
 	}
 	return append(out, tag[last:]...), nil
 }

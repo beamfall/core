@@ -171,8 +171,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				return nil
 			}
 			info, err := entry.Info()
-			if err == nil && state.isSupportedMediaFile(path, info) && now().Sub(info.ModTime()) >= stabilityWindow {
-				state.result.totalFiles++
+			if err == nil && state.isSupportedMediaFile(path, info) {
+				// The walk decides on a file with a future time; count it here.
+				if age := now().Sub(info.ModTime()); age < 0 || age >= stabilityWindow {
+					state.result.totalFiles++
+				}
 			}
 			return nil
 		})
