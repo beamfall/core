@@ -207,7 +207,8 @@ jobs:
           cache: true
 
       - name: Install playback test dependencies
-        if: matrix.lane == 'remaining'
+        # The app lanes tune a live channel through FFmpeg, as the pull request gate does.
+        if: matrix.lane == 'remaining' || startsWith(matrix.lane, 'app-')
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
