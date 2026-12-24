@@ -1,0 +1,115 @@
+## ADDED Requirements
+
+### Requirement: Create a guest link
+
+The server SHALL let a current Admin Session create a guest link for exactly one `Media` or one
+`Entity`. A link SHALL have a password of at least 8 characters and an expiry no more than 30 days
+away, 48 hours by default. The server SHALL store the password only as a slow salted hash. The link
+address SHALL contain an unguessable identifier and SHALL NOT contain the password or the title.
+
+#### Scenario: Admin creates a link
+- **WHEN** an admin creates a link for a visible item with a valid password and no expiry
+- **THEN** the link expires in 48 hours and allows one viewer at a time
+
+#### Scenario: Not an admin
+- **WHEN** a session without a current Admin Session tries to create, list or stop guest links
+- **THEN** the server refuses
+
+#### Scenario: Restricted or sealed item
+- **WHEN** the item is in a restricted or sealed Library
+- **THEN** the server refuses to create the link
+
+### Requirement: Open a guest link with its password
+
+The server SHALL reveal nothing about the shared item before the password is accepted. An unknown,
+expired or stopped link and a wrong password SHALL get the same answer. Password attempts SHALL be
+throttled for each link, whatever address they come from. Opening a link SHALL NOT enroll a device,
+create a Profile or depend on the remote enrollment setting.
+
+#### Scenario: Correct password
+- **WHEN** a guest enters the correct password for an active link
+- **THEN** the server returns a guest credential for that link only
+
+#### Scenario: Wrong password
+- **WHEN** a guest enters a wrong password
+- **THEN** the answer matches the one for a link that does not exist
+
+#### Scenario: Repeated wrong passwords
+- **WHEN** wrong passwords for one link repeat from different addresses
+- **THEN** further attempts are refused until a waiting period ends, even with the right password
+
+#### Scenario: Remote enrollment is off
+- **WHEN** a guest opens a link through the relay while remote enrollment is off
+- **THEN** the link works and no device is enrolled
+
+### Requirement: Confine a guest to the shared item
+
+A guest credential SHALL work only on the guest routes. It SHALL allow the guest to see and play the
+shared `Media`, or the `Media` inside the shared `Entity`, including `Media` added later. Every other
+route SHALL refuse it, including browsing, search, Profiles, downloads and administration.
+
+#### Scenario: Another item
+- **WHEN** a guest asks to play `Media` outside the link
+- **THEN** the server answers as if that `Media` does not exist
+
+#### Scenario: Another route
+- **WHEN** a guest credential is presented to any route outside the guest surface
+- **THEN** the server refuses it
+
+#### Scenario: Media added later
+- **WHEN** new `Media` joins the shared `Entity` while the link is active
+- **THEN** the guest can play it
+
+### Requirement: Limit viewers
+
+A guest link SHALL limit how many guests can watch at once: one by default and at most five. A
+guest's browser and the receiver they cast to SHALL count as one viewer.
+
+#### Scenario: Limit reached
+- **WHEN** another guest starts playback on a link that has reached its limit
+- **THEN** playback is refused with a message that the link is in use
+
+#### Scenario: The first viewer leaves
+- **WHEN** the first viewer has been gone for a short time
+- **THEN** another guest can start
+
+### Requirement: End access at expiry
+
+After expiry the server SHALL refuse new opens and new playback. A guest who is watching at expiry
+SHALL be able to finish that `Media`, for at most 4 hours. The guest page SHALL show the end time.
+
+#### Scenario: Watching at expiry
+- **WHEN** a link expires while a guest is watching
+- **THEN** that `Media` keeps playing for up to 4 hours, and no other `Media` can start
+
+#### Scenario: Not watching at expiry
+- **WHEN** a guest returns after expiry without having been watching
+- **THEN** the server refuses
+
+### Requirement: Stop a guest link
+
+An admin SHALL be able to list guest links and stop any of them. Stopping a link SHALL refuse every
+later request for it and end playback in progress, including on a receiver and after expiry.
+
+#### Scenario: Stopped during playback
+- **WHEN** an admin stops a link while a guest is watching
+- **THEN** the server ends streams in progress and refuses later requests for them
+
+### Requirement: Cast from the guest page
+
+The guest page SHALL offer casting for video. The receiver SHALL get receiver-bound stream tokens
+and no guest credential.
+
+#### Scenario: Cast
+- **WHEN** a guest casts the shared item
+- **THEN** the receiver plays it from signed media addresses under the same link rules
+
+### Requirement: Record guest link activity
+
+The server SHALL record in the admin activity log when a guest link is created, opened, refused for
+a wrong password, played and stopped. Records SHALL NOT contain the password, the guest credential
+or the link address.
+
+#### Scenario: Failed password
+- **WHEN** a guest enters a wrong password for an existing link
+- **THEN** the activity log records the refusal without the password
