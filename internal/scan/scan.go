@@ -386,6 +386,12 @@ type jobCheckpoint struct {
 	// rewalked lists the held paths a resume from this checkpoint walks again,
 	// so the job excludes their identification outcomes before saving (CORE-3094).
 	rewalked []string `json:"-"`
+	// mustSave keeps a job from batching this checkpoint's write.
+	mustSave bool
+}
+
+func (c jobCheckpoint) counts() [6]int {
+	return [6]int{c.MediaImported, c.FilesAdded, c.FilesChanged, c.FilesModifiedInPlace, c.MediaUnmatched, c.FilesDropped}
 }
 
 // Result summarizes a completed scan.

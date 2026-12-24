@@ -9,6 +9,7 @@ export const activityLibraryStrings = {
     activityEventScanPreviewCommit: "{actor} started a previewed rescan of {target}",
     activityEventLibraryIcon: "{actor} changed the icon of {target}",
     activityEventLibraryPreviewClips: "{actor} changed preview clips for {target}",
+    activityEventLibraryWatchHistory: "{actor} changed whether {target} keeps watch history",
     activityEventLibraryShowOnHome: "{actor} changed whether {target} shows on Home",
     activityEventMediaTrash: "{actor} moved {target} to Trash",
     activityEventMediaRestore: "{actor} restored {target} from Trash",
@@ -38,6 +39,8 @@ export const activityLibraryStrings = {
     activityEventScanPreviewCommit: "{actor} a lancé la réanalyse prévisualisée sur {target}",
     activityEventLibraryIcon: "{actor} a attribué une nouvelle icône à {target}",
     activityEventLibraryPreviewClips: "{actor} a modifié les clips d’aperçu pour {target}",
+    activityEventLibraryWatchHistory:
+      "{actor} a modifié la conservation de l’historique de {target}",
     activityEventLibraryShowOnHome: "{actor} a modifié l’affichage de {target} sur l’accueil",
     activityEventMediaTrash: "{actor} a mis {target} à la corbeille",
     activityEventMediaRestore: "{actor} a restauré {target} depuis la corbeille",
@@ -68,6 +71,8 @@ export const activityLibraryStrings = {
       "{actor} hat den in der Vorschau geprüften Scan für {target} gestartet",
     activityEventLibraryIcon: "{actor} hat das Symbol für {target} geändert",
     activityEventLibraryPreviewClips: "{actor} hat die Vorschauclips für {target} geändert",
+    activityEventLibraryWatchHistory:
+      "{actor} hat geändert, ob für {target} ein Wiedergabeverlauf geführt wird",
     activityEventLibraryShowOnHome:
       "{actor} hat geändert, ob {target} auf der Startseite erscheint",
     activityEventMediaTrash: "{actor} hat {target} in den Papierkorb verschoben",
@@ -99,6 +104,8 @@ export const activityLibraryStrings = {
     activityEventScanPreviewCommit: "{actor} inició el nuevo análisis previsualizado de {target}",
     activityEventLibraryIcon: "{actor} cambió el icono de {target}",
     activityEventLibraryPreviewClips: "{actor} cambió los clips de vista previa de {target}",
+    activityEventLibraryWatchHistory:
+      "{actor} cambió si {target} guarda el historial de reproducción",
     activityEventLibraryShowOnHome: "{actor} cambió si {target} aparece en Inicio",
     activityEventMediaTrash: "{actor} movió {target} a la papelera",
     activityEventMediaRestore: "{actor} restauró {target} desde la papelera",
@@ -128,6 +135,8 @@ export const activityLibraryStrings = {
     activityEventScanPreviewCommit: "{actor} iniciou a nova verificação de {target} após a prévia",
     activityEventLibraryIcon: "{actor} alterou o ícone de {target}",
     activityEventLibraryPreviewClips: "{actor} alterou os clipes de prévia de {target}",
+    activityEventLibraryWatchHistory:
+      "{actor} alterou se {target} mantém o histórico de reprodução",
     activityEventLibraryShowOnHome: "{actor} alterou se {target} aparece no Início",
     activityEventMediaTrash: "{actor} moveu {target} para a lixeira",
     activityEventMediaRestore: "{actor} restaurou {target} da lixeira",

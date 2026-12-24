@@ -45,7 +45,6 @@ export const feedManageStrings = {
     feedsManageRefreshAllFailed: "Could not refresh the feeds.",
     feedsManageImport: "Import",
     feedsManageEmpty: "No feeds yet. Add one, or import a list from another app.",
-    feedsManageSettingsHeading: "Household feed settings",
     feedsManageViewerFollow: "Let adults follow feeds",
     feedsManageViewerFollowHint:
       "When off, only managers can follow or preview new feeds. Feeds already followed keep updating.",
@@ -115,7 +114,6 @@ export const feedManageStrings = {
     feedsManageImport: "Importer",
     feedsManageEmpty:
       "Aucun flux pour l’instant. Ajoutez-en un ou importez une liste depuis une autre app.",
-    feedsManageSettingsHeading: "Réglages des flux du foyer",
     feedsManageViewerFollow: "Autoriser les adultes à suivre des flux",
     feedsManageViewerFollowHint:
       "Désactivé, seuls les gestionnaires peuvent suivre ou prévisualiser de nouveaux flux. Les flux déjà suivis continuent de se mettre à jour.",
@@ -185,7 +183,6 @@ export const feedManageStrings = {
     feedsManageImport: "Importieren",
     feedsManageEmpty:
       "Noch keine Feeds. Füge einen hinzu oder importiere eine Liste aus einer anderen App.",
-    feedsManageSettingsHeading: "Feed-Einstellungen des Haushalts",
     feedsManageViewerFollow: "Erwachsene dürfen Feeds folgen",
     feedsManageViewerFollowHint:
       "Wenn aus, können nur Verwaltende neuen Feeds folgen oder sie ansehen. Bereits gefolgte Feeds werden weiter aktualisiert.",
@@ -255,7 +252,6 @@ export const feedManageStrings = {
     feedsManageRefreshAllFailed: "No se pudieron actualizar los feeds.",
     feedsManageImport: "Importar",
     feedsManageEmpty: "Aún no hay feeds. Añade uno o importa una lista desde otra app.",
-    feedsManageSettingsHeading: "Ajustes de feeds del hogar",
     feedsManageViewerFollow: "Permitir que los adultos sigan feeds",
     feedsManageViewerFollowHint:
       "Si está desactivado, solo los administradores pueden seguir o previsualizar feeds nuevos. Los feeds ya seguidos siguen actualizándose.",
@@ -324,7 +320,6 @@ export const feedManageStrings = {
     feedsManageRefreshAllFailed: "Não foi possível atualizar os feeds.",
     feedsManageImport: "Importar",
     feedsManageEmpty: "Ainda não há feeds. Adicione um ou importe uma lista de outro app.",
-    feedsManageSettingsHeading: "Ajustes de feeds da casa",
     feedsManageViewerFollow: "Permitir que adultos sigam feeds",
     feedsManageViewerFollowHint:
       "Desativado, só administradores podem seguir ou pré-visualizar feeds novos. Os feeds já seguidos continuam sendo atualizados.",

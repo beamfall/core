@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   ALL_POLICIES,
+  COUNT_PRESETS,
   DEFAULT_LATEST_N,
   formatBytes,
   policyHintKey,
@@ -32,7 +33,6 @@ export const RETENTION_KINDS = [
   { value: "delete-after-played", key: "retentionDeleteAfterPlayed" as const },
 ];
 
-export const COUNT_PRESETS = [1, 3, 5, 10, 25, 50].map((n) => ({ value: n, label: String(n) }));
 const DEFAULT_KEEP_COUNT = 10;
 
 export interface FeedEdit {

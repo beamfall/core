@@ -1,15 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Route, Routes } from "react-router";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import { createManageMockHandlers, STORY_NAV_OVERRIDE } from "@/storybook/mockManageOps";
-import { ArtworkPage } from "./pages/ArtworkPage";
+import { createManageMockHandlers } from "@/storybook/mockManageOps";
 import { CollectionsPage } from "./pages/CollectionsPage";
-import { CurationPage } from "./pages/CurationPage";
-import { EntityPage } from "./pages/EntityPage";
-import { FieldLocksPage } from "./pages/FieldLocksPage";
-import { ItemMetadataPage } from "./pages/ItemMetadataPage";
-import { MarkersPage } from "./pages/MarkersPage";
-import { NavOverridePage } from "./pages/NavOverridePage";
+import { ItemEditorPage } from "./pages/item-editor/ItemEditorPage";
 import { SongbookPage } from "./pages/SongbookPage";
 import { TagsPage } from "./pages/TagsPage";
 import { TrashPage } from "./pages/TrashPage";
@@ -34,13 +28,23 @@ export default meta;
 
 type Story = StoryObj;
 
+// The item and the tab live in the address, so each tab is its own story.
+function itemEditorStory(address: string): Story {
+  return {
+    parameters: { initialEntries: [address] },
+    render: () => (
+      <Routes>
+        <Route path="/manage/items" element={<ItemEditorPage />} />
+        <Route path="/manage/items/:mediaID/:tab?" element={<ItemEditorPage />} />
+      </Routes>
+    ),
+  };
+}
+
 export const ArtworkCandidatesView: Story = {
-  render: () => <ArtworkPage />,
+  ...itemEditorStory("/manage/items/film-meridian/artwork"),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const input = canvas.getByLabelText("Media ID");
-    await userEvent.type(input, "film-meridian{Enter}");
-
     await waitFor(() => {
       expect(canvas.getByText("Poster")).toBeInTheDocument();
       expect(canvas.getByText("Backdrop")).toBeInTheDocument();
@@ -79,10 +83,7 @@ export const CollectionsView: Story = {
 };
 
 export const CurationView: Story = {
-  parameters: {
-    initialEntries: ["/manage/curation?open=film-meridian&as=media"],
-  },
-  render: () => <CurationPage />,
+  ...itemEditorStory("/manage/items/film-meridian/versions"),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await waitFor(() => {
@@ -94,26 +95,20 @@ export const CurationView: Story = {
 };
 
 export const EntityLookupView: Story = {
-  render: () => <EntityPage />,
+  ...itemEditorStory("/manage/items/show-northern-array/lookup?as=entity"),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const input = canvas.getByLabelText("Entity");
-    await userEvent.type(input, "show-northern-array{Enter}");
-
     await waitFor(() => {
-      expect(canvas.getByRole("heading", { name: "Northern Array" })).toBeInTheDocument();
+      expect(canvas.getAllByRole("heading", { name: "Northern Array" })).not.toHaveLength(0);
       expect(canvas.getByRole("button", { name: "show-northern-array" })).toBeInTheDocument();
     });
   },
 };
 
 export const FieldLocksView: Story = {
-  render: () => <FieldLocksPage />,
+  ...itemEditorStory("/manage/items/film-meridian/field-locks"),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const input = canvas.getByLabelText("Media ID");
-    await userEvent.type(input, "film-meridian{Enter}");
-
     await waitFor(() => {
       expect(canvas.getAllByText("The Meridian Protocol").length).toBeGreaterThan(0);
       expect(canvas.getAllByText("Locked").length).toBeGreaterThan(0);
@@ -122,15 +117,7 @@ export const FieldLocksView: Story = {
 };
 
 export const ItemMetadataView: Story = {
-  parameters: {
-    initialEntries: ["/manage/items/film-meridian"],
-  },
-  render: () => (
-    <Routes>
-      <Route path="/manage/items" element={<ItemMetadataPage />} />
-      <Route path="/manage/items/:mediaID" element={<ItemMetadataPage />} />
-    </Routes>
-  ),
+  ...itemEditorStory("/manage/items/film-meridian"),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await waitFor(() => {
@@ -141,29 +128,13 @@ export const ItemMetadataView: Story = {
 };
 
 export const MarkersView: Story = {
-  parameters: {
-    initialEntries: ["/manage/markers?media=film-meridian"],
-  },
-  render: () => <MarkersPage />,
+  ...itemEditorStory("/manage/items/film-meridian/markers"),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await waitFor(() => {
       expect(canvas.getByText("Cold Open: Svalbard Listening Post")).toBeInTheDocument();
       expect(canvas.getByText("Opening Titles")).toBeInTheDocument();
       expect(canvas.getByText("Previously on Meridian (Draft Recap)")).toBeInTheDocument();
-    });
-  },
-};
-
-export const NavOverrideView: Story = {
-  render: () => <NavOverridePage />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await waitFor(() => {
-      expect(canvas.getByText("Feature Cinema")).toBeInTheDocument();
-      expect(
-        canvas.getByDisplayValue(STORY_NAV_OVERRIDE.themeAccentColor ?? ""),
-      ).toBeInTheDocument();
     });
   },
 };
@@ -197,7 +168,7 @@ export const TagsView: Story = {
       expect(canvas.getByText("Festival Selection")).toBeInTheDocument();
     });
 
-    const targetInput = canvas.getByLabelText("Target ID");
+    const targetInput = canvas.getByLabelText("Item to tag");
     await userEvent.type(targetInput, "film-meridian{Enter}");
     await waitFor(() => {
       expect(canvas.getByRole("button", { name: /Unassign.*4K HDR10\+/i })).toBeInTheDocument();

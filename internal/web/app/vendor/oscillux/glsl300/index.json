@@ -2,15 +2,30 @@
   "schemaVersion": 1,
   "producer": "oscillux",
   "leg": "glsl300",
-  "release": "v0.2.30",
-  "rev": "86f773d54e891e443b81e84149a3b058bdd491a5",
+  "release": "v0.2.31",
+  "rev": "e1edbe062fdf954c49ae1663e0eb32a4cdb4b3ee",
   "license": "AGPL-3.0-only",
   "generator": "tools/shader/bundle-legs.mjs glsl300 at the pinned rev",
   "files": [
     {
       "path": "catalog.json",
-      "sha256": "58586845f3be4ea2f0e26e265a84868e6419df21115119d3962360a60a10a7df",
-      "bytes": 128070
+      "sha256": "f989c2553026158ecd564b2ccd80730c0edf634d35a26fd809a01129a4f18cfe",
+      "bytes": 132105
+    },
+    {
+      "path": "hdr/cells.frag",
+      "sha256": "2d33c1a45e5353ecd67743c2d0fd56d93e57a6d60f30ce3f53060e56dbec931d",
+      "bytes": 4236
+    },
+    {
+      "path": "hdr/compose.frag",
+      "sha256": "e9373d14210f7f487a41529a1e5ef62a0fe465ff99260284e9448024d1f2ca40",
+      "bytes": 2942
+    },
+    {
+      "path": "hdr/demand.frag",
+      "sha256": "8d480440d7ee91cf8b2d16cbcf7d398cc2955576fc84e31f960e5fa64766c00e",
+      "bytes": 3253
     },
     {
       "path": "limiter/cells.frag",
@@ -58,9 +73,14 @@
       "bytes": 4970
     },
     {
+      "path": "post/present-hdr.frag",
+      "sha256": "08ad7c708ff18b64a0be82fd944f8948a206468cd5ace63bdd809c11719369dd",
+      "bytes": 17277
+    },
+    {
       "path": "post/present.frag",
-      "sha256": "4a90cb839b6a45de43d869c6798a56ba6590077f72c5ccd409e3f14b9dddda46",
-      "bytes": 14973
+      "sha256": "dac9626b432cff1a701e4f4683503a65f24cc3c29b7294d0bdd2c1c3c38e6b14",
+      "bytes": 17210
     },
     {
       "path": "slideshow/slideshow.frag",
@@ -146,6 +166,16 @@
       "path": "visuals/filament.web.frag",
       "sha256": "1a988fe6c6b001ca12e23dcf96abfbe1b5bb2664a77c7e1f443e2ef340538d6f",
       "bytes": 65700
+    },
+    {
+      "path": "visuals/fireplace-festive.web.frag",
+      "sha256": "2983b332c138cf49d8d996a400af8f841a06ca0472471cfbcd63f8b5d72f78ff",
+      "bytes": 76666
+    },
+    {
+      "path": "visuals/fireplace.web.frag",
+      "sha256": "2983b332c138cf49d8d996a400af8f841a06ca0472471cfbcd63f8b5d72f78ff",
+      "bytes": 76666
     },
     {
       "path": "visuals/glyph.web.frag",

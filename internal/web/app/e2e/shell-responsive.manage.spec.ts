@@ -16,7 +16,7 @@ const VIEWPORTS = [
   { width: 320, height: 700 },
 ] as const;
 
-const AREAS = ["Viewer", "Manage", "Console"] as const;
+const AREAS = ["Viewer", "Content", "Server"] as const;
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   const overflow = await page.evaluate(
@@ -58,7 +58,7 @@ for (const viewport of VIEWPORTS) {
       await expectNoHorizontalOverflow(page);
 
       if (phone) {
-        const toggle = areas.getByRole("button", { name: "Manage" });
+        const toggle = areas.getByRole("button", { name: "Content" });
         await expectTouchTarget(page, toggle);
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await toggle.click();
@@ -67,7 +67,7 @@ for (const viewport of VIEWPORTS) {
       for (const name of AREAS) {
         await expectTouchTarget(page, areas.getByRole("link", { name, exact: true }));
       }
-      await expect(areas.getByRole("link", { name: "Manage", exact: true })).toHaveAttribute(
+      await expect(areas.getByRole("link", { name: "Content", exact: true })).toHaveAttribute(
         "aria-current",
         "true",
       );
@@ -75,7 +75,7 @@ for (const viewport of VIEWPORTS) {
 
       if (phone) {
         await page.keyboard.press("Escape");
-        const toggle = areas.getByRole("button", { name: "Manage" });
+        const toggle = areas.getByRole("button", { name: "Content" });
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await expect(toggle).toBeFocused();
       }
@@ -86,9 +86,9 @@ for (const viewport of VIEWPORTS) {
       const errors = collectFatalErrors(page);
       await page.goto("/web/manage/tags");
       const steps = [
-        ["Manage", "Console", /\/web\/console(\/|$)/],
-        ["Console", "Viewer", /\/web\/?$/],
-        ["Viewer", "Manage", /\/web\/manage\/libraries$/],
+        ["Content", "Server", /\/web\/console(\/|$)/],
+        ["Server", "Viewer", /\/web\/?$/],
+        ["Viewer", "Content", /\/web\/manage\/folders$/],
       ] as const;
       for (const [from, to, url] of steps) {
         const areas = areaSwitch(page);
@@ -102,7 +102,7 @@ for (const viewport of VIEWPORTS) {
 
     test("shows the whole Manage rail, folded behind one button on phones", async ({ page }) => {
       await page.goto("/web/manage/tags");
-      const rail = page.getByRole("navigation", { name: "Manage" });
+      const rail = page.getByRole("navigation", { name: "Content" });
       await expect(rail).toBeVisible();
       if (phone) {
         const toggle = rail.getByRole("button", { name: "Tags" });
@@ -132,9 +132,9 @@ for (const viewport of VIEWPORTS) {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.goto("/web/manage/tags");
       await expectReducedMotionActive(page);
-      if (phone) await areaSwitch(page).getByRole("button", { name: "Manage" }).click();
+      if (phone) await areaSwitch(page).getByRole("button", { name: "Content" }).click();
       await expect(
-        areaSwitch(page).getByRole("link", { name: "Console", exact: true }),
+        areaSwitch(page).getByRole("link", { name: "Server", exact: true }),
       ).toBeVisible();
       await expectReducedMotionDurations(page);
     });

@@ -10,8 +10,6 @@ import { BackupExportPage } from "./pages/BackupExportPage";
 import { ConvertPage } from "./pages/ConvertPage";
 import { EditFeedDialog } from "./pages/EditFeedDialog";
 import { OperationsPage } from "./pages/OperationsPage";
-import { ProfilePage } from "./pages/ProfilePage";
-import { ProfileSettings } from "./pages/ProfileSettings";
 import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 import { UploadPage } from "./pages/UploadPage";
 
@@ -87,42 +85,6 @@ export const OperationsView: Story = {
   },
 };
 
-export const ProfilePickerView: Story = {
-  render: () => <ProfilePage onSwitch={async () => {}} error="" />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await waitFor(() => {
-      expect(canvas.getByRole("button", { name: /Russell/ })).toHaveAttribute(
-        "aria-current",
-        "true",
-      );
-      expect(canvas.getByRole("button", { name: /Elena/ })).toBeInTheDocument();
-      expect(canvas.getByRole("button", { name: /Living Room Kids/ })).toBeInTheDocument();
-    });
-  },
-};
-
-function ProfileSettingsHarness() {
-  const [saving, setSaving] = useState(false);
-  return <ProfileSettings saving={saving} setSaving={setSaving} />;
-}
-
-export const ProfileSettingsView: Story = {
-  render: () => <ProfileSettingsHarness />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const toggle = await canvas.findByRole("button", { name: "Open settings" });
-    await userEvent.click(toggle);
-
-    await waitFor(() => {
-      expect(canvas.getByLabelText("Profile")).toBeInTheDocument();
-      expect(
-        canvas.getByLabelText("Preferred subtitle languages for your current profile"),
-      ).toHaveValue("en, fr");
-    });
-  },
-};
-
 export const SubscriptionsView: Story = {
   render: () => <SubscriptionsPage />,
   play: async ({ canvasElement }) => {
@@ -130,7 +92,6 @@ export const SubscriptionsView: Story = {
     await waitFor(() => {
       expect(canvas.getByText("Nordic Tape Dispatches")).toBeInTheDocument();
       expect(canvas.getByText("Orbital Telemetry Dispatch")).toBeInTheDocument();
-      expect(canvas.getByText("Household feed settings")).toBeInTheDocument();
       expect(canvas.getByText("Seed from a folder")).toBeInTheDocument();
     });
   },

@@ -155,7 +155,7 @@ describe("AdminGate first admin password (CORE-1132)", () => {
     renderGate();
     await user.type(await screen.findByLabelText("Admin password"), "pw");
     expect(screen.queryByLabelText("Confirm password")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Unlock Console" }));
+    await user.click(screen.getByRole("button", { name: "Unlock server settings" }));
     expect(await screen.findByText("UNLOCKED CONTENT")).toBeInTheDocument();
     expect(verifyAdminSession).toHaveBeenCalledWith("pw", expect.anything(), false);
   });
@@ -164,14 +164,14 @@ describe("AdminGate first admin password (CORE-1132)", () => {
     vi.mocked(fetchSetupState).mockResolvedValue({ adminPasswordSet: false } as never);
     setSession("managed");
     const managed = renderGate();
-    expect(await screen.findByText("Console unavailable")).toBeInTheDocument();
+    expect(await screen.findByText("Server settings unavailable")).toBeInTheDocument();
     expect(screen.queryByText("Set an admin password")).toBeNull();
     managed.unmount();
 
     setSession("adult");
     vi.mocked(fetchSetupState).mockRejectedValue(new Error("down"));
     renderGate();
-    expect(await screen.findByText("Console locked")).toBeInTheDocument();
+    expect(await screen.findByText("Server settings locked")).toBeInTheDocument();
     expect(screen.queryByLabelText("Confirm password")).toBeNull();
   });
 
@@ -183,7 +183,7 @@ describe("AdminGate first admin password (CORE-1132)", () => {
     renderGate();
     await user.type(await screen.findByLabelText("Admin password"), "pw");
     expect(screen.queryByLabelText("Confirm password")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Unlock Console" }));
+    await user.click(screen.getByRole("button", { name: "Unlock server settings" }));
     expect(await screen.findByLabelText("Confirm password")).toBeInTheDocument();
     expect(verifyAdminSession).toHaveBeenCalledWith("pw", expect.anything(), false);
   });
@@ -193,15 +193,15 @@ describe("AdminGate reason-coded locks", () => {
   it("shows the not-adult reason with NO password form for a managed Profile", async () => {
     setSession("managed");
     renderGate();
-    expect(await screen.findByText("Console unavailable")).toBeInTheDocument();
+    expect(await screen.findByText("Server settings unavailable")).toBeInTheDocument();
     expect(screen.queryByLabelText("Admin password")).toBeNull();
     // The Admin/Reveal distinction is always stated.
-    expect(screen.getByText(/separate from Reveal/i)).toBeInTheDocument();
+    expect(screen.getByText(/Restrictions PIN are separate/i)).toBeInTheDocument();
   });
 
   it("shows the no-session reason with the re-auth form when locked", async () => {
     renderGate();
-    expect(await screen.findByText("Console locked")).toBeInTheDocument();
+    expect(await screen.findByText("Server settings locked")).toBeInTheDocument();
     expect(screen.getByLabelText("Admin password")).toBeInTheDocument();
   });
 
@@ -213,11 +213,11 @@ describe("AdminGate reason-coded locks", () => {
     renderGate();
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach the server.");
     expect(screen.queryByLabelText("Admin password")).toBeNull();
-    expect(screen.queryByText("Console locked")).toBeNull();
+    expect(screen.queryByText("Server settings locked")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(fetchAdminSession).toHaveBeenCalledTimes(2);
-    expect(await screen.findByText("Console locked")).toBeInTheDocument();
+    expect(await screen.findByText("Server settings locked")).toBeInTheDocument();
     expect(screen.getByLabelText("Admin password")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
@@ -251,7 +251,7 @@ describe("AdminGate reason-coded locks", () => {
 
     renderGate();
 
-    expect(await screen.findByText("Console locked")).toBeInTheDocument();
+    expect(await screen.findByText("Server settings locked")).toBeInTheDocument();
     expect(screen.queryByText("UNLOCKED CONTENT")).toBeNull();
     expect(verifyAdminSession).not.toHaveBeenCalled();
   });
@@ -264,7 +264,7 @@ describe("AdminGate reason-coded locks", () => {
     const user = userEvent.setup();
     renderGate();
     await user.type(await screen.findByLabelText("Admin password"), "pw");
-    await user.click(screen.getByRole("button", { name: "Unlock Console" }));
+    await user.click(screen.getByRole("button", { name: "Unlock server settings" }));
     expect(await screen.findByText("UNLOCKED CONTENT")).toBeInTheDocument();
   });
 
@@ -365,7 +365,7 @@ describe("AdminGate reason-coded locks", () => {
     await user.click(screen.getByRole("button", { name: "Lock now" }));
 
     expect(screen.queryByText("UNLOCKED CONTENT")).toBeNull();
-    expect(screen.getByText("Console locked")).toBeInTheDocument();
+    expect(screen.getByText("Server settings locked")).toBeInTheDocument();
     const signal = vi.mocked(endAdminSession).mock.calls[0]?.[0];
     expect(signal?.aborted).toBe(false);
     pending.resolve({ active: false });
@@ -380,7 +380,7 @@ describe("AdminGate reason-coded locks", () => {
     const user = userEvent.setup();
     renderGate();
     await user.type(await screen.findByLabelText("Admin password"), "pw");
-    await user.click(screen.getByRole("button", { name: "Unlock Console" }));
+    await user.click(screen.getByRole("button", { name: "Unlock server settings" }));
     expect(await screen.findByText("Admin session expired")).toBeInTheDocument();
     expect(screen.queryByText("UNLOCKED CONTENT")).toBeNull();
   });
@@ -390,7 +390,7 @@ describe("AdminGate reason-coded locks", () => {
     const user = userEvent.setup();
     renderGate();
     await user.type(await screen.findByLabelText("Admin password"), "bad");
-    await user.click(screen.getByRole("button", { name: "Unlock Console" }));
+    await user.click(screen.getByRole("button", { name: "Unlock server settings" }));
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent("The admin password was not accepted."),
     );
@@ -408,13 +408,13 @@ describe("AdminGate reason-coded locks", () => {
     view.rerender(gateNode());
 
     expect(firstSignal.aborted).toBe(true);
-    expect(await screen.findByText("Console locked")).toBeInTheDocument();
+    expect(await screen.findByText("Server settings locked")).toBeInTheDocument();
 
     first.resolve({ active: true, expiresAt: "2999-01-01T00:00:00Z" });
     await first.promise;
 
     expect(screen.queryByText("UNLOCKED CONTENT")).toBeNull();
-    expect(screen.getByText("Console locked")).toBeInTheDocument();
+    expect(screen.getByText("Server settings locked")).toBeInTheDocument();
   });
 
   it("aborts and drops a stale AdminSession rejection when the Profile identity changes", async () => {
@@ -435,7 +435,7 @@ describe("AdminGate reason-coded locks", () => {
     await first.promise.catch(() => {});
 
     expect(screen.getByText("UNLOCKED CONTENT")).toBeInTheDocument();
-    expect(screen.queryByText("Console locked")).toBeNull();
+    expect(screen.queryByText("Server settings locked")).toBeNull();
   });
 
   it("clears form state and aborts an in-flight unlock when the Profile identity changes", async () => {
@@ -446,7 +446,7 @@ describe("AdminGate reason-coded locks", () => {
 
     const input = await screen.findByLabelText("Admin password");
     await user.type(input, "pw");
-    await user.click(screen.getByRole("button", { name: "Unlock Console" }));
+    await user.click(screen.getByRole("button", { name: "Unlock server settings" }));
     const verifySignal = vi.mocked(verifyAdminSession).mock.calls[0]?.[1] as AbortSignal;
     expect(verifySignal.aborted).toBe(false);
 
@@ -456,10 +456,10 @@ describe("AdminGate reason-coded locks", () => {
     expect(verifySignal.aborted).toBe(true);
     const replacementInput = await screen.findByLabelText("Admin password");
     expect(replacementInput).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Unlock Console" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Unlock server settings" })).toBeDisabled();
     expect(screen.queryByRole("alert")).toBeNull();
     await user.type(replacementInput, "new password");
-    expect(screen.getByRole("button", { name: "Unlock Console" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Unlock server settings" })).toBeEnabled();
 
     pending.resolve({ active: true, expiresAt: "2999-01-01T00:00:00Z" });
     await pending.promise;
@@ -492,7 +492,7 @@ describe("AdminGate reason-coded locks", () => {
 
     const { unmount } = renderGate();
     await user.type(await screen.findByLabelText("Admin password"), "pw");
-    await user.click(screen.getByRole("button", { name: "Unlock Console" }));
+    await user.click(screen.getByRole("button", { name: "Unlock server settings" }));
     const signal = vi.mocked(verifyAdminSession).mock.calls[0]?.[1] as AbortSignal;
     expect(signal.aborted).toBe(false);
 

@@ -1,10 +1,13 @@
+import { itemEditorStrings } from "./item-editor";
+
 // Per-item metadata editor copy (CORE-1715).
 export const itemMetadataStrings = {
   en: {
+    ...itemEditorStrings.en,
     itemMetadataHeading: "Edit item",
     itemMetadataLead:
       "Edit an item's details. Fields you change stay as you set them through rescans until you unlock them.",
-    itemMetadataEmpty: "Enter a media ID to edit its details.",
+    itemMetadataEmpty: "Search for an item to edit its details.",
     itemMetadataUnavailable: "Could not load this item.",
     itemMetadataDetailsHeading: "Details",
     itemMetadataTitle: "Title",
@@ -57,10 +60,11 @@ export const itemMetadataStrings = {
     itemMetadataDialogClose: "Done",
   },
   fr: {
+    ...itemEditorStrings.fr,
     itemMetadataHeading: "Modifier l’élément",
     itemMetadataLead:
       "Modifiez les détails d’un élément. Les champs que vous modifiez restent tels que vous les avez définis lors des réanalyses, jusqu’à ce que vous les déverrouilliez.",
-    itemMetadataEmpty: "Saisissez un identifiant de média pour modifier ses détails.",
+    itemMetadataEmpty: "Recherchez un élément pour modifier ses détails.",
     itemMetadataUnavailable: "Impossible de charger cet élément.",
     itemMetadataDetailsHeading: "Détails",
     itemMetadataTitle: "Titre",
@@ -116,10 +120,11 @@ export const itemMetadataStrings = {
     itemMetadataDialogClose: "Terminé",
   },
   de: {
+    ...itemEditorStrings.de,
     itemMetadataHeading: "Element bearbeiten",
     itemMetadataLead:
       "Bearbeite die Details eines Elements. Felder, die du änderst, bleiben bei erneuten Scans so, wie du sie gesetzt hast, bis du sie entsperrst.",
-    itemMetadataEmpty: "Gib eine Medien-ID ein, um die Details zu bearbeiten.",
+    itemMetadataEmpty: "Suche ein Element, um seine Details zu bearbeiten.",
     itemMetadataUnavailable: "Dieses Element konnte nicht geladen werden.",
     itemMetadataDetailsHeading: "Details",
     itemMetadataTitle: "Titel",
@@ -176,10 +181,11 @@ export const itemMetadataStrings = {
     itemMetadataDialogClose: "Fertig",
   },
   es: {
+    ...itemEditorStrings.es,
     itemMetadataHeading: "Editar elemento",
     itemMetadataLead:
       "Edita los detalles de un elemento. Los campos que cambies se mantienen como los dejaste en los nuevos análisis hasta que los desbloquees.",
-    itemMetadataEmpty: "Introduce un ID de medio para editar sus detalles.",
+    itemMetadataEmpty: "Busca un elemento para editar sus detalles.",
     itemMetadataUnavailable: "No se pudo cargar este elemento.",
     itemMetadataDetailsHeading: "Detalles",
     itemMetadataTitle: "Título",
@@ -234,10 +240,11 @@ export const itemMetadataStrings = {
     itemMetadataDialogClose: "Listo",
   },
   pt: {
+    ...itemEditorStrings.pt,
     itemMetadataHeading: "Editar item",
     itemMetadataLead:
       "Edite os detalhes de um item. Os campos que você alterar ficam como você definiu nas novas verificações até você desbloqueá-los.",
-    itemMetadataEmpty: "Digite um ID de mídia para editar os detalhes.",
+    itemMetadataEmpty: "Busque um item para editar os detalhes.",
     itemMetadataUnavailable: "Não foi possível carregar este item.",
     itemMetadataDetailsHeading: "Detalhes",
     itemMetadataTitle: "Título",

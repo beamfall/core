@@ -326,7 +326,7 @@ func applyConfigDocument(ctx context.Context, backend configBackend, desired con
 				rootWrites = append(rootWrites, write)
 			}
 		default:
-			return 0, fmt.Errorf("library %q (plugin %q) matches %d existing libraries; rename all but one in the Console first", lib.Title, lib.Plugin, len(matches))
+			return 0, fmt.Errorf("library %q (plugin %q) matches %d existing libraries; rename all but one in the web app under Server first", lib.Title, lib.Plugin, len(matches))
 		}
 	}
 

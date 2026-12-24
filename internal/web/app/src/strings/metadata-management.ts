@@ -2,7 +2,7 @@ export const metadataManagementStrings = {
   en: {
     watcherStatusHeading: "Folder watcher",
     watcherStatusLead:
-      "Per-library file watcher status. The watcher accelerates scans; scheduled scans remain the correctness backstop.",
+      "Whether each library notices new files right away. Scheduled scans still catch anything it misses.",
     watcherStatusEmpty: "No libraries to watch.",
     watcherStatusUnavailable: "Could not load watcher status.",
     watcherStateWatching: "Watching",
@@ -11,8 +11,7 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Field locks",
     fieldLocksLead:
       "Choose which source wins for each field. A locked field keeps its value through rescans.",
-    fieldLocksMediaLabel: "Media ID",
-    fieldLocksEmpty: "Enter a media ID to view its field locks.",
+    fieldLocksEmpty: "Search for an item to see its field locks.",
     fieldLocksUnavailable: "Could not load field locks.",
     fieldLockLocked: "Locked",
     fieldLockUnlocked: "Unlocked",
@@ -21,13 +20,13 @@ export const metadataManagementStrings = {
     fieldLockField_title: "Title",
     fieldLockField_summary: "Summary",
     fieldLockField_year: "Year",
-    enforcedFiltersHeading: "Enforced filters",
+    enforcedFiltersHeading: "Rating limits",
     enforcedFiltersLead:
-      "Content ceiling for a managed profile. Only media at or below the ceiling is shown to that profile.",
+      "Set the highest rating a child's profile can see. Anything rated higher is hidden.",
     enforcedFiltersProfileLabel: "Profile",
     enforcedFiltersLoad: "Load",
     enforcedFiltersEmpty: "No installed plugin declares a certification scale.",
-    enforcedFiltersUnavailable: "Could not load enforced filters.",
+    enforcedFiltersUnavailable: "Could not load rating limits.",
     qbittorrentHeading: "qBittorrent ingest",
     qbittorrentLead:
       "Category routing and recent ingest results. Each category routes to one library; uncategorized torrents are ignored, never guessed.",
@@ -43,7 +42,7 @@ export const metadataManagementStrings = {
   fr: {
     watcherStatusHeading: "Surveillance des dossiers",
     watcherStatusLead:
-      "État de la surveillance des fichiers par bibliothèque. La surveillance accélère les analyses; les analyses planifiées restent le filet de sécurité.",
+      "Indique si chaque bibliothèque repère les nouveaux fichiers immédiatement. Les analyses planifiées rattrapent ce qui lui échappe.",
     watcherStatusEmpty: "Aucune bibliothèque à surveiller.",
     watcherStatusUnavailable: "Impossible de charger l’état de la surveillance.",
     watcherStateWatching: "Surveillance active",
@@ -52,8 +51,7 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Verrous de champs",
     fieldLocksLead:
       "Choisissez la source qui l’emporte pour chaque champ. Un champ verrouillé conserve sa valeur lors des réanalyses.",
-    fieldLocksMediaLabel: "Identifiant du média",
-    fieldLocksEmpty: "Saisissez un identifiant de média pour voir ses verrous de champs.",
+    fieldLocksEmpty: "Recherchez un élément pour voir ses verrous de champs.",
     fieldLocksUnavailable: "Impossible de charger les verrous de champs.",
     fieldLockLocked: "Verrouillé",
     fieldLockUnlocked: "Déverrouillé",
@@ -62,13 +60,13 @@ export const metadataManagementStrings = {
     fieldLockField_title: "Titre",
     fieldLockField_summary: "Résumé",
     fieldLockField_year: "Année",
-    enforcedFiltersHeading: "Filtres imposés",
+    enforcedFiltersHeading: "Limites de classification",
     enforcedFiltersLead:
-      "Plafond de contenu pour un profil géré. Seuls les médias au niveau du plafond ou en dessous sont affichés pour ce profil.",
+      "Choisissez la classification la plus élevée que le profil d’un enfant peut voir. Tout ce qui la dépasse est masqué.",
     enforcedFiltersProfileLabel: "Profil",
     enforcedFiltersLoad: "Charger",
     enforcedFiltersEmpty: "Aucun module installé ne déclare d’échelle de classification.",
-    enforcedFiltersUnavailable: "Impossible de charger les filtres imposés.",
+    enforcedFiltersUnavailable: "Impossible de charger les limites de classification.",
     qbittorrentHeading: "Importation qBittorrent",
     qbittorrentLead:
       "Routage par catégorie et résultats d’importation récents. Chaque catégorie est dirigée vers une bibliothèque; les torrents sans catégorie sont ignorés, jamais devinés.",
@@ -84,7 +82,7 @@ export const metadataManagementStrings = {
   de: {
     watcherStatusHeading: "Ordnerüberwachung",
     watcherStatusLead:
-      "Status der Dateiüberwachung pro Bibliothek. Die Überwachung beschleunigt Scans; geplante Scans bleiben die Absicherung der Korrektheit.",
+      "Zeigt, ob jede Bibliothek neue Dateien sofort bemerkt. Geplante Scans finden alles, was ihr entgeht.",
     watcherStatusEmpty: "Keine Bibliotheken zu überwachen.",
     watcherStatusUnavailable: "Überwachungsstatus konnte nicht geladen werden.",
     watcherStateWatching: "Wird überwacht",
@@ -93,8 +91,7 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Feldsperren",
     fieldLocksLead:
       "Lege fest, welche Quelle bei jedem Feld Vorrang hat. Ein gesperrtes Feld behält seinen Wert bei erneuten Scans.",
-    fieldLocksMediaLabel: "Medien-ID",
-    fieldLocksEmpty: "Geben Sie eine Medien-ID ein, um ihre Feldsperren anzuzeigen.",
+    fieldLocksEmpty: "Suche ein Element, um seine Feldsperren zu sehen.",
     fieldLocksUnavailable: "Feldsperren konnten nicht geladen werden.",
     fieldLockLocked: "Gesperrt",
     fieldLockUnlocked: "Entsperrt",
@@ -103,13 +100,13 @@ export const metadataManagementStrings = {
     fieldLockField_title: "Titel",
     fieldLockField_summary: "Zusammenfassung",
     fieldLockField_year: "Jahr",
-    enforcedFiltersHeading: "Erzwungene Filter",
+    enforcedFiltersHeading: "Altersfreigabe-Grenzen",
     enforcedFiltersLead:
-      "Inhaltsobergrenze für ein verwaltetes Profil. Nur Medien auf oder unter der Obergrenze werden diesem Profil angezeigt.",
+      "Lege die höchste Altersfreigabe fest, die ein Kinderprofil sehen darf. Alles darüber wird ausgeblendet.",
     enforcedFiltersProfileLabel: "Profil",
     enforcedFiltersLoad: "Laden",
     enforcedFiltersEmpty: "Kein installiertes Plugin deklariert eine Altersfreigabeskala.",
-    enforcedFiltersUnavailable: "Erzwungene Filter konnten nicht geladen werden.",
+    enforcedFiltersUnavailable: "Altersfreigabe-Grenzen konnten nicht geladen werden.",
     qbittorrentHeading: "qBittorrent-Import",
     qbittorrentLead:
       "Kategorie-Routing und aktuelle Importergebnisse. Jede Kategorie wird einer Bibliothek zugeordnet; Torrents ohne Kategorie werden ignoriert, nie erraten.",
@@ -125,7 +122,7 @@ export const metadataManagementStrings = {
   es: {
     watcherStatusHeading: "Vigilancia de carpetas",
     watcherStatusLead:
-      "Estado de la vigilancia de archivos por biblioteca. La vigilancia acelera los análisis; los análisis programados siguen siendo la red de seguridad.",
+      "Indica si cada biblioteca detecta los archivos nuevos al momento. Los análisis programados encuentran lo que se le escape.",
     watcherStatusEmpty: "No hay bibliotecas que vigilar.",
     watcherStatusUnavailable: "No se pudo cargar el estado de la vigilancia.",
     watcherStateWatching: "Vigilando",
@@ -134,8 +131,7 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Bloqueos de campos",
     fieldLocksLead:
       "Elige qué origen prevalece en cada campo. Un campo bloqueado conserva su valor en los reanálisis.",
-    fieldLocksMediaLabel: "ID de medio",
-    fieldLocksEmpty: "Introduce un ID de medio para ver sus bloqueos de campos.",
+    fieldLocksEmpty: "Busca un elemento para ver sus bloqueos de campos.",
     fieldLocksUnavailable: "No se pudieron cargar los bloqueos de campos.",
     fieldLockLocked: "Bloqueado",
     fieldLockUnlocked: "Desbloqueado",
@@ -144,13 +140,13 @@ export const metadataManagementStrings = {
     fieldLockField_title: "Título",
     fieldLockField_summary: "Resumen",
     fieldLockField_year: "Año",
-    enforcedFiltersHeading: "Filtros impuestos",
+    enforcedFiltersHeading: "Límites de clasificación",
     enforcedFiltersLead:
-      "Límite de contenido para un perfil gestionado. Solo se muestran al perfil los medios en el límite o por debajo de él.",
+      "Elige la clasificación más alta que puede ver un perfil infantil. Todo lo que la supere se oculta.",
     enforcedFiltersProfileLabel: "Perfil",
     enforcedFiltersLoad: "Cargar",
     enforcedFiltersEmpty: "Ningún complemento instalado declara una escala de clasificación.",
-    enforcedFiltersUnavailable: "No se pudieron cargar los filtros impuestos.",
+    enforcedFiltersUnavailable: "No se pudieron cargar los límites de clasificación.",
     qbittorrentHeading: "Importación de qBittorrent",
     qbittorrentLead:
       "Enrutamiento por categoría y resultados de importación recientes. Cada categoría se enruta a una biblioteca; los torrents sin categoría se ignoran, nunca se adivinan.",
@@ -166,7 +162,7 @@ export const metadataManagementStrings = {
   pt: {
     watcherStatusHeading: "Monitoramento de pastas",
     watcherStatusLead:
-      "Status do monitoramento de arquivos por biblioteca. O monitoramento acelera as varreduras; as varreduras agendadas continuam sendo a rede de segurança.",
+      "Mostra se cada biblioteca percebe novos arquivos na hora. As varreduras agendadas encontram o que escapar.",
     watcherStatusEmpty: "Nenhuma biblioteca para monitorar.",
     watcherStatusUnavailable: "Não foi possível carregar o status do monitoramento.",
     watcherStateWatching: "Monitorando",
@@ -175,8 +171,7 @@ export const metadataManagementStrings = {
     fieldLocksHeading: "Bloqueios de campo",
     fieldLocksLead:
       "Escolha qual origem prevalece em cada campo. Um campo bloqueado mantém seu valor nas novas verificações.",
-    fieldLocksMediaLabel: "ID da mídia",
-    fieldLocksEmpty: "Insira um ID de mídia para ver seus bloqueios de campo.",
+    fieldLocksEmpty: "Busque um item para ver seus bloqueios de campo.",
     fieldLocksUnavailable: "Não foi possível carregar os bloqueios de campo.",
     fieldLockLocked: "Bloqueado",
     fieldLockUnlocked: "Desbloqueado",
@@ -185,13 +180,13 @@ export const metadataManagementStrings = {
     fieldLockField_title: "Título",
     fieldLockField_summary: "Resumo",
     fieldLockField_year: "Ano",
-    enforcedFiltersHeading: "Filtros impostos",
+    enforcedFiltersHeading: "Limites de classificação",
     enforcedFiltersLead:
-      "Limite de conteúdo para um perfil gerenciado. Apenas mídias no limite ou abaixo dele são exibidas para esse perfil.",
+      "Escolha a classificação mais alta que um perfil infantil pode ver. Tudo acima dela fica oculto.",
     enforcedFiltersProfileLabel: "Perfil",
     enforcedFiltersLoad: "Carregar",
     enforcedFiltersEmpty: "Nenhum plugin instalado declara uma escala de classificação.",
-    enforcedFiltersUnavailable: "Não foi possível carregar os filtros impostos.",
+    enforcedFiltersUnavailable: "Não foi possível carregar os limites de classificação.",
     qbittorrentHeading: "Importação do qBittorrent",
     qbittorrentLead:
       "Roteamento por categoria e resultados de importação recentes. Cada categoria é roteada para uma biblioteca; torrents sem categoria são ignorados, nunca adivinhados.",

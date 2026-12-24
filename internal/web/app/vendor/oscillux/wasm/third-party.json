@@ -2,7 +2,7 @@
   {
     "license": "MIT OR Apache-2.0",
     "name": "bumpalo",
-    "version": "3.20.3"
+    "version": "3.20.4"
   },
   {
     "license": "MIT OR Apache-2.0",
@@ -32,12 +32,12 @@
   {
     "license": "MIT OR Apache-2.0",
     "name": "syn",
-    "version": "3.0.9"
+    "version": "3.0.10"
   },
   {
     "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
     "name": "unicode-ident",
-    "version": "1.0.26"
+    "version": "1.0.27"
   },
   {
     "license": "MIT OR Apache-2.0",

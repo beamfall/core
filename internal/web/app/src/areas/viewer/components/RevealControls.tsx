@@ -1,21 +1,19 @@
 import { Lock, LockOpen } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
+import { PinEntryForm } from "@/components/beamfall/PinEntryForm";
 import { InlineAlert } from "@/components/layout";
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { ActionTooltip } from "@/components/ui/tooltip";
+import { createCarriedError } from "@/lib/carriedError";
 import { useT } from "@/lib/i18n";
+import { revealErrorKey } from "@/lib/revealError";
 import { useSession } from "@/lib/session";
-import type { StringKey } from "@/strings";
-import { createCarriedError } from "../lib/carriedError";
 import { prepareRenderFocusRestore } from "../lib/renderFocus";
 import { usePlayerHost } from "../player/PlayerHost";
 
@@ -24,23 +22,16 @@ const relockFailure = createCarriedError();
 
 // The Reveal contract affordances (ADR-0004), rendered into the AppShell action
 // cluster. When relocked, a "Restrictions" control opens a PIN dialog that calls
-// reveal(pin); when revealed, a "Relock" control drops restricted content from
-// every view at once (no PIN). The AppShell renders the "Revealed" chip itself,
+// reveal(pin); when revealed, a "Lock" control drops restricted content from
+// every view at once (no PIN). The AppShell renders the "Unlocked" chip itself,
 // so this component only owns the entry/exit controls.
 //
 // The PIN goes into reveal(pin) and nowhere else — never logged or persisted,
 // and the field is cleared as soon as it is read. Error copy stays calm and
 // fixed; the throttle message does not leak security internals.
-// A profile with no PIN (or a managed profile) has no reveal path: say so
-// rather than blaming the PIN that was typed (CORE-1608). When the session says
-// no Restrictions PIN is set the entry control is not rendered at all, since no
-// PIN could succeed (CORE-2462); Relock always stays reachable.
-export function revealErrorKey(err: unknown): StringKey {
-  const message = err instanceof Error ? err.message.toLowerCase() : "";
-  if (message.includes("throttled")) return "tooManyAttempts";
-  if (message.includes("no reveal path")) return "revealNoPin";
-  return "pinIncorrect";
-}
+// When the session says no Restrictions PIN is set the entry control is not
+// rendered at all, since no PIN could succeed (CORE-2462); Relock always stays
+// reachable.
 
 export function RevealPinDialog({
   open,
@@ -65,25 +56,8 @@ export function RevealPinDialog({
   onSubmitPin: (pin: string) => void | Promise<void>;
   trigger?: ReactNode;
 }) {
-  const t = useT();
-  const [pin, setPin] = useState("");
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    const entered = pin;
-    setPin("");
-    if (!entered) return;
-    void onSubmitPin(entered);
-  }
-
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setPin("");
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       {trigger}
       <DialogContent>
         <DialogHeader>
@@ -91,24 +65,13 @@ export function RevealPinDialog({
           <DialogDescription>{description}</DialogDescription>
           {hint && <p className="m-0 text-xs text-muted-foreground">{hint}</p>}
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-          <label className="flex flex-col gap-1 text-sm">
-            {t("pin")}
-            <Input
-              type="password"
-              autoComplete="off"
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              autoFocus
-            />
-          </label>
-          {error && <p className="text-sm text-[var(--state-danger)]">{error}</p>}
-          <DialogFooter>
-            <Button type="submit" disabled={busy}>
-              {submitLabel}
-            </Button>
-          </DialogFooter>
-        </form>
+        <PinEntryForm
+          submitLabel={submitLabel}
+          busy={busy}
+          error={error}
+          onSubmitPin={onSubmitPin}
+          onCancel={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   );

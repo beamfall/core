@@ -124,6 +124,8 @@ func (s *scanWalkState) keepCountedMediaBeforeMove(path, fingerprint string) err
 	if !slices.Contains(checkpoint.GroupMedia, string(mediaID)) {
 		return nil
 	}
+	// A batched write would leave the move unrecorded.
+	checkpoint.mustSave = true
 	return s.progress(checkpoint, store.JobProgress{
 		Current: int64(s.result.FilesSeen),
 		Total:   int64(s.result.totalFiles),

@@ -680,6 +680,22 @@ func (s *Store) RecordPlayerPlaybackReport(
 		}, nil
 	}
 
+	historyOff, err := s.mediaHistoryOffLocked(ctx, g.MediaID)
+	if err != nil {
+		return PlayerReportResolution{}, err
+	}
+	if historyOff {
+		// The grant's position is kept: it runs the play in progress.
+		if err := tx.Commit(); err != nil {
+			return PlayerReportResolution{}, err
+		}
+		return PlayerReportResolution{
+			DropReason: "history-off",
+			GrantID:    g.GrantID,
+			Ended:      finished,
+		}, nil
+	}
+
 	// Check that the originator Profile still exists, is enabled, and is not a
 	// Player Profile. If deleted, the playing item finishes on its grant and
 	// records nothing (ADR-0240 D5).

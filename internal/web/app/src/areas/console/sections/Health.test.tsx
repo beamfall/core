@@ -1,8 +1,8 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchLibraryHealth } from "@/lib/graphql";
+import { fetchLibraries, fetchLibraryHealth } from "@/lib/graphql";
 import type { LibraryHealthInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { Health } from "./Health";
@@ -10,6 +10,7 @@ import { Health } from "./Health";
 vi.mock("@/lib/graphql", () => ({
   fetchDuplicateGroups: vi.fn(),
   fetchHealthDrilldown: vi.fn(),
+  fetchLibraries: vi.fn(),
   fetchLibraryHealth: vi.fn(),
   runHealthBulkOp: vi.fn(),
   runHealthBulkOpSelected: vi.fn(),
@@ -25,6 +26,36 @@ function renderHealth(rows: LibraryHealthInfo[]) {
     </I18nProvider>,
   );
 }
+
+vi.mock("./AudiobookHealth", () => ({
+  AUDIOBOOK_PLUGIN_ID: "audiobook",
+  AudiobookHealth: () => <div>audiobook-checks</div>,
+}));
+
+beforeEach(() => {
+  vi.mocked(fetchLibraries).mockResolvedValue([]);
+});
+
+describe("Audiobook checks", () => {
+  const library = (pluginID: string) =>
+    ({ id: pluginID, title: pluginID, pluginID }) as Awaited<
+      ReturnType<typeof fetchLibraries>
+    >[number];
+
+  it("show when a Library uses the audiobook plugin", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([library("filmtv"), library("audiobook")]);
+    renderHealth([]);
+    expect(await screen.findByText("audiobook-checks")).toBeInTheDocument();
+  });
+
+  it("stay out without one", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([library("filmtv")]);
+    renderHealth([]);
+    expect(await screen.findByText("Library health")).toBeInTheDocument();
+    await waitFor(() => expect(fetchLibraries).toHaveBeenCalled());
+    expect(screen.queryByText("audiobook-checks")).toBeNull();
+  });
+});
 
 async function libraryRow(title: string): Promise<HTMLElement> {
   const cell = await screen.findByText(title);

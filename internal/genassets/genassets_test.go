@@ -1234,3 +1234,26 @@ func TestRewrapEncryptedLibraryAssetsSuppliesPersistedIdentity(t *testing.T) {
 		t.Fatalf("fingerprint-less file produced %d rewrap calls, want 0", len(calls))
 	}
 }
+
+type blockingClipGen struct {
+	*fakeGen
+}
+
+func (b *blockingClipGen) SampleClip(ctx context.Context, _ string, _ []float64, _ float64, _, _ int, _ string) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestGeneratePreviewClipHonorsTimeout(t *testing.T) {
+	prev := previewClipTimeout
+	previewClipTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { previewClipTimeout = prev })
+
+	gen := &blockingClipGen{fakeGen: &fakeGen{}}
+	svc, _, _ := newTestService(t, gen)
+
+	err := svc.GeneratePreviewClip(context.Background(), "media-alpha")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("GeneratePreviewClip err = %v, want context.DeadlineExceeded", err)
+	}
+}

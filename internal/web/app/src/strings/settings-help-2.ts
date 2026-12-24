@@ -21,11 +21,10 @@ export const settingsHelp2Strings = {
     optionalFeaturesLead:
       "Extra tools you can switch on or off for the whole server. Features marked as detected are found automatically and cannot be switched.",
     capabilityConversion: "File conversion",
-    capabilityConversionTip:
-      "Turning this off blocks retries of conversion jobs. While this is off, Manage hides Convert during an Admin Session.",
+    capabilityConversionTip: "Turning this off blocks retries of conversion jobs.",
     capabilityRename: "Rename files",
     capabilityRenameTip:
-      "Turning this off blocks single and batch renames. While this is off, Manage hides Rename during an Admin Session.",
+      "Turning this off blocks single and batch renames. While this is off, Content hides Rename during an Admin Session.",
     capabilityShareMount: "Network shares",
     capabilityShareMountTip:
       "Whether this server can mount network shares (SMB or NFS) for libraries. It is detected from the operating system automatically, so there is nothing to switch.",
@@ -49,10 +48,10 @@ export const settingsHelp2Strings = {
       "Des outils supplémentaires à activer ou désactiver pour tout le serveur. Les fonctions marquées comme détectées sont trouvées automatiquement et ne peuvent pas être modifiées.",
     capabilityConversion: "Conversion de fichiers",
     capabilityConversionTip:
-      "Désactiver cette option empêche de relancer les tâches de conversion. Lorsque cette option est désactivée, Gérer masque Convertir pendant une session administrateur.",
+      "Désactiver cette option empêche de relancer les tâches de conversion.",
     capabilityRename: "Renommer les fichiers",
     capabilityRenameTip:
-      "Désactiver cette option bloque le renommage individuel et par lot. Lorsque cette option est désactivée, Gérer masque Renommer pendant une session administrateur.",
+      "Désactiver cette option bloque le renommage individuel et par lot. Lorsque cette option est désactivée, Contenu masque Renommer pendant une session administrateur.",
     capabilityShareMount: "Partages réseau",
     capabilityShareMountTip:
       "Indique si ce serveur peut monter des partages réseau (SMB ou NFS) pour les bibliothèques. C’est détecté automatiquement depuis le système, il n’y a donc rien à modifier.",
@@ -77,10 +76,10 @@ export const settingsHelp2Strings = {
       "Zusätzliche Werkzeuge, die Sie für den ganzen Server ein- oder ausschalten können. Als erkannt markierte Funktionen werden automatisch gefunden und lassen sich nicht umschalten.",
     capabilityConversion: "Dateiumwandlung",
     capabilityConversionTip:
-      "Das Ausschalten verhindert, dass Umwandlungsaufträge erneut gestartet werden. Solange die Option ausgeschaltet ist, blendet Verwalten den Eintrag Umwandeln in einer Admin-Sitzung aus.",
+      "Das Ausschalten verhindert, dass Umwandlungsaufträge erneut gestartet werden.",
     capabilityRename: "Dateien umbenennen",
     capabilityRenameTip:
-      "Das Ausschalten blockiert das einzelne und stapelweise Umbenennen. Solange die Option ausgeschaltet ist, blendet Verwalten den Eintrag Umbenennen in einer Admin-Sitzung aus.",
+      "Das Ausschalten blockiert das einzelne und stapelweise Umbenennen. Solange die Option ausgeschaltet ist, blendet „Inhalte“ den Eintrag Umbenennen in einer Admin-Sitzung aus.",
     capabilityShareMount: "Netzwerkfreigaben",
     capabilityShareMountTip:
       "Ob dieser Server Netzwerkfreigaben (SMB oder NFS) für Bibliotheken einbinden kann. Das wird automatisch am Betriebssystem erkannt, es gibt also nichts umzuschalten.",
@@ -104,10 +103,10 @@ export const settingsHelp2Strings = {
       "Herramientas adicionales que puedes activar o desactivar para todo el servidor. Las funciones marcadas como detectadas se encuentran automáticamente y no se pueden cambiar.",
     capabilityConversion: "Conversión de archivos",
     capabilityConversionTip:
-      "Al desactivar esta opción se impide reintentar las tareas de conversión. Mientras esta opción esté desactivada, Gestionar oculta Convertir durante una sesión de administrador.",
+      "Al desactivar esta opción se impide reintentar las tareas de conversión.",
     capabilityRename: "Renombrar archivos",
     capabilityRenameTip:
-      "Al desactivar esta opción se bloquea el cambio de nombre individual y por lotes. Mientras esta opción esté desactivada, Gestionar oculta Renombrar durante una sesión de administrador.",
+      "Al desactivar esta opción se bloquea el cambio de nombre individual y por lotes. Mientras esta opción esté desactivada, Contenido oculta Renombrar durante una sesión de administrador.",
     capabilityShareMount: "Recursos compartidos de red",
     capabilityShareMountTip:
       "Si este servidor puede montar recursos compartidos de red (SMB o NFS) para las bibliotecas. Se detecta automáticamente desde el sistema operativo, así que no hay nada que cambiar.",
@@ -131,10 +130,10 @@ export const settingsHelp2Strings = {
       "Ferramentas extras que você pode ativar ou desativar para todo o servidor. Recursos marcados como detectados são encontrados automaticamente e não podem ser alterados.",
     capabilityConversion: "Conversão de arquivos",
     capabilityConversionTip:
-      "Desativar esta opção impede novas tentativas de tarefas de conversão. Enquanto a opção estiver desativada, Gerenciar oculta Converter durante uma sessão de administrador.",
+      "Desativar esta opção impede novas tentativas de tarefas de conversão.",
     capabilityRename: "Renomear arquivos",
     capabilityRenameTip:
-      "Desativar esta opção bloqueia a renomeação individual e em lote. Enquanto a opção estiver desativada, Gerenciar oculta Renomear durante uma sessão de administrador.",
+      "Desativar esta opção bloqueia a renomeação individual e em lote. Enquanto a opção estiver desativada, Conteúdo oculta Renomear durante uma sessão de administrador.",
     capabilityShareMount: "Compartilhamentos de rede",
     capabilityShareMountTip:
       "Se este servidor pode montar compartilhamentos de rede (SMB ou NFS) para bibliotecas. É detectado automaticamente pelo sistema operacional, então não há nada para alterar.",

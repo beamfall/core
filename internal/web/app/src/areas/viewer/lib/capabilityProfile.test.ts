@@ -43,7 +43,7 @@ describe("probeCapabilityProfile", () => {
     expect(profile.directCodecs).toEqual(["h264"]);
     expect(profile.videoCodecs).toHaveLength(1);
     expect(profile.videoCodecs[0]).toMatchObject({ codec: "h264", maxHeight: 1080 });
-    expect(profile.hdrFormats).toBeUndefined();
+    expect(profile.hdrFormats).toEqual(["sdr"]);
     expect(profile.subtitleFormats).toEqual(["srt", "webvtt", "ass"]);
     expect(profile.downstreamAudio).toBe("stereo");
   });

@@ -58,8 +58,9 @@ func scanWorkers(gov WorkerGovernor) int {
 // frame-grabbing are per-worker transients, so peak memory is bounded by the
 // governor's worker budget, never by library size.
 type workerTask struct {
-	path string
-	info fileStat
+	path    string
+	info    fileStat
+	dropped bool
 
 	// Filled by the worker; the consumer must not read them before done closes.
 	stored        store.StoredFingerprint
@@ -105,7 +106,7 @@ type probeOutcome struct {
 // hash. Store access here is read-only; the store serializes it internally
 // (one write connection, ADR-0011 §1), so concurrent fills are safe alongside
 // the consumer's ordered writes.
-func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *store.Store, prober Prober, grabber FrameGrabber, reservations []store.StoredFingerprint, refreshTags bool) {
+func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *store.Store, prober Prober, grabber FrameGrabber, legacyReservations func() (map[string][]store.StoredFingerprint, error), refreshTags bool) {
 	stored, err := st.MediaFileFingerprintByPath(ctx, t.path)
 	if err != nil {
 		t.err = err
@@ -155,7 +156,12 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 		t.err = err
 		return
 	}
-	fingerprint, err := hashScanFile(ctx, t.path, t.legacyComparison(ctx, libStored, reservations))
+	reservations, err := legacyReservations()
+	if err != nil {
+		t.err = errors.Join(errCatalogLookup, err)
+		return
+	}
+	fingerprint, err := hashScanFile(ctx, t.path, t.legacyComparison(ctx, libStored, reservations[t.path]))
 	if err != nil {
 		t.err = err
 		return
@@ -312,6 +318,7 @@ func (t *workerTask) probeFile(ctx context.Context, prober Prober) {
 func runScanPipeline(
 	ctx context.Context,
 	root string,
+	ignores *scanIgnores,
 	workers int,
 	admit func(string, fs.DirEntry, error) (*workerTask, error),
 	fill func(context.Context, *workerTask),
@@ -340,7 +347,10 @@ func runScanPipeline(
 	}
 
 	walkDone := make(chan error, 1)
-	ignores := newScanIgnores(root)
+	if ignores == nil {
+		localIgnores := newScanIgnores(root)
+		ignores = &localIgnores
+	}
 	go func() {
 		defer close(ordered)
 		defer close(work)

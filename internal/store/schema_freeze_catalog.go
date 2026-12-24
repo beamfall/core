@@ -280,4 +280,7 @@ package store
 // 'lyrics' rows for cached online lyrics lookups, off the entity-query hot path.
 // CORE-4642 adds 0197_origin_library for per-library node authorization,
 // outside entity queries. The ADR-0011 latency and scale benchmarks passed.
-const schemaFreezeCatalogMigrations = 188
+// CORE-5034 adds 0198_library_watch_history, one defaulted integer column on
+// library read with the Library list and by one primary-key lookup per playback
+// report, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 189

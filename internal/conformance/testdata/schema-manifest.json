@@ -2035,6 +2035,11 @@
     "tier": "admin"
   },
   {
+    "field": "setlibrarywatchhistory",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "setlivesourceconfig",
     "effect": "write",
     "tier": "admin"

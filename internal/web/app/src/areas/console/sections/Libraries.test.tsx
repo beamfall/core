@@ -27,9 +27,11 @@ import {
   refreshLibraryMetadata,
   scanLibrary,
   searchFeeds,
+  setLibraryPreviewClips,
   setLibraryRestricted,
   setLibraryRoots,
   setLibraryShowOnHome,
+  setLibraryWatchHistory,
   setLiveSourceConfig,
   setScheduleEnabled,
   setScheduleTrigger,
@@ -106,6 +108,7 @@ vi.mock("@/lib/graphql", async () => ({
   searchFeeds: vi.fn(),
   setLibraryPreviewClips: vi.fn(),
   setLibraryShowOnHome: vi.fn(),
+  setLibraryWatchHistory: vi.fn(),
   setLibraryRestricted: vi.fn(),
   setLibraryRoots: vi.fn(),
   setLiveSourceConfig: vi.fn(),
@@ -428,7 +431,7 @@ describe("Console Libraries scan", () => {
     await user.click(await screen.findByRole("button", { name: "Scan" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Unlock the Console, then scan again.",
+      "Unlock server settings, then scan again.",
     );
     expect(screen.queryByRole("status")).toBeNull();
   });
@@ -663,6 +666,23 @@ describe("Console Libraries scan", () => {
     await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
   });
 
+  it("changes a Library's Preview clips with its switch and reloads the list", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryPreviewClips).mockResolvedValue({ id: "library-1", previewClips: false });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = within(card).getByRole("switch", { name: /Preview clips/ });
+    const before = toggle.getAttribute("aria-checked") === "true";
+    const loads = vi.mocked(fetchLibraries).mock.calls.length;
+
+    toggle.focus();
+    await user.keyboard(" ");
+
+    await waitFor(() => expect(setLibraryPreviewClips).toHaveBeenCalledWith("library-1", !before));
+    await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
+  });
+
   it("shows a Library already hidden from Home with its switch off (CORE-2360)", async () => {
     vi.mocked(fetchLibraries).mockResolvedValue([
       {
@@ -679,6 +699,59 @@ describe("Console Libraries scan", () => {
 
     const card = await screen.findByRole("article", { name: "Library" });
     expect(within(card).getByRole("switch", { name: /Show on Home/ })).not.toBeChecked();
+  });
+
+  it("stops recording a Library's plays with its Keep watch history switch (CORE-5034)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryWatchHistory).mockResolvedValue({ id: "library-1", watchHistory: false });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    // A Library the server sends without the field keeps history (the default).
+    const toggle = within(card).getByRole("switch", { name: /Keep watch history/ });
+    expect(toggle).toBeChecked();
+    expect(within(card).getByText(/start from the beginning/)).toBeInTheDocument();
+    const loads = vi.mocked(fetchLibraries).mock.calls.length;
+
+    toggle.focus();
+    await user.keyboard(" ");
+
+    await waitFor(() => expect(setLibraryWatchHistory).toHaveBeenCalledWith("library-1", false));
+    await waitFor(() => expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThan(loads));
+  });
+
+  it("says so when the Keep watch history switch could not be saved (CORE-5034)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLibraryWatchHistory).mockRejectedValue(new Error("offline"));
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = within(card).getByRole("switch", { name: /Keep watch history/ });
+    toggle.focus();
+    await user.keyboard(" ");
+
+    expect(
+      await within(card).findByText("The change was not saved. Try again."),
+    ).toBeInTheDocument();
+    expect(toggle).toBeChecked();
+  });
+
+  it("shows a Library that keeps no watch history with its switch off (CORE-5034)", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "library-1",
+        title: "Library",
+        pluginID: null,
+        roots: ["/Volumes/library"],
+        previewClips: true,
+        watchHistory: false,
+        restricted: false,
+      },
+    ]);
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    expect(within(card).getByRole("switch", { name: /Keep watch history/ })).not.toBeChecked();
   });
 
   it("turns sonic analysis on per Library and reloads the toggle (CORE-3113)", async () => {
@@ -963,7 +1036,11 @@ function createInput() {
 
 function renderAddLibraries(section: "libraries" | "sources" | "picker" = "libraries") {
   return render(
-    <MemoryRouter initialEntries={["/console/" + section]}>
+    <MemoryRouter
+      initialEntries={[
+        section === "sources" ? "/console/sources#add-source" : "/console/" + section,
+      ]}
+    >
       <I18nProvider>
         {section === "picker" ? (
           <AddLibrary onCreated={async () => {}} />
@@ -1318,11 +1395,17 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     expect(scanLibrary).toHaveBeenCalledWith("local", "/films");
     expect(scanLibrary).toHaveBeenCalledWith("feed", "/downloads");
     expect(scanLibrary).toHaveBeenCalledTimes(2);
+    // The feed's own settings stay on the Sources page alone.
+    expect(screen.queryByText("Shows")).toBeNull();
   });
 
   it("offers source setup on an empty Sources page even when file libraries exist", async () => {
     vi.mocked(fetchLibraries).mockResolvedValue([files]);
     renderDestination("/console/sources");
+    // The form waits for its button, so the page starts short (CORE-5036).
+    expect(await screen.findByText("No sources yet.")).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Live TV" })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Add source" }));
     expect(await screen.findByRole("radio", { name: "Live TV" })).toBeVisible();
     expect(screen.queryByRole("radio", { name: "Films" })).toBeNull();
     expect(screen.queryByText("Cinema")).toBeNull();
@@ -1349,6 +1432,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     await chooseType(user, /^Live TV/);
     await user.type(screen.getByLabelText("Playlist address"), "https://example.org/draft");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
     expect(await screen.findByRole("radio", { name: "Live TV" })).toBeVisible();
     expect(screen.queryByRole("radio", { name: "Films" })).toBeNull();
     await chooseType(user, /^Live TV/);

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"sync/atomic"
@@ -144,7 +145,20 @@ func TestOriginRangeIntegrity(t *testing.T) {
 	open := func() (io.ReadSeekCloser, error) {
 		return hub.Open(ctx, id, item.Digest, item.Size, func() bool { return !denied.Load() })
 	}
+	// The hub acknowledges the index before it records the session, so ready can
+	// fire just before the first Open works.
 	var files []io.ReadSeekCloser
+	for len(files) == 0 {
+		f, err := open()
+		if err == nil {
+			defer f.Close()
+			files = append(files, f)
+		} else if !errors.Is(err, nodehostd.ErrOffline) || ctx.Err() != nil {
+			t.Fatal(err)
+		} else {
+			time.Sleep(time.Millisecond)
+		}
+	}
 	for len(files) < 3 {
 		f, err := open()
 		if err != nil {
@@ -255,7 +269,22 @@ func TestOriginRangeIntegrity(t *testing.T) {
 		_ = f.Close()
 		time.Sleep(time.Millisecond)
 	}
-	if n, err := files[2].Read(b[:]); n != 0 || err == nil {
-		t.Fatal("cached bytes after disconnect")
+	// Open can fail a moment before the session reports closed. Cached bytes
+	// must stop once it does; staying in the cached block keeps this about them.
+	for {
+		if _, err = files[2].Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		n, err := files[2].Read(b[:])
+		if ctx.Err() != nil {
+			t.Fatal("cached bytes after disconnect")
+		}
+		if err != nil {
+			if n != 0 {
+				t.Fatal("bytes returned with an error after disconnect")
+			}
+			break
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

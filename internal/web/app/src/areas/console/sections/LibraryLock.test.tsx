@@ -86,6 +86,61 @@ describe("LibraryLock (CORE-3837)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Wrong PIN. 3 tries left.");
   });
 
+  it("keeps the reason on screen when the status cannot be read again", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchEncryptedLibraryStatus)
+      .mockResolvedValueOnce(armed)
+      .mockRejectedValue(new Error("offline"));
+    vi.mocked(unlockLibraryWithPin).mockRejectedValue(new Error("offline"));
+    renderLock();
+
+    const field = await screen.findByLabelText("PIN");
+    await user.type(field, "111111");
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    expect(field).toHaveValue("");
+    await waitFor(() => expect(field).toHaveFocus());
+  });
+
+  it("starts the passphrase hidden and without the PIN's error", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchEncryptedLibraryStatus).mockResolvedValue(armed);
+    vi.mocked(unlockLibraryWithPin).mockRejectedValue(
+      new Error("incorrect PIN; 3 attempts remaining"),
+    );
+    renderLock();
+
+    await user.click(await screen.findByRole("button", { name: "Show PIN" }));
+    await user.type(screen.getByLabelText("PIN"), "111111");
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+    await screen.findByRole("alert");
+    await user.click(screen.getByRole("button", { name: "Use passphrase instead" }));
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Passphrase")).toHaveAttribute("type", "password");
+  });
+
+  it("clears a refused passphrase, and its error when the PIN form closes", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchEncryptedLibraryStatus).mockResolvedValue(unlocked);
+    vi.mocked(enrollLibraryPin).mockRejectedValue(new Error("incorrect passphrase"));
+    renderLock();
+
+    await user.click(await screen.findByRole("button", { name: "Set a PIN" }));
+    await user.type(screen.getByLabelText("PIN"), "246810");
+    await user.type(screen.getByLabelText("Confirm PIN"), "246810");
+    const passphrase = screen.getByLabelText("Current passphrase");
+    await user.type(passphrase, "wrong");
+    await user.click(screen.getByRole("button", { name: "Save PIN" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(passphrase).toHaveFocus());
+    expect(passphrase).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("asks for the passphrase when the PIN is not armed", async () => {
     const user = userEvent.setup();
     vi.mocked(fetchEncryptedLibraryStatus).mockResolvedValue({ ...armed, pinArmed: false });

@@ -34,18 +34,18 @@ test.describe("auth matrix", () => {
     try {
       const errors = collectFatalErrors(page);
 
-      await page.goto(`${baseURL}/web/manage/libraries`);
+      await page.goto(`${baseURL}/web/manage/folders`);
       await expect(page).toHaveURL(/\/web\/?$/);
-      await expect(page.getByRole("navigation", { name: "Manage" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Content" })).toHaveCount(0);
 
       // ADR-0085 §30: a managed (non-adult) Profile is NOT silently bounced off
       // /web/console — it falls through to the AdminGate, which states the
       // locked reason. Authority is still denied: no unlock form, no nav.
       await page.goto(`${baseURL}/web/console`);
       await expect(page).toHaveURL(/\/web\/console$/);
-      await expect(page.getByText("Console unavailable", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Unlock Console" })).toHaveCount(0);
-      await expect(page.getByRole("navigation", { name: "Console" })).toHaveCount(0);
+      await expect(page.getByText("Server settings unavailable", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Unlock server settings" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Server" })).toHaveCount(0);
 
       expect(errors, errors.join("\n")).toEqual([]);
       coverUiStates(testInfo, "area:manage@role:managed", "area:console@role:managed");
@@ -62,18 +62,18 @@ test.describe("auth matrix", () => {
     try {
       const errors = collectFatalErrors(page);
 
-      await page.goto(`${baseURL}/web/manage/libraries`);
+      await page.goto(`${baseURL}/web/manage/folders`);
       await expect(page).toHaveURL(/\/web\/?$/);
-      await expect(page.getByRole("navigation", { name: "Manage" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Content" })).toHaveCount(0);
 
       // ADR-0085 §30: a managed (non-adult) Profile is NOT silently bounced off
       // /web/console — it falls through to the AdminGate, which states the
       // locked reason. Authority is still denied: no unlock form, no nav.
       await page.goto(`${baseURL}/web/console`);
       await expect(page).toHaveURL(/\/web\/console$/);
-      await expect(page.getByText("Console unavailable", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Unlock Console" })).toHaveCount(0);
-      await expect(page.getByRole("navigation", { name: "Console" })).toHaveCount(0);
+      await expect(page.getByText("Server settings unavailable", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Unlock server settings" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Server" })).toHaveCount(0);
 
       expect(errors, errors.join("\n")).toEqual([]);
       coverUiStates(testInfo, "area:manage@role:managed", "area:console@role:managed");
@@ -92,12 +92,12 @@ test.describe("auth matrix", () => {
 
       await page.goto(`${baseURL}/web/console`);
       await expect(page).toHaveURL(/\/web\/console$/);
-      await expect(page.getByRole("button", { name: "Unlock Console" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Unlock server settings" })).toBeVisible();
 
       await page.getByLabel("Admin password").fill("e2e-admin-pw");
-      await page.getByRole("button", { name: "Unlock Console" }).click();
+      await page.getByRole("button", { name: "Unlock server settings" }).click();
       await expect(page.getByRole("alert")).toContainText("The admin password was not accepted.");
-      await expect(page.getByRole("navigation", { name: "Console" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Server" })).toHaveCount(0);
 
       expect(errors, errors.join("\n")).toEqual([]);
       coverUiStates(testInfo, "area:console@role:adult-non-owner");

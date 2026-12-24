@@ -1,6 +1,6 @@
 export const onboardingStrings = {
   en: {
-    setupChecklistHeading: "Get to first value",
+    setupChecklistHeading: "Set up your server",
     setupChecklistLead:
       "Your path to a first successful browse. Each step opens where you finish it.",
     setupChecklistScan: "Start your first scan",
@@ -47,7 +47,7 @@ export const onboardingStrings = {
     promoteRetry:
       "The server couldn't promote this browser. Try again; if it keeps failing, check the server log.",
     promoteCodeHint:
-      "Manager codes come from a manager device: Console › {page} › {action} › {kind}.",
+      "Manager codes come from a manager device: Server › {page} › {action} › {kind}.",
     promoteNeedsManagerCode:
       "That's a viewer code, so it can't make this browser a manager. Ask for a manager code instead.",
   },
@@ -100,7 +100,7 @@ export const onboardingStrings = {
     promoteRetry:
       "Le serveur n’a pas pu promouvoir ce navigateur. Réessayez ; si l’échec persiste, consultez le journal du serveur.",
     promoteCodeHint:
-      "Les codes de gestionnaire proviennent d’un appareil gestionnaire : Console › {page} › {action} › {kind}.",
+      "Les codes de gestionnaire proviennent d’un appareil gestionnaire : Serveur › {page} › {action} › {kind}.",
     promoteNeedsManagerCode:
       "C’est un code de spectateur : il ne peut pas faire de ce navigateur un gestionnaire. Demandez plutôt un code de gestionnaire.",
   },
@@ -152,7 +152,7 @@ export const onboardingStrings = {
     promoteRetry:
       "Der Server konnte diesen Browser nicht hochstufen. Versuche es erneut; wenn es weiter fehlschlägt, prüfe das Serverprotokoll.",
     promoteCodeHint:
-      "Manager-Codes kommen von einem Manager-Gerät: Console › {page} › {action} › {kind}.",
+      "Manager-Codes kommen von einem Manager-Gerät: Server › {page} › {action} › {kind}.",
     promoteNeedsManagerCode:
       "Das ist ein Zuschauer-Code und kann diesen Browser nicht zum Manager machen. Fordere stattdessen einen Manager-Code an.",
   },
@@ -205,7 +205,7 @@ export const onboardingStrings = {
     promoteRetry:
       "El servidor no pudo promover este navegador. Inténtalo de nuevo; si sigue fallando, revisa el registro del servidor.",
     promoteCodeHint:
-      "Los códigos de administrador se obtienen en un dispositivo administrador: Console › {page} › {action} › {kind}.",
+      "Los códigos de administrador se obtienen en un dispositivo administrador: Servidor › {page} › {action} › {kind}.",
     promoteNeedsManagerCode:
       "Es un código de espectador, así que no puede convertir este navegador en administrador. Pide un código de administrador.",
   },
@@ -256,7 +256,7 @@ export const onboardingStrings = {
     promoteRetry:
       "O servidor não conseguiu promover este navegador. Tente novamente; se continuar falhando, verifique o log do servidor.",
     promoteCodeHint:
-      "Códigos de gerente vêm de um dispositivo gerente: Console › {page} › {action} › {kind}.",
+      "Códigos de gerente vêm de um dispositivo gerente: Servidor › {page} › {action} › {kind}.",
     promoteNeedsManagerCode:
       "Esse é um código de espectador, então não pode tornar este navegador gerente. Peça um código de gerente.",
   },

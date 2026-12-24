@@ -15,6 +15,9 @@ func CapabilityFingerprint(profile CapabilityProfile) string {
 	if isZeroCapabilityProfile(profile) {
 		return ""
 	}
+	if profile.HDRFormats != nil && len(profile.HDRFormats) == 0 {
+		profile.HDRFormats = []string{HDRFormatSDR}
+	}
 	encoded, err := json.Marshal(profile)
 	if err != nil {
 		return "unencodable"
@@ -24,6 +27,9 @@ func CapabilityFingerprint(profile CapabilityProfile) string {
 }
 
 func isZeroCapabilityProfile(profile CapabilityProfile) bool {
+	if profile.HDRFormats != nil && len(profile.HDRFormats) == 0 {
+		return false
+	}
 	encoded, err := json.Marshal(profile)
 	if err != nil {
 		return false

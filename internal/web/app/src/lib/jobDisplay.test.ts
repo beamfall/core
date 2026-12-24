@@ -133,6 +133,18 @@ describe("job display labels", () => {
     expect(
       jobEventDetail({ type: "yielded", payload: '{"status":"yielded","reason":"shutdown"}' }),
     ).toBe("shutdown");
+    expect(
+      jobEventDetail({
+        type: "scan-summary",
+        payload: '{"filesChecked":55,"added":3,"changed":2,"missing":1}',
+      }),
+    ).toBe("+3 / ~2 / -1 (50 unchanged)");
+    expect(
+      jobEventDetail(
+        { type: "scan-summary", payload: '{"filesChecked":4,"unmatched":2,"dropped":1}' },
+        { jobScanSummaryDetail: "{unchanged} same", jobScanSummaryExtra: "{unmatched}/{dropped}" },
+      ),
+    ).toBe("4 same · 2/1");
     // Anything else is left for the caller to show as stored.
     expect(jobEventDetail({ type: "failed", payload: '{"error":"disk full"}' })).toBeNull();
     expect(jobEventDetail({ type: "started", payload: "worker=w2" })).toBeNull();

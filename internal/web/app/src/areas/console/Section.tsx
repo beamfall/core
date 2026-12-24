@@ -16,6 +16,7 @@ export const ConsolePageTitle = createContext<string | null>(null);
 export function Section({
   heading,
   lead,
+  status,
   actions,
   collapsible = false,
   defaultOpen = false,
@@ -23,6 +24,8 @@ export function Section({
 }: {
   heading: StringKey;
   lead?: StringKey;
+  /** Already translated: what a collapsible section shows in place of its lead. */
+  status?: string;
   actions?: ReactNode;
   collapsible?: boolean;
   defaultOpen?: boolean;
@@ -37,7 +40,7 @@ export function Section({
       <CollapsibleCard
         className="console-section"
         title={t(heading)}
-        lead={lead && t(lead)}
+        lead={status || (lead && t(lead))}
         actions={actions}
         defaultOpen={defaultOpen}
       >

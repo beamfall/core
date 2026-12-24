@@ -116,6 +116,24 @@ describe("arrangeJobQueue (CORE-2308)", () => {
       ["c1", 1],
     ]);
   });
+
+  it("does not collapse or supersede targetless (redacted) scan failures", () => {
+    const view = arrangeJobQueue([
+      job({
+        id: "scan-fail-1",
+        kind: "scan",
+        status: "failed",
+        finishedAt: "2026-11-17T10:00:00Z",
+      }),
+      job({
+        id: "scan-ok-2",
+        kind: "scan",
+        status: "completed",
+        finishedAt: "2026-11-17T11:00:00Z",
+      }),
+    ]);
+    expect(view.failed.map((g) => g.job.id)).toEqual(["scan-fail-1"]);
+  });
 });
 
 describe("jobRunSeconds", () => {

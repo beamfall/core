@@ -41,6 +41,8 @@ async function patchSession(page: Page, patch: Record<string, unknown>): Promise
 // layout that then shifts, so the shot depends on timing.
 async function openAccess(page: Page): Promise<void> {
   await page.goto("/web/console/access");
+  // The device list starts folded.
+  await page.getByRole("heading", { name: "Devices", exact: true }).click();
   await expect(page.getByText("Phone").first()).toBeVisible();
 }
 
@@ -165,7 +167,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
     drive: async (page) => {
       await patchSession(page, { revealed: true, revealPinSet: true });
       await home(page);
-      await expect(page.getByText("Revealed", { exact: true })).toBeVisible();
+      await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
     },
   },
   "browse.managed": {
@@ -205,8 +207,8 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
       await routeOperation(page, "Reveal", { errors: [{ message: "incorrect pin" }] });
       await home(page);
       await page.getByRole("button", { name: "Restrictions", exact: true }).click();
-      await page.getByLabel("PIN").fill("0000");
-      await page.getByRole("dialog").getByRole("button", { name: "Reveal" }).click();
+      await page.getByLabel("PIN", { exact: true }).fill("0000");
+      await page.getByRole("dialog").getByRole("button", { name: "Unlock" }).click();
       await expect(page.getByRole("dialog").getByText("That PIN is not right.")).toBeVisible();
     },
   },
@@ -231,14 +233,14 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
   "search.empty": routed("viewer", "/web/search?q=zzzznomatch", undefined, async (page) => {
     await expect(page.getByText(/^No results for/)).toBeVisible();
   }),
-  "manage.libraries": routed("manager", "/web/manage/libraries"),
+  "manage.libraries": routed("manager", "/web/manage/folders"),
   "manage.tags": routed("manager", "/web/manage/tags"),
   "promote.code-entry": routed("viewer", "/web/promote"),
   "console.locked": {
     auth: "manager",
     drive: async (page) => {
       await page.goto("/web/console");
-      await expect(page.getByRole("button", { name: "Unlock Console" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Unlock server settings" })).toBeVisible();
     },
   },
   "console.unlocked": routed("console", "/web/console"),
@@ -280,7 +282,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
     drive: async (page) => {
       await page.goto("/web/console");
       await page.getByLabel("Admin password").fill("not-the-admin-password");
-      await page.getByRole("button", { name: "Unlock Console" }).click();
+      await page.getByRole("button", { name: "Unlock server settings" }).click();
       await expect(page.getByRole("alert")).toContainText("The admin password was not accepted.");
     },
   },
@@ -288,8 +290,8 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
   "console.plugins": routed("console", "/web/console/plugins"),
   "console.identification": routed("console", "/web/console/identification"),
   "console.profiles-access": routed("console", "/web/console/access"),
-  "console.layout-editor": routed("console", "/web/manage/navigation"),
-  "console.restrictions": routed("console", "/web/manage/restrictions"),
+  "console.layout-editor": routed("console", "/web/console/navigation"),
+  "console.restrictions": routed("console", "/web/console/restrictions"),
   "console.operations-jobs": routed("console", "/web/console/operations"),
   "console.operations-live-sessions": routed("console", "/web/console/sessions"),
   "console.operations-transcode": routed("console", "/web/console/config"),

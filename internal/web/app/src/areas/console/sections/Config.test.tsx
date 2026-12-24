@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
@@ -9,7 +9,6 @@ import {
   fetchPrePlayClips,
   fetchTranscodeConfig,
   search,
-  setConsoleConfig,
   setPrePlayClips,
   setTranscodeConfig,
 } from "@/lib/graphql";
@@ -30,7 +29,6 @@ vi.mock("@/lib/graphql", () => ({
   fetchPrePlayClips: vi.fn(),
   fetchTranscodeConfig: vi.fn(),
   search: vi.fn(),
-  setConsoleConfig: vi.fn(),
   setPrePlayClips: vi.fn(),
   setTranscodeConfig: vi.fn(),
 }));
@@ -83,7 +81,6 @@ afterEach(() => {
   setAdvancedSettings(false);
   vi.mocked(fetchConsoleConfig).mockReset();
   vi.mocked(fetchTranscodeConfig).mockReset();
-  vi.mocked(setConsoleConfig).mockReset();
   vi.mocked(setTranscodeConfig).mockReset();
   vi.mocked(fetchPrePlayClips).mockReset();
   vi.mocked(setPrePlayClips).mockReset();
@@ -108,6 +105,13 @@ function renderConfig() {
       <Config />
     </I18nProvider>,
   );
+}
+
+/** Opens a folded card, as someone using its controls would. */
+async function openCard(title: string) {
+  const heading = await screen.findByRole("heading", { name: title });
+  fireEvent.click(heading);
+  expect(heading.closest("details")).toHaveAttribute("open");
 }
 
 describe("transcoding config", () => {
@@ -271,108 +275,6 @@ describe("transcoding config", () => {
   });
 });
 
-describe("Session lengths", () => {
-  it("shows the defaults when the server sends 30 days and 15 minutes", async () => {
-    vi.mocked(fetchConsoleConfig).mockResolvedValue({
-      ...savedConsole,
-      sessionLifetimeDays: 30,
-      adminSessionMinutes: 15,
-    });
-    renderConfig();
-
-    const signIn = screen.getByRole("combobox", { name: "Sign-in session length" });
-    await waitFor(() => expect(signIn).toBeEnabled());
-    expect(signIn).toHaveDisplayValue("30 days");
-    expect(screen.getByRole("combobox", { name: "Console unlock length" })).toHaveDisplayValue(
-      "15 minutes",
-    );
-    expect(screen.getByText(/keeps that access until you lock the Console/)).toBeInTheDocument();
-  });
-
-  it("saves a changed length and shows it", async () => {
-    vi.mocked(setConsoleConfig).mockResolvedValue({
-      ...savedConsole,
-      sessionLifetimeDays: 30,
-      adminSessionMinutes: 480,
-    });
-    const user = userEvent.setup();
-    renderConfig();
-
-    const unlock = screen.getByRole("combobox", { name: "Console unlock length" });
-    await waitFor(() => expect(unlock).toBeEnabled());
-    await user.selectOptions(unlock, "8 hours");
-
-    expect(setConsoleConfig).toHaveBeenCalledWith({ adminSessionMinutes: 480 });
-    await waitFor(() => expect(unlock).toHaveDisplayValue("8 hours"));
-  });
-
-  it("saves Never expire as 0 and keeps a saved off-list value as a choice", async () => {
-    vi.mocked(fetchConsoleConfig).mockResolvedValue({
-      ...savedConsole,
-      sessionLifetimeDays: 45,
-      adminSessionMinutes: 15,
-    });
-    vi.mocked(setConsoleConfig).mockResolvedValue({
-      ...savedConsole,
-      sessionLifetimeDays: 0,
-      adminSessionMinutes: 15,
-    });
-    const user = userEvent.setup();
-    renderConfig();
-
-    const signIn = screen.getByRole("combobox", { name: "Sign-in session length" });
-    await waitFor(() => expect(signIn).toHaveDisplayValue("45 days"));
-    await user.selectOptions(signIn, "Never expire");
-
-    expect(setConsoleConfig).toHaveBeenCalledWith({ sessionLifetimeDays: 0 });
-    await waitFor(() => expect(signIn).toHaveDisplayValue("Never expire"));
-  });
-
-  it("says so when the change could not be saved", async () => {
-    vi.mocked(setConsoleConfig).mockRejectedValue(new Error("nope"));
-    const user = userEvent.setup();
-    renderConfig();
-
-    const signIn = screen.getByRole("combobox", { name: "Sign-in session length" });
-    await waitFor(() => expect(signIn).toBeEnabled());
-    await user.selectOptions(signIn, "90 days");
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not save the session length.",
-    );
-  });
-});
-
-describe("Viewer pairing-code switch", () => {
-  it("is a Normal control that saves on toggle without touching an unsaved transcode edit", async () => {
-    vi.mocked(setConsoleConfig).mockResolvedValue({
-      ...savedConsole,
-      viewerPairingCodesDisabled: true,
-    });
-    setAdvancedSettings(true);
-    const user = userEvent.setup();
-    renderConfig();
-
-    await choose(
-      user,
-      await screen.findByRole("combobox", { name: "Codec" }),
-      "H.264 only (most compatible)",
-    );
-    act(() => setAdvancedSettings(false));
-
-    const toggle = screen.getByRole("switch", { name: /Viewer pairing codes/i });
-    await waitFor(() => expect(toggle).toBeEnabled());
-    await user.click(toggle);
-
-    await waitFor(() => expect(toggle).toBeChecked());
-    expect(setConsoleConfig).toHaveBeenCalledWith({ viewerPairingCodesDisabled: true });
-    expect(setTranscodeConfig).not.toHaveBeenCalled();
-    expect(screen.getByRole("combobox", { name: "Codec" })).toHaveTextContent(
-      "H.264 only (most compatible)",
-    );
-  });
-});
-
 const clip = (mediaID: string, title: string) => ({
   mediaID,
   title,
@@ -394,6 +296,7 @@ describe("pre-play clips", () => {
     }));
     const user = userEvent.setup();
     renderConfig();
+    await openCard("Intro clips");
 
     expect(await screen.findByText("Intro One")).toBeInTheDocument();
     expect(screen.getByText(/Up to 2\./)).toBeInTheDocument();
@@ -421,6 +324,7 @@ describe("pre-play clips", () => {
     vi.mocked(setPrePlayClips).mockRejectedValue(new Error("boom"));
     const user = userEvent.setup();
     renderConfig();
+    await openCard("Intro clips");
 
     expect(await screen.findByText("No intro clips yet.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save clips" }));
@@ -462,6 +366,7 @@ describe("speculative pre-warm", () => {
     vi.mocked(savePrewarmConfig).mockImplementation(async (payload) => payload);
     const user = userEvent.setup();
     renderConfig();
+    await openCard("Faster playback start");
 
     const defaultSelect = await screen.findByRole("combobox", { name: "Default mode" });
     await waitFor(() => expect(defaultSelect).toHaveValue("transcode"));
@@ -481,7 +386,7 @@ describe("speculative pre-warm", () => {
         pluginModes: { movies: "metadata" },
       }),
     );
-    expect(await screen.findByText("Speculative pre-warm settings saved")).toBeInTheDocument();
+    expect(await screen.findByText("Playback start settings saved")).toBeInTheDocument();
 
     // Override music to off.
     await user.selectOptions(musicSelect, "off");
@@ -511,6 +416,7 @@ describe("speculative pre-warm", () => {
     vi.mocked(savePrewarmConfig).mockRejectedValue(new Error("boom"));
     const user = userEvent.setup();
     renderConfig();
+    await openCard("Faster playback start");
 
     expect(
       await screen.findByText(/BEAMFALL_PREWARM_MODE overrides the default mode \(off\)/),
@@ -518,7 +424,7 @@ describe("speculative pre-warm", () => {
 
     await user.selectOptions(screen.getByRole("combobox", { name: "Default mode" }), "metadata");
     expect(
-      await screen.findByText("Could not save speculative pre-warm settings."),
+      await screen.findByText("Could not save the playback start settings."),
     ).toBeInTheDocument();
   });
 });

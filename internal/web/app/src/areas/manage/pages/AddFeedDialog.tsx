@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { DEFAULT_LATEST_N, FOLLOW_POLICIES, policyLabelKey } from "@/areas/viewer/lib/feeds";
+import {
+  COUNT_PRESETS,
+  DEFAULT_LATEST_N,
+  FOLLOW_POLICIES,
+  policyLabelKey,
+} from "@/areas/viewer/lib/feeds";
 import {
   ErrorLine,
   HelpTip,
@@ -26,7 +31,6 @@ import {
 } from "@/components/ui/select";
 import { addSubscription } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
-import { COUNT_PRESETS } from "./EditFeedDialog";
 
 /** Add a feed to a Library. The folder is optional: left empty, the server
  * files the feed under a folder named after it. Feed URLs can carry private

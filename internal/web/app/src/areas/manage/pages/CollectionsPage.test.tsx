@@ -177,10 +177,7 @@ describe("CollectionsPage", () => {
     await user.click(await screen.findByRole("button", { name: "Award winners" }));
     await screen.findByText("media-7f3a");
 
-    await user.type(
-      screen.getByLabelText("Add Media IDs (comma or space separated)"),
-      "media-aaa, media-bbb{Enter}",
-    );
+    await user.type(screen.getByLabelText("Add items"), "media-aaa, media-bbb{Enter}");
     await user.click(screen.getByRole("button", { name: "Add members" }));
 
     expect(addCollectionMedia).toHaveBeenCalledWith("col-1", ["media-aaa", "media-bbb"]);

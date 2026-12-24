@@ -1,6 +1,9 @@
 export const managedFileOptionsStrings = {
   en: {
     previewClipsHelp: "Short silent previews while browsing.",
+    libraryWatchHistory: "Keep watch history",
+    libraryWatchHistoryHelp:
+      "Record what people play from this library. When off, new plays leave no history and no place to resume, so items start from the beginning. Earlier history stays.",
     showOnHomeHelp:
       "Include this library's rows on Home. It stays in the menu and in search either way.",
     skipDetectionHelp: "Find intros and credits so viewers can skip them.",
@@ -20,7 +23,6 @@ export const managedFileOptionsStrings = {
     showOnHome: "Show on Home",
     skipDetection: "Skip detection",
     editArtwork: "Edit artwork",
-    artworkCandidates: "Artwork candidates",
     artworkSlotPoster: "Poster",
     artworkSlotBackdrop: "Backdrop",
     artworkSlotThumb: "Thumbnail",
@@ -35,7 +37,6 @@ export const managedFileOptionsStrings = {
     jobsUnavailable: "Jobs are unavailable right now.",
     schedulesUnavailable: "Schedules are unavailable right now.",
     couldNotUpdateSchedule: "Could not update the schedule.",
-    couldNotUpdateRoots: "Could not update the library roots.",
     restore: "Restore",
     restoreFailed: "Restore failed.",
     trashUnavailable: "Trash is unavailable right now.",
@@ -62,6 +63,9 @@ export const managedFileOptionsStrings = {
   },
   fr: {
     previewClipsHelp: "Courts aperçus muets pendant la navigation.",
+    libraryWatchHistory: "Conserver l’historique de visionnage",
+    libraryWatchHistoryHelp:
+      "Enregistre ce qui est lu depuis cette bibliothèque. Si cette option est désactivée, les nouvelles lectures ne laissent ni historique ni point de reprise : les éléments recommencent au début. L’historique antérieur est conservé.",
     showOnHomeHelp:
       "Inclure les rangées de cette bibliothèque sur l’accueil. Elle reste dans le menu et la recherche dans tous les cas.",
     skipDetectionHelp:
@@ -83,7 +87,6 @@ export const managedFileOptionsStrings = {
     showOnHome: "Afficher sur l’accueil",
     skipDetection: "Détection du saut",
     editArtwork: "Modifier l’illustration",
-    artworkCandidates: "Candidates d’illustration",
     artworkSlotPoster: "Affiche",
     artworkSlotBackdrop: "Arrière-plan",
     artworkSlotThumb: "Vignette",
@@ -99,7 +102,6 @@ export const managedFileOptionsStrings = {
     jobsUnavailable: "Les tâches sont indisponibles pour le moment.",
     schedulesUnavailable: "Les planifications sont indisponibles pour le moment.",
     couldNotUpdateSchedule: "Impossible de mettre à jour la planification.",
-    couldNotUpdateRoots: "Impossible de mettre à jour les racines de la bibliothèque.",
     restore: "Restaurer",
     restoreFailed: "La restauration a échoué.",
     trashUnavailable: "La corbeille est indisponible pour le moment.",
@@ -126,6 +128,9 @@ export const managedFileOptionsStrings = {
   },
   de: {
     previewClipsHelp: "Kurze stumme Vorschauen beim Durchsuchen.",
+    libraryWatchHistory: "Wiedergabeverlauf führen",
+    libraryWatchHistoryHelp:
+      "Zeichnet auf, was aus dieser Bibliothek wiedergegeben wird. Wenn ausgeschaltet, hinterlassen neue Wiedergaben weder Verlauf noch Fortsetzungspunkt, Titel beginnen also von vorn. Der bisherige Verlauf bleibt erhalten.",
     showOnHomeHelp:
       "Zeigt die Reihen dieser Bibliothek auf der Startseite. Im Menü und in der Suche bleibt sie in jedem Fall.",
     skipDetectionHelp: "Erkennt Intros und Abspänne, damit Zuschauer sie überspringen können.",
@@ -146,7 +151,6 @@ export const managedFileOptionsStrings = {
     showOnHome: "Auf der Startseite zeigen",
     skipDetection: "Überspringen-Erkennung",
     editArtwork: "Artwork bearbeiten",
-    artworkCandidates: "Artwork-Kandidaten",
     artworkSlotPoster: "Poster",
     artworkSlotBackdrop: "Hintergrund",
     artworkSlotThumb: "Miniatur",
@@ -161,7 +165,6 @@ export const managedFileOptionsStrings = {
     jobsUnavailable: "Aufträge sind derzeit nicht verfügbar.",
     schedulesUnavailable: "Zeitpläne sind derzeit nicht verfügbar.",
     couldNotUpdateSchedule: "Der Zeitplan konnte nicht aktualisiert werden.",
-    couldNotUpdateRoots: "Die Bibliotheksstammordner konnten nicht aktualisiert werden.",
     restore: "Wiederherstellen",
     restoreFailed: "Wiederherstellung fehlgeschlagen.",
     trashUnavailable: "Der Papierkorb ist derzeit nicht verfügbar.",
@@ -188,6 +191,9 @@ export const managedFileOptionsStrings = {
   },
   es: {
     previewClipsHelp: "Vistas previas breves y sin sonido mientras exploras.",
+    libraryWatchHistory: "Guardar el historial de reproducción",
+    libraryWatchHistoryHelp:
+      "Registra lo que se reproduce de esta biblioteca. Si está desactivado, las nuevas reproducciones no dejan historial ni punto para continuar, así que los elementos empiezan desde el principio. El historial anterior se conserva.",
     showOnHomeHelp:
       "Incluye las filas de esta biblioteca en Inicio. Sigue en el menú y en la búsqueda en cualquier caso.",
     skipDetectionHelp: "Detecta intros y créditos para que los espectadores puedan saltarlos.",
@@ -208,7 +214,6 @@ export const managedFileOptionsStrings = {
     showOnHome: "Mostrar en Inicio",
     skipDetection: "Detección de omisión",
     editArtwork: "Editar arte",
-    artworkCandidates: "Candidatos de arte",
     artworkSlotPoster: "Póster",
     artworkSlotBackdrop: "Fondo",
     artworkSlotThumb: "Miniatura",
@@ -223,7 +228,6 @@ export const managedFileOptionsStrings = {
     jobsUnavailable: "Las tareas no están disponibles en este momento.",
     schedulesUnavailable: "Las programaciones no están disponibles en este momento.",
     couldNotUpdateSchedule: "No se pudo actualizar la programación.",
-    couldNotUpdateRoots: "No se pudieron actualizar las raíces de la biblioteca.",
     restore: "Restaurar",
     restoreFailed: "Error al restaurar.",
     trashUnavailable: "La papelera no está disponible en este momento.",
@@ -250,6 +254,9 @@ export const managedFileOptionsStrings = {
   },
   pt: {
     previewClipsHelp: "Prévias curtas e silenciosas ao navegar.",
+    libraryWatchHistory: "Manter o histórico de reprodução",
+    libraryWatchHistoryHelp:
+      "Registra o que é reproduzido desta biblioteca. Quando desativado, novas reproduções não deixam histórico nem ponto para continuar, então os itens começam do início. O histórico anterior é mantido.",
     showOnHomeHelp:
       "Inclui as linhas desta biblioteca no Início. Ela continua no menu e na busca em qualquer caso.",
     skipDetectionHelp: "Detecta aberturas e créditos para que os espectadores possam pulá-los.",
@@ -270,7 +277,6 @@ export const managedFileOptionsStrings = {
     showOnHome: "Mostrar no Início",
     skipDetection: "Detecção de pulo",
     editArtwork: "Editar arte",
-    artworkCandidates: "Candidatos de arte",
     artworkSlotPoster: "Pôster",
     artworkSlotBackdrop: "Plano de fundo",
     artworkSlotThumb: "Miniatura",
@@ -285,7 +291,6 @@ export const managedFileOptionsStrings = {
     jobsUnavailable: "As tarefas não estão disponíveis no momento.",
     schedulesUnavailable: "Os agendamentos não estão disponíveis no momento.",
     couldNotUpdateSchedule: "Não foi possível atualizar o agendamento.",
-    couldNotUpdateRoots: "Não foi possível atualizar as raízes da biblioteca.",
     restore: "Restaurar",
     restoreFailed: "Falha ao restaurar.",
     trashUnavailable: "A lixeira não está disponível no momento.",

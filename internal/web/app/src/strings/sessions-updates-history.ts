@@ -2,7 +2,7 @@ export const sessionUpdateHistoryStrings = {
   en: {
     playHistoryHeading: "Play history",
     playHistoryLead:
-      "What was played on this server, newest first. A play from a restricted Library you have not revealed is listed without its title.",
+      "What was played on this server, newest first. A play from a restricted Library you have not unlocked is listed without its title.",
     playHistoryAllProfiles: "All profiles",
     playHistoryAllLibraries: "All libraries",
     playHistoryFrom: "From",
@@ -35,7 +35,7 @@ export const sessionUpdateHistoryStrings = {
   fr: {
     playHistoryHeading: "Historique de lecture",
     playHistoryLead:
-      "Ce qui a été lu sur ce serveur, du plus récent au plus ancien. Une lecture issue d’une bibliothèque restreinte que vous n’avez pas révélée est listée sans son titre.",
+      "Ce qui a été lu sur ce serveur, du plus récent au plus ancien. Une lecture issue d’une bibliothèque restreinte que vous n’avez pas déverrouillée est listée sans son titre.",
     playHistoryAllProfiles: "Tous les profils",
     playHistoryAllLibraries: "Toutes les bibliothèques",
     playHistoryFrom: "Du",
@@ -68,7 +68,7 @@ export const sessionUpdateHistoryStrings = {
   de: {
     playHistoryHeading: "Wiedergabeverlauf",
     playHistoryLead:
-      "Was auf diesem Server wiedergegeben wurde, neueste zuerst. Eine Wiedergabe aus einer eingeschränkten Bibliothek, die du nicht freigeschaltet hast, wird ohne Titel aufgelistet.",
+      "Was auf diesem Server wiedergegeben wurde, neueste zuerst. Eine Wiedergabe aus einer eingeschränkten Bibliothek, die du nicht entsperrt hast, wird ohne Titel aufgelistet.",
     playHistoryAllProfiles: "Alle Profile",
     playHistoryAllLibraries: "Alle Bibliotheken",
     playHistoryFrom: "Von",
@@ -101,7 +101,7 @@ export const sessionUpdateHistoryStrings = {
   es: {
     playHistoryHeading: "Historial de reproducción",
     playHistoryLead:
-      "Lo que se reprodujo en este servidor, de más reciente a más antiguo. Una reproducción de una biblioteca restringida que no has revelado aparece sin su título.",
+      "Lo que se reprodujo en este servidor, de más reciente a más antiguo. Una reproducción de una biblioteca restringida que no has desbloqueado aparece sin su título.",
     playHistoryAllProfiles: "Todos los perfiles",
     playHistoryAllLibraries: "Todas las bibliotecas",
     playHistoryFrom: "Desde",
@@ -134,7 +134,7 @@ export const sessionUpdateHistoryStrings = {
   pt: {
     playHistoryHeading: "Histórico de reprodução",
     playHistoryLead:
-      "O que foi reproduzido neste servidor, do mais recente ao mais antigo. Uma reprodução de uma biblioteca restrita que você não revelou aparece sem o título.",
+      "O que foi reproduzido neste servidor, do mais recente ao mais antigo. Uma reprodução de uma biblioteca restrita que você não desbloqueou aparece sem o título.",
     playHistoryAllProfiles: "Todos os perfis",
     playHistoryAllLibraries: "Todas as bibliotecas",
     playHistoryFrom: "De",

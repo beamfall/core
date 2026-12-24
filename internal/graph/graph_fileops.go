@@ -336,7 +336,7 @@ func (h *Handler) requireWorkflowCapability(ctx context.Context, id string) erro
 	if enabled, configured := states[id]; configured && !enabled {
 		return &l10n.Error{
 			Key: l10n.WorkflowCapabilityDisabled,
-			Err: clientError("This workflow is disabled in Console → Optional features."),
+			Err: clientError("This workflow is disabled in Server → Optional features."),
 		}
 	}
 	return nil

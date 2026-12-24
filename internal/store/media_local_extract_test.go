@@ -97,10 +97,7 @@ func TestApplyLocalExtractionRollsBackAtomicallyOnMidTxFailure(t *testing.T) {
 	if prov, err := reopened.MediaFieldProvenance(ctx, media.ID, "capture-date"); err != nil || prov != "" {
 		t.Fatalf("capture-date provenance after rollback = (%q, %v), want empty", prov, err)
 	}
-	missing, err := reopened.LibraryFilePathsWithoutLocalExtraction(ctx, lib.ID, MediaClassVideo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	missing := backfillPaths(t, reopened, lib.ID, MediaClassVideo, lacksLocalExtraction)
 	if _, ok := missing[filepath.Join(root, "clip.mov")]; !ok {
 		t.Fatalf("backfill set %v missing rolled-back clip", missing)
 	}
@@ -109,10 +106,7 @@ func TestApplyLocalExtractionRollsBackAtomicallyOnMidTxFailure(t *testing.T) {
 	if err := reopened.ApplyLocalExtraction(ctx, input); err != nil {
 		t.Fatalf("retry ApplyLocalExtraction: %v", err)
 	}
-	missing, err = reopened.LibraryFilePathsWithoutLocalExtraction(ctx, lib.ID, MediaClassVideo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	missing = backfillPaths(t, reopened, lib.ID, MediaClassVideo, lacksLocalExtraction)
 	if len(missing) != 0 {
 		t.Fatalf("backfill set after clean retry = %v, want empty", missing)
 	}
@@ -319,10 +313,7 @@ func TestReconcileStandaloneLibraryMediaSplitsPartsAndVersionsPreservingLinks(t 
 		t.Fatalf("missing legacy reservation lost after split: %+v", reserved)
 	}
 
-	backfill, err := st.LibraryFilePathsWithoutLocalExtraction(ctx, lib.ID, MediaClassVideo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	backfill := backfillPaths(t, st, lib.ID, MediaClassVideo, lacksLocalExtraction)
 	if len(backfill) != 5 {
 		t.Fatalf("backfill count = %d (%v), want all 5 live standalone clips", len(backfill), backfill)
 	}

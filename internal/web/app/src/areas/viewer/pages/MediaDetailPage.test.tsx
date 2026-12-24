@@ -245,7 +245,7 @@ describe("MediaDetailPage", () => {
     const markers = screen.queryByRole("menuitem", { name: "Edit markers" });
     if (allowed) {
       expect(refresh).toBeEnabled();
-      expect(markers).toHaveAttribute("href", "/manage/markers?media=m1");
+      expect(markers).toHaveAttribute("href", "/manage/items/m1/markers");
       expect(assign).toBeEnabled();
       expect(edit).toHaveAttribute("href", "/manage/items/m1");
     } else {

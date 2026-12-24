@@ -33,6 +33,7 @@ describe("CAST_RECEIVER_PROFILE", () => {
     expect(CAST_RECEIVER_PROFILE.containers).toEqual(["mp4"]);
     expect(CAST_RECEIVER_PROFILE.videoCodecs.map((cap) => cap.codec)).toEqual(["h264"]);
     expect(CAST_RECEIVER_PROFILE.audioCodecs).toEqual([{ codec: "aac", maxChannels: 2 }]);
+    expect(CAST_RECEIVER_PROFILE.hdrFormats).toEqual(["sdr"]);
     expect(CAST_RECEIVER_PROFILE.subtitleFormats).toEqual(["webvtt"]);
   });
 

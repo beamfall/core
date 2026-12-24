@@ -91,8 +91,8 @@ func TestInfoAudioTrackSelection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Info with selected audio: %v", err)
 	}
-	if resp.Decision != "direct-stream" || resp.Reason != "audio-transcode-only" {
-		t.Fatalf("Decision = %q (%q), want direct-stream audio-transcode-only for a non-default track", resp.Decision, resp.Reason)
+	if resp.Decision != "direct-stream" || resp.Reason != "container-remux" {
+		t.Fatalf("Decision = %q (%q), want direct-stream container-remux for copied AAC", resp.Decision, resp.Reason)
 	}
 	if len(resp.Streams) != 1 || resp.Streams[0].Kind != "hls" {
 		t.Fatalf("Streams = %+v, want one HLS stream", resp.Streams)
@@ -100,6 +100,9 @@ func TestInfoAudioTrackSelection(t *testing.T) {
 	grant, err := service.tokens.UnverifiedGrant(resp.Streams[0].Token, streamtoken.TargetMediaHLS)
 	if err != nil {
 		t.Fatalf("HLS token: %v", err)
+	}
+	if grant.HLSAudioCodec != "copy" {
+		t.Fatalf("HLSAudioCodec = %q, want copy", grant.HLSAudioCodec)
 	}
 	if grant.AudioStreamIndex-1 != picked || !grant.AudioCopy {
 		t.Fatalf("grant = AudioStreamIndex %d AudioCopy %v, want stream %d on the audio-copy rung", grant.AudioStreamIndex, grant.AudioCopy, picked)

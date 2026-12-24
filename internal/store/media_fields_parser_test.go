@@ -123,10 +123,7 @@ func TestRefreshParserMediaFieldsHoldsProbeAndLegacyFieldsUntilAuthoritative(t *
 	if err := st.SetPrimaryMediaFile(ctx, id, path); err != nil {
 		t.Fatal(err)
 	}
-	paths, err := st.LibraryFilePathsWithLegacyParserFields(ctx, "library-local")
-	if err != nil {
-		t.Fatal(err)
-	}
+	paths := backfillPaths(t, st, "library-local", "", lacksSettledParserFields)
 	if _, ok := paths[path]; !ok || len(paths) != 1 {
 		t.Fatalf("legacy file paths = %v, want only %s", paths, path)
 	}
@@ -146,8 +143,8 @@ func TestRefreshParserMediaFieldsHoldsProbeAndLegacyFieldsUntilAuthoritative(t *
 	if got := parserMarker(t, st, id, "class"); got != parserOwnedProbe {
 		t.Fatalf("class marker = %d, want %d", got, parserOwnedProbe)
 	}
-	if paths, err := st.LibraryFilePathsWithLegacyParserFields(ctx, "library-local"); err != nil || len(paths) != 0 {
-		t.Fatalf("legacy paths after settling = %v (%v), want none", paths, err)
+	if paths := backfillPaths(t, st, "library-local", "", lacksSettledParserFields); len(paths) != 0 {
+		t.Fatalf("legacy paths after settling = %v, want none", paths)
 	}
 
 	// Without the probe the parse disagrees, and the probe-dependent class stays.

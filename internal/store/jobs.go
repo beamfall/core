@@ -414,6 +414,29 @@ func (s *Store) YieldJob(ctx context.Context, id JobID, leaseOwner string, check
 	return s.yieldJobSQL(ctx, id, leaseOwner, checkpoint, hasCheckpoint, runAfter, now)
 }
 
+// RefuseJob parks a job whose handler never ran because the resource governor
+// refused admission. It preserves attempt_count for monotonic ABA lease
+// fencing, increments yield_count so attempt_count - yield_count stays flat,
+// and removes the claim's running event so repeated refusals do not bloat
+// job_event.
+func (s *Store) RefuseJob(ctx context.Context, id JobID, leaseOwner string, runAfter time.Time, now time.Time) error {
+	if id == "" {
+		return errors.New("job ID is required")
+	}
+	leaseOwner = strings.TrimSpace(leaseOwner)
+	if leaseOwner == "" {
+		return errors.New("job lease owner is required")
+	}
+	runAfter = normalizeTime(runAfter)
+	now = normalizeTime(now)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	return s.refuseJobSQL(ctx, id, leaseOwner, runAfter, now)
+}
+
 func (s *Store) CompleteJob(ctx context.Context, id JobID, leaseOwner string, now time.Time) error {
 	return s.finishJob(ctx, id, leaseOwner, JobStatusCompleted, "", now)
 }
@@ -1101,6 +1124,41 @@ func (s *Store) yieldJobSQL(ctx context.Context, id JobID, leaseOwner string, ch
 		}
 	}
 	if err := appendJobEventSQL(ctx, tx, id, now, "yielded", `{"status":"yielded"}`); err != nil {
+		return err
+	}
+	return s.commitOutboxTx(tx)
+}
+
+func (s *Store) refuseJobSQL(ctx context.Context, id JobID, leaseOwner string, runAfter time.Time, now time.Time) error {
+	tx, err := s.eventsW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if now, err = jobTransitionTimeSQL(ctx, tx, id, now); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE job
+		SET status = ?, available_at_ms = ?, lease_owner = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?,
+		    yield_count = yield_count + 1
+		WHERE id = ?`+jobLiveLeaseClause,
+		JobStatusYielded, timeToMillis(runAfter), timeToMillis(now), id, leaseOwner, timeToMillis(leaseNow()))
+	if err := jobMutationResult(result, err, ErrJobLeaseLost); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM job_event
+		WHERE id = (SELECT id FROM job_event WHERE job_id = ? AND type = 'running' ORDER BY id DESC LIMIT 1)
+	`, id); err != nil {
+		return err
+	}
+	// The claim already published job.running, so the live stream needs the
+	// matching transition; only the saved history leaves the refusal out.
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO event_outbox(occurred_at_ms, kind, aggregate_type, aggregate_id, payload_json) VALUES (?, ?, ?, ?, ?)",
+		timeToMillis(now), "job.yielded", "job", id, `{"status":"yielded"}`,
+	); err != nil {
 		return err
 	}
 	return s.commitOutboxTx(tx)

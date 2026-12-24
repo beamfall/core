@@ -17,13 +17,13 @@ export class ExtractedPalette {
      */
     swatchWeight(index: number): number;
     /**
-     * Vibrant accent colour as `0xRRGGBB` (`>= minContrast` over backdrop).
-     */
-    readonly accent: number;
-    /**
      * Minimum WCAG 2.1 contrast ratio of `accent` across `[backdrop, backdropSecondary]`.
      */
     readonly accentContrast: number;
+    /**
+     * Vibrant accent colour as `0xRRGGBB` (`>= minContrast` over backdrop).
+     */
+    readonly accent: number;
     /**
      * Primary ambient backdrop colour as `0xRRGGBB`.
      */
@@ -37,21 +37,21 @@ export class ExtractedPalette {
      */
     readonly dominant: number;
     /**
-     * Primary foreground ink colour as `0xRRGGBB` (`>= minContrast` over backdrop).
-     */
-    readonly ink: number;
-    /**
      * Minimum WCAG 2.1 contrast ratio of `ink` across `[backdrop, backdropSecondary]`.
      */
     readonly inkContrast: number;
     /**
-     * Secondary foreground ink colour as `0xRRGGBB` (`>= minContrast` over backdrop).
+     * Primary foreground ink colour as `0xRRGGBB` (`>= minContrast` over backdrop).
      */
-    readonly inkSecondary: number;
+    readonly ink: number;
     /**
      * Minimum WCAG 2.1 contrast ratio of `inkSecondary` across `[backdrop, backdropSecondary]`.
      */
     readonly inkSecondaryContrast: number;
+    /**
+     * Secondary foreground ink colour as `0xRRGGBB` (`>= minContrast` over backdrop).
+     */
+    readonly inkSecondary: number;
     /**
      * Whether the generated ambient backdrop is dark.
      */

@@ -216,7 +216,12 @@ export function SignInSecurity() {
   }
 
   return (
-    <Section heading="signinSecurityHeading" lead="signinSecurityLead" collapsible>
+    <Section
+      heading="signinSecurityHeading"
+      lead="signinSecurityLead"
+      collapsible
+      defaultOpen={loadFailed}
+    >
       {loadFailed && (
         <div
           role="alert"

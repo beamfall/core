@@ -8,6 +8,8 @@ export interface ProviderKey {
   /** Endpoint hosts the key is sent to. */
   hosts: string[];
   required: boolean;
+  /** The owner's own extra key, sent beside the provider's main key. */
+  personal?: boolean;
   status: string;
   error?: string;
   pluginIDs: string[];
@@ -51,6 +53,7 @@ interface KeyRow {
   displayName: string;
   endpoint: string;
   required: boolean;
+  personal: boolean;
   status: string;
   error?: string;
   pluginID: string;
@@ -72,6 +75,7 @@ export function groupProviderKeys(scrapers: PluginScraperInfo[]): ProviderKey[] 
         displayName: scraper.displayName || "",
         endpoint: scraper.endpoint,
         required: scraper.credentialRequired,
+        personal: false,
         status: scraper.credentialStatus || "unavailable",
         error: scraper.credentialError,
         pluginID: scraper.pluginID,
@@ -85,6 +89,7 @@ export function groupProviderKeys(scrapers: PluginScraperInfo[]): ProviderKey[] 
         displayName: scraper.displayName || "",
         endpoint: scraper.endpoint,
         required: false,
+        personal: true,
         status: client.credentialStatus || "unavailable",
         pluginID: scraper.pluginID,
         credentialHelp: client.credentialHelp ?? undefined,
@@ -96,6 +101,7 @@ export function groupProviderKeys(scrapers: PluginScraperInfo[]): ProviderKey[] 
     label: providerKeyLabel(rows.map((row) => row.displayName)),
     hosts: [...new Set(rows.map((row) => endpointHost(row.endpoint)).filter(Boolean))],
     required: rows.some((row) => row.required),
+    personal: rows.every((row) => row.personal),
     status: rows[0].status,
     error: rows.find((row) => row.error)?.error,
     pluginIDs: [...new Set(rows.map((row) => row.pluginID))],

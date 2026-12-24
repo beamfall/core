@@ -65,7 +65,7 @@ describe("BulkOpsPage", () => {
   it.each([true, false])("shows Assign only for managers (%s)", async (manager) => {
     access.manager = manager;
     renderPage();
-    await userEvent.type(screen.getByLabelText("Media IDs (comma-separated)"), "media-1{Enter}");
+    await userEvent.type(screen.getByLabelText("Items"), "media-1{Enter}");
     const action = screen.queryByRole("button", { name: "Assign…" });
     if (manager) expect(action).toBeEnabled();
     else expect(action).not.toBeInTheDocument();
@@ -91,10 +91,7 @@ describe("BulkOpsPage", () => {
     expect(link.pathname).toMatch(/\/sample1\.a371bff46385f7ded$/);
     await user.keyboard("{Escape}");
 
-    await user.type(
-      screen.getByLabelText("Media IDs (comma-separated)"),
-      `${input(link)}, media-2{Enter}`,
-    );
+    await user.type(screen.getByLabelText("Items"), `${input(link)}, media-2{Enter}`);
     await user.type(screen.getByLabelText("Field name"), "year");
     await user.type(screen.getByLabelText("Value"), "1982");
     await user.click(screen.getByRole("button", { name: "Preview" }));
@@ -111,10 +108,7 @@ describe("BulkOpsPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      screen.getByLabelText("Media IDs (comma-separated)"),
-      "media-1, media-2{Enter}",
-    );
+    await user.type(screen.getByLabelText("Items"), "media-1, media-2{Enter}");
     await user.type(screen.getByLabelText("Field name"), "year");
     await user.type(screen.getByLabelText("Value"), "1982");
 
@@ -127,7 +121,7 @@ describe("BulkOpsPage", () => {
 
     // An input edit after the preview stales it: Apply is withdrawn until a
     // fresh preview matches the form again.
-    await user.type(screen.getByLabelText("Media IDs (comma-separated)"), ", media-3{Enter}");
+    await user.type(screen.getByLabelText("Items"), ", media-3{Enter}");
     expect(apply).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(apply).toBeEnabled());

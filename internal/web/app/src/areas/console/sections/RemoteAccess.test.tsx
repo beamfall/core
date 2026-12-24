@@ -175,9 +175,7 @@ describe("RemoteAccessStatus", () => {
     renderStatus();
 
     expect(
-      await screen.findByText(
-        /This Console is open over an unencrypted connection from the internet/,
-      ),
+      await screen.findByText(/This page is open over an unencrypted connection from the internet/),
     ).toBeInTheDocument();
   });
 });

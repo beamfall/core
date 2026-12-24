@@ -881,7 +881,10 @@ export class Renderer {
       this.setLevel(size, this.governor.level);
     }
     const layer = this.visual;
+    // Every renderer of a canvas shares its one context, and a superseded one can be disposed
+    // after this one was built, which takes attribute 0 with its quad: point it here each frame.
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     const probe = !fading && !started && !this.probe && performance.now() >= this.probeAt;
     const before = this.takeBusyFrame(probe);
 

@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { removeMediaRelation, setMediaRelation } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import { useReportUnsaved } from "@/lib/unsavedEdits";
 import {
   CONTAINS_BOOK,
   normaliseSequence,
@@ -18,6 +19,7 @@ export interface AudiobookSeriesFormProps {
   libraryID: string;
   links: SeriesLink[];
   onSaved: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 function sequenceAttributes(sequence: string): Record<string, string> | undefined {
@@ -30,6 +32,7 @@ export function AudiobookSeriesForm({
   libraryID,
   links,
   onSaved,
+  onDirtyChange,
 }: AudiobookSeriesFormProps) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -39,6 +42,10 @@ export function AudiobookSeriesForm({
   const [sequence, setSequence] = useState("");
   const [edits, setEdits] = useState<Record<string, string>>({});
   const parsedNew = normaliseSequence(sequence);
+  const renumbered = links.some(
+    (link) => (edits[link.entityID] ?? link.sequence) !== link.sequence,
+  );
+  useReportUnsaved(choice !== null || sequence !== "" || renumbered, onDirtyChange);
 
   const run = async (write: () => Promise<unknown>) => {
     setBusy(true);
@@ -56,6 +63,8 @@ export function AudiobookSeriesForm({
       setBusy(false);
     }
   };
+
+  const dropEdit = (entityID: string) => setEdits(({ [entityID]: _, ...rest }) => rest);
 
   const onAdd = async () => {
     if (!choice || !parsedNew) return;
@@ -90,11 +99,15 @@ export function AudiobookSeriesForm({
         sortOrder: parsed.sortOrder,
       }),
     );
-    if (ok) setEdits(({ [link.entityID]: _, ...rest }) => rest);
+    if (ok) dropEdit(link.entityID);
   };
 
-  const onRemove = (link: SeriesLink) =>
-    run(() => removeMediaRelation({ mediaID, relation: CONTAINS_BOOK, entityID: link.entityID }));
+  const onRemove = async (link: SeriesLink) => {
+    const ok = await run(() =>
+      removeMediaRelation({ mediaID, relation: CONTAINS_BOOK, entityID: link.entityID }),
+    );
+    if (ok) dropEdit(link.entityID);
+  };
 
   return (
     <div className="space-y-5">

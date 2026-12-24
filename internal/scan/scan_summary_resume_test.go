@@ -890,6 +890,56 @@ func TestScanSummaryCountsDuplicateContentOnceAfterCrash(t *testing.T) {
 	}
 }
 
+func TestScanJobSavesCheckpointBeforeMovingCountedMedia(t *testing.T) {
+	// feature:scan-pipeline
+	// Batched checkpoint writes keep the save made before an identical copy
+	// moves the content's file row, so a crash after the move still counts the
+	// shared Media once (CORE-2197).
+	ctx := context.Background()
+	root := t.TempDir()
+	for _, name := range []string{"a.mkv", "b.mkv"} {
+		writeScanFile(t, root, name, []byte("same bytes"))
+	}
+	st := storetest.Open(t)
+	savedClock := scanJobClock
+	t.Cleanup(func() { scanJobClock = savedClock })
+	now := time.Now().UTC()
+	// The job reads the clock at each report, before deciding whether to save:
+	// record what is stored at that point.
+	var stored []jobCheckpoint
+	scanJobClock = func() time.Time {
+		job, err := st.Job(ctx, "job-move")
+		if err != nil {
+			t.Error(err)
+		}
+		saved, err := checkpointFromJob(job.Checkpoint)
+		if err != nil {
+			t.Error(err)
+		}
+		stored = append(stored, saved)
+		return now
+	}
+	req := Request{LibraryID: partsLibrary(t, st), Root: root}
+	job, err := NewJob(JobRequest{ID: "job-move", LibraryID: req.LibraryID, Root: root, CreatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.EnqueueJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := st.ClaimNextJob(ctx, "owner", nil, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = runScanJob(ctx, st, nil, nil, nil, nil, nil, nil, nil, fixedGovernor(1), nil, owner, req); err != nil {
+		t.Fatal(err)
+	}
+	// Reports: a.mkv done, b.mkv about to move the row, b.mkv done.
+	if len(stored) < 3 || len(stored[2].GroupMedia) != 1 {
+		t.Fatalf("the move was not preceded by a save: %+v", stored)
+	}
+}
+
 func TestScanFinishesDuplicateImagesBetweenPendingParts(t *testing.T) {
 	// feature:scan-pipeline
 	// Identical-byte image pairs between numbered parts complete while the

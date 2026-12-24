@@ -43,6 +43,7 @@ import {
   setCollectionShares,
   setLibraryIcon,
   setLibraryShowOnHome,
+  setLibraryWatchHistory,
   stageRestore,
   unassignTag,
   updateCollection,
@@ -300,6 +301,20 @@ describe("manage mutation request recording", () => {
       "setLibraryShowOnHome(libraryID: $libraryID, enabled: $enabled) { id showOnHome }",
     );
     expect(recorded[0].variables).toEqual({ libraryID: "library-1", enabled: false });
+  });
+
+  it("setLibraryWatchHistory sends SetLibraryWatchHistory(libraryID, enabled) (CORE-5034)", async () => {
+    await setLibraryWatchHistory("library-1", false);
+    expect(recorded[0].query).toContain("mutation SetLibraryWatchHistory(");
+    expect(recorded[0].query).toContain(
+      "setLibraryWatchHistory(libraryID: $libraryID, enabled: $enabled) { id watchHistory }",
+    );
+    expect(recorded[0].variables).toEqual({ libraryID: "library-1", enabled: false });
+  });
+
+  it("fetchLibraries reads each Library's watchHistory (CORE-5034)", async () => {
+    await fetchLibraries();
+    expect(recorded[0].query).toMatch(/libraries \{[^}]*\bwatchHistory\b/);
   });
 
   it("fetchLibraries reads each Library's showOnHome (CORE-2360) and sourceHealth (CORE-4556)", async () => {
