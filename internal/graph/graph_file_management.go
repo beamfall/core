@@ -477,6 +477,7 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 			Template:        template,
 			CollisionPolicy: pol,
 			PruneEmptyDirs:  pruneEmptyDirs,
+			InPlace:         kind == "rename",
 		}
 	}
 
@@ -515,7 +516,9 @@ func (h *Handler) filePlanPreview(ctx context.Context, scope auth.Scope, req req
 			Conflict:       act.Conflict,
 			ConflictReason: act.ConflictMsg,
 		})
-		summary.TotalActions++
+		if act.Op != "skip" {
+			summary.TotalActions++
+		}
 		summary.SidecarCount += len(sidecars)
 		if act.Conflict {
 			summary.ConflictCount++

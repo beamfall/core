@@ -59,9 +59,13 @@ export function FilePlanDiffModal({
     setExcludedIDs(new Set());
   }, [plan?.planHash]);
 
+  // Skipped rows report items that keep their names; they are not changes.
+  const changes = useMemo(() => (plan?.actions ?? []).filter((a) => a.kind !== "skip"), [plan]);
+  const skippedCount = (plan?.actions.length ?? 0) - changes.length;
+
   const includedActions = useMemo(
-    () => (plan?.actions ?? []).filter((a) => !excludedIDs.has(a.id)),
-    [plan, excludedIDs],
+    () => changes.filter((a) => !excludedIDs.has(a.id)),
+    [changes, excludedIDs],
   );
 
   const unresolvedConflicts = useMemo(
@@ -112,8 +116,13 @@ export function FilePlanDiffModal({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge state="neutral">
-                {includedActions.length} of {plan?.actions.length ?? 0} actions
+                {includedActions.length} of {changes.length} actions
               </StatusBadge>
+              {skippedCount > 0 && (
+                <span data-testid="plan-skip-count">
+                  <StatusBadge state="amber">{skippedCount} skipped</StatusBadge>
+                </span>
+              )}
               <span data-testid="plan-sidecar-count">
                 <StatusBadge state="neutral">
                   {totalSidecars} atomic {totalSidecars === 1 ? "sidecar" : "sidecars"}
@@ -161,14 +170,15 @@ export function FilePlanDiffModal({
           {plan && (
             <div className="max-h-72 space-y-2 overflow-y-auto rounded border p-2">
               {plan.actions.map((action) => {
-                const included = !excludedIDs.has(action.id);
+                const skipped = action.kind === "skip";
+                const included = !skipped && !excludedIDs.has(action.id);
                 const sidecarCount = action.sidecarCount ?? action.sidecars?.length ?? 0;
                 return (
                   <div
                     key={action.id}
                     data-testid={`plan-action-${action.id}`}
                     className={`space-y-1 rounded border p-2 ${
-                      !included
+                      !included && !skipped
                         ? "opacity-50"
                         : action.conflict
                           ? "border-[var(--state-warn)] bg-[var(--state-warn)]/10"
@@ -176,11 +186,13 @@ export function FilePlanDiffModal({
                     }`}
                   >
                     <div className="flex items-start gap-2">
-                      <Checkbox
-                        aria-label={`Include action ${action.id}`}
-                        checked={included}
-                        onCheckedChange={(v) => toggleRow(action.id, Boolean(v))}
-                      />
+                      {!skipped && (
+                        <Checkbox
+                          aria-label={`Include action ${action.id}`}
+                          checked={included}
+                          onCheckedChange={(v) => toggleRow(action.id, Boolean(v))}
+                        />
+                      )}
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <StatusBadge state={action.conflict ? "amber" : "neutral"}>
@@ -190,6 +202,9 @@ export function FilePlanDiffModal({
                             <StatusBadge state="neutral">
                               +{sidecarCount} {sidecarCount === 1 ? "sidecar" : "sidecars"}
                             </StatusBadge>
+                          )}
+                          {skipped && action.conflictReason && (
+                            <StatusBadge state="amber">{action.conflictReason}</StatusBadge>
                           )}
                           {action.conflict && (
                             <StatusBadge state="red">
@@ -201,7 +216,7 @@ export function FilePlanDiffModal({
                         {(action.oldPath || action.newPath) && (
                           <div className="space-y-0.5 font-mono">
                             <div className="break-all text-muted-foreground">{action.oldPath}</div>
-                            {action.newPath && (
+                            {action.newPath && !skipped && (
                               <div className="break-all font-medium">→ {action.newPath}</div>
                             )}
                             {action.sidecars?.map((path) => (

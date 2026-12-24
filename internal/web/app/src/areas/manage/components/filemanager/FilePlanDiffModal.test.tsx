@@ -114,4 +114,46 @@ describe("FilePlanDiffModal", () => {
     expect(screen.getByTestId("plan-hash-mismatch")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Apply \(1\)/i })).toBeDisabled();
   });
+
+  it("lists skipped items without offering them as changes", () => {
+    const skip = {
+      id: "act-1",
+      mediaID: "m-9",
+      kind: "skip",
+      oldPath: "/media/Inbox/Episode.mkv",
+      newPath: "/media/Inbox/Episode.mkv",
+      conflict: false,
+      conflictReason: "it keeps its current name",
+    };
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <FilePlanDiffModal
+        open
+        onOpenChange={vi.fn()}
+        plan={{ ...PLAN_WITH_CONFLICT, hasConflicts: false, actions: [skip] }}
+        collisionPolicy="fail"
+        onApply={onApply}
+      />,
+    );
+    expect(screen.getByTestId("plan-skip-count")).toHaveTextContent("1 skipped");
+    expect(screen.getByText("it keeps its current name")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply (0)" })).toBeDisabled();
+
+    rerender(
+      <FilePlanDiffModal
+        open
+        onOpenChange={vi.fn()}
+        plan={{
+          ...PLAN_WITH_CONFLICT,
+          hasConflicts: false,
+          actions: [{ ...PLAN_WITH_CONFLICT.actions[0], id: "act-0" }, skip],
+        }}
+        collisionPolicy="fail"
+        onApply={onApply}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Apply (1)" })).toBeEnabled();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  });
 });

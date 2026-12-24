@@ -44,6 +44,9 @@ type OrganizeOptions struct {
 	PruneEmptyDirs  bool
 	MediaIDs        []MediaID
 	Spec            *sdk.FileManagementSpec
+	// InPlace renames each file within its current folder, using the last
+	// segment of the rendered path.
+	InPlace bool
 }
 
 // FileChange is one Media's path-move preview row.
@@ -105,6 +108,8 @@ func (s *Store) OrganizePreviewWithOptions(ctx context.Context, libraryID Librar
 	if err != nil {
 		return nil, err
 	}
+	// The resolver reads the store, so it runs before the lock.
+	opts.Spec, _ = s.resolveLibraryFileSpec(ctx, libraryID, opts.Spec, nil)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -127,7 +132,7 @@ func (s *Store) OrganizePreviewWithOptions(ctx context.Context, libraryID Librar
 	if len(roots) == 0 {
 		return []FileChange{}, nil
 	}
-	plan, err := s.organizePlanWithOptionsLocked(ctx, s.catalogR, libraryID, opts, roots)
+	plan, _, err := s.organizePlanWithOptionsLocked(ctx, s.catalogR, libraryID, opts, roots)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +157,8 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
+	// The resolver reads the store, so it runs before the lock.
+	opts.Spec, _ = s.resolveLibraryFileSpec(ctx, libraryID, opts.Spec, nil)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -174,7 +181,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 	if len(roots) == 0 {
 		return BulkOpBatch{}, ValidationError("library has no roots")
 	}
-	plan, err := s.organizePlanWithOptionsLocked(ctx, tx, libraryID, opts, roots)
+	plan, _, err := s.organizePlanWithOptionsLocked(ctx, tx, libraryID, opts, roots)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -707,14 +714,22 @@ func duplicateClusterTx(ctx context.Context, catalog rowsQueryer, libraryID Libr
 
 func (s *Store) organizePlanWithOptionsLocked(
 	ctx context.Context,
-	q rowsQueryer,
+	q catalogQueryer,
 	libraryID LibraryID,
 	opts OrganizeOptions,
 	roots []string,
-) ([]organizeMove, error) {
-	tmpl, err := parseOrganizeTemplate(opts.Template)
+) (plan, skipped []organizeMove, err error) {
+	chosenPresetID := ""
+	if opts.Spec != nil {
+		policy, err := s.loadLibraryFilePolicySQL(ctx, q, libraryID)
+		if err != nil {
+			return nil, nil, err
+		}
+		chosenPresetID = policy.PresetID
+	}
+	naming, err := newOrganizeNaming(opts.Spec, chosenPresetID, opts.Template, opts.InPlace)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	targetRoot := ""
@@ -729,14 +744,14 @@ func (s *Store) organizePlanWithOptionsLocked(
 			}
 		}
 		if !found {
-			return nil, ValidationError("organize target root is not a visible root of this library")
+			return nil, nil, ValidationError("organize target root is not a visible root of this library")
 		}
 	}
 
 	needRel := false
 	needRel2 := false
 	needTags := false
-	for _, tok := range tmpl.Tokens() {
+	for _, tok := range naming.tokens() {
 		switch tok.Kind {
 		case filetemplate.TokenRelation:
 			needRel = true
@@ -766,7 +781,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 		ORDER BY m.id, f.version_label, f.part_ordinal, f.path
 	`, libraryID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
@@ -784,7 +799,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 	for rows.Next() {
 		var r mediaFileRow
 		if err := rows.Scan(&r.id, &r.title, &r.sortTitle, &r.year, &r.mediaClass, &r.oldPath, &r.versionLabel, &r.partOrdinal); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if idFilter != nil && !idFilter[r.id] {
 			continue
@@ -792,7 +807,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 		fileRows = append(fileRows, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Cache per-Media fields/relations/tags so multi-version/part Media don't re-query.
@@ -815,14 +830,14 @@ func (s *Store) organizePlanWithOptionsLocked(
 	}
 
 	plannedTargets := make(map[string]MediaID)
-	plan := make([]organizeMove, 0, len(fileRows))
+	plan = make([]organizeMove, 0, len(fileRows))
 
 	for _, r := range fileRows {
 		meta, ok := metaCache[r.id]
 		if !ok {
 			fields, fErr := s.mediaFieldsSQL(ctx, r.id)
 			if fErr != nil {
-				return nil, fErr
+				return nil, nil, fErr
 			}
 			fMap := make(map[string]string, len(fields))
 			for _, f := range fields {
@@ -832,14 +847,14 @@ func (s *Store) organizePlanWithOptionsLocked(
 			if needRel {
 				rels, fErr = loadMediaTemplateRelationsSQL(ctx, q, r.id, needRel2)
 				if fErr != nil {
-					return nil, fErr
+					return nil, nil, fErr
 				}
 			}
 			var tags []string
 			if needTags {
 				tags, fErr = loadMediaTemplateTagsSQL(ctx, q, r.id)
 				if fErr != nil {
-					return nil, fErr
+					return nil, nil, fErr
 				}
 			}
 			meta = mediaMeta{fields: fMap, relations: rels, tags: tags}
@@ -862,7 +877,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 			sortTitle = r.title
 		}
 
-		res := tmpl.Render(filetemplate.Context{
+		rel, skip := naming.render(filetemplate.Context{
 			Title:        r.title,
 			SortTitle:    sortTitle,
 			Year:         yearStr,
@@ -875,7 +890,13 @@ func (s *Store) organizePlanWithOptionsLocked(
 			Relations:    meta.relations,
 			Tags:         meta.tags,
 		})
-		if res.MissingRequired || res.Path == "" {
+		if skip {
+			// Its path stays taken, so nothing else is planned onto it.
+			plannedTargets[normKey(r.oldPath)] = r.id
+			skipped = append(skipped, organizeMove{mediaID: r.id, title: r.title, oldPath: r.oldPath, newPath: r.oldPath})
+			continue
+		}
+		if rel == "" {
 			continue
 		}
 
@@ -884,13 +905,17 @@ func (s *Store) organizePlanWithOptionsLocked(
 		if targetRoot != "" {
 			destRoot = targetRoot
 		}
-		relSlash := res.Path
+		relSlash := rel
 		if ext != "" && !strings.HasSuffix(strings.ToLower(relSlash), strings.ToLower(ext)) {
 			relSlash += ext
 		}
 		newPath := filepath.Join(destRoot, filepath.FromSlash(relSlash))
+		if opts.InPlace {
+			destRoot = owningRoot
+			newPath = filepath.Join(filepath.Dir(r.oldPath), filepath.Base(newPath))
+		}
 		if err := assertUnderRoot(destRoot, newPath); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if filepath.Clean(newPath) == filepath.Clean(r.oldPath) {
 			plannedTargets[normKey(newPath)] = r.id
@@ -904,7 +929,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 		_, statErr := os.Lstat(newPath)
 		onDisk := statErr == nil
 		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-			return nil, statErr
+			return nil, nil, statErr
 		}
 
 		conflict := false
@@ -951,13 +976,13 @@ func (s *Store) organizePlanWithOptionsLocked(
 
 		unit, unitErr := s.resolveFileUnitLocked(ctx, q, libraryID, r.oldPath, opts.Spec, nil)
 		if unitErr != nil {
-			return nil, unitErr
+			return nil, nil, unitErr
 		}
 		var compPlans []companionMovePlan
 		if !conflict {
 			compPlans, err = s.planCompanionMoves(unit, newPath, destRoot)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 
@@ -974,7 +999,7 @@ func (s *Store) organizePlanWithOptionsLocked(
 			trashExisting: trashExisting,
 		})
 	}
-	return plan, nil
+	return plan, skipped, nil
 }
 
 func owningRootForPath(roots []string, path string) string {

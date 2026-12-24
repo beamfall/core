@@ -593,7 +593,7 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 	// Naming drift: if library has an effective template (policy or default preset).
 	activeTemplate := resolveEffectiveTemplate(policy, spec)
 	if activeTemplate != "" && len(roots) > 0 {
-		plan, pErr := s.organizePlanWithOptionsLocked(ctx, s.catalogR, libraryID, OrganizeOptions{
+		plan, _, pErr := s.organizePlanWithOptionsLocked(ctx, s.catalogR, libraryID, OrganizeOptions{
 			Template:        activeTemplate,
 			TargetRoot:      policy.TargetRoot,
 			KeepCurrentRoot: policy.KeepCurrentRoot,
@@ -945,7 +945,7 @@ func (s *Store) buildFilePlanLocked(
 			return FilePlan{}, err
 		}
 		if len(roots) > 0 {
-			moves, mErr := s.organizePlanWithOptionsLocked(ctx, q, req.LibraryID, opts, roots)
+			moves, skipped, mErr := s.organizePlanWithOptionsLocked(ctx, q, req.LibraryID, opts, roots)
 			if mErr != nil {
 				return FilePlan{}, mErr
 			}
@@ -966,6 +966,15 @@ func (s *Store) buildFilePlanLocked(
 					TrashExisting: m.trashExisting,
 					Conflict:      m.conflict,
 					ConflictMsg:   m.conflictMsg,
+				})
+			}
+			for _, m := range skipped {
+				plan.Actions = append(plan.Actions, FilePlanAction{
+					Op:          fileOpSkip,
+					MediaID:     m.mediaID,
+					SourcePath:  m.oldPath,
+					TargetPath:  m.oldPath,
+					ConflictMsg: fileSkipReason,
 				})
 			}
 		}
@@ -1310,8 +1319,13 @@ func (s *Store) FilePlanApply(
 	if hasRemainingConflicts {
 		return BulkOpBatch{}, nil, ValidationError("file plan has unresolved conflicts")
 	}
-	if len(plan.Actions) == 0 {
-		return BulkOpBatch{ID: "", Kind: opKindForFilePlan(req.Kind), Affected: 0}, []FileActionResult{}, nil
+	// A plan with nothing but skipped items changes nothing and journals nothing.
+	if !slices.ContainsFunc(plan.Actions, func(act FilePlanAction) bool { return act.Op != fileOpSkip }) {
+		unchanged := make([]FileActionResult, 0, len(plan.Actions))
+		for _, act := range plan.Actions {
+			unchanged = append(unchanged, skippedFileResult(act))
+		}
+		return BulkOpBatch{ID: "", Kind: opKindForFilePlan(req.Kind), Affected: 0}, unchanged, nil
 	}
 
 	batchID, err := newBatchID()
@@ -1397,6 +1411,9 @@ func (s *Store) FilePlanApply(
 
 	for _, act := range plan.Actions {
 		switch act.Op {
+		case fileOpSkip:
+			results = append(results, skippedFileResult(act))
+
 		case "rename", "move":
 			srcRoot := owningRootForPath(roots, act.SourcePath)
 			dstRoot := owningRootForPath(dstRoots, act.TargetPath)
@@ -2086,6 +2103,10 @@ func (s *Store) FilePlanApply(
 		}
 	}
 	return BulkOpBatch{ID: batchID, Kind: opKind, Affected: affected}, results, nil
+}
+
+func skippedFileResult(act FilePlanAction) FileActionResult {
+	return FileActionResult{Op: act.Op, MediaID: act.MediaID, SourcePath: act.SourcePath, TargetPath: act.TargetPath, Skipped: true}
 }
 
 func opKindForFilePlan(kind FilePlanKind) string {
