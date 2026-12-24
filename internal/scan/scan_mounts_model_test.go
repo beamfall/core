@@ -18,6 +18,12 @@ import (
 // bareFolder names the mount folder itself among the places that hold files.
 const bareFolder = "bare"
 
+// driveFiles are the files that each drive can have. Some paths are on both.
+var driveFiles = map[string][]string{
+	"a": {"1", "2", "3", "old/4", "old/5"},
+	"b": {"3", "b1", "b2", "old/5", "old/b3"},
+}
+
 // driveModel says which files a Library lists in a folder that drives come and
 // go on. It knows files by name, and what a scan may know of them: the device
 // number they were last seen with, 0 for the bare folder's.
@@ -27,8 +33,11 @@ type driveModel struct {
 	device  int64                      // its device number
 	ignored map[string]bool            // folders
 
-	listed  map[string]int64
-	follows string         // the drive the Library's files are on, "" for none
+	listed map[string]int64
+	drives map[string]*modelDrive // those that the Library's files are on
+}
+
+type modelDrive struct {
 	devices map[int64]bool // the numbers its files were seen with
 	// held is what the drive had when it was first missed, nil while it is there.
 	held map[string]bool
@@ -36,27 +45,45 @@ type driveModel struct {
 
 func (m *driveModel) ignores(name string) bool { return m.ignored[path.Dir(name)] }
 
-// scan follows a scan that saw the files in seen. elsewhere tells whether it
-// saw any outside the folder too.
-func (m *driveModel) scan(seen []string, finished, elsewhere bool) {
+// onOther reports whether name is known to be on a drive that is away.
+func (m *driveModel) onOther(name string) bool {
+	for _, drive := range m.drives {
+		if drive.held[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// see returns the mounted drive as one that the Library's files are on.
+func (m *driveModel) see() *modelDrive {
+	if m.drives[m.mounted] == nil {
+		m.drives[m.mounted] = &modelDrive{devices: map[int64]bool{}}
+	}
+	return m.drives[m.mounted]
+}
+
+// settle finds out which drives are away as a scan starts, and reports whether
+// they all are.
+func (m *driveModel) settle() bool {
 	there := m.holds[m.mounted]
-	away := false
-	switch m.follows {
-	case "":
-	case m.mounted:
-		m.held = nil
-	default:
-		if m.held == nil {
-			m.held = map[string]bool{}
+	for place, drive := range m.drives {
+		if place != m.mounted && drive.held == nil {
+			held := map[string]bool{}
 			for name, device := range m.listed {
-				if m.devices[device] || !there[name] {
-					m.held[name] = true
-				}
+				held[name] = (drive.devices[device] || !there[name]) && !m.onOther(name)
 			}
+			drive.held = held
+		}
+	}
+	for place, drive := range m.drives {
+		if place == m.mounted {
+			drive.held = nil
+			continue
 		}
 		balance := 0
-		for name := range m.held {
-			if _, listed := m.listed[name]; !listed || m.ignores(name) {
+		for name, held := range drive.held {
+			if _, listed := m.listed[name]; !held || !listed || m.ignores(name) {
 				continue
 			}
 			if there[name] {
@@ -65,13 +92,22 @@ func (m *driveModel) scan(seen []string, finished, elsewhere bool) {
 				balance--
 			}
 		}
-		if away = balance < 0; !away {
-			m.held, m.follows = nil, m.mounted
-			if m.mounted == bareFolder {
-				m.follows, m.devices = "", map[int64]bool{}
-			}
+		if balance < 0 {
+			continue
+		}
+		// Its files have moved to what is mounted now.
+		delete(m.drives, place)
+		if m.mounted != bareFolder {
+			maps.Copy(m.see().devices, drive.devices)
 		}
 	}
+	return len(m.drives) > 0 && m.drives[m.mounted] == nil
+}
+
+// scan follows a scan that saw the files in seen. elsewhere tells whether it
+// saw any outside the folder too.
+func (m *driveModel) scan(seen []string, finished, elsewhere bool) {
+	allAway := m.settle()
 	for i, name := range seen {
 		// A scan stops before it writes down the number of its last file.
 		if finished || i < len(seen)-1 {
@@ -79,29 +115,22 @@ func (m *driveModel) scan(seen []string, finished, elsewhere bool) {
 		} else if _, listed := m.listed[name]; !listed {
 			m.listed[name] = 0
 		}
-		if m.mounted != bareFolder && !away {
-			m.follows = m.mounted
-			m.devices[m.device] = true
+		if m.mounted != bareFolder {
+			m.see().devices[m.device] = true
 		}
 	}
 	if !finished {
 		return
 	}
-	carried := map[int64]bool{}
 	var gone []string
 	believed := true
-	for name, device := range m.listed {
-		carried[device] = true
-		if !slices.Contains(seen, name) && (!away || m.ignores(name)) {
-			gone = append(gone, name)
-			// A walk that met no file at all takes none away.
-			believed = believed && (elsewhere || len(seen) > 0 || m.ignores(name))
+	for name := range m.listed {
+		if slices.Contains(seen, name) || (allAway || m.onOther(name)) && !m.ignores(name) {
+			continue
 		}
-	}
-	for device := range m.devices {
-		if !carried[device] && len(carried) > 0 {
-			delete(m.devices, device)
-		}
+		gone = append(gone, name)
+		// A walk that met no file at all takes none away.
+		believed = believed && (elsewhere || len(seen) > 0 || m.ignores(name))
 	}
 	for _, name := range gone {
 		if believed {
@@ -118,6 +147,7 @@ type driveHistory struct {
 	rng    *rand.Rand
 	folder string // the mount folder's part that the files are in
 	below  bool   // the Library is that part, not a folder above the mount
+	last   string // the drive last mounted
 	log    []string
 }
 
@@ -163,11 +193,12 @@ func (h *driveHistory) mount(place string) {
 	h.mounted = place
 	if place == bareFolder {
 		h.device = 0
-		delete(h.drives, h.path("nas"))
+		delete(h.driveFixture.drives, h.path("nas"))
 		return
 	}
-	h.device = 1000 + int64(len(h.log)) // a restart, or another slot
-	h.drives[h.path("nas")] = fakeDrive{h.device, "ef53:" + place}
+	h.device = 901 + h.rng.Int64N(3) // a restart, or the slot another drive had
+	h.last = place
+	h.driveFixture.drives[h.path("nas")] = fakeDrive{h.device, "ef53:" + place}
 }
 
 func (h *driveHistory) ignore() {
@@ -193,16 +224,23 @@ func (h *driveHistory) ignore() {
 
 func (h *driveHistory) step() {
 	some := []string{"a", "b"}[h.rng.IntN(2)]
-	switch h.rng.IntN(16) {
-	case 0, 1, 2:
+	switch h.rng.IntN(17) {
+	case 0, 1:
 		h.log = append(h.log, "mount "+some)
 		h.mount(some)
+	case 2, 16:
+		next := map[string]string{"a": "b"}[h.last]
+		if next == "" {
+			next = "a"
+		}
+		h.log = append(h.log, "change drives to "+next)
+		h.mount(next)
 	case 3, 4:
 		h.log = append(h.log, "unmount")
 		h.mount(bareFolder)
 	case 5:
 		h.log = append(h.log, "change files on drive "+some)
-		h.add(some, []string{"1", "2", "3", "old/4", "old/5"})
+		h.add(some, driveFiles[some])
 	case 6:
 		h.log = append(h.log, "delete files from drive "+some)
 		h.delete(some)
@@ -255,14 +293,14 @@ func (h *driveHistory) check() {
 }
 
 // TestScanFollowsDriveModel plays random histories of a mount folder and checks
-// every scan against driveModel: drives are mounted, swapped, renumbered and
-// unmounted, gain and lose files, the bare folder gets some, the operator edits
-// the rules, and scans finish or stop (CORE-5048).
+// every scan against driveModel: drives are mounted, take turns, get other
+// numbers, leave, gain and lose files, the bare folder gets some, the operator
+// edits the rules, and scans finish or stop (CORE-5048).
 func TestScanFollowsDriveModel(t *testing.T) {
-	// The rule that this one replaced counted a drive's files instead of naming
-	// them. Of these histories, 103 catches it after a stopped scan and 105 after
-	// an edit of the rules.
-	const first, histories, steps = 95, 20, 40
+	// Of these histories, 29 fails after a stopped scan and 38 after an edit of
+	// the rules when a drive's files are counted instead of named, and others
+	// when a mount point has only one drive on record.
+	const first, histories, steps = 29, 20, 40
 	f := newDriveFixture(t)
 	top := f.root
 	for seed := uint64(first); seed < first+histories; seed++ {
@@ -279,7 +317,7 @@ func TestScanFollowsDriveModel(t *testing.T) {
 					mounted: bareFolder,
 					ignored: map[string]bool{},
 					listed:  map[string]int64{},
-					devices: map[int64]bool{},
+					drives:  map[string]*modelDrive{},
 				},
 				rng:    rand.New(rand.NewPCG(seed, 0)), // #nosec G404 -- a repeatable history.
 				folder: "nas",
@@ -297,7 +335,8 @@ func TestScanFollowsDriveModel(t *testing.T) {
 			if !h.below {
 				writeScanFile(t, h.root, "local.mp4", []byte("bytes of "+name))
 			}
-			h.add("a", []string{"1", "2", "3", "old/4", "old/5"})
+			h.add("a", driveFiles["a"])
+			h.add("b", driveFiles["b"])
 			h.mount("a")
 			for range steps {
 				h.step()

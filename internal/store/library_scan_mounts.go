@@ -20,7 +20,7 @@ const (
 )
 
 // ScanMount is a drive that holds a Library's files, as its scans last knew it
-// (CORE-5048). Scans record them by mount point.
+// (CORE-5048). Scans record them by mount point, the one last seen there first.
 type ScanMount struct {
 	// Filesystem is an opaque ID of the filesystem mounted there, "" when files
 	// may be on a drive that no scan has seen.
@@ -31,11 +31,15 @@ type ScanMount struct {
 	// Held is the set of the Library's files there, as the scan that first
 	// missed the drive wrote it. It is empty while the drive is there.
 	Held []byte `json:"held,omitempty"`
+	// Others are the drives seen at the same mount point before, while files that
+	// they held stay listed.
+	Others []ScanMount `json:"others,omitempty"`
 }
 
 // Equal reports whether both records say the same.
 func (m ScanMount) Equal(other ScanMount) bool {
-	return m.Filesystem == other.Filesystem && slices.Equal(m.Devices, other.Devices) && bytes.Equal(m.Held, other.Held)
+	return m.Filesystem == other.Filesystem && slices.Equal(m.Devices, other.Devices) && bytes.Equal(m.Held, other.Held) &&
+		slices.EqualFunc(m.Others, other.Others, ScanMount.Equal)
 }
 
 type scanMountsRecord struct {

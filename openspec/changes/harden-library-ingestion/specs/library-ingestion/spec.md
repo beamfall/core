@@ -45,7 +45,7 @@ Before it catalogs a file, a scan SHALL check each recorded mount at, above or b
 #### Scenario: Which files a drive held
 
 - **WHEN** a scan first finds a recorded drive absent
-- **THEN** it records the files listed there that carry the drive's device number or are gone, before it catalogs any file from the bare mount folder
+- **THEN** it records the files listed there that carry the drive's device number or are gone, and that no other drive recorded there held, before it catalogs any file from the bare mount folder
 - **AND** until the drive is found again, only those of them that are still listed and not left out by `.beamfallignore` decide whether it is away
 
 #### Scenario: A drive leaves during a scan
@@ -86,6 +86,13 @@ Before it catalogs a file, a scan SHALL check each recorded mount at, above or b
 - **WHEN** another filesystem, or none, is mounted at a recorded mount point and at least half of the files the drive held are there, as after a copy to a new disk or a changed container bind
 - **THEN** Core records the filesystem that is mounted there now, or drops the record when none is, and the same scan marks the rest missing, subject to the ratio guard
 
+#### Scenario: Drives take turns at one mount point
+
+- **WHEN** files are cataloged from another drive that is mounted where a recorded one is absent
+- **THEN** Core records both drives, and the files of each stay listed while it is absent, also when both had the same device number
+- **AND** files deleted from the drive that is mounted are marked missing, subject to the ratio guard
+- **AND** giving up one of them leaves the files of the other listed
+
 #### Scenario: New files arrive where a drive is absent
 
 - **WHEN** the bare mount folder receives new files, even more than the drive held
@@ -123,6 +130,8 @@ Before it catalogs a file, a scan SHALL check each recorded mount at, above or b
 - A drive that leaves and returns between two entries of one scan, without the walk finding it gone, can have files marked missing. The next scan lists them again.
 - Windows reports no device numbers, so only the root check and the ratio guards apply there.
 - Files last seen before mounts were recorded are judged by their old device numbers once. A file whose drive is away is marked missing if a file still on the drive around it was last seen with the same number, as when a restart between two scans passed it on. A deleted file with a number that no file left on its drive has, or without one, stays listed until the operator gives it up.
+- When the bytes of a file on an absent drive are found at another path, the scan takes that for a move and lists only the new path. The file on the drive is listed again once the drive is back.
+- A container that has the mount folder bound sees a mounted filesystem there even when the drive is away. New files in that folder count as those of another drive, so they stay listed after the drive returns until the operator gives them up.
 - Moving an absent drive's items to the trash drops its record, so items restored while it is still away are marked missing.
 - A `.beamfallignore` file is read from the scanned folder, so giving up a drive takes a scan of the Library folder that holds the file.
 
