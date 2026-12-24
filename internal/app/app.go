@@ -2137,7 +2137,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			RedirectURL:           cfg.OIDC.RedirectURL,
 			Scopes:                cfg.OIDC.Scopes,
 			AllowInsecureLoopback: cfg.OIDC.AllowInsecureLoopback,
-		}, cfg.OIDC.ProviderName, st, oidc.NewHTTPClient(cfg.OIDC.AllowInsecureLoopback), nil)
+		}, cfg.OIDC.ProviderName, st, graphHandler.ReleaseRevokedDevice, oidc.NewHTTPClient(cfg.OIDC.AllowInsecureLoopback), nil)
 		if err != nil {
 			return nil, fmt.Errorf("configure OIDC: %w", err)
 		}

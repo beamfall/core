@@ -32,9 +32,13 @@ const (
 type OIDCStore interface {
 	LinkOIDCSubject(ctx context.Context, subjectKey string, profileID store.ProfileID) error
 	UnlinkOIDCSubject(ctx context.Context, subjectKey string) (bool, error)
-	UnlinkOIDCSubjectWithOptions(ctx context.Context, subjectKey string, revokeDevices bool) (bool, int, error)
+	UnlinkOIDCSubjectWithOptions(ctx context.Context, subjectKey string, revokeDevices bool) (bool, []store.DeviceID, error)
 	EnrollOIDCSignInDevice(ctx context.Context, subjectKey string, device store.Device, sessionID store.SessionID, now time.Time) (store.Profile, store.Session, error)
 }
+
+// ReleaseRevokedDevice ends what a revoked Device still holds: its in-flight
+// transcodes and its Offline Pack files.
+type ReleaseRevokedDevice func(ctx context.Context, id store.DeviceID, sessionIDs ...store.SessionID) int
 
 // OIDCController coordinates first-party OIDC discovery, PKCE login
 // transactions, ID-token verification, and browser session enrollment.
@@ -42,6 +46,7 @@ type OIDCController struct {
 	cfg          oidc.ProviderConfig
 	providerName string
 	store        OIDCStore
+	release      ReleaseRevokedDevice
 	httpClient   *http.Client
 	clock        func() time.Time
 	txs          *oidc.TransactionStore
@@ -54,7 +59,7 @@ type OIDCController struct {
 }
 
 // NewOIDCController constructs an OIDCController from validated provider settings.
-func NewOIDCController(cfg oidc.ProviderConfig, providerName string, st OIDCStore, httpClient *http.Client, clock func() time.Time) (*OIDCController, error) {
+func NewOIDCController(cfg oidc.ProviderConfig, providerName string, st OIDCStore, release ReleaseRevokedDevice, httpClient *http.Client, clock func() time.Time) (*OIDCController, error) {
 	validated, err := oidc.ValidateProviderConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -64,6 +69,9 @@ func NewOIDCController(cfg oidc.ProviderConfig, providerName string, st OIDCStor
 	}
 	if st == nil {
 		return nil, errors.New("oidc store is required")
+	}
+	if release == nil {
+		return nil, errors.New("oidc device release is required")
 	}
 	name := strings.TrimSpace(providerName)
 	if name == "" {
@@ -79,6 +87,7 @@ func NewOIDCController(cfg oidc.ProviderConfig, providerName string, st OIDCStor
 		cfg:          validated,
 		providerName: name,
 		store:        st,
+		release:      release,
 		httpClient:   httpClient,
 		clock:        clock,
 		txs:          oidc.NewTransactionStore(oidc.DefaultTransactionTTL, clock),
@@ -504,7 +513,7 @@ func (s *Server) oidcUnlinkSubject(w http.ResponseWriter, r *http.Request) {
 		revokeDevices = parsed
 	}
 
-	removed, revokedCount, err := s.oidc.store.UnlinkOIDCSubjectWithOptions(r.Context(), subjectKey, revokeDevices)
+	removed, revoked, err := s.oidc.store.UnlinkOIDCSubjectWithOptions(r.Context(), subjectKey, revokeDevices)
 	if err != nil {
 		var invalid store.ValidationError
 		if errors.As(err, &invalid) {
@@ -514,10 +523,13 @@ func (s *Server) oidcUnlinkSubject(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusInternalServerError, "could not unlink OIDC subject", err)
 		return
 	}
+	for _, id := range revoked {
+		s.oidc.release(context.WithoutCancel(r.Context()), id)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"subjectKey":     subjectKey,
 		"removed":        removed,
-		"revokedDevices": revokedCount,
+		"revokedDevices": len(revoked),
 	})
 }
 

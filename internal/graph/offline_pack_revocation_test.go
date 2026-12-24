@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/jobs"
@@ -134,4 +136,60 @@ func TestGraphRevokeDeviceAndDisableProfileInvalidateOfflinePacks(t *testing.T) 
 			t.Fatalf("pack dir survived disableProfile: %v", err)
 		}
 	})
+}
+
+// Unlinking an OIDC subject revokes its Devices in the store, so the server
+// releases each one through the path revokeDevice uses.
+func TestReleaseRevokedDeviceAfterOIDCUnlink(t *testing.T) {
+	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
+	registry.Register(offlinepack.BuildJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		return jobs.Result{}, svc.RunBuildJob(ctx, st, job)
+	})
+	terminator := &deviceTerminator{}
+	handler.SetTranscodeTerminator(terminator)
+	const subject = "oidc_release_0123456789"
+	if err := st.LinkOIDCSubject(t.Context(), subject, "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.EnrollOIDCSignInDevice(t.Context(), subject, store.Device{
+		ID: "device-sso", Name: "Browser", SecretHash: "hash-sso",
+	}, "session-sso", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	registerOfflinePackSyncDevice(t, svc, "device-sso")
+	info, err := handler.createOfflinePack(t.Context(), offlinePackSyncScope("device-sso"), offlinePackSyncRequest())
+	if err != nil {
+		t.Fatalf("createOfflinePack: %v", err)
+	}
+	items, err := st.OfflinePackItems(t.Context(), store.OfflinePackID(info.ID))
+	if err != nil || len(items) == 0 {
+		t.Fatalf("OfflinePackItems: %v", err)
+	}
+	packDir := filepath.Dir(items[0].CiphertextPath)
+	if _, err := os.Stat(packDir); err != nil {
+		t.Fatalf("pack dir missing before unlink: %v", err)
+	}
+	_, revoked, err := st.UnlinkOIDCSubjectWithOptions(t.Context(), subject, true)
+	if err != nil || !slices.Equal(revoked, []store.DeviceID{"device-sso"}) {
+		t.Fatalf("UnlinkOIDCSubjectWithOptions = %v, %v", revoked, err)
+	}
+	if aborted := handler.ReleaseRevokedDevice(t.Context(), revoked[0]); aborted != 1 {
+		t.Fatalf("transcodes stopped = %d, want 1", aborted)
+	}
+	if !slices.Equal(terminator.devices, revoked) {
+		t.Fatalf("terminated Devices = %v, want %v", terminator.devices, revoked)
+	}
+	if _, err := os.Stat(packDir); !os.IsNotExist(err) {
+		t.Fatalf("pack dir survived the release: %v", err)
+	}
+}
+
+type deviceTerminator struct {
+	fakeTerminator
+	devices []store.DeviceID
+}
+
+func (d *deviceTerminator) TerminateDevice(id store.DeviceID) int {
+	d.devices = append(d.devices, id)
+	return 1
 }

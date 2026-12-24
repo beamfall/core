@@ -153,8 +153,8 @@ func TestUnlinkOIDCSubjectRevokesDevicesAndSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	removed, revoked, err := st.UnlinkOIDCSubjectWithOptions(ctx, subject, true)
-	if err != nil || !removed || revoked != 1 {
-		t.Fatalf("UnlinkOIDCSubjectWithOptions = (%v, %d, %v), want (true, 1, nil)", removed, revoked, err)
+	if err != nil || !removed || !slices.Equal(revoked, []DeviceID{"dev-oidc-revoke"}) {
+		t.Fatalf("UnlinkOIDCSubjectWithOptions = (%v, %v, %v), want (true, [dev-oidc-revoke], nil)", removed, revoked, err)
 	}
 	var isRevoked int
 	if err := st.catalogR.QueryRowContext(ctx, `SELECT revoked FROM device WHERE id = ?`, "dev-oidc-revoke").Scan(&isRevoked); err != nil {
