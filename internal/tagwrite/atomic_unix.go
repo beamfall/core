@@ -21,6 +21,13 @@ func fileIdentityFromInfo(info fs.FileInfo) FileIdentity {
 	return id
 }
 
+func fileOwner(info fs.FileInfo) (uid, gid uint32) {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		return st.Uid, st.Gid
+	}
+	return 0, 0
+}
+
 func isBenignDirSyncErr(err error) bool {
 	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.ENOTSUP)
 }
