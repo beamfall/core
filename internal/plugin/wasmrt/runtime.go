@@ -476,51 +476,39 @@ func (h *Host) pluginSem(id sdk.ID) chan struct{} {
 
 // admit coordinates fresh guest instances sharing a plugin's state and enforces
 // both the global concurrency cap and the per-plugin concurrency cap.
-// Acquire a global slot before reserving the plugin: an admitted parent
-// may need to invoke that same child using its own slot.
+//
+// A top-level call takes its plugin slot first and its global slot second, so a
+// busy plugin queues without holding global capacity. A nested child runs
+// inside its parent's slots and takes neither: parents hold a global slot while
+// they invoke a child, so a child that waited for a plugin slot could wait on a
+// call that is itself waiting for the parents' global slots.
 func (h *Host) admit(ctx context.Context, id sdk.ID, stateful, nested bool) (func(), error) {
-	releaseSlot := func() {
+	psem := h.pluginSem(id)
+	releaseSlots := func() {
 		if !nested {
 			<-h.sem
+			<-psem
 		}
 	}
-	psem := h.pluginSem(id)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if !nested {
 			select {
-			case h.sem <- struct{}{}:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-		select {
-		case psem <- struct{}{}:
-		default:
-			// A busy plugin must not starve other plugins of global execution slots.
-			releaseSlot()
-			select {
 			case psem <- struct{}{}:
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-			if !nested {
-				select {
-				case h.sem <- struct{}{}:
-				case <-ctx.Done():
-					<-psem
-					return nil, ctx.Err()
-				}
+			select {
+			case h.sem <- struct{}{}:
+			case <-ctx.Done():
+				<-psem
+				return nil, ctx.Err()
 			}
 		}
-		releaseBoth := func() {
-			<-psem
-			releaseSlot()
-		}
 		if !stateful {
-			return releaseBoth, nil
+			return releaseSlots, nil
 		}
 		h.mu.Lock()
 		busy := h.stateUsers[id]
@@ -533,12 +521,12 @@ func (h *Host) admit(ctx context.Context, id sdk.ID, stateful, nested bool) (fun
 				delete(h.stateUsers, id)
 				close(done)
 				h.mu.Unlock()
-				releaseBoth()
+				releaseSlots()
 			}, nil
 		}
 		h.mu.Unlock()
 		// A busy stateful plugin must not starve other plugins of execution slots.
-		releaseBoth()
+		releaseSlots()
 		select {
 		case <-busy:
 		case <-ctx.Done():
@@ -634,6 +622,7 @@ func (h *Host) invokeWithOutputLimit(
 		host:           h,
 		pluginID:       pluginID,
 		profileID:      ProfileIDFromContext(ctx),
+		scheduled:      scheduledTaskFromContext(ctx),
 		caps:           entry.caps,
 		manifest:       entry.manifest,
 		extensionDepth: extDepth,
@@ -1087,7 +1076,7 @@ func (h *Host) RunScheduledTask(ctx context.Context, pluginID sdk.ID, req RunSch
 		return RunScheduledTaskResponse{}, fmt.Errorf("WASM plugin %s declares no schedule %q", pluginID, req.ScheduleID)
 	}
 	var resp RunScheduledTaskResponse
-	if err := h.Invoke(ctx, pluginID, OpRunScheduledTask, LibraryIDFromContext(ctx), req, &resp); err != nil {
+	if err := h.Invoke(withScheduledTask(ctx), pluginID, OpRunScheduledTask, LibraryIDFromContext(ctx), req, &resp); err != nil {
 		return RunScheduledTaskResponse{}, err
 	}
 	resp.Summary = pluginsurface.StripUnsafeMarkup(resp.Summary, pluginsurface.MaxBodyRunes)

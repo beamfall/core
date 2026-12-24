@@ -285,7 +285,8 @@ type Engine struct {
 
 	mu             sync.Mutex
 	tokens         map[string]cachedToken     // login-bearer cache, keyed endpoint+authref
-	lastRequest    map[string]time.Time       // rate-limit anchor per scraper ID
+	lastRequest    map[string]time.Time       // rate-limit anchor per rateLimitKey
+	turns          map[string]chan struct{}   // FIFO rate-limit turn per rateLimitKey
 	references     map[string]cachedReference // reference documents, keyed by URL
 	childResponses childResponseCache
 
@@ -329,6 +330,7 @@ func New(opts ...Option) *Engine {
 		userAgent:        fmt.Sprintf(userAgentFormat, "development"),
 		tokens:           map[string]cachedToken{},
 		lastRequest:      map[string]time.Time{},
+		turns:            map[string]chan struct{}{},
 		references:       map[string]cachedReference{},
 		extensions:       plugin.ScraperExtensionsOf,
 		clock:            realClock{},
@@ -1407,28 +1409,45 @@ func rateLimitKey(spec plugin.ScraperSpec) string {
 }
 
 // waitTurn enforces spec's MinRequestIntervalMS per endpoint origin in FIFO
-// order: each waiter reserves the next available slot under the lock before
-// sleeping, avoiding thundering-herd races. Specs without an interval pass
-// straight through. Cancelling ctx ends the wait.
+// order: one waiter at a time holds the origin's turn, sleeps out the interval
+// and claims the slot; the rest queue for the turn. A slot is claimed only once
+// its wait ends, so cancelling ctx leaves nothing behind for later requests.
+// Specs without an interval pass straight through.
 func (e *Engine) waitTurn(ctx context.Context, spec plugin.ScraperSpec) error {
 	if spec.MinRequestIntervalMS <= 0 {
 		return nil
 	}
 	interval := time.Duration(spec.MinRequestIntervalMS) * time.Millisecond
+	label := fmt.Sprintf("scraper %q rate-limit wait", spec.ID)
 	key := rateLimitKey(spec)
 	e.mu.Lock()
-	now := e.clock.Now()
-	last := e.lastRequest[key]
-	next := last.Add(interval)
-	if last.IsZero() || !next.After(now) {
-		e.lastRequest[key] = now
-		e.mu.Unlock()
-		return nil
+	turn := e.turns[key]
+	if turn == nil {
+		turn = make(chan struct{}, 1)
+		e.turns[key] = turn
 	}
-	e.lastRequest[key] = next
-	wait := next.Sub(now)
 	e.mu.Unlock()
-	return e.wait(ctx, wait, fmt.Sprintf("scraper %q rate-limit wait", spec.ID))
+
+	select {
+	case turn <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("scrape: %s: %w", label, ctx.Err())
+	}
+	defer func() { <-turn }()
+	if err := ctx.Err(); err != nil { // both cases were ready
+		return fmt.Errorf("scrape: %s: %w", label, err)
+	}
+
+	e.mu.Lock()
+	wait := interval - e.clock.Now().Sub(e.lastRequest[key]) // no prior request: long past
+	e.mu.Unlock()
+	if err := e.wait(ctx, wait, label); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.lastRequest[key] = e.clock.Now()
+	e.mu.Unlock()
+	return nil
 }
 
 // Credential resolves a secure-store ref to its literal secret through the

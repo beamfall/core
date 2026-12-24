@@ -2,11 +2,12 @@ package scrape
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/beamfall/core/internal/plugin"
@@ -52,57 +53,93 @@ func TestLookupDocumentResolvesPluginConfig(t *testing.T) {
 }
 
 func TestWaitTurnFIFOSchedulingByOrigin(t *testing.T) {
-	engine := New()
-	clock := newManualClock()
-	engine.clock = clock
+	synctest.Test(t, func(t *testing.T) {
+		engine := New()
+		start := time.Now()
+		specs := []plugin.ScraperSpec{
+			{ID: "scraper-a", Endpoint: "https://api.example.com/v1", MinRequestIntervalMS: 100},
+			{ID: "scraper-b", Endpoint: "https://api.example.com/v2", MinRequestIntervalMS: 100},
+		}
 
-	specA := plugin.ScraperSpec{ID: "scraper-a", Endpoint: "https://api.example.com/v1", MinRequestIntervalMS: 100}
-	specB := plugin.ScraperSpec{ID: "scraper-b", Endpoint: "https://api.example.com/v2", MinRequestIntervalMS: 100}
-
-	// First request claims t0 immediately.
-	if err := engine.waitTurn(context.Background(), specA); err != nil {
-		t.Fatalf("first waitTurn: %v", err)
-	}
-
-	// Two concurrent waiters on different scraper IDs sharing the same origin
-	// reserve t0+100ms and t0+200ms in FIFO order.
-	var mu sync.Mutex
-	var order []string
-	done := make(chan struct{}, 2)
-
-	startWaiter := func(name string, spec plugin.ScraperSpec) {
-		go func() {
-			if err := engine.waitTurn(context.Background(), spec); err != nil {
-				t.Errorf("%s waitTurn: %v", name, err)
+		// The first request goes at once; later waiters on different scraper
+		// IDs sharing the origin go one interval apart in arrival order.
+		turns := make(chan int, 4)
+		for i := range 4 {
+			go func() {
+				if err := engine.waitTurn(t.Context(), specs[i%2]); err != nil {
+					t.Errorf("waiter %d: %v", i, err)
+				}
+				turns <- i
+			}()
+			synctest.Wait()
+		}
+		for want := range 4 {
+			if got := <-turns; got != want {
+				t.Fatalf("turn %d went to waiter %d, want FIFO order", want, got)
 			}
-			mu.Lock()
-			order = append(order, name)
-			mu.Unlock()
-			done <- struct{}{}
-		}()
-		<-clock.waitCreated
-	}
+			if got := time.Since(start); got != time.Duration(want)*100*time.Millisecond {
+				t.Fatalf("turn %d at %v, want one interval apart", want, got)
+			}
+		}
+	})
+}
 
-	startWaiter("first", specB)
-	startWaiter("second", specA)
+// Cancelled waiters, including the one next in line, leave no gap behind.
+func TestWaitTurnCancelledWaitersReturnTheirSlots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		engine := New()
+		spec := plugin.ScraperSpec{ID: "scraper-a", Endpoint: "https://api.example.com", MinRequestIntervalMS: 100}
+		start := time.Now()
+		if err := engine.waitTurn(t.Context(), spec); err != nil {
+			t.Fatal(err)
+		}
 
-	if len(clock.waits) != 2 || clock.waits[0] != 100*time.Millisecond || clock.waits[1] != 200*time.Millisecond {
-		t.Fatalf("waits = %v, want [100ms 200ms] FIFO", clock.waits)
-	}
-	clock.advance(100 * time.Millisecond)
-	clock.mu.Lock()
-	t0 := clock.timers[0]
-	t1 := clock.timers[1]
-	clock.mu.Unlock()
-	close(t0)
-	<-done
-	clock.advance(100 * time.Millisecond)
-	close(t1)
-	<-done
+		ctx, cancel := context.WithCancel(t.Context())
+		cancelled := make(chan error, 5)
+		wait := func(ctx context.Context, done chan<- error) {
+			go func() { done <- engine.waitTurn(ctx, spec) }()
+			synctest.Wait()
+		}
+		for range 3 {
+			wait(ctx, cancelled)
+		}
+		live := make(chan error, 1)
+		wait(t.Context(), live)
+		for range 2 {
+			wait(ctx, cancelled)
+		}
+		cancel()
+		for range 5 {
+			if err := <-cancelled; !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled waiter = %v, want context.Canceled", err)
+			}
+		}
 
-	if len(order) != 2 || order[0] != "first" || order[1] != "second" {
-		t.Fatalf("FIFO order = %v, want [first second]", order)
-	}
+		if err := <-live; err != nil {
+			t.Fatal(err)
+		}
+		if got := time.Since(start); got != 100*time.Millisecond {
+			t.Fatalf("live waiter went at %v, want 100ms", got)
+		}
+		if err := engine.waitTurn(t.Context(), spec); err != nil {
+			t.Fatal(err)
+		}
+		if got := time.Since(start); got != 200*time.Millisecond {
+			t.Fatalf("next request went at %v, want 200ms", got)
+		}
+
+		// A request that is already cancelled does not take a free slot.
+		time.Sleep(100 * time.Millisecond)
+		if err := engine.waitTurn(ctx, spec); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled request = %v, want context.Canceled", err)
+		}
+		if err := engine.waitTurn(t.Context(), spec); err != nil {
+			t.Fatal(err)
+		}
+		if got := time.Since(start); got != 300*time.Millisecond {
+			t.Fatalf("request after a cancelled one went at %v, want 300ms", got)
+		}
+	})
 }
 
 func TestFetchDocumentResponseLimitedReturnsNon2xxWithHeaders(t *testing.T) {
