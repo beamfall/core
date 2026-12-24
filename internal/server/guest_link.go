@@ -245,9 +245,11 @@ func (s *Server) guestLinkCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logGuestLink(r, store.ActivityGuestLinkCreate, link, scope, "")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"link": newGuestLinkView(link, s.guestLinks.Now().UTC()), "path": guestLinkPagePath + url.PathEscape(token),
-	})
+	page := guestLinkPagePath + url.PathEscape(token)
+	if base := baseURLFromRequest(r); base != nil {
+		page = base.Path + page
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"link": newGuestLinkView(link, s.guestLinks.Now().UTC()), "path": page})
 }
 
 func (s *Server) guestLinkStop(w http.ResponseWriter, r *http.Request) {

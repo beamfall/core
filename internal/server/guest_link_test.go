@@ -641,3 +641,19 @@ func TestGuestCredentialRefusedOffTheGuestRoutes(t *testing.T) {
 	f.want(f.guest(http.MethodGet, "/api/guest/view", "", string(guest.ID)), http.StatusUnauthorized, "session id as credential")
 	f.want(f.guest(http.MethodGet, "/api/guest/view", "", url.QueryEscape(address)), http.StatusUnauthorized, "address as credential")
 }
+
+func TestGuestLinkPathKeepsTheBasePath(t *testing.T) {
+	f := newGuestFixture(t)
+	f.srv.baseURL = &url.URL{Scheme: "https", Host: "media.example.com", Path: "/beamfall"}
+	rec := f.do(http.MethodPost, "/beamfall/api/guest-links", `{"password":"`+guestTestPassword+`","mediaID":"`+string(f.first)+`"}`, authorizeManager)
+	f.want(rec, http.StatusOK, "create link")
+	var created struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(created.Path, "/beamfall"+guestLinkPagePath+guestLinkTokenPrefix) {
+		t.Fatalf("path = %q", created.Path)
+	}
+}
