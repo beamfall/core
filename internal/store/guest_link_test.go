@@ -210,8 +210,8 @@ func TestRestoreRemovesGuestLinks(t *testing.T) {
 		st   *Store
 		live bool
 	}{"live source": {st, true}, "restored copy": {restored, false}} {
-		if open, err := want.st.GuestLinkOpenable(ctx, "hash", now); err != nil || open != want.live {
-			t.Errorf("%s: openable = %v, %v", name, open, err)
+		if issued, err := want.st.GuestLinkIssued(ctx, "hash"); err != nil || issued != want.live {
+			t.Errorf("%s: issued = %v, %v", name, issued, err)
 		}
 	}
 }

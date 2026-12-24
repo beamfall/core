@@ -34,8 +34,9 @@ var guestOpenBackoff = store.AuthBackoff{
 	Window: 10 * time.Minute, FreeAttempts: 10, BaseDelay: 2 * time.Second, MaxDelay: 10 * time.Minute,
 }
 
-// Attempts on addresses that match no usable link also share this looser lane,
-// so a flood of made-up addresses cannot keep the password hash slots busy.
+// Attempts on addresses this server never issued pass this shared lane first.
+// Once it locks they write nothing and hash nothing, so a flood of made-up
+// addresses can neither fill the database nor keep the hash slots busy.
 var guestUnknownBackoff = store.AuthBackoff{
 	Window: time.Minute, FreeAttempts: 60, BaseDelay: time.Second, MaxDelay: 30 * time.Second,
 }
@@ -47,7 +48,7 @@ type GuestLinkStore interface {
 	StopGuestLink(ctx context.Context, id string, now time.Time) (store.GuestLink, []store.SessionID, error)
 	GuestLinkAdmits(ctx context.Context, tokenHash string, now time.Time) (bool, error)
 	GuestCredentialIssued(ctx context.Context, secretHash string) (bool, error)
-	GuestLinkOpenable(ctx context.Context, tokenHash string, now time.Time) (bool, error)
+	GuestLinkIssued(ctx context.Context, tokenHash string) (bool, error)
 	OpenGuestLink(ctx context.Context, tokenHash, password, secretHash string, now time.Time) (store.GuestLink, store.GuestSession, error)
 	GuestItems(ctx context.Context, target store.ItemTarget, filter store.LibraryFilter) ([]store.GuestItem, error)
 	GuestTargetHolds(ctx context.Context, target store.ItemTarget, mediaID store.MediaID, filter store.LibraryFilter) (bool, error)
@@ -297,12 +298,23 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	links, now := s.guestLinks.Store, s.guestLinks.Now().UTC()
 	hash := store.GuestSecretHash(req.Link)
-	known, err := links.GuestLinkOpenable(r.Context(), hash, now)
+	issued, err := links.GuestLinkIssued(r.Context(), hash)
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
 		return
 	}
-	// Every address locks alike, so the wait does not tell a live link from an
+	if !issued {
+		_, floodedUntil, err := links.ReserveAuthAttempt(r.Context(), guestOpenAttemptAction, []string{"guest-link:unknown"}, now, guestUnknownBackoff)
+		if err != nil {
+			writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
+			return
+		}
+		if !floodedUntil.IsZero() {
+			writeError(w, r, http.StatusUnauthorized, store.ErrGuestLinkRefused.Error())
+			return
+		}
+	}
+	// Every issued address locks alike, so the wait does not tell a live link from an
 	// ended one. The attempt counts before the password is checked, so parallel
 	// guesses cannot outrun the limit.
 	key := "guest-link:" + hash
@@ -314,17 +326,6 @@ func (s *Server) guestOpen(w http.ResponseWriter, r *http.Request) {
 	if !lockedUntil.IsZero() {
 		writePartyRateLimited(w, r, now, lockedUntil)
 		return
-	}
-	if !known {
-		_, floodedUntil, err := links.ReserveAuthAttempt(r.Context(), guestOpenAttemptAction, []string{"guest-link:unknown"}, now, guestUnknownBackoff)
-		if err != nil {
-			writeErrorCause(w, r, http.StatusInternalServerError, "guest link unavailable", err)
-			return
-		}
-		if !floodedUntil.IsZero() {
-			writeError(w, r, http.StatusUnauthorized, store.ErrGuestLinkRefused.Error())
-			return
-		}
 	}
 	secret, secretHash, err := store.NewGuestSecret(store.GuestCredentialPrefix)
 	if err != nil {

@@ -38,6 +38,10 @@ create a Profile or depend on the remote enrollment setting.
 - **WHEN** wrong passwords for one link repeat from different addresses
 - **THEN** further attempts are refused until a waiting period ends, even with the right password, and an address that opens nothing is refused in the same way
 
+#### Scenario: Flood of made-up addresses
+- **WHEN** someone keeps trying addresses the server never issued
+- **THEN** the server soon refuses them without checking a password or storing anything
+
 #### Scenario: Remote enrollment is off
 - **WHEN** a guest opens a link through the relay while remote enrollment is off
 - **THEN** the link works and no device is enrolled

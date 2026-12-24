@@ -446,14 +446,16 @@ func (s *Store) OpenGuestLink(ctx context.Context, tokenHash, password, secretHa
 	return link, GuestSession{ID: SessionID(id), Link: link}, nil
 }
 
-// GuestLinkOpenable reports whether an address names a link a guest could open
-// now. Callers must not disclose the answer.
-func (s *Store) GuestLinkOpenable(ctx context.Context, tokenHash string, now time.Time) (bool, error) {
-	_, _, err := s.openableGuestLink(ctx, tokenHash, now)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+// GuestLinkIssued reports whether an address belongs to a stored link, even one
+// that has ended. Callers must not disclose the answer.
+func (s *Store) GuestLinkIssued(ctx context.Context, tokenHash string) (issued bool, err error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
 	}
-	return err == nil, err
+	err = s.catalogR.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM guest_link WHERE token_hash = ?)`, tokenHash).Scan(&issued)
+	return issued, err
 }
 
 func (s *Store) openableGuestLink(ctx context.Context, tokenHash string, now time.Time) (GuestLink, string, error) {

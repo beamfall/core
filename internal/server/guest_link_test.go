@@ -390,6 +390,13 @@ func TestGuestLinkLocksAlikeWhetherLiveOrNot(t *testing.T) {
 	for i := range guestUnknownBackoff.FreeAttempts + 5 {
 		f.want(f.tryOpen(fmt.Sprintf("g%064d", i+1), guestTestPassword), http.StatusUnauthorized, "made-up address")
 	}
+	// Once the shared lane is locked, more of them store no attempt.
+	hash := store.GuestSecretHash("g" + strings.Repeat("9", 64))
+	f.want(f.tryOpen("g"+strings.Repeat("9", 64), guestTestPassword), http.StatusUnauthorized, "made-up address in a flood")
+	once := store.AuthBackoff{Window: time.Hour, FreeAttempts: 1, BaseDelay: time.Hour, MaxDelay: time.Hour}
+	if _, locked, err := f.st.ReserveAuthAttempt(t.Context(), guestOpenAttemptAction, []string{"guest-link:" + hash}, f.clock(), once); err != nil || !locked.IsZero() {
+		t.Fatalf("a flooded made-up address stored an attempt: locked until %v, err %v", locked, err)
+	}
 }
 
 func TestGuestLinkPageAddressIsNotLogged(t *testing.T) {
