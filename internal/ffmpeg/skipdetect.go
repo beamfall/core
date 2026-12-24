@@ -2,7 +2,6 @@ package ffmpeg
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -72,7 +71,7 @@ func (r *Runner) Chapters(ctx context.Context, path string) ([]Chapter, error) {
 	cmd := r.hardenedCommand(ctx, ffprobePath, readConfinement(path).ReadOnly, nil,
 		append(append([]string{
 			"-v", "error",
-			"-print_format", "json",
+			"-print_format", probeJSONFormat,
 			"-show_chapters",
 		}, inputProtocolArgs()...), "--", path))
 	output, stderr, err := r.run(ctx, cmd)
@@ -83,7 +82,7 @@ func (r *Runner) Chapters(ctx context.Context, path string) ([]Chapter, error) {
 		return nil, fmt.Errorf("ffprobe chapters: %w", err)
 	}
 	var parsed ffprobeChapters
-	if err := json.Unmarshal(output, &parsed); err != nil {
+	if err := unmarshalProbe(output, &parsed); err != nil {
 		return nil, fmt.Errorf("ffprobe chapters: %w", err)
 	}
 	chapters := make([]Chapter, 0, len(parsed.Chapters))
