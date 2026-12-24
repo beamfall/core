@@ -1,8 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render as renderBare, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { CompanionSidecarInfo, DiskTagEntryInfo } from "@/lib/graphql";
+import { I18nProvider } from "@/lib/i18n";
+import type { Locale } from "@/strings";
 import { DualTruthInspector } from "./DualTruthInspector";
+
+function render(ui: ReactElement, locale: Locale = "en") {
+  return renderBare(<I18nProvider initialLocale={locale}>{ui}</I18nProvider>);
+}
 
 const SPEC = {
   storageBacked: true,
@@ -63,10 +70,10 @@ describe("DualTruthInspector", () => {
     expect(screen.getByTestId("dual-truth-field-title")).toHaveAttribute("data-drifted", "true");
     expect(screen.getByTestId("dual-truth-field-year")).toHaveAttribute("data-drifted", "false");
 
-    fireEvent.click(screen.getByRole("button", { name: "Read title from disk" }));
+    fireEvent.click(screen.getByRole("button", { name: "Read Display title from disk" }));
     expect(onSyncFromDisk).toHaveBeenCalledWith("title");
 
-    fireEvent.click(screen.getByRole("button", { name: "Write title to disk" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write Display title to disk" }));
     expect(onSyncToDisk).toHaveBeenCalledWith("title");
 
     fireEvent.click(screen.getByRole("button", { name: "Unlock Display title" }));
@@ -100,8 +107,30 @@ describe("DualTruthInspector", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Write title to disk" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Write Display title to disk" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Write all" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Read title from disk" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Read Display title from disk" })).toBeEnabled();
+  });
+
+  it("shows its labels in the display language", () => {
+    render(
+      <DualTruthInspector
+        values={{ title: "Solaris", sortTitle: "Solaris", year: "1972", summary: "" }}
+        onChange={vi.fn()}
+        isLocked={() => false}
+        onToggleLock={vi.fn()}
+        diskTags={DISK_TAGS}
+        sidecars={SIDECARS}
+        storageBacked
+        fileManagementSpec={SPEC}
+        writebackMode="manual-only"
+        onSave={vi.fn()}
+        onSyncFromDisk={vi.fn()}
+        onSyncToDisk={vi.fn()}
+      />,
+      "fr",
+    );
+    expect(screen.getByText("Catalogue et disque")).toBeInTheDocument();
+    expect(screen.queryByText(/disk|catalog\b|drift/i)).not.toBeInTheDocument();
   });
 });

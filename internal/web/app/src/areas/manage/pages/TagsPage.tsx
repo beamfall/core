@@ -164,7 +164,7 @@ export function TagsPage() {
 
   return (
     <div className="space-y-4">
-      <LegacyPageWorkbenchBanner featureLabel="Tag Management" query="tool=tags" />
+      <LegacyPageWorkbenchBanner featureLabel={t("workbenchTags")} query="tool=tags" />
       <ManageSection
         actions={
           <>

@@ -179,7 +179,7 @@ export function TrashPage() {
 
   return (
     <div className="space-y-4">
-      <LegacyPageWorkbenchBanner featureLabel="Trash & Restore" query="filter=trash" />
+      <LegacyPageWorkbenchBanner featureLabel={t("workbenchTrash")} query="filter=trash" />
       <ManageSection
         actions={
           <div className="flex flex-wrap items-center gap-2">

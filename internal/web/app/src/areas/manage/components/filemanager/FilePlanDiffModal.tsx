@@ -21,6 +21,8 @@ import {
 } from "@/components/ui/select";
 import type { CollisionPolicy, FilePlanPreviewInfo } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import type { StringKey } from "@/strings";
+import { fileKindLabel } from "../../lib/fileKinds";
 
 export interface FilePlanDiffModalProps {
   open: boolean;
@@ -37,11 +39,11 @@ export interface FilePlanDiffModalProps {
   }) => void | Promise<void>;
 }
 
-const COLLISION_POLICIES: Array<{ value: CollisionPolicy; label: string }> = [
-  { value: "fail", label: "Fail on collision" },
-  { value: "skip", label: "Skip colliding items" },
-  { value: "suffix", label: "Add numeric suffix" },
-  { value: "trash-existing", label: "Trash existing file" },
+const COLLISION_POLICIES: Array<{ value: CollisionPolicy; label: StringKey }> = [
+  { value: "fail", label: "filePlanCollisionFail" },
+  { value: "skip", label: "filePlanCollisionSkip" },
+  { value: "suffix", label: "filePlanCollisionSuffix" },
+  { value: "trash-existing", label: "filePlanCollisionTrash" },
 ];
 
 export function FilePlanDiffModal({
@@ -107,40 +109,48 @@ export function FilePlanDiffModal({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className="max-w-2xl" data-testid="file-plan-diff-modal">
         <AlertDialogHeader>
-          <AlertDialogTitle>Review File Plan{plan?.kind ? ` — ${plan.kind}` : ""}</AlertDialogTitle>
-          <AlertDialogDescription>
-            Verify every path change, on-disk tag diff, and coupled companion sidecar before
-            applying.
-          </AlertDialogDescription>
+          <AlertDialogTitle>
+            {plan?.kind
+              ? t("filePlanTitleKind", { kind: fileKindLabel(plan.kind, t) })
+              : t("filePlanTitle")}
+          </AlertDialogTitle>
+          <AlertDialogDescription>{t("filePlanLead")}</AlertDialogDescription>
         </AlertDialogHeader>
 
         <div className="space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge state="neutral">
-                {includedActions.length} of {changes.length} actions
+                {t("filePlanActionCount", {
+                  included: includedActions.length,
+                  total: changes.length,
+                })}
               </StatusBadge>
               {skippedCount > 0 && (
                 <span data-testid="plan-skip-count">
-                  <StatusBadge state="amber">{skippedCount} skipped</StatusBadge>
+                  <StatusBadge state="amber">
+                    {t("filePlanSkippedCount", { count: skippedCount })}
+                  </StatusBadge>
                 </span>
               )}
               <span data-testid="plan-sidecar-count">
                 <StatusBadge state="neutral">
-                  {totalSidecars} atomic {totalSidecars === 1 ? "sidecar" : "sidecars"}
+                  {t("filePlanSidecarTotal", { count: totalSidecars })}
                 </StatusBadge>
               </span>
-              {unlocatedConflict && <StatusBadge state="red">Unresolved file conflict</StatusBadge>}
+              {unlocatedConflict && (
+                <StatusBadge state="red">{t("filePlanFileConflict")}</StatusBadge>
+              )}
               {unresolvedConflicts > 0 && (
                 <span data-testid="plan-conflict-count">
                   <StatusBadge state="amber">
-                    {unresolvedConflicts} {unresolvedConflicts === 1 ? "conflict" : "conflicts"}
+                    {t("filePlanConflictCount", { count: unresolvedConflicts })}
                   </StatusBadge>
                 </span>
               )}
               {!hashMatches && plan && (
                 <span data-testid="plan-hash-mismatch">
-                  <StatusBadge state="red">Plan hash mismatch — re-preview required</StatusBadge>
+                  <StatusBadge state="red">{t("filePlanHashMismatch")}</StatusBadge>
                 </span>
               )}
             </div>
@@ -148,7 +158,7 @@ export function FilePlanDiffModal({
             {onCollisionPolicyChange && (
               <div className="flex items-center gap-2">
                 <Label htmlFor="file-plan-collision-policy" className="text-xs">
-                  Collision policy
+                  {t("filePlanCollisionPolicy")}
                 </Label>
                 <Select
                   value={collisionPolicy}
@@ -160,7 +170,7 @@ export function FilePlanDiffModal({
                   <SelectContent>
                     {COLLISION_POLICIES.map((p) => (
                       <SelectItem key={p.value} value={p.value}>
-                        {p.label}
+                        {t(p.label)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -191,7 +201,7 @@ export function FilePlanDiffModal({
                     <div className="flex items-start gap-2">
                       {!skipped && (
                         <Checkbox
-                          aria-label={`Include action ${action.id}`}
+                          aria-label={t("filePlanIncludeAction", { name: action.id })}
                           checked={included}
                           onCheckedChange={(v) => toggleRow(action.id, Boolean(v))}
                         />
@@ -199,11 +209,11 @@ export function FilePlanDiffModal({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <StatusBadge state={action.conflict ? "amber" : "neutral"}>
-                            {action.kind}
+                            {fileKindLabel(action.kind, t)}
                           </StatusBadge>
                           {sidecarCount > 0 && (
                             <StatusBadge state="neutral">
-                              +{sidecarCount} {sidecarCount === 1 ? "sidecar" : "sidecars"}
+                              {t("filePlanSidecarExtra", { count: sidecarCount })}
                             </StatusBadge>
                           )}
                           {skipped && action.conflictReason && (
@@ -211,7 +221,7 @@ export function FilePlanDiffModal({
                           )}
                           {action.conflict && (
                             <StatusBadge state="red">
-                              {action.conflictReason || "Collision"}
+                              {action.conflictReason || t("filePlanCollision")}
                             </StatusBadge>
                           )}
                         </div>
@@ -264,13 +274,13 @@ export function FilePlanDiffModal({
 
           {plan?.planHash && (
             <div className="text-right font-mono text-xs text-muted-foreground">
-              Plan hash: {plan.planHash}
+              {t("filePlanHash", { hash: plan.planHash })}
             </div>
           )}
         </div>
 
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
           <AlertDialogAction
             disabled={!canApply}
             onClick={(e) => {
@@ -283,7 +293,7 @@ export function FilePlanDiffModal({
               });
             }}
           >
-            {busy ? "Applying…" : `Apply (${includedActions.length})`}
+            {busy ? t("filePlanApplying") : t("filePlanApply", { count: includedActions.length })}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

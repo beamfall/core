@@ -118,6 +118,7 @@ import {
   type TemplateDrawerTab,
 } from "../components/filemanager/TemplateBuilderDrawer";
 import { UndoHistoryBar } from "../components/filemanager/UndoHistoryBar";
+import { fileKindLabel } from "../lib/fileKinds";
 import {
   commitMediaUploads,
   forgetMediaUpload,
@@ -164,23 +165,18 @@ interface CullState {
 
 interface FilterTabDef {
   id: MediaManagerFilter;
-  labelKey?: StringKey;
-  fallbackLabel: string;
+  labelKey: StringKey;
   storageOnly?: boolean;
 }
 
 const CLEANUP_FILTERS: FilterTabDef[] = [
-  { id: "all", labelKey: "mediaManagerFilterAll", fallbackLabel: "All" },
-  { id: "unmatched", labelKey: "mediaManagerFilterUnmatched", fallbackLabel: "Unmatched" },
-  {
-    id: "missing-artwork",
-    labelKey: "mediaManagerFilterMissingArtwork",
-    fallbackLabel: "Missing Artwork",
-  },
-  { id: "tag-drift", fallbackLabel: "Tag Drift", storageOnly: true },
-  { id: "non-standard-paths", fallbackLabel: "Non-Standard Paths", storageOnly: true },
-  { id: "duplicates", fallbackLabel: "Duplicates", storageOnly: true },
-  { id: "trash", labelKey: "mediaManagerFilterTrash", fallbackLabel: "Trash", storageOnly: true },
+  { id: "all", labelKey: "mediaManagerFilterAll" },
+  { id: "unmatched", labelKey: "mediaManagerFilterUnmatched" },
+  { id: "missing-artwork", labelKey: "mediaManagerFilterMissingArtwork" },
+  { id: "tag-drift", labelKey: "fileWorkTagDrift", storageOnly: true },
+  { id: "non-standard-paths", labelKey: "fileWorkNonStandard", storageOnly: true },
+  { id: "duplicates", labelKey: "healthDuplicate", storageOnly: true },
+  { id: "trash", labelKey: "mediaManagerFilterTrash", storageOnly: true },
 ];
 
 const ARTWORK_SLOTS: { slot: string; lock: string; label: StringKey }[] = [
@@ -686,11 +682,11 @@ export function MediaManagerPage() {
     setError("");
     try {
       const res = await undoBatch(batchID);
-      setNotice(`Undid ${res.kind} (${res.affected} affected).`);
+      setNotice(t("fileWorkUndone", { kind: fileKindLabel(res.kind, t), count: res.affected }));
       await refreshWorkspace();
       setError(undoProblems(res, t));
     } catch {
-      setError("Could not undo batch.");
+      setError(t("fileWorkUndoFailed"));
     } finally {
       setUndoingBatchID(null);
     }
@@ -710,7 +706,7 @@ export function MediaManagerPage() {
         setFilePolicy(saved);
       }
     } catch {
-      if (libraryID === shownLibrary.current) setError("Could not save writeback settings.");
+      if (libraryID === shownLibrary.current) setError(t("fileWorkPolicyFailed"));
     } finally {
       setSavingPolicy(false);
     }
@@ -783,7 +779,7 @@ export function MediaManagerPage() {
     } catch {
       if (request !== previewRequest.current) return;
       setPlanModalOpen(false);
-      setError("Could not build file plan preview.");
+      setError(t("fileWorkPreviewFailed"));
     } finally {
       if (request === previewRequest.current) setPlanBusy(false);
     }
@@ -827,11 +823,16 @@ export function MediaManagerPage() {
       }
       setDrawerOpen(false);
       setSelectedPaths(new Set());
-      setNotice(`Applied ${res.kind}: ${res.appliedCount} items (${res.sidecarCount} sidecars).`);
+      setNotice(
+        t("fileWorkApplied", {
+          kind: fileKindLabel(res.kind, t),
+          count: res.appliedCount,
+          sidecars: res.sidecarCount,
+        }),
+      );
       await refreshWorkspace();
     } catch {
-      if (libraryID === shownLibrary.current)
-        setError("Could not apply file plan. Preview again before retrying.");
+      if (libraryID === shownLibrary.current) setError(t("fileWorkApplyFailed"));
     } finally {
       applying.current = false;
       setPlanBusy(false);
@@ -853,7 +854,7 @@ export function MediaManagerPage() {
       }
       setBulkTagInput("");
       setBulkTagOpen(false);
-      setNotice(`Tagged ${selectedItems.length} items with "${tag.name}".`);
+      setNotice(t("fileWorkTagged", { count: selectedItems.length, tag: tag.name }));
       await refreshWorkspace();
     } catch {
       setError(t("itemMetadataSaveFailed"));
@@ -1331,7 +1332,7 @@ export function MediaManagerPage() {
                   }}
                 >
                   <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                  Rename / Organize
+                  {t("fileWorkRenameOrganize")}
                 </Button>
 
                 <Button
@@ -1366,7 +1367,7 @@ export function MediaManagerPage() {
                     void savePolicy({ tagWritebackMode: checked ? "manual-only" : "off" })
                   }
                 />
-                Allow manual tag writeback
+                {t("fileWorkAllowManual")}
               </Label>
             )}
             {canWriteTags && manualWriteback && (
@@ -1378,7 +1379,7 @@ export function MediaManagerPage() {
                     void savePolicy({ tagWritebackMode: checked ? "on-edit" : "manual-only" })
                   }
                 />
-                Write tags automatically after edits
+                {t("fileWorkOnEdit")}
               </Label>
             )}
             {canWriteSidecars && (
@@ -1390,7 +1391,7 @@ export function MediaManagerPage() {
                     void savePolicy({ coupleSidecars: checked === true })
                   }
                 />
-                Allow sidecar writeback
+                {t("fileWorkAllowSidecars")}
               </Label>
             )}
           </div>
@@ -1407,8 +1408,7 @@ export function MediaManagerPage() {
             data-testid="non-storage-library-banner"
             className="mb-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
           >
-            File management is unavailable for this library. Folder browsing, uploads, moves,
-            renames, and on-disk hygiene tools are hidden.
+            {t("fileWorkUnavailable")}
           </div>
         )}
 
@@ -1730,7 +1730,7 @@ export function MediaManagerPage() {
                       variant={filter === entry.id ? "default" : "outline"}
                       onClick={() => setFilter(entry.id)}
                     >
-                      <span>{entry.labelKey ? t(entry.labelKey) : entry.fallbackLabel}</span>
+                      <span>{t(entry.labelKey)}</span>
                       {typeof badgeCount === "number" && badgeCount > 0 && (
                         <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] tabular-nums text-muted-foreground">
                           {badgeCount}
@@ -1748,11 +1748,11 @@ export function MediaManagerPage() {
                   variant={cullMode ? "default" : "outline"}
                   aria-pressed={cullMode}
                   data-testid="cull-mode-toggle"
-                  title="Keyboard Cull Mode: 0-5 stars, P pick, X reject, U unflag, J/K navigate"
+                  title={t("fileWorkCullHint")}
                   onClick={() => setCullMode((v) => !v)}
                 >
                   <Keyboard className="mr-1 h-3.5 w-3.5" />
-                  Cull
+                  {t("fileWorkCull")}
                 </Button>
                 <Button
                   type="button"
@@ -1784,12 +1784,12 @@ export function MediaManagerPage() {
                 data-testid="cull-mode-hint"
                 className="flex flex-wrap items-center gap-2 rounded border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
               >
-                <strong className="text-foreground">Keyboard Cull Mode active:</strong>
-                <span>0–5 stars</span>
-                <span>· P pick</span>
-                <span>· X reject</span>
-                <span>· U unflag</span>
-                <span>· J/K next/prev</span>
+                <strong className="text-foreground">{t("fileWorkCullActive")}</strong>
+                <span>{t("fileWorkCullStars")}</span>
+                <span>· {t("fileWorkCullPick")}</span>
+                <span>· {t("fileWorkCullReject")}</span>
+                <span>· {t("fileWorkCullUnflag")}</span>
+                <span>· {t("fileWorkCullNext")}</span>
               </div>
             )}
 
@@ -1844,7 +1844,7 @@ export function MediaManagerPage() {
                     }}
                   >
                     <SlidersHorizontal className="mr-1 h-3.5 w-3.5" />
-                    Edit Metadata &amp; Locks
+                    {t("fileWorkEditLocks")}
                   </Button>
                   <Button
                     type="button"
@@ -1853,7 +1853,7 @@ export function MediaManagerPage() {
                     onClick={() => setBulkTagOpen((v) => !v)}
                   >
                     <Tag className="mr-1 h-3.5 w-3.5" />
-                    Tags
+                    {t("mediaManagerTagsHeading")}
                   </Button>
                   {isStorageBacked && (
                     <>
@@ -1868,7 +1868,7 @@ export function MediaManagerPage() {
                         }}
                       >
                         <Sparkles className="mr-1 h-3.5 w-3.5" />
-                        Rename / Organize
+                        {t("fileWorkRenameOrganize")}
                       </Button>
                       <Button
                         type="button"
@@ -1901,7 +1901,7 @@ export function MediaManagerPage() {
                         }
                       >
                         <ArrowLeftRight className="mr-1 h-3.5 w-3.5" />
-                        Write tags to disk
+                        {t("fileWorkWriteTags")}
                       </Button>
                     </>
                   )}
@@ -1924,7 +1924,7 @@ export function MediaManagerPage() {
               <div className="flex items-center gap-2 rounded border bg-muted/30 p-2 text-xs">
                 <Input
                   value={bulkTagInput}
-                  placeholder="Add tag to selected items…"
+                  placeholder={t("fileWorkBulkTagPlaceholder")}
                   onChange={(e) => setBulkTagInput(e.target.value)}
                   className="h-7 max-w-xs text-xs"
                 />
@@ -1934,7 +1934,7 @@ export function MediaManagerPage() {
                   disabled={bulkTagBusy || !bulkTagInput.trim()}
                   onClick={() => void onBulkAddTag()}
                 >
-                  Apply Tag
+                  {t("fileWorkBulkTagApply")}
                 </Button>
               </div>
             )}
@@ -1984,8 +1984,12 @@ export function MediaManagerPage() {
                           />
                         )}
                         <div className="flex flex-wrap justify-end gap-x-2 gap-y-0.5">
-                          {cull?.flag === "pick" && <StatusBadge state="green">Pick</StatusBadge>}
-                          {cull?.flag === "reject" && <StatusBadge state="red">Reject</StatusBadge>}
+                          {cull?.flag === "pick" && (
+                            <StatusBadge state="green">{t("fileWorkPicked")}</StatusBadge>
+                          )}
+                          {cull?.flag === "reject" && (
+                            <StatusBadge state="red">{t("fileWorkRejected")}</StatusBadge>
+                          )}
                           {cull && cull.rating > 0 && (
                             <StatusBadge state="neutral">{"★".repeat(cull.rating)}</StatusBadge>
                           )}
@@ -2369,7 +2373,7 @@ export function MediaManagerPage() {
                 });
               }}
             >
-              Preview move
+              {t("fileWorkPreviewMove")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -2403,7 +2407,7 @@ export function MediaManagerPage() {
               });
               setParsePreview(res);
             } catch {
-              setError("Could not preview filename parsing.");
+              setError(t("fileWorkParsePreviewFailed"));
             }
           }}
           onApplyParse={async ({ mask, lockOnApply }) => {
@@ -2418,10 +2422,10 @@ export function MediaManagerPage() {
                 lockOnApply,
               });
               setDrawerOpen(false);
-              setNotice(`Parsed ${res.updatedCount} items (${res.lockedCount} locked).`);
+              setNotice(t("fileWorkParsed", { count: res.updatedCount, locked: res.lockedCount }));
               await refreshWorkspace();
             } catch {
-              setError("Could not apply parsed filename tags.");
+              setError(t("fileWorkParseFailed"));
             } finally {
               setPlanBusy(false);
             }

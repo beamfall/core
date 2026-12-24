@@ -1,8 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render as renderBare, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { RecentBatchInfo } from "@/lib/graphql";
+import { I18nProvider } from "@/lib/i18n";
+import type { Locale } from "@/strings";
 import { UndoHistoryBar } from "./UndoHistoryBar";
+
+function render(ui: ReactElement, locale: Locale = "en") {
+  return renderBare(<I18nProvider initialLocale={locale}>{ui}</I18nProvider>);
+}
 
 const SAMPLE_BATCHES: RecentBatchInfo[] = [
   {
@@ -61,5 +68,14 @@ describe("UndoHistoryBar", () => {
     const btn = screen.getByRole("button", { name: /undo organize batch b-1/i });
     expect(btn).toBeDisabled();
     expect(btn).toHaveTextContent("Undoing…");
+  });
+
+  it("names batches and counts in the display language", () => {
+    render(<UndoHistoryBar batches={[SAMPLE_BATCHES[0]]} onUndo={vi.fn()} />, "fr");
+    expect(screen.getByText("organisation")).toBeInTheDocument();
+    expect(screen.getByText("12 éléments")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Annuler le lot organisation b-1" }),
+    ).toBeInTheDocument();
   });
 });

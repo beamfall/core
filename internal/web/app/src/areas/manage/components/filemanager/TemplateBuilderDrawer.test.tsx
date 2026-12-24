@@ -1,8 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render as renderBare, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { FileManagementSpec, MediaManagerItemInfo } from "@/lib/graphql";
+import { I18nProvider } from "@/lib/i18n";
+import type { Locale } from "@/strings";
 import { TemplateBuilderDrawer } from "./TemplateBuilderDrawer";
+
+function render(ui: ReactElement, locale: Locale = "en") {
+  return renderBare(<I18nProvider initialLocale={locale}>{ui}</I18nProvider>);
+}
 
 const ITEMS: MediaManagerItemInfo[] = [
   {

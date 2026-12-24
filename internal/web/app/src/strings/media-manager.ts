@@ -1,4 +1,4 @@
-import { filePlanStrings } from "./file-plan";
+import { fileManagementStrings } from "./file-management";
 
 // Manage → Media Manager: 3-pane library/folder workspace, live inspector,
 // atomic move with companion sidecars, and smart folder/file drop uploader.
@@ -73,7 +73,7 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Unmatched",
     mediaManagerMissingArtBadge: "No artwork",
     mediaManagerDropArtwork: "Drop artwork image here or choose file",
-    ...filePlanStrings.en,
+    ...fileManagementStrings.en,
   },
   fr: {
     mediaManagerTitle: "Gestionnaire de médias",
@@ -146,7 +146,7 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Non associé",
     mediaManagerMissingArtBadge: "Sans image",
     mediaManagerDropArtwork: "Déposez une image ici ou choisissez un fichier",
-    ...filePlanStrings.fr,
+    ...fileManagementStrings.fr,
   },
   de: {
     mediaManagerTitle: "Medienmanager",
@@ -221,7 +221,7 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Nicht zugeordnet",
     mediaManagerMissingArtBadge: "Kein Bild",
     mediaManagerDropArtwork: "Bild hier ablegen oder Datei wählen",
-    ...filePlanStrings.de,
+    ...fileManagementStrings.de,
   },
   es: {
     mediaManagerTitle: "Gestor de medios",
@@ -294,7 +294,7 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Sin coincidencia",
     mediaManagerMissingArtBadge: "Sin imagen",
     mediaManagerDropArtwork: "Suelta una imagen aquí o elige archivo",
-    ...filePlanStrings.es,
+    ...fileManagementStrings.es,
   },
   pt: {
     mediaManagerTitle: "Gerenciador de mídia",
@@ -367,6 +367,6 @@ export const mediaManagerStrings = {
     mediaManagerUnmatchedBadge: "Sem correspondência",
     mediaManagerMissingArtBadge: "Sem imagem",
     mediaManagerDropArtwork: "Solte uma imagem aqui ou escolha um arquivo",
-    ...filePlanStrings.pt,
+    ...fileManagementStrings.pt,
   },
 } as const;

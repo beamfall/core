@@ -93,7 +93,7 @@ export function BulkOpsPage() {
 
   return (
     <div className="space-y-4">
-      <LegacyPageWorkbenchBanner featureLabel="Bulk Operations & Organize" query="tool=organize" />
+      <LegacyPageWorkbenchBanner featureLabel={t("workbenchBulk")} query="tool=organize" />
       {(batch || undone || error) && (
         <ManageSection>
           {batch && (

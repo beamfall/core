@@ -2,6 +2,8 @@ import { History, RotateCcw } from "lucide-react";
 import { StatusBadge } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import type { RecentBatchInfo } from "@/lib/graphql";
+import { useDisplayLocale, useT } from "@/lib/i18n";
+import { fileKindLabel } from "../../lib/fileKinds";
 
 export interface UndoHistoryBarProps {
   batches: RecentBatchInfo[];
@@ -10,11 +12,11 @@ export interface UndoHistoryBarProps {
   className?: string;
 }
 
-function formatBatchTime(iso: string): string {
+function formatBatchTime(iso: string, locale: string): string {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
 }
 
 export function UndoHistoryBar({
@@ -23,6 +25,8 @@ export function UndoHistoryBar({
   onUndo,
   className = "",
 }: UndoHistoryBarProps) {
+  const t = useT();
+  const locale = useDisplayLocale();
   const reversibleBatches = batches.filter((b) => b.reversible && !b.undoneAt);
   if (reversibleBatches.length === 0) return null;
 
@@ -30,12 +34,12 @@ export function UndoHistoryBar({
     <div
       data-testid="undo-history-bar"
       role="region"
-      aria-label="Recent undoable batches"
+      aria-label={t("undoBatchesLabel")}
       className={`flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs ${className}`}
     >
       <div className="flex items-center gap-1.5 font-semibold text-muted-foreground">
         <History className="h-3.5 w-3.5 shrink-0" />
-        <span>Recent batches</span>
+        <span>{t("undoBatchesHeading")}</span>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -47,13 +51,13 @@ export function UndoHistoryBar({
               data-testid={`undo-batch-${batch.batchID}`}
               className="flex items-center gap-1.5 rounded border bg-background px-2 py-1"
             >
-              <StatusBadge state="neutral">{batch.kind}</StatusBadge>
+              <StatusBadge state="neutral">{fileKindLabel(batch.kind, t)}</StatusBadge>
               <span className="tabular-nums font-medium">
-                {batch.affected} {batch.affected === 1 ? "item" : "items"}
+                {t("undoBatchItems", { count: batch.affected })}
               </span>
               {batch.createdAt && (
                 <span className="tabular-nums text-muted-foreground">
-                  {formatBatchTime(batch.createdAt)}
+                  {formatBatchTime(batch.createdAt, locale)}
                 </span>
               )}
               <Button
@@ -61,12 +65,15 @@ export function UndoHistoryBar({
                 size="sm"
                 variant="outline"
                 disabled={Boolean(undoingBatchID)}
-                aria-label={`Undo ${batch.kind} batch ${batch.batchID}`}
+                aria-label={t("undoBatchAction", {
+                  kind: fileKindLabel(batch.kind, t),
+                  batch: batch.batchID,
+                })}
                 onClick={() => void onUndo(batch.batchID)}
                 className="h-6 px-2 text-xs"
               >
                 <RotateCcw className="mr-1 h-3 w-3" />
-                {isUndoing ? "Undoing…" : "Undo"}
+                {isUndoing ? t("undoBatchBusy") : t("renameUndo")}
               </Button>
             </div>
           );

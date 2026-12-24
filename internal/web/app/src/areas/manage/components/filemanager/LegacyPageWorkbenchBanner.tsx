@@ -1,14 +1,16 @@
 import { ArrowUpRight, FolderKanban } from "lucide-react";
 import { Link, useInRouterContext } from "react-router";
+import { useT } from "@/lib/i18n";
 
 export interface LegacyPageWorkbenchBannerProps {
-  /** Short description of what moved into the unified workbench. */
+  /** Translated name of what moved into the unified workbench. */
   featureLabel: string;
   /** Optional query string (e.g. "filter=trash" or "tool=rename") for deep-linking. */
   query?: string;
 }
 
 export function LegacyPageWorkbenchBanner({ featureLabel, query }: LegacyPageWorkbenchBannerProps) {
+  const t = useT();
   const inRouter = useInRouterContext();
   const to = query ? `/manage/media-manager?${query}` : "/manage/media-manager";
   const linkClass = "inline-flex items-center gap-1 font-medium text-primary hover:underline";
@@ -20,19 +22,16 @@ export function LegacyPageWorkbenchBanner({ featureLabel, query }: LegacyPageWor
     >
       <div className="flex items-center gap-2 text-muted-foreground">
         <FolderKanban className="h-4 w-4 shrink-0 text-primary" />
-        <span>
-          <strong className="font-semibold text-foreground">{featureLabel}</strong> is now built
-          into the unified Per-Library File Manager workbench.
-        </span>
+        <span>{t("workbenchMoved", { feature: featureLabel })}</span>
       </div>
       {inRouter ? (
         <Link to={to} className={linkClass}>
-          Open File Manager
+          {t("workbenchOpen")}
           <ArrowUpRight className="h-3.5 w-3.5" />
         </Link>
       ) : (
         <a href={to} className={linkClass}>
-          Open File Manager
+          {t("workbenchOpen")}
           <ArrowUpRight className="h-3.5 w-3.5" />
         </a>
       )}

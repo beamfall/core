@@ -20,6 +20,8 @@ import type {
   ParsedFilenameRowInfo,
   ParseFilenamesPreviewInfo,
 } from "@/lib/graphql";
+import { useT } from "@/lib/i18n";
+import type { StringKey } from "@/strings";
 import {
   type CaseTransform,
   DEFAULT_PATTERN,
@@ -47,13 +49,13 @@ export interface TemplateBuilderDrawerProps {
   onPreviewFindReplace: (renames: Array<{ path: string; name: string }>) => void | Promise<void>;
 }
 
-const DEFAULT_TOKENS: FileManagementTokenInfo[] = [
-  { token: "{media.title}", label: "Title" },
-  { token: "{media.year}", label: "Year" },
-  { token: "{media.sortTitle}", label: "Sort Title" },
-  { token: "{rel.parent.title}", label: "Parent" },
-  { token: "|pad:2", label: "Pad 2" },
-  { token: "??", label: "Fallback" },
+const DEFAULT_TOKENS: Array<{ token: string; label: StringKey }> = [
+  { token: "{media.title}", label: "templateTokenTitle" },
+  { token: "{media.year}", label: "itemMetadataYear" },
+  { token: "{media.sortTitle}", label: "templateTokenSortTitle" },
+  { token: "{rel.parent.title}", label: "templateTokenParent" },
+  { token: "|pad:2", label: "templateTokenPad" },
+  { token: "??", label: "templateTokenFallback" },
 ];
 
 const FALLBACK_MASK_TOKENS = ["{media.title}", "{media.year}", "{media.sortTitle}", "{ignore}"];
@@ -93,6 +95,7 @@ function renderSampleTemplate(template: string, item: MediaManagerItemInfo): str
 function computeLocalParsePreview(
   mask: string,
   items: MediaManagerItemInfo[],
+  t: (key: StringKey) => string,
 ): ParsedFilenameRowInfo[] {
   const tokenNames: string[] = [];
   const escaped = mask.replace(/[.*+?^${}()|[\]\\]/g, (m) => {
@@ -122,7 +125,7 @@ function computeLocalParsePreview(
         filePath: item.filePath,
         matched: false,
         ambiguous: false,
-        reason: "Add at least one token to the mask",
+        reason: t("templateReasonNoToken"),
         fields: [],
       };
     }
@@ -134,7 +137,7 @@ function computeLocalParsePreview(
         filePath: item.filePath,
         matched: false,
         ambiguous: false,
-        reason: "Filename does not match mask",
+        reason: t("templateReasonNoMatch"),
         fields: [],
       };
     }
@@ -148,7 +151,7 @@ function computeLocalParsePreview(
       filePath: item.filePath,
       matched: true,
       ambiguous,
-      reason: ambiguous ? "Ambiguous separator inside captured value" : undefined,
+      reason: ambiguous ? t("templateReasonAmbiguous") : undefined,
       fields,
     };
   });
@@ -167,14 +170,15 @@ export function TemplateBuilderDrawer({
   onApplyParse,
   onPreviewFindReplace,
 }: TemplateBuilderDrawerProps) {
+  const t = useT();
   const [tab, setTab] = useState<TemplateDrawerTab>(initialTab);
 
   // Tab 1: Tag -> Filename / Organize
   const presets = fileManagementSpec?.presets ?? [];
-  const tokens =
+  const tokens: FileManagementTokenInfo[] =
     fileManagementSpec?.tokens && fileManagementSpec.tokens.length > 0
       ? fileManagementSpec.tokens
-      : DEFAULT_TOKENS;
+      : DEFAULT_TOKENS.map(({ token, label }) => ({ token, label: t(label) }));
   const [selectedPresetID, setSelectedPresetID] = useState(presets[0]?.id ?? "");
   const [template, setTemplate] = useState(
     presets[0]?.template ?? "{media.title} [({media.year})]",
@@ -218,8 +222,8 @@ export function TemplateBuilderDrawer({
         return parsePreview.rows;
       }
     }
-    return computeLocalParsePreview(mask, selectedItems);
-  }, [parsePreview, mask, selectedItems]);
+    return computeLocalParsePreview(mask, selectedItems, t);
+  }, [parsePreview, mask, selectedItems, t]);
 
   const findReplacePreviews = useMemo(
     () =>
@@ -253,23 +257,23 @@ export function TemplateBuilderDrawer({
       data-testid="template-builder-drawer"
       role="dialog"
       aria-modal="true"
-      aria-label="Template and batch rename drawer"
+      aria-label={t("templateDrawerLabel")}
       className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-xs"
     >
       <div className="flex h-full w-full max-w-xl flex-col border-l bg-background shadow-lg">
         {/* Header */}
         <div className="flex items-center justify-between border-b px-4 py-3">
           <div className="space-y-0.5">
-            <h2 className="text-sm font-semibold">Rename, Organize &amp; Parse</h2>
+            <h2 className="text-sm font-semibold">{t("templateDrawerTitle")}</h2>
             <p className="text-xs text-muted-foreground">
-              {selectedItems.length} {selectedItems.length === 1 ? "item" : "items"} selected
+              {t("templateSelected", { count: selectedItems.length })}
             </p>
           </div>
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label="Close drawer"
+            aria-label={t("templateClose")}
             onClick={onClose}
           >
             <X className="h-4 w-4" />
@@ -287,7 +291,7 @@ export function TemplateBuilderDrawer({
             onClick={() => setTab("tag-to-file")}
           >
             <Sparkles className="mr-1 h-3.5 w-3.5" />
-            Tag → Filename / Organize
+            {t("templateTabOrganize")}
           </Button>
           <Button
             type="button"
@@ -298,7 +302,7 @@ export function TemplateBuilderDrawer({
             onClick={() => setTab("file-to-tag")}
           >
             <Wand2 className="mr-1 h-3.5 w-3.5" />
-            Filename → Tag
+            {t("templateTabParse")}
           </Button>
           <Button
             type="button"
@@ -309,7 +313,7 @@ export function TemplateBuilderDrawer({
             onClick={() => setTab("find-replace")}
           >
             <SlidersHorizontal className="mr-1 h-3.5 w-3.5" />
-            Find / Replace &amp; Sequence
+            {t("templateTabReplace")}
           </Button>
         </div>
 
@@ -319,10 +323,10 @@ export function TemplateBuilderDrawer({
             <div className="space-y-4" data-testid="drawer-tab-tag-to-file">
               {presets.length > 0 && (
                 <div className="space-y-1">
-                  <Label htmlFor="tpl-preset">Plugin preset</Label>
+                  <Label htmlFor="tpl-preset">{t("templatePreset")}</Label>
                   <Select value={selectedPresetID} onValueChange={handlePresetChange}>
                     <SelectTrigger id="tpl-preset" className="h-8 text-xs">
-                      <SelectValue placeholder="Choose a preset" />
+                      <SelectValue placeholder={t("templatePresetChoose")} />
                     </SelectTrigger>
                     <SelectContent>
                       {presets.map((preset) => (
@@ -336,7 +340,7 @@ export function TemplateBuilderDrawer({
               )}
 
               <div className="space-y-1">
-                <Label htmlFor="tpl-expression">Template</Label>
+                <Label htmlFor="tpl-expression">{t("templateExpression")}</Label>
                 <Input
                   id="tpl-expression"
                   value={template}
@@ -346,7 +350,9 @@ export function TemplateBuilderDrawer({
               </div>
 
               <div className="space-y-1.5">
-                <span className="font-semibold text-muted-foreground">Insert token</span>
+                <span className="font-semibold text-muted-foreground">
+                  {t("templateInsertToken")}
+                </span>
                 <div className="flex flex-wrap gap-1">
                   {tokens.map((tok) => (
                     <Button
@@ -366,10 +372,10 @@ export function TemplateBuilderDrawer({
 
               <label className="flex items-center justify-between rounded border px-3 py-2">
                 <span className="font-medium">
-                  {organizeSubfolders ? "Organize into subfolders" : "Rename in place"}
+                  {organizeSubfolders ? t("templateSubfolders") : t("templateInPlace")}
                 </span>
                 <Switch
-                  aria-label="Organize into subfolders"
+                  aria-label={t("templateSubfolders")}
                   checked={organizeSubfolders}
                   onCheckedChange={setOrganizeSubfolders}
                 />
@@ -377,10 +383,10 @@ export function TemplateBuilderDrawer({
 
               <div className="space-y-1.5" data-testid="tag-to-file-sample-preview">
                 <span className="font-semibold text-muted-foreground">
-                  Live sample preview ({sampleItems.length} of {selectedItems.length})
+                  {t("templateSample", { shown: sampleItems.length, total: selectedItems.length })}
                 </span>
                 {sampleItems.length === 0 ? (
-                  <p className="text-muted-foreground">Select items to preview output paths.</p>
+                  <p className="text-muted-foreground">{t("templateSampleEmpty")}</p>
                 ) : (
                   <div className="space-y-1.5 rounded border p-2">
                     {sampleItems.map((item) => (
@@ -402,7 +408,7 @@ export function TemplateBuilderDrawer({
 
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" size="sm" onClick={onClose}>
-                  Cancel
+                  {t("cancel")}
                 </Button>
                 <Button
                   type="button"
@@ -415,7 +421,7 @@ export function TemplateBuilderDrawer({
                     })
                   }
                 >
-                  Preview Plan
+                  {t("templatePreviewPlan")}
                 </Button>
               </div>
             </div>
@@ -424,7 +430,7 @@ export function TemplateBuilderDrawer({
           {tab === "file-to-tag" && (
             <div className="space-y-4" data-testid="drawer-tab-file-to-tag">
               <div className="space-y-1">
-                <Label htmlFor="parse-mask-input">Reverse filename mask</Label>
+                <Label htmlFor="parse-mask-input">{t("templateMask")}</Label>
                 <div className="flex gap-2">
                   <Input
                     id="parse-mask-input"
@@ -440,7 +446,7 @@ export function TemplateBuilderDrawer({
                       disabled={busy || !mask.trim()}
                       onClick={() => void onPreviewParse(mask.trim())}
                     >
-                      Refresh
+                      {t("refresh")}
                     </Button>
                   )}
                 </div>
@@ -450,8 +456,8 @@ export function TemplateBuilderDrawer({
                 {(fileManagementSpec?.tokens && fileManagementSpec.tokens.length > 0
                   ? [
                       ...fileManagementSpec.tokens
-                        .map((t) => t.token)
-                        .filter((t) => t.startsWith("{")),
+                        .map((info) => info.token)
+                        .filter((token) => token.startsWith("{")),
                       "{ignore}",
                     ]
                   : FALLBACK_MASK_TOKENS
@@ -474,13 +480,15 @@ export function TemplateBuilderDrawer({
                   checked={lockOnApply}
                   onCheckedChange={(v) => setLockOnApply(Boolean(v))}
                 />
-                <span>Lock parsed fields on apply</span>
+                <span>{t("templateLockParsed")}</span>
               </label>
 
               <div className="space-y-1.5" data-testid="file-to-tag-preview">
-                <span className="font-semibold text-muted-foreground">Parsed preview</span>
+                <span className="font-semibold text-muted-foreground">
+                  {t("templateParsedPreview")}
+                </span>
                 {localParseRows.length === 0 ? (
-                  <p className="text-muted-foreground">Select items to preview filename parsing.</p>
+                  <p className="text-muted-foreground">{t("templateParsedEmpty")}</p>
                 ) : (
                   <div className="space-y-1.5">
                     {localParseRows.map((row) => (
@@ -501,11 +509,11 @@ export function TemplateBuilderDrawer({
                         <div className="flex items-center justify-between gap-2">
                           <span className="break-all font-mono">{row.fileName}</span>
                           {!row.matched ? (
-                            <StatusBadge state="red">Unmatched</StatusBadge>
+                            <StatusBadge state="red">{t("templateUnmatched")}</StatusBadge>
                           ) : row.ambiguous ? (
-                            <StatusBadge state="amber">Ambiguous</StatusBadge>
+                            <StatusBadge state="amber">{t("templateAmbiguous")}</StatusBadge>
                           ) : (
-                            <StatusBadge state="green">Matched</StatusBadge>
+                            <StatusBadge state="green">{t("templateMatched")}</StatusBadge>
                           )}
                         </div>
                         {row.reason && (
@@ -528,7 +536,7 @@ export function TemplateBuilderDrawer({
 
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" size="sm" onClick={onClose}>
-                  Cancel
+                  {t("cancel")}
                 </Button>
                 <Button
                   type="button"
@@ -536,7 +544,7 @@ export function TemplateBuilderDrawer({
                   disabled={busy || !mask.trim() || selectedItems.length === 0}
                   onClick={() => void onApplyParse({ mask: mask.trim(), lockOnApply })}
                 >
-                  Apply Parsed Tags
+                  {t("templateApplyParsed")}
                 </Button>
               </div>
             </div>
@@ -554,14 +562,14 @@ export function TemplateBuilderDrawer({
                     onClick={() => setPattern(preset.pattern)}
                     className="h-6 px-2 text-xs"
                   >
-                    {preset.id}
+                    {t(preset.labelKey)}
                   </Button>
                 ))}
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <Label htmlFor="fr-find">Find</Label>
+                  <Label htmlFor="fr-find">{t("renameFindLabel")}</Label>
                   <Input
                     id="fr-find"
                     value={pattern.find}
@@ -570,7 +578,7 @@ export function TemplateBuilderDrawer({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="fr-replace">Replace</Label>
+                  <Label htmlFor="fr-replace">{t("renameReplaceLabel")}</Label>
                   <Input
                     id="fr-replace"
                     value={pattern.replace}
@@ -579,17 +587,17 @@ export function TemplateBuilderDrawer({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="fr-prefix">Prefix</Label>
+                  <Label htmlFor="fr-prefix">{t("templatePrefix")}</Label>
                   <Input
                     id="fr-prefix"
                     value={pattern.prefix}
-                    placeholder="e.g. {n} - "
+                    placeholder={t("templatePrefixExample", { n: "{n}" })}
                     onChange={(e) => setPattern((p) => ({ ...p, prefix: e.target.value }))}
                     className="h-8 text-xs"
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="fr-suffix">Suffix</Label>
+                  <Label htmlFor="fr-suffix">{t("templateSuffix")}</Label>
                   <Input
                     id="fr-suffix"
                     value={pattern.suffix ?? ""}
@@ -598,7 +606,7 @@ export function TemplateBuilderDrawer({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="fr-start">Start at</Label>
+                  <Label htmlFor="fr-start">{t("renameStartAtLabel")}</Label>
                   <Input
                     id="fr-start"
                     type="number"
@@ -610,7 +618,7 @@ export function TemplateBuilderDrawer({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="fr-pad">Zero pad</Label>
+                  <Label htmlFor="fr-pad">{t("templateZeroPad")}</Label>
                   <Input
                     id="fr-pad"
                     type="number"
@@ -629,14 +637,14 @@ export function TemplateBuilderDrawer({
                     checked={Boolean(pattern.useRegex)}
                     onCheckedChange={(v) => setPattern((p) => ({ ...p, useRegex: Boolean(v) }))}
                   />
-                  <span>Regex</span>
+                  <span>{t("templateRegex")}</span>
                 </label>
                 <label className="flex items-center gap-1.5">
                   <Checkbox
                     checked={Boolean(pattern.dotsToSpaces)}
                     onCheckedChange={(v) => setPattern((p) => ({ ...p, dotsToSpaces: Boolean(v) }))}
                   />
-                  <span>Dots → spaces</span>
+                  <span>{t("renameToggleDotsToSpaces")}</span>
                 </label>
                 <label className="flex items-center gap-1.5">
                   <Checkbox
@@ -645,7 +653,7 @@ export function TemplateBuilderDrawer({
                       setPattern((p) => ({ ...p, underscoresToSpaces: Boolean(v) }))
                     }
                   />
-                  <span>Underscores → spaces</span>
+                  <span>{t("renameToggleUnderscoresToSpaces")}</span>
                 </label>
                 <Select
                   value={pattern.caseTransform ?? "keep"}
@@ -653,21 +661,21 @@ export function TemplateBuilderDrawer({
                     setPattern((p) => ({ ...p, caseTransform: v as CaseTransform }))
                   }
                 >
-                  <SelectTrigger className="h-7 w-28 text-xs" aria-label="Case transform">
+                  <SelectTrigger className="h-7 w-28 text-xs" aria-label={t("templateCase")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="keep">Keep case</SelectItem>
-                    <SelectItem value="title">Title Case</SelectItem>
-                    <SelectItem value="lower">lowercase</SelectItem>
-                    <SelectItem value="upper">UPPERCASE</SelectItem>
+                    <SelectItem value="keep">{t("renameCaseKeep")}</SelectItem>
+                    <SelectItem value="title">{t("renameCaseTitle")}</SelectItem>
+                    <SelectItem value="lower">{t("renameCaseLower")}</SelectItem>
+                    <SelectItem value="upper">{t("renameCaseUpper")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="space-y-1.5" data-testid="find-replace-preview">
                 <span className="font-semibold text-muted-foreground">
-                  Preview ({changedFindReplace.length} changed)
+                  {t("templatePreviewChanged", { count: changedFindReplace.length })}
                 </span>
                 <div className="max-h-48 space-y-1 overflow-y-auto rounded border p-2">
                   {findReplacePreviews.map((row) => (
@@ -687,7 +695,7 @@ export function TemplateBuilderDrawer({
 
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" size="sm" onClick={onClose}>
-                  Cancel
+                  {t("cancel")}
                 </Button>
                 <Button
                   type="button"
@@ -699,7 +707,7 @@ export function TemplateBuilderDrawer({
                     )
                   }
                 >
-                  Preview Plan ({changedFindReplace.length})
+                  {t("templatePreviewPlanCount", { count: changedFindReplace.length })}
                 </Button>
               </div>
             </div>

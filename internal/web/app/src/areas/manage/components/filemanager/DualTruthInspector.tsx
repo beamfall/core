@@ -10,6 +10,8 @@ import type {
   FileManagementSpec,
   TagWritebackMode,
 } from "@/lib/graphql";
+import { useT } from "@/lib/i18n";
+import type { StringKey } from "@/strings";
 
 export interface DualTruthFieldValues {
   title: string;
@@ -36,14 +38,14 @@ export interface DualTruthInspectorProps {
 
 const CORE_FIELDS: Array<{
   key: keyof DualTruthFieldValues;
-  label: string;
+  label: StringKey;
   multiline?: boolean;
   inputId: string;
 }> = [
-  { key: "title", label: "Display title", inputId: "insp-title" },
-  { key: "sortTitle", label: "Sort title", inputId: "insp-sort" },
-  { key: "year", label: "Year", inputId: "insp-year" },
-  { key: "summary", label: "Overview", multiline: true, inputId: "insp-summary" },
+  { key: "title", label: "mediaManagerFolderTitle", inputId: "insp-title" },
+  { key: "sortTitle", label: "mediaManagerFolderSortTitle", inputId: "insp-sort" },
+  { key: "year", label: "itemMetadataYear", inputId: "insp-year" },
+  { key: "summary", label: "mediaManagerFolderOverview", multiline: true, inputId: "insp-summary" },
 ];
 
 function normalizeExtBadge(ext: string): string {
@@ -65,6 +67,7 @@ export function DualTruthInspector({
   onSyncFromDisk,
   onSyncToDisk,
 }: DualTruthInspectorProps) {
+  const t = useT();
   const diskByField = new Map<string, DiskTagEntryInfo>();
   for (const entry of diskTags) {
     diskByField.set(entry.field, entry);
@@ -99,11 +102,11 @@ export function DualTruthInspector({
       {storageBacked && diskTags.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border bg-muted/30 px-2 py-1.5">
           <div className="flex items-center gap-1.5">
-            <span className="font-semibold">Catalog vs. Disk</span>
+            <span className="font-semibold">{t("inspectorDiskHeading")}</span>
             {hasDrift ? (
-              <StatusBadge state="amber">Tag drift</StatusBadge>
+              <StatusBadge state="amber">{t("inspectorTagDrift")}</StatusBadge>
             ) : (
-              <StatusBadge state="green">In sync</StatusBadge>
+              <StatusBadge state="green">{t("inspectorInSync")}</StatusBadge>
             )}
           </div>
           <div className="flex items-center gap-1">
@@ -115,10 +118,10 @@ export function DualTruthInspector({
                 disabled={busy}
                 onClick={() => void onSyncFromDisk()}
                 className="h-6 px-2 text-xs"
-                title="Read all tags from disk into catalog"
+                title={t("inspectorReadAllHint")}
               >
                 <ArrowLeft className="mr-1 h-3 w-3" />
-                Read all
+                {t("inspectorReadAll")}
               </Button>
             )}
             {onSyncToDisk && (
@@ -130,12 +133,10 @@ export function DualTruthInspector({
                 onClick={() => void onSyncToDisk()}
                 className="h-6 px-2 text-xs"
                 title={
-                  writebackSupported
-                    ? "Write catalog tags to disk"
-                    : "On-disk tag writeback is disabled or unsupported for this library"
+                  writebackSupported ? t("inspectorWriteAllHint") : t("inspectorWriteUnavailable")
                 }
               >
-                Write all
+                {t("inspectorWriteAll")}
                 <ArrowRight className="ml-1 h-3 w-3" />
               </Button>
             )}
@@ -145,6 +146,7 @@ export function DualTruthInspector({
 
       <div className="space-y-2.5">
         {CORE_FIELDS.map((field) => {
+          const label = t(field.label);
           const diskEntry = storageBacked ? diskByField.get(field.key) : undefined;
           const drifted = Boolean(diskEntry?.drifted);
           const locked = isLocked(field.key);
@@ -162,14 +164,16 @@ export function DualTruthInspector({
             >
               <div className="flex items-center justify-between gap-1">
                 <div className="flex items-center gap-1.5">
-                  <Label htmlFor={field.inputId}>{field.label}</Label>
-                  {drifted && <StatusBadge state="amber">Drift</StatusBadge>}
+                  <Label htmlFor={field.inputId}>{label}</Label>
+                  {drifted && <StatusBadge state="amber">{t("inspectorDrift")}</StatusBadge>}
                 </div>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  aria-label={`${locked ? "Unlock" : "Lock"} ${field.label}`}
+                  aria-label={t(locked ? "inspectorUnlockField" : "inspectorLockField", {
+                    field: label,
+                  })}
                   onClick={() => void onToggleLock(field.key)}
                   className="h-6 px-1.5"
                 >
@@ -195,7 +199,9 @@ export function DualTruthInspector({
               {diskEntry && (
                 <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5 text-xs">
                   <span className="min-w-0 truncate text-muted-foreground">
-                    Disk{diskEntry.source ? ` (${diskEntry.source})` : ""}:{" "}
+                    {diskEntry.source
+                      ? t("inspectorDiskSource", { source: diskEntry.source })
+                      : t("inspectorDisk")}{" "}
                     <span className="font-mono text-foreground">{diskEntry.diskValue || "—"}</span>
                   </span>
                   <div className="flex items-center gap-1">
@@ -205,11 +211,11 @@ export function DualTruthInspector({
                         size="sm"
                         variant="ghost"
                         disabled={busy}
-                        aria-label={`Read ${field.key} from disk`}
+                        aria-label={t("inspectorReadField", { field: label })}
                         onClick={() => void onSyncFromDisk(field.key)}
                         className="h-6 px-1.5 text-xs"
                       >
-                        ← Read
+                        {t("inspectorRead")}
                       </Button>
                     )}
                     {onSyncToDisk && (
@@ -218,11 +224,11 @@ export function DualTruthInspector({
                         size="sm"
                         variant="ghost"
                         disabled={busy || !canWriteField}
-                        aria-label={`Write ${field.key} to disk`}
+                        aria-label={t("inspectorWriteField", { field: label })}
                         onClick={() => void onSyncToDisk(field.key)}
                         className="h-6 px-1.5 text-xs"
                       >
-                        → Write
+                        {t("inspectorWrite")}
                       </Button>
                     )}
                   </div>
@@ -234,7 +240,7 @@ export function DualTruthInspector({
 
         {storageBacked && extraDiskTags.length > 0 && (
           <div className="space-y-1.5 border-t pt-2">
-            <div className="font-semibold text-muted-foreground">Additional on-disk tags</div>
+            <div className="font-semibold text-muted-foreground">{t("inspectorExtraTags")}</div>
             {extraDiskTags.map((entry) => (
               <div
                 key={entry.field}
@@ -246,14 +252,15 @@ export function DualTruthInspector({
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-medium">{entry.field}</span>
-                  {entry.drifted && <StatusBadge state="amber">Drift</StatusBadge>}
+                  {entry.drifted && <StatusBadge state="amber">{t("inspectorDrift")}</StatusBadge>}
                 </div>
                 <div className="flex flex-col gap-0.5 text-muted-foreground">
                   <span>
-                    Catalog: <span className="text-foreground">{entry.catalogValue || "—"}</span>
+                    {t("inspectorCatalog")}{" "}
+                    <span className="text-foreground">{entry.catalogValue || "—"}</span>
                   </span>
                   <span>
-                    Disk:{" "}
+                    {t("inspectorDisk")}{" "}
                     <span className="font-mono text-foreground">{entry.diskValue || "—"}</span>
                   </span>
                 </div>
@@ -264,11 +271,11 @@ export function DualTruthInspector({
                       size="sm"
                       variant="ghost"
                       disabled={busy}
-                      aria-label={`Read ${entry.field} from disk`}
+                      aria-label={t("inspectorReadField", { field: entry.field })}
                       onClick={() => void onSyncFromDisk(entry.field)}
                       className="h-6 px-1.5 text-xs"
                     >
-                      ← Read
+                      {t("inspectorRead")}
                     </Button>
                   )}
                   {onSyncToDisk && (
@@ -277,11 +284,11 @@ export function DualTruthInspector({
                       size="sm"
                       variant="ghost"
                       disabled={busy || !writebackSupported || entry.writable === false}
-                      aria-label={`Write ${entry.field} to disk`}
+                      aria-label={t("inspectorWriteField", { field: entry.field })}
                       onClick={() => void onSyncToDisk(entry.field)}
                       className="h-6 px-1.5 text-xs"
                     >
-                      → Write
+                      {t("inspectorWrite")}
                     </Button>
                   )}
                 </div>
@@ -291,7 +298,7 @@ export function DualTruthInspector({
         )}
 
         <Button type="button" size="sm" disabled={busy} onClick={() => void onSave()}>
-          Save
+          {t("itemMetadataSave")}
         </Button>
       </div>
 
@@ -300,7 +307,7 @@ export function DualTruthInspector({
         <div className="space-y-1.5 border-t pt-3" data-testid="companion-sidecars-section">
           <div className="flex items-center gap-1.5 font-semibold">
             <FileCode2 className="h-3.5 w-3.5" />
-            <span>Companion sidecars</span>
+            <span>{t("inspectorSidecars")}</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {Array.from(sidecarGroups.entries()).map(([extBadge, group]) => (
