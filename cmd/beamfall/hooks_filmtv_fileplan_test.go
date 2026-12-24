@@ -458,3 +458,31 @@ func TestFilmTVFilePlanKeepsWhatTheFileSays(t *testing.T) {
 		t.Fatalf("second plan = %#v, skips %v; want no changes", moves, skips)
 	}
 }
+
+// TestFilmTVFilePlanCarriesFolderFiles (CORE-5042): a film's poster and nfo go
+// with it, and a show's nfo stays in the show folder when its episodes move
+// into season folders.
+func TestFilmTVFilePlanCarriesFolderFiles(t *testing.T) {
+	addr := filePlanServer(t)
+	root := writeFilePlanTree(t, []string{
+		"old/Inception.2010.mkv", "old/Inception.2010.srt", "old/movie.nfo", "old/poster.jpg",
+		"Show Name/Show.Name.S01E01.mkv", "Show Name/Show.Name.S02E01.mkv", "Show Name/tvshow.nfo",
+	})
+	library := createFilePlanLibrary(t, addr, "mixed", root)
+	plan, moves, skips := previewFilePlan(t, addr, library, root, "organize", "")
+	if len(moves) != 3 || len(skips) != 0 {
+		t.Fatalf("plan moves = %#v, skips %v; want three moves", moves, skips)
+	}
+	applyFilePlan(t, addr, library, plan.PlanHash)
+	want := []string{
+		"Inception (2010)/Inception (2010).mkv", "Inception (2010)/Inception (2010).srt",
+		"Inception (2010)/movie.nfo", "Inception (2010)/poster.jpg",
+		"Show Name/Season 01/Show Name - S01E01.mkv", "Show Name/Season 02/Show Name - S02E01.mkv", "Show Name/tvshow.nfo",
+	}
+	if got := libraryFiles(t, root); !slices.Equal(got, want) {
+		t.Fatalf("files = %q, want %q", got, want)
+	}
+	if _, moves, skips := previewFilePlan(t, addr, library, root, "organize", ""); len(moves)+len(skips) != 0 {
+		t.Fatalf("second plan = %#v, skips %v; want no changes", moves, skips)
+	}
+}

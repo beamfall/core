@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	"golang.org/x/text/unicode/norm"
+
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
@@ -206,13 +208,13 @@ func (s *Store) resolveFileUnitLocked(
 	}
 
 	rules := buildMergedCompanionRules(spec, interactiveSidecars)
-	lowerBase := strings.ToLower(base)
-	lowerStem := strings.ToLower(stem)
-	stemRunes := len([]rune(stem))
+	lowerBase := strings.ToLower(norm.NFC.String(base))
+	lowerStem := strings.ToLower(norm.NFC.String(stem))
+	stemRunes := len([]rune(norm.NFC.String(stem)))
 	allowFolderFixed := distinctMediaCount <= 1
 	var longerMedia []string
 	for path := range catalogedInDir {
-		name := strings.ToLower(filepath.Base(path))
+		name := strings.ToLower(norm.NFC.String(filepath.Base(path)))
 		if len(strings.TrimSuffix(name, filepath.Ext(name))) > len(lowerStem) {
 			longerMedia = append(longerMedia, name)
 		}
@@ -220,7 +222,7 @@ func (s *Store) resolveFileUnitLocked(
 
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == managedFileTrashDir || strings.EqualFold(name, base) || entry.IsDir() {
+		if name == managedFileTrashDir || strings.EqualFold(norm.NFC.String(name), norm.NFC.String(base)) || entry.IsDir() {
 			continue
 		}
 		info, lstatErr := root.Lstat(name)
@@ -228,11 +230,7 @@ func (s *Store) resolveFileUnitLocked(
 			continue
 		}
 		fullPath := filepath.Join(dir, name)
-		key := fullPath
-		if foldCase {
-			key = strings.ToLower(key)
-		}
-		if catalogedInDir[key] {
+		if catalogedInDir[nameKey(fullPath, foldCase, true)] {
 			continue
 		}
 
@@ -288,7 +286,15 @@ func buildMergedCompanionRules(spec *sdk.FileManagementSpec, interactiveSidecars
 			}
 			fixed := make([]string, 0, len(c.FixedNames))
 			for _, f := range c.FixedNames {
-				fixed = append(fixed, strings.ToLower(f))
+				f = strings.ToLower(f)
+				if filepath.Ext(f) != "" || len(exts) == 0 {
+					fixed = append(fixed, f)
+					continue
+				}
+				// A name without an extension stands for each declared one.
+				for _, ext := range exts {
+					fixed = append(fixed, f+ext)
+				}
 			}
 			rules = append(rules, companionRule{
 				kind:            c.Kind,
@@ -344,6 +350,7 @@ func matchCompanionEntry(
 	rules []companionRule,
 	allowFolderFixed bool,
 ) (FileUnitCompanion, bool) {
+	name = norm.NFC.String(name)
 	lowerName := strings.ToLower(name)
 	if lowerName == lowerBase {
 		return FileUnitCompanion{}, false
@@ -497,11 +504,7 @@ func catalogedMediaInDirSQL(ctx context.Context, q rowsQueryer, libraryID Librar
 		if !sameDir {
 			continue
 		}
-		key := cleanP
-		if foldCase {
-			key = strings.ToLower(key)
-		}
-		paths[key] = true
+		paths[nameKey(cleanP, foldCase, true)] = true
 		mediaIDs[mediaID] = true
 	}
 	if err := rows.Err(); err != nil {
@@ -528,6 +531,10 @@ type companionMovePlan struct {
 	oldRel  string
 	newRel  string
 	move    managedMove
+	// rewrite marks a companion that names the media file inside itself.
+	rewrite bool
+	// info is the file the plan listed; apply moves no other.
+	info os.FileInfo
 }
 
 func (s *Store) planCompanionMoves(unit FileUnit, newMediaPath, destRoot string) ([]companionMovePlan, error) {

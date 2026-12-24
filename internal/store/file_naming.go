@@ -8,11 +8,13 @@ import (
 	"github.com/beamfall/plugin-sdk/filetemplate"
 )
 
-// fileOpSkip is the file plan action for an item the naming preset has no name
-// for. It keeps its current name.
+// fileOpSkip is the file plan action for an item that keeps its current name,
+// because the naming preset has none for it or its new name is taken.
 const fileOpSkip = "skip"
 
 const fileSkipReason = "the naming preset has no name for this item; it keeps its current name"
+
+const fileTargetTakenReason = "it keeps its current name, because another file already has or takes the name "
 
 const fileMisreadReason = "a scan would read the preset's name for this item as a different item; it keeps its current name"
 

@@ -59,12 +59,54 @@ SHALL have none.
 
 A file that keeps its path SHALL hold it whatever order the files are read in.
 With the policy that trashes an existing target, a target that is the current
-path of a file in the plan SHALL be a conflict instead.
+path of a file in the plan SHALL be a conflict instead. Two paths SHALL count as
+one name where the volume holding them treats them as one, in case and in
+Unicode form, judged for each folder's own volume. Where that cannot be
+observed, names equal after case folding and normalisation SHALL count as one.
 
 #### Scenario: The target is a skipped file
 
 - **WHEN** one file's new name is the path of a file the plan skips
 - **THEN** the plan reports a conflict and trashes nothing
+
+#### Scenario: The kept name differs only in Unicode form
+
+- **WHEN** a kept file is named in decomposed form, and another file's new name is the composed form
+- **THEN** the plan reports a conflict and trashes nothing
+
+### Requirement: A file does not collide with itself
+
+A file whose new name reaches its own directory entry SHALL NOT be a collision.
+A name that already matches after normalisation SHALL give no action, and one
+that differs in case SHALL be a rename. A folder already on disk SHALL keep its
+spelling. A second hard link to the file is another entry and SHALL collide.
+
+#### Scenario: Case-only rename
+
+- **WHEN** a file's new name differs from its name only in case
+- **THEN** every collision policy renames it, and undo restores the old name
+
+### Requirement: Companions are listed, then moved as listed
+
+The preview SHALL list each companion a file takes along, once for the plan, and
+the apply SHALL move exactly those. A listed companion that is gone or changed
+SHALL stop the apply before any file moves. A companion whose new name is taken
+SHALL be a conflict in the preview, or a kept file under the skip policy.
+
+#### Scenario: A folder file shared by several items
+
+- **WHEN** a plan moves every item out of a folder that holds one shared folder file
+- **THEN** the preview does not list that file, and the apply leaves it in place
+
+### Requirement: A colliding file kept by the skip policy is reported
+
+With the skip policy, a file kept because its new name is taken SHALL be shown
+with a reason that names the taken path.
+
+#### Scenario: The name is taken
+
+- **WHEN** the policy is skip and a file's new name already exists
+- **THEN** the plan lists the file as kept, with the reason
 
 ### Requirement: The preview is the rename
 

@@ -313,14 +313,7 @@ func (s *Store) auditLibraryDiskHygieneLocked(
 	}
 
 	// Build cataloged media path map and check duplicates & tag-drift.
-	foldCase := len(roots) > 0 && s.managedPathFoldsCase(roots[0])
-	normKey := func(p string) string {
-		c := filepath.Clean(p)
-		if foldCase {
-			return strings.ToLower(c)
-		}
-		return c
-	}
+	normKey := s.newPlanPaths().lexicalKey
 
 	catalogedPaths := map[string]MediaID{}
 	oshashMedia := map[string][]struct {
@@ -715,6 +708,11 @@ type FilePlanAction struct {
 	TrashExisting bool              `json:"trashExisting,omitempty"`
 	Conflict      bool              `json:"conflict,omitempty"`
 	ConflictMsg   string            `json:"conflictMsg,omitempty"`
+
+	// companionMoves are the moves behind Companions, and displaced is the file
+	// TrashExisting replaces. Apply uses these and never looks for others.
+	companionMoves []companionMovePlan
+	displaced      plannedEntry
 }
 
 // FilePlan is the deterministic dry-run output of FilePlanPreview.
@@ -755,11 +753,21 @@ func computeFilePlanHash(plan FilePlan) (string, error) {
 		Kind           FilePlanKind     `json:"kind"`
 		Actions        []FilePlanAction `json:"actions"`
 		PruneEmptyDirs bool             `json:"pruneEmptyDirs,omitempty"`
+		Files          []string         `json:"files,omitempty"`
 	}{
 		LibraryID:      plan.LibraryID,
 		Kind:           plan.Kind,
 		Actions:        plan.Actions,
 		PruneEmptyDirs: plan.pruneEmptyDirs,
+	}
+	// A companion or replaced file that changed makes the preview stale.
+	for _, act := range plan.Actions {
+		for _, c := range act.companionMoves {
+			payload.Files = append(payload.Files, fileStamp(c.oldPath, c.info), c.newPath)
+		}
+		if act.TrashExisting {
+			payload.Files = append(payload.Files, fileStamp(act.displaced.path, act.displaced.info))
+		}
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -830,7 +838,7 @@ func (s *Store) buildFilePlanLocked(
 		if len(req.Renames) == 0 {
 			return FilePlan{}, ValidationError("at least one rename is required")
 		}
-		seenTargets := map[string]bool{}
+		paths, names := s.newPlanPaths(), newPlannedNames()
 		for _, r := range req.Renames {
 			if err := validateManagedName(r.Name); err != nil {
 				return FilePlan{}, err
@@ -850,40 +858,54 @@ func (s *Store) buildFilePlanLocked(
 				continue
 			}
 			var mediaID MediaID
-			var compPaths []string
+			var unit FileUnit
 			if src.Kind == "file" {
 				if id, _, mErr := s.mediaForManagedFilePath(ctx, req.LibraryID, src.Path); mErr == nil {
 					mediaID = id
 				}
-				unit, uErr := s.resolveFileUnitLocked(ctx, q, req.LibraryID, src.Path, spec, nil)
-				if uErr != nil {
-					return FilePlan{}, uErr
-				}
-				for _, c := range unit.Companions {
-					compPaths = append(compPaths, c.Path)
+				// Only a cataloged file takes companions along.
+				if mediaID != "" {
+					unit, err = s.resolveFileUnitLocked(ctx, q, req.LibraryID, src.Path, spec, nil)
+					if err != nil {
+						return FilePlan{}, err
+					}
 				}
 			}
-			conflict := false
+			current, err := paths.onDisk(root, src.Path)
+			if err != nil {
+				return FilePlan{}, err
+			}
+			existing, err := paths.onDisk(root, target)
+			if err != nil {
+				return FilePlan{}, err
+			}
+			companions, problem, err := paths.planCompanions(unit, target, root, root, names)
+			if err != nil {
+				return FilePlan{}, err
+			}
 			conflictMsg := ""
-			if seenTargets[target] {
-				conflict = true
+			key := paths.key(target)
+			if _, taken := names.targets[key]; taken {
 				conflictMsg = "duplicate rename target in batch: " + target
-			} else if _, stErr := os.Lstat(target); stErr == nil {
-				conflict = true
+			} else if existing.info != nil && !existing.is(current) {
 				conflictMsg = "rename target already exists: " + target
+			} else {
+				conflictMsg = problem
 			}
-			seenTargets[target] = true
-			if conflict {
+			names.targets[key] = mediaID
+			paths.claim(companions, mediaID, names, conflictMsg == "")
+			if conflictMsg != "" {
 				plan.HasConflicts = true
 			}
 			plan.Actions = append(plan.Actions, FilePlanAction{
-				Op:          "rename",
-				MediaID:     mediaID,
-				SourcePath:  src.Path,
-				TargetPath:  target,
-				Companions:  compPaths,
-				Conflict:    conflict,
-				ConflictMsg: conflictMsg,
+				Op:             "rename",
+				MediaID:        mediaID,
+				SourcePath:     src.Path,
+				TargetPath:     target,
+				Companions:     companionPaths(companions),
+				Conflict:       conflictMsg != "",
+				ConflictMsg:    conflictMsg,
+				companionMoves: companions,
 			})
 		}
 
@@ -897,25 +919,39 @@ func (s *Store) buildFilePlanLocked(
 			return FilePlan{}, err
 		}
 		plan.HasConflicts = mp.HasConflicts
-		sidecarsByMedia := map[string][]string{}
 		for _, item := range mp.Items {
-			if item.Kind == "sidecar" && item.MediaID != "" {
-				sidecarsByMedia[item.MediaID] = append(sidecarsByMedia[item.MediaID], item.SourcePath)
-			}
-		}
-		for _, item := range mp.Items {
-			if item.Kind == "sidecar" {
+			if item.Kind != "sidecar" {
+				plan.Actions = append(plan.Actions, FilePlanAction{
+					Op:          "move",
+					MediaID:     MediaID(item.MediaID),
+					SourcePath:  item.SourcePath,
+					TargetPath:  item.DestinationPath,
+					Conflict:    item.Conflict,
+					ConflictMsg: item.ConflictReason,
+				})
 				continue
 			}
-			plan.Actions = append(plan.Actions, FilePlanAction{
-				Op:          "move",
-				MediaID:     MediaID(item.MediaID),
-				SourcePath:  item.SourcePath,
-				TargetPath:  item.DestinationPath,
-				Companions:  sidecarsByMedia[item.MediaID],
-				Conflict:    item.Conflict,
-				ConflictMsg: item.ConflictReason,
+			// The plan lists each file's sidecars right after it.
+			if item.MediaID == "" || len(plan.Actions) == 0 {
+				continue
+			}
+			act := &plan.Actions[len(plan.Actions)-1]
+			info, stErr := os.Lstat(item.SourcePath)
+			if stErr != nil {
+				return FilePlan{}, stErr
+			}
+			act.companionMoves = append(act.companionMoves, companionMovePlan{
+				oldPath: item.SourcePath,
+				newPath: item.DestinationPath,
+				oldRel:  filepath.Base(item.SourcePath),
+				newRel:  filepath.Base(item.DestinationPath),
+				info:    info,
 			})
+			act.Companions = append(act.Companions, item.SourcePath)
+			if item.Conflict && !act.Conflict {
+				act.Conflict = true
+				act.ConflictMsg = item.ConflictReason + ": " + item.DestinationPath
+			}
 		}
 
 	case FilePlanOrganize:
@@ -959,19 +995,17 @@ func (s *Store) buildFilePlanLocked(
 				if m.conflict {
 					plan.HasConflicts = true
 				}
-				var comps []string
-				for _, c := range m.companions {
-					comps = append(comps, c.oldPath)
-				}
 				plan.Actions = append(plan.Actions, FilePlanAction{
-					Op:            "move",
-					MediaID:       m.mediaID,
-					SourcePath:    m.oldPath,
-					TargetPath:    m.newPath,
-					Companions:    comps,
-					TrashExisting: m.trashExisting,
-					Conflict:      m.conflict,
-					ConflictMsg:   m.conflictMsg,
+					Op:             "move",
+					MediaID:        m.mediaID,
+					SourcePath:     m.oldPath,
+					TargetPath:     m.newPath,
+					Companions:     companionPaths(m.companions),
+					TrashExisting:  m.trashExisting,
+					Conflict:       m.conflict,
+					ConflictMsg:    m.conflictMsg,
+					companionMoves: m.companions,
+					displaced:      m.target,
 				})
 			}
 			for _, m := range skipped {
@@ -1292,11 +1326,23 @@ func (s *Store) FilePlanApply(
 			}
 		}
 		plan.Actions = filtered
+		// Excluding one of two files that wanted a name frees it for the other.
+		paths := s.newPlanPaths()
 		targetCounts := make(map[string]int, len(plan.Actions))
 		for _, act := range plan.Actions {
 			if act.TargetPath != "" {
-				targetCounts[filepath.Clean(act.TargetPath)]++
+				targetCounts[paths.key(act.TargetPath)]++
 			}
+			for _, c := range act.companionMoves {
+				targetCounts[paths.key(c.newPath)]++
+			}
+		}
+		free := func(target string) bool {
+			if targetCounts[paths.key(target)] > 1 {
+				return false
+			}
+			_, stErr := os.Lstat(target) //nolint:gosec // Confined to a library root by the planner.
+			return errors.Is(stErr, os.ErrNotExist)
 		}
 		for i := range plan.Actions {
 			act := &plan.Actions[i]
@@ -1306,12 +1352,12 @@ func (s *Store) FilePlanApply(
 			if (strings.HasPrefix(act.ConflictMsg, "duplicate rename target in batch:") ||
 				strings.HasPrefix(act.ConflictMsg, "duplicate destination path in batch") ||
 				strings.HasPrefix(act.ConflictMsg, "intra-media version/part collision at ") ||
-				strings.HasPrefix(act.ConflictMsg, "multiple media items target the same path: ")) &&
-				targetCounts[filepath.Clean(act.TargetPath)] <= 1 {
-				if _, stErr := os.Lstat(act.TargetPath); errors.Is(stErr, os.ErrNotExist) {
-					act.Conflict = false
-					act.ConflictMsg = ""
-				}
+				strings.HasPrefix(act.ConflictMsg, "multiple media items target the same path: ") ||
+				strings.HasPrefix(act.ConflictMsg, companionBatchMsg)) &&
+				free(act.TargetPath) &&
+				!slices.ContainsFunc(act.companionMoves, func(c companionMovePlan) bool { return !free(c.newPath) }) {
+				act.Conflict = false
+				act.ConflictMsg = ""
 			}
 		}
 	}
@@ -1432,77 +1478,77 @@ func (s *Store) FilePlanApply(
 			}
 			if act.MediaID != "" {
 				if act.TrashExisting {
-					if _, stErr := os.Lstat(act.TargetPath); stErr == nil {
-						trID, idErr := newManagedTrashID()
-						if idErr != nil {
-							rollbackAll()
-							return BulkOpBatch{}, nil, idErr
-						}
-						trRoot := managedTrashRoot(dstRoot)
-						if trErr := refuseManagedTrashAncestorSymlinks(trRoot); trErr != nil {
-							rollbackAll()
-							return BulkOpBatch{}, nil, trErr
-						}
-						trDir := filepath.Join(trRoot, trID)
-						trPath := filepath.Join(trDir, managedTrashEntryName)
-						trMV, pErr := s.prepareManagedMove(act.TargetPath, trPath)
-						if pErr != nil {
-							rollbackAll()
-							return BulkOpBatch{}, nil, pErr
-						}
-						if err := os.MkdirAll(trDir, 0o700); err != nil {
-							rollbackAll()
-							return BulkOpBatch{}, nil, err
-						}
-						if wErr := writeManagedTrashManifest(trDir, managedTrashManifest{
-							ID:           trID,
-							OriginalPath: act.TargetPath,
-							TrashPath:    trPath,
-							Kind:         "file",
-							DeletedAt:    now.UTC(),
-						}); wErr != nil {
-							_ = os.RemoveAll(trDir)
-							rollbackAll()
-							return BulkOpBatch{}, nil, wErr
-						}
-						if err := executeManagedMove(trMV, act.TargetPath, trPath); err != nil {
-							_ = os.RemoveAll(trDir)
-							rollbackAll()
-							return BulkOpBatch{}, nil, err
-						}
-						trashedActions = append(trashedActions, trashedAction{
-							trashID: trID, originalPath: act.TargetPath, trashPath: trPath, trashDir: trDir, move: trMV,
-						})
-						if mErr := markManagedMediaMissingTx(ctx, tx, act.TargetPath, "file", s.managedPathFoldsCase(act.TargetPath), now); mErr != nil {
-							rollbackAll()
-							return BulkOpBatch{}, nil, mErr
-						}
-						trPrior, mErr := json.Marshal(pathItemTrashState{
-							TrashID:   trID,
-							Root:      dstRoot,
-							LibraryID: destLib,
-							Kind:      "file",
-						})
-						if mErr != nil {
-							rollbackAll()
-							return BulkOpBatch{}, nil, mErr
-						}
-						if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "trash", act.TargetPath, trPath, trPrior); err != nil {
-							rollbackAll()
-							return BulkOpBatch{}, nil, err
-						}
-						pathSeq++
+					existing := act.displaced.path
+					if err := checkPlannedFile("the file to replace", existing, act.displaced.info); err != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, err
 					}
+					trID, idErr := newManagedTrashID()
+					if idErr != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, idErr
+					}
+					trRoot := managedTrashRoot(dstRoot)
+					if trErr := refuseManagedTrashAncestorSymlinks(trRoot); trErr != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, trErr
+					}
+					trDir := filepath.Join(trRoot, trID)
+					trPath := filepath.Join(trDir, managedTrashEntryName)
+					trMV, pErr := s.prepareManagedMove(existing, trPath)
+					if pErr != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, pErr
+					}
+					if err := os.MkdirAll(trDir, 0o700); err != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, err
+					}
+					if wErr := writeManagedTrashManifest(trDir, managedTrashManifest{
+						ID:           trID,
+						OriginalPath: existing,
+						TrashPath:    trPath,
+						Kind:         "file",
+						DeletedAt:    now.UTC(),
+					}); wErr != nil {
+						_ = os.RemoveAll(trDir)
+						rollbackAll()
+						return BulkOpBatch{}, nil, wErr
+					}
+					if err := executeManagedMove(trMV, existing, trPath); err != nil {
+						_ = os.RemoveAll(trDir)
+						rollbackAll()
+						return BulkOpBatch{}, nil, err
+					}
+					trashedActions = append(trashedActions, trashedAction{
+						trashID: trID, originalPath: existing, trashPath: trPath, trashDir: trDir, move: trMV,
+					})
+					if mErr := markManagedMediaMissingTx(ctx, tx, existing, "file", s.managedPathFoldsCase(existing), now); mErr != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, mErr
+					}
+					trPrior, mErr := json.Marshal(pathItemTrashState{
+						TrashID:   trID,
+						Root:      dstRoot,
+						LibraryID: destLib,
+						Kind:      "file",
+					})
+					if mErr != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, mErr
+					}
+					if err := appendBatchPathItemTx(ctx, tx, batchID, pathSeq, "trash", existing, trPath, trPrior); err != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, err
+					}
+					pathSeq++
 				}
-				unit, uErr := s.resolveFileUnitLocked(ctx, tx, req.LibraryID, act.SourcePath, spec, nil)
-				if uErr != nil {
-					rollbackAll()
-					return BulkOpBatch{}, nil, uErr
-				}
-				comps, cErr := s.planCompanionMoves(unit, act.TargetPath, dstRoot)
-				if cErr != nil {
-					rollbackAll()
-					return BulkOpBatch{}, nil, cErr
+				// Move exactly what the preview listed.
+				for _, c := range act.companionMoves {
+					if err := checkPlannedFile("a companion file", c.oldPath, c.info); err != nil {
+						rollbackAll()
+						return BulkOpBatch{}, nil, err
+					}
 				}
 				om := organizeMove{
 					mediaID:    act.MediaID,
@@ -1510,7 +1556,7 @@ func (s *Store) FilePlanApply(
 					newPath:    act.TargetPath,
 					owningRoot: srcRoot,
 					destRoot:   dstRoot,
-					companions: comps,
+					companions: act.companionMoves,
 				}
 				prep, pErr := s.prepareFileMoves([]organizeMove{om})
 				if pErr != nil {
@@ -1540,25 +1586,22 @@ func (s *Store) FilePlanApply(
 					if c.oldRel != c.newRel && c.oldRel != "" && c.newRel != "" {
 						renamedRels = append(renamedRels, [2]string{c.oldRel, c.newRel})
 					}
-					for _, uc := range unit.Companions {
-						if uc.Path == c.oldPath && (uc.RewritePaths || strings.EqualFold(filepath.Ext(c.newPath), ".zip")) {
-							cwRoot, oErr := openTagParent(ctx, tx, destLib, c.newPath)
-							if oErr != nil {
-								rollbackAll()
-								return BulkOpBatch{}, nil, oErr
-							}
-							origBytes, changed, rwErr := tagwrite.RewriteCompanionPaths(ctx, cwRoot, filepath.Base(c.newPath), filepath.Base(act.SourcePath), filepath.Base(act.TargetPath), tagwrite.WriteOptions{PreserveTimestamps: true, Journal: &journal})
-							_ = cwRoot.Close()
-							if rwErr != nil {
-								rollbackAll()
-								return BulkOpBatch{}, nil, rwErr
-							}
-							if changed {
-								compRewrites = append(compRewrites, companionRewriteState{
-									OldPath: c.oldPath, OrigBytes: origBytes,
-								})
-							}
-							break
+					if c.rewrite {
+						cwRoot, oErr := openTagParent(ctx, tx, destLib, c.newPath)
+						if oErr != nil {
+							rollbackAll()
+							return BulkOpBatch{}, nil, oErr
+						}
+						origBytes, changed, rwErr := tagwrite.RewriteCompanionPaths(ctx, cwRoot, filepath.Base(c.newPath), filepath.Base(act.SourcePath), filepath.Base(act.TargetPath), tagwrite.WriteOptions{PreserveTimestamps: true, Journal: &journal})
+						_ = cwRoot.Close()
+						if rwErr != nil {
+							rollbackAll()
+							return BulkOpBatch{}, nil, rwErr
+						}
+						if changed {
+							compRewrites = append(compRewrites, companionRewriteState{
+								OldPath: c.oldPath, OrigBytes: origBytes,
+							})
 						}
 					}
 				}
@@ -2332,7 +2375,11 @@ func (s *Store) replayPathItemsUndoTx(ctx context.Context, tx *sql.Tx, items []o
 				_ = parentRoot.Close()
 				return reverted, outDirs, undoMoves, pErr
 			}
-			if err := parentRoot.Mkdir(dirBase, 0o750); err != nil && !errors.Is(err, os.ErrExist) {
+			err := parentRoot.Mkdir(dirBase, 0o750)
+			if errors.Is(err, os.ErrExist) && removeRespelledFolder(parentRoot, dirBase) {
+				err = parentRoot.Mkdir(dirBase, 0o750)
+			}
+			if err != nil && !errors.Is(err, os.ErrExist) {
 				_ = parentRoot.Close()
 				return reverted, outDirs, undoMoves, err
 			}

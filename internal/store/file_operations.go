@@ -212,6 +212,11 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 		if !m.trashExisting {
 			continue
 		}
+		existing := m.target.path
+		if err := checkPlannedFile("the file to replace", existing, m.target.info); err != nil {
+			rollbackTrashed()
+			return BulkOpBatch{}, err
+		}
 		trID, trErr := newManagedTrashID()
 		if trErr != nil {
 			rollbackTrashed()
@@ -224,7 +229,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 		}
 		trDir := filepath.Join(trRoot, trID)
 		trPath := filepath.Join(trDir, managedTrashEntryName)
-		mv, prepErr := s.prepareManagedMove(m.newPath, trPath)
+		mv, prepErr := s.prepareManagedMove(existing, trPath)
 		if prepErr != nil {
 			rollbackTrashed()
 			return BulkOpBatch{}, prepErr
@@ -235,7 +240,7 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 		}
 		manifest := managedTrashManifest{
 			ID:           trID,
-			OriginalPath: m.newPath,
+			OriginalPath: existing,
 			TrashPath:    trPath,
 			Kind:         "file",
 			DeletedAt:    now.UTC(),
@@ -245,14 +250,14 @@ func (s *Store) OrganizeApplyWithOptions(ctx context.Context, libraryID LibraryI
 			rollbackTrashed()
 			return BulkOpBatch{}, err
 		}
-		if err := executeManagedMove(mv, m.newPath, trPath); err != nil {
+		if err := executeManagedMove(mv, existing, trPath); err != nil {
 			_ = os.RemoveAll(trDir)
 			rollbackTrashed()
 			return BulkOpBatch{}, err
 		}
 		trashedList = append(trashedList, trashedExisting{
 			trashID:      trID,
-			originalPath: m.newPath,
+			originalPath: existing,
 			trashPath:    trPath,
 			trashDir:     trDir,
 			move:         mv,
@@ -562,6 +567,12 @@ type organizeMove struct {
 	conflict      bool
 	conflictMsg   string
 	trashExisting bool
+	// current and target are what oldPath and the wanted name reached on disk
+	// when the plan was made. respells is set when both are one entry, so the
+	// move only changes how its name is spelled.
+	current  plannedEntry
+	target   plannedEntry
+	respells bool
 }
 
 func normalizeOrganizeOptions(opts OrganizeOptions) (OrganizeOptions, error) {
@@ -835,20 +846,17 @@ func (s *Store) organizePlanWithOptionsLocked(
 	}
 	metaCache := make(map[MediaID]mediaMeta)
 
-	// Track occupied target paths for collision detection (both intra-media
-	// multi-version/part collisions and cross-media collisions).
-	foldCase := len(roots) > 0 && s.managedPathFoldsCase(roots[0])
-	normKey := func(p string) string {
-		c := filepath.Clean(p)
-		if foldCase {
-			return strings.ToLower(c)
-		}
-		return c
-	}
-
+	paths := s.newPlanPaths()
+	names := newPlannedNames()
+	plannedTargets := names.targets
 	// Name every file first. One that keeps its path holds it whatever the row
 	// order, so no other file is planned onto it.
-	plannedTargets := make(map[string]MediaID)
+	holders := make(map[string]int)
+	hold := func(path string, id MediaID) {
+		key := paths.key(path)
+		holders[key]++
+		plannedTargets[key] = id
+	}
 	moves := make([]organizeMove, 0, len(fileRows))
 
 	for _, r := range fileRows {
@@ -921,12 +929,12 @@ func (s *Store) organizePlanWithOptionsLocked(
 		keep := organizeMove{mediaID: r.id, title: r.title, oldPath: r.oldPath, newPath: r.oldPath}
 		if skip {
 			keep.conflictMsg = fileSkipReason
-			plannedTargets[normKey(r.oldPath)] = r.id
+			hold(r.oldPath, r.id)
 			skipped = append(skipped, keep)
 			continue
 		}
 		if rel == "" {
-			plannedTargets[normKey(r.oldPath)] = r.id
+			hold(r.oldPath, r.id)
 			continue
 		}
 
@@ -947,8 +955,13 @@ func (s *Store) organizePlanWithOptionsLocked(
 		if err := assertUnderRoot(destRoot, newPath); err != nil {
 			return nil, nil, err
 		}
-		if filepath.Clean(newPath) == filepath.Clean(r.oldPath) {
-			plannedTargets[normKey(newPath)] = r.id
+		newPath = paths.spell(destRoot, newPath)
+		current, err := paths.onDisk(owningRoot, r.oldPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		if sameName(newPath, r.oldPath) || sameName(newPath, current.path) {
+			hold(r.oldPath, r.id)
 			continue
 		}
 		// A preset's name must read back as the same item. A template written by
@@ -961,10 +974,19 @@ func (s *Store) organizePlanWithOptionsLocked(
 			}
 			if !nameKeepsIdentity(parse, r.oldPath, newPath, meta.fields, part) {
 				keep.conflictMsg = fileMisreadReason
-				plannedTargets[normKey(r.oldPath)] = r.id
+				hold(r.oldPath, r.id)
 				skipped = append(skipped, keep)
 				continue
 			}
+		}
+		target, err := paths.onDisk(destRoot, newPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		// A file changing only the spelling of its own name already holds it.
+		respells := target.is(current)
+		if respells {
+			hold(r.oldPath, r.id)
 		}
 		moves = append(moves, organizeMove{
 			mediaID:    r.id,
@@ -973,92 +995,114 @@ func (s *Store) organizePlanWithOptionsLocked(
 			newPath:    newPath,
 			owningRoot: owningRoot,
 			destRoot:   destRoot,
+			current:    current,
+			target:     target,
+			respells:   respells,
 		})
 	}
 
 	moving := make(map[string]bool, len(moves))
-	for _, m := range moves {
-		moving[normKey(m.oldPath)] = true
+	units := make([]FileUnit, len(moves))
+	for i, m := range moves {
+		units[i], err = s.resolveFileUnitLocked(ctx, q, libraryID, m.oldPath, opts.Spec, owner.InteractiveSidecars)
+		if err != nil {
+			return nil, nil, err
+		}
+		moving[paths.key(m.oldPath)] = true
+		for _, c := range units[i].Companions {
+			moving[paths.key(c.Path)] = true
+		}
 	}
 	plan = make([]organizeMove, 0, len(moves))
-	for _, m := range moves {
-		newPath, destRoot := m.newPath, m.destRoot
+	for i, m := range moves {
 		// Collision detection: intra-batch (including intra-media multi-version/part)
 		// and existing on-disk targets.
-		key := normKey(newPath)
+		key := paths.key(m.newPath)
 		batchOwner, inBatch := plannedTargets[key]
-		_, statErr := os.Lstat(newPath)
-		onDisk := statErr == nil
-		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-			return nil, nil, statErr
+		if m.respells {
+			inBatch = holders[key] > 1
 		}
+		onDisk := m.target.info != nil && !m.respells
 
-		conflict := false
 		conflictMsg := ""
-		trashExisting := false
-
 		if inBatch || onDisk {
 			switch opts.CollisionPolicy {
 			case OrganizeCollisionSkip:
+				skipped = append(skipped, m.keptInPlace(fileTargetTakenReason+m.newPath))
+				hold(m.oldPath, m.mediaID)
 				continue
 			case OrganizeCollisionSuffix:
-				suffixed, ok := findFreeSuffixedPath(newPath, destRoot, normKey, plannedTargets)
+				// An earlier plan already gave it a free suffix.
+				if isSuffixedFrom(m.current.path, m.newPath) {
+					hold(m.oldPath, m.mediaID)
+					continue
+				}
+				suffixed, ok := findFreeSuffixedPath(m.newPath, m.destRoot, paths.key, plannedTargets)
 				if !ok {
-					conflict = true
-					conflictMsg = "could not allocate unique suffixed path for " + newPath
+					conflictMsg = "could not allocate unique suffixed path for " + m.newPath
 				} else {
-					newPath = suffixed
-					key = normKey(newPath)
+					m.newPath = suffixed
+					key = paths.key(suffixed)
 				}
 			case OrganizeCollisionTrashExisting:
-				if inBatch {
-					conflict = true
-					if batchOwner == m.mediaID {
-						conflictMsg = "intra-media version/part collision at " + newPath
-					} else {
-						conflictMsg = "multiple media items target the same path: " + newPath
-					}
-				} else if moving[key] {
+				switch {
+				case inBatch && batchOwner == m.mediaID:
+					conflictMsg = "intra-media version/part collision at " + m.newPath
+				case inBatch:
+					conflictMsg = "multiple media items target the same path: " + m.newPath
+				case moving[key] || moving[paths.key(m.target.path)]:
 					// Trashing it would lose a file this plan is renaming.
-					conflict = true
-					conflictMsg = "organize target is the current path of a file this plan moves: " + newPath
-				} else if onDisk {
-					trashExisting = true
+					conflictMsg = "organize target is the current path of a file this plan moves: " + m.newPath
+				case !m.target.certain || !m.target.info.Mode().IsRegular():
+					conflictMsg = "organize target exists and cannot be identified as a file to trash: " + m.newPath
+				default:
+					if _, held := plannedTargets[paths.key(m.target.path)]; held {
+						conflictMsg = "multiple media items target the same path: " + m.newPath
+					} else {
+						m.trashExisting = true
+					}
 				}
 			default: // OrganizeCollisionFail
-				conflict = true
-				if inBatch && batchOwner == m.mediaID {
-					conflictMsg = "intra-media version/part collision at " + newPath
-				} else if inBatch {
-					conflictMsg = "multiple media items target the same path: " + newPath
-				} else {
-					conflictMsg = "organize target already exists: " + newPath
+				switch {
+				case inBatch && batchOwner == m.mediaID:
+					conflictMsg = "intra-media version/part collision at " + m.newPath
+				case inBatch:
+					conflictMsg = "multiple media items target the same path: " + m.newPath
+				default:
+					conflictMsg = "organize target already exists: " + m.newPath
 				}
 			}
 		}
 
-		plannedTargets[key] = m.mediaID
-
-		unit, unitErr := s.resolveFileUnitLocked(ctx, q, libraryID, m.oldPath, opts.Spec, owner.InteractiveSidecars)
-		if unitErr != nil {
-			return nil, nil, unitErr
+		companions, problem, err := paths.planCompanions(units[i], m.newPath, m.owningRoot, m.destRoot, names)
+		if err != nil {
+			return nil, nil, err
 		}
-		var compPlans []companionMovePlan
-		if !conflict {
-			compPlans, err = s.planCompanionMoves(unit, newPath, destRoot)
-			if err != nil {
-				return nil, nil, err
+		if conflictMsg == "" && problem != "" {
+			if opts.CollisionPolicy == OrganizeCollisionSkip {
+				skipped = append(skipped, m.keptInPlace(problem+"; it keeps its current name"))
+				if !m.respells {
+					hold(m.oldPath, m.mediaID)
+				}
+				continue
 			}
+			conflictMsg = problem
+			m.trashExisting = false
 		}
+		plannedTargets[key] = m.mediaID
+		paths.claim(companions, m.mediaID, names, conflictMsg == "")
 
-		m.newPath = newPath
-		m.companions = compPlans
-		m.conflict = conflict
+		m.companions = companions
+		m.conflict = conflictMsg != ""
 		m.conflictMsg = conflictMsg
-		m.trashExisting = trashExisting
 		plan = append(plan, m)
 	}
 	return plan, skipped, nil
+}
+
+// keptInPlace is the skipped row of a file that stays where it is.
+func (m organizeMove) keptInPlace(reason string) organizeMove {
+	return organizeMove{mediaID: m.mediaID, title: m.title, oldPath: m.oldPath, newPath: m.oldPath, conflictMsg: reason}
 }
 
 func owningRootForPath(roots []string, path string) string {
@@ -1073,7 +1117,7 @@ func owningRootForPath(roots []string, path string) string {
 	return ""
 }
 
-func findFreeSuffixedPath(target, destRoot string, normKey func(string) string, planned map[string]MediaID) (string, bool) {
+func findFreeSuffixedPath(target, destRoot string, key func(string) string, planned map[string]MediaID) (string, bool) {
 	dir := filepath.Dir(target)
 	base := filepath.Base(target)
 	ext := filepath.Ext(base)
@@ -1083,7 +1127,7 @@ func findFreeSuffixedPath(target, destRoot string, normKey func(string) string, 
 		if err := assertUnderRoot(destRoot, cand); err != nil {
 			return "", false
 		}
-		if _, exists := planned[normKey(cand)]; exists {
+		if _, exists := planned[key(cand)]; exists {
 			continue
 		}
 		if _, err := os.Lstat(cand); errors.Is(err, os.ErrNotExist) {
