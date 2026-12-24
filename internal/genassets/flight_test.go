@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 )
 
 func TestAssetFlightDoesNotShareLeaderCancellation(t *testing.T) {
@@ -52,21 +51,23 @@ func (g *blockingSprites) SpriteSheets(context.Context, string, int, int, int, i
 }
 
 func TestConcurrentTrickplayGeneratesOnce(t *testing.T) {
-	gen := &blockingSprites{release: make(chan struct{})}
-	s, _, fp := newTestService(t, gen)
-	errs := make(chan error)
-	for range 2 {
-		go func() { errs <- s.GenerateTrickplay(context.Background(), "media-alpha") }()
-	}
-	// Wait until the second caller has joined or queued behind the first.
-	time.Sleep(200 * time.Millisecond)
-	close(gen.release)
-	for range 2 {
-		if err := <-errs; err == nil {
-			t.Fatal("want the generation failure")
+	synctest.Test(t, func(t *testing.T) {
+		gen := &blockingSprites{release: make(chan struct{})}
+		s, _, fp := newTestService(t, gen)
+		errs := make(chan error)
+		for range 2 {
+			go func() { errs <- s.GenerateTrickplay(context.Background(), "media-alpha") }()
 		}
-	}
-	if gen.spriteCalls != 1 {
-		t.Fatalf("sprite runs for %s = %d, want 1", fp, gen.spriteCalls)
-	}
+		// Both callers are blocked: one generating, the other waiting on it.
+		synctest.Wait()
+		close(gen.release)
+		for range 2 {
+			if err := <-errs; err == nil {
+				t.Fatal("want the generation failure")
+			}
+		}
+		if gen.spriteCalls != 1 {
+			t.Fatalf("sprite runs for %s = %d, want 1", fp, gen.spriteCalls)
+		}
+	})
 }
