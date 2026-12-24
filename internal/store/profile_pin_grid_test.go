@@ -195,3 +195,72 @@ func TestPINGridGuessBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A Profile may use one PIN for entry and Reveal, so the grid must not make a
+// search for the reveal PIN cheaper either.
+func TestPINGridGuessBudgetCoversReveal(t *testing.T) {
+	const pin = "246813"
+	setUp := func(t *testing.T, revealPIN string) (*Store, [][]string) {
+		t.Helper()
+		st := openSeeded(t)
+		if err := st.SetProfileEntryPIN(t.Context(), gridTestProfile, pin); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetProfileRevealPIN(t.Context(), gridTestProfile, revealPIN); err != nil {
+			t.Fatal(err)
+		}
+		grid, err := st.ProfilePINGrid(t.Context(), gridTestProfile, "tv-a")
+		if err != nil || grid == nil {
+			t.Fatal(grid, err)
+		}
+		return st, grid
+	}
+	for name, revealPIN := range map[string]string{"same PIN": pin, "other PIN": "Zx9Kq4T"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			st, grid := setUp(t, revealPIN)
+			// A correct Reveal neither counts nor gives guesses back.
+			for i := range pinGridDeviceGuessLimit {
+				if err := st.VerifyRevealPIN(ctx, gridTestProfile, "tv-a", revealPIN); err != nil {
+					t.Fatalf("correct reveal %d: %v", i, err)
+				}
+				if err := st.VerifyRevealPIN(ctx, gridTestProfile, "tv-a", wrongFromGrid(grid, pin, i)); !errors.Is(err, ErrRevealPINMismatch) {
+					t.Fatalf("reveal guess %d: %v", i, err)
+				}
+			}
+			// Right or wrong, a guess from the grid now gets the same answer, so
+			// the refusal does not say whether the two PINs match.
+			for _, attempt := range []string{pin, wrongFromGrid(grid, pin, 0)} {
+				if err := st.VerifyRevealPIN(ctx, gridTestProfile, "tv-a", attempt); !errors.Is(err, ErrProfilePINGuessLimit) {
+					t.Fatalf("over the budget: %v", err)
+				}
+			}
+			var verifier string
+			if err := st.catalogR.QueryRowContext(ctx, `SELECT value FROM server_config WHERE key = ?`,
+				profileEntryPINConfigKey(gridTestProfile)).Scan(&verifier); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.checkProfileEntryPIN(ctx, gridTestProfile, "tv-a", verifier, pin); !errors.Is(err, ErrProfilePINGuessLimit) {
+				t.Fatalf("entry after the budget went on Reveal: %v", err)
+			}
+			if grid, err := st.ProfilePINGrid(ctx, gridTestProfile, "tv-a"); err != nil || grid != nil {
+				t.Fatalf("a spent Device still gets the grid: %v, %v", grid, err)
+			}
+		})
+	}
+	t.Run("no grid", func(t *testing.T) {
+		ctx := t.Context()
+		st, grid := setUp(t, pin)
+		if err := st.removePINGrid(gridTestProfile); err != nil {
+			t.Fatal(err)
+		}
+		for i := range pinGridProfileGuessLimit + 1 {
+			if err := st.VerifyRevealPIN(ctx, gridTestProfile, "tv-a", wrongFromGrid(grid, pin, i)); !errors.Is(err, ErrRevealPINMismatch) {
+				t.Fatalf("guess %d: %v", i, err)
+			}
+		}
+		if err := st.VerifyRevealPIN(ctx, gridTestProfile, "tv-a", pin); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

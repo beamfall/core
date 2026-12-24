@@ -5477,9 +5477,9 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 			return nil, clientError("reveal attempts throttled")
 		}
 		pin := stringVar(req, "pin")
-		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, strings.TrimSpace(pin))
+		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, scope.DeviceID, strings.TrimSpace(pin))
 		if verifyErr != nil {
-			if errors.Is(verifyErr, store.ErrCredentialKDFBusy) {
+			if errors.Is(verifyErr, store.ErrCredentialKDFBusy) || errors.Is(verifyErr, store.ErrProfilePINGuessLimit) {
 				return nil, clientError("reveal attempts throttled")
 			}
 			if logErr := h.logActivity(ctx, scope, store.ActivityRevealDenied, "", "", ""); logErr != nil {

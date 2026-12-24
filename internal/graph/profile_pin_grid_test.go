@@ -2,11 +2,13 @@ package graph
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
@@ -80,5 +82,59 @@ func TestPINGridGuessBudgetFollowsTheDeviceAcrossSessions(t *testing.T) {
 	renewed := renewTVSession(t, st, "session-renewed")
 	if got := refusal("246813", renewed); got != "profile PIN guess limit throttled" {
 		t.Fatalf("renewed session = %q", got)
+	}
+}
+
+// Every check of the reveal PIN answers a spent grid budget with its ordinary
+// throttle, for the right PIN too.
+func TestRevealPINChecksShareTheGridGuessBudget(t *testing.T) {
+	for _, backoff := range []*store.AuthBackoff{&revealBackoff, &myDataExportBackoff, &myDataDeleteBackoff} {
+		saved := *backoff
+		backoff.FreeAttempts = 100
+		t.Cleanup(func() { *backoff = saved })
+	}
+	const pin = "246813"
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	if err := st.SetProfileEntryPIN(t.Context(), "profile-default", pin); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProfileRevealPIN(t.Context(), "profile-default", pin); err != nil {
+		t.Fatal(err)
+	}
+	grid, err := st.ProfilePINGrid(t.Context(), "profile-default", "device-tv")
+	if err != nil || grid == nil {
+		t.Fatal(grid, err)
+	}
+	wrong := grid[0][0] + pin[1:]
+	if grid[0][0] == pin[:1] {
+		wrong = grid[0][1] + pin[1:]
+	}
+	refusal := func(operation, pin string) string {
+		t.Helper()
+		_, errs := post(t, h, fmt.Sprintf(`{"query":%q,"variables":{"pin":%q}}`, operation, pin), authorizeViewer)
+		if len(errs) != 1 {
+			t.Fatalf("%s errors = %#v", operation, errs)
+		}
+		return errs[0].Message
+	}
+	const reveal = "mutation P($pin: String!){ reveal(pin: $pin) { revealed } }"
+	for i := range 10 {
+		if got := refusal(reveal, wrong); got != "reveal PIN mismatch" {
+			t.Fatalf("guess %d = %q", i, got)
+		}
+	}
+	for _, attempt := range []string{pin, wrong} {
+		if got := refusal(reveal, attempt); got != "reveal attempts throttled" {
+			t.Fatalf("over the budget = %q", got)
+		}
+		for _, operation := range []string{
+			"query P($pin: String!){ myEngagement(pin: $pin) { exportedAt } }",
+			`mutation P($pin: String!){ deleteMyEngagement(scope: "all", pin: $pin) { scope } }`,
+		} {
+			if got := refusal(operation, attempt); got != "reveal PIN attempts throttled" {
+				t.Fatalf("%s over the budget = %q", operation, got)
+			}
+		}
 	}
 }

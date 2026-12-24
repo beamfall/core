@@ -125,7 +125,7 @@ func TestProfileEntryPINIsSaltedAndIndependentFromReveal(t *testing.T) {
 	if err := st.VerifyProfileEntryPIN(ctx, a.ID, revealPIN); !errors.Is(err, ErrProfileEntryPINMismatch) {
 		t.Fatalf("Reveal PIN verified as entry PIN: %v", err)
 	}
-	if err := st.VerifyRevealPIN(ctx, a.ID, entryPIN); !errors.Is(err, ErrRevealPINMismatch) {
+	if err := st.VerifyRevealPIN(ctx, a.ID, "", entryPIN); !errors.Is(err, ErrRevealPINMismatch) {
 		t.Fatalf("entry PIN verified as Reveal PIN: %v", err)
 	}
 }

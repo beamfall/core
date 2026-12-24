@@ -2,7 +2,8 @@
 
 - [x] 1.1 Derive, store, backfill and serve the grid.
 - [x] 1.2 Budget grid-consistent guesses per Device under a per-Profile cap.
-- [x] 1.3 Publish wire contract 3.58.0.
+- [x] 1.3 Charge grid-consistent reveal PIN guesses to the same budgets.
+- [x] 1.4 Publish wire contract 3.58.0.
 
 ## 2. Verification
 

@@ -300,6 +300,17 @@ func pinGridBudgetSpent(ctx context.Context, q authAttemptQueryer, scope pinGrid
 // or none. Callers hold s.mu, and call storePINGrid after a success once their
 // own write transaction has ended.
 func (s *Store) checkProfileEntryPIN(ctx context.Context, profileID ProfileID, device DeviceID, verifier, pin string) error {
+	return s.underPINGridBudget(ctx, profileID, device, verifier, pin, func() error {
+		return verifyProfileEntryPINVerifier(ctx, verifier, pin)
+	})
+}
+
+// underPINGridBudget runs check, which tries pin against some PIN of the
+// Profile, under the guess budgets of the grid bound to its entry PIN
+// verifier. A guess the grid does not admit is free, so without a grid this is
+// check alone. A refusal depends on the grid and the budget only, never on
+// whether pin is right.
+func (s *Store) underPINGridBudget(ctx context.Context, profileID ProfileID, device DeviceID, verifier, pin string, check func() error) error {
 	var reserved int64
 	if pinGridAdmits(s.readPINGrid(profileID, verifier), pin) {
 		var err error
@@ -307,7 +318,7 @@ func (s *Store) checkProfileEntryPIN(ctx context.Context, profileID ProfileID, d
 			return err
 		}
 	}
-	err := verifyProfileEntryPINVerifier(ctx, verifier, pin)
+	err := check()
 	if reserved != 0 && (err == nil || errors.Is(err, ErrCredentialKDFBusy)) {
 		if _, releaseErr := s.eventsW.ExecContext(context.WithoutCancel(ctx),
 			`UPDATE auth_attempt SET success = 1 WHERE id = ?`, reserved); releaseErr != nil {
