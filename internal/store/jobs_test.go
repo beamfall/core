@@ -881,4 +881,15 @@ func TestRefuseJobDropsClaimEventAndAttemptCount(t *testing.T) {
 	if len(events) != 1 || events[0].Type != "queued" {
 		t.Fatalf("events = %#v, want only initial queued event", events)
 	}
+	// The live stream still ends every published claim, in order.
+	var published string
+	if err := st.eventsR.QueryRowContext(ctx, `
+		SELECT group_concat(kind, ' ') FROM (SELECT kind FROM event_outbox
+		WHERE aggregate_type = 'job' AND aggregate_id = 'job-refuse' ORDER BY rowid)
+	`).Scan(&published); err != nil {
+		t.Fatal(err)
+	}
+	if want := "job.queued" + strings.Repeat(" job.running job.yielded", 3); published != want {
+		t.Fatalf("published events = %q, want %q", published, want)
+	}
 }

@@ -1153,6 +1153,14 @@ func (s *Store) refuseJobSQL(ctx context.Context, id JobID, leaseOwner string, r
 	`, id); err != nil {
 		return err
 	}
+	// The claim already published job.running, so the live stream needs the
+	// matching transition; only the saved history leaves the refusal out.
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO event_outbox(occurred_at_ms, kind, aggregate_type, aggregate_id, payload_json) VALUES (?, ?, ?, ?, ?)",
+		timeToMillis(now), "job.yielded", "job", id, `{"status":"yielded"}`,
+	); err != nil {
+		return err
+	}
 	return s.commitOutboxTx(tx)
 }
 
