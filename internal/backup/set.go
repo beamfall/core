@@ -367,6 +367,14 @@ func writeDirectoryTarWithHooks(ctx context.Context, dst io.Writer, sourceDir st
 	return tw.Close()
 }
 
+var (
+	// maxExtractTarEntries and maxExtractTarBytes bound tar extraction in
+	// extractDirectoryTar so a malformed or hostile archive cannot exhaust
+	// inodes or disk space.
+	maxExtractTarEntries       = 100_000
+	maxExtractTarBytes   int64 = 16 << 30 // 16 GiB
+)
+
 func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) error {
 	destRoot, err := os.OpenRoot(destDir)
 	if err != nil {
@@ -374,6 +382,8 @@ func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) err
 	}
 	defer func() { _ = destRoot.Close() }()
 	tr := tar.NewReader(src)
+	var entryCount int
+	var totalBytes int64
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -385,6 +395,10 @@ func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) err
 		if err != nil {
 			return err
 		}
+		entryCount++
+		if entryCount > maxExtractTarEntries {
+			return fmt.Errorf("backup: archive exceeds %d entry limit", maxExtractTarEntries)
+		}
 		path, err := confinedArchivePath(destDir, header.Name)
 		if err != nil {
 			return err
@@ -395,6 +409,9 @@ func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) err
 				return err
 			}
 		case tar.TypeReg:
+			if header.Size < 0 || header.Size > maxExtractTarBytes-totalBytes {
+				return fmt.Errorf("backup: archive exceeds %d byte extraction limit", maxExtractTarBytes)
+			}
 			if err := destRoot.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				return err
 			}
@@ -411,6 +428,7 @@ func extractDirectoryTar(ctx context.Context, src io.Reader, destDir string) err
 			if written != header.Size {
 				return errors.New("backup: truncated archive entry")
 			}
+			totalBytes += written
 			if syncErr != nil {
 				return syncErr
 			}

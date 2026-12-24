@@ -470,3 +470,50 @@ func TestExtractDirectoryTarRejectsSymlinkEscape(t *testing.T) {
 		t.Fatalf("escaping archive wrote outside restore root: %v", err)
 	}
 }
+
+func TestExtractDirectoryTarEnforcesEntryAndByteCaps(t *testing.T) {
+	t.Run("entry count cap", func(t *testing.T) {
+		prev := maxExtractTarEntries
+		maxExtractTarEntries = 2
+		t.Cleanup(func() { maxExtractTarEntries = prev })
+
+		var archive bytes.Buffer
+		tw := tar.NewWriter(&archive)
+		for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+			if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o600, Size: 1}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write([]byte("x")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := extractDirectoryTar(context.Background(), &archive, t.TempDir()); err == nil {
+			t.Fatal("extractDirectoryTar exceeded entry cap without error")
+		}
+	})
+
+	t.Run("total byte cap", func(t *testing.T) {
+		prev := maxExtractTarBytes
+		maxExtractTarBytes = 10
+		t.Cleanup(func() { maxExtractTarBytes = prev })
+
+		var archive bytes.Buffer
+		tw := tar.NewWriter(&archive)
+		payload := []byte("0123456789a") // 11 bytes > 10
+		if err := tw.WriteHeader(&tar.Header{Name: "big.bin", Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(payload))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := extractDirectoryTar(context.Background(), &archive, t.TempDir()); err == nil {
+			t.Fatal("extractDirectoryTar exceeded byte cap without error")
+		}
+	})
+}

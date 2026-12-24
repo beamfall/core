@@ -2,10 +2,40 @@ package scan
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
+
+var errScanNotRegular = errors.New("scan: not a regular file")
+
+func openRegularScanFile(path string) (*os.File, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	entry, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, errScanNotRegular
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		_ = f.Close()
+		return nil, errScanNotRegular
+	}
+	return f, nil
+}
 
 // oshashChunkSize is the window the OpenSubtitles-style hash sums at each end
 // of the file.
@@ -17,7 +47,7 @@ const oshashChunkSize = 64 * 1024
 // than the window sum their whole content twice (head and tail overlap); a
 // trailing partial word is zero-padded. Pure file I/O — no FFmpeg.
 func OSHash(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // file found by the library scan under a configured library root
+	f, err := openRegularScanFile(path)
 	if err != nil {
 		return "", err
 	}

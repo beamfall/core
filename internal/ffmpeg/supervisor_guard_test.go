@@ -51,14 +51,36 @@ func TestNoRawExecCaptureInProductionCode(t *testing.T) {
 	}
 }
 
-// TestInputProtocolArgsIsLeastPrivilege pins the least-privilege protocol
-// allowlist to file-only: no network or remote protocol is permitted for an
-// ffmpeg/ffprobe input.
+// TestInputProtocolArgsIsLeastPrivilege pins the least-privilege format and
+// protocol allowlists: local files only, and single-resource formats only
+// (no hls, dash, concat, subfile, or multi-file image sequence demuxers).
 func TestInputProtocolArgsIsLeastPrivilege(t *testing.T) {
 	got := inputProtocolArgs()
-	want := []string{"-protocol_whitelist", "file"}
+	want := []string{
+		"-format_whitelist", productionFormatAllowlist,
+		"-protocol_whitelist", "file",
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("inputProtocolArgs() = %v, want %v", got, want)
+	}
+	formats := strings.Split(productionFormatAllowlist, ",")
+	for _, forbidden := range []string{"hls", "dash", "webm_dash_manifest", "concat", "subfile", "image2", "image2pipe", "lavfi"} {
+		if slices.Contains(formats, forbidden) {
+			t.Fatalf("productionFormatAllowlist must not contain %q", forbidden)
+		}
+	}
+}
+
+// TestSyntheticInputArgsIsLeastPrivilege pins syntheticInputArgs to lavfi +
+// file-only protocol, strictly for internal synthetic probes.
+func TestSyntheticInputArgsIsLeastPrivilege(t *testing.T) {
+	got := syntheticInputArgs()
+	want := []string{
+		"-format_whitelist", "lavfi",
+		"-protocol_whitelist", "file",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("syntheticInputArgs() = %v, want %v", got, want)
 	}
 }
 
@@ -99,5 +121,60 @@ func TestProtocolAllowlistDeniesNetworkInput(t *testing.T) {
 	lower := strings.ToLower(string(out))
 	if !strings.Contains(lower, "whitelist") && !strings.Contains(lower, "protocol") {
 		t.Fatalf("http input failed for an unexpected reason (want a protocol/whitelist rejection):\n%s", out)
+	}
+}
+
+// TestFormatAllowlistDeniesForbiddenDemuxers proves -format_whitelist rejects
+// multi-file / playlist demuxers such as concat and hls at the ffmpeg layer.
+func TestFormatAllowlistDeniesForbiddenDemuxers(t *testing.T) {
+	ffprobe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("ffprobe not installed; skipping real-binary format-denial test")
+	}
+	dir := t.TempDir()
+	concatFile := dir + "/list.txt"
+	if err := os.WriteFile(concatFile, []byte("ffconcat version 1.0\nfile '/etc/passwd'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	args := append(append([]string{"-v", "error"}, inputProtocolArgs()...),
+		"-f", "concat", "-i", concatFile)
+	out, err := exec.CommandContext(ctx, ffprobe, args...).CombinedOutput() // #nosec G204 -- fixed test args
+	if err == nil {
+		t.Fatalf("ffprobe accepted a concat input under the format allowlist:\n%s", out)
+	}
+	lower := strings.ToLower(string(out))
+	if !strings.Contains(lower, "whitelist") && !strings.Contains(lower, "format") && !strings.Contains(lower, "concat") {
+		t.Fatalf("concat input failed for an unexpected reason:\n%s", out)
+	}
+}
+
+// TestFormatAllowlistDeniesLavfi proves inputProtocolArgs rejects virtual
+// filtergraph inputs (-f lavfi) at the ffprobe layer while syntheticInputArgs
+// permits them.
+func TestFormatAllowlistDeniesLavfi(t *testing.T) {
+	ffprobe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("ffprobe not installed; skipping real-binary lavfi-denial test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	args := append(append([]string{"-v", "error"}, inputProtocolArgs()...),
+		"-f", "lavfi", "-i", "color=c=black:s=16x16:d=0.1")
+	out, err := exec.CommandContext(ctx, ffprobe, args...).CombinedOutput() // #nosec G204 -- fixed test args
+	if err == nil {
+		t.Fatalf("ffprobe accepted a lavfi input under production inputProtocolArgs:\n%s", out)
+	}
+	lower := strings.ToLower(string(out))
+	if !strings.Contains(lower, "whitelist") && !strings.Contains(lower, "format") && !strings.Contains(lower, "lavfi") {
+		t.Fatalf("lavfi input failed for an unexpected reason:\n%s", out)
+	}
+
+	okArgs := append(append([]string{"-v", "error"}, syntheticInputArgs()...),
+		"-f", "lavfi", "-i", "color=c=black:s=16x16:d=0.1")
+	okOut, okErr := exec.CommandContext(ctx, ffprobe, okArgs...).CombinedOutput() // #nosec G204 -- fixed test args
+	if okErr != nil {
+		t.Fatalf("ffprobe rejected a lavfi input under syntheticInputArgs: %v\n%s", okErr, okOut)
 	}
 }

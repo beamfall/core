@@ -299,7 +299,7 @@ func sdrDecodeRender(ctx context.Context, run DeviceDecodeRunner, args []string)
 // so a decoder that returns a blank or shifted picture cannot match.
 func sdrDecodeSampleArgs(sample sdrDecodeSample) []string {
 	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi"}
-	args = append(args, inputProtocolArgs()...)
+	args = append(args, syntheticInputArgs()...)
 	args = append(args,
 		"-i", fmt.Sprintf("testsrc2=s=%[1]dx%[1]d:r=1:d=1", sdrDecodeSampleSize),
 		"-frames:v", "1",

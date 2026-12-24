@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -19,19 +20,35 @@ type dirIdentity struct {
 // the real path of the root and of every followed symlink target, and their
 // device/inode identities (CORE-0364).
 type symlinkWalk struct {
-	fn        fs.WalkDirFunc
-	realRoots []string
-	seen      map[dirIdentity]bool
+	fn             fs.WalkDirFunc
+	rootReal       string
+	followExternal bool
+	realRoots      []string
+	seen           map[dirIdentity]bool
 }
 
 // walkScanTree is filepath.WalkDir that also follows a symlinked folder,
 // once: the walk descends it under the link's own path, so catalogued paths
-// stay inside the Library root. A link whose target is already listed (the
-// root, an ancestor, a folder reached through another link) is skipped,
-// which is what ends a symlink loop. A platform without device/inode
-// identities follows no links.
+// stay inside the Library root. A link whose target is outside the resolved
+// Library root is skipped unless followExternal is enabled. A link whose
+// target is already listed (the root, an ancestor, a folder reached through
+// another link) is skipped, which is what ends a symlink loop. A platform
+// without device/inode identities follows no links.
 func walkScanTree(root string, fn fs.WalkDirFunc) error {
-	w := &symlinkWalk{fn: fn, seen: map[dirIdentity]bool{}}
+	return walkScanTreeWithOptions(root, false, fn)
+}
+
+func walkScanTreeWithOptions(root string, followExternal bool, fn fs.WalkDirFunc) error {
+	rootReal, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		rootReal = filepath.Clean(root)
+	}
+	w := &symlinkWalk{
+		fn:             fn,
+		rootReal:       rootReal,
+		followExternal: followExternal,
+		seen:           map[dirIdentity]bool{},
+	}
 	if info, err := os.Stat(root); err == nil {
 		w.remember(root, info)
 	}
@@ -60,27 +77,73 @@ func (w *symlinkWalk) follow(path string) error {
 	if err != nil {
 		return nil
 	}
-	if w.listed(real, info) {
+	if !w.followExternal && !w.withinRoot(real) {
+		slog.Debug("scan: skipping symlinked folder outside library root", "path", path, "target", real, "root", w.rootReal)
+		return nil
+	}
+	dirFile, opened, ok, openErr := openVerifiedDir(path, real, info)
+	if openErr != nil {
+		return skipDirIsDone(w.fn(path, fs.FileInfoToDirEntry(info), openErr))
+	}
+	if !ok {
+		return nil
+	}
+	if w.listed(real, opened) {
+		_ = dirFile.Close()
 		slog.Debug("scan: skipping symlinked folder already walked", "path", path, "target", real)
 		return nil
 	}
-	if !w.remember(real, info) {
+	if !w.remember(real, opened) {
+		_ = dirFile.Close()
 		return nil
 	}
-	entry := fs.FileInfoToDirEntry(info)
+	entry := fs.FileInfoToDirEntry(opened)
 	if err := w.fn(path, entry, nil); err != nil {
+		_ = dirFile.Close()
 		return skipDirIsDone(err)
 	}
-	children, readErr := os.ReadDir(path)
+	children, readErr := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
 	if readErr != nil {
 		return skipDirIsDone(w.fn(path, entry, readErr))
 	}
+	slices.SortFunc(children, func(a, b fs.DirEntry) int {
+		return strings.Compare(a.Name(), b.Name())
+	})
 	for _, child := range children {
 		if err := w.walk(filepath.Join(path, child.Name())); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// openVerifiedDir opens the directory at real only if real itself is a
+// non-symlink directory whose identity matches info (the os.Stat result used
+// when withinRoot checked real), and re-verifies the opened file descriptor's
+// identity with os.SameFile before returning it. This prevents TOCTOU swaps
+// between EvalSymlinks/withinRoot and reading the directory's entries.
+func openVerifiedDir(path, real string, info fs.FileInfo) (*os.File, fs.FileInfo, bool, error) {
+	realInfo, err := os.Lstat(real)
+	if err != nil || !realInfo.IsDir() || !os.SameFile(info, realInfo) {
+		slog.Debug("scan: skipping symlinked folder changed during resolution", "path", path, "target", real)
+		return nil, nil, false, nil
+	}
+	dirFile, err := os.Open(real)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	opened, err := dirFile.Stat()
+	if err != nil || !opened.IsDir() || !os.SameFile(info, opened) || !os.SameFile(realInfo, opened) {
+		_ = dirFile.Close()
+		slog.Debug("scan: skipping symlinked folder changed before open", "path", path, "target", real)
+		return nil, nil, false, nil
+	}
+	return dirFile, opened, true, nil
+}
+
+func (w *symlinkWalk) withinRoot(real string) bool {
+	return real == w.rootReal || strings.HasPrefix(real, rootPrefix(w.rootReal))
 }
 
 // listed reports whether a target folder is already part of this walk: the

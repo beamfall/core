@@ -59,6 +59,48 @@ func TestScanFollowsSymlinkedFolderOnce(t *testing.T) {
 	// "Again" sorts first, so it is the followed link and "Season" the
 	// already-walked alias.
 	want := []string{filepath.Join(root, "Show", "Again", "Episode 1.mp4")}
+	scanBothWalks(t, Request{LibraryID: "library-local", Root: root, FollowExternalSymlinks: true}, func(t *testing.T, result Result) {
+		if got := importedPaths(result); !slices.Equal(got, want) {
+			t.Fatalf("imported %q, want %q", got, want)
+		}
+	})
+}
+
+// H6: by default, symlinked folders whose resolved targets lie outside the
+// resolved Library root are skipped.
+func TestScanSkipsExternalSymlinkedFolderByDefault(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	insideFile := writeScanFile(t, root, "Show/Inside.mp4", []byte("inside"))
+	writeScanFile(t, outside, "Outside.mp4", []byte("outside"))
+	link := filepath.Join(root, "Show", "External")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{insideFile}
+	scanBothWalks(t, Request{LibraryID: "library-local", Root: root}, func(t *testing.T, result Result) {
+		if got := importedPaths(result); !slices.Equal(got, want) {
+			t.Fatalf("imported %q, want %q", got, want)
+		}
+	})
+}
+
+// H6: symlinked folders whose resolved targets stay within the resolved Library
+// root are still followed once without opting in to external symlinks.
+func TestScanFollowsInRootSymlinkedFolder(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "Shared", "Season")
+	targetFile := writeScanFile(t, target, "Episode 1.mp4", []byte("episode"))
+	link := filepath.Join(root, "Alias", "Season")
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	// "Shared/Season" is already inside the Library root, so the symlinked
+	// alias is deduplicated and the file is imported once under Shared/Season.
+	want := []string{targetFile}
 	scanBothWalks(t, Request{LibraryID: "library-local", Root: root}, func(t *testing.T, result Result) {
 		if got := importedPaths(result); !slices.Equal(got, want) {
 			t.Fatalf("imported %q, want %q", got, want)

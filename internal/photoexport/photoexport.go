@@ -26,7 +26,9 @@ package photoexport
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -209,11 +211,18 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 	if err != nil {
 		return Manifest{}, err
 	}
-	if err := os.MkdirAll(filepath.Join(dest, originalsDir), 0o700); err != nil {
+	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return Manifest{}, err
 	}
-	manifestPath := filepath.Join(dest, manifestName)
-	if err := os.Remove(manifestPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	destRoot, err := os.OpenRoot(dest)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer destRoot.Close()
+	if err := destRoot.MkdirAll(originalsDir, 0o700); err != nil {
+		return Manifest{}, err
+	}
+	if err := destRoot.Remove(manifestName); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Manifest{}, err
 	}
 
@@ -237,7 +246,7 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 			return Manifest{}, fmt.Errorf("export item %s: %w", id, err)
 		}
 		man.Encrypted = man.Encrypted || item.Encrypted
-		mi, err := s.writeItem(dest, item, strip)
+		mi, err := s.writeItem(destRoot, item, strip)
 		if err != nil {
 			return Manifest{}, fmt.Errorf("write item %s: %w", id, err)
 		}
@@ -248,7 +257,7 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 	if err != nil {
 		return Manifest{}, err
 	}
-	if err := writeFileAtomic(manifestPath, blob); err != nil {
+	if err := writeFileAtomicInRoot(destRoot, manifestName, blob); err != nil {
 		return Manifest{}, err
 	}
 	return man, nil
@@ -259,10 +268,10 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 // Live Photo (still + motion) round-trips intact. With strip set, an image-class
 // item's files lose their location and device metadata and its location fields
 // and memberships are dropped; every digest is of the bytes actually written.
-func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (ManifestItem, error) {
+func (s *Service) writeItem(destRoot *os.Root, item store.ExportItem, strip bool) (ManifestItem, error) {
 	strip = strip && item.Media.Class == store.MediaClassImage
-	itemDir := filepath.Join(dest, originalsDir, safeComponent(string(item.Media.ID)))
-	if err := os.MkdirAll(itemDir, 0o700); err != nil {
+	itemRelDir := filepath.Join(originalsDir, safeComponent(string(item.Media.ID)))
+	if err := destRoot.MkdirAll(itemRelDir, 0o700); err != nil {
 		return ManifestItem{}, err
 	}
 
@@ -285,7 +294,7 @@ func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (Man
 				return ManifestItem{}, fmt.Errorf("file %s: %w", name, err)
 			}
 		}
-		if err := writeFileAtomic(filepath.Join(itemDir, name), plain); err != nil {
+		if err := writeFileAtomicInRoot(destRoot, filepath.Join(itemRelDir, name), plain); err != nil {
 			return ManifestItem{}, err
 		}
 		mi.Files = append(mi.Files, ManifestFile{
@@ -338,7 +347,54 @@ func (s *Service) fileBytes(item store.ExportItem, f store.ExportFile) ([]byte, 
 		}
 		return s.decryptor.DecryptBytes(item.Media.LibraryID, f.Path, encryptedClassMediaBytes, f.ContentFingerprint)
 	}
-	return os.ReadFile(f.Path)
+	return readRegularFile(f.Path)
+}
+
+const maxExportFileBytes int64 = 512 << 20 // 512 MiB
+
+var (
+	errNotRegularFile  = errors.New("photoexport: not a regular file")
+	errExportFileLarge = errors.New("photoexport: file exceeds maximum export size")
+)
+
+func readRegularFile(path string) ([]byte, error) {
+	return readRegularFileLimit(path, maxExportFileBytes)
+}
+
+func readRegularFileLimit(path string, maxBytes int64) ([]byte, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	entry, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, errNotRegularFile
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		return nil, errNotRegularFile
+	}
+	if opened.Size() > maxBytes {
+		return nil, fmt.Errorf("%w (%d bytes limit)", errExportFileLarge, maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w (%d bytes limit)", errExportFileLarge, maxBytes)
+	}
+	return data, nil
 }
 
 // stripPhoto returns plain without its location and device metadata, or plain
@@ -413,31 +469,40 @@ func safeComponent(s string) string {
 	return cleaned
 }
 
-// writeFileAtomic writes bytes to path via a temp file + rename so a crash never
-// leaves a half-written original or manifest. The file is 0600 (invariant 5: the
-// export may contain decrypted Encrypted-Library bytes).
-func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".export-*.tmp")
+// writeFileAtomicInRoot writes bytes to relPath inside root via a temp file +
+// rename so a crash never leaves a half-written original or manifest. The file
+// is 0600 (invariant 5: the export may contain decrypted Encrypted-Library
+// bytes).
+func writeFileAtomicInRoot(root *os.Root, relPath string, data []byte) error {
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return err
+	}
+	dir := filepath.Dir(relPath)
+	tmpName := ".export-" + hex.EncodeToString(suffix[:]) + ".tmp"
+	tmpRel := tmpName
+	if dir != "." {
+		tmpRel = filepath.Join(dir, tmpName)
+	}
+	tmp, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	tmpPath := tmp.Name()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
+		_ = root.Remove(tmpRel)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
+		_ = root.Remove(tmpRel)
 		return err
 	}
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := root.Chmod(tmpRel, 0o600); err != nil {
+		_ = root.Remove(tmpRel)
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := root.Rename(tmpRel, relPath); err != nil {
+		_ = root.Remove(tmpRel)
 		return err
 	}
 	return nil

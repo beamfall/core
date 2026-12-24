@@ -45,7 +45,7 @@ func PHash(ctx context.Context, grabber FrameGrabber, path string, durationSecon
 	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(frame) //nolint:gosec // frame file in the temp directory this function created
+	f, err := openRegularScanFile(frame)
 	if err != nil {
 		return "", err
 	}
@@ -88,7 +88,7 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 		return "", ctx.Err()
 	}
 	defer func() { <-imagePHashSlot }()
-	f, err := os.Open(path) // #nosec G304 -- path is a file the scan walk found under the Library root.
+	f, err := openRegularScanFile(path)
 	if err != nil {
 		return "", err
 	}

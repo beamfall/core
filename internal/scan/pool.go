@@ -324,6 +324,20 @@ func runScanPipeline(
 	consume func(*workerTask) error,
 	skipOrPropagate func(string, error) error,
 ) error {
+	return runScanPipelineWithSymlinks(ctx, root, false, ignores, workers, admit, fill, consume, skipOrPropagate)
+}
+
+func runScanPipelineWithSymlinks(
+	ctx context.Context,
+	root string,
+	followExternalSymlinks bool,
+	ignores *scanIgnores,
+	workers int,
+	admit func(string, fs.DirEntry, error) (*workerTask, error),
+	fill func(context.Context, *workerTask),
+	consume func(*workerTask) error,
+	skipOrPropagate func(string, error) error,
+) error {
 	pipeCtx, stop := context.WithCancel(ctx)
 	defer stop()
 
@@ -353,7 +367,7 @@ func runScanPipeline(
 	go func() {
 		defer close(ordered)
 		defer close(work)
-		walkDone <- walkScanTree(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		walkDone <- walkScanTreeWithOptions(root, followExternalSymlinks, func(path string, entry fs.DirEntry, walkErr error) error {
 			if err := pipeCtx.Err(); err != nil {
 				return err
 			}

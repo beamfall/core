@@ -147,7 +147,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	if state.result.totalFiles == 0 {
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
-		err := walkScanTree(req.Root, func(path string, entry fs.DirEntry, err error) error {
+		err := walkScanTreeWithOptions(req.Root, req.FollowExternalSymlinks, func(path string, entry fs.DirEntry, err error) error {
 			// The count lists the whole tree; a preempted scan must not
 			// finish it first (CORE-2430).
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -178,9 +178,9 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	defer state.cancelDerivations()
 
 	if workers > 1 {
-		err = runScanPipeline(ctx, req.Root, &ignores, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
+		err = runScanPipelineWithSymlinks(ctx, req.Root, req.FollowExternalSymlinks, &ignores, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
 	} else {
-		err = walkScanTree(req.Root, func(path string, entry fs.DirEntry, walkErr error) error {
+		err = walkScanTreeWithOptions(req.Root, req.FollowExternalSymlinks, func(path string, entry fs.DirEntry, walkErr error) error {
 			// Entries the walk skips (folders, sidecars, files at or before
 			// the resume checkpoint) reach no later context check, and a
 			// resumed scan lists the tree up to its checkpoint before any

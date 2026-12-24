@@ -29,20 +29,7 @@ func cuePathForPart(audioPath string) string {
 }
 
 func readCueSheetFile(cuePath string) ([]byte, bool, error) {
-	info, err := os.Stat(cuePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, true, err
-	}
-	if info.IsDir() {
-		return nil, true, errors.New("cue sheet path is a directory")
-	}
-	if info.Size() > maxCueSheetBytes {
-		return nil, true, fmt.Errorf("cue sheet exceeds %d bytes", maxCueSheetBytes)
-	}
-	f, err := os.Open(cuePath) // #nosec G304 -- sibling of a scanned library file
+	f, err := openRegularScanFile(cuePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil
@@ -50,6 +37,13 @@ func readCueSheetFile(cuePath string) ([]byte, bool, error) {
 		return nil, true, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, true, err
+	}
+	if info.Size() > maxCueSheetBytes {
+		return nil, true, fmt.Errorf("cue sheet exceeds %d bytes", maxCueSheetBytes)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxCueSheetBytes+1))
 	if err != nil {
 		return nil, true, err

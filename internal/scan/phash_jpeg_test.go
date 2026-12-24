@@ -292,3 +292,17 @@ func TestReadJPEGPayloadStopsAtEndMarker(t *testing.T) {
 		}
 	}
 }
+
+func TestImagePHashRejectsSymlink(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside.jpg")
+	if err := os.WriteFile(outside, []byte("not-even-read"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link.jpg")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImagePHash(context.Background(), link); err == nil {
+		t.Fatal("ImagePHash on a symlink returned nil error, want rejection")
+	}
+}

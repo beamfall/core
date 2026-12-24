@@ -335,3 +335,61 @@ func itemByID(t *testing.T, man Manifest, id store.MediaID) ManifestItem {
 	t.Fatalf("manifest missing item %s", id)
 	return ManifestItem{}
 }
+
+func TestExportRejectsSymlinkedSourceAndDestEscape(t *testing.T) {
+	ctx := context.Background()
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("rejects symlinked source file", func(t *testing.T) {
+		srcDir := t.TempDir()
+		link := filepath.Join(srcDir, "photo.jpg")
+		if err := os.Symlink(outsideFile, link); err != nil {
+			t.Fatal(err)
+		}
+		st := &fakeStore{items: map[store.MediaID]store.ExportItem{}}
+		st.items["m1"] = store.ExportItem{
+			Media: store.Media{ID: "m1", LibraryID: "lib", Class: store.MediaClassVideo, Title: "M1"},
+			Files: []store.ExportFile{{Path: link, PartOrdinal: 1}},
+		}
+		st.order = []store.MediaID{"m1"}
+		svc := NewService(st, nil)
+		if _, err := svc.Export(ctx, "lib", filepath.Join(t.TempDir(), "out")); err == nil {
+			t.Fatal("Export read a symlinked source file, want error")
+		}
+	})
+
+	t.Run("confines destination writes through os.OpenRoot", func(t *testing.T) {
+		dest := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(dest, originalsDir)); err != nil {
+			t.Fatal(err)
+		}
+		st := &fakeStore{items: map[store.MediaID]store.ExportItem{}}
+		st.order = []store.MediaID{}
+		svc := NewService(st, nil)
+		if _, err := svc.Export(ctx, "lib", dest); err == nil {
+			t.Fatal("Export followed symlinked originals directory in dest, want error")
+		}
+	})
+}
+
+func TestReadRegularFileLimit(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.bin")
+	if err := os.WriteFile(path, []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readRegularFileLimit(path, 10)
+	if err != nil {
+		t.Fatalf("readRegularFileLimit at exact cap: %v", err)
+	}
+	if string(got) != "0123456789" {
+		t.Fatalf("got %q, want %q", got, "0123456789")
+	}
+	if _, err := readRegularFileLimit(path, 9); !errors.Is(err, errExportFileLarge) {
+		t.Fatalf("readRegularFileLimit over cap err = %v, want %v", err, errExportFileLarge)
+	}
+}

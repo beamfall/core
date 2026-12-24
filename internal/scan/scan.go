@@ -320,6 +320,11 @@ type Request struct {
 	// partial or junk downloads, and reports each drop (CORE-0364). Zero, the
 	// default, keeps every size: short clips and demo media are real Media.
 	MinVideoBytes int64
+	// FollowExternalSymlinks opts a Library in to following symlinked folders
+	// whose resolved targets lie outside the resolved Library root. By default,
+	// only symlinked folders whose targets stay within the Library root are
+	// followed.
+	FollowExternalSymlinks bool
 }
 
 // JobRequest describes a Library root scan to enqueue as a durable job.

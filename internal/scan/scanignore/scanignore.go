@@ -75,10 +75,15 @@ func (m *Matcher) Skip(entryPath string, isDir bool) bool {
 	return matches(m.rulesFor(filepath.Dir(entryPath)), entryPath, isDir)
 }
 
-// HasMarker reports whether dir directly holds a .nomedia or .ignore file.
+// HasMarker reports whether dir directly holds a regular .nomedia or .ignore file.
 func HasMarker(dir string) bool {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
 	for _, marker := range markerNames {
-		if _, err := os.Lstat(filepath.Join(dir, marker)); err == nil {
+		if info, err := root.Lstat(marker); err == nil && info.Mode().IsRegular() {
 			return true
 		}
 	}
@@ -112,7 +117,7 @@ func (m *Matcher) rulesFor(dir string) []rule {
 	if dir != m.root {
 		inherited = m.rulesFor(filepath.Dir(dir))
 	}
-	own := readRules(dir)
+	own := m.readRules(dir)
 	combined := inherited
 	if len(own) > 0 {
 		combined = append(append(make([]rule, 0, len(inherited)+len(own)), inherited...), own...)
@@ -123,12 +128,30 @@ func (m *Matcher) rulesFor(dir string) []rule {
 	return combined
 }
 
-func readRules(dir string) []rule {
-	file, err := os.Open(filepath.Join(dir, RulesFileName)) // #nosec G304 -- dir is a folder inside the operator's Library root, the tree the scan reads.
+func (m *Matcher) readRules(dir string) []rule {
+	relDir, err := filepath.Rel(m.root, dir)
+	if err != nil || relDir == ".." || strings.HasPrefix(relDir, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	root, err := os.OpenRoot(m.root)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	relFile := filepath.Join(relDir, RulesFileName)
+	entry, err := root.Lstat(relFile)
+	if err != nil || !entry.Mode().IsRegular() {
+		return nil
+	}
+	file, err := root.Open(relFile)
 	if err != nil {
 		return nil
 	}
 	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(entry, opened) {
+		return nil
+	}
 	return parseRules(dir, io.LimitReader(file, maxRulesFileBytes))
 }
 

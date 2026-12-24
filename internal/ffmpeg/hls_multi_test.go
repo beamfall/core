@@ -40,7 +40,9 @@ func TestMultiSegmentArgsSnapshot(t *testing.T) {
 		)
 	}
 	want := []string{
-		"-v", "error", "-progress", "pipe:1", "-ss", "12", "-protocol_whitelist", "file", "-i", "/media/film.mkv",
+		"-v", "error", "-progress", "pipe:1", "-ss", "12",
+		"-format_whitelist", productionFormatAllowlist, "-protocol_whitelist", "file",
+		"-i", "/media/film.mkv",
 		"-filter_complex", `[0:v:0]split=2[s0][s1];[s0]scale=-2:min(ih\,1080)[v0];[s1]scale=-2:min(ih\,720)[v1]`,
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
