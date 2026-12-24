@@ -640,7 +640,7 @@ func (s *rootState) handleEvent(event fsnotify.Event) {
 	}
 	wasDir := false
 	if event.Op&fsnotify.Create != 0 {
-		if info, statErr := os.Lstat(event.Name); statErr == nil && info.IsDir() {
+		if info, statErr := os.Stat(event.Name); statErr == nil && info.IsDir() {
 			wasDir = true
 			path := event.Name
 			if resolved, err := filepath.EvalSymlinks(event.Name); err == nil {

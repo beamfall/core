@@ -696,3 +696,29 @@ func TestTempNameFilterKeepsFolderEvents(t *testing.T) {
 	}
 	st.timer.Stop()
 }
+
+func TestCreatedFolderSymlinkIsWatched(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	be := newCountingBackend()
+	service := NewService(Options{
+		Debounce:   time.Hour,
+		NewWatcher: func() (watchBackend, error) { return be, nil },
+	})
+	t.Cleanup(func() { _ = service.Close() })
+	service.Observe("library-local", root)
+	st, ok := service.rootStateForTest("library-local", root)
+	if !ok {
+		t.Fatal("root not observed")
+	}
+
+	link := filepath.Join(root, "Linked")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	before := be.liveCount()
+	st.handleEvent(fsnotify.Event{Name: link, Op: fsnotify.Create})
+
+	if live := be.liveCount(); live != before+1 {
+		t.Fatalf("live watches after linking a folder = %d, want %d", live, before+1)
+	}
+}

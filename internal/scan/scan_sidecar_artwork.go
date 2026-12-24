@@ -545,14 +545,6 @@ func (s *scanWalkState) applyMediaLocalArtwork(mediaPath string, mediaID store.M
 	if s.localArtwork == nil || imageClassForPath(mediaPath) {
 		return
 	}
-	key := mediaPath + "\x00" + string(mediaID)
-	if s.appliedMediaArtwork[key] {
-		return
-	}
-	if s.appliedMediaArtwork == nil {
-		s.appliedMediaArtwork = map[string]bool{}
-	}
-	s.appliedMediaArtwork[key] = true
 	found := s.sidecars.localArtworkFor(mediaPath)
 	if s.folderPosters {
 		s.applyFolderPoster(mediaPath, "", mediaID)
