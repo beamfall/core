@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -31,13 +32,25 @@ const (
 	mkvTagName       = 0x45A3
 	mkvTagLanguage   = 0x447A
 	mkvTagString     = 0x4487
+	mkvTagBinary     = 0x4485
+	mkvTracks        = 0x1654AE6B
+	mkvTrackEntry    = 0xAE
+	mkvFlagDefault   = 0x88
+	mkvChapters      = 0x1043A770
+	mkvEditionEntry  = 0x45B9
+	mkvChapterAtom   = 0xB6
+	mkvChapterText   = 0x80
+	mkvChapterString = 0x85
 )
 
 const (
-	// maxMKVElement bounds one metadata element read into memory.
-	maxMKVElement = 16 << 20
+	// maxMKVMetadata bounds the metadata read into memory from one file. The
+	// index may name many elements that overlap, so it is not a limit for each.
+	maxMKVMetadata = 16 << 20
 	// maxMKVHeaders bounds the element headers read from one file.
 	maxMKVHeaders = 4096
+	// maxMKVTags bounds the tags read from one file.
+	maxMKVTags = 1 << 16
 	// mkvUnknownSize marks an element that runs to the end of its parent.
 	mkvUnknownSize = -1
 	// mkvWholeFile is the target level of tags about the file itself, and the
@@ -46,17 +59,40 @@ const (
 )
 
 // readMKVTags returns the title and the file-level tags of a Matroska or WebM
-// file under their Matroska names. It reads the metadata in front of the first
-// cluster and what the seek index points to, never the streams.
+// file under their Matroska names.
 func readMKVTags(r io.ReaderAt) (map[string][]string, error) {
+	tags := map[string][]string{}
+	title, count := "", 0
+	if err := walkMKVMetadata(r, []uint32{mkvInfo, mkvTags}, func(id uint32, body []byte) error {
+		if id == mkvTags {
+			return readMKVTagList(body, tags, &count)
+		}
+		return eachMKVElement(body, func(id uint32, data []byte) error {
+			if id == mkvTitle {
+				title = mkvString(data)
+			}
+			return nil
+		})
+	}); err != nil {
+		return nil, err
+	}
+	if title != "" && len(tags["TITLE"]) == 0 {
+		tags["TITLE"] = []string{title}
+	}
+	return tags, nil
+}
+
+// walkMKVMetadata calls fn with the body of every element in wanted. It reads the metadata in front of the first cluster and what the seek index
+// points to, never the streams.
+func walkMKVMetadata(r io.ReaderAt, wanted []uint32, fn func(id uint32, body []byte) error) error {
 	id, size, head, err := readMKVHeader(r, 0)
 	if err != nil || id != mkvEBML || size < 0 {
-		return nil, fmt.Errorf("%w: not a Matroska file", ErrInvalidContainer)
+		return fmt.Errorf("%w: not a Matroska file", ErrInvalidContainer)
 	}
 	at := head + size
 	id, size, head, err = readMKVHeader(r, at)
 	if err != nil || id != mkvSegment {
-		return nil, fmt.Errorf("%w: Matroska file has no segment", ErrInvalidContainer)
+		return fmt.Errorf("%w: Matroska file has no segment", ErrInvalidContainer)
 	}
 	segment := at + head
 	end := int64(-1)
@@ -64,8 +100,7 @@ func readMKVTags(r io.ReaderAt) (map[string][]string, error) {
 		end = segment + size
 	}
 
-	tags := map[string][]string{}
-	title := ""
+	budget := int64(maxMKVMetadata)
 	seen := map[int64]bool{}
 	type indexEntry struct {
 		pos    int64
@@ -91,77 +126,70 @@ func readMKVTags(r io.ReaderAt) (map[string][]string, error) {
 			return -1, nil
 		}
 		next := pos + head + size
-		if id != mkvSeekHead && id != mkvInfo && id != mkvTags || seen[pos] {
+		if id != mkvSeekHead && !slices.Contains(wanted, id) || seen[pos] {
 			return next, nil
 		}
 		seen[pos] = true
-		if size > maxMKVElement {
-			return -1, fmt.Errorf("%w: Matroska metadata exceeds %d bytes", ErrMutationRefused, maxMKVElement)
+		if budget -= size; budget < 0 {
+			return -1, fmt.Errorf("%w: Matroska metadata exceeds %d bytes", ErrMutationRefused, maxMKVMetadata)
 		}
 		body := make([]byte, size)
 		if n, err := r.ReadAt(body, pos+head); n < len(body) {
 			return -1, fmt.Errorf("%w: truncated Matroska metadata: %w", ErrInvalidContainer, err)
 		}
-		switch id {
-		case mkvInfo:
-			err = eachMKVElement(body, func(id uint32, data []byte) error {
-				if id == mkvTitle {
-					title = mkvString(data)
-				}
-				return nil
-			})
-		case mkvTags:
-			err = readMKVTagList(body, tags)
-		case mkvSeekHead:
-			err = eachMKVElement(body, func(id uint32, data []byte) error {
-				if id != mkvSeek {
-					return nil
-				}
-				var target, offset uint64
-				if err := eachMKVElement(data, func(id uint32, data []byte) error {
-					switch id {
-					case mkvSeekID:
-						target = mkvUint(data)
-					case mkvSeekPosition:
-						offset = mkvUint(data)
-					}
-					return nil
-				}); err != nil {
-					return err
-				}
-				if (target == mkvSeekHead || target == mkvInfo || target == mkvTags) && offset < 1<<62 {
-					indexed = append(indexed, indexEntry{segment + int64(offset), target}) //nolint:gosec // G115: bounded above.
-				}
-				return nil
-			})
+		if id != mkvSeekHead {
+			return next, fn(id, body)
 		}
-		return next, err
+		return next, eachMKVElement(body, func(id uint32, data []byte) error {
+			if id != mkvSeek {
+				return nil
+			}
+			var target, offset uint64
+			if err := eachMKVElement(data, func(id uint32, data []byte) error {
+				switch id {
+				case mkvSeekID:
+					target = mkvUint(data)
+				case mkvSeekPosition:
+					offset = mkvUint(data)
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			if known := target == mkvSeekHead || slices.ContainsFunc(wanted, func(id uint32) bool { return uint64(id) == target }); known && offset < 1<<62 {
+				if len(indexed) == maxMKVHeaders {
+					return fmt.Errorf("%w: too many Matroska index entries", ErrMutationRefused)
+				}
+				indexed = append(indexed, indexEntry{segment + int64(offset), target}) //nolint:gosec // G115: bounded above.
+			}
+			return nil
+		})
 	}
 
 	for pos := segment; pos >= 0 && (end < 0 || pos < end); {
 		if pos, err = visit(pos); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for i := 0; i < len(indexed); i++ {
 		// An index entry left behind by an editor points at something else.
 		id, _, _, err := readMKVHeader(r, indexed[i].pos)
 		if err != nil || uint64(id) != indexed[i].target {
+			if headers++; headers > maxMKVHeaders {
+				return fmt.Errorf("%w: too many Matroska elements", ErrMutationRefused)
+			}
 			continue
 		}
 		if _, err := visit(indexed[i].pos); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if title != "" && len(tags["TITLE"]) == 0 {
-		tags["TITLE"] = []string{title}
-	}
-	return tags, nil
+	return nil
 }
 
 // readMKVTagList adds the tags about the file itself. Tags of a track, chapter,
 // edition or attachment, or of a collection the file is part of, are not its own.
-func readMKVTagList(body []byte, tags map[string][]string) error {
+func readMKVTagList(body []byte, tags map[string][]string, count *int) error {
 	languages := map[string]string{}
 	return eachMKVElement(body, func(id uint32, data []byte) error {
 		if id != mkvTag {
@@ -200,7 +228,7 @@ func readMKVTagList(body []byte, tags map[string][]string) error {
 					}
 					return nil
 				})
-				if tag.name != "" && hasText && tag.text != "" {
+				if tag.name != "" && hasText && tag.text != "" && len(found) <= maxMKVTags {
 					found = append(found, tag)
 				}
 				return err
@@ -216,6 +244,9 @@ func readMKVTagList(body []byte, tags map[string][]string) error {
 				continue
 			}
 			languages[tag.name] = tag.language
+			if *count++; *count > maxMKVTags {
+				return fmt.Errorf("%w: too many Matroska tags", ErrMutationRefused)
+			}
 			tags[tag.name] = append(tags[tag.name], tag.text)
 		}
 		return nil

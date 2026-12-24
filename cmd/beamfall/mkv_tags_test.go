@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -188,6 +190,77 @@ func TestMKVPartNumberRoundTrip(t *testing.T) {
 	}
 	write(restore, tagwrite.WriteOptions{AllowClear: true})
 	check(old)
+}
+
+// TestWriteMKVTagsRefusesWhatFFmpegLoses: a remux keeps the picture metadata of
+// a file, and where FFmpeg would drop or change something the file stays as it is.
+func TestWriteMKVTagsRefusesWhatFFmpegLoses(t *testing.T) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	cover := filepath.Join(dir, "cover.jpg")
+	if out, err := exec.Command(ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:d=1", "-frames:v", "1", "-update", "1", cover).CombinedOutput(); err != nil { // #nosec G204 -- test fixture
+		t.Fatalf("cover: %v: %s", err, out)
+	}
+	subtitles := filepath.Join(dir, "in.srt")
+	if err := os.WriteFile(subtitles, []byte("1\n00:00:00,000 --> 00:00:00,400\nBonjour\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sound := []string{"-f", "lavfi", "-i", "sine=d=0.5", "-map", "0", "-map", "1", "-map", "1", "-c:v", "mpeg4", "-c:a", "flac"}
+	for name, tc := range map[string]struct {
+		args    []string
+		edit    func([]byte) []byte
+		refused bool
+	}{
+		"several tracks and tags": {args: append(sound, "-metadata", "artist=A", "-metadata", "comment-fre=B", "-metadata:s:a:0", "title=Dub")},
+		"HDR metadata": {args: []string{"-map", "0", "-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-x265-params",
+			"log-level=none:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:max-cll=1000,400:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50)"}},
+		"cover":            {args: []string{"-map", "0", "-c:v", "mpeg4", "-attach", cover, "-metadata:s:t", "mimetype=image/jpeg"}, refused: true},
+		"no default sound": {args: append(sound, "-disposition:a:0", "forced", "-disposition:a:1", "0")},
+		"no default subtitles": {args: []string{"-i", subtitles, "-map", "0", "-map", "1", "-map", "1", "-c:v", "mpeg4", "-c:s", "srt",
+			"-disposition:v", "default", "-disposition:s:0", "0", "-disposition:s:1", "0"}},
+		"two values of one name": {args: []string{"-map", "0", "-c:v", "mpeg4", "-metadata", "ARTIST1=A", "-metadata", "ARTIST2=B"}, refused: true,
+			edit: func(b []byte) []byte {
+				return bytes.ReplaceAll(bytes.ReplaceAll(b, []byte("ARTIST1"), []byte("ARTISTS")), []byte("ARTIST2"), []byte("ARTISTS"))
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(dir, "a.mkv")
+			args := append([]string{"-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:d=0.5:r=10"}, tc.args...)
+			if out, err := exec.Command(ffmpegPath, append(args, "-write_crc32", "0", file)...).CombinedOutput(); err != nil { // #nosec G204 -- test fixture
+				if name == "HDR metadata" {
+					t.Skipf("no HDR encoder: %s", out)
+				}
+				t.Fatalf("encode: %v: %s", err, out)
+			}
+			before, err := root.ReadFile("a.mkv")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.edit != nil {
+				before = tc.edit(before)
+				if err := os.WriteFile(file, before, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// io:ffmpeg-remux-metadata
+			_, err = tagwrite.WriteTags(context.Background(), tagwrite.TagWriteRequest{Root: root, RelPath: "a.mkv", Tags: map[string][]string{"title": {"New"}}})
+			if refused := errors.Is(err, tagwrite.ErrMutationRefused); refused != tc.refused || err != nil && !refused {
+				t.Fatalf("WriteTags = %v, want a refusal: %t", err, tc.refused)
+			}
+			after, readErr := root.ReadFile("a.mkv")
+			if readErr != nil || tc.refused != bytes.Equal(before, after) {
+				t.Errorf("the file is unchanged: %t, read %v", bytes.Equal(before, after), readErr)
+			}
+		})
+	}
 }
 
 // TestWriteMP4TagsKeepsFragmentsPlayable grows the moov atom of a fragmented

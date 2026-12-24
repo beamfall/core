@@ -11,6 +11,10 @@ import (
 	"testing"
 )
 
+func serializeID3Tag(ver byte, frames []id3Frame) ([]byte, error) {
+	return id3Tag{ver: ver, frames: frames}.serialize()
+}
+
 func TestWriteID3KeepsTagVersionAndUntouchedFrames(t *testing.T) {
 	comment := id3Frame{id: "COMM", data: append([]byte{0, 'e', 'n', 'g'}, "iTunSMPB\x00 00000000"...)}
 	tag, err := serializeID3Tag(3, []id3Frame{comment})

@@ -64,181 +64,10 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 		return nil, statErr
 	}
 
-	prior := &PriorTagSnapshot{
-		Format:     format,
-		Path:       targetPath,
-		Tags:       map[string][]string{},
-		CapturedAt: time.Now().UTC(),
-	}
-
-	var updatedBytes []byte
-	var newTags map[string][]string
-
-	switch format {
-	case "mp3", "wav", "aiff", "aif":
-		oldTags, oldCover, _, err := ReadID3(origBytes, "."+format)
-		if err != nil {
-			return nil, err
-		}
-		prior.Tags = oldTags
-		prior.HasCoverArt = oldCover != nil
-		updatedBytes, err = WriteID3(origBytes, "."+format, req.Tags, req.CoverArt, req.Options)
-		if err != nil {
-			return nil, err
-		}
-		newTags, _, _, err = ReadID3(updatedBytes, "."+format)
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: post-write verify id3: %w", err)
-		}
-
-	case "flac":
-		oldTags, oldCover, err := ReadFLAC(origBytes)
-		if err != nil {
-			return nil, err
-		}
-		prior.Tags = oldTags
-		prior.HasCoverArt = oldCover != nil
-		updatedBytes, err = WriteFLAC(origBytes, req.Tags, req.CoverArt, req.Options)
-		if err != nil {
-			return nil, err
-		}
-		newTags, _, err = ReadFLAC(updatedBytes)
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: post-write verify flac: %w", err)
-		}
-
-	case "mp4", "m4a", "m4b", "m4v", "mov":
-		oldTags, oldCover, err := ReadMP4(origBytes)
-		if err != nil {
-			return nil, err
-		}
-		prior.Tags = oldTags
-		prior.HasCoverArt = oldCover != nil
-		updatedBytes, err = WriteMP4(origBytes, req.Tags, req.CoverArt, req.Options)
-		if err != nil {
-			return nil, err
-		}
-		newTags, _, err = ReadMP4(updatedBytes)
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: post-write verify mp4: %w", err)
-		}
-
-	case "jpg", "jpeg", "png", "webp":
-		oldXMP, err := photometa.ExtractXMPBytes(origBytes)
-		if err != nil {
-			return nil, err
-		}
-		if len(oldXMP) > 0 {
-			prior.Tags, err = ParseXMPPacket(oldXMP)
-			if err != nil {
-				return nil, err
-			}
-		}
-		newXMP, err := BuildXMPPacket(oldXMP, req.Tags, req.Options)
-		if err != nil {
-			return nil, err
-		}
-		updatedBytes, err = photometa.EmbedXMPBytes(origBytes, newXMP)
-		if err != nil {
-			return nil, err
-		}
-		verifiedXMP, err := photometa.ExtractXMPBytes(updatedBytes)
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: post-write verify image xmp: %w", err)
-		}
-		newTags, err = ParseXMPPacket(verifiedXMP)
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: post-write parse image xmp: %w", err)
-		}
-
-	case "nfo":
-		prior.RawSidecar = append([]byte(nil), origBytes...)
-		if len(bytes.TrimSpace(origBytes)) > 0 {
-			blocks, err := ReadNFO(origBytes)
-			if err != nil {
-				return nil, err
-			}
-			prior.Tags = NFOTags(blocks)
-		}
-		updatedBytes, err = WriteNFO(origBytes, req.NFORoot, req.Tags, req.Options)
-		if err != nil {
-			return nil, err
-		}
-		blocks, err := ReadNFO(updatedBytes)
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: post-write verify nfo: %w", err)
-		}
-		newTags = NFOTags(blocks)
-
-	case "lrc":
-		prior.RawSidecar = append([]byte(nil), origBytes...)
-		prior.Tags = ReadLRC(origBytes)
-		updatedBytes, err = WriteLRC(origBytes, req.Tags, req.Options)
-		if err != nil {
-			return nil, err
-		}
-		newTags = ReadLRC(updatedBytes)
-
-	case "json", "abs-json":
-		prior.RawSidecar = append([]byte(nil), origBytes...)
-		prior.Tags, err = ReadJSONSidecar(origBytes)
-		if err != nil {
-			return nil, err
-		}
-		isABS := format == "abs-json" || strings.EqualFold(path.Base(targetPath), "metadata.json")
-		updatedBytes, err = WriteJSONSidecar(origBytes, req.Tags, isABS, req.Options)
-		if err != nil {
-			return nil, err
-		}
-		newTags, err = ReadJSONSidecar(updatedBytes)
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: post-write verify json: %w", err)
-		}
-
-	case "opf":
-		prior.RawSidecar = append([]byte(nil), origBytes...)
-		prior.Tags, err = ReadOPF(origBytes)
-		if err != nil {
-			return nil, err
-		}
-		updatedBytes, err = WriteOPF(origBytes, req.Tags, req.Options)
-		if err != nil {
-			return nil, err
-		}
-		newTags, err = ReadOPF(updatedBytes)
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: post-write verify opf: %w", err)
-		}
-
-	case "xmp":
-		prior.RawSidecar = append([]byte(nil), origBytes...)
-		prior.Tags, err = ParseXMPPacket(origBytes)
-		if err != nil {
-			return nil, err
-		}
-		updatedBytes, err = BuildXMPPacket(origBytes, req.Tags, req.Options)
-		if err != nil {
-			return nil, err
-		}
-		newTags, err = ParseXMPPacket(updatedBytes)
-		if err != nil {
-			return nil, fmt.Errorf("tagwrite: post-write verify xmp: %w", err)
-		}
-
-	default:
-		return nil, fmt.Errorf("%w: unsupported format %q", ErrMutationRefused, format)
-	}
-
-	rawBefore, err := readEmbeddedTags(origBytes, format)
+	updatedBytes, prior, newTags, err := updateContent(origBytes, format, targetPath, req)
 	if err != nil {
 		return nil, err
 	}
-	rawAfter, err := readEmbeddedTags(updatedBytes, format)
-	if err != nil {
-		return nil, err
-	}
-	prior.Raw = replacedTags(rawBefore, rawAfter)
-	prior.Tags, newTags = decodeLegacyTags(prior.Tags), decodeLegacyTags(newTags)
 	diffs := computeTagDiffs(prior.Tags, newTags)
 	changed := len(diffs) > 0 || req.CoverArt != nil || !bytes.Equal(origBytes, updatedBytes)
 
@@ -263,6 +92,195 @@ func WriteTags(ctx context.Context, req TagWriteRequest) (*TagWriteResult, error
 		NewSize:             info.Size(),
 		NewModTime:          info.ModTime(),
 	}, nil
+}
+
+// updateContent returns the new content of a file, what the write replaced and
+// the tags that the new content reads as.
+func updateContent(origBytes []byte, format, targetPath string, req TagWriteRequest) (updatedBytes []byte, prior *PriorTagSnapshot, newTags map[string][]string, err error) {
+	prior = &PriorTagSnapshot{
+		Format:     format,
+		Path:       targetPath,
+		Tags:       map[string][]string{},
+		CapturedAt: time.Now().UTC(),
+	}
+
+	switch format {
+	case "mp3", "wav", "aiff", "aif":
+		oldTags, oldCover, _, err := ReadID3(origBytes, "."+format)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		prior.Tags = oldTags
+		prior.HasCoverArt = oldCover != nil
+		updatedBytes, err = WriteID3(origBytes, "."+format, req.Tags, req.CoverArt, req.Options)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		newTags, _, _, err = ReadID3(updatedBytes, "."+format)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("tagwrite: post-write verify id3: %w", err)
+		}
+
+	case "flac":
+		oldTags, oldCover, err := ReadFLAC(origBytes)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		prior.Tags = oldTags
+		prior.HasCoverArt = oldCover != nil
+		updatedBytes, err = WriteFLAC(origBytes, req.Tags, req.CoverArt, req.Options)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		newTags, _, err = ReadFLAC(updatedBytes)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("tagwrite: post-write verify flac: %w", err)
+		}
+
+	case "mp4", "m4a", "m4b", "m4v", "mov":
+		oldTags, oldCover, err := ReadMP4(origBytes)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		prior.Tags = oldTags
+		prior.HasCoverArt = oldCover != nil
+		updatedBytes, err = WriteMP4(origBytes, req.Tags, req.CoverArt, req.Options)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		newTags, _, err = ReadMP4(updatedBytes)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("tagwrite: post-write verify mp4: %w", err)
+		}
+
+	case "jpg", "jpeg", "png", "webp":
+		oldXMP, err := photometa.ExtractXMPBytes(origBytes)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if len(oldXMP) > 0 {
+			prior.Tags, err = ParseXMPPacket(oldXMP)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		part, err := photometa.XMPPart(origBytes)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		prior.Raw = []RawTag{{Key: rawXMPPartKey, Data: part}}
+		var newXMP []byte
+		if restore := req.Options.Restore; holdsTag(restore, rawXMPPartKey) {
+			updatedBytes, err = photometa.ReplaceXMPPart(origBytes, restore[0].Data)
+		} else if newXMP, err = BuildXMPPacket(oldXMP, req.Tags, req.Options); err == nil {
+			updatedBytes, err = photometa.EmbedXMPBytes(origBytes, newXMP)
+		}
+		if errors.Is(err, photometa.ErrXMPRefused) {
+			err = fmt.Errorf("%w: %w", ErrMutationRefused, err)
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		verifiedXMP, err := photometa.ExtractXMPBytes(updatedBytes)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("tagwrite: post-write verify image xmp: %w", err)
+		}
+		newTags, err = ParseXMPPacket(verifiedXMP)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("tagwrite: post-write parse image xmp: %w", err)
+		}
+
+	case "nfo":
+		prior.RawSidecar = append([]byte(nil), origBytes...)
+		if len(bytes.TrimSpace(origBytes)) > 0 {
+			blocks, err := ReadNFO(origBytes)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			prior.Tags = NFOTags(blocks)
+		}
+		updatedBytes, err = WriteNFO(origBytes, req.NFORoot, req.Tags, req.Options)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		blocks, err := ReadNFO(updatedBytes)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("tagwrite: post-write verify nfo: %w", err)
+		}
+		newTags = NFOTags(blocks)
+
+	case "lrc":
+		prior.RawSidecar = append([]byte(nil), origBytes...)
+		prior.Tags = ReadLRC(origBytes)
+		updatedBytes, err = WriteLRC(origBytes, req.Tags, req.Options)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		newTags = ReadLRC(updatedBytes)
+
+	case "json", "abs-json":
+		prior.RawSidecar = append([]byte(nil), origBytes...)
+		prior.Tags, err = ReadJSONSidecar(origBytes)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		isABS := format == "abs-json" || strings.EqualFold(path.Base(targetPath), "metadata.json")
+		updatedBytes, err = WriteJSONSidecar(origBytes, req.Tags, isABS, req.Options)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		newTags, err = ReadJSONSidecar(updatedBytes)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("tagwrite: post-write verify json: %w", err)
+		}
+
+	case "opf":
+		prior.RawSidecar = append([]byte(nil), origBytes...)
+		prior.Tags, err = ReadOPF(origBytes)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		updatedBytes, err = WriteOPF(origBytes, req.Tags, req.Options)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		newTags, err = ReadOPF(updatedBytes)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("tagwrite: post-write verify opf: %w", err)
+		}
+
+	case "xmp":
+		prior.RawSidecar = append([]byte(nil), origBytes...)
+		prior.Tags, err = ParseXMPPacket(origBytes)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		updatedBytes, err = BuildXMPPacket(origBytes, req.Tags, req.Options)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		newTags, err = ParseXMPPacket(updatedBytes)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("tagwrite: post-write verify xmp: %w", err)
+		}
+
+	default:
+		return nil, nil, nil, fmt.Errorf("%w: unsupported format %q", ErrMutationRefused, format)
+	}
+
+	if prior.Raw == nil {
+		rawBefore, err := readEmbeddedTags(origBytes, format)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		rawAfter, err := readEmbeddedTags(updatedBytes, format)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		prior.Raw = replacedTags(rawBefore, rawAfter)
+	}
+	prior.Tags = decodeLegacyTags(prior.Tags)
+	return updatedBytes, prior, decodeLegacyTags(newTags), nil
 }
 
 func isCreatableSidecarFormat(format string) bool {

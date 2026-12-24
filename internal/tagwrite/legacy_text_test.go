@@ -40,7 +40,7 @@ func TestLegacyTagsDecodeEachValue(t *testing.T) {
 		t.Errorf("TPE1 = %q", tags["TPE1"])
 	}
 	_, comments, err := parseVorbisComment([]byte("\x00\x00\x00\x00\x01\x00\x00\x00\x06\x00\x00\x00k\xf6=v\xf6x"))
-	if err != nil || len(comments) != 1 || comments[0].key != "k\xf6" || comments[0].val != "v\xf6x" {
+	if err != nil || len(comments) != 1 || comments[0] != "k\xf6=v\xf6x" {
 		t.Errorf("vorbis comment = %q, %v", comments, err)
 	}
 }

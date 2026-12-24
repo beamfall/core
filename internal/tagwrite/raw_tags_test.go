@@ -109,7 +109,7 @@ func TestUndoPutsID3FramesBack(t *testing.T) {
 // TestUndoPutsVorbisAndMP4TagsBack does the same for the other formats, for an
 // MP4 item that is UTF-16 and for names that are not UTF-8.
 func TestUndoPutsVorbisAndMP4TagsBack(t *testing.T) {
-	comments, err := serializeVorbisComment("v", []vorbisKV{{"N\xf6TE", "J\xf3ga"}, {"TITLE", "Bj\xf6rk"}})
+	comments, err := serializeVorbisComment("v", []vorbisComment{"N\xf6TE=J\xf3ga", "TITLE=Bj\xf6rk"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestEncodersRefuseDamagedText(t *testing.T) {
 				}
 			}
 		}
-		if out, err := updateMP4Ilst(nil, map[string][]string{"©nam": {text}}, nil, WriteOptions{}); !errors.Is(err, ErrMutationRefused) {
+		if out, err := WriteMP4(buildMP4Box("moov", nil), map[string][]string{"©nam": {text}}, nil, WriteOptions{}); !errors.Is(err, ErrMutationRefused) {
 			t.Errorf("MP4 %q = %q, %v; want a refusal", text, out, err)
 		}
 		if out, err := WriteFLAC([]byte("fLaC\x80\x00\x00\x00"), map[string][]string{"TITLE": {text}}, nil, WriteOptions{}); !errors.Is(err, ErrMutationRefused) {
